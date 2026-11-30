@@ -28,7 +28,7 @@ interface PublicContainerTrackingViewProps {
 }
 
 export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewProps> = ({
-  containerNumber = 'MSKU2345678',
+  containerNumber = 'MSKU2345671',
   onBack
 }) => {
   const { managedContainers, showToast, setActivePrintDoc } = useApp();

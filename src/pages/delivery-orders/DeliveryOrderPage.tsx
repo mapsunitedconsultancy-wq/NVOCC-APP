@@ -21,21 +21,38 @@ import {
   ChevronRight,
   Boxes,
   MapPin,
-  RefreshCw
+  RefreshCw,
+  ShieldAlert,
+  Unlock,
+  X
 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { getSystemDate, parseStandardDate } from '../../utils/systemClock';
 
 interface DeliveryOrderPageProps {
   onOpenNewDo: () => void;
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
   const [selectedDoForWa, setSelectedDoForWa] = useState<DeliveryOrderItem | null>(null);
+  const [blockedDoModal, setBlockedDoModal] = useState<DeliveryOrderItem | null>(null);
+
+  const sysDate = getSystemDate();
+
+  // Helper to check validity expiration dynamically
+  const isDoExpired = (validTillDate: string) => {
+    try {
+      const vDate = parseStandardDate(validTillDate);
+      return vDate < sysDate;
+    } catch {
+      return false;
+    }
+  };
 
   // Filter Delivery Orders
   const filteredOrders = deliveryOrders.filter(d => {
@@ -49,21 +66,56 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
       d.vesselVoyage.toLowerCase().includes(term) ||
       d.containers.some(c => c.containerNumber.toLowerCase().includes(term));
 
+    const expired = isDoExpired(d.validTillDate);
+    const effectiveStatus = expired && d.status !== 'Delivered' ? 'Expired' : d.status;
+
     const matchStatus =
       statusFilter === 'all' ||
-      (statusFilter === 'issued' && d.status === 'Issued') ||
-      (statusFilter === 'pending' && d.status === 'Pending Charges') ||
-      (statusFilter === 'expired' && d.status === 'Expired') ||
-      (statusFilter === 'delivered' && d.status === 'Delivered');
+      (statusFilter === 'issued' && effectiveStatus === 'Issued') ||
+      (statusFilter === 'pending' && effectiveStatus === 'Pending Charges') ||
+      (statusFilter === 'expired' && effectiveStatus === 'Expired') ||
+      (statusFilter === 'delivered' && effectiveStatus === 'Delivered');
 
     return matchSearch && matchStatus;
   });
 
   // KPI calculations
   const totalOrders = deliveryOrders.length;
-  const activeValidCount = deliveryOrders.filter(d => d.status === 'Issued').length;
-  const pendingChargesCount = deliveryOrders.filter(d => d.status === 'Pending Charges').length;
+  const activeValidCount = deliveryOrders.filter(d => !isDoExpired(d.validTillDate) && d.status === 'Issued').length;
+  const pendingChargesCount = deliveryOrders.filter(d => d.status === 'Pending Charges' || !d.paymentCleared).length;
   const totalSecurityDeposit = deliveryOrders.reduce((acc, d) => acc + (d.securityDepositINR || 0), 0);
+
+  const handleOpenDoDocument = (doItem: DeliveryOrderItem) => {
+    // Hard Security Gate (A-02): If charges are pending or payment is not cleared, block view/download
+    if (doItem.status === 'Pending Charges' || !doItem.paymentCleared) {
+      addAuditLog(
+        'BLOCKED_DO_ACCESS_ATTEMPT',
+        'DELIVERY_ORDERS',
+        doItem.doNumber,
+        `Blocked attempt to access/print Delivery Order ${doItem.doNumber} due to Pending Charges (Payment not cleared). User: ${currentUser.name}`
+      );
+      setBlockedDoModal(doItem);
+      return;
+    }
+
+    setActivePrintDoc({ type: 'DO', data: doItem });
+  };
+
+  const handleManagerOverride = (doItem: DeliveryOrderItem) => {
+    updateDeliveryOrder(doItem.id, {
+      status: 'Issued',
+      paymentCleared: true
+    });
+    addAuditLog(
+      'MANAGER_CREDIT_OVERRIDE_DO',
+      'DELIVERY_ORDERS',
+      doItem.doNumber,
+      `Manager Credit Override granted by ${currentUser.name} (${currentUser.role}). Delivery Order released.`
+    );
+    showToast('success', 'Credit Override Approved', `Delivery Order ${doItem.doNumber} released under Manager Credit Override.`);
+    setBlockedDoModal(null);
+    setActivePrintDoc({ type: 'DO', data: { ...doItem, status: 'Issued', paymentCleared: true } });
+  };
 
   const handleExtendValidity = (doId: string) => {
     updateDeliveryOrder(doId, {
@@ -340,11 +392,19 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                       <div className="flex items-center justify-end gap-1.5">
                         {/* View / Download DO PDF */}
                         <button
-                          onClick={() => setActivePrintDoc({ type: 'DO', data: doItem })}
-                          className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
-                          title="View and Download official PDF Delivery Order"
+                          onClick={() => handleOpenDoDocument(doItem)}
+                          className={`flex items-center gap-1 px-2.5 py-1.5 rounded-lg font-bold text-xs transition-colors shadow-sm ${
+                            doItem.status === 'Pending Charges' || !doItem.paymentCleared
+                              ? 'bg-amber-950/80 hover:bg-amber-900/90 text-amber-300 border border-amber-700/60'
+                              : 'bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628]'
+                          }`}
+                          title={doItem.status === 'Pending Charges' || !doItem.paymentCleared ? 'Charges Pending - Gate Blocked' : 'View and Download official PDF Delivery Order'}
                         >
-                          <Download className="w-3.5 h-3.5" />
+                          {doItem.status === 'Pending Charges' || !doItem.paymentCleared ? (
+                            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
+                          ) : (
+                            <Download className="w-3.5 h-3.5" />
+                          )}
                           <span>View & Download DO</span>
                         </button>
 
@@ -398,6 +458,70 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           docTitle={`Delivery Order ${selectedDoForWa.doNumber}`}
           defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nDownload verified DO document:\nhttps://mapsnvocc.in/tracking/do/${selectedDoForWa.doNumber}\n\nWarm regards,\n*MAPS Freight Solutions Pvt Ltd, Gandhidham*`}
         />
+      )}
+
+      {/* Hard Security Gate Blocked Modal (A-02) */}
+      {blockedDoModal && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0F1D33] border border-rose-800/80 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="p-3 bg-rose-950/80 rounded-xl border border-rose-800 text-rose-400 shrink-0">
+                <ShieldAlert className="w-6 h-6" />
+              </div>
+              <div className="flex-1">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-base font-bold text-[#F4EFE6]">Delivery Order Release Blocked</h3>
+                  <button onClick={() => setBlockedDoModal(null)} className="text-[#A8A299] hover:text-[#F4EFE6]">
+                    <X className="w-5 h-5" />
+                  </button>
+                </div>
+                <p className="text-xs text-rose-300 font-mono mt-0.5">
+                  DO #{blockedDoModal.doNumber} • Consignee: {blockedDoModal.consigneeName}
+                </p>
+              </div>
+            </div>
+
+            <div className="bg-rose-950/30 border border-rose-800/50 rounded-xl p-3.5 space-y-2 text-xs">
+              <div className="font-semibold text-rose-200">Release Gate Requirements Failed:</div>
+              <ul className="list-disc pl-4 space-y-1 text-[#F4EFE6]/90 text-[11.5px]">
+                {!blockedDoModal.paymentCleared && (
+                  <li>
+                    <strong className="text-rose-300">Pending Charges:</strong> Destination THC / Delivery Order administration charges have not been cleared by accounts.
+                  </li>
+                )}
+                {blockedDoModal.status === 'Pending Charges' && (
+                  <li>
+                    <strong className="text-rose-300">Status Check:</strong> Document status is flagged as <em>Pending Charges</em> in liner EBMS.
+                  </li>
+                )}
+                <li>
+                  <strong className="text-amber-300">Security Clearance:</strong> Original B/L surrender or Bank Guarantee verification pending.
+                </li>
+              </ul>
+            </div>
+
+            <p className="text-[11px] text-[#A8A299] leading-relaxed">
+              In accordance with maritime release protocols, Delivery Orders cannot be generated or dispatched until payment and BL release conditions are satisfied. An audit entry has been logged.
+            </p>
+
+            <div className="flex items-center justify-between pt-2 border-t border-[#1C2D4A]">
+              <button
+                onClick={() => setBlockedDoModal(null)}
+                className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] text-xs font-semibold border border-[#26395A]"
+              >
+                Close
+              </button>
+
+              <button
+                onClick={() => handleManagerOverride(blockedDoModal)}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#0A1628] text-xs font-bold transition-all shadow-md"
+              >
+                <Unlock className="w-4 h-4" />
+                <span>Manager Credit Override</span>
+              </button>
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

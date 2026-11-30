@@ -78,7 +78,7 @@ export const ImportManifestPage: React.FC = () => {
             lineMatched: true,
             arrivalNoticeSent: false,
             doStatus: 'Not Requested',
-            cfsName: 'MUNDHRA CFS, MUNDRA',
+            cfsName: 'MUNDRA CFS, MUNDRA',
             chargesEstimateINR: 42000
           }
         ]

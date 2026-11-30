@@ -756,7 +756,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
             {[
               { title: 'Commercial Invoice (Shipper)', category: 'Commercial Invoice', file: 'KC-INV-118.pdf', size: '1.4 MB', ocr: 'USD 38,400 • 25,480 KG' },
-              { title: 'Verified Gross Mass (VGM)', category: 'VGM Certificate', file: 'VGM-CERT-MSKU2345678.pdf', size: '480 KB', ocr: '29,360 KG (Method SM1)' },
+              { title: 'Verified Gross Mass (VGM)', category: 'VGM Certificate', file: 'VGM-CERT-MSKU2345671.pdf', size: '480 KB', ocr: '29,360 KG (Method SM1)' },
               { title: 'Customs Let Export Order (LEO)', category: 'Customs LEO', file: 'ICEGATE-LEO-7891234.pdf', size: '620 KB', ocr: 'SB #7891234 • Passed' },
               { title: 'House Bill of Lading (Original)', category: 'HBL', file: 'MAPS-HBL-240342-01.pdf', size: '890 KB', ocr: '3 Originals Issued' },
               { title: 'Packing List & Net Tare Sheet', category: 'Packing List', file: 'PL-MORBI-4401.pdf', size: '320 KB', ocr: '1100 Bags on 22 Pallets' }

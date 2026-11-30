@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
+import { getCurrentFinancialYear } from '../../utils/systemClock';
 
 export const SettingsPage: React.FC = () => {
   const { firmDetails, updateFirmDetails, auditLogs, showToast, currentUser, companySeal, setCompanySeal } = useApp();
@@ -544,24 +545,29 @@ export const SettingsPage: React.FC = () => {
       {/* TAB 3: NUMBERING */}
       {activeTab === 'numbering' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
-          <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-            Financial Year Automated Numbering Series (FY 2024-2025 / 2026-2027)
-          </span>
+          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+            <span className="font-bold text-sm text-[#F4EFE6] block">
+              Financial Year Automated Numbering Series (Active FY {getCurrentFinancialYear()})
+            </span>
+            <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 font-bold border border-emerald-800">
+              Auto-Rolling Counter
+            </span>
+          </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
             <div className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg">
               <span className="font-sans text-[10px] text-[#A8A299] uppercase font-bold block">House B/L (HBL) Format</span>
-              <p className="font-bold text-sm text-[#E88B2A] mt-1">MAPS-HBL-24[SEQ]-01</p>
+              <p className="font-bold text-sm text-[#E88B2A] mt-1">{firmDetails.tradeName?.split(' ')[0] || 'MAPS'}-HBL-{getCurrentFinancialYear().slice(0, 2)}[SEQ]-01</p>
               <p className="font-sans text-[10px] text-[#6E6A64] mt-0.5">Consecutive numerical sequence</p>
             </div>
             <div className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg">
               <span className="font-sans text-[10px] text-[#A8A299] uppercase font-bold block">Tax Invoice Format</span>
-              <p className="font-bold text-sm text-emerald-400 mt-1">MAPS/24-25/INV/[001]</p>
+              <p className="font-bold text-sm text-emerald-400 mt-1">{firmDetails.tradeName?.split(' ')[0] || 'MAPS'}/{getCurrentFinancialYear()}/INV/[001]</p>
               <p className="font-sans text-[10px] text-[#6E6A64] mt-0.5">GSTN Section 31 compliant</p>
             </div>
             <div className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg">
               <span className="font-sans text-[10px] text-[#A8A299] uppercase font-bold block">Quotations Format</span>
-              <p className="font-bold text-sm text-sky-400 mt-1">MAPS/QTN/24-25/[001]</p>
+              <p className="font-bold text-sm text-sky-400 mt-1">{firmDetails.tradeName?.split(' ')[0] || 'MAPS'}/QTN/{getCurrentFinancialYear()}/[001]</p>
               <p className="font-sans text-[10px] text-[#6E6A64] mt-0.5">Annual rolling counter</p>
             </div>
           </div>

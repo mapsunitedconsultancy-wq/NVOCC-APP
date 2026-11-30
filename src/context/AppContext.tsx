@@ -358,6 +358,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return Boolean(localStorage.getItem('maps_supabase_session'));
   });
 
+  const [isSessionHydrated, setIsSessionHydrated] = useState<boolean>(() => {
+    // If running in browser and supabase client exists, wait for initial getSession resolution
+    return !supabase;
+  });
+
   // ══════════════════════════════════════════════════════════════════════════
   // AUDIT LOGGING ENGINE
   // Declared early so all business transactions can record audit trails safely
@@ -369,7 +374,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addAuditLog = useCallback((action: string, module: string, entityId: string, details: string) => {
     const now = new Date();
-    const formatted = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const formatted = `${now.getDate()} ${now.toLocaleString('default', { month: 'short' })} ${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
     const item: AuditLogItem = {
       id: 'aud-' + Date.now(),
       timestamp: formatted,
@@ -570,6 +575,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
+    // Do not redirect internal views before session hydration completes
+    if (!isSessionHydrated) return;
+
     if (!isAuthenticated) {
       // When unauthenticated, internal routes must be redirected to /login
       if (activeView !== 'login' && activeView !== 'register' && activeView !== 'public_tracking' && activeView !== 'ccontrol_public') {
@@ -639,6 +647,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!supabase) return;
 
     supabase.auth.getSession().then(({ data: { session } }) => {
+      setIsSessionHydrated(true);
       if (session) {
         setAuthSessionState(session);
         setIsAuthenticated(true);
@@ -655,6 +664,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setIsAuthenticated(false);
         localStorage.removeItem('maps_supabase_session');
       }
+    }).catch(() => {
+      setIsSessionHydrated(true);
     });
 
     const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {

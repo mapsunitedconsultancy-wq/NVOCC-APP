@@ -1185,7 +1185,11 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       type="tel"
                       required
                       value={firmPhone}
-                      onChange={e => setFirmPhone(e.target.value)}
+                      onChange={e => {
+                        // Keep only digits, +, and spaces
+                        const val = e.target.value.replace(/[^0-9+\s]/g, '');
+                        setFirmPhone(val);
+                      }}
                       placeholder="e.g. +91 98250 12345"
                       className="w-full bg-[#081220] border-2 border-[#E88B2A]/40 focus:border-[#E88B2A] rounded-xl px-3 py-2 text-xs text-[#F4EFE6] font-mono focus:outline-hidden"
                     />
@@ -1228,7 +1232,11 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                         type="text"
                         required
                         value={city}
-                        onChange={e => setCity(e.target.value)}
+                        onChange={e => {
+                          // Allow letters and spaces only
+                          const val = e.target.value.replace(/[^a-zA-Z\s]/g, '');
+                          setCity(val);
+                        }}
                         placeholder="e.g. Gandhidham"
                         className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl px-3 py-2 text-xs text-[#F4EFE6] focus:outline-hidden"
                       />

@@ -22,7 +22,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [jobType, setJobType] = useState<'Export' | 'Import' | 'Cross-trade'>('Export');
   const [mode, setMode] = useState<'Ocean' | 'Air'>('Ocean');
   const [serviceType, setServiceType] = useState<'FCL' | 'LCL' | 'Breakbulk'>('FCL');
-  const [incoterm, setIncoterm] = useState<'FOB' | 'CIF' | 'EXW' | 'DDP'>('CIF');
+  const [incoterm, setIncoterm] = useState<string>('CIF');
   const [referenceNo, setReferenceNo] = useState('PO-9289');
   const [bookingNo, setBookingNo] = useState('MAEU-BKG-249289');
 
@@ -333,13 +333,20 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Incoterm</label>
                 <select
                   value={incoterm}
-                  onChange={e => setIncoterm(e.target.value as any)}
+                  onChange={e => setIncoterm(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
-                  <option value="CIF">CIF (Cost, Ins, Freight)</option>
-                  <option value="FOB">FOB (Free on Board)</option>
-                  <option value="EXW">EXW (Ex Works)</option>
-                  <option value="DDP">DDP (Delivered Duty Paid)</option>
+                  <option value="EXW">EXW — Ex Works</option>
+                  <option value="FCA">FCA — Free Carrier</option>
+                  <option value="CPT">CPT — Carriage Paid To</option>
+                  <option value="CIP">CIP — Carriage and Insurance Paid To</option>
+                  <option value="DAP">DAP — Delivered at Place</option>
+                  <option value="DPU">DPU — Delivered at Place Unloaded</option>
+                  <option value="DDP">DDP — Delivered Duty Paid</option>
+                  <option value="FAS">FAS — Free Alongside Ship</option>
+                  <option value="FOB">FOB — Free On Board</option>
+                  <option value="CFR">CFR — Cost and Freight</option>
+                  <option value="CIF">CIF — Cost, Insurance and Freight</option>
                 </select>
               </div>
             </div>
@@ -587,24 +594,26 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                       </span>
                     )}
 
-                    {/* Quick Test Data Toggle for Testing Pack */}
-                    <div className="flex items-center gap-2 pt-1 font-sans">
-                      <span className="text-[10px] text-[#A8A299]">Test Pack:</span>
-                      <button
-                        type="button"
-                        onClick={() => { setContainerNumber('MSKU2345619'); setStepError(null); }}
-                        className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700 hover:bg-emerald-900"
-                      >
-                        Valid (MSKU2345619)
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => { setContainerNumber('MSKU2345610'); setStepError(null); }}
-                        className="text-[9px] px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 hover:bg-rose-900"
-                      >
-                        Invalid Checksum (MSKU2345610)
-                      </button>
-                    </div>
+                    {/* Quick Test Data Toggle for Testing Pack (Dev / Demo Mode Only) */}
+                    {(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true') && (
+                      <div className="flex items-center gap-2 pt-1 font-sans">
+                        <span className="text-[10px] text-[#A8A299]">Test Pack:</span>
+                        <button
+                          type="button"
+                          onClick={() => { setContainerNumber('MSKU2345619'); setStepError(null); }}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700 hover:bg-emerald-900"
+                        >
+                          Valid (MSKU2345619)
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => { setContainerNumber('MSKU2345610'); setStepError(null); }}
+                          className="text-[9px] px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 hover:bg-rose-900"
+                        >
+                          Invalid Checksum (MSKU2345610)
+                        </button>
+                      </div>
+                    )}
                   </div>
                 </div>
 

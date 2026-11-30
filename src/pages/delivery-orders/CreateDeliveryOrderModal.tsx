@@ -11,7 +11,7 @@ interface CreateDeliveryOrderModalProps {
 }
 
 const POPULAR_CFS_LIST = [
-  { name: 'MUNDHRA CFS, MUNDRA', address: 'Old Port Road, Near APSEZ Gate 2, Mundra, Kutch, Gujarat - 370421' },
+  { name: 'MUNDRA CFS, MUNDRA', address: 'Old Port Road, Near APSEZ Gate 2, Mundra, Kutch, Gujarat - 370421' },
   { name: 'APSEZ CFS, MUNDRA', address: 'Adani Ports & SEZ Terminal Area, Mundra, Kutch, Gujarat - 370421' },
   { name: 'SAURASHTRA CFS, MUNDRA', address: 'Plot No. 12/B, Baroi Road, Mundra, Kutch, Gujarat - 370421' },
   { name: 'SEABIRD MARINE CFS, MUNDRA', address: 'National Highway 8A, Village Dhrub, Mundra, Kutch, Gujarat - 370421' },
@@ -71,7 +71,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [destuffingType, setDestuffingType] = useState<'FACTORY DE-STUFF' | 'CFS DE-STUFF' | 'DOCK DE-STUFF'>('FACTORY DE-STUFF');
 
   // CFS / Terminal
-  const [cfsName, setCfsName] = useState('MUNDHRA CFS, MUNDRA');
+  const [cfsName, setCfsName] = useState('MUNDRA CFS, MUNDRA');
   const [cfsAddress, setCfsAddress] = useState('Near Port Gate No. 2, Old Port Road, Mundra Kutch - 370421');
 
   // Parties

@@ -129,7 +129,7 @@ const AppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6]">
         <PublicContainerTrackingView
-          containerNumber={viewParam || 'MSKU2345678'}
+          containerNumber={viewParam || 'MSKU2345671'}
           onBack={() => setActiveView('login')}
         />
         <ToastContainer />

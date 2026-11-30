@@ -177,7 +177,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
                 `https://mapsfreight.in/track/${shipmentId || 'MAPS-240342'}`,
                 'ETA: 18 Oct 2026',
                 'Mundra APSEZ Berth 2',
-                'Container: MSKU2345678',
+                'Container: MSKU2345671',
                 'LUT #AD2404260012891'
               ].map((v, i) => (
                 <button

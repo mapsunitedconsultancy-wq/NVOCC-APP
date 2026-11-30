@@ -117,7 +117,7 @@ export const ContainerControlPage: React.FC = () => {
   // Sub-Module 5: WhatsApp Simulator State
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('tpl-72h-warning');
   const [customPhone, setCustomPhone] = useState<string>('+91 98250 11492');
-  const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>(managedContainers[0]?.containerNumber || 'MSKU2345678');
+  const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>(managedContainers[0]?.containerNumber || 'MSKU2345671');
 
   // Sub-Module 3: Fleet D&D Calculator State
   const [dndCarrier, setDndCarrier] = useState<string>('Maersk Line');

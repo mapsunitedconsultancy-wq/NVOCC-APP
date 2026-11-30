@@ -6,7 +6,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   // ══════════════════════════════════════════════════════════════════════════════
   {
     id: 'cntr-imp-01',
-    containerNumber: 'MSKU2345678',
+    containerNumber: 'MSKU2345671',
     shipmentId: 'MAPS-240342',
     shipperName: 'Rotterdam Chemical Logistics BV',
     consigneeName: 'Krishna Ceramics Pvt Ltd',
@@ -36,8 +36,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 14396,
     cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
-    publicTrackingToken: 'cct-MSKU2345678-01',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU2345678',
+    publicTrackingToken: 'cct-MSKU2345671-01',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU2345671',
     alertsSent: [
       { id: 'alt-m1', type: 'STAGE_UPDATE', timestamp: '2026-10-16 19:00', recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'Vessel berthed: Container discharged at Mundra', status: 'read' }
     ],
@@ -650,7 +650,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-exp-07',
-    containerNumber: 'ONEY3312090',
+    containerNumber: 'ONEU3312098',
     shipmentId: 'MAPS-240376',
     shipperName: 'Royal Pipes & Fittings',
     consigneeName: 'Alexandria Pipe Trading Co',
@@ -681,8 +681,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 11400,
     cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
-    publicTrackingToken: 'cct-ONEY3312090-exp7',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/ONEY3312090',
+    publicTrackingToken: 'cct-ONEU3312098-exp7',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/ONEU3312098',
     alertsSent: [],
     grossWeightKg: 25800,
     vgmWeightKg: 25800
@@ -888,7 +888,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-exp-13',
-    containerNumber: 'ONEY5512048',
+    containerNumber: 'ONEU5512048',
     shipmentId: 'MAPS-240382',
     shipperName: 'Dev Salt & Marine Chemicals',
     consigneeName: 'Chittagong Salt Refineries',
@@ -919,8 +919,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 4,
     cfsChargesAccruedINR: 8200,
     cfsChargesBreakdown: { groundRent: 720, handling: 3150, documentation: 790, forklift: 2100, weighment: 500, specialSurcharges: 0, subtotal: 7260, gst18: 1307, total: 8567 },
-    publicTrackingToken: 'cct-ONEY5512048-exp13',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/ONEY5512048',
+    publicTrackingToken: 'cct-ONEU5512048-exp13',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/ONEU5512048',
     alertsSent: [],
     grossWeightKg: 21500,
     vgmWeightKg: 21500

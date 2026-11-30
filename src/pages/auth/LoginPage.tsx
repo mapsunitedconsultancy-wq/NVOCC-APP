@@ -502,38 +502,40 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             </button>
           </form>
 
-          {/* Fast Demo Access (No SMTP Delay) */}
-          <div className="mt-6 pt-5 border-t border-[#1C2F4D]">
-            <div className="flex items-center justify-between mb-2.5">
-              <span className="text-[10px] font-bold uppercase tracking-wider text-[#6E6A64]">
-                Instant Dev & Evaluation Access
-              </span>
-              <span className="text-[10px] text-amber-400 font-medium">Bypass</span>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('super_admin')}
-                className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-              >
-                <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                  Aman Dana
-                </div>
-                <div className="text-[10px] text-[#A8A299]">Super Admin</div>
-              </button>
+          {/* Fast Demo Access (Gated to DEV / Demo Mode only) */}
+          {(import.meta.env.DEV || import.meta.env.VITE_DEMO_MODE === 'true') && (
+            <div className="mt-6 pt-5 border-t border-[#1C2F4D]">
+              <div className="flex items-center justify-between mb-2.5">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#6E6A64]">
+                  Instant Dev & Evaluation Access
+                </span>
+                <span className="text-[10px] text-amber-400 font-medium">Bypass</span>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDemoLogin('super_admin')}
+                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
+                >
+                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
+                    Aman Dana
+                  </div>
+                  <div className="text-[10px] text-[#A8A299]">Super Admin</div>
+                </button>
 
-              <button
-                type="button"
-                onClick={() => handleDemoLogin('operations')}
-                className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-              >
-                <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                  Rahul Verma
-                </div>
-                <div className="text-[10px] text-[#A8A299]">Operations Lead</div>
-              </button>
+                <button
+                  type="button"
+                  onClick={() => handleDemoLogin('operations')}
+                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
+                >
+                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
+                    Rahul Verma
+                  </div>
+                  <div className="text-[10px] text-[#A8A299]">Operations Lead</div>
+                </button>
+              </div>
             </div>
-          </div>
+          )}
 
           {/* Switch to Registration */}
           <div className="mt-6 text-center text-xs text-[#A8A299]">

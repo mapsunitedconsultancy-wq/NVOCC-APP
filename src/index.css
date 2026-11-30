@@ -361,7 +361,9 @@ html.light .bg-amber-950\/80,
 html.light .bg-amber-950\/60,
 html.light .bg-amber-950\/40,
 html.light .bg-amber-950\/30,
-html.light .bg-amber-950\/15 {
+html.light .bg-amber-950\/20,
+html.light .bg-amber-950\/15,
+html.light .bg-amber-500\/20 {
   background-color: #FFFBEB !important;
   color: #92400E !important;
   border-color: #FDE68A !important;
@@ -373,9 +375,16 @@ html.light .text-amber-400 {
 }
 
 html.light .bg-rose-950,
+html.light .bg-rose-950\/80,
 html.light .bg-rose-950\/60,
+html.light .bg-rose-950\/50,
 html.light .bg-rose-950\/40,
-html.light .bg-rose-950\/20 {
+html.light .bg-rose-950\/30,
+html.light .bg-rose-950\/20,
+html.light .bg-rose-900,
+html.light .bg-rose-900\/80,
+html.light .bg-rose-900\/60,
+html.light .bg-rose-900\/20 {
   background-color: #FFF1F2 !important;
   color: #9F1239 !important;
   border-color: #FECDD3 !important;
@@ -400,7 +409,10 @@ html.light .text-purple-400 {
 
 html.light .bg-teal-950,
 html.light .bg-teal-950\/80,
-html.light .bg-teal-950\/25 {
+html.light .bg-teal-950\/60,
+html.light .bg-teal-950\/40,
+html.light .bg-teal-950\/25,
+html.light .bg-teal-950\/20 {
   background-color: #F0FDFA !important;
   color: #0F766E !important;
   border-color: #99F6E4 !important;
@@ -411,7 +423,10 @@ html.light .text-teal-400 {
 }
 
 html.light .bg-sky-950,
-html.light .bg-sky-950\/80 {
+html.light .bg-sky-950\/80,
+html.light .bg-sky-950\/60,
+html.light .bg-sky-950\/40,
+html.light .bg-sky-950\/20 {
   background-color: #F0F9FF !important;
   color: #0369A1 !important;
   border-color: #BAE6FD !important;
@@ -419,6 +434,107 @@ html.light .bg-sky-950\/80 {
 html.light .text-sky-300,
 html.light .text-sky-400 {
   color: #0284C7 !important;
+}
+
+html.light .bg-orange-950,
+html.light .bg-orange-950\/80 {
+  background-color: #FFF7ED !important;
+  color: #C2410C !important;
+  border-color: #FED7AA !important;
+}
+html.light .text-orange-300,
+html.light .text-orange-400 {
+  color: #C2410C !important;
+}
+
+html.light .bg-pink-950,
+html.light .bg-pink-950\/80 {
+  background-color: #FDF2F8 !important;
+  color: #BE185D !important;
+  border-color: #FBCFE8 !important;
+}
+html.light .text-pink-300,
+html.light .text-pink-400 {
+  color: #BE185D !important;
+}
+
+/* Light Theme Card Gradient Overrides: Clean, soft tinted gradients on white cards */
+html.light .bg-gradient-to-r.from-amber-950\/20,
+html.light .from-amber-950\/20 {
+  --tw-gradient-from: #FFFBEB var(--tw-gradient-from-position) !important;
+}
+html.light .bg-gradient-to-r.via-\[\#0D1B2E\],
+html.light .via-\[\#0D1B2E\] {
+  --tw-gradient-via: #FFFFFF var(--tw-gradient-via-position) !important;
+}
+html.light .bg-gradient-to-r.to-sky-950\/20,
+html.light .to-sky-950\/20 {
+  --tw-gradient-to: #F0F9FF var(--tw-gradient-to-position) !important;
+}
+
+html.light .from-\[\#0F1D33\] {
+  --tw-gradient-from: #FFFFFF var(--tw-gradient-from-position) !important;
+}
+html.light .via-\[\#132742\] {
+  --tw-gradient-via: #F8FAFC var(--tw-gradient-via-position) !important;
+}
+html.light .to-\[\#0F1D33\] {
+  --tw-gradient-to: #FFFFFF var(--tw-gradient-to-position) !important;
+}
+html.light .to-\[\#12243D\] {
+  --tw-gradient-to: #F1F5F9 var(--tw-gradient-to-position) !important;
+}
+html.light .to-teal-950\/25 {
+  --tw-gradient-to: #F0FDFA var(--tw-gradient-to-position) !important;
+}
+html.light .to-rose-950\/20 {
+  --tw-gradient-to: #FFF1F2 var(--tw-gradient-to-position) !important;
+}
+html.light .to-amber-950\/15,
+html.light .to-amber-950\/20 {
+  --tw-gradient-to: #FFFBEB var(--tw-gradient-to-position) !important;
+}
+html.light .from-purple-950\/40 {
+  --tw-gradient-from: #FAF5FF var(--tw-gradient-from-position) !important;
+}
+
+/* Light theme card borders for specific status glows */
+html.light .border-teal-800\/60,
+html.light .border-teal-800 {
+  border-color: #99F6E4 !important;
+}
+html.light .border-rose-800\/50,
+html.light .border-rose-800\/40,
+html.light .border-rose-800,
+html.light .border-rose-700\/50,
+html.light .border-rose-700 {
+  border-color: #FECDD3 !important;
+}
+html.light .border-amber-800\/40,
+html.light .border-amber-800,
+html.light .border-amber-700,
+html.light .border-amber-500\/40,
+html.light .border-amber-500\/30 {
+  border-color: #FDE68A !important;
+}
+html.light .border-emerald-800\/60,
+html.light .border-emerald-800,
+html.light .border-emerald-700\/60,
+html.light .border-emerald-700 {
+  border-color: #A7F3D0 !important;
+}
+html.light .border-sky-800,
+html.light .border-sky-700 {
+  border-color: #BAE6FD !important;
+}
+html.light .border-blue-700 {
+  border-color: #BFDBFE !important;
+}
+html.light .border-orange-700 {
+  border-color: #FED7AA !important;
+}
+html.light .border-pink-700 {
+  border-color: #FBCFE8 !important;
 }
 
 /* Light mode scrollbars */
