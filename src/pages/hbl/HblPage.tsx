@@ -27,7 +27,7 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls, updateHBL, setActivePrintDoc, showToast } = useApp();
+  const { hbls, updateHBL, setActivePrintDoc, showToast, firmDetails } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -90,7 +90,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
             {filteredHbls.length} Active Bills of Lading • Carrier: {firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd'} ({(() => {
-              const parts = (firmDetails.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
+              const parts = (firmDetails?.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
               return parts.length > 2 ? parts[parts.length - 2] : 'Gandhidham';
             })()} / Mundra)
           </p>

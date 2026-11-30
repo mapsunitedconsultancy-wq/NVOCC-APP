@@ -395,6 +395,11 @@ html.light .text-rose-400 {
   color: #BE123C !important;
 }
 
+html.light .bg-slate-800 {
+  background-color: #E2E8F0 !important;
+  color: #64748B !important;
+}
+
 html.light .bg-purple-950,
 html.light .bg-purple-950\/80,
 html.light .bg-purple-950\/40 {

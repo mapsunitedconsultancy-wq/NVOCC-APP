@@ -277,25 +277,17 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Theme state
+  // Theme state for dashboard workspace (persisted per workstation)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     return (localStorage.getItem('maps_theme') as 'dark' | 'light') || 'dark';
   });
 
-  useEffect(() => {
-    localStorage.setItem('maps_theme', theme);
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-      root.classList.remove('light');
-    } else {
-      root.classList.remove('dark');
-      root.classList.add('light');
-    }
-  }, [theme]);
-
   const toggleTheme = () => {
-    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+    setTheme(prev => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('maps_theme', next);
+      return next;
+    });
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -486,12 +478,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      // If user presses back button to /login while signed in:
-      if (hasSession && (route.view === 'login' || route.view === 'register')) {
+      // If user navigates to /login or /register, allow them to stay on /login or /register
+      if (route.view === 'login' || route.view === 'register') {
         isPopStateRef.current = true;
-        setActiveViewState('dashboard');
+        setActiveViewState(route.view);
         setViewParamState(undefined);
-        window.history.replaceState({ view: 'dashboard' }, '', '/dashboard');
         return;
       }
 
@@ -503,6 +494,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // THEME SYNCHRONIZATION ENGINE
+  // User Requirement: Permanent Dark Color Theme for Login and Register pages.
+  // The Light and Dark mode options are ONLY for the dashboard when logged in.
+  // ══════════════════════════════════════════════════════════════════════════
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const root = document.documentElement;
+
+    const isAuthRoute = !isAuthenticated || activeView === 'login' || activeView === 'register';
+
+    if (isAuthRoute) {
+      // Force permanent dark theme on Login and Register pages regardless of dashboard setting
+      root.classList.remove('light');
+      root.classList.add('dark');
+      return;
+    }
+
+    // Inside authenticated dashboard: apply user's saved light / dark mode preference
+    if (theme === 'dark') {
+      root.classList.add('dark');
+      root.classList.remove('light');
+    } else {
+      root.classList.remove('dark');
+      root.classList.add('light');
+    }
+  }, [theme, isAuthenticated, activeView]);
 
   const [universalSearch, setUniversalSearch] = useState<string>('');
 
@@ -593,16 +612,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      // If user is on /login and already fully registered, redirect to dashboard
-      if (activeView === 'login') {
-        const isRegistered = isRegistrationComplete(currentUser, firmDetails);
-        if (isRegistered) {
-          setActiveView('dashboard');
-        }
-      }
-      // CRITICAL: When activeView === 'register', NEVER redirect away automatically!
-      // The user is actively filling out the registration form (Password, Firm Details).
-      // They will be moved to the dashboard only upon completing registration.
+      // CRITICAL SECURITY FIX: When activeView is 'login' or 'register', NEVER redirect away automatically!
+      // The user must explicitly submit valid credentials on the login screen to enter the dashboard.
     }
   }, [isAuthenticated, activeView, setActiveView, currentUser, firmDetails, isPasswordRecovery]);
 
@@ -633,12 +644,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {
       console.warn('Sign out error:', e);
     }
-    setAuthSession(null);
+    setAuthSessionState(null);
     setIsAuthenticated(false);
     localStorage.removeItem('maps_supabase_session');
     localStorage.removeItem('maps_current_user');
     localStorage.removeItem('maps_onboarding_completed');
-    setActiveView('login');
+    try {
+      sessionStorage.clear();
+    } catch {}
+    setActiveViewState('login');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({ view: 'login' }, '', '/login');
+    }
     showToast('info', 'Signed Out', 'You have been securely signed out of your workspace.');
   };
 
