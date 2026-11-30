@@ -108,9 +108,9 @@ export function addDaysFormatted(baseDate: string | Date, days: number): string 
 }
 
 /**
- * Returns Indian Financial Year string (Apr–Mar), e.g. '26-27' or 'FY 2026-2027'
+ * Returns Indian Financial Year string (Apr–Mar), e.g. '26-27'
  */
-export function getCurrentFinancialYear(dateInput?: string | Date): { short: string; full: string } {
+export function getCurrentFinancialYear(dateInput?: string | Date): string {
   const d = dateInput ? (typeof dateInput === 'string' ? new Date(dateInput) : dateInput) : getSystemDate();
   const year = d.getFullYear();
   const month = d.getMonth(); // 0 = Jan, 3 = Apr
@@ -127,10 +127,23 @@ export function getCurrentFinancialYear(dateInput?: string | Date): { short: str
   const shortStart = String(startYear).slice(-2);
   const shortEnd = String(endYear).slice(-2);
 
-  return {
-    short: `${shortStart}-${shortEnd}`,
-    full: `FY ${startYear}-${endYear}`
-  };
+  return `${shortStart}-${shortEnd}`;
+}
+
+export function getCurrentFinancialYearFull(dateInput?: string | Date): string {
+  const d = dateInput ? (typeof dateInput === 'string' ? new Date(dateInput) : dateInput) : getSystemDate();
+  const year = d.getFullYear();
+  const month = d.getMonth();
+
+  let startYear = year;
+  let endYear = year + 1;
+
+  if (month < 3) {
+    startYear = year - 1;
+    endYear = year;
+  }
+
+  return `FY ${startYear}-${endYear}`;
 }
 
 /**

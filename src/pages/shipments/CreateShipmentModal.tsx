@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
-import { Shipment, ContainerItem } from '../../types';
+import { Shipment, ContainerItem, Incoterm } from '../../types';
 import { MOCK_PORTS, MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
 import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert } from 'lucide-react';
@@ -22,7 +22,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [jobType, setJobType] = useState<'Export' | 'Import' | 'Cross-trade'>('Export');
   const [mode, setMode] = useState<'Ocean' | 'Air'>('Ocean');
   const [serviceType, setServiceType] = useState<'FCL' | 'LCL' | 'Breakbulk'>('FCL');
-  const [incoterm, setIncoterm] = useState<string>('CIF');
+  const [incoterm, setIncoterm] = useState<Incoterm>('CIF');
   const [referenceNo, setReferenceNo] = useState('PO-9289');
   const [bookingNo, setBookingNo] = useState('MAEU-BKG-249289');
 
@@ -333,7 +333,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Incoterm</label>
                 <select
                   value={incoterm}
-                  onChange={e => setIncoterm(e.target.value)}
+                  onChange={e => setIncoterm(e.target.value as Incoterm)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
                   <option value="EXW">EXW — Ex Works</option>

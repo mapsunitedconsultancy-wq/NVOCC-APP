@@ -277,25 +277,17 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
-  // Theme state
+  // Theme state for dashboard workspace (persisted per workstation)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     return (localStorage.getItem('maps_theme') as 'dark' | 'light') || 'dark';
   });
 
-  useEffect(() => {
-    localStorage.setItem('maps_theme', theme);
-    const root = document.documentElement;
-    if (theme === 'dark') {
-      root.classList.add('dark');
-      root.classList.remove('light');
-    } else {
-      root.classList.remove('dark');
-      root.classList.add('light');
-    }
-  }, [theme]);
-
   const toggleTheme = () => {
-    setTheme(prev => (prev === 'dark' ? 'light' : 'dark'));
+    setTheme(prev => {
+      const next = prev === 'dark' ? 'light' : 'dark';
+      localStorage.setItem('maps_theme', next);
+      return next;
+    });
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -502,6 +494,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     window.addEventListener('popstate', handlePopState);
     return () => window.removeEventListener('popstate', handlePopState);
   }, []);
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // THEME SYNCHRONIZATION ENGINE
+  // User Requirement: Permanent Dark Color Theme for Login and Register pages.
+  // The Light and Dark mode options are ONLY for the dashboard when logged in.
+  // ══════════════════════════════════════════════════════════════════════════
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const root = document.documentElement;
+
+    const isAuthRoute = !isAuthenticated || activeView === 'login' || activeView === 'register';
+
+    if (isAuthRoute) {
+      // Force permanent dark theme on Login and Register pages regardless of dashboard setting
+      root.classList.remove('light');
+      root.classList.add('dark');
+      return;
+    }
+
+    // Inside authenticated dashboard: apply user's saved light / dark mode preference
+    if (theme === 'dark') {
+      root.classList.add('dark');
+      root.classList.remove('light');
+    } else {
+      root.classList.remove('dark');
+      root.classList.add('light');
+    }
+  }, [theme, isAuthenticated, activeView]);
 
   const [universalSearch, setUniversalSearch] = useState<string>('');
 
