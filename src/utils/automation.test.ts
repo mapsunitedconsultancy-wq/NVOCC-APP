@@ -121,7 +121,7 @@ test('Shipment Creation Chain auto-generates linked HBL and Invoice', () => {
     containers: [
       {
         id: 'c-1',
-        containerNumber: 'MSKU2345678',
+        containerNumber: 'MSKU2345671',
         equipmentType: "40'HC",
         sealNumber: 'KL8899',
         tareWeight: 3850,

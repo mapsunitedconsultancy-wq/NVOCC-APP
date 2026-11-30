@@ -41,7 +41,7 @@ export const CommunicationHubPage: React.FC = () => {
         .replace('[SHIPMENT_ID]', 'MAPS-240342')
         .replace('[CARRIER]', 'MSC')
         .replace('[VESSEL]', 'MSC JADE 437W')
-        .replace('[CONTAINER_NO]', 'MSKU2345678')
+        .replace('[CONTAINER_NO]', 'MSKU2345671')
         .replace('[DATE]', '15 Oct 2026')
         .replace('[POD]', 'Hamburg')
         .replace('[ETA_DATE]', '15 Nov 2026')

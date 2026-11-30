@@ -12,6 +12,7 @@ import {
   AuditLogItem,
   CommunicationMessage
 } from '../types';
+import { getSystemDate, addDaysFormatted, getCurrentFinancialYear } from '../utils/systemClock';
 
 export const FIRM_DETAILS = {
   legalName: 'MAPS Freight Solutions Pvt Ltd',
@@ -1274,7 +1275,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     containers: [
       {
         id: 'cntr-1',
-        containerNumber: 'MSKU2345678',
+        containerNumber: 'MSKU2345671',
         equipmentType: "40'HC",
         sealNumber: 'KL789412',
         tareWeight: 3880,
@@ -1355,7 +1356,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         timestamp: '05 Oct 2026 10:15',
         title: 'Empty Container Released',
         location: 'Concor CFS Mundra Yard',
-        description: 'Empty 40HC container MSKU2345678 released to transporter Om Roadways',
+        description: 'Empty 40HC container MSKU2345671 released to transporter Om Roadways',
         category: 'port',
         source: 'CONTAINER_CONTROL'
       },
@@ -2539,7 +2540,7 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     portOfDischarge: 'Hamburg, Germany (DEHAM)',
     placeOfDelivery: 'Hamburg, Germany',
     marksAndNumbers: 'KC / HAM / 240342\nHS CODE: 690890\nEXPORT INVOICE: KC/EXP/24-25/118\nDATED: 02.10.2026',
-    containerAndSeals: '1 x 40\'HC Container\nMSKU2345678 / Seal: KL789412\nTare: 3,880 KGS | VGM: 29,360 KGS',
+    containerAndSeals: '1 x 40\'HC Container\nMSKU2345671 / Seal: KL789412\nTare: 3,880 KGS | VGM: 29,360 KGS',
     packageCountAndType: '1,100 BAGS ON WOODEN PALLETS',
     cargoDescription: 'INDIAN VITRIFIED CERAMIC TILES (DOUBLE CHARGED)\n600x600 MM HIGH GLOSS FINISH\nSHIPPER\'S LOAD, COUNT AND SEAL\nSAID TO CONTAIN',
     grossWeightKg: 25480,
@@ -2725,7 +2726,7 @@ export const MOCK_MBLS: MBL[] = [
     etd: '13 Oct 2026',
     eta: '15 Nov 2026',
     status: 'Issued',
-    containerNumbers: ['MSKU2345678'],
+    containerNumbers: ['MSKU2345671'],
     totalContainers: 1,
     totalTeu: 2,
     totalWeightKg: 25480,
@@ -2782,11 +2783,11 @@ export const MOCK_INVOICES: Invoice[] = [
   // Taxable: ₹2,66,000 | CGST: ₹1,620 | SGST: ₹1,620 | Total: ₹2,69,240
   // ══════════════════════════════════════════════════════════════════════════
   {
-    id: 'MAPS/26-27/INV/938',
-    invoiceNumber: 'MAPS/26-27/INV/938',
+    id: `MAPS/${getCurrentFinancialYear()}/INV/938`,
+    invoiceNumber: `MAPS/${getCurrentFinancialYear()}/INV/938`,
     invoiceType: 'Tax Invoice',
-    invoiceDate: '2026-10-20',
-    dueDate: '2026-11-19',
+    invoiceDate: addDaysFormatted(getSystemDate(), -5),
+    dueDate: addDaysFormatted(getSystemDate(), 25),
     shipmentId: 'MAPS-249289',
     hblId: 'MAPS-HBL-246483-01',
     referenceNo: 'PO-9289',
@@ -2857,11 +2858,11 @@ export const MOCK_INVOICES: Invoice[] = [
   },
   // 1. Paid Invoice
   {
-    id: 'MAPS/24-25/INV/042',
-    invoiceNumber: 'MAPS/24-25/INV/042',
+    id: `MAPS/${getCurrentFinancialYear()}/INV/042`,
+    invoiceNumber: `MAPS/${getCurrentFinancialYear()}/INV/042`,
     invoiceType: 'Tax Invoice',
-    invoiceDate: '12 Oct 2026',
-    dueDate: '27 Oct 2026',
+    invoiceDate: addDaysFormatted(getSystemDate(), -15),
+    dueDate: addDaysFormatted(getSystemDate(), 0),
     shipmentId: 'MAPS-240342',
     hblId: 'MAPS-HBL-240342-01',
     referenceNo: 'PO-78234',
@@ -2928,16 +2929,16 @@ export const MOCK_INVOICES: Invoice[] = [
     status: 'Paid',
     paymentTerms: '15 Days from Invoice Date',
     upiPaymentLink: 'upi://pay?pa=mapsfreight@hdfcbank&pn=MAPS%20Freight&am=275317&tr=INV042',
-    notes: 'Thank you for your business. Payment received in full via HDFC RTGS on 13 Oct 2026.'
+    notes: 'Thank you for your business. Payment received in full via HDFC RTGS.'
   },
 
   // 2. Due Invoice (Current Month)
   {
-    id: 'MAPS/24-25/INV/043',
-    invoiceNumber: 'MAPS/24-25/INV/043',
+    id: `MAPS/${getCurrentFinancialYear()}/INV/043`,
+    invoiceNumber: `MAPS/${getCurrentFinancialYear()}/INV/043`,
     invoiceType: 'Tax Invoice',
-    invoiceDate: '14 Oct 2026',
-    dueDate: '29 Oct 2026',
+    invoiceDate: addDaysFormatted(getSystemDate(), -2),
+    dueDate: addDaysFormatted(getSystemDate(), 13),
     shipmentId: 'MAPS-240345',
     hblId: 'MAPS-HBL-240345-01',
     billToPartyId: 'party-s-3',
@@ -2994,11 +2995,11 @@ export const MOCK_INVOICES: Invoice[] = [
 
   // 3. Overdue 30+ Days
   {
-    id: 'MAPS/24-25/INV/028',
-    invoiceNumber: 'MAPS/24-25/INV/028',
+    id: `MAPS/${getCurrentFinancialYear()}/INV/028`,
+    invoiceNumber: `MAPS/${getCurrentFinancialYear()}/INV/028`,
     invoiceType: 'Tax Invoice',
-    invoiceDate: '01 Sep 2026',
-    dueDate: '16 Sep 2026',
+    invoiceDate: addDaysFormatted(getSystemDate(), -45),
+    dueDate: addDaysFormatted(getSystemDate(), -30),
     billToPartyId: 'party-s-2',
     billToPartyName: 'Saurashtra Minerals Pvt Ltd',
     billToAddress: 'Industrial Area, Bhuj 370001',
@@ -3039,11 +3040,11 @@ export const MOCK_INVOICES: Invoice[] = [
 
   // 4. Overdue 60+ Days
   {
-    id: 'MAPS/24-25/INV/015',
-    invoiceNumber: 'MAPS/24-25/INV/015',
+    id: `MAPS/${getCurrentFinancialYear()}/INV/015`,
+    invoiceNumber: `MAPS/${getCurrentFinancialYear()}/INV/015`,
     invoiceType: 'Tax Invoice',
-    invoiceDate: '05 Aug 2026',
-    dueDate: '20 Aug 2026',
+    invoiceDate: addDaysFormatted(getSystemDate(), -75),
+    dueDate: addDaysFormatted(getSystemDate(), -60),
     billToPartyId: 'party-s-7',
     billToPartyName: 'Himalaya Cotton Mills',
     billToAddress: 'Mill Compound, Rajkot 360007',
@@ -3084,11 +3085,11 @@ export const MOCK_INVOICES: Invoice[] = [
 
   // 5. Credit Note
   {
-    id: 'MAPS/24-25/CN/003',
-    invoiceNumber: 'MAPS/24-25/CN/003',
+    id: `MAPS/${getCurrentFinancialYear()}/CN/003`,
+    invoiceNumber: `MAPS/${getCurrentFinancialYear()}/CN/003`,
     invoiceType: 'Credit Note',
-    invoiceDate: '08 Oct 2026',
-    dueDate: '08 Oct 2026',
+    invoiceDate: addDaysFormatted(getSystemDate(), -7),
+    dueDate: addDaysFormatted(getSystemDate(), -7),
     referenceNo: 'INV/038 Rebate Adjustment',
     billToPartyId: 'party-s-1',
     billToPartyName: 'Krishna Ceramics',
@@ -3131,18 +3132,25 @@ export const MOCK_INVOICES: Invoice[] = [
 ];
 
 // Add additional invoices up to 30 items
+const currentFY = getCurrentFinancialYear();
+const baseSysDate = getSystemDate();
+
 for (let j = 1; j <= 26; j++) {
   const party = MOCK_PARTIES[j % 10];
   const isPaid = j <= 12;
   const isOverdue = j > 20;
   const grand = 85000 + (j * 11500);
   const invSeq = 100 + j;
+  // Calculate relative dates: issued between 5 to 40 days ago, due between -10 to +20 days relative to today
+  const invoiceDateStr = addDaysFormatted(baseSysDate, -(j * 2) - 3);
+  const dueDateStr = isOverdue ? addDaysFormatted(baseSysDate, -(j - 18)) : addDaysFormatted(baseSysDate, 15 - (j % 10));
+
   MOCK_INVOICES.push({
-    id: `MAPS/24-25/INV/${invSeq}`,
-    invoiceNumber: `MAPS/24-25/INV/${invSeq}`,
+    id: `MAPS/${currentFY}/INV/${invSeq}`,
+    invoiceNumber: `MAPS/${currentFY}/INV/${invSeq}`,
     invoiceType: 'Tax Invoice',
-    invoiceDate: `${(j % 28) + 1} Sep 2026`,
-    dueDate: `${(j % 28) + 15} Oct 2026`,
+    invoiceDate: invoiceDateStr,
+    dueDate: dueDateStr,
     billToPartyId: party.id,
     billToPartyName: party.name,
     billToAddress: party.address,
@@ -3777,13 +3785,13 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     shipmentId: 'MAPS-240342',
     title: 'Verified Gross Mass (VGM) Certificate',
     category: 'VGM Certificate',
-    fileName: 'VGM-CERT-MSKU2345678.pdf',
+    fileName: 'VGM-CERT-MSKU2345671.pdf',
     fileSize: '480 KB',
     uploadedAt: '11 Oct 2026 14:15',
     uploadedBy: 'Utsav Panchal',
     status: 'Verified',
     ocrExtracted: {
-      containerNo: 'MSKU2345678',
+      containerNo: 'MSKU2345671',
       vgmWeightKG: 29360,
       method: 'SM1 (Calibrated Weighbridge)',
       weighbridgeSlipNo: 'WB-MND-99214'
@@ -3914,7 +3922,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     channel: 'WhatsApp',
     direction: 'Outbound',
     recipient: '+91 98250 11223',
-    body: 'Dear Rajesh ji, Container MSKU2345678 for shipment MAPS-240342 has successfully loaded on vessel MSC JADE 437W at Mundra Port. Sailed on 13 Oct 2026. Expected arrival Hamburg: 15 Nov 2026. Track live here: https://mapsfreight.com/track/MAPS-240342 - MAPS NVOCC Pro',
+    body: 'Dear Rajesh ji, Container MSKU2345671 for shipment MAPS-240342 has successfully loaded on vessel MSC JADE 437W at Mundra Port. Sailed on 13 Oct 2026. Expected arrival Hamburg: 15 Nov 2026. Track live here: https://mapsfreight.com/track/MAPS-240342 - MAPS NVOCC Pro',
     timestamp: '13 Oct 2026 07:15',
     status: 'Read'
   },
@@ -3999,7 +4007,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
     user: 'System (EDI)',
     action: 'Port Gate-In Logged',
     module: 'Tracking',
-    entityId: 'MSKU2345678',
+    entityId: 'MSKU2345671',
     details: 'Adani Port MICT EDI gate-in trigger received at 11 Oct 21:10'
   }
 ];

@@ -142,7 +142,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-16 10:05',
     recipient: '+91 98250 11492 (Krishna Ceramics)',
     recipientRole: 'Shipper',
-    messagePreview: 'Container MSKU2345678 arrived at Mundra Port and discharged to Allcargo CFS',
+    messagePreview: 'Container MSKU2345671 arrived at Mundra Port and discharged to Allcargo CFS',
     status: 'delivered'
   },
   {

@@ -1,4 +1,5 @@
 import { DeliveryOrderItem, SpecialRateRequest, ExportManifest } from '../types';
+import { getSystemDate, addDaysFormatted } from '../utils/systemClock';
 
 // ═══════════════════════════════════════════════════════════════
 // MOCK DELIVERY ORDERS (Module 8 - Exact Lancer Container Lines Format)
@@ -7,18 +8,18 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
   {
     id: 'do-001',
     doNumber: 'LANDOMUN3632026',
-    doDate: '15-10-2026',
+    doDate: addDaysFormatted(getSystemDate(), -3),
     shipmentId: 'MAPS-IMP-260163',
     mblNumber: 'MSKUSOH2600091',
     blNumber: 'LCSOHMUNSOH2600163',
-    blDate: '02-09-2026',
+    blDate: addDaysFormatted(getSystemDate(), -45),
     vesselVoyage: 'EUPHORIA / E603WMUN',
-    arrivalDate: '12-10-2026',
+    arrivalDate: addDaysFormatted(getSystemDate(), -5),
     loadPort: 'SOHAR',
     dischargePort: 'MUNDRA',
     finalPlaceOfDelivery: 'MUNDRA',
     destuffingType: 'FACTORY DE-STUFF',
-    cfsName: 'MUNDHRA CFS, MUNDRA',
+    cfsName: 'MUNDRA CFS, MUNDRA',
     cfsAddress: 'Near Port Gate No. 2, Old Port Road, Mundra Kutch - 370421',
     consigneeName: 'ANANTA METAL RECYCLING PRIVATE LIMITED',
     consigneeAddress: 'SURVEY NO. 112, 114 AND 115, PLOT NO. 5, PORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM ROAD, VILL. HATDI MUNDRA INDIA 370410',
@@ -33,7 +34,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
         containerNumber: 'MSCU6678413',
         sealNumber: 'MSK-789013',
         sizeType: '40HC',
-        doValidTill: '25-10-2026'
+        doValidTill: addDaysFormatted(getSystemDate(), 7)
       }
     ],
     totalContainersSummary: "01X40'HC",
@@ -42,20 +43,20 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     emptyReturnContact: '8488006739',
     emptyReturnEmail: 'docs.mundra@kdppcontainer.com',
     status: 'Issued',
-    validTillDate: '25-10-2026',
+    validTillDate: addDaysFormatted(getSystemDate(), 7),
     paymentCleared: true,
     securityDepositINR: 25000
   },
   {
     id: 'do-002',
     doNumber: 'LANDOMUN3632027',
-    doDate: '16-10-2026',
+    doDate: addDaysFormatted(getSystemDate(), -2),
     shipmentId: 'MAPS-IMP-2402',
     mblNumber: 'MEDUMUN991024',
     blNumber: 'LCMUNHAM2600214',
-    blDate: '10-09-2026',
+    blDate: addDaysFormatted(getSystemDate(), -35),
     vesselVoyage: 'MSC JADE / 437W',
-    arrivalDate: '14-10-2026',
+    arrivalDate: addDaysFormatted(getSystemDate(), -3),
     loadPort: 'HAMBURG',
     dischargePort: 'MUNDRA',
     finalPlaceOfDelivery: 'GANDHIDHAM',
@@ -75,7 +76,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
         containerNumber: 'MSKU8891234',
         sealNumber: 'KL882194',
         sizeType: '40HC',
-        doValidTill: '28-10-2026'
+        doValidTill: addDaysFormatted(getSystemDate(), 10)
       }
     ],
     totalContainersSummary: "01X40'HC",
@@ -84,20 +85,20 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     emptyReturnContact: '9825210982',
     emptyReturnEmail: 'depot.mundra@seabird.com',
     status: 'Issued',
-    validTillDate: '28-10-2026',
+    validTillDate: addDaysFormatted(getSystemDate(), 10),
     paymentCleared: true,
     securityDepositINR: 50000
   },
   {
     id: 'do-003',
     doNumber: 'LANDOMUN3632028',
-    doDate: '17-10-2026',
+    doDate: addDaysFormatted(getSystemDate(), -1),
     shipmentId: 'MAPS-IMP-2403',
     mblNumber: 'CMDUJEA009841',
     blNumber: 'LCJEA009841-01',
-    blDate: '28-09-2026',
+    blDate: addDaysFormatted(getSystemDate(), -18),
     vesselVoyage: 'CMA CGM COLUMBA / 0MSK1W',
-    arrivalDate: '15-10-2026',
+    arrivalDate: addDaysFormatted(getSystemDate(), -2),
     loadPort: 'JEBEL ALI',
     dischargePort: 'MUNDRA',
     finalPlaceOfDelivery: 'MORBI',
@@ -117,13 +118,13 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
         containerNumber: 'CMAU2210492',
         sealNumber: 'CM789120',
         sizeType: '20GP',
-        doValidTill: '26-10-2026'
+        doValidTill: addDaysFormatted(getSystemDate(), 8)
       },
       {
         containerNumber: 'CMAU2210510',
         sealNumber: 'CM789121',
         sizeType: '20GP',
-        doValidTill: '26-10-2026'
+        doValidTill: addDaysFormatted(getSystemDate(), 8)
       }
     ],
     totalContainersSummary: "02X20'GP",
@@ -132,20 +133,20 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     emptyReturnContact: '8488006739',
     emptyReturnEmail: 'docs.mundra@kdppcontainer.com',
     status: 'Issued',
-    validTillDate: '26-10-2026',
+    validTillDate: addDaysFormatted(getSystemDate(), 8),
     paymentCleared: true,
     securityDepositINR: 40000
   },
   {
     id: 'do-004',
     doNumber: 'LANDOMUN3632029',
-    doDate: '14-10-2026',
+    doDate: addDaysFormatted(getSystemDate(), -4),
     shipmentId: 'MAPS-IMP-2404',
     mblNumber: 'MAEU44910249',
     blNumber: 'LCMAEU449102-01',
-    blDate: '18-09-2026',
+    blDate: addDaysFormatted(getSystemDate(), -25),
     vesselVoyage: 'MAERSK MC-KINNEY MOLLER / 612E',
-    arrivalDate: '11-10-2026',
+    arrivalDate: addDaysFormatted(getSystemDate(), -6),
     loadPort: 'ROTTERDAM',
     dischargePort: 'MUNDRA',
     finalPlaceOfDelivery: 'KUTCH CHEMICAL COMPLEX',
@@ -162,10 +163,10 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     totalGrossWt: '19.800 MT',
     containers: [
       {
-        containerNumber: 'TGHU9912041',
+        containerNumber: 'TGHU9912043',
         sealNumber: 'NL992144',
         sizeType: '20TK',
-        doValidTill: '22-10-2026'
+        doValidTill: addDaysFormatted(getSystemDate(), 4)
       }
     ],
     totalContainersSummary: "01X20'TK",
@@ -174,20 +175,20 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     emptyReturnContact: '9825091244',
     emptyReturnEmail: 'tankdepot@transworld.com',
     status: 'Issued',
-    validTillDate: '22-10-2026',
+    validTillDate: addDaysFormatted(getSystemDate(), 4),
     paymentCleared: true,
     securityDepositINR: 60000
   },
   {
     id: 'do-005',
     doNumber: 'LANDOMUN3632030',
-    doDate: '18-10-2026',
+    doDate: addDaysFormatted(getSystemDate(), 0),
     shipmentId: 'MAPS-IMP-2405',
     mblNumber: 'ONEY028E4910',
     blNumber: 'LCONE028E-01',
-    blDate: '01-10-2026',
+    blDate: addDaysFormatted(getSystemDate(), -15),
     vesselVoyage: 'ONE COMMITMENT / 028E',
-    arrivalDate: '18-10-2026',
+    arrivalDate: addDaysFormatted(getSystemDate(), 0),
     loadPort: 'SINGAPORE',
     dischargePort: 'MUNDRA',
     finalPlaceOfDelivery: 'AHMEDABAD',
@@ -207,7 +208,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
         containerNumber: 'ONEU7718920',
         sealNumber: 'SG441029',
         sizeType: '40HC',
-        doValidTill: '27-10-2026'
+        doValidTill: addDaysFormatted(getSystemDate(), 9)
       }
     ],
     totalContainersSummary: "01X40'HC",
@@ -216,7 +217,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     emptyReturnContact: '9825441092',
     emptyReturnEmail: 'cfs.mundra@psa-ameya.com',
     status: 'Pending Charges',
-    validTillDate: '27-10-2026',
+    validTillDate: addDaysFormatted(getSystemDate(), 9),
     paymentCleared: false,
     securityDepositINR: 35000
   }
@@ -824,7 +825,7 @@ export const MOCK_EXPORT_MANIFESTS: ExportManifest[] = [
         shipperName: 'KRISHNA CERAMICS & TILES PVT LTD',
         consigneeName: 'TO ORDER OF DEUTSCHE BANK AG, HAMBURG',
         notifyParty: 'MUELLER GMBH & CO KG',
-        containerNumber: 'MSKU2345678',
+        containerNumber: 'MSKU2345671',
         sealNumber: 'KL789412',
         sizeType: '40HC',
         packageCount: '1,100 BAGS ON PALLETS',

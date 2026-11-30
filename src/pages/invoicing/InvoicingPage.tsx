@@ -5,6 +5,7 @@ import { formatINR } from '../../utils/formatters';
 import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { formatDateStandard } from '../../utils/systemClock';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -199,26 +200,51 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       <span className="block text-[10px] font-sans text-[#A8A299]">Job: {inv.shipmentId}</span>
                     )}
                   </td>
-                  <td className="p-3 font-sans text-zinc-300">{inv.invoiceType}</td>
+                  <td className="p-3 font-sans text-zinc-300">
+                    <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                      inv.invoiceType === 'Credit Note'
+                        ? 'bg-purple-950/80 text-purple-300 border border-purple-800'
+                        : 'bg-[#16263F] text-zinc-300'
+                    }`}>
+                      {inv.invoiceType}
+                    </span>
+                  </td>
                   <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
                     {inv.billToPartyName}
                   </td>
-                  <td className="p-3 font-sans text-zinc-400">{inv.invoiceDate}</td>
-                  <td className="p-3 font-sans text-zinc-400">{inv.dueDate}</td>
-                  <td className="p-3 text-right text-zinc-300">₹{inv.subtotal?.toLocaleString('en-IN')}</td>
-                  <td className="p-3 text-right text-zinc-400">₹{inv.totalTax?.toLocaleString('en-IN')}</td>
-                  <td className="p-3 text-right font-bold text-emerald-400">{formatINR(inv.grandTotal)}</td>
+                  <td className="p-3 font-sans text-zinc-400">{formatDateStandard(inv.invoiceDate)}</td>
+                  <td className="p-3 font-sans text-zinc-400">
+                    {inv.invoiceType === 'Credit Note' ? '—' : formatDateStandard(inv.dueDate)}
+                  </td>
+                  <td className="p-3 text-right text-zinc-300">₹{Math.round(inv.subtotal || 0).toLocaleString('en-IN')}</td>
+                  <td className="p-3 text-right text-zinc-400">
+                    <div>₹{Math.round(inv.totalTax || 0).toLocaleString('en-IN')}</div>
+                    {(() => {
+                      if (!inv.lineItems || inv.lineItems.length === 0) return null;
+                      const uniqueRates = Array.from(new Set(inv.lineItems.map(li => li.gstRate))).filter(r => typeof r === 'number');
+                      if (uniqueRates.length === 1) {
+                        return <span className="text-[9px] text-[#A8A299] block">@{uniqueRates[0]}%</span>;
+                      }
+                      if (uniqueRates.length > 1) {
+                        return <span className="text-[9px] text-amber-400/90 block">Mixed ({uniqueRates.sort((a,b)=>a-b).join('% / ')}%)</span>;
+                      }
+                      return null;
+                    })()}
+                  </td>
+                  <td className="p-3 text-right font-bold text-emerald-400">{formatINR(Math.round(inv.grandTotal))}</td>
                   <td className="p-3 font-sans">
                     <span
                       className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
-                        inv.status === 'Paid'
+                        inv.invoiceType === 'Credit Note'
+                          ? 'bg-purple-950 text-purple-300 border border-purple-800'
+                          : inv.status === 'Paid'
                           ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                           : inv.status === 'Overdue'
                           ? 'bg-rose-950 text-rose-300 border border-rose-800'
                           : 'bg-amber-950 text-amber-300 border border-amber-800'
                       }`}
                     >
-                      {inv.status}
+                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status}
                     </span>
                   </td>
                   <td className="p-3 text-right font-sans">

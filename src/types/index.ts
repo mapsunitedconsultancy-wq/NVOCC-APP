@@ -503,7 +503,7 @@ export interface DeliveryOrderItem {
   dischargePort: string; // MUNDRA
   finalPlaceOfDelivery: string; // MUNDRA
   destuffingType: 'FACTORY DE-STUFF' | 'CFS DE-STUFF' | 'DOCK DE-STUFF';
-  cfsName: string; // MUNDHRA CFS, MUNDRA
+  cfsName: string; // MUNDRA CFS, MUNDRA
   cfsAddress: string;
   consigneeName: string; // ANANTA METAL RECYCLING PRIVATE LIMITED
   consigneeAddress: string;

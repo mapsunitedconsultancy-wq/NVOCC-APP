@@ -30,6 +30,7 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
+import { getTimeOfDayGreeting, formatFullDate, getSystemDate } from '../../utils/systemClock';
 
 interface DashboardProps {
   onOpenNewShipment: () => void;
@@ -320,7 +321,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Good afternoon, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {firmDetails.registeredAddress.split(',')[3]}, Gujarat • Thursday, 15 October 2026
+            {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {(() => {
+              const parts = (firmDetails.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
+              const city = parts.length > 2 ? parts[parts.length - 2] : (parts[0] || 'Gandhidham');
+              return city;
+            })()}, Gujarat • {formatFullDate(getSystemDate())}
           </p>
         </div>
 

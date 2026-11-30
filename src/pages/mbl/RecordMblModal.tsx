@@ -27,7 +27,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
   const [pod, setPod] = useState('Hamburg (DEHAM)');
   const [etd, setEtd] = useState('18 Oct 2026');
   const [eta, setEta] = useState('15 Nov 2026');
-  const [containerInput, setContainerInput] = useState('MSKU2345678, MSCU4492104');
+  const [containerInput, setContainerInput] = useState('MSKU2345671, MSCU4492104');
   const [totalTeu, setTotalTeu] = useState(2);
   const [totalWeightKg, setTotalWeightKg] = useState(26400);
   const [freightAmountUSD, setFreightAmountUSD] = useState(2450);
@@ -71,7 +71,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       etd,
       eta,
       status,
-      containerNumbers: containers.length > 0 ? containers : ['MSKU2345678'],
+      containerNumbers: containers.length > 0 ? containers : ['MSKU2345671'],
       totalContainers: containers.length || 1,
       totalTeu: Number(totalTeu) || 1,
       totalWeightKg: Number(totalWeightKg) || 24000,
@@ -222,7 +222,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
                 type="text"
                 value={containerInput}
                 onChange={e => setContainerInput(e.target.value)}
-                placeholder="e.g. MSKU2345678, MSCU4492104"
+                placeholder="e.g. MSKU2345671, MSCU4492104"
                 className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
               />
             </div>

@@ -176,7 +176,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         arrivalNoticeSent: true,
         arrivalNoticeSentAt: '18-10-2026 15:40',
         doStatus: 'Issued',
-        cfsName: 'MUNDHRA CFS, MUNDRA',
+        cfsName: 'MUNDRA CFS, MUNDRA',
         chargesEstimateINR: 32500
       },
       {
@@ -594,7 +594,7 @@ export const MOCK_TRUCKING_TRIPS: TruckingTrip[] = [
     containerNumber: 'FCIU4419201',
     tripType: 'Factory to CFS',
     origin: 'Krishna Ceramics, Morbi Zone 2',
-    destination: 'Mundhra CFS, Mundra Port',
+    destination: 'MUNDRA CFS, Mundra Port',
     transporterId: 'tr-01',
     transporterName: 'Shree Kutch Roadways',
     lrNumber: 'LR-SKR-88192',
@@ -617,7 +617,7 @@ export const MOCK_TRUCKING_TRIPS: TruckingTrip[] = [
     containerNumber: 'FCIU4419202',
     tripType: 'Factory to CFS',
     origin: 'Krishna Ceramics, Morbi Zone 2',
-    destination: 'Mundhra CFS, Mundra Port',
+    destination: 'MUNDRA CFS, Mundra Port',
     transporterId: 'tr-01',
     transporterName: 'Shree Kutch Roadways',
     lrNumber: 'LR-SKR-88193',

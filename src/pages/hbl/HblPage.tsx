@@ -89,7 +89,10 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            {filteredHbls.length} Active Bills of Lading • Carrier: MAPS Freight Solutions Pvt Ltd (Gandhidham / Mundra)
+            {filteredHbls.length} Active Bills of Lading • Carrier: {firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd'} ({(() => {
+              const parts = (firmDetails.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
+              return parts.length > 2 ? parts[parts.length - 2] : 'Gandhidham';
+            })()} / Mundra)
           </p>
         </div>
 

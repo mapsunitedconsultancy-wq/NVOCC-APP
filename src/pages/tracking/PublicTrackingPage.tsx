@@ -84,7 +84,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({ initialShipm
                 <StatusPill status={shipment.status} size="sm" pulse={shipment.status === 'on_vessel'} />
               </div>
               <p className="text-xs text-[#A8A299] mt-1 font-mono">
-                Container: <strong className="text-[#F4EFE6]">{shipment.containers[0]?.containerNumber || 'MSKU2345678'}</strong> ({shipment.containers[0]?.equipmentType || "40'HC"})
+                Container: <strong className="text-[#F4EFE6]">{shipment.containers[0]?.containerNumber || 'MSKU2345671'}</strong> ({shipment.containers[0]?.equipmentType || "40'HC"})
               </p>
             </div>
 

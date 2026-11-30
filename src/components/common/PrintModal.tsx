@@ -581,6 +581,7 @@ export const PrintModal: React.FC = () => {
 
   const getWatermarkText = () => {
     if (type === 'HBL') {
+      if (data.status === 'Draft' || !data.status) return 'DRAFT - NOT NEGOTIABLE';
       if (selectedCopy === 'COPY NON-NEGOTIABLE') return 'NON-NEGOTIABLE COPY';
       if (selectedCopy === 'TELEX RELEASED') return 'SURRENDERED / TELEX RELEASE';
       return selectedCopy;
@@ -589,7 +590,12 @@ export const PrintModal: React.FC = () => {
       if (data.status === 'Telex Released' || data.status === 'Surrendered') return 'SURRENDERED / TELEX RELEASE';
       return 'CARRIER MASTER B/L';
     }
-    if (type === 'DO') return 'OFFICIAL DELIVERY ORDER';
+    if (type === 'DO') {
+      if (data.status === 'Pending Charges' || data.paymentCleared === false) {
+        return 'UNAUTHORIZED - CHARGES PENDING';
+      }
+      return 'OFFICIAL DELIVERY ORDER';
+    }
     if (type === 'INVOICE') return 'ORIGINAL FOR RECIPIENT';
     if (type === 'QUOTE') return 'OFFICIAL QUOTATION';
     if (type === 'DGD') return 'IMO DANGEROUS GOODS DECLARATION';
@@ -645,20 +651,26 @@ export const PrintModal: React.FC = () => {
 
           {/* Quick Actions */}
           <div className="flex items-center flex-wrap gap-2">
-            {/* Copy Selector for HBL */}
+            {/* Copy Selector for HBL (Only for Issued HBLs) */}
             {type === 'HBL' && (
-              <select
-                value={selectedCopy}
-                onChange={e => setSelectedCopy(e.target.value as any)}
-                className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] font-semibold focus:outline-none focus:border-[#E88B2A]"
-                title="Select Bill of Lading watermark copy"
-              >
-                <option value="ORIGINAL 1">Original 1 of 3 (First Original)</option>
-                <option value="ORIGINAL 2">Original 2 of 3 (Second Original)</option>
-                <option value="ORIGINAL 3">Original 3 of 3 (Third Original)</option>
-                <option value="COPY NON-NEGOTIABLE">Non-Negotiable Copy</option>
-                <option value="TELEX RELEASED">Telex Released / Surrendered</option>
-              </select>
+              data.status === 'Draft' || !data.status ? (
+                <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-amber-950 text-amber-300 border border-amber-800">
+                  DRAFT WATERMARK
+                </span>
+              ) : (
+                <select
+                  value={selectedCopy}
+                  onChange={e => setSelectedCopy(e.target.value as any)}
+                  className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] font-semibold focus:outline-none focus:border-[#E88B2A]"
+                  title="Select Bill of Lading watermark copy"
+                >
+                  <option value="ORIGINAL 1">Original 1 of 3 (First Original)</option>
+                  <option value="ORIGINAL 2">Original 2 of 3 (Second Original)</option>
+                  <option value="ORIGINAL 3">Original 3 of 3 (Third Original)</option>
+                  <option value="COPY NON-NEGOTIABLE">Non-Negotiable Copy</option>
+                  <option value="TELEX RELEASED">Telex Released / Surrendered</option>
+                </select>
+              )
             )}
 
             {/* Download PDF Button */}
@@ -1510,8 +1522,8 @@ CONTAINER IN LINER CUSTODY.`;
               }
 
               // CFS lines
-              const cfsParts = (data.cfsName || 'MUNDHRA CFS, MUNDRA').split(',').map((s: string) => s.trim()).filter(Boolean);
-              const cfsLine1 = cfsParts[0] || 'MUNDHRA CFS';
+              const cfsParts = (data.cfsName || 'MUNDRA CFS, MUNDRA').split(',').map((s: string) => s.trim()).filter(Boolean);
+              const cfsLine1 = cfsParts[0] || 'MUNDRA CFS';
               const cfsLine2 = cfsParts.slice(1).join(', ') || data.dischargePort || 'MUNDRA';
 
               // Containers list
@@ -1541,13 +1553,12 @@ CONTAINER IN LINER CUSTODY.`;
                     {/* Centered Company Details */}
                     <div className="flex-1 text-center pr-16">
                       <h1 className="text-[16px] font-bold text-black tracking-normal leading-snug">
-                        Maps Nvocc - pro
+                        {firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC Pro'}
                       </h1>
                       <div className="text-[9px] text-black mt-0.5 leading-relaxed">
-                        <div>Office No. 101, First Floor Iconic Business Centre, Plot No. 101</div>
-                        <div>Sector-8, Gandhidham – Kutch, Gujarat – 370201</div>
+                        <div>{firmDetails?.registeredAddress || '2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201'}</div>
                         <div>
-                          GST NO:24AABCL9894R1ZH &nbsp;&nbsp;&nbsp;&nbsp; PAN: AABCL9894R
+                          GST NO: {firmDetails?.gstin || '24AARCM6698J1ZK'} &nbsp;&nbsp;&nbsp;&nbsp; PAN: {firmDetails?.pan || 'AARCM6698J'}
                         </div>
                       </div>
                     </div>
@@ -1733,7 +1744,7 @@ CONTAINER IN LINER CUSTODY.`;
                   {/* Footer / Sign-off */}
                   <div className="px-4 py-3 text-[9.5px] leading-relaxed min-h-[110px] flex flex-col justify-between bg-white">
                     <div>
-                      <p className="font-bold text-black">For Maps Nvocc - pro,</p>
+                      <p className="font-bold text-black">For {firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC Pro'},</p>
                       <div className="h-10"></div>
                       <p className="font-bold text-black">As Agents.</p>
                     </div>
@@ -2161,7 +2172,7 @@ CONTAINER IN LINER CUSTODY.`;
                   <p className="text-[10px] text-zinc-600 font-mono">Port of Loading: Mundra (INMUN) | Terminal: MICT</p>
                 </div>
                 <div className="border border-zinc-300 rounded p-3 mb-3 text-[11px] grid grid-cols-3 gap-2 bg-zinc-50 font-mono">
-                  <div><strong>Container No:</strong> {data.containerNumber || 'MSKU2345678'}</div>
+                  <div><strong>Container No:</strong> {data.containerNumber || 'MSKU2345671'}</div>
                   <div><strong>Vessel/Voy:</strong> {data.vessel || 'MSC JADE 437W'}</div>
                   <div><strong>Seal No:</strong> {data.seal || 'KL789412'}</div>
                   <div><strong>Capacity Utilized:</strong> {data.utilization || '92%'}</div>
@@ -2492,7 +2503,7 @@ CONTAINER IN LINER CUSTODY.`;
 
                 <div className="border-x-2 border-b-2 border-zinc-900 p-3 flex justify-between items-end text-[9px] text-zinc-600 bg-white">
                   <div>
-                    <span>Designated CFS: <strong>{data.cfsName || 'MUNDHRA CFS, MUNDRA PORT'}</strong></span><br />
+                    <span>Designated CFS: <strong>{data.cfsName || 'MUNDRA CFS, MUNDRA PORT'}</strong></span><br />
                     <span>Free Time: <strong>14 Calendar Days from Discharge</strong></span>
                   </div>
                   <div className="text-right">
@@ -2542,7 +2553,7 @@ CONTAINER IN LINER CUSTODY.`;
                   <div className="grid grid-cols-4 gap-3 bg-zinc-50 p-3 rounded border border-zinc-300 font-mono text-center">
                     <div>
                       <span className="text-[9px] text-zinc-500 font-sans block">Container No:</span>
-                      <strong className="text-zinc-950 text-xs">{data.containers?.[0]?.containerNumber || 'MSKU2345678'}</strong>
+                      <strong className="text-zinc-950 text-xs">{data.containers?.[0]?.containerNumber || 'MSKU2345671'}</strong>
                     </div>
                     <div>
                       <span className="text-[9px] text-zinc-500 font-sans block">Tare Weight:</span>

@@ -166,7 +166,7 @@ export const MOCK_EGM_CONSIGNMENTS: Record<string, EgmConsignmentDetail> = {
     consigneeName: 'SINGAPORE TEA IMPORTERS PTE LTD',
     consigneeAddress: 'Jurong Port Road, Singapore',
     containers: [
-      { containerNumber: 'MSKU2345678', sealNumber: 'MSK44109', sizeType: '40HC', grossWeightKg: 21200 }
+      { containerNumber: 'MSKU2345671', sealNumber: 'MSK44109', sizeType: '40HC', grossWeightKg: 21200 }
     ],
     packageCountAndType: '1,200 CARTONS',
     grossWeightKg: 21200,

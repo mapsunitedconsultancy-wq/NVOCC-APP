@@ -40,7 +40,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
         totalPackages: '1,100 Cartons',
         tareWeight: '3,880 KG',
         netCargo: '25,480 KG',
-        container: 'MSKU2345678'
+        container: 'MSKU2345671'
       }
     };
     addDocument(newDoc);

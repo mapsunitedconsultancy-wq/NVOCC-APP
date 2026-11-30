@@ -41,7 +41,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [placeOfDelivery, setPlaceOfDelivery] = useState(shipment?.placeOfDelivery || 'Hamburg Port CFS, Germany');
 
   // Cargo & Container
-  const [containerNumber, setContainerNumber] = useState(shipment?.containers[0]?.containerNumber || 'MSKU2345678');
+  const [containerNumber, setContainerNumber] = useState(shipment?.containers[0]?.containerNumber || 'MSKU2345671');
   const [sealNumber, setSealNumber] = useState(shipment?.containers[0]?.sealNumber || 'KL789412');
   const [equipmentType, setEquipmentType] = useState(shipment?.containers[0]?.equipmentType || "40'HC");
   const [packageCount, setPackageCount] = useState(shipment?.packagesCount?.toString() || '450');

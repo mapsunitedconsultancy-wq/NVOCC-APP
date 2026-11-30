@@ -143,7 +143,7 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
 
             <div className="grid grid-cols-2 gap-2 text-xs font-mono">
               {[
-                { code: 'MSKU2345678', line: 'Maersk Line' },
+                { code: 'MSKU2345671', line: 'Maersk Line' },
                 { code: 'MRKU8891234', line: 'Maersk Tank' },
                 { code: 'CMAU7712390', line: 'CMA CGM' },
                 { code: 'ONEU6629184', line: 'ONE Line' }
