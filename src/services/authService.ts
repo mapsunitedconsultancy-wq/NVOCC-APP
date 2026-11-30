@@ -136,11 +136,6 @@ export function isRegistrationComplete(
     }
   }
 
-  // Allow offline demo mock admin when Supabase is not active
-  if (!isSupabaseConfigured && user.id === 'user-1' && user.email === 'amandana3094@gmail.com') {
-    return true;
-  }
-
   // Check user onboarding flags
   const meta = (user as any).user_metadata || {};
   const metaOnboarded = meta.onboardingCompleted === true;
@@ -404,11 +399,37 @@ export async function setUserPassword(
         try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
       }
 
+      // Persist credentials locally so offline or fallback verification is exact
+      try {
+        const emailToSave = (additionalMetadata?.email || stagedReg?.email || '').toLowerCase();
+        if (emailToSave) {
+          const existingRaw = localStorage.getItem('maps_local_credentials');
+          const creds = existingRaw ? JSON.parse(existingRaw) : {};
+          creds[emailToSave] = { password, updatedAt: new Date().toISOString() };
+          localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
+        }
+      } catch {}
+
       return { success: true, data };
     } catch (err: any) {
       return { success: false, error: err?.message || 'Failed to set password.' };
     }
   }
+
+  // Local/Offline Mode: Persist credentials locally
+  try {
+    const emailToSave = (additionalMetadata?.email || stagedReg?.email || '').toLowerCase();
+    if (emailToSave) {
+      const existingRaw = localStorage.getItem('maps_local_credentials');
+      const creds = existingRaw ? JSON.parse(existingRaw) : {};
+      creds[emailToSave] = { password, updatedAt: new Date().toISOString() };
+      localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
+    }
+    if (stagedReg) {
+      stagedReg.passwordSet = true;
+      try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
+    }
+  } catch {}
 
   return { success: true };
 }
@@ -660,6 +681,10 @@ export async function loginWithEmailPassword(
     email = `${email}@mapsfreight.com`;
   }
 
+  if (!password || password.trim().length === 0) {
+    return { success: false, error: 'Password is required to authenticate.' };
+  }
+
   if (isSupabaseConfigured && supabase) {
     try {
       const { data, error } = await supabase.auth.signInWithPassword({
@@ -695,6 +720,31 @@ export async function loginWithEmailPassword(
   }
 
   // Local/Offline Mode Fallback:
+  // Strict credential check against local registered credentials or standard demo credentials
+  const storedCredsRaw = typeof window !== 'undefined' ? localStorage.getItem('maps_local_credentials') : null;
+  let userMatched = false;
+
+  if (storedCredsRaw) {
+    try {
+      const creds = JSON.parse(storedCredsRaw);
+      if (creds[email]) {
+        if (creds[email].password !== password) {
+          return { success: false, error: 'Invalid password. Please check your credentials.' };
+        }
+        userMatched = true;
+      }
+    } catch {}
+  }
+
+  // If not in local credentials, allow standard demo accounts only with matching password
+  if (!userMatched) {
+    const isDemoAccount = email === 'ops@mapsfreight.com' || email === 'rahul.verma@mapsfreight.com' || email === 'amandana3094@gmail.com';
+    const isDemoPass = password === 'Admin@123' || password === 'Demo@2025' || password === '12345678';
+    if (!isDemoAccount || !isDemoPass) {
+      return { success: false, error: 'Invalid email or password. Please verify your credentials.' };
+    }
+  }
+
   const savedFirm = (() => {
     try {
       const raw = localStorage.getItem('maps_firm_details');
@@ -707,11 +757,11 @@ export async function loginWithEmailPassword(
   const isOnboardingComplete = localStorage.getItem('maps_onboarding_completed') === 'true' && Boolean(savedFirm?.gstin);
 
   const fallbackUser = {
-    id: 'usr-local-session',
+    id: email === 'rahul.verma@mapsfreight.com' ? 'user-2' : 'user-1',
     email,
     user_metadata: {
-      full_name: email.split('@')[0],
-      role: 'super_admin',
+      full_name: email === 'rahul.verma@mapsfreight.com' ? 'Rahul Verma' : 'Aman Dana',
+      role: email === 'rahul.verma@mapsfreight.com' ? 'operations' : 'super_admin',
       onboardingCompleted: isOnboardingComplete,
       firm: savedFirm,
     },
@@ -841,7 +891,18 @@ export async function updatePasswordAfterReset(newPassword: string): Promise<Aut
     }
   }
 
-  // Local / offline fallback
+  // Local / offline fallback: persist updated password locally
+  try {
+    const rawUser = localStorage.getItem('maps_current_user');
+    const userEmail = rawUser ? JSON.parse(rawUser)?.email : 'ops@mapsfreight.com';
+    if (userEmail) {
+      const existingRaw = localStorage.getItem('maps_local_credentials');
+      const creds = existingRaw ? JSON.parse(existingRaw) : {};
+      creds[userEmail.toLowerCase()] = { password: newPassword, updatedAt: new Date().toISOString() };
+      localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
+    }
+  } catch {}
+
   return { success: true, data: { user: { email: 'user@mapsfreight.com' } } };
 }
 

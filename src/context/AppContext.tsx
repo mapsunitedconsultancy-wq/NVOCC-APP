@@ -486,12 +486,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      // If user presses back button to /login while signed in:
-      if (hasSession && (route.view === 'login' || route.view === 'register')) {
+      // If user navigates to /login or /register, allow them to stay on /login or /register
+      if (route.view === 'login' || route.view === 'register') {
         isPopStateRef.current = true;
-        setActiveViewState('dashboard');
+        setActiveViewState(route.view);
         setViewParamState(undefined);
-        window.history.replaceState({ view: 'dashboard' }, '', '/dashboard');
         return;
       }
 
@@ -593,16 +592,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
 
-      // If user is on /login and already fully registered, redirect to dashboard
-      if (activeView === 'login') {
-        const isRegistered = isRegistrationComplete(currentUser, firmDetails);
-        if (isRegistered) {
-          setActiveView('dashboard');
-        }
-      }
-      // CRITICAL: When activeView === 'register', NEVER redirect away automatically!
-      // The user is actively filling out the registration form (Password, Firm Details).
-      // They will be moved to the dashboard only upon completing registration.
+      // CRITICAL SECURITY FIX: When activeView is 'login' or 'register', NEVER redirect away automatically!
+      // The user must explicitly submit valid credentials on the login screen to enter the dashboard.
     }
   }, [isAuthenticated, activeView, setActiveView, currentUser, firmDetails, isPasswordRecovery]);
 
@@ -633,12 +624,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch (e) {
       console.warn('Sign out error:', e);
     }
-    setAuthSession(null);
+    setAuthSessionState(null);
     setIsAuthenticated(false);
     localStorage.removeItem('maps_supabase_session');
     localStorage.removeItem('maps_current_user');
     localStorage.removeItem('maps_onboarding_completed');
-    setActiveView('login');
+    try {
+      sessionStorage.clear();
+    } catch {}
+    setActiveViewState('login');
+    if (typeof window !== 'undefined') {
+      window.history.replaceState({ view: 'login' }, '', '/login');
+    }
     showToast('info', 'Signed Out', 'You have been securely signed out of your workspace.');
   };
 

@@ -316,28 +316,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
   };
 
   const handleDemoLogin = (role: 'super_admin' | 'operations') => {
-    setIsLoading(true);
     setErrorMessage(null);
-
-    // Fast-path evaluation credentials
     const demoEmail = role === 'super_admin' ? 'ops@mapsfreight.com' : 'rahul.verma@mapsfreight.com';
-    const demoName = role === 'super_admin' ? 'Aman Dana' : 'Rahul Verma';
-
-    setTimeout(() => {
-      updateCurrentUser({
-        name: demoName,
-        email: demoEmail,
-        role: role,
-        title: role === 'super_admin' ? 'Super Admin / Managing Director' : 'Senior Operations Executive'
-      });
-      setAuthSession(
-        { access_token: 'demo-session-token', user: { email: demoEmail, id: 'demo-user-id' } } as any,
-        { id: 'demo-user-id', email: demoEmail, user_metadata: { full_name: demoName, role } } as any
-      );
-      showToast('info', 'Demo Session Active', `Logged in as ${demoName} (${role.toUpperCase()})`);
-      setActiveView('dashboard');
-      setIsLoading(false);
-    }, 400);
+    setEmail(demoEmail);
+    setPassword('Admin@123');
+    showToast('info', 'Credentials Loaded', `Demo credentials for ${role === 'super_admin' ? 'Super Admin' : 'Operations'} filled into form. Please click Sign In to authenticate.`);
   };
 
   return (
@@ -507,9 +490,9 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="mt-6 pt-5 border-t border-[#1C2F4D]">
               <div className="flex items-center justify-between mb-2.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#6E6A64]">
-                  Instant Dev & Evaluation Access
+                  Pre-fill Demo Credentials
                 </span>
-                <span className="text-[10px] text-amber-400 font-medium">Bypass</span>
+                <span className="text-[10px] text-amber-400 font-medium">Auto-fill</span>
               </div>
               <div className="grid grid-cols-2 gap-2">
                 <button
