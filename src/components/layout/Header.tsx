@@ -21,10 +21,12 @@ import {
   User,
   Settings,
   SlidersHorizontal,
-  LogOut
+  LogOut,
+  Clock
 } from 'lucide-react';
 
 import { NotificationsCenter } from '../common/NotificationsCenter';
+import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
 
 interface HeaderProps {
   onOpenNewShipment: () => void;
@@ -69,6 +71,14 @@ export const Header: React.FC<HeaderProps> = ({
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showSearchResults, setShowSearchResults] = useState(false);
+  const [liveNow, setLiveNow] = useState<Date>(() => getSystemDate());
+
+  useEffect(() => {
+    const clockTimer = setInterval(() => {
+      setLiveNow(getSystemDate());
+    }, 1000);
+    return () => clearInterval(clockTimer);
+  }, []);
 
   const searchRef = useRef<HTMLDivElement>(null);
   const roleRef = useRef<HTMLDivElement>(null);
@@ -186,6 +196,17 @@ export const Header: React.FC<HeaderProps> = ({
             </button>
           </div>
         )}
+
+        {/* Live System Clock Pill */}
+        <div
+          className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] shrink-0"
+          title="Live Local System Date & Time"
+        >
+          <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+          <span>{formatDateStandard(liveNow)}</span>
+          <span className="text-[#6E6A64]">•</span>
+          <span className="text-emerald-400 tabular-nums">{formatSystemTime(liveNow, true)}</span>
+        </div>
 
         {/* Role Switcher Pill */}
         <div ref={roleRef} className="relative">

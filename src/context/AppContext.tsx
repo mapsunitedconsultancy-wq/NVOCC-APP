@@ -37,7 +37,15 @@ import {
   DEFAULT_ARRIVAL_NOTICE_CLAUSES
 } from '../data/phase3MockData';
 import { generateIndustryHblNumber } from '../utils/equipmentMaster';
-import { getCurrentFinancialYear } from '../utils/systemClock';
+import {
+  getCurrentFinancialYear,
+  formatSystemTimestamp,
+  formatDateStandard,
+  formatLocalDateTimeISO,
+  getSystemDateISO,
+  addDays,
+  getSystemDate
+} from '../utils/systemClock';
 import {
   EgmFiling,
   IgmRecord,
@@ -966,7 +974,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setManagedContainers(prev =>
       prev.map(c => {
         if (c.id === containerId || c.containerNumber === containerId) {
-          const nowStr = new Date().toISOString().slice(0, 16).replace('T', ' ');
+          const nowStr = formatLocalDateTimeISO().replace('T', ' ');
           const updatedHistory = [
             ...c.stageHistory,
             {
@@ -1000,6 +1008,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addContainer = (containerData: Partial<ManagedContainer>) => {
     const newId = `cntr-manual-${Date.now()}`;
+    const nowDate = getSystemDate();
+    const nowLocalStr = formatLocalDateTimeISO(nowDate).replace('T', ' ');
+    const freeDays = containerData.freeTimeDays || 7;
+    const freeEndLocalStr = formatLocalDateTimeISO(addDays(nowDate, freeDays)).replace('T', ' ');
     const newCntr: ManagedContainer = {
       id: newId,
       containerNumber: containerData.containerNumber || 'MSKU9999999',
@@ -1016,23 +1028,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       stageHistory: [
         {
           stage: containerData.currentStage || 'AT CFS',
-          timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+          timestamp: nowLocalStr,
           location: containerData.cfsName || 'Allcargo Logistics CFS, Mundra',
           updatedBy: currentUser.name
         }
       ],
       daysAtStage: 1,
-      freeTimeDays: containerData.freeTimeDays || 7,
-      freeTimeStart: new Date().toISOString().slice(0, 16).replace('T', ' '),
-      freeTimeEnd: new Date(Date.now() + (containerData.freeTimeDays || 7) * 86400000).toISOString().slice(0, 16).replace('T', ' '),
-      freeTimeHoursRemaining: (containerData.freeTimeDays || 7) * 24,
+      freeTimeDays: freeDays,
+      freeTimeStart: nowLocalStr,
+      freeTimeEnd: freeEndLocalStr,
+      freeTimeHoursRemaining: freeDays * 24,
       riskLevel: 'Safe',
       demurragePerDayINR: 7515,
       detentionPerDayINR: 4175,
       totalDemurrageAccruedINR: 0,
       cfsName: containerData.cfsName || 'Allcargo Logistics CFS, Mundra',
       cfsLocation: containerData.cfsLocation || 'Mundra Port, SEZ Zone',
-      cfsEntryDate: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      cfsEntryDate: nowLocalStr,
       cfsDays: 1,
       cfsChargesAccruedINR: 11200,
       cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
@@ -1071,7 +1083,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const newAlert: any = {
       id: `alt-${Date.now()}`,
       type: templateId.includes('72') ? '72H_ALERT' : templateId.includes('48') ? '48H_ALERT' : templateId.includes('24') ? '24H_ALERT' : 'OVERDUE_ALERT',
-      timestamp: new Date().toISOString().slice(0, 16).replace('T', ' '),
+      timestamp: formatLocalDateTimeISO().replace('T', ' '),
       recipient: `${recipient} (${c.shipperName})`,
       recipientRole: 'Shipper',
       messagePreview,
@@ -1119,7 +1131,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setContainerControlInvoices(prev =>
       prev.map(inv =>
         inv.id === invoiceId
-          ? { ...inv, status: 'Paid', paidDate: new Date().toISOString().slice(0, 10), paymentMethod: 'RTGS / Bank Transfer' }
+          ? { ...inv, status: 'Paid', paidDate: getSystemDateISO(), paymentMethod: 'RTGS / Bank Transfer' }
           : inv
       )
     );
@@ -1290,8 +1302,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const { invoice, actions } = executeInvoiceCreationFromShipment(shipment, currentUser.name);
     setInvoices(prev => [invoice, ...prev]);
-    const now = new Date();
-    const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timestamp = formatSystemTimestamp();
     const audit: AuditLogItem = {
       id: 'aud-inv-' + Date.now(),
       timestamp,
@@ -1356,7 +1367,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             events: [
               {
                 id: 'tl-' + Date.now() + Math.random().toString().slice(2, 6),
-                timestamp: `${new Date().getDate()} Oct 2026`,
+                timestamp: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
                 title: `Carrier Vessel Delay (+${delayDays}d)`,
                 location: s.polName,
                 description: `Carrier schedule update. Vessel ${vesselName} delayed by ${delayDays} days. Revised ETA ${revisedEta}.`,
@@ -1375,8 +1386,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (result.alertMessages) {
       setCommunications(prev => [...result.alertMessages, ...prev]);
     }
-    const now = new Date();
-    const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timestamp = formatSystemTimestamp();
     const audit: AuditLogItem = {
       id: 'aud-delay-' + Date.now(),
       timestamp,
@@ -1444,8 +1454,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const sendMessage = (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => {
-    const now = new Date();
-    const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timestamp = formatSystemTimestamp();
     const newMsg: CommunicationMessage = {
       ...msg,
       id: 'msg-' + Date.now(),
@@ -1492,8 +1501,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const fileEgmWithIem = (id: string, iemNumber: string) => {
-    const now = new Date();
-    const filedAt = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const filedAt = formatSystemTimestamp();
     setEgmFilings(prev => prev.map(f => f.id === id ? {
       ...f,
       status: 'Filed',
@@ -1520,8 +1528,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const sendIgmArrivalNotices = (igmId: string) => {
     const target = igmRecords.find(r => r.id === igmId);
     if (!target) return;
-    const now = new Date();
-    const timeStr = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timeStr = formatSystemTimestamp();
 
     setIgmRecords(prev => prev.map(r => r.id === igmId ? {
       ...r,
@@ -1655,7 +1662,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = { ...j, ...updates };
         // Integration Path 11: CHA LEO -> Shipment timeline & status
         if ((updates.currentStage === 'Loaded' || updates.currentStage === 'LEO') && j.shipmentId) {
-          const nowStr = '15 Oct 2026 13:45';
+          const nowStr = formatSystemTimestamp();
           setShipments(sPrev => sPrev.map(shipment => {
             if (shipment.id === j.shipmentId) {
               const leoEvent: TimelineEvent = {
@@ -1700,7 +1707,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = { ...t, ...updates };
         // Integration Path 12: Trucking trip complete -> Shipment timeline & delivery advance
         if (updates.status === 'Completed' && t.shipmentId) {
-          const nowStr = '15 Oct 2026 16:30';
+          const nowStr = formatSystemTimestamp();
           setShipments(sPrev => sPrev.map(shipment => {
             if (shipment.id === t.shipmentId) {
               const podEvent: TimelineEvent = {
@@ -1751,8 +1758,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [approvalRules] = useState<ApprovalRule[]>(MOCK_APPROVAL_RULES);
 
   const createApprovalRequest = (req: Omit<ApprovalRequest, 'id' | 'requestedAt' | 'status'>) => {
-    const now = new Date();
-    const timeStr = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timeStr = formatSystemTimestamp();
     const newReq: ApprovalRequest = {
       ...req,
       id: 'appr-' + Date.now(),
@@ -1765,8 +1771,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const decideApprovalRequest = (id: string, status: 'Approved' | 'Rejected', decisionNotes: string) => {
-    const now = new Date();
-    const timeStr = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timeStr = formatSystemTimestamp();
 
     setApprovalRequests(prev => prev.map(r => r.id === id ? {
       ...r,
@@ -1829,7 +1834,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           id: 'roll-' + Date.now(),
           title: `Cargo Rolled (Attempt #${count})`,
           description: `Reason: ${reason}. Rolled from ${s.vesselName} to ${newVessel}. New ETD: ${newEtd}`,
-          timestamp: new Date().toISOString().slice(0, 10),
+          timestamp: getSystemDateISO(),
           location: s.polName,
           category: 'vessel' as const,
           source: 'MANUAL' as const,
@@ -2068,8 +2073,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const dispatchArrivalNotice = (id: string, channel: 'Email' | 'WhatsApp', recipient: string) => {
-    const now = new Date();
-    const sentAt = `${now.toISOString().slice(0, 10)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const sentAt = formatLocalDateTimeISO().replace('T', ' ');
     const logItem: ArrivalNoticeDispatchLog = {
       id: `dl-${Date.now()}-${Math.floor(Math.random() * 999)}`,
       channel,

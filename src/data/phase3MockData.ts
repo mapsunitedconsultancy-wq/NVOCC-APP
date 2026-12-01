@@ -1,5 +1,5 @@
 import { HBL, Sailing, ArrivalNoticeRecord } from '../types';
-import { addDaysFormatted, formatDateStandard, getSystemDate } from '../utils/systemClock';
+import { addDays, addDaysFormatted, formatDateStandard, getSystemDate, getSystemDateISO } from '../utils/systemClock';
 
 const sysDate = getSystemDate();
 
@@ -220,7 +220,7 @@ export const MOCK_SAILINGS: Sailing[] = [
     podCode: 'AEKLF',
     podName: 'KHOR FAKKAN, UAE',
     etd: addDaysFormatted(sysDate, -3),
-    atd: new Date(sysDate.getTime() - 3 * 86400000).toISOString().slice(0, 10),
+    atd: getSystemDateISO(addDays(sysDate, -3)),
     eta: addDaysFormatted(sysDate, 4),
     docCutoff: addDaysFormatted(sysDate, -5),
     vgmCutoff: addDaysFormatted(sysDate, -4),
@@ -242,7 +242,7 @@ export const MOCK_SAILINGS: Sailing[] = [
     podCode: 'DEHAM',
     podName: 'Hamburg (DEHAM)',
     etd: addDaysFormatted(sysDate, -6),
-    atd: new Date(sysDate.getTime() - 6 * 86400000).toISOString().slice(0, 10),
+    atd: getSystemDateISO(addDays(sysDate, -6)),
     eta: addDaysFormatted(sysDate, 18),
     docCutoff: addDaysFormatted(sysDate, -8),
     vgmCutoff: addDaysFormatted(sysDate, -7),

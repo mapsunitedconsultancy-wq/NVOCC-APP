@@ -386,7 +386,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       shippersLoadCountSeal: true,
       saidToContain: true,
       carrierName: carrierUpper,
-      signatoryName: `${currentUser.name} (Authorized Signatory)`
+      signatoryName: `${firmDetails?.legalName || 'MAPS NVOCC App'} (Authorized Signatory)`
     };
 
     addHBL(newHbl);

@@ -16,7 +16,13 @@ import type {
   AuditLogItem,
   Quotation
 } from '../types/index.ts';
-import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from './systemClock';
+import {
+  addDaysFormatted,
+  formatDateStandard,
+  formatSystemTimestamp,
+  getCurrentFinancialYear,
+  getSystemDate
+} from './systemClock';
 
 export interface AutomationResult {
   chainName: string;
@@ -48,8 +54,8 @@ export function executeShipmentCreationChain(
   parties: Party[],
   user: string = 'Aman Dana'
 ): AutomationResult {
-  const now = new Date();
-  const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const now = getSystemDate();
+  const timestamp = formatSystemTimestamp(now);
   const actions: string[] = [];
 
   actions.push(`1. Shipment ID ${shipment.id} locked with Indian FY 2024-25 sequencing`);
@@ -259,8 +265,8 @@ export function executeHblIssueChain(
   shipment?: Shipment,
   user: string = 'Aman Dana'
 ): AutomationResult {
-  const now = new Date();
-  const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const now = getSystemDate();
+  const timestamp = formatSystemTimestamp(now);
   const actions: string[] = [];
 
   actions.push(`1. HBL ${hbl.hblNumber} status moved from ${hbl.status} to ISSUED`);
@@ -310,9 +316,8 @@ export function executeInvoiceCreationFromShipment(
   shipment: Shipment,
   user: string = 'Aman Dana'
 ): { invoice: Invoice; actions: string[] } {
-  const now = new Date();
-  const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
-  const invoiceNumber = `MAPS/24-25/INV/${Math.floor(500 + Math.random() * 500)}`;
+  const now = getSystemDate();
+  const invoiceNumber = `MAPS/${getCurrentFinancialYear(now)}/INV/${Math.floor(500 + Math.random() * 500)}`;
 
   const isIntrastate = shipment.shipperGstin?.startsWith('24');
   const isExport = shipment.jobType === 'Export';
@@ -322,8 +327,8 @@ export function executeInvoiceCreationFromShipment(
     id: invoiceNumber,
     invoiceNumber,
     invoiceType: 'Tax Invoice',
-    invoiceDate: timestamp.split(' ')[0] + ' Oct 2026',
-    dueDate: '10 Nov 2026',
+    invoiceDate: formatDateStandard(now),
+    dueDate: addDaysFormatted(now, 15),
     shipmentId: shipment.id,
     hblId: shipment.hblNo,
     billToPartyId: shipment.shipperId,
@@ -389,8 +394,8 @@ export function executePaymentReceivedChain(
   actions: string[];
   auditLog: AuditLogItem;
 } {
-  const now = new Date();
-  const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const now = getSystemDate();
+  const timestamp = formatSystemTimestamp(now);
   const newAmountPaid = (invoice.amountPaid || 0) + amount;
   const newBalance = Math.max(0, invoice.grandTotal - newAmountPaid);
   const newStatus = newBalance === 0 ? 'Paid' : 'Partially Paid';
@@ -452,8 +457,8 @@ export function executeVesselDelayChain(
   alertMessages: CommunicationMessage[];
   actions: string[];
 } {
-  const now = new Date();
-  const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  const now = getSystemDate();
+  const timestamp = formatSystemTimestamp(now);
   const actions: string[] = [];
   const alertMessages: CommunicationMessage[] = [];
   const updatedShipmentIds: string[] = [];

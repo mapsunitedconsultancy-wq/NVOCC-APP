@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { DeliveryOrderItem } from '../../types';
 import { FileCheck, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, Ship, MapPin, Building2, Calendar, AlertCircle } from 'lucide-react';
+import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 
 interface CreateDeliveryOrderModalProps {
   isOpen: boolean;
@@ -58,13 +59,17 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [step, setStep] = useState(1);
   const [selectedShipmentId, setSelectedShipmentId] = useState(initialShipment?.id || '');
 
+  const defaultDoDate = formatDateDMY(getSystemDate());
+  const defaultArrivalDate = formatDateDMY(addDays(getSystemDate(), -3));
+  const defaultValidTillDate = formatDateDMY(addDays(getSystemDate(), 10));
+
   // DO Header Particulars - Point 06 Golden Import Defaults
   const [doNumber, setDoNumber] = useState('LANDOMUN3632026');
-  const [doDate, setDoDate] = useState('15-10-2026');
+  const [doDate, setDoDate] = useState(defaultDoDate);
   const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || 'LCSOHMUNSOH2600163');
-  const [blDate, setBlDate] = useState('02-09-2026');
+  const [blDate, setBlDate] = useState(() => formatDateDMY(addDays(getSystemDate(), -43)));
   const [vesselVoyage, setVesselVoyage] = useState(`${initialShipment?.vesselName || 'EUPHORIA'} / '${initialShipment?.voyageNumber || 'E603WMUN'}`);
-  const [arrivalDate, setArrivalDate] = useState('12-10-2026');
+  const [arrivalDate, setArrivalDate] = useState(defaultArrivalDate);
   const [loadPort, setLoadPort] = useState(initialShipment?.polName?.split(' ')[0] || 'SOHAR');
   const [dischargePort, setDischargePort] = useState(initialShipment?.podName?.split(' ')[0] || 'MUNDRA');
   const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState('MUNDRA');
@@ -100,7 +105,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       containerNumber: 'MSCU6678413',
       sealNumber: 'MSK-789013',
       sizeType: '40HC',
-      doValidTill: '25-10-2026',
+      doValidTill: defaultValidTillDate,
       selectedForDO: true
     }
   ]);
@@ -144,7 +149,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
           containerNumber: c.containerNumber,
           sealNumber: c.sealNumber,
           sizeType: c.equipmentType || '20GP',
-          doValidTill: '25-10-2026'
+          doValidTill: defaultValidTillDate
         }))
       );
       setTotalContainersSummary(
@@ -180,7 +185,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
         containerNumber: nextCntr,
         sealNumber: nextSeal,
         sizeType: '20GP',
-        doValidTill: '25-10-2026'
+        doValidTill: defaultValidTillDate
       }
     ]);
   };
@@ -246,7 +251,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       emptyReturnContact,
       emptyReturnEmail,
       status: 'Issued',
-      validTillDate: containers[0]?.doValidTill || '25-10-2026',
+      validTillDate: containers[0]?.doValidTill || defaultValidTillDate,
       paymentCleared: true,
       securityDepositINR
     };
@@ -437,7 +442,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={doDate}
                   onChange={e => setDoDate(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="15-10-2026"
+                  placeholder={defaultDoDate}
                 />
               </div>
 
@@ -474,7 +479,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={blDate}
                   onChange={e => setBlDate(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="02-09-2026"
+                  placeholder={blDate}
                 />
               </div>
             </div>
@@ -498,7 +503,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={arrivalDate}
                   onChange={e => setArrivalDate(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="12-10-2026"
+                  placeholder={defaultArrivalDate}
                 />
               </div>
 

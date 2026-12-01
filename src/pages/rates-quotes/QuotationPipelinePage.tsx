@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { SalesQuotation } from '../../types/v4Types';
 import { Shipment } from '../../types';
+import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 import {
   TrendingUp,
   Plus,
@@ -165,7 +166,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const [targetRateUSD, setTargetRateUSD] = useState('750');
   const [offeredRateUSD, setOfferedRateUSD] = useState('820');
   const [marginINR, setMarginINR] = useState('35000');
-  const [requiredByDate, setRequiredByDate] = useState('25-10-2026');
+  const [requiredByDate, setRequiredByDate] = useState(() => formatDateDMY(addDays(getSystemDate(), 10)));
   const [salesPerson, setSalesPerson] = useState<'Rahul Sharma' | 'Utsav Joshi' | 'Seema Patel' | 'Aman Dana'>('Rahul Sharma');
 
   // Filtered quotes
@@ -201,7 +202,7 @@ export const QuotationPipelinePage: React.FC = () => {
       targetRateUSD: targetRateUSD ? Number(targetRateUSD) : undefined,
       offeredRateUSD: Number(offeredRateUSD) || 800,
       marginINR: Number(marginINR) || 25000,
-      validTill: '15-11-2026',
+      validTill: formatDateDMY(addDays(getSystemDate(), 30)),
       requiredByDate,
       salesPerson,
       stage: 'RFQ Received',
@@ -209,8 +210,8 @@ export const QuotationPipelinePage: React.FC = () => {
       createdAt: 'Today',
       paymentTerms: 'Credit 30 Days',
       carrierOptions: [
-        { carrier: 'Unifeeder', transitDays: 4, baseFreightUSD: 740, surchargesUSD: 40, totalUSD: 780, validTill: '31-10-2026', frequency: '2 sailings/week' },
-        { carrier: 'DP World', transitDays: 5, baseFreightUSD: 760, surchargesUSD: 30, totalUSD: 790, validTill: '31-10-2026', frequency: 'Weekly' }
+        { carrier: 'Unifeeder', transitDays: 4, baseFreightUSD: 740, surchargesUSD: 40, totalUSD: 780, validTill: formatDateDMY(addDays(getSystemDate(), 16)), frequency: '2 sailings/week' },
+        { carrier: 'DP World', transitDays: 5, baseFreightUSD: 760, surchargesUSD: 30, totalUSD: 790, validTill: formatDateDMY(addDays(getSystemDate(), 16)), frequency: 'Weekly' }
       ]
     };
     addSalesQuotation(newQ);

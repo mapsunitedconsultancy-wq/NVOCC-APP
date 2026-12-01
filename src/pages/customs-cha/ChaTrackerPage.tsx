@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ChaJob } from '../../types/v4Types';
+import { formatDateDMY, formatSystemTimestamp } from '../../utils/systemClock';
 import {
   FileCheck,
   Search,
@@ -32,7 +33,7 @@ export const ChaTrackerPage: React.FC = () => {
   const [chaName, setChaName] = useState('Om Shanti Logistics CHA');
   const [chaContact, setChaContact] = useState('+91 94262 99120');
   const [shippingBillNumber, setShippingBillNumber] = useState('7619024');
-  const [shippingBillDate, setShippingBillDate] = useState('18-10-2026');
+  const [shippingBillDate, setShippingBillDate] = useState(() => formatDateDMY());
   const [scheme, setScheme] = useState<ChaJob['scheme']>('RoDTEP');
   const [schemeReference, setSchemeReference] = useState('RODTEP-MORBI-8840');
 
@@ -48,8 +49,7 @@ export const ChaTrackerPage: React.FC = () => {
   const handleIcegateCheck = (job: ChaJob) => {
     showToast('info', 'Querying ICEGATE Portal', `Checking Shipping Bill ${job.shippingBillNumber} status...`);
     setTimeout(() => {
-      const now = new Date();
-      const timeStr = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+      const timeStr = formatSystemTimestamp();
       updateChaJob(job.id, {
         icegateStatus: 'LEO Granted / Loaded on Vessel',
         currentStage: 'Loaded',
