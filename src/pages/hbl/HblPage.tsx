@@ -33,6 +33,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedHblForWa, setSelectedHblForWa] = useState<HBL | null>(null);
   const [viewParticularsHbl, setViewParticularsHbl] = useState<HBL | null>(null);
+  const [expandedHblId, setExpandedHblId] = useState<string | null>(null);
 
   const rawFilteredHbls = hbls.filter(h => {
     const matchSearch =
@@ -188,9 +189,10 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               <tr>
                 <th className="p-3">HBL Number</th>
                 <th className="p-3">Status</th>
+                <th className="p-3">Containers (B-1)</th>
                 <th className="p-3">Shipper / Exporter</th>
                 <th className="p-3">Vessel & Voyage</th>
-                <th className="p-3">Routing (POL &rarr; POD)</th>
+                <th className="p-3">Routing (POL &rarr; POD &rarr; FPOD)</th>
                 <th className="p-3">Freight Term</th>
                 <th className="p-3 text-right">Freight (USD)</th>
                 <th className="p-3">Originals</th>
@@ -198,8 +200,12 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
-              {filteredHbls.map((hbl, idx) => (
-                <tr key={`${hbl.id || hbl.hblNumber}-${idx}`} className="hover:bg-[#16263F]/50 transition-colors">
+              {filteredHbls.map((hbl, idx) => {
+                const cntrCount = hbl.containers?.length || 1;
+                const isExpanded = expandedHblId === hbl.id;
+                return (
+                <React.Fragment key={`${hbl.id || hbl.hblNumber}-${idx}`}>
+                <tr className="hover:bg-[#16263F]/50 transition-colors">
                   <td className="p-3 font-bold text-[#E88B2A]">
                     <div className="flex items-center gap-1.5">
                       <span>{hbl.hblNumber}</span>
@@ -225,6 +231,19 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     </span>
                   </td>
 
+                  <td className="p-3 font-sans">
+                    <button
+                      type="button"
+                      onClick={() => setExpandedHblId(isExpanded ? null : hbl.id)}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[10px] font-bold text-[#E88B2A]"
+                      title="Expand container breakdown"
+                    >
+                      <Boxes className="w-3 h-3" />
+                      <span>{cntrCount} {cntrCount === 1 ? 'Box' : 'Boxes'}</span>
+                      <ChevronDown className={`w-3 h-3 transition-transform ${isExpanded ? 'rotate-180' : ''}`} />
+                    </button>
+                  </td>
+
                   <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
                     {hbl.shipperName}
                     <span className="text-[10px] text-[#A8A299] block font-normal truncate">
@@ -237,10 +256,14 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     <span className="text-[10px] text-[#A8A299] block">Voy: {hbl.voyageNo}</span>
                   </td>
 
-                  <td className="p-3 font-sans">
-                    <span className="text-[#F4EFE6]">{hbl.portOfLoading.split(',')[0]}</span> &rarr;{' '}
-                    <span className="text-sky-400 font-bold">{hbl.portOfDischarge.split(',')[0]}</span>
-                    <span className="text-[10px] text-[#A8A299] block">{hbl.placeOfDelivery.split(',')[0]}</span>
+                  <td className="p-3 font-sans max-w-[210px]">
+                    <div className="truncate">
+                      <span className="text-[#F4EFE6]">{hbl.portOfLoading.split(',')[0]}</span> &rarr;{' '}
+                      <span className="text-sky-400 font-bold">{hbl.portOfDischarge.split(',')[0]}</span>
+                    </div>
+                    <span className="text-[10px] text-emerald-400 block truncate">
+                      FPOD: {hbl.fpodName || hbl.placeOfDelivery}
+                    </span>
                   </td>
 
                   <td className="p-3 font-sans text-zinc-300">
@@ -309,7 +332,32 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     </div>
                   </td>
                 </tr>
-              ))}
+                {isExpanded && (
+                  <tr className="bg-[#0B1526]">
+                    <td colSpan={10} className="p-3 border-t border-[#1C2D4A]">
+                      <div className="grid grid-cols-1 md:grid-cols-2 gap-2 text-[11px] font-sans">
+                        <div className="space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-[#E88B2A]">Container Manifest ({cntrCount})</span>
+                          {(hbl.containers && hbl.containers.length > 0 ? hbl.containers : [{ containerNumber: hbl.containerAndSeals.split('\n')[0], containerType: "40'HC", sealNumber: 'VERIFIED', grossWeightKg: hbl.grossWeightKg, vgmKg: hbl.grossWeightKg + 3950 }]).map((c: any, cIdx: number) => (
+                            <div key={cIdx} className="flex items-center justify-between p-1.5 rounded bg-[#16263F] border border-[#26395A] font-mono">
+                              <span className="text-[#F4EFE6] font-bold">{c.containerNumber} ({c.containerType})</span>
+                              <span className="text-[#A8A299]">Seal: {c.sealNumber}</span>
+                              <span className="text-emerald-400">VGM: {(c.vgmKg || c.grossWeightKg || 0).toLocaleString()} KG</span>
+                            </div>
+                          ))}
+                        </div>
+                        <div className="p-2 rounded bg-[#16263F] border border-[#26395A] space-y-1">
+                          <span className="text-[10px] font-bold uppercase text-sky-400 block">Structured Cargo & Destination Terms</span>
+                          <p className="text-[#F4EFE6]"><strong>HS Codes:</strong> {hbl.hsCodes?.join(', ') || '69089090'} • <strong>Free Days:</strong> {hbl.freeDaysText || '14 DAYS FREE DETENTION'}</p>
+                          <p className="text-[#A8A299]"><strong>Shipping Bills:</strong> {hbl.shippingBills?.map(s => s.sbNo).join(', ') || 'On File'} • <strong>Slot Operator:</strong> {hbl.slotOperatorName || 'Carrier Direct'}</p>
+                        </div>
+                      </div>
+                    </td>
+                  </tr>
+                )}
+                </React.Fragment>
+                );
+              })}
             </tbody>
           </table>
         </div>
@@ -358,10 +406,25 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               </div>
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1">
-                <span className="text-[10px] text-[#A8A299] font-bold uppercase block">Container & Seal Particulars</span>
-                <p className="font-mono text-[#E88B2A] font-bold">{viewParticularsHbl.containerAndSeals}</p>
+                <span className="text-[10px] text-[#A8A299] font-bold uppercase block">Container & Seal Particulars ({viewParticularsHbl.containers?.length || 1} Container(s))</span>
+                {viewParticularsHbl.containers && viewParticularsHbl.containers.length > 0 ? (
+                  <div className="space-y-1 my-1">
+                    {viewParticularsHbl.containers.map((c, idx) => (
+                      <div key={idx} className="flex justify-between font-mono text-[11px] bg-[#0F1D33] px-2 py-1 rounded border border-[#26395A]">
+                        <span className="text-[#E88B2A] font-bold">{c.containerNumber} ({c.containerType})</span>
+                        <span className="text-[#A8A299]">Seal: {c.sealNumber}</span>
+                        <span className="text-emerald-400">Gross: {(c.grossWeightKg || 0).toLocaleString()} KG | VGM: {(c.vgmKg || 0).toLocaleString()} KG</span>
+                      </div>
+                    ))}
+                  </div>
+                ) : (
+                  <p className="font-mono text-[#E88B2A] font-bold">{viewParticularsHbl.containerAndSeals}</p>
+                )}
                 <p className="text-[#F4EFE6]">{viewParticularsHbl.packageCountAndType} • {viewParticularsHbl.cargoDescription}</p>
                 <p className="font-mono text-[#A8A299]">Gross Weight: {viewParticularsHbl.grossWeightKg.toLocaleString()} KG • Volume: {viewParticularsHbl.measurementCbm} CBM</p>
+                {viewParticularsHbl.freeDaysText && (
+                  <p className="font-mono text-emerald-400 text-[11px] pt-1">Free Time: {viewParticularsHbl.freeDaysText}</p>
+                )}
               </div>
             </div>
 
@@ -390,7 +453,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           recipientName={selectedHblForWa.shipperName}
           shipmentId={selectedHblForWa.shipmentId}
           docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
-          defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by MAPS Freight Solutions.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${selectedHblForWa.portOfLoading} ➔ ${selectedHblForWa.portOfDischarge}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nYou can track and download your verified HBL document here:\nhttps://mapsnvocc.in/tracking/${selectedHblForWa.shipmentId}\n\nWarm regards,\n*MAPS Freight Solutions Pvt Ltd, Gandhidham*`}
+          defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || 'Carrier'}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${selectedHblForWa.portOfLoading} ➔ ${selectedHblForWa.portOfDischarge}${selectedHblForWa.fpodName ? ` ➔ ${selectedHblForWa.fpodName}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nYou can track and download your verified HBL document here:\nhttps://mapsnvocc.in/tracking/${selectedHblForWa.shipmentId}\n\nWarm regards,\n*${firmDetails?.legalName || 'Carrier'}*`}
         />
       )}
     </div>

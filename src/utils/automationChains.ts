@@ -16,6 +16,7 @@ import type {
   AuditLogItem,
   Quotation
 } from '../types/index.ts';
+import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from './systemClock';
 
 export interface AutomationResult {
   chainName: string;
@@ -100,7 +101,9 @@ export function executeShipmentCreationChain(
   actions.push(`2. Draft HBL ${hblNumber} auto-generated with 95% shipment fields pre-filled`);
 
   // 2. Auto-create Draft Invoice
-  const invoiceNumber = `MAPS/24-25/INV/${Math.floor(200 + Math.random() * 800)}`;
+  const fy = getCurrentFinancialYear();
+  const sysNow = getSystemDate();
+  const invoiceNumber = `MAPS/${fy}/INV/${Math.floor(200 + Math.random() * 800)}`;
   const gstResult = calculateGST(
     shipment.totalRevenueINR,
     '24', // Gujarat origin (Gandhidham)
@@ -112,8 +115,8 @@ export function executeShipmentCreationChain(
     id: invoiceNumber,
     invoiceNumber,
     invoiceType: 'Tax Invoice',
-    invoiceDate: timestamp.split(' ')[0] + ' ' + timestamp.split(' ')[1] + ' 2026',
-    dueDate: '25 Nov 2026',
+    invoiceDate: formatDateStandard(sysNow),
+    dueDate: addDaysFormatted(sysNow, 15),
     shipmentId: shipment.id,
     hblId: hblNumber,
     billToPartyId: shipment.shipperId,

@@ -1,0 +1,501 @@
+import React, { useState } from 'react';
+import { useApp } from '../../context/AppContext';
+import { VgmDeclaration, EquipmentType } from '../../types';
+import { Modal } from '../../components/common/Modal';
+import { getEquipmentSpec, EQUIPMENT_MASTER } from '../../utils/equipmentMaster';
+import { validateISO6346 } from '../../utils/validators';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import {
+  Scale,
+  Plus,
+  ShieldCheck,
+  AlertTriangle,
+  Printer,
+  Send,
+  Search,
+  CheckCircle2,
+  XCircle,
+  Truck
+} from 'lucide-react';
+
+export const VgmPage: React.FC = () => {
+  const {
+    vgmDeclarations,
+    addVgmDeclaration,
+    updateVgmDeclaration,
+    shipments,
+    currentUser,
+    setActivePrintDoc,
+    showToast
+  } = useApp();
+
+  const [searchTerm, setSearchTerm] = useState('');
+  const [statusFilter, setStatusFilter] = useState<string>('ALL');
+  const [showCreateModal, setShowCreateModal] = useState(false);
+
+  // Form states
+  const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
+  const activeShipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
+
+  const [containerNumber, setContainerNumber] = useState(activeShipment?.containers?.[0]?.containerNumber || 'MSKU2345619');
+  const [equipmentType, setEquipmentType] = useState<EquipmentType>(activeShipment?.containers?.[0]?.equipmentType || "40'HC");
+  const [method, setMethod] = useState<'METHOD_1' | 'METHOD_2'>('METHOD_1');
+
+  const [weighbridgeReadingKg, setWeighbridgeReadingKg] = useState<number>(29430);
+  const [weighbridgeName, setWeighbridgeName] = useState('APSEZ Container Terminal Weighbridge #04, Mundra');
+  const [weighbridgeSlipNo, setWeighbridgeSlipNo] = useState(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`);
+
+  const [cargoWeightKg, setCargoWeightKg] = useState<number>(activeShipment?.grossWeight || 24900);
+  const [packingWeightKg, setPackingWeightKg] = useState<number>(580);
+  const [dunnageWeightKg, setDunnageWeightKg] = useState<number>(0);
+  const [signatoryName, setSignatoryName] = useState(currentUser.name);
+  const [signatoryDesignation, setSignatoryDesignation] = useState(currentUser.title || 'Authorized Weighing Officer');
+
+  const eqSpec = getEquipmentSpec(equipmentType);
+  const tareWeightKg = eqSpec.tareKg;
+  const maxGrossKg = eqSpec.maxGrossKg;
+
+  const computedVgmKg =
+    method === 'METHOD_1'
+      ? Number(weighbridgeReadingKg) || 0
+      : (Number(cargoWeightKg) || 0) + (Number(packingWeightKg) || 0) + (Number(dunnageWeightKg) || 0) + tareWeightKg;
+
+  const containerCheck = validateISO6346(containerNumber);
+  const exceedsMaxGross = computedVgmKg > maxGrossKg;
+  const belowTare = computedVgmKg <= tareWeightKg;
+  const expectedSum = (Number(cargoWeightKg) || 0) + tareWeightKg;
+  const varianceKg = method === 'METHOD_1' ? Math.abs(computedVgmKg - expectedSum) : 0;
+  const hasVarianceWarning = method === 'METHOD_1' && varianceKg > 500;
+
+  const handleShipmentChange = (sId: string) => {
+    setSelectedShipmentId(sId);
+    const shp = shipments.find(s => s.id === sId);
+    if (shp) {
+      const cntr = shp.containers?.[0];
+      const spec = getEquipmentSpec(cntr?.equipmentType || "40'HC");
+      setContainerNumber(cntr?.containerNumber || 'MSKU2345619');
+      setEquipmentType(spec.type);
+      setCargoWeightKg(shp.netWeight || shp.grossWeight || 22000);
+      setWeighbridgeReadingKg((shp.grossWeight || 22000) + spec.tareKg);
+    }
+  };
+
+  const handleSubmitVgm = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!containerCheck.isValid) {
+      showToast('error', 'Invalid Container Number', containerCheck.message);
+      return;
+    }
+    if (exceedsMaxGross) {
+      showToast('error', 'SOLAS Overload Blocked', `Declared VGM (${computedVgmKg.toLocaleString()} KG) exceeds ISO Max Gross Mass (${maxGrossKg.toLocaleString()} KG) for ${eqSpec.type}!`);
+      return;
+    }
+    if (belowTare) {
+      showToast('error', 'Invalid VGM Mass', `VGM (${computedVgmKg.toLocaleString()} KG) must exceed container tare weight (${tareWeightKg.toLocaleString()} KG).`);
+      return;
+    }
+
+    const newVgm: VgmDeclaration = {
+      id: `VGM-${new Date().getFullYear()}-${String(vgmDeclarations.length + 1).padStart(3, '0')}`,
+      shipmentId: selectedShipmentId,
+      hblNumber: activeShipment?.hblNo,
+      containerNumber: containerNumber.toUpperCase(),
+      equipmentType,
+      method,
+      cargoWeightKg: Number(cargoWeightKg) || 0,
+      packingWeightKg: method === 'METHOD_2' ? Number(packingWeightKg) || 0 : 0,
+      dunnageWeightKg: method === 'METHOD_2' ? Number(dunnageWeightKg) || 0 : 0,
+      tareWeightKg,
+      vgmWeightKg: computedVgmKg,
+      maxGrossKg,
+      varianceWarning: hasVarianceWarning ? `Variance of ${varianceKg.toLocaleString()} KG vs declared cargo+tare` : undefined,
+      weighbridgeName: method === 'METHOD_1' ? weighbridgeName : undefined,
+      weighbridgeSlipNo: method === 'METHOD_1' ? weighbridgeSlipNo : undefined,
+      weighbridgeDate: formatDateStandard(getSystemDate()),
+      signatoryName,
+      signatoryDesignation,
+      signedAt: formatDateStandard(getSystemDate()),
+      vgmCutoff: activeShipment?.vgmCutoff || formatDateStandard(getSystemDate()),
+      status: 'Verified'
+    };
+
+    addVgmDeclaration(newVgm);
+    setShowCreateModal(false);
+  };
+
+  const handleTransmitToLine = (vgm: VgmDeclaration) => {
+    const ackRef = `${vgm.containerNumber.slice(0, 4)}-VERMAS-${Math.floor(10000 + Math.random() * 89999)}`;
+    updateVgmDeclaration(vgm.id, {
+      status: 'Acknowledged',
+      submittedToLineAt: formatDateStandard(getSystemDate()),
+      lineAckRef: ackRef
+    });
+    showToast('success', 'VERMAS EDI Accepted', `Carrier acknowledged VGM for ${vgm.containerNumber} (Ref: ${ackRef}). Container cleared for vessel loading.`);
+  };
+
+  const filteredVgm = vgmDeclarations.filter(v => {
+    const term = searchTerm.toLowerCase();
+    const matchSearch =
+      v.containerNumber.toLowerCase().includes(term) ||
+      v.shipmentId.toLowerCase().includes(term) ||
+      (v.hblNumber || '').toLowerCase().includes(term) ||
+      (v.lineAckRef || '').toLowerCase().includes(term);
+    const matchStatus = statusFilter === 'ALL' || v.status === statusFilter;
+    return matchSearch && matchStatus;
+  });
+
+  const verifiedCount = vgmDeclarations.filter(v => v.status === 'Verified' || v.status === 'Submitted to Line' || v.status === 'Acknowledged').length;
+  const draftCount = vgmDeclarations.filter(v => v.status === 'Draft').length;
+
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
+              <Scale className="w-6 h-6 text-[#E88B2A]" />
+              SOLAS VGM (Verified Gross Mass) Control
+            </h1>
+            <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800">
+              SOLAS CH. VI REG. 2
+            </span>
+          </div>
+          <p className="text-xs text-[#A8A299] mt-0.5">
+            Mandatory export container weighing (Method 1 Weighbridge &amp; Method 2 Calculated + ISO Tare). Enforces Vessel Loading Gate.
+          </p>
+        </div>
+
+        <button
+          onClick={() => setShowCreateModal(true)}
+          className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+        >
+          <Plus className="w-4 h-4 stroke-[3]" />
+          File New VGM Declaration
+        </button>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Total VGM Filings</span>
+            <span className="text-xl font-bold font-mono text-[#F4EFE6]">{vgmDeclarations.length} Containers</span>
+          </div>
+          <Scale className="w-5 h-5 text-[#E88B2A]" />
+        </div>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Verified &amp; Cleared</span>
+            <span className="text-xl font-bold font-mono text-emerald-400">{verifiedCount} Ready to Load</span>
+          </div>
+          <CheckCircle2 className="w-5 h-5 text-emerald-400" />
+        </div>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Pending / Cut-off Risk</span>
+            <span className="text-xl font-bold font-mono text-amber-400">{draftCount} Action Needed</span>
+          </div>
+          <AlertTriangle className="w-5 h-5 text-amber-400" />
+        </div>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex items-center justify-between">
+          <div>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">DG Shipping Rule</span>
+            <span className="text-sm font-bold font-mono text-sky-400">Cargo + Tare ≤ ISO Max</span>
+          </div>
+          <ShieldCheck className="w-5 h-5 text-sky-400" />
+        </div>
+      </div>
+
+      {/* Search & Filter */}
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
+        <div className="relative flex-1 w-full sm:max-w-md">
+          <Search className="w-4 h-4 text-[#A8A299] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
+          <input
+            type="text"
+            value={searchTerm}
+            onChange={e => setSearchTerm(e.target.value)}
+            placeholder="Search container no, shipment ID, HBL, VERMAS ack..."
+            className="w-full bg-[#16263F] border border-[#26395A] rounded-lg pl-9 pr-3 py-1.5 text-xs text-[#F4EFE6]"
+          />
+        </div>
+        <select
+          value={statusFilter}
+          onChange={e => setStatusFilter(e.target.value)}
+          className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] font-semibold"
+        >
+          <option value="ALL">All VGM Statuses</option>
+          <option value="Draft">Draft (Loading Blocked)</option>
+          <option value="Verified">Verified</option>
+          <option value="Submitted to Line">Submitted to Line</option>
+          <option value="Acknowledged">Acknowledged (VERMAS OK)</option>
+        </select>
+      </div>
+
+      {/* Declarations Table */}
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs min-w-[920px]">
+            <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A] font-semibold uppercase text-[10px] tracking-wider">
+              <tr>
+                <th className="p-3">Container &amp; Size</th>
+                <th className="p-3">Shipment / HBL</th>
+                <th className="p-3">SOLAS Method</th>
+                <th className="p-3 text-right">Cargo + Packing</th>
+                <th className="p-3 text-right">ISO Tare</th>
+                <th className="p-3 text-right">Total VGM (KG)</th>
+                <th className="p-3">Status / Line Ack</th>
+                <th className="p-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1C2D4A] font-mono">
+              {filteredVgm.map(v => {
+                const cargoTotal = v.cargoWeightKg + (v.packingWeightKg || 0) + (v.dunnageWeightKg || 0);
+                return (
+                  <tr key={v.id} className="hover:bg-[#16263F]/50 transition-colors">
+                    <td className="p-3">
+                      <span className="font-bold text-[#E88B2A] block">{v.containerNumber}</span>
+                      <span className="text-[10px] text-[#A8A299] font-sans">
+                        {v.equipmentType} (Max {v.maxGrossKg.toLocaleString()} KG)
+                      </span>
+                    </td>
+                    <td className="p-3 font-sans">
+                      <span className="font-bold text-[#F4EFE6] block">{v.shipmentId}</span>
+                      <span className="text-[10px] text-[#A8A299] font-mono">{v.hblNumber || '—'}</span>
+                    </td>
+                    <td className="p-3 font-sans">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                        v.method === 'METHOD_1'
+                          ? 'bg-sky-950 text-sky-300 border-sky-800'
+                          : 'bg-purple-950 text-purple-300 border-purple-800'
+                      }`}>
+                        {v.method === 'METHOD_1' ? 'Method 1 (Weighbridge)' : 'Method 2 (Calculated)'}
+                      </span>
+                      {v.weighbridgeSlipNo && (
+                        <span className="block text-[10px] text-[#A8A299] font-mono mt-0.5">{v.weighbridgeSlipNo}</span>
+                      )}
+                    </td>
+                    <td className="p-3 text-right text-[#F4EFE6]">
+                      {cargoTotal.toLocaleString()} KG
+                    </td>
+                    <td className="p-3 text-right text-[#A8A299]">
+                      {v.tareWeightKg.toLocaleString()} KG
+                    </td>
+                    <td className="p-3 text-right font-bold text-emerald-400 text-sm">
+                      {v.vgmWeightKg.toLocaleString()} KG
+                    </td>
+                    <td className="p-3 font-sans">
+                      <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
+                        v.status === 'Acknowledged'
+                          ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                          : v.status === 'Submitted to Line' || v.status === 'Verified'
+                          ? 'bg-blue-950 text-blue-300 border-blue-800'
+                          : 'bg-amber-950 text-amber-300 border-amber-800'
+                      }`}>
+                        {v.status}
+                      </span>
+                      {v.lineAckRef && (
+                        <span className="block text-[10px] text-[#A8A299] font-mono mt-0.5">{v.lineAckRef}</span>
+                      )}
+                    </td>
+                    <td className="p-3 text-right font-sans">
+                      <div className="flex items-center justify-end gap-1.5">
+                        {v.status !== 'Acknowledged' && (
+                          <button
+                            onClick={() => handleTransmitToLine(v)}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-semibold text-[11px]"
+                          >
+                            <Send className="w-3 h-3" /> Send VERMAS EDI
+                          </button>
+                        )}
+                        <button
+                          onClick={() => setActivePrintDoc({ type: 'VGM', data: v })}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-[11px]"
+                        >
+                          <Printer className="w-3 h-3" /> VGM Cert
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Create VGM Modal */}
+      <Modal
+        isOpen={showCreateModal}
+        onClose={() => setShowCreateModal(false)}
+        title="Submit SOLAS Verified Gross Mass (VGM)"
+        subtitle="DG Shipping MSN 04/2016 compliant — Method 1 weighbridge or Method 2 cargo + tare calculation"
+        maxWidth="4xl"
+      >
+        <form onSubmit={handleSubmitVgm} className="space-y-4 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Shipment</label>
+              <select
+                value={selectedShipmentId}
+                onChange={e => handleShipmentChange(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              >
+                {shipments.map(s => (
+                  <option key={s.id} value={s.id}>{s.id} — {s.shipperName}</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Container No (ISO 6346)</label>
+              <input
+                type="text"
+                value={containerNumber}
+                onChange={e => setContainerNumber(e.target.value.toUpperCase())}
+                className={`w-full bg-[#16263F] border rounded-lg p-2 font-mono font-bold text-[#F4EFE6] ${containerCheck.isValid ? 'border-emerald-700' : 'border-rose-500'}`}
+              />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Equipment Type (ISO Tare)</label>
+              <select
+                value={equipmentType}
+                onChange={e => setEquipmentType(e.target.value as EquipmentType)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              >
+                {EQUIPMENT_MASTER.map(eq => (
+                  <option key={eq.isoCode} value={eq.type}>
+                    {eq.type} (Tare: {eq.tareKg} kg, Max: {eq.maxGrossKg} kg)
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          {/* Method Toggle */}
+          <div className="grid grid-cols-2 gap-3 p-1 bg-[#16263F] rounded-xl border border-[#26395A]">
+            <button
+              type="button"
+              onClick={() => setMethod('METHOD_1')}
+              className={`py-2 px-3 rounded-lg font-bold transition-colors ${method === 'METHOD_1' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'}`}
+            >
+              Method 1 — Calibrated Weighbridge
+            </button>
+            <button
+              type="button"
+              onClick={() => setMethod('METHOD_2')}
+              className={`py-2 px-3 rounded-lg font-bold transition-colors ${method === 'METHOD_2' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'}`}
+            >
+              Method 2 — Cargo + Packing + ISO Tare
+            </button>
+          </div>
+
+          {method === 'METHOD_1' ? (
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Weighbridge Reading (Total VGM KG)</label>
+                <input
+                  type="number"
+                  value={weighbridgeReadingKg}
+                  onChange={e => setWeighbridgeReadingKg(Number(e.target.value))}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono font-bold text-[#E88B2A]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Weighbridge Station</label>
+                <input
+                  type="text"
+                  value={weighbridgeName}
+                  onChange={e => setWeighbridgeName(e.target.value)}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Weighbridge Slip / Cert No</label>
+                <input
+                  type="text"
+                  value={weighbridgeSlipNo}
+                  onChange={e => setWeighbridgeSlipNo(e.target.value)}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+          ) : (
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Net Cargo Weight (KG)</label>
+                <input
+                  type="number"
+                  value={cargoWeightKg}
+                  onChange={e => setCargoWeightKg(Number(e.target.value))}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono font-bold text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Packing / Pallets (KG)</label>
+                <input
+                  type="number"
+                  value={packingWeightKg}
+                  onChange={e => setPackingWeightKg(Number(e.target.value))}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Lashing / Dunnage (KG)</label>
+                <input
+                  type="number"
+                  value={dunnageWeightKg}
+                  onChange={e => setDunnageWeightKg(Number(e.target.value))}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">ISO Tare ({eqSpec.isoCode})</label>
+                <input
+                  type="text"
+                  readOnly
+                  value={`${tareWeightKg.toLocaleString()} KG`}
+                  className="w-full bg-[#081220] border border-[#26395A] rounded p-2 font-mono text-sky-400 font-bold"
+                />
+              </div>
+            </div>
+          )}
+
+          {/* Live Calculation Banner */}
+          <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 ${
+            exceedsMaxGross || belowTare
+              ? 'bg-rose-950/60 border-rose-700 text-rose-200'
+              : hasVarianceWarning
+              ? 'bg-amber-950/60 border-amber-700 text-amber-200'
+              : 'bg-emerald-950/40 border-emerald-800 text-emerald-200'
+          }`}>
+            <div>
+              <span className="text-[10px] font-bold uppercase block">Computed Verified Gross Mass</span>
+              <span className="font-mono text-lg font-black">
+                {computedVgmKg.toLocaleString()} KG <span className="text-xs font-normal opacity-80">/ Max {maxGrossKg.toLocaleString()} KG</span>
+              </span>
+              {exceedsMaxGross && (
+                <p className="text-[11px] font-bold text-rose-300 mt-0.5 flex items-center gap-1">
+                  <XCircle className="w-3.5 h-3.5" /> REJECTED: Exceeds container ISO max gross mass ({maxGrossKg.toLocaleString()} KG)!
+                </p>
+              )}
+              {hasVarianceWarning && !exceedsMaxGross && (
+                <p className="text-[11px] font-semibold text-amber-300 mt-0.5 flex items-center gap-1">
+                  <AlertTriangle className="w-3.5 h-3.5" /> WARNING: Differs from cargo+tare ({expectedSum.toLocaleString()} KG) by {varianceKg.toLocaleString()} KG (&gt; 500 KG).
+                </p>
+              )}
+            </div>
+            <div className="flex gap-2">
+              <button
+                type="submit"
+                disabled={exceedsMaxGross || belowTare || !containerCheck.isValid}
+                className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold disabled:opacity-40 cursor-pointer"
+              >
+                Verify &amp; Save VGM
+              </button>
+            </div>
+          </div>
+        </form>
+      </Modal>
+    </div>
+  );
+};

@@ -1,8 +1,9 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { numberToWordsINR, formatINR } from '../../utils/formatters';
+import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { Receipt, Plus, Trash2, ShieldCheck } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
@@ -11,7 +12,7 @@ interface CreateInvoiceModalProps {
 }
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
-  const { addInvoice, parties, shipments, currentUser, setActivePrintDoc } = useApp();
+  const { addInvoice, parties, shipments, numberingConfig, allocateNextDocNumber, setActivePrintDoc } = useApp();
 
   const shippers = parties.filter(p => p.type === 'Shipper');
 
@@ -22,9 +23,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const party = parties.find(p => p.id === selectedPartyId) || shippers[0];
   const shipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
 
-  const nextSeq = Math.floor(10 + Math.random() * 89);
-  const [invoiceNumber] = useState('MAPS/26-27/INV/938');
+  const previewPrefix = (numberingConfig.invoicePrefix || 'MAPS').replace(/\/+$/, '');
+  const previewNumber = `${previewPrefix}/${getCurrentFinancialYear()}/INV/${String(numberingConfig.invoiceNextSeq).padStart(3, '0')}`;
+  const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
   const [testStateMode, setTestStateMode] = useState<'Gujarat' | 'Maharashtra'>('Gujarat');
+
+  useEffect(() => {
+    if (isOpen) {
+      setInvoiceNumber(previewNumber);
+    }
+  }, [isOpen, previewNumber]);
 
   // Point 10: Line items
   const [lineItems, setLineItems] = useState<InvoiceLineItem[]>([
@@ -69,24 +77,26 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
   ]);
 
-  const subtotal = lineItems.reduce((sum, item) => sum + item.amount, 0); // 2,66,000
-  const totalGst = lineItems.reduce((sum, item) => sum + item.gstAmount, 0); // 3,240
+  const subtotal = Math.round(lineItems.reduce((sum, item) => sum + item.amount, 0));
+  const totalGst = Math.round(lineItems.reduce((sum, item) => sum + item.gstAmount, 0));
 
-  // Point 10: Auto-determine Intra-state (Gujarat Code 24: CGST + SGST) vs Inter-state (Maharashtra Code 27: IGST)
+  // Auto-determine Intra-state (Gujarat Code 24: CGST + SGST) vs Inter-state (IGST)
   const isIntraState = testStateMode === 'Gujarat';
   const partyState = testStateMode;
-  const cgstAmount = isIntraState ? 1620 : 0;
-  const sgstAmount = isIntraState ? 1620 : 0;
-  const igstAmount = isIntraState ? 0 : 3240;
-  const grandTotal = subtotal + totalGst; // 2,69,240
+  const cgstAmount = isIntraState ? Math.round(totalGst / 2) : 0;
+  const sgstAmount = isIntraState ? (totalGst - Math.round(totalGst / 2)) : 0;
+  const igstAmount = isIntraState ? 0 : totalGst;
+  const grandTotal = subtotal + totalGst;
 
   const handleSaveInvoice = (shouldPrint = true) => {
+    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber('INVOICE') : invoiceNumber;
+    const today = getSystemDate();
     const newInvoice: Invoice = {
-      id: invoiceNumber,
-      invoiceNumber,
+      id: finalInvNo,
+      invoiceNumber: finalInvNo,
       invoiceType,
-      invoiceDate: '15 Oct 2026',
-      dueDate: '30 Oct 2026',
+      invoiceDate: formatDateStandard(today),
+      dueDate: addDaysFormatted(today, 15),
       shipmentId: shipment?.id,
       hblId: shipment?.hblNo,
       referenceNo: shipment?.referenceNo,

@@ -32,11 +32,12 @@ export type ShipmentStatus =
   | 'delayed'
   | 'cancelled';
 
-export type Incoterm = 'FOB' | 'CIF' | 'CFR' | 'EXW' | 'DDP' | 'DAP' | 'FCA';
+export type Incoterm = 'EXW' | 'FCA' | 'CPT' | 'CIP' | 'DAP' | 'DPU' | 'DDP' | 'FAS' | 'FOB' | 'CFR' | 'CIF';
 export type EquipmentType = 
   | "20'GP" 
   | "40'GP" 
   | "40'HC" 
+  | "45'HC"
   | "20'RF" 
   | "40'RF" 
   | "20'OT" 
@@ -45,6 +46,120 @@ export type EquipmentType =
   | "40'FR" 
   | "20'TK" 
   | "40'TK";
+
+export interface HblCommercialInvoice {
+  invoiceNo: string;
+  invoiceDate: string;
+  poNo?: string;
+  poDate?: string;
+}
+
+export interface HblShippingBill {
+  sbNo: string;
+  sbDate: string;
+  leoDate?: string;
+  scheme?: string;
+}
+
+export interface HblBatchSpec {
+  batchNo: string;
+  mfgDate?: string;
+  expiryDate?: string;
+  packingSpec?: string;
+}
+
+export type FreeDaysType =
+  | 'DETENTION_AT_DESTINATION'
+  | 'LINE_DETENTION_AT_DESTINATION'
+  | 'COMBINED_DEM_DET';
+
+export interface HblContainerItem {
+  id?: string;
+  hblId?: string;
+  containerNumber: string;
+  isoSizeType?: string;
+  containerType: string;
+  sealNumber: string;
+  tareKg?: number;
+  packageCount?: string | number;
+  packageDescription?: string;
+  grossWeightKg?: number;
+  netWeightKg?: number;
+  volumeCbm?: number;
+  vgmKg?: number;
+  vgmMethod?: 'Method 1' | 'Method 2' | 'METHOD_1' | 'METHOD_2';
+  cfsName?: string;
+  freeDays?: number;
+  freeDaysExpiry?: string;
+}
+
+export interface VgmDeclaration {
+  id: string;
+  shipmentId: string;
+  hblId?: string;
+  hblNumber?: string;
+  containerNumber: string;
+  equipmentType: EquipmentType;
+  method: 'METHOD_1' | 'METHOD_2';
+  cargoWeightKg: number;
+  packingWeightKg: number;
+  dunnageWeightKg: number;
+  tareWeightKg: number;
+  vgmWeightKg: number;
+  maxGrossKg: number;
+  varianceWarning?: string;
+  weighbridgeName?: string;
+  weighbridgeSlipNo?: string;
+  weighbridgeDate?: string;
+  signatoryName: string;
+  signatoryDesignation: string;
+  signedAt?: string;
+  submittedToLineAt?: string;
+  lineAckRef?: string;
+  vgmCutoff?: string;
+  status: 'Draft' | 'Verified' | 'Submitted to Line' | 'Acknowledged' | 'Rejected';
+}
+
+export interface VendorBill {
+  id: string;
+  billNumber: string;
+  vendorId?: string;
+  vendorName: string;
+  vendorGstin?: string;
+  costCategory: 'Ocean Freight' | 'THC' | 'CFS' | 'Transport' | 'CHA' | 'Detention' | 'Agent FX' | 'Co-Load' | 'Documentation' | 'Misc';
+  shipmentId: string;
+  hblNumber?: string;
+  containerNumber?: string;
+  billDate: string;
+  dueDate: string;
+  currency: 'INR' | 'USD' | 'EUR' | 'AED';
+  amount: number;
+  fxRate: number;
+  gstRate: number;
+  gstAmountINR: number;
+  totalAmountINR: number;
+  tdsSection?: '194C' | '194J' | '194I' | 'None';
+  tdsAmountINR?: number;
+  netPayableINR: number;
+  status: 'Draft' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed';
+  paidAmountINR: number;
+  paymentRef?: string;
+  notes?: string;
+}
+
+export interface DocumentNumberingConfig {
+  hblFormatMode: 'INDUSTRY' | 'SIMPLE';
+  hblPrefix: string;
+  hblSerialWidth: number;
+  hblNextSeq: number;
+  invoicePrefix: string;
+  invoiceNextSeq: number;
+  quotePrefix: string;
+  quoteNextSeq: number;
+  doPrefix: string;
+  doNextSeq: number;
+  resetYearly: boolean;
+}
 
 export interface ContainerItem {
   id: string;
@@ -55,7 +170,7 @@ export interface ContainerItem {
   cargoWeight: number; // in KG
   grossWeight: number; // in KG
   vgmWeight: number; // in KG
-  vgmMethod: 'SM1' | 'SM2';
+  vgmMethod: 'Method 1' | 'Method 2' | 'SM1' | 'SM2';
   vgmCertifier: string;
   vgmDate: string;
   currentLocation: string;
@@ -126,14 +241,22 @@ export interface Shipment {
 
   chaName?: string;
   transporterName?: string;
+  slotOperatorId?: string;
+  slotOperatorName?: string;
+  coloadFromPartyId?: string;
+  coloadFromPartyName?: string;
+  coloadToPartyId?: string;
+  coloadToPartyName?: string;
 
-  // Routing
+  // Routing (B-2: POD vs FPOD split)
   placeOfReceipt: string;
   polCode: string; // INMUN
   polName: string; // Mundra, India
   viaPort?: string;
-  podCode: string; // DEHAM
-  podName: string; // Hamburg, Germany
+  podCode: string; // AEKLF (Transhipment or Discharge Port)
+  podName: string; // Khor Fakkan, UAE
+  fpodCode?: string; // AEJEA (Final Port of Delivery)
+  fpodName?: string; // Jebel Ali, UAE
   placeOfDelivery: string;
 
   // Vessel & Carrier
@@ -154,21 +277,38 @@ export interface Shipment {
   vgmCutoff: string;
   docCutoff: string;
 
-  // Cargo
+  // Cargo & Structured Facts (B-4, B-9)
   cargoDescription: string;
   hsCode: string;
+  hsCodes?: string[];
   packagesCount: number;
   packageType: string;
   grossWeight: number; // KG
   netWeight: number; // KG
   volumeCbm: number;
   marksAndNumbers: string;
+  usesOfProduct?: string;
+  usedInIndustry?: string;
+  commodityClass?: 'GENERAL' | 'HAZARDOUS';
+  commercialInvoices?: HblCommercialInvoice[];
+  shippingBills?: HblShippingBill[];
+  batches?: HblBatchSpec[];
   isHazardous: boolean;
   unNumber?: string;
   dgClass?: string;
   carrierApprovalRef?: string;
   isTempControlled: boolean;
   targetTemp?: string;
+
+  // Credit Gate & Override (A-14)
+  creditCheckStatus?: 'Approved' | 'Advance Required' | 'Credit Hold' | 'Override Approved';
+  creditApprovedBy?: string;
+  creditOverrideAt?: string;
+
+  // Free Days Structured (B-5)
+  freeDaysQty?: number;
+  freeDaysType?: FreeDaysType;
+  freeDaysText?: string;
 
   // Indian Customs & Gate Compliance (Testing Pack)
   shippingBillNo?: string;
@@ -209,8 +349,12 @@ export interface HBL {
   placeOfReceipt: string;
   oceanVessel: string;
   voyageNo: string;
+  polCode?: string;
   portOfLoading: string;
+  podCode?: string;
   portOfDischarge: string;
+  fpodCode?: string;
+  fpodName?: string;
   placeOfDelivery: string;
   marksAndNumbers: string;
   containerAndSeals: string;
@@ -242,16 +386,27 @@ export interface HBL {
   asAgentsCarrier?: string;
   modesMeansOfTransport?: string;
   routePlaceOfTransport?: string;
-  containers?: {
-    containerNumber: string;
-    containerType: string;
-    sealNumber: string;
-    packageCount?: string | number;
-    packageDescription?: string;
-    grossWeightKg?: number;
-    netWeightKg?: number;
-    volumeCbm?: number;
-  }[];
+  // B-1 One-to-Many Containers
+  containers?: HblContainerItem[];
+  // B-4 & B-9 Structured Cargo Facts
+  hsCodes?: string[];
+  commercialInvoices?: HblCommercialInvoice[];
+  shippingBills?: HblShippingBill[];
+  batches?: HblBatchSpec[];
+  usesOfProduct?: string;
+  usedInIndustry?: string;
+  commodityClass?: 'GENERAL' | 'HAZARDOUS';
+  // B-5 Structured Free Days
+  freeDaysQty?: number;
+  freeDaysType?: FreeDaysType;
+  freeDaysText?: string;
+  // B-8 Slot Operator & Co-Loader
+  slotOperatorId?: string;
+  slotOperatorName?: string;
+  coloadFromPartyId?: string;
+  coloadFromPartyName?: string;
+  coloadToPartyId?: string;
+  coloadToPartyName?: string;
 }
 
 export interface MBL {
@@ -346,7 +501,7 @@ export interface Party {
   id: string;
   name: string;
   code: string;
-  type: 'Shipper' | 'Consignee' | 'Overseas Agent' | 'Shipping Agent' | 'Carrier' | 'CHA' | 'Transporter' | 'CFS Operator';
+  type: 'Shipper' | 'Consignee' | 'Overseas Agent' | 'Shipping Agent' | 'Carrier' | 'CHA' | 'Transporter' | 'CFS Operator' | 'Slot Operator' | 'Co-Loader';
   country: string;
   city: string;
   state?: string;
@@ -633,6 +788,95 @@ export interface ExportManifest {
   status: 'Draft' | 'Finalized' | 'Customs Lodged';
   isDgManifest?: boolean;
   consignments: ManifestItem[];
+}
+
+// ═══════════════════════════════════════════════════════════════
+// PHASE 3: SAILING HUB, TDR, IMPORT ARRIVAL NOTICE & CARGO MANIFEST
+// ═══════════════════════════════════════════════════════════════
+export interface Sailing {
+  id: string;
+  vesselName: string;
+  voyageNo: string;
+  carrierId?: string;
+  carrierName: string;
+  slotOperatorId?: string;
+  slotOperatorName: string;
+  polCode: string;
+  polName: string;
+  podCode: string;
+  podName: string;
+  etd: string;
+  atd?: string;
+  eta: string;
+  docCutoff: string;
+  vgmCutoff: string;
+  cyCutoff: string;
+  customsCutoff: string;
+  status: 'OPEN' | 'CLOSED' | 'SAILED' | 'MANIFESTED';
+  destinationAgentName?: string;
+  destinationAgentEmail?: string;
+  hblIds: string[];
+}
+
+export interface ArrivalNoticeChargeItem {
+  description: string;
+  amountINR: number;
+  gstRate: number;
+  gstAmountINR: number;
+  totalINR: number;
+}
+
+export interface ArrivalNoticeDispatchLog {
+  id: string;
+  channel: 'Email' | 'WhatsApp';
+  recipient: string;
+  sentAt: string;
+  sentBy: string;
+  status: 'Sent' | 'Delivered' | 'Acknowledged';
+}
+
+export interface ArrivalNoticeRecord {
+  id: string;
+  noticeDate: string;
+  hblNumber: string;
+  blDate: string;
+  mblNumber: string;
+  lineIgmNumber?: string;
+  itemNumber?: string;
+  vesselName: string;
+  voyageNo: string;
+  eta: string;
+  polName: string;
+  podName: string;
+  placeOfDelivery: string;
+  shipperName: string;
+  shipperAddress?: string;
+  consigneeName: string;
+  consigneeAddress: string;
+  consigneeGstin?: string;
+  consigneeIec?: string;
+  consigneeEmail?: string;
+  consigneePhone?: string;
+  notifyPartyName: string;
+  notifyPartyAddress?: string;
+  goodsDescription: string;
+  hsCodes: string[];
+  cfsName: string;
+  grantedFreeDays: number;
+  freeDaysExpiryDate: string;
+  containers: {
+    containerNumber: string;
+    sizeType: string;
+    sealNumber: string;
+    packagesText: string;
+    grossWeightKg: number;
+  }[];
+  charges: ArrivalNoticeChargeItem[];
+  totalPayableINR: number;
+  upiPaymentLink?: string;
+  customBodyClauses?: string[];
+  status: 'DRAFT' | 'SENT' | 'ACKNOWLEDGED';
+  dispatchLogs: ArrivalNoticeDispatchLog[];
 }
 
 export * from './v4Types';

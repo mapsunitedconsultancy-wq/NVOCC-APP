@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Boxes, Plus, Trash2, Printer, Check, AlertCircle, ArrowRight, X } from 'lucide-react';
 import { formatUSD, formatINR } from '../../utils/formatters';
+import { getEquipmentSpec } from '../../utils/equipmentMaster';
 
 export const ConsolidationPage: React.FC = () => {
   const { hbls, setActivePrintDoc, showToast } = useApp();
@@ -10,8 +11,9 @@ export const ConsolidationPage: React.FC = () => {
   // Container configuration - Point 07 Golden LCL Consolidation (Mundra -> Jebel Ali)
   const [containerNumber, setContainerNumber] = useState('GESU5522039');
   const [equipmentType, setEquipmentType] = useState<"20'GP" | "40'HC">("40'HC");
-  const maxWeightKg = equipmentType === "40'HC" ? 28600 : 26480;
-  const maxCbm = equipmentType === "40'HC" ? 76.4 : 33.2;
+  const eqSpec = getEquipmentSpec(equipmentType);
+  const maxWeightKg = eqSpec.maxPayloadKg;
+  const maxCbm = eqSpec.nominalCbm;
 
   // LCL items in this consolidation - Exactly 3 Morbi shippers
   const [items, setItems] = useState([

@@ -4,8 +4,10 @@ import { Modal } from '../../components/common/Modal';
 import { Shipment, ContainerItem, Incoterm } from '../../types';
 import { MOCK_PORTS, MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
-import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert } from 'lucide-react';
+import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
+import { getEquipmentSpec } from '../../utils/equipmentMaster';
+import { addDaysFormatted, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
@@ -13,7 +15,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose }) => {
-  const { addShipment, parties, currentUser, showToast } = useApp();
+  const { addShipment, parties, currentUser, showToast, addAuditLog, createApprovalRequest } = useApp();
 
   const [step, setStep] = useState(1);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -26,19 +28,25 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [referenceNo, setReferenceNo] = useState('PO-9289');
   const [bookingNo, setBookingNo] = useState('MAEU-BKG-249289');
 
-  // Step 2: Parties
+  // Step 2: Parties & Slot Operator / Credit Check
   const shippers = parties.filter(p => p.type === 'Shipper');
   const consignees = parties.filter(p => p.type === 'Consignee');
   const carriers = parties.filter(p => p.type === 'Carrier');
+  const slotOperators = parties.filter(p => p.type === 'Slot Operator' || p.type === 'Carrier');
+  const coloaders = parties.filter(p => p.type === 'Co-Loader' || p.type === 'Overseas Agent');
 
   const [selectedShipperId, setSelectedShipperId] = useState(shippers[0]?.id || '');
   const [selectedConsigneeId, setSelectedConsigneeId] = useState(consignees[0]?.id || '');
   const [selectedCarrierId, setSelectedCarrierId] = useState(carriers[0]?.id || '');
+  const [slotOperatorName, setSlotOperatorName] = useState(slotOperators[0]?.name || '');
+  const [coloadFromName, setColoadFromName] = useState('');
+  const [creditResolution, setCreditResolution] = useState<'NONE' | 'ADVANCE' | 'OVERRIDE'>('NONE');
 
-  // Step 3: Route
+  // Step 3: Route (B-2 POD vs FPOD Split)
   const [placeOfReceipt, setPlaceOfReceipt] = useState('Morbi, Gujarat');
   const [polCode, setPolCode] = useState('INMUN');
   const [podCode, setPodCode] = useState('DEHAM');
+  const [fpodCode, setFpodCode] = useState('DEHAM');
   const [placeOfDelivery, setPlaceOfDelivery] = useState('Hamburg, Germany');
 
   // Step 4: Cargo & Containers
@@ -47,7 +55,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [packagesCount, setPackagesCount] = useState(1180);
   const [packageType, setPackageType] = useState('Bags on Pallets');
   const [grossWeight, setGrossWeight] = useState(25480);
-  const [volumeCbm, setVolumeCbm] = useState(67.0);
+  const [volumeCbm, setVolumeCbm] = useState(76.0);
   const [isHazardous, setIsHazardous] = useState(false);
   const [unNumber, setUnNumber] = useState('');
 
@@ -56,12 +64,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [equipmentType, setEquipmentType] = useState<any>("40'HC");
   const [sealNumber, setSealNumber] = useState('KL789412');
 
-  // Step 5: Vessel & Cutoffs
+  // Step 5: Vessel & Cutoffs (Dynamic System Dates)
+  const sysNow = getSystemDate();
   const [vesselName, setVesselName] = useState('MSC JADE');
   const [voyageNumber, setVoyageNumber] = useState('437W');
-  const [etd, setEtd] = useState('20 Oct 2026');
-  const [eta, setEta] = useState('22 Nov 2026');
-  const [cyCutoff, setCyCutoff] = useState('18 Oct 2026 18:00');
+  const [etd, setEtd] = useState(() => addDaysFormatted(sysNow, 5));
+  const [eta, setEta] = useState(() => addDaysFormatted(sysNow, 26));
+  const [cyCutoff, setCyCutoff] = useState(() => `${addDaysFormatted(sysNow, 3)} 18:00`);
 
   // Step 6: Charges
   const [freightUSD, setFreightUSD] = useState(2850);
@@ -71,12 +80,21 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [createHblDraft, setCreateHblDraft] = useState(true);
   const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
 
-  // Validation
+  // Validation & Equipment Spec
+  const eqSpec = getEquipmentSpec(equipmentType);
   const containerCheck = validateISO6346(containerNumber);
   const hsCheck = validateHSCode(hsCode);
-  const tareWeight = equipmentType.includes('40') ? 3880 : 2280;
-  const vgmWeight = grossWeight;
+  const tareWeight = eqSpec.tareKg;
+  const vgmWeight = grossWeight + tareWeight;
   const vgmCheck = validateVGM(vgmWeight, tareWeight);
+
+  // Credit Limit Check Calculation (A-14)
+  const activeShipper = shippers.find(s => s.id === selectedShipperId) || shippers[0];
+  const shipperLimit = activeShipper?.creditLimitINR ?? 5000000;
+  const shipperOutstanding = activeShipper?.outstandingBalanceINR ?? 0;
+  const bookingEstINR = Math.round(freightUSD * 84.5) + thcINR;
+  const availableCredit = shipperLimit - shipperOutstanding;
+  const isCreditBreached = availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit;
 
   const handleSave = () => {
     const nextSeq = Math.floor(1000 + Math.random() * 9000);
@@ -87,23 +105,24 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const carrier = parties.find(p => p.id === selectedCarrierId) || carriers[0];
     const pol = MOCK_PORTS.find(p => p.code === polCode) || MOCK_PORTS[0];
     const pod = MOCK_PORTS.find(p => p.code === podCode) || MOCK_PORTS[6];
+    const fpod = MOCK_PORTS.find(p => p.code === fpodCode) || pod;
 
     const containerItem: ContainerItem = {
       id: 'cntr-' + Date.now(),
       containerNumber: containerNumber.trim().toUpperCase(),
-      equipmentType,
+      equipmentType: eqSpec.type,
       sealNumber: sealNumber || 'TBD',
-      tareWeight: equipmentType.includes('40') ? 3880 : 2280,
+      tareWeight: eqSpec.tareKg,
       cargoWeight: grossWeight,
-      grossWeight: grossWeight + (equipmentType.includes('40') ? 3880 : 2280),
-      vgmWeight: grossWeight + (equipmentType.includes('40') ? 3880 : 2280),
-      vgmMethod: 'SM1',
+      grossWeight: grossWeight,
+      vgmWeight: grossWeight + eqSpec.tareKg,
+      vgmMethod: 'Method 1',
       vgmCertifier: 'Port Weighbridge',
-      vgmDate: '15 Oct 2026',
+      vgmDate: formatDateStandard(getSystemDate()),
       currentLocation: pol.name + ' CFS Yard',
       status: 'Booking Created',
       freeTimeDays: 14,
-      freeTimeExpiry: '06 Dec 2026',
+      freeTimeExpiry: addDaysFormatted(getSystemDate(), 45),
       demurragePerDay: 4800
     };
 
@@ -118,8 +137,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       serviceType,
       incoterm,
       status: 'booked',
-      statusLabel: 'Booked (Awaiting CFS)',
-      createdDate: '15 Oct 2026',
+      statusLabel: isCreditBreached && creditResolution === 'NONE' ? 'Credit Hold' : 'Booked (Awaiting CFS)',
+      createdDate: formatDateStandard(getSystemDate()),
       assignedTo: currentUser.name,
       shipperId: shipper.id,
       shipperName: shipper.name,
@@ -131,11 +150,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       consigneeCountry: consignee.country,
       agentId: 'agent-1',
       agentName: 'Hamburg Shipping Services GmbH',
+      slotOperatorName: slotOperatorName || undefined,
+      coloadFromPartyName: coloadFromName || undefined,
+      creditCheckStatus: !isCreditBreached ? 'Approved' : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? 'Advance Required' : 'Credit Hold',
+      creditApprovedBy: creditResolution === 'OVERRIDE' ? currentUser.name : undefined,
       placeOfReceipt,
       polCode: pol.code,
       polName: `${pol.name} Port, India`,
       podCode: pod.code,
-      podName: `${pod.name} Port, ${pod.country}`,
+      podName: `${pod.name}, ${pod.country}`,
+      fpodCode: fpod.code,
+      fpodName: `${fpod.name}, ${fpod.country}`,
       placeOfDelivery,
       carrierId: carrier.id,
       carrierName: carrier.name,
@@ -200,6 +225,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   };
 
   const handleNextStep = () => {
+    if (step === 2 && isCreditBreached && creditResolution === 'NONE') {
+      const msg = `Credit Hold (A-14): ${activeShipper?.name} is over credit limit (Available: ₹${availableCredit.toLocaleString('en-IN')}). Approve Credit Override or require 100% Advance Payment before continuing.`;
+      setStepError(msg);
+      showToast('error', 'Booking Credit Hold', 'Shipper exceeds credit limit. Override or Advance term required.');
+      return;
+    }
     if (step === 4) {
       if (!containerCheck.isValid) {
         setStepError(containerCheck.message || 'Wrong container check digit (must pass ISO 6346 validation).');
@@ -240,7 +271,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           <button
             type="button"
             onClick={() => setStepError(null)}
-            className="text-xs text-rose-300 hover:text-white underline font-semibold"
+            className="text-xs text-rose-300 hover:text-[#F4EFE6] underline font-semibold"
           >
             Dismiss
           </button>
@@ -385,7 +416,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Shipper (Indian Exporter)</label>
                 <select
                   value={selectedShipperId}
-                  onChange={e => setSelectedShipperId(e.target.value)}
+                  onChange={e => {
+                    setSelectedShipperId(e.target.value);
+                    setCreditResolution('NONE');
+                    setStepError(null);
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
                   {shippers.map(s => (
@@ -424,48 +459,132 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
             </div>
 
-            {/* Shipper Credit Limit & Financial Risk Gate */}
-            {(() => {
-              const currentShipper = shippers.find(s => s.id === selectedShipperId) || shippers[0];
-              if (!currentShipper) return null;
-              const limit = currentShipper.creditLimitINR || 5000000;
-              const outstanding = currentShipper.outstandingBalanceINR || 1285000;
-              const available = limit - outstanding;
-              const isOverLimit = available < 0;
+            {/* Slot Operator & Co-Loader (B-8) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 pt-1">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-medium">Slot Operator (B-8)</label>
+                <select
+                  value={slotOperatorName}
+                  onChange={e => setSlotOperatorName(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="">Direct Carrier Allocation</option>
+                  {slotOperators.map(so => (
+                    <option key={so.id} value={so.name}>{so.name}</option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-medium">Co-Loader Partner (Optional B-8)</label>
+                <select
+                  value={coloadFromName}
+                  onChange={e => setColoadFromName(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="">None (Direct NVOCC Slot)</option>
+                  {coloaders.map(cl => (
+                    <option key={cl.id} value={cl.name}>{cl.name}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
 
-              return (
-                <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3 ${
-                  isOverLimit ? 'bg-rose-950/40 border-rose-800' : 'bg-[#16263F] border-[#26395A]'
-                }`}>
-                  <div className="space-y-1">
+            {/* Shipper Credit Limit & Interactive Credit Hold Gate (A-14 / T-25) */}
+            {activeShipper && (
+              <div className={`p-3.5 rounded-xl border space-y-2.5 ${
+                isCreditBreached && creditResolution === 'NONE'
+                  ? 'bg-rose-950/50 border-rose-700'
+                  : creditResolution !== 'NONE'
+                  ? 'bg-amber-950/30 border-amber-700'
+                  : 'bg-[#16263F] border-[#26395A]'
+              }`}>
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <div>
                     <span className="font-bold text-xs text-[#F4EFE6] flex items-center gap-2">
-                      <span>Shipper Credit Exposure Check:</span>
+                      <span>Shipper Credit Exposure Check (A-14):</span>
                       <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold ${
-                        isOverLimit ? 'bg-rose-900 text-rose-200' : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                        !isCreditBreached
+                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                          : creditResolution === 'OVERRIDE'
+                          ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                          : creditResolution === 'ADVANCE'
+                          ? 'bg-sky-950 text-sky-300 border border-sky-700'
+                          : 'bg-rose-900 text-rose-200 border border-rose-700'
                       }`}>
-                        {isOverLimit ? 'Credit Limit Exceeded' : 'Credit Approved (Safe)'}
+                        {!isCreditBreached
+                          ? 'Credit Approved (Safe)'
+                          : creditResolution === 'OVERRIDE'
+                          ? `Credit Override by ${currentUser.name}`
+                          : creditResolution === 'ADVANCE'
+                          ? 'Approved with 100% Advance'
+                          : 'HOLD — Credit Limit Exceeded'}
                       </span>
                     </span>
-                    <p className="text-[11px] text-[#A8A299]">
-                      Credit Limit: <strong className="text-[#F4EFE6] font-mono">₹{limit.toLocaleString('en-IN')}</strong> • Outstanding Due: <strong className="text-amber-400 font-mono">₹{outstanding.toLocaleString('en-IN')}</strong> • Available Buffer: <strong className="text-emerald-400 font-mono">₹{available.toLocaleString('en-IN')}</strong>
+                    <p className="text-[11px] text-[#A8A299] mt-1">
+                      Limit: <strong className="text-[#F4EFE6] font-mono">₹{shipperLimit.toLocaleString('en-IN')}</strong> • Outstanding: <strong className="text-amber-400 font-mono">₹{shipperOutstanding.toLocaleString('en-IN')}</strong> • Headroom: <strong className={`font-mono ${availableCredit < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>₹{availableCredit.toLocaleString('en-IN')}</strong> • Est. Booking: <strong className="text-[#F4EFE6] font-mono">₹{bookingEstINR.toLocaleString('en-IN')}</strong>
                     </p>
                   </div>
-                  {isOverLimit && (
-                    <span className="text-[10px] px-2.5 py-1 rounded-lg bg-rose-900/60 text-rose-200 border border-rose-700 font-semibold">
-                      Requires Approval Gate Override
-                    </span>
-                  )}
                 </div>
-              );
-            })()}
+
+                {isCreditBreached && (
+                  <div className="flex flex-wrap items-center gap-2 pt-2 border-t border-rose-800/40">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCreditResolution('ADVANCE');
+                        setStepError(null);
+                        showToast('info', 'Advance Term Selected', 'Booking unlocked on 100% Advance Payment basis.');
+                      }}
+                      className={`px-2.5 py-1 rounded text-[11px] font-bold border ${creditResolution === 'ADVANCE' ? 'bg-sky-600 text-white border-sky-400' : 'bg-[#0F1D33] text-sky-300 border-sky-700'}`}
+                    >
+                      Approve with 100% Advance
+                    </button>
+                    {(currentUser.role === 'super_admin' || currentUser.role === 'finance') ? (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setCreditResolution('OVERRIDE');
+                          setStepError(null);
+                          addAuditLog('Booking Credit Override', 'Shipments', activeShipper.id, `Credit override approved by ${currentUser.name} for ${activeShipper.name}`);
+                          showToast('warning', 'Manager Credit Override Granted', `Authorized by ${currentUser.name} and logged to Audit Trail.`);
+                        }}
+                        className={`px-2.5 py-1 rounded text-[11px] font-bold border ${creditResolution === 'OVERRIDE' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-[#0F1D33] text-amber-300 border-amber-700'}`}
+                      >
+                        Grant Credit Override ({currentUser.name})
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          createApprovalRequest({
+                            ruleId: 'rule-credit-hold',
+                            ruleTitle: 'Booking Credit Limit Hold Override',
+                            entityType: 'BOOKING_CREDIT_HOLD',
+                            entityId: activeShipper.id,
+                            entityReference: activeShipper.name,
+                            requestedBy: currentUser.name,
+                            requiredRole: 'finance',
+                            amountOrPercent: Math.abs(availableCredit),
+                            reason: `Shipper ${activeShipper.name} exceeded credit limit by ₹${Math.abs(availableCredit).toLocaleString('en-IN')}.`
+                          });
+                        }}
+                        className="px-2.5 py-1 rounded text-[11px] font-bold bg-[#0F1D33] text-amber-300 border border-amber-700"
+                      >
+                        Request Finance Approval Override
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            )}
           </div>
         )}
 
-        {/* STEP 3: Route */}
+        {/* STEP 3: Route (B-2 POD vs FPOD Split) */}
         {step === 3 && (
           <div className="space-y-4">
-            <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 3 — Routing & Port Pair</h4>
-            <div className="grid grid-cols-2 gap-4">
+            <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 3 — Multi-Port Routing &amp; Transhipment Split (B-2)</h4>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">Place of Receipt</label>
                 <input
@@ -488,7 +607,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 </select>
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Port of Discharge (POD)</label>
+                <label className="block text-[#A8A299] mb-1 font-medium">Port of Discharge (POD — Transhipment)</label>
                 <select
                   value={podCode}
                   onChange={e => setPodCode(e.target.value)}
@@ -500,7 +619,23 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 </select>
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Place of Delivery</label>
+                <label className="block text-emerald-400 font-semibold mb-1">Final Port of Delivery (FPOD)</label>
+                <select
+                  value={fpodCode}
+                  onChange={e => {
+                    setFpodCode(e.target.value);
+                    const p = MOCK_PORTS.find(pt => pt.code === e.target.value);
+                    if (p) setPlaceOfDelivery(`${p.name}, ${p.country}`);
+                  }}
+                  className="w-full bg-[#16263F] border border-emerald-700/60 rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
+                >
+                  {MOCK_PORTS.filter(p => p.country !== 'India').map(p => (
+                    <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
+                  ))}
+                </select>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[#A8A299] mb-1 font-medium">Place of Delivery (Final Destination / ICD / CFS)</label>
                 <input
                   type="text"
                   value={placeOfDelivery}
@@ -550,7 +685,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   <label className="block text-[#A8A299] mb-1 font-medium">Equipment Type</label>
                   <select
                     value={equipmentType}
-                    onChange={e => setEquipmentType(e.target.value)}
+                    onChange={e => {
+                      const val = e.target.value;
+                      setEquipmentType(val);
+                      const spec = getEquipmentSpec(val);
+                      if (spec.nominalCbm > 0) setVolumeCbm(spec.nominalCbm);
+                    }}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                   >
                     {MOCK_EQUIPMENTS.map(eq => (

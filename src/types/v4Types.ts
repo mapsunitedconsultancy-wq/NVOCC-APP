@@ -264,7 +264,7 @@ export interface ApprovalRequest {
   id: string;
   ruleId: string;
   ruleTitle: string;
-  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE';
+  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'BOOKING_CREDIT_HOLD' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE';
   entityId: string;
   entityReference: string;
   requestedBy: string;

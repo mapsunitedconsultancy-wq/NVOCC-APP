@@ -1,6 +1,8 @@
 import { ManagedContainer } from './types';
+import { CFS_TARIFF_MASTER, calculateCFSCharges } from './cfsTariffs';
+import { getEquipmentSpec } from '../../utils/equipmentMaster';
 
-export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
+const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
   // ══════════════════════════════════════════════════════════════════════════════
   // IMPORT CONTAINERS (10)
   // ══════════════════════════════════════════════════════════════════════════════
@@ -46,7 +48,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-imp-02',
-    containerNumber: 'MEDU9845210',
+    containerNumber: 'MEDU9845212',
     shipmentId: 'MAPS-240345',
     shipperName: 'Hamburg Industrial Tools GmbH',
     consigneeName: 'Balaji Exim Solutions',
@@ -76,15 +78,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 9240,
     cfsChargesBreakdown: { groundRent: 180, handling: 3200, documentation: 800, forklift: 2200, weighment: 500, specialSurcharges: 0, subtotal: 6880, gst18: 1238, total: 8118 },
-    publicTrackingToken: 'cct-MEDU9845210-02',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU9845210',
+    publicTrackingToken: 'cct-MEDU9845212-02',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU9845212',
     alertsSent: [],
     grossWeightKg: 21500,
     vgmWeightKg: 21500
   },
   {
     id: 'cntr-imp-03',
-    containerNumber: 'CMAU5521904',
+    containerNumber: 'CMAU5521900',
     shipmentId: 'MAPS-240348',
     shipperName: 'Le Havre Polymer SA',
     consigneeName: 'Apex Polyplast Ltd',
@@ -116,8 +118,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 4,
     cfsChargesAccruedINR: 19450,
     cfsChargesBreakdown: { groundRent: 1840, handling: 5800, documentation: 900, forklift: 2600, weighment: 600, specialSurcharges: 1100, subtotal: 12840, gst18: 2311, total: 15151 },
-    publicTrackingToken: 'cct-CMAU5521904-03',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU5521904',
+    publicTrackingToken: 'cct-CMAU5521900-03',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU5521900',
     alertsSent: [
       { id: 'alt-c3', type: '72H_ALERT', timestamp: '2026-10-16 11:20', recipient: '+91 98791 23450', recipientRole: 'Shipper', messagePreview: '72 hours free time remaining at PSA Ameya CFS', status: 'read' }
     ],
@@ -126,7 +128,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-imp-04',
-    containerNumber: 'HLXU4409123',
+    containerNumber: 'HLXU4409128',
     shipmentId: 'MAPS-240350',
     shipperName: 'Bremen Machinery Works',
     consigneeName: 'Maruti Minerals & Chemicals',
@@ -157,8 +159,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 6,
     cfsChargesAccruedINR: 12400,
     cfsChargesBreakdown: { groundRent: 1380, handling: 3200, documentation: 800, forklift: 2200, weighment: 500, specialSurcharges: 0, subtotal: 8080, gst18: 1454, total: 9534 },
-    publicTrackingToken: 'cct-HLXU4409123-04',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU4409123',
+    publicTrackingToken: 'cct-HLXU4409128-04',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU4409128',
     alertsSent: [
       { id: 'alt-h4', type: '48H_ALERT', timestamp: '2026-10-16 16:40', recipient: '+91 98251 90812', recipientRole: 'Shipper', messagePreview: 'URGENT: 36 hours left before demurrage starts', status: 'read' }
     ],
@@ -167,7 +169,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-imp-05',
-    containerNumber: 'CSNU8812095',
+    containerNumber: 'CSNU8812090',
     shipmentId: 'MAPS-240352',
     shipperName: 'Shanghai Silk & Agro Ltd',
     consigneeName: 'Sun Agro Exports',
@@ -198,8 +200,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 13,
     cfsChargesAccruedINR: 28400,
     cfsChargesBreakdown: { groundRent: 7950, handling: 5300, documentation: 830, forklift: 2300, weighment: 550, specialSurcharges: 0, subtotal: 16930, gst18: 3047, total: 19977 },
-    publicTrackingToken: 'cct-CSNU8812095-05',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CSNU8812095',
+    publicTrackingToken: 'cct-CSNU8812090-05',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CSNU8812090',
     alertsSent: [
       { id: 'alt-cs5', type: '24H_ALERT', timestamp: '2026-10-17 08:30', recipient: '+91 98980 54120', recipientRole: 'Shipper', messagePreview: 'FINAL REMINDER: 12 hours until demurrage starts', status: 'action_taken' }
     ],
@@ -248,7 +250,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-imp-07',
-    containerNumber: 'MSKU7712304',
+    containerNumber: 'MSKU7712300',
     shipmentId: 'MAPS-240358',
     shipperName: 'Antwerp Speciality Resins',
     consigneeName: 'Royal Pipes & Fittings',
@@ -280,15 +282,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 3,
     cfsChargesAccruedINR: 16500,
     cfsChargesBreakdown: { groundRent: 1020, handling: 5250, documentation: 820, forklift: 2200, weighment: 520, specialSurcharges: 0, subtotal: 9810, gst18: 1765, total: 11575 },
-    publicTrackingToken: 'cct-MSKU7712304-07',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU7712304',
+    publicTrackingToken: 'cct-MSKU7712300-07',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU7712300',
     alertsSent: [],
     grossWeightKg: 25400,
     vgmWeightKg: 25400
   },
   {
     id: 'cntr-imp-08',
-    containerNumber: 'MEDU6612093',
+    containerNumber: 'MEDU6612095',
     shipmentId: 'MAPS-240360',
     shipperName: 'Genoa Marble & Granites SRL',
     consigneeName: 'Krishna Ceramics Pvt Ltd',
@@ -321,8 +323,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 4,
     cfsChargesAccruedINR: 11200,
     cfsChargesBreakdown: { groundRent: 820, handling: 3200, documentation: 800, forklift: 2200, weighment: 500, specialSurcharges: 0, subtotal: 7520, gst18: 1353, total: 8873 },
-    publicTrackingToken: 'cct-MEDU6612093-08',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU6612093',
+    publicTrackingToken: 'cct-MEDU6612095-08',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU6612095',
     alertsSent: [
       { id: 'alt-m8', type: 'GATE_OUT', timestamp: '2026-10-15 17:15', recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'Gated Out on Trailer GJ-12-AZ-4412 for delivery to Morbi', status: 'action_taken' }
     ],
@@ -331,7 +333,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-imp-09',
-    containerNumber: 'CMAU4432190',
+    containerNumber: 'CMAU4432199',
     shipmentId: 'MAPS-240362',
     shipperName: 'Marseille Industrial Pumps',
     consigneeName: 'Balaji Exim Solutions',
@@ -365,15 +367,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 5,
     cfsChargesAccruedINR: 15400,
     cfsChargesBreakdown: { groundRent: 1900, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 11200, gst18: 2016, total: 13216 },
-    publicTrackingToken: 'cct-CMAU4432190-09',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU4432190',
+    publicTrackingToken: 'cct-CMAU4432199-09',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU4432199',
     alertsSent: [],
     grossWeightKg: 24900,
     vgmWeightKg: 24900
   },
   {
     id: 'cntr-imp-10',
-    containerNumber: 'MSKU9921045',
+    containerNumber: 'MSKU9921043',
     shipmentId: 'MAPS-240365',
     shipperName: 'Valencia Ceramics Machinery SL',
     consigneeName: 'Krishna Ceramics Pvt Ltd',
@@ -404,8 +406,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 12,
     cfsChargesAccruedINR: 32800,
     cfsChargesBreakdown: { groundRent: 6900, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 16200, gst18: 2916, total: 19116 },
-    publicTrackingToken: 'cct-MSKU9921045-10',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU9921045',
+    publicTrackingToken: 'cct-MSKU9921043-10',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU9921043',
     alertsSent: [
       { id: 'alt-od1', type: 'OVERDUE_ALERT', timestamp: '2026-10-17 09:15', recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'DEMURRAGE ACTIVE: 3 days overdue, ₹22,500 accrued', status: 'replied' }
     ],
@@ -419,7 +421,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   // ══════════════════════════════════════════════════════════════════════════════
   {
     id: 'cntr-exp-01',
-    containerNumber: 'MSKU3312098',
+    containerNumber: 'MSKU3312097',
     shipmentId: 'MAPS-240370',
     shipperName: 'Krishna Ceramics Pvt Ltd',
     consigneeName: 'Gulf Ceramic Tile Emporium LLC',
@@ -449,15 +451,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 6500,
     cfsChargesBreakdown: { groundRent: 150, handling: 3500, documentation: 850, forklift: 1200, weighment: 550, specialSurcharges: 0, subtotal: 6250, gst18: 1125, total: 7375 },
-    publicTrackingToken: 'cct-MSKU3312098-exp1',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU3312098',
+    publicTrackingToken: 'cct-MSKU3312097-exp1',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU3312097',
     alertsSent: [],
     grossWeightKg: 21800,
     vgmWeightKg: 21800
   },
   {
     id: 'cntr-exp-02',
-    containerNumber: 'MRKU4412093',
+    containerNumber: 'MRKU4412099',
     shipmentId: 'MAPS-240371',
     shipperName: 'Balaji Exim Solutions',
     consigneeName: 'Jebel Ali General Trading',
@@ -487,15 +489,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 8200,
     cfsChargesBreakdown: { groundRent: 340, handling: 5250, documentation: 820, forklift: 2200, weighment: 520, specialSurcharges: 0, subtotal: 9130, gst18: 1643, total: 10773 },
-    publicTrackingToken: 'cct-MRKU4412093-exp2',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MRKU4412093',
+    publicTrackingToken: 'cct-MRKU4412099-exp2',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MRKU4412099',
     alertsSent: [],
     grossWeightKg: 26500,
     vgmWeightKg: 26500
   },
   {
     id: 'cntr-exp-03',
-    containerNumber: 'MEDU5512094',
+    containerNumber: 'MEDU5512091',
     shipmentId: 'MAPS-240372',
     shipperName: 'Apex Polyplast Ltd',
     consigneeName: 'Dammam Polymers LLC',
@@ -525,8 +527,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 5800,
     cfsChargesBreakdown: { groundRent: 180, handling: 3200, documentation: 800, forklift: 1100, weighment: 500, specialSurcharges: 0, subtotal: 5780, gst18: 1040, total: 6820 },
-    publicTrackingToken: 'cct-MEDU5512094-exp3',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU5512094',
+    publicTrackingToken: 'cct-MEDU5512091-exp3',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU5512091',
     alertsSent: [],
     grossWeightKg: 21900,
     vgmWeightKg: 21900
@@ -572,7 +574,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-exp-05',
-    containerNumber: 'CMAU7712091',
+    containerNumber: 'CMAU7712090',
     shipmentId: 'MAPS-240374',
     shipperName: 'Sun Agro Exports',
     consigneeName: 'Riyadh Foodstuff Trading Est',
@@ -603,8 +605,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 2,
     cfsChargesAccruedINR: 9800,
     cfsChargesBreakdown: { groundRent: 560, handling: 5400, documentation: 780, forklift: 2100, weighment: 500, specialSurcharges: 0, subtotal: 9340, gst18: 1681, total: 11021 },
-    publicTrackingToken: 'cct-CMAU7712091-exp5',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU7712091',
+    publicTrackingToken: 'cct-CMAU7712090-exp5',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU7712090',
     alertsSent: [],
     grossWeightKg: 27200,
     vgmWeightKg: 27200
@@ -689,7 +691,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-exp-08',
-    containerNumber: 'CSNU4412091',
+    containerNumber: 'CSNU4412095',
     shipmentId: 'MAPS-240377',
     shipperName: 'Krishna Ceramics Pvt Ltd',
     consigneeName: 'Singapore Tiles & Marble Pte Ltd',
@@ -721,15 +723,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 5900,
     cfsChargesBreakdown: { groundRent: 170, handling: 3250, documentation: 820, forklift: 1100, weighment: 520, specialSurcharges: 0, subtotal: 5860, gst18: 1054, total: 6914 },
-    publicTrackingToken: 'cct-CSNU4412091-exp8',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CSNU4412091',
+    publicTrackingToken: 'cct-CSNU4412095-exp8',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CSNU4412095',
     alertsSent: [],
     grossWeightKg: 21900,
     vgmWeightKg: 21900
   },
   {
     id: 'cntr-exp-09',
-    containerNumber: 'MSKU8812049',
+    containerNumber: 'MSKU8812048',
     shipmentId: 'MAPS-240378',
     shipperName: 'Balaji Exim Solutions',
     consigneeName: 'Colombo Ports Agency',
@@ -760,15 +762,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 11400,
     cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
-    publicTrackingToken: 'cct-MSKU8812049-exp9',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU8812049',
+    publicTrackingToken: 'cct-MSKU8812048-exp9',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU8812048',
     alertsSent: [],
     grossWeightKg: 26100,
     vgmWeightKg: 26100
   },
   {
     id: 'cntr-exp-10',
-    containerNumber: 'MEDU7712398',
+    containerNumber: 'MEDU7712397',
     shipmentId: 'MAPS-240379',
     shipperName: 'Apex Polyplast Ltd',
     consigneeName: 'Dubai Plastic Moulding LLC',
@@ -799,15 +801,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 5800,
     cfsChargesBreakdown: { groundRent: 180, handling: 3200, documentation: 800, forklift: 1100, weighment: 500, specialSurcharges: 0, subtotal: 5780, gst18: 1040, total: 6820 },
-    publicTrackingToken: 'cct-MEDU7712398-exp10',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU7712398',
+    publicTrackingToken: 'cct-MEDU7712397-exp10',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU7712397',
     alertsSent: [],
     grossWeightKg: 21400,
     vgmWeightKg: 21400
   },
   {
     id: 'cntr-exp-11',
-    containerNumber: 'CMAU9912048',
+    containerNumber: 'CMAU9912040',
     shipmentId: 'MAPS-240380',
     shipperName: 'Maruti Minerals & Chemicals',
     consigneeName: 'Doha Mineral Trading',
@@ -839,15 +841,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 4,
     cfsChargesAccruedINR: 17200,
     cfsChargesBreakdown: { groundRent: 1840, handling: 5800, documentation: 900, forklift: 2600, weighment: 600, specialSurcharges: 0, subtotal: 11740, gst18: 2113, total: 13853 },
-    publicTrackingToken: 'cct-CMAU9912048-exp11',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU9912048',
+    publicTrackingToken: 'cct-CMAU9912040-exp11',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU9912040',
     alertsSent: [],
     grossWeightKg: 27800,
     vgmWeightKg: 27800
   },
   {
     id: 'cntr-exp-12',
-    containerNumber: 'HLXU2210492',
+    containerNumber: 'HLXU2210498',
     shipmentId: 'MAPS-240381',
     shipperName: 'Sun Agro Exports',
     consigneeName: 'Muscat Agricultural Importers',
@@ -878,8 +880,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 4,
     cfsChargesAccruedINR: 8900,
     cfsChargesBreakdown: { groundRent: 800, handling: 3300, documentation: 830, forklift: 2300, weighment: 550, specialSurcharges: 0, subtotal: 7780, gst18: 1400, total: 9180 },
-    publicTrackingToken: 'cct-HLXU2210492-exp12',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU2210492',
+    publicTrackingToken: 'cct-HLXU2210498-exp12',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU2210498',
     alertsSent: [
       { id: 'alt-hl12', type: '24H_ALERT', timestamp: '2026-10-16 10:00', recipient: '+91 98980 54120', recipientRole: 'Shipper', messagePreview: '24 hours before export demurrage starts at terminal', status: 'action_taken' }
     ],
@@ -927,7 +929,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-exp-14',
-    containerNumber: 'MSKU1120492',
+    containerNumber: 'MSKU1120496',
     shipmentId: 'MAPS-240383',
     shipperName: 'Royal Pipes & Fittings',
     consigneeName: 'Sohar Steel & Pipes LLC',
@@ -958,15 +960,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 5,
     cfsChargesAccruedINR: 16800,
     cfsChargesBreakdown: { groundRent: 2340, handling: 5650, documentation: 880, forklift: 2500, weighment: 580, specialSurcharges: 1200, subtotal: 13150, gst18: 2367, total: 15517 },
-    publicTrackingToken: 'cct-MSKU1120492-exp14',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU1120492',
+    publicTrackingToken: 'cct-MSKU1120496-exp14',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU1120496',
     alertsSent: [],
     grossWeightKg: 26900,
     vgmWeightKg: 26900
   },
   {
     id: 'cntr-exp-15',
-    containerNumber: 'MEDU9921402',
+    containerNumber: 'MEDU9921400',
     shipmentId: 'MAPS-240384',
     shipperName: 'Krishna Ceramics Pvt Ltd',
     consigneeName: 'Kuwait Ceramic House',
@@ -997,8 +999,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 6,
     cfsChargesAccruedINR: 9800,
     cfsChargesBreakdown: { groundRent: 1200, handling: 3500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 8500, gst18: 1530, total: 10030 },
-    publicTrackingToken: 'cct-MEDU9921402-exp15',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU9921402',
+    publicTrackingToken: 'cct-MEDU9921400-exp15',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU9921400',
     alertsSent: [],
     grossWeightKg: 21700,
     vgmWeightKg: 21700
@@ -1009,7 +1011,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   // ══════════════════════════════════════════════════════════════════════════════
   {
     id: 'cntr-edge-01',
-    containerNumber: 'CSNU9920194',
+    containerNumber: 'CSNU9920191',
     shipmentId: 'MAPS-240390',
     shipperName: 'Shenzhen Hardware Exports',
     consigneeName: 'Balaji Exim Solutions',
@@ -1039,8 +1041,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 8,
     cfsChargesAccruedINR: 24500,
     cfsChargesBreakdown: { groundRent: 4180, handling: 5300, documentation: 830, forklift: 3450, weighment: 550, specialSurcharges: 2500, subtotal: 16810, gst18: 3025, total: 19835 },
-    publicTrackingToken: 'cct-CSNU9920194-edge1',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CSNU9920194',
+    publicTrackingToken: 'cct-CSNU9920191-edge1',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CSNU9920191',
     alertsSent: [],
     isHold: true,
     holdReason: 'Customs 100% Exam Hold: SIIB alert for tariff classification verification (Stuck 8 days).',
@@ -1050,7 +1052,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-edge-02',
-    containerNumber: 'MSKU4491024',
+    containerNumber: 'MSKU4491021',
     shipmentId: 'MAPS-240391',
     shipperName: 'Maruti Minerals & Chemicals',
     consigneeName: 'Felixstowe Chemical Traders UK',
@@ -1080,8 +1082,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 8,
     cfsChargesAccruedINR: 11200,
     cfsChargesBreakdown: { groundRent: 1630, handling: 3000, documentation: 750, forklift: 2000, weighment: 450, specialSurcharges: 0, subtotal: 7830, gst18: 1409, total: 9239 },
-    publicTrackingToken: 'cct-MSKU4491024-edge2',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU4491024',
+    publicTrackingToken: 'cct-MSKU4491021-edge2',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU4491021',
     alertsSent: [
       { id: 'alt-vd1', type: '24H_ALERT', timestamp: '2026-10-16 11:00', recipient: '+91 98251 90812', recipientRole: 'Shipper', messagePreview: 'Vessel delayed: Free time expiring while waiting for delayed mother vessel ETA', status: 'replied' }
     ],
@@ -1134,7 +1136,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-edge-04',
-    containerNumber: 'HLXU1109482',
+    containerNumber: 'HLXU1109488',
     shipmentId: 'MAPS-240393',
     shipperName: 'Aegis Chemical Industries',
     consigneeName: 'Antwerp Solvents Distribution',
@@ -1165,8 +1167,8 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 1,
     cfsChargesAccruedINR: 14800,
     cfsChargesBreakdown: { groundRent: 240, handling: 3300, documentation: 820, forklift: 2300, weighment: 550, specialSurcharges: 1650, subtotal: 8860, gst18: 1595, total: 10455 },
-    publicTrackingToken: 'cct-HLXU1109482-edge4',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU1109482',
+    publicTrackingToken: 'cct-HLXU1109488-edge4',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU1109488',
     alertsSent: [],
     notes: 'DG Declaration (IMO Multimodal Dangerous Goods Form) attached & verified by Port Fire Department.',
     grossWeightKg: 23200,
@@ -1174,7 +1176,7 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
   },
   {
     id: 'cntr-edge-05',
-    containerNumber: 'MEDU8820491',
+    containerNumber: 'MEDU8820499',
     shipmentId: 'MAPS-240394',
     shipperName: 'Wind Turbine Components India',
     consigneeName: 'Hamburg Offshore Wind Tech',
@@ -1204,11 +1206,40 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = [
     cfsDays: 2,
     cfsChargesAccruedINR: 23500,
     cfsChargesBreakdown: { groundRent: 980, handling: 5100, documentation: 780, forklift: 4200, weighment: 490, specialSurcharges: 3500, subtotal: 15050, gst18: 2709, total: 17759 },
-    publicTrackingToken: 'cct-MEDU8820491-edge5',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU8820491',
+    publicTrackingToken: 'cct-MEDU8820499-edge5',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU8820499',
     alertsSent: [],
     notes: 'Over-Height Cargo: Height 3.2m (Over-gauge 60cm). Lashing and tarpaulin certification completed.',
     grossWeightKg: 29500,
     vgmWeightKg: 29500
   }
 ];
+
+// Dynamically derive reproducible CFS tariff breakdown (A-17) and SOLAS VGM (A-12) for every container
+export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINERS.map(c => {
+  const matchedCfs =
+    CFS_TARIFF_MASTER.find(t => t.name.toLowerCase() === c.cfsName.toLowerCase()) ||
+    CFS_TARIFF_MASTER.find(t => c.cfsName.toLowerCase().includes(t.name.split(',')[0].toLowerCase())) ||
+    CFS_TARIFF_MASTER[0];
+
+  const calc = calculateCFSCharges({
+    cfsId: matchedCfs.id,
+    equipmentType: c.equipmentType,
+    cargoType: c.cargoType,
+    days: c.cfsDays || 1,
+    forkliftMoves: 2,
+    hasWeighment: true
+  });
+
+  const spec = getEquipmentSpec(c.equipmentType);
+  const cargoMass = c.grossWeightKg || 22000;
+  const derivedVgm = Math.min(spec.maxGrossKg, cargoMass + spec.tareKg);
+
+  return {
+    ...c,
+    cfsName: c.cfsName.replace(/Mundhra/g, 'Mundra'),
+    cfsChargesAccruedINR: calc.breakdown.total,
+    cfsChargesBreakdown: calc.breakdown,
+    vgmWeightKg: derivedVgm
+  };
+});

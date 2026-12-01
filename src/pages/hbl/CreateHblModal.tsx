@@ -1,8 +1,28 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
-import { HBL } from '../../types';
-import { FileText, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, Ship, Anchor, MapPin } from 'lucide-react';
+import {
+  HBL,
+  HblContainerItem,
+  HblShippingBill,
+  HblCommercialInvoice,
+  HblBatchSpec,
+  FreeDaysType
+} from '../../types';
+import {
+  FileText,
+  ArrowRight,
+  ArrowLeft,
+  ShieldCheck,
+  Printer,
+  Plus,
+  Trash2,
+  AlertCircle,
+  Check
+} from 'lucide-react';
+import { EQUIPMENT_MASTER, getEquipmentSpec, generateIndustryHblNumber } from '../../utils/equipmentMaster';
+import { validateISO6346 } from '../../utils/validators';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 
 interface CreateHblModalProps {
   isOpen: boolean;
@@ -10,50 +30,147 @@ interface CreateHblModalProps {
 }
 
 export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose }) => {
-  const { addHBL, shipments, currentUser, setActivePrintDoc, showToast } = useApp();
+  const {
+    addHBL,
+    shipments,
+    parties,
+    currentUser,
+    firmDetails,
+    numberingConfig,
+    allocateNextDocNumber,
+    setActivePrintDoc,
+    showToast
+  } = useApp();
 
   const [step, setStep] = useState(1);
   const [creationMode, setCreationMode] = useState<'shipment' | 'custom'>('shipment');
   const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
 
   const shipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
+  const slotOperators = parties.filter(p => p.type === 'Slot Operator' || p.type === 'Carrier');
+  const coloaders = parties.filter(p => p.type === 'Co-Loader' || p.type === 'Overseas Agent');
 
-  // Editable HBL fields
-  const [hblNumber, setHblNumber] = useState(`MAPS-HBL-24${Math.floor(1000 + Math.random() * 9000)}-01`);
+  // Step 1: Routing (B-2 POD vs FPOD), Parties & Slot Operator / Co-Loader (B-8)
   const [parentMblNumber, setParentMblNumber] = useState(shipment?.mblNo || 'MEDUMUN991024');
-  const [placeOfIssue, setPlaceOfIssue] = useState('Gandhidham, Gujarat, India');
-  
-  // Parties
+  const [placeOfIssue, setPlaceOfIssue] = useState(() => {
+    const parts = (firmDetails?.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
+    return parts.length > 2 ? `${parts[parts.length - 2]}, India` : 'Gandhidham, Gujarat, India';
+  });
+
   const [shipperName, setShipperName] = useState(shipment?.shipperName || 'KRISHNA CERAMICS & TILES PVT LTD');
   const [shipperAddress, setShipperAddress] = useState(shipment?.shipperAddress || 'Plot 48, GIDC Phase II, Morbi, Gujarat 363641, India');
   const [consigneeText, setConsigneeText] = useState(
-    shipment ? `TO ORDER OF DEUTSCHE BANK AG\n${shipment.consigneeAddress}` : 'TO ORDER OF DEUTSCHE BANK AG\nAltenwerder Hauptstrasse 12, D-21129 Hamburg, Germany'
+    shipment ? `TO ORDER OF DEUTSCHE BANK AG\n${shipment.consigneeAddress}` : 'TO ORDER OF DEUTSCHE BANK AG\nHamburg, Germany'
   );
   const [notifyParty, setNotifyParty] = useState(
-    shipment ? `${shipment.consigneeName}\n${shipment.consigneeAddress}` : 'MUELLER GMBH & CO KG\nAltenwerder Hauptstrasse 12, D-21129 Hamburg, Germany'
+    shipment ? `${shipment.consigneeName}\n${shipment.consigneeAddress}` : 'SAME AS CONSIGNEE'
   );
 
-  // Vessel & Routing
   const [vesselName, setVesselName] = useState(shipment?.vesselName || 'MSC JADE');
   const [voyageNumber, setVoyageNumber] = useState(shipment?.voyageNumber || '437W');
+  const [placeOfReceipt, setPlaceOfReceipt] = useState(shipment?.placeOfReceipt || 'Morbi, Gujarat, India');
+  const [polCode, setPolCode] = useState(shipment?.polCode || 'INMUN');
   const [polName, setPolName] = useState(shipment?.polName || 'Mundra Port (INMUN)');
-  const [podName, setPodName] = useState(shipment?.podName || 'Hamburg, Germany (DEHAM)');
+  const [podCode, setPodCode] = useState(shipment?.podCode || 'AEKLF');
+  const [podName, setPodName] = useState(shipment?.podName || 'Khor Fakkan, UAE');
+  const [fpodCode, setFpodCode] = useState(shipment?.fpodCode || shipment?.podCode || 'DEHAM');
+  const [fpodName, setFpodName] = useState(shipment?.fpodName || shipment?.placeOfDelivery || 'Hamburg, Germany (DEHAM)');
   const [placeOfDelivery, setPlaceOfDelivery] = useState(shipment?.placeOfDelivery || 'Hamburg Port CFS, Germany');
 
-  // Cargo & Container
-  const [containerNumber, setContainerNumber] = useState(shipment?.containers[0]?.containerNumber || 'MSKU2345671');
-  const [sealNumber, setSealNumber] = useState(shipment?.containers[0]?.sealNumber || 'KL789412');
-  const [equipmentType, setEquipmentType] = useState(shipment?.containers[0]?.equipmentType || "40'HC");
-  const [packageCount, setPackageCount] = useState(shipment?.packagesCount?.toString() || '450');
-  const [packageType, setPackageType] = useState(shipment?.packageType || 'WOODEN CRATES');
+  const [slotOperatorName, setSlotOperatorName] = useState(shipment?.slotOperatorName || slotOperators[0]?.name || 'Diamond Maritime FZC');
+  const [coloadFromName, setColoadFromName] = useState(shipment?.coloadFromPartyName || '');
+
+  // Industry B/L Numbering Preview (B-7)
+  const [hblNumber, setHblNumber] = useState(() =>
+    generateIndustryHblNumber({
+      prefix: numberingConfig.hblPrefix,
+      polCode: shipment?.polCode || 'INMUN',
+      fpodCode: shipment?.fpodCode || shipment?.podCode || 'DEHAM',
+      serial: numberingConfig.hblNextSeq,
+      serialWidth: numberingConfig.hblSerialWidth,
+      mode: numberingConfig.hblFormatMode
+    })
+  );
+
+  // Step 2: Multi-Container Array (B-1)
+  const [hblContainers, setHblContainers] = useState<HblContainerItem[]>(() => {
+    if (shipment?.containers && shipment.containers.length > 0) {
+      return shipment.containers.map((c, idx) => {
+        const spec = getEquipmentSpec(c.equipmentType);
+        const gross = c.grossWeight || 24800;
+        return {
+          id: `cntr-row-${idx}`,
+          containerNumber: c.containerNumber || 'MSKU2345671',
+          isoSizeType: spec.isoCode,
+          containerType: spec.type,
+          sealNumber: c.sealNumber || 'KL789412',
+          tareKg: spec.tareKg,
+          packageCount: Math.round((shipment.packagesCount || 450) / shipment.containers.length),
+          packageDescription: (shipment.packageType || 'WOODEN CRATES').toUpperCase(),
+          grossWeightKg: gross,
+          netWeightKg: Math.round(gross * 0.96),
+          volumeCbm: spec.nominalCbm > 0 ? Number((spec.nominalCbm * 0.85).toFixed(1)) : 58.4,
+          vgmKg: gross + spec.tareKg,
+          vgmMethod: 'Method 1'
+        };
+      });
+    }
+    return [
+      {
+        id: 'cntr-row-0',
+        containerNumber: 'MSKU2345671',
+        isoSizeType: '45G1',
+        containerType: "40'HC",
+        sealNumber: 'KL789412',
+        tareKg: 3950,
+        packageCount: 450,
+        packageDescription: 'WOODEN CRATES',
+        grossWeightKg: 24800,
+        netWeightKg: 23800,
+        volumeCbm: 64.5,
+        vgmKg: 28750,
+        vgmMethod: 'Method 1'
+      }
+    ];
+  });
+
+  // Cargo & Structured Facts (B-4 & B-9)
   const [cargoDescription, setCargoDescription] = useState(shipment?.cargoDescription || 'POLISHED PORCELAIN CERAMIC TILES');
-  const [grossWeightKg, setGrossWeightKg] = useState(shipment?.grossWeight || 24800);
-  const [volumeCbm, setVolumeCbm] = useState(shipment?.volumeCbm || 58.4);
+  const [hsCodesInput, setHsCodesInput] = useState(shipment?.hsCodes?.join(', ') || shipment?.hsCode || '69089090');
+  const [usesOfProduct, setUsesOfProduct] = useState(shipment?.usesOfProduct || 'COMMERCIAL USE');
+  const [usedInIndustry, setUsedInIndustry] = useState(shipment?.usedInIndustry || '-');
+  const [commodityClass, setCommodityClass] = useState<'GENERAL' | 'HAZARDOUS'>(
+    shipment?.isHazardous ? 'HAZARDOUS' : (shipment?.commodityClass || 'GENERAL')
+  );
   const [marksAndNumbers, setMarksAndNumbers] = useState(shipment?.marksAndNumbers || 'KC / HAM / 2026\nMUNDRA-EXP\nAS PER INVOICE');
 
-  // Financials
+  const [shippingBills, setShippingBills] = useState<HblShippingBill[]>(
+    shipment?.shippingBills && shipment.shippingBills.length > 0
+      ? shipment.shippingBills
+      : [{ sbNo: shipment?.shippingBillNo || '7891234', sbDate: shipment?.shippingBillDate || formatDateStandard(getSystemDate()), leoDate: shipment?.leoDate || '', scheme: 'RoDTEP' }]
+  );
+
+  const [commercialInvoices, setCommercialInvoices] = useState<HblCommercialInvoice[]>(
+    shipment?.commercialInvoices && shipment.commercialInvoices.length > 0
+      ? shipment.commercialInvoices
+      : [{ invoiceNo: 'EXP/26-27/101', invoiceDate: formatDateStandard(getSystemDate()), poNo: shipment?.referenceNo || 'PO-9289', poDate: '' }]
+  );
+
+  const [batchSpec, setBatchSpec] = useState<HblBatchSpec>({ batchNo: '', mfgDate: '', expiryDate: '', packingSpec: '' });
+
+  // Free Days Structured (B-5) & Freight
+  const [freeDaysQty, setFreeDaysQty] = useState<number>(shipment?.freeDaysQty ?? 14);
+  const [freeDaysType, setFreeDaysType] = useState<FreeDaysType>(shipment?.freeDaysType || 'DETENTION_AT_DESTINATION');
   const [freightTerm, setFreightTerm] = useState<'Prepaid' | 'Collect'>('Prepaid');
   const [freightAmountUSD, setFreightAmountUSD] = useState(2850);
+
+  const generatedFreeDaysText = `${String(freeDaysQty).padStart(2, '0')} DAYS FREE ${
+    freeDaysType === 'LINE_DETENTION_AT_DESTINATION'
+      ? 'LINE DETENTION AT DESTINATION'
+      : freeDaysType === 'COMBINED_DEM_DET'
+      ? 'COMBINED DEMURRAGE & DETENTION'
+      : 'DETENTION AT DESTINATION'
+  }`;
 
   // Sync when shipment selection changes
   const handleShipmentSelect = (sId: string) => {
@@ -62,32 +179,138 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     if (selected) {
       setShipperName(selected.shipperName);
       setShipperAddress(selected.shipperAddress);
-      setConsigneeText(`TO ORDER OF DEUTSCHE BANK AG\n${selected.consigneeAddress}`);
-      setNotifyParty(`${selected.consigneeName}\n${selected.consigneeAddress}`);
+      setConsigneeText(`${selected.consigneeName}\n${selected.consigneeAddress}`);
+      setNotifyParty('SAME AS CONSIGNEE');
       setVesselName(selected.vesselName);
       setVoyageNumber(selected.voyageNumber);
+      setPlaceOfReceipt(selected.placeOfReceipt);
+      setPolCode(selected.polCode || 'INMUN');
       setPolName(selected.polName);
+      setPodCode(selected.podCode || 'AEKLF');
       setPodName(selected.podName);
+      setFpodCode(selected.fpodCode || selected.podCode || 'DEHAM');
+      setFpodName(selected.fpodName || selected.placeOfDelivery || selected.podName);
       setPlaceOfDelivery(selected.placeOfDelivery);
       setParentMblNumber(selected.mblNo || 'MEDUMUN991024');
-      if (selected.containers && selected.containers[0]) {
-        setContainerNumber(selected.containers[0].containerNumber);
-        setSealNumber(selected.containers[0].sealNumber);
-        setEquipmentType(selected.containers[0].equipmentType);
-      }
-      setPackageCount(selected.packagesCount?.toString() || '450');
-      setPackageType(selected.packageType || 'WOODEN CRATES');
       setCargoDescription(selected.cargoDescription || 'GENERAL MERCHANDISE');
-      setGrossWeightKg(selected.grossWeight || 24800);
-      setVolumeCbm(selected.volumeCbm || 58.4);
+      setHsCodesInput(selected.hsCodes?.join(', ') || selected.hsCode || '69089090');
       setMarksAndNumbers(selected.marksAndNumbers || 'AS PER INVOICE');
+      setHblNumber(
+        generateIndustryHblNumber({
+          prefix: numberingConfig.hblPrefix,
+          polCode: selected.polCode || 'INMUN',
+          fpodCode: selected.fpodCode || selected.podCode || 'DEHAM',
+          serial: numberingConfig.hblNextSeq,
+          serialWidth: numberingConfig.hblSerialWidth,
+          mode: numberingConfig.hblFormatMode
+        })
+      );
+
+      if (selected.containers && selected.containers.length > 0) {
+        setHblContainers(
+          selected.containers.map((c, idx) => {
+            const spec = getEquipmentSpec(c.equipmentType);
+            const gross = c.grossWeight || 24000;
+            return {
+              id: `cntr-row-${idx}-${Date.now()}`,
+              containerNumber: c.containerNumber,
+              isoSizeType: spec.isoCode,
+              containerType: spec.type,
+              sealNumber: c.sealNumber,
+              tareKg: spec.tareKg,
+              packageCount: Math.round((selected.packagesCount || 450) / selected.containers.length),
+              packageDescription: (selected.packageType || 'PACKAGES').toUpperCase(),
+              grossWeightKg: gross,
+              netWeightKg: Math.round(gross * 0.96),
+              volumeCbm: Number((selected.volumeCbm / selected.containers.length).toFixed(1)) || 50,
+              vgmKg: gross + spec.tareKg,
+              vgmMethod: 'Method 1'
+            };
+          })
+        );
+      }
     }
   };
 
+  const addContainerRow = () => {
+    const spec = getEquipmentSpec("40'HC");
+    setHblContainers(prev => [
+      ...prev,
+      {
+        id: `cntr-row-${Date.now()}`,
+        containerNumber: 'TCKU2418310',
+        isoSizeType: spec.isoCode,
+        containerType: spec.type,
+        sealNumber: `SL${Math.floor(100000 + Math.random() * 899999)}`,
+        tareKg: spec.tareKg,
+        packageCount: 300,
+        packageDescription: 'CARTONS',
+        grossWeightKg: 21000,
+        netWeightKg: 20200,
+        volumeCbm: 60.0,
+        vgmKg: 21000 + spec.tareKg,
+        vgmMethod: 'Method 1'
+      }
+    ]);
+  };
+
+  const updateContainerRow = (idx: number, patch: Partial<HblContainerItem>) => {
+    setHblContainers(prev =>
+      prev.map((row, i) => {
+        if (i !== idx) return row;
+        const merged = { ...row, ...patch };
+        if (patch.containerType) {
+          const spec = getEquipmentSpec(patch.containerType);
+          merged.isoSizeType = spec.isoCode;
+          merged.tareKg = spec.tareKg;
+        }
+        const gross = Number(merged.grossWeightKg) || 0;
+        const tare = Number(merged.tareKg) || getEquipmentSpec(merged.containerType).tareKg;
+        merged.vgmKg = gross + tare;
+        return merged;
+      })
+    );
+  };
+
+  const removeContainerRow = (idx: number) => {
+    if (hblContainers.length <= 1) return;
+    setHblContainers(prev => prev.filter((_, i) => i !== idx));
+  };
+
+  // Validate all ISO 6346 container numbers
+  const invalidContainers = hblContainers.filter(c => !validateISO6346(c.containerNumber).isValid);
+
+  // Totals aggregated across all containers (B-1)
+  const totalPackages = hblContainers.reduce((s, c) => s + (Number(c.packageCount) || 0), 0);
+  const totalGrossKg = hblContainers.reduce((s, c) => s + (Number(c.grossWeightKg) || 0), 0);
+  const totalNetKg = hblContainers.reduce((s, c) => s + (Number(c.netWeightKg) || 0), 0);
+  const totalCbm = Number(hblContainers.reduce((s, c) => s + (Number(c.volumeCbm) || 0), 0).toFixed(2));
+
   const handleIssue = (shouldPrint = false) => {
+    if (invalidContainers.length > 0) {
+      showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber).join(', ')}`);
+      return;
+    }
+
+    // Consume sequence number from configurable numbering engine
+    const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
+    if (hblNumber === generateIndustryHblNumber({
+      prefix: numberingConfig.hblPrefix,
+      polCode,
+      fpodCode,
+      serial: numberingConfig.hblNextSeq,
+      serialWidth: numberingConfig.hblSerialWidth,
+      mode: numberingConfig.hblFormatMode
+    })) {
+      allocateNextDocNumber('HBL', { polCode, fpodCode });
+    }
+
+    const hsList = hsCodesInput.split(',').map(s => s.trim()).filter(Boolean);
+    const carrierUpper = (firmDetails?.legalName || 'MAPS FREIGHT SOLUTIONS PVT LTD').toUpperCase();
+
     const newHbl: HBL = {
-      id: hblNumber,
-      hblNumber,
+      id: finalHblNo,
+      hblNumber: finalHblNo,
       shipmentId: creationMode === 'shipment' ? (shipment?.id || 'SHIP-DIRECT') : `DIRECT-${Date.now().toString().slice(-6)}`,
       mblNumber: parentMblNumber,
       shipperName: shipperName.toUpperCase(),
@@ -95,24 +318,44 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       consigneeText: consigneeText || 'TO ORDER OF SHIPPER',
       notifyPartyText: notifyParty || 'SAME AS CONSIGNEE',
       preCarriageBy: 'Road Transport / Inland CFS',
-      placeOfReceipt: 'Mundra Port / Gandhidham Terminal',
+      placeOfReceipt,
       oceanVessel: vesselName.toUpperCase(),
       voyageNo: voyageNumber.toUpperCase(),
+      polCode: polCode.toUpperCase(),
       portOfLoading: polName,
+      podCode: podCode.toUpperCase(),
       portOfDischarge: podName,
-      placeOfDelivery: placeOfDelivery,
-      marksAndNumbers: marksAndNumbers || 'MAPS / 2026\nAS PER INVOICE',
-      containerAndSeals: `1 x ${equipmentType} Container\n${containerNumber} / Seal: ${sealNumber}`,
-      packageCountAndType: `${packageCount} ${packageType.toUpperCase()}`,
+      fpodCode: fpodCode.toUpperCase(),
+      fpodName,
+      placeOfDelivery,
+      marksAndNumbers: marksAndNumbers || 'AS PER INVOICE',
+      containerAndSeals: hblContainers
+        .map(c => `${c.containerNumber} (${c.containerType}) / Seal: ${c.sealNumber} | VGM: ${(c.vgmKg || 0).toLocaleString()} KG`)
+        .join('\n'),
+      packageCountAndType: `${totalPackages} ${hblContainers[0]?.packageDescription || 'PACKAGES'}`,
       cargoDescription: cargoDescription.toUpperCase(),
-      grossWeightKg: Number(grossWeightKg) || 24000,
-      measurementCbm: Number(volumeCbm) || 50,
-      freightPayableAt: freightTerm === 'Prepaid' ? 'Origin (Gandhidham, India)' : 'Destination Port',
+      grossWeightKg: totalGrossKg,
+      netWeightKg: totalNetKg,
+      measurementCbm: totalCbm,
+      containers: hblContainers,
+      hsCodes: hsList,
+      commercialInvoices: commercialInvoices.filter(ci => ci.invoiceNo.trim()),
+      shippingBills: shippingBills.filter(sb => sb.sbNo.trim()),
+      batches: batchSpec.batchNo ? [batchSpec] : [],
+      usesOfProduct,
+      usedInIndustry,
+      commodityClass,
+      freeDaysQty,
+      freeDaysType,
+      freeDaysText: generatedFreeDaysText,
+      slotOperatorName: slotOperatorName || undefined,
+      coloadFromPartyName: coloadFromName || undefined,
+      freightPayableAt: freightTerm === 'Prepaid' ? `Origin (${placeOfIssue})` : fpodName,
       freightTerm,
       freightCharges: [
         {
-          description: 'Ocean Freight',
-          basis: `Per ${equipmentType}`,
+          description: `Ocean Freight (${hblContainers.length} Box)`,
+          basis: `Per Container`,
           rate: freightAmountUSD.toFixed(2),
           currency: 'USD',
           amount: freightAmountUSD,
@@ -123,7 +366,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           basis: 'Per Container',
           rate: '185.00',
           currency: 'USD',
-          amount: 185,
+          amount: 185 * hblContainers.length,
           prepaidOrCollect: 'Prepaid'
         },
         {
@@ -135,19 +378,19 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           prepaidOrCollect: 'Prepaid'
         }
       ],
-      totalFreightUSD: freightAmountUSD + 235,
+      totalFreightUSD: freightAmountUSD + (185 * hblContainers.length) + 50,
       numberOfOriginals: 3,
       placeOfIssue,
-      dateOfIssue: `${new Date().getDate()} Oct 2026`,
+      dateOfIssue: formatDateStandard(getSystemDate()),
       status: 'Issued',
       shippersLoadCountSeal: true,
       saidToContain: true,
-      carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+      carrierName: carrierUpper,
       signatoryName: `${currentUser.name} (Authorized Signatory)`
     };
 
     addHBL(newHbl);
-    showToast('success', 'HBL Created & Issued', `House B/L ${hblNumber} recorded with 3 originals.`);
+    showToast('success', 'HBL Created & Issued', `Multi-container B/L ${finalHblNo} (${hblContainers.length} containers) issued.`);
     onClose();
 
     if (shouldPrint) {
@@ -160,191 +403,521 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       isOpen={isOpen}
       onClose={onClose}
       title="Issue House Bill of Lading (HBL)"
-      subtitle="Industry-standard legal multimodal transport document with 3 original negotiable copies"
+      subtitle="Multi-container B-1 architecture, POD/FPOD split routing, multi-SB customs facts & SOLAS VGM"
       maxWidth="4xl"
     >
       <div className="space-y-4 text-xs">
         {/* Step indicator */}
-        <div className="flex items-center gap-3 pb-3 border-b border-[#1C2D4A]">
-          <button
-            onClick={() => setStep(1)}
-            className={`px-3 py-1.5 rounded-full font-bold transition-colors ${
-              step === 1 ? 'bg-[#E88B2A] text-[#0A1628]' : 'bg-[#16263F] text-emerald-400'
-            }`}
-          >
-            1. Shipment & Routing
-          </button>
-          <button
-            onClick={() => setStep(2)}
-            className={`px-3 py-1.5 rounded-full font-bold transition-colors ${
-              step === 2 ? 'bg-[#E88B2A] text-[#0A1628]' : 'bg-[#16263F] text-[#A8A299]'
-            }`}
-          >
-            2. Cargo & Freight Terms
-          </button>
-          <button
-            onClick={() => setStep(3)}
-            className={`px-3 py-1.5 rounded-full font-bold transition-colors ${
-              step === 3 ? 'bg-[#E88B2A] text-[#0A1628]' : 'bg-[#16263F] text-[#A8A299]'
-            }`}
-          >
-            3. Review & Issue (3 Originals)
-          </button>
+        <div className="flex items-center gap-2 pb-3 border-b border-[#1C2D4A] overflow-x-auto">
+          {[
+            { s: 1, label: '1. Parties & Multi-Port Routing (POD/FPOD)' },
+            { s: 2, label: `2. Containers (${hblContainers.length}) & Structured Cargo` },
+            { s: 3, label: '3. Free Days, Freight & Issue' }
+          ].map(item => (
+            <button
+              key={item.s}
+              type="button"
+              onClick={() => setStep(item.s)}
+              className={`px-3 py-1.5 rounded-full font-bold whitespace-nowrap transition-colors ${
+                step === item.s
+                  ? 'bg-[#E88B2A] text-[#0A1628]'
+                  : step > item.s
+                  ? 'bg-emerald-950 text-emerald-400 border border-emerald-800'
+                  : 'bg-[#16263F] text-[#A8A299]'
+              }`}
+            >
+              {item.label}
+            </button>
+          ))}
         </div>
 
-        {/* ══════════════════════════════════════════════════════════════
-           STEP 1: Shipment & Routing
-           ══════════════════════════════════════════════════════════════ */}
+        {/* STEP 1: Parties & Routing */}
         {step === 1 && (
           <div className="space-y-3.5">
-            {/* Mode Selector */}
-            <div className="flex items-center gap-3 p-2 bg-[#16263F] rounded-lg border border-[#26395A]">
-              <label className="text-[#A8A299] font-semibold text-xs">Creation Mode:</label>
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 bg-[#16263F] rounded-lg border border-[#26395A]">
               <div className="flex items-center gap-2">
+                <span className="text-[#A8A299] font-semibold">Creation Mode:</span>
                 <button
                   type="button"
                   onClick={() => setCreationMode('shipment')}
-                  className={`px-2.5 py-1 rounded text-xs font-bold transition-colors ${
-                    creationMode === 'shipment'
-                      ? 'bg-[#E88B2A] text-[#0A1628]'
-                      : 'bg-[#0F1D33] text-[#A8A299] hover:text-[#F4EFE6]'
-                  }`}
+                  className={`px-2.5 py-1 rounded font-bold ${creationMode === 'shipment' ? 'bg-[#E88B2A] text-[#0A1628]' : 'bg-[#0F1D33] text-[#A8A299]'}`}
                 >
-                  Link Active Booking
+                  Link Booking
                 </button>
                 <button
                   type="button"
                   onClick={() => setCreationMode('custom')}
-                  className={`px-2.5 py-1 rounded text-xs font-bold transition-colors ${
-                    creationMode === 'custom'
-                      ? 'bg-[#E88B2A] text-[#0A1628]'
-                      : 'bg-[#0F1D33] text-[#A8A299] hover:text-[#F4EFE6]'
-                  }`}
+                  className={`px-2.5 py-1 rounded font-bold ${creationMode === 'custom' ? 'bg-[#E88B2A] text-[#0A1628]' : 'bg-[#0F1D33] text-[#A8A299]'}`}
                 >
-                  Custom Direct Entry
+                  Direct Entry
                 </button>
+              </div>
+              <div className="flex items-center gap-2 font-mono">
+                <span className="text-[10px] text-[#A8A299]">B/L Number (B-7):</span>
+                <input
+                  type="text"
+                  value={hblNumber}
+                  onChange={e => setHblNumber(e.target.value.toUpperCase())}
+                  className="bg-[#0F1D33] border border-[#E88B2A]/60 rounded px-2.5 py-1 text-[#E88B2A] font-bold w-48"
+                />
               </div>
             </div>
 
             {creationMode === 'shipment' && (
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Select Parent Shipment Booking</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Parent Shipment Booking</label>
                 <select
                   value={selectedShipmentId}
                   onChange={e => handleShipmentSelect(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6] font-medium"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-medium"
                 >
                   {shipments.map(s => (
                     <option key={s.id} value={s.id}>
-                      {s.id} — {s.shipperName} → {s.podName} ({s.containers[0]?.containerNumber || 'Cntr'})
+                      {s.id} — {s.shipperName} → {s.podName} ({s.containers.length} box)
                     </option>
                   ))}
                 </select>
               </div>
             )}
 
-            {/* Shipper & Consignee */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Shipper / Exporter Name *</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Shipper / Exporter *</label>
                 <input
                   type="text"
                   value={shipperName}
                   onChange={e => setShipperName(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-semibold uppercase"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-semibold uppercase mb-1.5"
                 />
-                <label className="block text-[#A8A299] font-semibold mt-2 mb-1">Shipper Address</label>
                 <textarea
                   value={shipperAddress}
                   onChange={e => setShipperAddress(e.target.value)}
                   rows={2}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] text-xs"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
-
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Consignee (or TO ORDER OF BANK) *</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Consignee (or TO ORDER) *</label>
                 <textarea
                   value={consigneeText}
                   onChange={e => setConsigneeText(e.target.value)}
-                  rows={2}
+                  rows={4}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-semibold"
                 />
-                <label className="block text-[#A8A299] font-semibold mt-2 mb-1">Notify Party</label>
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Notify Party (Independent)</label>
                 <textarea
                   value={notifyParty}
                   onChange={e => setNotifyParty(e.target.value)}
-                  rows={2}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] text-xs"
+                  rows={4}
+                  placeholder="SAME AS CONSIGNEE or independent company"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
             </div>
 
-            {/* Vessel, Voyage, POL, POD */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 bg-[#16263F] p-3 rounded-lg border border-[#26395A]">
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Ocean Vessel</label>
-                <input
-                  type="text"
-                  value={vesselName}
-                  onChange={e => setVesselName(e.target.value)}
-                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-bold"
-                />
+            {/* B-2 POD vs FPOD Split Routing */}
+            <div className="bg-[#16263F] p-3 rounded-lg border border-[#26395A] space-y-2.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">
+                Vessel, Slot Operator & Transhipment Port Routing (B-2 & B-8)
+              </span>
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-[#A8A299] mb-1">Ocean Vessel</label>
+                  <input type="text" value={vesselName} onChange={e => setVesselName(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-bold" />
+                </div>
+                <div>
+                  <label className="block text-[#A8A299] mb-1">Voyage</label>
+                  <input type="text" value={voyageNumber} onChange={e => setVoyageNumber(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </div>
+                <div>
+                  <label className="block text-[#A8A299] mb-1">Parent MBL No</label>
+                  <input type="text" value={parentMblNumber} onChange={e => setParentMblNumber(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </div>
+                <div>
+                  <label className="block text-[#A8A299] mb-1">Slot Operator (B-8)</label>
+                  <select value={slotOperatorName} onChange={e => setSlotOperatorName(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                    <option value="">Direct Carrier</option>
+                    {slotOperators.map(so => <option key={so.id} value={so.name}>{so.name}</option>)}
+                  </select>
+                </div>
               </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Voyage Number</label>
-                <input
-                  type="text"
-                  value={voyageNumber}
-                  onChange={e => setVoyageNumber(e.target.value)}
-                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold"
-                />
+
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2.5">
+                <div>
+                  <label className="block text-[#A8A299] mb-1">Place of Receipt</label>
+                  <input type="text" value={placeOfReceipt} onChange={e => setPlaceOfReceipt(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </div>
+                <div>
+                  <label className="block text-[#A8A299] mb-1">POL (LOCODE + Name)</label>
+                  <div className="flex gap-1">
+                    <input type="text" value={polCode} onChange={e => setPolCode(e.target.value.toUpperCase())} className="w-16 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#E88B2A] font-mono uppercase" maxLength={5} />
+                    <input type="text" value={polName} onChange={e => setPolName(e.target.value)} className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-[#A8A299] mb-1">POD (Transhipment Port)</label>
+                  <div className="flex gap-1">
+                    <input type="text" value={podCode} onChange={e => setPodCode(e.target.value.toUpperCase())} className="w-16 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-sky-400 font-mono uppercase" maxLength={5} />
+                    <input type="text" value={podName} onChange={e => setPodName(e.target.value)} className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                  </div>
+                </div>
+                <div>
+                  <label className="block text-emerald-400 font-semibold mb-1">FPOD (Final Port)</label>
+                  <div className="flex gap-1">
+                    <input type="text" value={fpodCode} onChange={e => setFpodCode(e.target.value.toUpperCase())} className="w-16 bg-[#0F1D33] border border-emerald-700/60 rounded p-1.5 text-emerald-400 font-mono uppercase" maxLength={5} />
+                    <input type="text" value={fpodName} onChange={e => setFpodName(e.target.value)} className="flex-1 bg-[#0F1D33] border border-emerald-700/60 rounded p-1.5 text-[#F4EFE6]" />
+                  </div>
+                </div>
               </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Port of Loading</label>
-                <input
-                  type="text"
-                  value={polName}
-                  onChange={e => setPolName(e.target.value)}
-                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-                />
-              </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Port of Discharge</label>
-                <input
-                  type="text"
-                  value={podName}
-                  onChange={e => setPodName(e.target.value)}
-                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-sky-400 font-bold"
-                />
+
+              <div className="grid grid-cols-2 gap-2.5">
+                <div>
+                  <label className="block text-[#A8A299] mb-1">Place of Delivery (Inland/CFS)</label>
+                  <input type="text" value={placeOfDelivery} onChange={e => setPlaceOfDelivery(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </div>
+                <div>
+                  <label className="block text-[#A8A299] mb-1">Co-Load Party (If Co-Loading Space)</label>
+                  <select value={coloadFromName} onChange={e => setColoadFromName(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                    <option value="">None (Own Console / FCL)</option>
+                    {coloaders.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+                  </select>
+                </div>
               </div>
             </div>
           </div>
         )}
 
-        {/* ══════════════════════════════════════════════════════════════
-           STEP 2: Cargo & Freight Terms
-           ══════════════════════════════════════════════════════════════ */}
+        {/* STEP 2: Multi-Container (B-1) & Structured Cargo (B-4, B-9) */}
         {step === 2 && (
-          <div className="space-y-3.5">
-            {/* HBL Number & Parent MBL */}
+          <div className="space-y-3.5 max-h-[60vh] overflow-y-auto pr-1">
+            {/* Multi-Container Builder (B-1) */}
+            <div className="bg-[#16263F] p-3 rounded-lg border border-[#26395A] space-y-2.5">
+              <div className="flex items-center justify-between">
+                <div>
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
+                    Containers Linked to this B/L (1 HBL → {hblContainers.length} Containers)
+                  </span>
+                  <p className="text-[10px] text-[#A8A299]">
+                    Tare & VGM auto-derived from ISO Equipment Master (B-3). All container numbers must pass ISO 6346.
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={addContainerRow}
+                  className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-[11px]"
+                >
+                  <Plus className="w-3.5 h-3.5" /> Add Container
+                </button>
+              </div>
+
+              <div className="space-y-2">
+                {hblContainers.map((c, idx) => {
+                  const chk = validateISO6346(c.containerNumber);
+                  return (
+                    <div key={c.id || idx} className="p-2.5 bg-[#0F1D33] rounded-lg border border-[#26395A] grid grid-cols-2 sm:grid-cols-8 gap-2 items-end">
+                      <div className="sm:col-span-2">
+                        <label className="text-[10px] text-[#A8A299] flex items-center justify-between mb-0.5">
+                          <span>Container No *</span>
+                          {chk.isValid ? <span className="text-emerald-400 flex items-center gap-0.5"><Check className="w-3 h-3" /> ISO OK</span> : <span className="text-rose-400">Invalid!</span>}
+                        </label>
+                        <input
+                          type="text"
+                          value={c.containerNumber}
+                          onChange={e => updateContainerRow(idx, { containerNumber: e.target.value.toUpperCase() })}
+                          className={`w-full bg-[#16263F] border rounded p-1.5 font-mono font-bold text-[#F4EFE6] ${chk.isValid ? 'border-emerald-700/60' : 'border-rose-500'}`}
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-0.5">Size / ISO</label>
+                        <select
+                          value={c.containerType}
+                          onChange={e => updateContainerRow(idx, { containerType: e.target.value })}
+                          className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]"
+                        >
+                          {EQUIPMENT_MASTER.map(eq => (
+                            <option key={eq.isoCode} value={eq.type}>{eq.type} ({eq.isoCode})</option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-0.5">Seal No</label>
+                        <input
+                          type="text"
+                          value={c.sealNumber}
+                          onChange={e => updateContainerRow(idx, { sealNumber: e.target.value.toUpperCase() })}
+                          className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-0.5">Pkgs</label>
+                        <input
+                          type="number"
+                          value={c.packageCount || 0}
+                          onChange={e => updateContainerRow(idx, { packageCount: Number(e.target.value) })}
+                          className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-0.5">Gross Wt (KG)</label>
+                        <input
+                          type="number"
+                          value={c.grossWeightKg || 0}
+                          onChange={e => updateContainerRow(idx, { grossWeightKg: Number(e.target.value) })}
+                          className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+                        />
+                      </div>
+
+                      <div>
+                        <label className="text-[10px] text-emerald-400 block mb-0.5">VGM (Tare {c.tareKg})</label>
+                        <input
+                          type="text"
+                          readOnly
+                          value={`${(c.vgmKg || 0).toLocaleString()} KG`}
+                          className="w-full bg-[#081220] border border-emerald-800/60 rounded p-1.5 font-mono font-bold text-emerald-400"
+                        />
+                      </div>
+
+                      <div className="flex justify-end">
+                        <button
+                          type="button"
+                          disabled={hblContainers.length <= 1}
+                          onClick={() => removeContainerRow(idx)}
+                          className="p-1.5 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 disabled:opacity-30"
+                          title="Remove container"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {invalidContainers.length > 0 && (
+                <div className="p-2 rounded bg-rose-950/70 border border-rose-700 text-rose-200 text-[11px] flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-rose-400 shrink-0" />
+                  <span>Cannot issue B/L until all container numbers pass ISO 6346 check-digit validation.</span>
+                </div>
+              )}
+            </div>
+
+            {/* Structured Cargo Facts (B-4 & B-9) */}
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">HBL Number *</label>
+              <div className="sm:col-span-2">
+                <label className="block text-[#A8A299] font-semibold mb-1">Description of Goods *</label>
                 <input
                   type="text"
-                  value={hblNumber}
-                  onChange={e => setHblNumber(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#E88B2A] font-mono font-bold"
+                  value={cargoDescription}
+                  onChange={e => setCargoDescription(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] uppercase"
                 />
               </div>
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Parent Carrier MBL Number</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">HS Codes (Comma-separated for multi-HS)</label>
                 <input
                   type="text"
-                  value={parentMblNumber}
-                  onChange={e => setParentMblNumber(e.target.value)}
+                  value={hsCodesInput}
+                  onChange={e => setHsCodesInput(e.target.value)}
+                  placeholder="68159990, 68129990"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+            </div>
+
+            {/* B-9 Manifest Custom Columns */}
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Uses of Product (B-9)</label>
+                <input
+                  type="text"
+                  value={usesOfProduct}
+                  onChange={e => setUsesOfProduct(e.target.value.toUpperCase())}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Used in Which Industry (B-9)</label>
+                <input
+                  type="text"
+                  value={usedInIndustry}
+                  onChange={e => setUsedInIndustry(e.target.value.toUpperCase())}
+                  placeholder="-"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Commodity Class</label>
+                <select
+                  value={commodityClass}
+                  onChange={e => setCommodityClass(e.target.value as any)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="GENERAL">GENERAL</option>
+                  <option value="HAZARDOUS">HAZARDOUS (IMDG)</option>
+                </select>
+              </div>
+            </div>
+
+            {/* Repeatable Shipping Bills & Commercial Invoices (B-4) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase text-[#E88B2A]">Shipping Bills ({shippingBills.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setShippingBills(prev => [...prev, { sbNo: '', sbDate: formatDateStandard(getSystemDate()), scheme: 'RoDTEP' }])}
+                    className="text-[10px] text-[#E88B2A] hover:underline font-bold"
+                  >
+                    + Add SB
+                  </button>
+                </div>
+                {shippingBills.map((sb, idx) => (
+                  <div key={idx} className="flex gap-1.5 items-center">
+                    <input
+                      type="text"
+                      placeholder="SB No"
+                      value={sb.sbNo}
+                      onChange={e => setShippingBills(prev => prev.map((r, i) => i === idx ? { ...r, sbNo: e.target.value } : r))}
+                      className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="SB Date"
+                      value={sb.sbDate}
+                      onChange={e => setShippingBills(prev => prev.map((r, i) => i === idx ? { ...r, sbDate: e.target.value } : r))}
+                      className="w-28 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+                    />
+                    {shippingBills.length > 1 && (
+                      <button type="button" onClick={() => setShippingBills(prev => prev.filter((_, i) => i !== idx))} className="text-rose-400 px-1">✕</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+
+              <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-2">
+                <div className="flex items-center justify-between">
+                  <span className="text-[10px] font-bold uppercase text-sky-400">Commercial Invoices & POs ({commercialInvoices.length})</span>
+                  <button
+                    type="button"
+                    onClick={() => setCommercialInvoices(prev => [...prev, { invoiceNo: '', invoiceDate: formatDateStandard(getSystemDate()), poNo: '' }])}
+                    className="text-[10px] text-sky-400 hover:underline font-bold"
+                  >
+                    + Add Inv
+                  </button>
+                </div>
+                {commercialInvoices.map((ci, idx) => (
+                  <div key={idx} className="flex gap-1.5 items-center">
+                    <input
+                      type="text"
+                      placeholder="Invoice No"
+                      value={ci.invoiceNo}
+                      onChange={e => setCommercialInvoices(prev => prev.map((r, i) => i === idx ? { ...r, invoiceNo: e.target.value } : r))}
+                      className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="PO No"
+                      value={ci.poNo || ''}
+                      onChange={e => setCommercialInvoices(prev => prev.map((r, i) => i === idx ? { ...r, poNo: e.target.value } : r))}
+                      className="w-28 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+                    />
+                    {commercialInvoices.length > 1 && (
+                      <button type="button" onClick={() => setCommercialInvoices(prev => prev.filter((_, i) => i !== idx))} className="text-rose-400 px-1">✕</button>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+
+            {/* Optional Batch Block (Food/Pharma B-4) */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 bg-[#0F1D33] rounded-lg border border-[#1C2D4A]">
+              <input
+                type="text"
+                placeholder="Batch No (Optional)"
+                value={batchSpec.batchNo}
+                onChange={e => setBatchSpec(prev => ({ ...prev, batchNo: e.target.value }))}
+                className="bg-[#16263F] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+              />
+              <input
+                type="text"
+                placeholder="Mfg / Packing Date"
+                value={batchSpec.mfgDate || ''}
+                onChange={e => setBatchSpec(prev => ({ ...prev, mfgDate: e.target.value }))}
+                className="bg-[#16263F] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+              />
+              <input
+                type="text"
+                placeholder="Expiry Date"
+                value={batchSpec.expiryDate || ''}
+                onChange={e => setBatchSpec(prev => ({ ...prev, expiryDate: e.target.value }))}
+                className="bg-[#16263F] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
+              />
+              <input
+                type="text"
+                placeholder="Packing Spec (e.g. 20KG BOX)"
+                value={batchSpec.packingSpec || ''}
+                onChange={e => setBatchSpec(prev => ({ ...prev, packingSpec: e.target.value }))}
+                className="bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]"
+              />
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3: Structured Free Days (B-5), Freight & Issue */}
+        {step === 3 && (
+          <div className="space-y-3.5">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#16263F] p-3 rounded-lg border border-[#26395A]">
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Destination Free Days Qty (B-5)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={45}
+                  value={freeDaysQty}
+                  onChange={e => setFreeDaysQty(Number(e.target.value))}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6] font-mono font-bold"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[#A8A299] font-semibold mb-1">Free Days Clause Type (Rendered on TDR)</label>
+                <select
+                  value={freeDaysType}
+                  onChange={e => setFreeDaysType(e.target.value as FreeDaysType)}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6] font-semibold"
+                >
+                  <option value="DETENTION_AT_DESTINATION">DETENTION AT DESTINATION</option>
+                  <option value="LINE_DETENTION_AT_DESTINATION">LINE DETENTION AT DESTINATION</option>
+                  <option value="COMBINED_DEM_DET">COMBINED DEMURRAGE & DETENTION</option>
+                </select>
+                <p className="text-[10px] text-emerald-400 font-mono mt-1">TDR Output: "{generatedFreeDaysText}"</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Freight Term</label>
+                <select
+                  value={freightTerm}
+                  onChange={e => setFreightTerm(e.target.value as any)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-semibold"
+                >
+                  <option value="Prepaid">Freight Prepaid (Origin)</option>
+                  <option value="Collect">Freight Collect (POD)</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Total Ocean Freight (USD)</label>
+                <input
+                  type="number"
+                  value={freightAmountUSD}
+                  onChange={e => setFreightAmountUSD(Number(e.target.value))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-emerald-400 font-mono font-bold"
                 />
               </div>
               <div>
@@ -358,167 +931,32 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               </div>
             </div>
 
-            {/* Container & Seal Details */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-[#16263F] p-3 rounded-lg border border-[#26395A]">
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Container Number *</label>
-                <input
-                  type="text"
-                  value={containerNumber}
-                  onChange={e => setContainerNumber(e.target.value.toUpperCase())}
-                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Customs Seal Number *</label>
-                <input
-                  type="text"
-                  value={sealNumber}
-                  onChange={e => setSealNumber(e.target.value.toUpperCase())}
-                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Equipment Type</label>
-                <select
-                  value={equipmentType}
-                  onChange={e => setEquipmentType(e.target.value as any)}
-                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-semibold"
-                >
-                  <option value="20'GP">20' General Purpose</option>
-                  <option value="40'GP">40' General Purpose</option>
-                  <option value="40'HC">40' High Cube Dry</option>
-                  <option value="40'RF">40' Reefer Temperature Controlled</option>
-                  <option value="20'OT">20' Open Top</option>
-                  <option value="40'FR">40' Flat Rack</option>
-                </select>
-              </div>
-            </div>
-
-            {/* Cargo Description, Packages, Weights */}
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div className="sm:col-span-2">
-                <label className="block text-[#A8A299] font-semibold mb-1">Cargo Description *</label>
-                <input
-                  type="text"
-                  value={cargoDescription}
-                  onChange={e => setCargoDescription(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] uppercase"
-                />
-              </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Packages & Type</label>
-                <div className="flex gap-2">
-                  <input
-                    type="number"
-                    value={packageCount}
-                    onChange={e => setPackageCount(e.target.value)}
-                    className="w-20 bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                  />
-                  <input
-                    type="text"
-                    value={packageType}
-                    onChange={e => setPackageType(e.target.value)}
-                    className="flex-1 bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] uppercase"
-                  />
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Gross Weight (KG)</label>
-                <input
-                  type="number"
-                  value={grossWeightKg}
-                  onChange={e => setGrossWeightKg(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Volume (CBM)</label>
-                <input
-                  type="number"
-                  step="0.1"
-                  value={volumeCbm}
-                  onChange={e => setVolumeCbm(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold"
-                />
-              </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Freight Payment Term</label>
-                <select
-                  value={freightTerm}
-                  onChange={e => setFreightTerm(e.target.value as any)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-semibold"
-                >
-                  <option value="Prepaid">Freight Prepaid (Origin)</option>
-                  <option value="Collect">Freight Collect (POD)</option>
-                </select>
-              </div>
-              <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Base Ocean Freight ($)</label>
-                <input
-                  type="number"
-                  value={freightAmountUSD}
-                  onChange={e => setFreightAmountUSD(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-emerald-400 font-mono font-bold"
-                />
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* ══════════════════════════════════════════════════════════════
-           STEP 3: Review & Issue
-           ══════════════════════════════════════════════════════════════ */}
-        {step === 3 && (
-          <div className="space-y-3">
-            <div className="p-4 bg-[#16263F] rounded-xl border border-[#26395A] space-y-3">
+            <div className="p-4 bg-[#16263F] rounded-xl border border-[#26395A] space-y-2.5">
               <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
                 <div>
                   <span className="font-mono text-base font-bold text-[#E88B2A]">{hblNumber}</span>
-                  <span className="text-[10px] text-[#A8A299] block">Parent MBL: {parentMblNumber}</span>
+                  <span className="text-[10px] text-[#A8A299] block">Parent MBL: {parentMblNumber} • Slot Operator: {slotOperatorName || 'Direct'}</span>
                 </div>
-                <div className="text-right">
-                  <span className="text-emerald-400 font-semibold flex items-center gap-1 text-xs">
-                    <ShieldCheck className="w-4 h-4" /> Ready to Issue 3 Originals
-                  </span>
-                  <span className="text-[10px] text-[#A8A299]">MTO DG Shipping Approved Tenor</span>
-                </div>
+                <span className="text-emerald-400 font-semibold flex items-center gap-1 text-xs">
+                  <ShieldCheck className="w-4 h-4" /> Ready to Issue 3 Originals
+                </span>
               </div>
 
-              <div className="grid grid-cols-2 gap-3 text-xs">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
                 <div>
-                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Carrier</span>
-                  <p className="font-bold text-[#F4EFE6]">MAPS FREIGHT SOLUTIONS PVT LTD</p>
-                  <p className="text-[#A8A299] text-[11px]">Gandhidham / Mundra Port Hub</p>
+                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Issuing Carrier</span>
+                  <p className="font-bold text-[#F4EFE6]">{firmDetails.legalName}</p>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Shipper</span>
-                  <p className="font-bold text-[#F4EFE6]">{shipperName}</p>
+                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Routing (POL → POD → FPOD)</span>
+                  <p className="font-bold text-[#F4EFE6]">{polCode} → {podCode} → <span className="text-emerald-400">{fpodCode}</span></p>
                 </div>
                 <div>
-                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Vessel & Voyage</span>
-                  <p className="font-bold text-[#F4EFE6]">{vesselName} / {voyageNumber}</p>
+                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Aggregated Cargo</span>
+                  <p className="font-mono font-bold text-[#E88B2A]">
+                    {hblContainers.length} Boxes • {totalGrossKg.toLocaleString()} KG • {totalCbm} CBM
+                  </p>
                 </div>
-                <div>
-                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Routing</span>
-                  <p className="font-bold text-[#F4EFE6]">{polName} &rarr; <span className="text-sky-400">{podName}</span></p>
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Container & Seal</span>
-                  <p className="font-mono font-bold text-[#E88B2A]">{containerNumber} / Seal: {sealNumber} ({equipmentType})</p>
-                </div>
-                <div>
-                  <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Freight Terms</span>
-                  <p className="font-mono font-bold text-emerald-400">${freightAmountUSD} ({freightTerm})</p>
-                </div>
-              </div>
-
-              <div className="pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[11px] text-[#A8A299]">
-                <span>Authorized Signatory: <strong className="text-[#F4EFE6]">{currentUser.name}</strong></span>
-                <span>Tenor: 3 Originals / 3 Non-Negotiable Copies</span>
               </div>
             </div>
           </div>
@@ -528,6 +966,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
         <div className="pt-3 border-t border-[#1C2D4A] flex justify-between items-center">
           {step > 1 ? (
             <button
+              type="button"
               onClick={() => setStep(step - 1)}
               className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] font-semibold transition-colors"
             >
@@ -537,20 +976,24 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
           {step < 3 ? (
             <button
+              type="button"
+              disabled={step === 2 && invalidContainers.length > 0}
               onClick={() => setStep(step + 1)}
-              className="flex items-center gap-1 px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-md"
+              className="flex items-center gap-1 px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-md disabled:opacity-40"
             >
               Continue <ArrowRight className="w-3.5 h-3.5 stroke-[3]" />
             </button>
           ) : (
             <div className="flex gap-2">
               <button
+                type="button"
                 onClick={() => handleIssue(false)}
                 className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold transition-colors"
               >
                 Save as Issued
               </button>
               <button
+                type="button"
                 onClick={() => handleIssue(true)}
                 className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-600/20 transition-all"
               >

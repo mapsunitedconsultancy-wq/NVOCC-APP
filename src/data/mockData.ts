@@ -15,8 +15,8 @@ import {
 import { getSystemDate, addDaysFormatted, getCurrentFinancialYear } from '../utils/systemClock';
 
 export const FIRM_DETAILS = {
-  legalName: 'MAPS Freight Solutions Pvt Ltd',
-  tradeName: 'MAPS NVOCC Pro',
+  legalName: 'MAPS NVOCC App',
+  tradeName: 'MAPS NVOCC App',
   brandName: 'MAPS Tech & AI',
   brandUrl: 'mapsai.in',
   gstin: '24AARCM6698J1ZK',
@@ -915,8 +915,17 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     packageType: 'Bags on Pallets',
     grossWeight: 25480,
     netWeight: 24900,
-    volumeCbm: 67.0,
+    volumeCbm: 76.0,
     marksAndNumbers: 'KC / HAM / PO-9289',
+    usesOfProduct: 'COMMERCIAL USE',
+    usedInIndustry: 'CONSTRUCTION & CERAMICS',
+    commodityClass: 'GENERAL',
+    hsCodes: ['69089090'],
+    shippingBills: [{ sbNo: '7891234', sbDate: '18-10-2026', leoDate: '19-10-2026', scheme: 'RoDTEP' }],
+    commercialInvoices: [{ invoiceNo: 'KC/EXP/26-27/118', invoiceDate: '15-10-2026', poNo: 'PO-9289' }],
+    freeDaysQty: 14,
+    freeDaysType: 'DETENTION_AT_DESTINATION',
+    freeDaysText: '14 DAYS FREE DETENTION AT DESTINATION',
     isHazardous: false,
     isTempControlled: false,
     containers: [
@@ -925,11 +934,11 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         containerNumber: 'MSKU2345619',
         equipmentType: "40'HC",
         sealNumber: 'KL789412',
-        tareWeight: 3880,
-        cargoWeight: 21600,
+        tareWeight: 3950,
+        cargoWeight: 24900,
         grossWeight: 25480,
-        vgmWeight: 25480,
-        vgmMethod: 'SM1',
+        vgmWeight: 29430,
+        vgmMethod: 'Method 1',
         vgmCertifier: 'Mundra Port Weighbridge (Ref: VGM-CERT-MSKU2345619)',
         vgmDate: '2026-10-18',
         currentLocation: 'Red Sea En Route to Suez Canal',
@@ -1268,7 +1277,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     packageType: 'Bags on Pallets',
     grossWeight: 25480,
     netWeight: 24900,
-    volumeCbm: 67.0,
+    volumeCbm: 76.0,
     marksAndNumbers: 'KC / HAM / 240342',
     isHazardous: false,
     isTempControlled: false,
@@ -1278,11 +1287,11 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         containerNumber: 'MSKU2345671',
         equipmentType: "40'HC",
         sealNumber: 'KL789412',
-        tareWeight: 3880,
-        cargoWeight: 25480,
-        grossWeight: 29360,
-        vgmWeight: 29360,
-        vgmMethod: 'SM1',
+        tareWeight: 3950,
+        cargoWeight: 24900,
+        grossWeight: 25480,
+        vgmWeight: 29430,
+        vgmMethod: 'Method 1',
         vgmCertifier: 'Gujarat Weighbridge Mundra Pvt Ltd',
         vgmDate: '11 Oct 2026',
         currentLocation: 'Arabian Sea (En route to Suez Canal)',
@@ -1475,7 +1484,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     containers: [
       {
         id: 'cntr-2',
-        containerNumber: 'MRKU8891234',
+        containerNumber: 'MRKU8891235',
         equipmentType: "20'GP",
         sealNumber: 'MSK55441',
         tareWeight: 2280,
@@ -1593,7 +1602,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     containers: [
       {
         id: 'cntr-3',
-        containerNumber: 'CMAU7712390',
+        containerNumber: 'CMAU7712399',
         equipmentType: "20'GP",
         sealNumber: 'FR908123',
         tareWeight: 2300,
@@ -1700,7 +1709,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     containers: [
       {
         id: 'cntr-4',
-        containerNumber: 'ONEU6629184',
+        containerNumber: 'ONEU6629189',
         equipmentType: "40'HC",
         sealNumber: 'Pending CFS Stuffing',
         tareWeight: 3900,
@@ -1792,7 +1801,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     containers: [
       {
         id: 'cntr-5',
-        containerNumber: 'MSKU4490182',
+        containerNumber: 'MSKU4490180',
         equipmentType: "20'GP",
         sealNumber: 'IN887102',
         tareWeight: 2260,
@@ -1884,7 +1893,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     containers: [
       {
         id: 'cntr-6',
-        containerNumber: 'MEDU9912048',
+        containerNumber: 'MEDU9912049',
         equipmentType: "40'RF",
         sealNumber: 'Reefer PTI Clear',
         tareWeight: 4500,
@@ -1912,7 +1921,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         timestamp: '13 Oct 2026 16:00',
         title: 'Reefer PTI Inspection Passed',
         location: 'MSC Mundra Depot',
-        description: 'Reefer container MEDU9912048 pre-cooled to -18°C, genset calibrated.',
+        description: 'Reefer container MEDU9912049 pre-cooled to -18°C, genset calibrated.',
         category: 'vessel',
         source: 'MANUAL',
         user: 'Utsav Panchal'
@@ -2071,7 +2080,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     containers: [
       {
         id: 'cntr-8',
-        containerNumber: 'MEDU4491823',
+        containerNumber: 'MEDU4491820',
         equipmentType: "20'GP",
         sealNumber: 'KL11029',
         tareWeight: 2280,
@@ -2235,11 +2244,15 @@ export const MOCK_HBLS: HBL[] = [
     placeOfReceipt: 'MORBI, GUJARAT',
     oceanVessel: 'MSC JADE',
     voyageNo: '437W',
+    polCode: 'INMUN',
     portOfLoading: 'MUNDRA PORT (INMUN)',
+    podCode: 'DEHAM',
     portOfDischarge: 'HAMBURG (DEHAM)',
+    fpodCode: 'DEHAM',
+    fpodName: 'HAMBURG, GERMANY',
     placeOfDelivery: 'HAMBURG, GERMANY',
     marksAndNumbers: 'KC / HAM / PO-9289\nMUNDRA-EXP\nAS PER INVOICE',
-    containerAndSeals: 'MSKU2345619 / SEAL KL789412\n1 X 40HC CONTAINER\n1180 BAGS ON PALLETS',
+    containerAndSeals: 'MSKU2345619 / SEAL KL789412\n1 X 40HC CONTAINER\n1180 BAGS ON PALLETS\nTare: 3,950 KGS | VGM: 29,430 KGS',
     packageCountAndType: '1180 BAGS ON PALLETS',
     cargoDescription: `1X40'HC CONTAINER SAID TO CONTAIN:
 1,180 BAGS ON PALLETS OF VITRIFIED CERAMIC FLOOR TILES
@@ -2251,13 +2264,39 @@ CUSTOMS STATION: INMUN (GROUP 3 CERAMICS)
 SCHEME: RoDTEP
 NET WEIGHT: 24,900.00 KGS
 GROSS WEIGHT: 25,480.00 KGS
-MEASUREMENT: 67.00 CBM
-VGM VERIFIED GROSS MASS: 25,480.00 KGS
-METHOD: SR1 (WEIGHBRIDGE) REF: VGM-CERT-MSKU2345619
+MEASUREMENT: 76.00 CBM
+VGM VERIFIED GROSS MASS: 29,430.00 KGS
+METHOD: Method 1 (WEIGHBRIDGE) REF: VGM-CERT-MSKU2345619
 CLEAN ON BOARD · FREIGHT PREPAID`,
     grossWeightKg: 25480.0,
     netWeightKg: 24900.0,
-    measurementCbm: 67.0,
+    measurementCbm: 76.0,
+    hsCodes: ['69089090'],
+    shippingBills: [{ sbNo: '7891234', sbDate: '18-10-2026', leoDate: '19-10-2026', scheme: 'RoDTEP' }],
+    commercialInvoices: [{ invoiceNo: 'KC/EXP/26-27/118', invoiceDate: '15-10-2026', poNo: 'PO-9289' }],
+    usesOfProduct: 'COMMERCIAL USE',
+    usedInIndustry: 'CONSTRUCTION & CERAMICS',
+    commodityClass: 'GENERAL',
+    freeDaysQty: 14,
+    freeDaysType: 'DETENTION_AT_DESTINATION',
+    freeDaysText: '14 DAYS FREE DETENTION AT DESTINATION',
+    containers: [
+      {
+        id: 'hc-gold-1',
+        containerNumber: 'MSKU2345619',
+        isoSizeType: '45G1',
+        containerType: "40'HC",
+        sealNumber: 'KL789412',
+        tareKg: 3950,
+        packageCount: 1180,
+        packageDescription: 'BAGS ON PALLETS',
+        grossWeightKg: 25480,
+        netWeightKg: 24900,
+        volumeCbm: 76.0,
+        vgmKg: 29430,
+        vgmMethod: 'Method 1'
+      }
+    ],
     freightPayableAt: 'GANDHIDHAM / MUNDRA',
     freightTerm: 'Prepaid',
     freightCharges: [
@@ -2274,19 +2313,7 @@ CLEAN ON BOARD · FREIGHT PREPAID`,
     saidToContain: true,
     carrierName: 'MAERSK LINE / MSC JADE 437W',
     asAgentsCarrier: 'MAPS FREIGHT SOLUTIONS PVT LTD (AS AGENTS)',
-    signatoryName: 'For MAPS Freight Solutions Pvt Ltd (Authorized Signatory)',
-    containers: [
-      {
-        containerNumber: 'MSKU2345619',
-        containerType: "40'HC",
-        sealNumber: 'KL789412',
-        packageCount: 1320,
-        packageDescription: 'Boxes Vitrified Polished Floor Tiles',
-        grossWeightKg: 25480,
-        netWeightKg: 21600,
-        volumeCbm: 38
-      }
-    ]
+    signatoryName: 'For MAPS Freight Solutions Pvt Ltd (Authorized Signatory)'
   },
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -2579,7 +2606,7 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     portOfDischarge: 'Hamburg, Germany (DEHAM)',
     placeOfDelivery: 'Hamburg, Germany',
     marksAndNumbers: 'SMPL / HAM / BENTONITE / 240338',
-    containerAndSeals: '1 x 20\'GP Container\nMRKU8891234 / Seal: MSK55441',
+    containerAndSeals: '1 x 20\'GP Container\nMRKU8891235 / Seal: MSK55441',
     packageCountAndType: '22 JUMBO BAGS',
     cargoDescription: 'BENTONITE CLAY POWDER IN JUMBO BAGS\nNON-HAZARDOUS INDUSTRIAL GRADE',
     grossWeightKg: 26000,
@@ -2596,16 +2623,39 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     status: 'Original Released',
     shippersLoadCountSeal: true,
     saidToContain: true,
-    carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
-    signatoryName: 'Utsav Panchal (Authorized Signatory)'
+    carrierName: 'MAPS NVOCC APP',
+    signatoryName: 'Authorized Signatory (MAPS NVOCC App)'
   }
 ];
 
-// Populate up to 20 HBLs with unique IDs
+// Populate up to 20 HBLs with unique IDs, varied realistic freights (A-37), and full container models (B-1)
 for (let i = 2; i < 22; i++) {
   const linkedShipment = MOCK_SHIPMENTS[i % MOCK_SHIPMENTS.length];
   const uniqueSeq = String(240340 + i).padStart(6, '0');
   const uniqueHblNo = `MAPS-HBL-${uniqueSeq}-01`;
+  const eqType = linkedShipment.containers[0]?.equipmentType || "40'HC";
+  const is20 = eqType.includes('20');
+  const baseFreight = is20 ? 1280 + ((i * 110) % 650) : 2350 + ((i * 185) % 1150);
+  const cntrList = (linkedShipment.containers || []).map((c, idx) => {
+    const tare = c.tareWeight || (c.equipmentType.includes('20') ? 2250 : 3950);
+    const gross = c.grossWeight || linkedShipment.grossWeight || 22000;
+    return {
+      id: `hc-${i}-${idx}`,
+      containerNumber: c.containerNumber,
+      isoSizeType: c.equipmentType.includes('20') ? '22G1' : c.equipmentType.includes('HC') ? '45G1' : '42G1',
+      containerType: c.equipmentType,
+      sealNumber: c.sealNumber,
+      tareKg: tare,
+      packageCount: Math.round((linkedShipment.packagesCount || 400) / Math.max(1, linkedShipment.containers.length)),
+      packageDescription: linkedShipment.packageType.toUpperCase(),
+      grossWeightKg: gross,
+      netWeightKg: Math.round(gross * 0.96),
+      volumeCbm: Number(((eqType === "40'HC" ? 76.0 : linkedShipment.volumeCbm || 33.0) / Math.max(1, linkedShipment.containers.length)).toFixed(1)),
+      vgmKg: c.vgmWeight > gross ? c.vgmWeight : gross + tare,
+      vgmMethod: 'Method 1' as const
+    };
+  });
+
   MOCK_HBLS.push({
     id: uniqueHblNo,
     hblNumber: uniqueHblNo,
@@ -2619,21 +2669,35 @@ for (let i = 2; i < 22; i++) {
     placeOfReceipt: linkedShipment.placeOfReceipt,
     oceanVessel: linkedShipment.vesselName,
     voyageNo: linkedShipment.voyageNumber,
+    polCode: linkedShipment.polCode || 'INMUN',
     portOfLoading: linkedShipment.polName,
+    podCode: linkedShipment.podCode || 'DEHAM',
     portOfDischarge: linkedShipment.podName,
+    fpodCode: linkedShipment.fpodCode || linkedShipment.podCode || 'DEHAM',
+    fpodName: linkedShipment.fpodName || linkedShipment.placeOfDelivery || linkedShipment.podName,
     placeOfDelivery: linkedShipment.placeOfDelivery,
     marksAndNumbers: linkedShipment.marksAndNumbers,
-    containerAndSeals: `1 x 40'HC Container\n${linkedShipment.containers[0]?.containerNumber || 'MSKU1234567'}`,
+    containerAndSeals: `${cntrList.length} x ${eqType} Container\n${cntrList.map(c => `${c.containerNumber} / Seal: ${c.sealNumber}`).join('\n')}`,
     packageCountAndType: `${linkedShipment.packagesCount} ${linkedShipment.packageType.toUpperCase()}`,
     cargoDescription: linkedShipment.cargoDescription.toUpperCase(),
     grossWeightKg: linkedShipment.grossWeight,
-    measurementCbm: linkedShipment.volumeCbm,
+    netWeightKg: linkedShipment.netWeight,
+    measurementCbm: eqType === "40'HC" && linkedShipment.volumeCbm === 67 ? 76.0 : linkedShipment.volumeCbm,
+    hsCodes: [linkedShipment.hsCode || '69089090'],
+    shippingBills: linkedShipment.shippingBillNo ? [{ sbNo: linkedShipment.shippingBillNo, sbDate: linkedShipment.shippingBillDate || linkedShipment.createdDate, leoDate: linkedShipment.leoDate }] : [],
+    usesOfProduct: 'COMMERCIAL USE',
+    usedInIndustry: '-',
+    commodityClass: linkedShipment.isHazardous ? 'HAZARDOUS' : 'GENERAL',
+    freeDaysQty: i % 3 === 0 ? 14 : i % 2 === 0 ? 10 : 7,
+    freeDaysType: i % 2 === 0 ? 'DETENTION_AT_DESTINATION' : 'LINE_DETENTION_AT_DESTINATION',
+    freeDaysText: `${i % 3 === 0 ? '14' : i % 2 === 0 ? '10' : '07'} DAYS FREE ${i % 2 === 0 ? 'DETENTION' : 'LINE DETENTION'} AT DESTINATION`,
+    containers: cntrList,
     freightPayableAt: 'Origin (Gandhidham, India)',
-    freightTerm: 'Prepaid',
+    freightTerm: i % 4 === 0 ? 'Collect' : 'Prepaid',
     freightCharges: [
-      { description: 'Ocean Freight', basis: 'Per 40\'HC', rate: '2,750.00', currency: 'USD', amount: 2750, prepaidOrCollect: 'Prepaid' }
+      { description: 'Ocean Freight', basis: `Per ${eqType}`, rate: baseFreight.toLocaleString('en-US', { minimumFractionDigits: 2 }), currency: 'USD', amount: baseFreight, prepaidOrCollect: i % 4 === 0 ? 'Collect' : 'Prepaid' }
     ],
-    totalFreightUSD: 2750,
+    totalFreightUSD: baseFreight,
     numberOfOriginals: 3,
     placeOfIssue: 'Gandhidham, Gujarat, India',
     dateOfIssue: linkedShipment.createdDate,
@@ -2746,7 +2810,7 @@ export const MOCK_MBLS: MBL[] = [
     etd: '22 Sep 2026',
     eta: '11 Oct 2026',
     status: 'Originals Received',
-    containerNumbers: ['MRKU8891234'],
+    containerNumbers: ['MRKU8891235'],
     totalContainers: 1,
     totalTeu: 1,
     totalWeightKg: 26000,
@@ -2766,7 +2830,7 @@ export const MOCK_MBLS: MBL[] = [
     etd: '15 Oct 2026',
     eta: '18 Oct 2026',
     status: 'Carrier Draft',
-    containerNumbers: ['CMAU7712390'],
+    containerNumbers: ['CMAU7712399'],
     totalContainers: 1,
     totalTeu: 1,
     totalWeightKg: 24200,
@@ -3945,7 +4009,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     direction: 'Outbound',
     recipient: 'export@krishnaceramics.com',
     subject: 'House Bill of Lading & Tax Invoice Issued: MAPS-240342 (MSC JADE)',
-    body: 'Dear Rajesh,\n\nPlease find attached the official House Bill of Lading (MAPS-HBL-240342-01) and Tax Invoice MAPS/24-25/INV/042 for your shipment of 1,100 bags vitrified tiles to Hamburg.\n\n3 Original Bs/L have been dispatched to your Morbi office via BlueDart courier AWB #781920391.\n\nWarm regards,\nUtsav Panchal\nMAPS Freight Solutions Pvt Ltd, Gandhidham',
+    body: 'Dear Rajesh,\n\nPlease find attached the official House Bill of Lading (MAPS-HBL-240342-01) and Tax Invoice MAPS/24-25/INV/042 for your shipment of 1,100 bags vitrified tiles to Hamburg.\n\n3 Original Bs/L have been dispatched to your Morbi office via BlueDart courier AWB #781920391.\n\nWarm regards,\nMAPS NVOCC App\n2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201',
     timestamp: '13 Oct 2026 08:30',
     status: 'Delivered',
     attachments: ['MAPS-HBL-240342-01.pdf', 'INV-042.pdf']
@@ -3957,8 +4021,8 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     channel: 'Email',
     direction: 'Outbound',
     recipient: 'import@mueller-tiles.de; agency@hamburgshipping.de',
-    subject: 'URGENT: Demurrage Warning for Container MRKU8891234 at Hamburg Eurogate',
-    body: 'Dear Klaus / Hans,\n\nContainer MRKU8891234 discharged on 11 Oct at Eurogate Hamburg. 5 days free time expires in 18 hours (16 Oct 08:00 CEST). Please process customs release urgently to avoid EUR 110/day demurrage penalty.\n\nBest regards,\nAman Dana',
+    subject: 'URGENT: Demurrage Warning for Container MRKU8891235 at Hamburg Eurogate',
+    body: 'Dear Klaus / Hans,\n\nContainer MRKU8891235 discharged on 11 Oct at Eurogate Hamburg. 5 days free time expires in 18 hours (16 Oct 08:00 CEST). Please process customs release urgently to avoid EUR 110/day demurrage penalty.\n\nBest regards,\nAman Dana',
     timestamp: '14 Oct 2026 11:00',
     status: 'Read'
   }
@@ -3972,7 +4036,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
     action: 'Container Seal Updated',
     module: 'Shipments',
     entityId: 'MAPS-240345',
-    details: 'Verified high-security bolt seal FR908123 for DG container CMAU7712390'
+    details: 'Verified high-security bolt seal FR908123 for DG container CMAU7712399'
   },
   {
     id: 'aud-2',
@@ -4031,18 +4095,19 @@ export const MOCK_PORTS = [
   { code: 'KEMBA', name: 'Mombasa', country: 'Kenya', region: 'East Africa', terminals: ['Kilindini Harbour'] }
 ];
 
-// Equipment Types with limits
-export const MOCK_EQUIPMENTS: { code: string; name: string; maxWeightKg: number; maxCbm: number; description: string }[] = [
-  { code: "20'GP", name: "20' General Purpose", maxWeightKg: 28200, maxCbm: 33.2, description: 'Standard dry van for heavy cargo like tiles, salt, chemicals' },
-  { code: "40'GP", name: "40' General Purpose", maxWeightKg: 28800, maxCbm: 67.7, description: 'Standard dry container for general cargo' },
-  { code: "40'HC", name: "40' High Cube", maxWeightKg: 28600, maxCbm: 76.4, description: 'Extra height (9ft 6in) optimal for volume cargo like tiles and ceramics' },
-  { code: "20'RF", name: "20' Refrigerated", maxWeightKg: 27400, maxCbm: 28.3, description: 'Temperature controlled from -30°C to +30°C' },
-  { code: "40'RF", name: "40' High Cube Reefer", maxWeightKg: 29500, maxCbm: 67.5, description: 'Marine seafood, frozen foods, agricultural perishables' },
-  { code: "20'OT", name: "20' Open Top", maxWeightKg: 28200, maxCbm: 32.5, description: 'Top loading for over-height cargo or heavy machinery' },
-  { code: "40'OT", name: "40' Open Top", maxWeightKg: 28600, maxCbm: 66.0, description: 'Large machinery and industrial equipment' },
-  { code: "20'FR", name: "20' Flat Rack", maxWeightKg: 31000, maxCbm: 28.0, description: 'Over-dimensional project cargo' },
-  { code: "40'FR", name: "40' Flat Rack", maxWeightKg: 40000, maxCbm: 55.0, description: 'Heavy turbines, project shipments, yachts' },
-  { code: "20'TK", name: "20' ISO Tank", maxWeightKg: 26000, maxCbm: 26.0, description: 'Liquid chemicals, food oils, hazardous liquids' }
+// Equipment Types with real ISO limits (B-3, A-39)
+export const MOCK_EQUIPMENTS: { code: string; isoCode: string; name: string; tareKg: number; maxPayloadKg: number; maxWeightKg: number; maxCbm: number; description: string }[] = [
+  { code: "20'GP", isoCode: '22G1', name: "20' General Purpose", tareKg: 2250, maxPayloadKg: 28200, maxWeightKg: 30480, maxCbm: 33.0, description: 'Standard dry van (25–28 usable CBM) for heavy cargo like tiles, salt, chemicals' },
+  { code: "40'GP", isoCode: '42G1', name: "40' General Purpose", tareKg: 3750, maxPayloadKg: 26700, maxWeightKg: 30480, maxCbm: 67.0, description: 'Standard 40ft container (58–62 usable CBM) for general cargo' },
+  { code: "40'HC", isoCode: '45G1', name: "40' High Cube", tareKg: 3950, maxPayloadKg: 26500, maxWeightKg: 30480, maxCbm: 76.0, description: 'Extra height (9ft 6in, 76 nominal / 60–68 usable CBM) optimal for volume cargo' },
+  { code: "45'HC", isoCode: 'L5G1', name: "45' High Cube", tareKg: 4800, maxPayloadKg: 27700, maxWeightKg: 32500, maxCbm: 86.0, description: 'Extra length 45ft High Cube (72–78 usable CBM)' },
+  { code: "20'RF", isoCode: '22R1', name: "20' Refrigerated", tareKg: 3000, maxPayloadKg: 27400, maxWeightKg: 30480, maxCbm: 28.0, description: 'Temperature controlled from -30°C to +30°C (24 usable CBM)' },
+  { code: "40'RF", isoCode: '45R1', name: "40' High Cube Reefer", tareKg: 4600, maxPayloadKg: 29500, maxWeightKg: 34000, maxCbm: 67.0, description: 'Marine seafood, frozen foods, agricultural perishables (58 usable CBM)' },
+  { code: "20'OT", isoCode: '22U1', name: "20' Open Top", tareKg: 2350, maxPayloadKg: 28100, maxWeightKg: 30480, maxCbm: 33.0, description: 'Top loading for over-height cargo or heavy machinery' },
+  { code: "40'OT", isoCode: '42U1', name: "40' Open Top", tareKg: 4300, maxPayloadKg: 26200, maxWeightKg: 30480, maxCbm: 67.0, description: 'Large machinery and industrial equipment' },
+  { code: "20'FR", isoCode: '22P1', name: "20' Flat Rack", tareKg: 2700, maxPayloadKg: 31000, maxWeightKg: 33700, maxCbm: 28.0, description: 'Over-dimensional project cargo' },
+  { code: "40'FR", isoCode: '42P1', name: "40' Flat Rack", tareKg: 5000, maxPayloadKg: 40000, maxWeightKg: 45000, maxCbm: 55.0, description: 'Heavy turbines, project shipments, yachts' },
+  { code: "20'TK", isoCode: '22T1', name: "20' ISO Tank", tareKg: 3700, maxPayloadKg: 26000, maxWeightKg: 30480, maxCbm: 24.0, description: 'Liquid chemicals, food oils, hazardous liquids (21,000–26,000 L)' }
 ];
 
 // HS Code Master

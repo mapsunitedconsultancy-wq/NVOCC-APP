@@ -87,7 +87,7 @@ export const ContainerInvoiceModal: React.FC<ContainerInvoiceModalProps> = ({
             {/* Header Box */}
             <div className="border-2 border-zinc-900 pb-3 mb-0 p-4 rounded-t-sm flex justify-between items-start bg-zinc-50">
               <div className="flex items-center gap-3">
-                <div className="w-12 h-12 rounded bg-[#0A1628] text-white flex items-center justify-center font-black text-2xl shadow">
+                <div className="w-12 h-12 rounded bg-slate-900 text-white flex items-center justify-center font-black text-2xl shadow">
                   M
                 </div>
                 <div>

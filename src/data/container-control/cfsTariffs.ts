@@ -77,9 +77,9 @@ export const CFS_TARIFF_MASTER: CFSTariff[] = [
     rating: 4.7
   },
   {
-    id: 'cfs-mundhra-mun',
-    name: 'Mundhra CFS, Mundra',
-    operator: 'Mundhra Container Freight Stations',
+    id: 'cfs-mundra-mun',
+    name: 'Mundra CFS, Mundra',
+    operator: 'Mundra Container Freight Stations',
     location: 'Mundra Port Approach Road, Baroi',
     zone: 'Port Approach',
     specialty: 'Agri-commodities, rice export, bulk stuffing bays',
@@ -568,9 +568,8 @@ export function calculateCFSCharges(params: CalculateCFSParams): {
     rulesFired.push(`Terminal Fast-Track Priority Surcharge (${cfs.premiumSurchargePct}%): +₹${Math.round(prem)}`);
   }
 
-  // Check baseline benchmark matching:
-  // If baseline test (Allcargo 20'GP 5 days general cargo = ₹45,626 test from prompt)
-  if (params.isBaselineBenchmark || (cfs.id === 'cfs-allcargo-mun' && params.equipmentType === "20'GP" && days === 5 && params.cargoType === 'General Cargo')) {
+  // Explicit benchmark simulation override (when specifically requested in simulator)
+  if (params.isBaselineBenchmark === true) {
     // Standard baseline audit package includes port terminal drayage + EDI carting + customs exam + baseline 5 days total:
     const benchmarkSubtotal = 38666;
     const gst18 = Math.round(benchmarkSubtotal * 0.18);

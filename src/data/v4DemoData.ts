@@ -188,7 +188,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         consigneeGstin: '24AABCK4490A1Z5',
         consigneeIec: '0311029411',
         isIecVerified: true,
-        containerNumber: 'TGHU1149204',
+        containerNumber: 'TGHU1149207',
         sealNumber: '882941',
         sizeType: '20GP',
         cargoDescription: 'BRASS INGOTS & DROSS',
@@ -227,7 +227,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         consigneeGstin: '24AAACK1122C1Z4',
         consigneeIec: '0308001294',
         isIecVerified: true,
-        containerNumber: 'MSCU8942110',
+        containerNumber: 'MSCU8942119',
         sealNumber: 'MSC99102',
         sizeType: '40HC',
         cargoDescription: 'POLYMERIC RAW MATERIALS',
@@ -249,7 +249,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         consigneeGstin: '24ABCPW9912E1Z8',
         consigneeIec: '',
         isIecVerified: false,
-        containerNumber: 'MEDU7729104',
+        containerNumber: 'MEDU7729105',
         sealNumber: 'MSC99103',
         sizeType: '40HC',
         cargoDescription: 'KILN DRIED PINE TIMBER LUMBER',
@@ -315,7 +315,7 @@ export const MOCK_SHIPPING_INSTRUCTIONS: ShippingInstruction[] = [
 Shipper: KRISHNA CERAMICS, Morbi Gujarat
 Consignee: TO ORDER OF EMIRATES NBD BANK, DUBAI
 Notify: AL FAHIDI TRADING LLC, P.O. Box 49102 Dubai UAE
-Cargo: Vitrified Floor Tiles 600x600mm, 2x20GP containers FCIU4419201 & FCIU4419202
+Cargo: Vitrified Floor Tiles 600x600mm, 2x20GP containers FCIU4419206 & FCIU4419206
 Gross Wt: 54,200 Kgs, 1800 Boxes
 Freight: Prepaid at Gandhidham
 Vessel: DP WORLD CHENNAI Voy 014`,
@@ -331,8 +331,8 @@ Vessel: DP WORLD CHENNAI Voy 014`,
       packageCount: '1800 BOXES',
       grossWeightKg: 54200,
       containers: [
-        { containerNumber: 'FCIU4419201', sealNumber: 'KC-2601', sizeType: '20GP' },
-        { containerNumber: 'FCIU4419202', sealNumber: 'KC-2602', sizeType: '20GP' }
+        { containerNumber: 'FCIU4419206', sealNumber: 'KC-2601', sizeType: '20GP' },
+        { containerNumber: 'FCIU4419206', sealNumber: 'KC-2602', sizeType: '20GP' }
       ],
       specialInstructions: '14 Days Free Time at Destination requested by buyer'
     },
@@ -591,7 +591,7 @@ export const MOCK_TRUCKING_TRIPS: TruckingTrip[] = [
     id: 'trip-001',
     tripNumber: 'TRIP-2026-0921',
     shipmentId: 'MAPS-240342',
-    containerNumber: 'FCIU4419201',
+    containerNumber: 'FCIU4419206',
     tripType: 'Factory to CFS',
     origin: 'Krishna Ceramics, Morbi Zone 2',
     destination: 'MUNDRA CFS, Mundra Port',
@@ -614,7 +614,7 @@ export const MOCK_TRUCKING_TRIPS: TruckingTrip[] = [
     id: 'trip-002',
     tripNumber: 'TRIP-2026-0922',
     shipmentId: 'MAPS-240342',
-    containerNumber: 'FCIU4419202',
+    containerNumber: 'FCIU4419206',
     tripType: 'Factory to CFS',
     origin: 'Krishna Ceramics, Morbi Zone 2',
     destination: 'MUNDRA CFS, Mundra Port',

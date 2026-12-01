@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '../../utils/formatters';
+import { parseStandardDate, getSystemDate } from '../../utils/systemClock';
 import {
   ArrowLeft,
   Ship,
@@ -38,6 +39,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     shipments,
     updateShipment,
     hbls,
+    vgmDeclarations,
+    vendorBills,
     setActivePrintDoc,
     setActiveView,
     setViewParam,
@@ -95,12 +98,44 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const currentStageIndex = stages.findIndex(st => st.key === shipment.status);
 
   const handleStageChange = (newStatus: string) => {
-    // Point 05: Gate Check — HBL cannot reach 'loaded' or beyond until LEO date is recorded
+    // 1. LEO Gate Check — HBL cannot reach 'loaded' or beyond until LEO date is recorded
     if ((newStatus === 'loaded' || newStatus === 'on_vessel') && !shipment.leoDate) {
-      const msg = `Point 05 LEO Gate Violation: Shipment ${shipment.id} (HBL ${shipment.hblNo || 'MAPS-HBL-246483-01'}) CANNOT reach "Loaded" until Customs Let Export Order (LEO) date is recorded. Indian Customs regulations strictly prohibit vessel loading prior to LEO generation.`;
+      const msg = `LEO Gate Violation: Shipment ${shipment.id} (HBL ${shipment.hblNo || '—'}) CANNOT reach "Loaded" until Customs Let Export Order (LEO) date is recorded.`;
       setLeoAlert(msg);
       showToast('error', 'Vessel Loading Blocked', 'LEO date must be recorded before container loading.');
       return;
+    }
+
+    // 2. SOLAS VGM Loading Gate (B-6 & T-18): Shipment cannot reach LOADED / READY_TO_LOAD without verified VGM per container
+    if (newStatus === 'loaded' || newStatus === 'on_vessel') {
+      const missingVgmContainers = (shipment.containers || []).filter(c => {
+        const filing = vgmDeclarations.find(
+          v => v.containerNumber === c.containerNumber && v.shipmentId === shipment.id
+        );
+        const hasFilingOk = filing && (filing.status === 'Verified' || filing.status === 'Submitted to Line' || filing.status === 'Acknowledged');
+        const hasValidEmbeddedVgm = c.vgmWeight > (c.tareWeight || 2250);
+        return !hasFilingOk && !hasValidEmbeddedVgm;
+      });
+
+      if (missingVgmContainers.length > 0) {
+        const missingList = missingVgmContainers.map(c => c.containerNumber).join(', ');
+        const msg = `SOLAS VGM Gate Violation: Shipment ${shipment.id} CANNOT load onto vessel until Verified Gross Mass (VGM) is filed & verified for container(s): ${missingList}.`;
+        setLeoAlert(msg);
+        showToast('error', 'Loading Blocked — Missing SOLAS VGM', `VGM required for: ${missingList}`);
+        return;
+      }
+    }
+
+    // 3. Impossible Lifecycle Transition Gate (A-20 & T-27): Block DELIVERED while ETA is in the future
+    if (newStatus === 'delivered' && shipment.eta) {
+      const etaDate = parseStandardDate(shipment.eta);
+      const today = getSystemDate();
+      if (etaDate && etaDate.getTime() > today.getTime() + 86400000) {
+        const msg = `Lifecycle Transition Blocked (T-27): Shipment ${shipment.id} has future ETA (${shipment.eta}). Cannot mark DELIVERED before vessel arrival.`;
+        setLeoAlert(msg);
+        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark DELIVERED while ETA (${shipment.eta}) is in the future.`);
+        return;
+      }
     }
 
     setLeoAlert(null);
@@ -345,13 +380,24 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
             <span>{leoAlert}</span>
           </div>
+          {/* Gate Actions */}
           <div className="flex items-center gap-2 shrink-0">
-            <button
-              onClick={() => handleRecordLeo('2026-10-19')}
-              className="px-2.5 py-1 rounded bg-emerald-600 text-slate-950 font-bold text-xs"
-            >
-              Grant LEO Clearance Now
-            </button>
+            {leoAlert.includes('VGM') && (
+              <button
+                onClick={() => setActiveView('vgm')}
+                className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
+              >
+                Open SOLAS VGM Module
+              </button>
+            )}
+            {leoAlert.includes('LEO') && (
+              <button
+                onClick={() => handleRecordLeo('2026-10-19')}
+                className="px-2.5 py-1 rounded bg-emerald-600 text-slate-950 font-bold text-xs"
+              >
+                Grant LEO Clearance Now
+              </button>
+            )}
             <button
               onClick={() => setLeoAlert(null)}
               className="text-xs text-rose-300 underline"
@@ -847,16 +893,53 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       )}
 
       {/* TAB 5: CHARGES & PROFITABILITY */}
-      {activeTab === 'charges' && (
+      {activeTab === 'charges' && (() => {
+        const jobBills = vendorBills.filter(b => b.shipmentId === shipment.id);
+        const totalBookedCostINR = jobBills.reduce((sum, b) => sum + (b.totalAmountINR || 0), 0);
+        const liveCostINR = totalBookedCostINR > 0 ? totalBookedCostINR : shipment.totalCostINR;
+        const liveMarginINR = (shipment.totalRevenueINR || 0) - liveCostINR;
+        const liveMarginPct = shipment.totalRevenueINR > 0 ? Number(((liveMarginINR / shipment.totalRevenueINR) * 100).toFixed(1)) : 0;
+        return (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4 text-xs">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-            <span className="font-bold text-sm text-[#F4EFE6]">
-              Shipment Line Charges & Commercial Margin
-            </span>
-            <span className="font-mono text-emerald-400 font-bold text-sm">
-              Net Profit: {formatINR(shipment.marginINR)} ({shipment.marginPercent}%)
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <div>
+              <span className="font-bold text-sm text-[#F4EFE6] block">
+                Shipment Revenue, Booked Vendor Costs &amp; True Margin (A-13)
+              </span>
+              <span className="text-[10px] text-[#A8A299]">
+                Revenue: {formatINR(shipment.totalRevenueINR)} • Vendor Bills Cost ({jobBills.length}): {formatINR(liveCostINR)}
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <span className={`font-mono font-bold text-sm ${liveMarginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                True Margin: {formatINR(liveMarginINR)} ({liveMarginPct}%)
+              </span>
+              <button
+                type="button"
+                onClick={() => setActiveView('payables')}
+                className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#E88B2A] border border-[#26395A] font-semibold text-[11px]"
+              >
+                + Book Vendor Bill
+              </button>
+            </div>
           </div>
+
+          {jobBills.length > 0 && (
+            <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2">
+              <span className="text-[10px] font-bold uppercase text-[#E88B2A] block">Booked Vendor Payables Against {shipment.id}</span>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                {jobBills.map(b => (
+                  <div key={b.id} className="flex items-center justify-between p-2 rounded bg-[#0F1D33] border border-[#26395A] font-mono">
+                    <div>
+                      <span className="text-[#F4EFE6] font-bold block font-sans">{b.vendorName} ({b.costCategory})</span>
+                      <span className="text-[10px] text-[#A8A299]">{b.billNumber} • {b.status}</span>
+                    </div>
+                    <span className="text-rose-300 font-bold">-{formatINR(b.totalAmountINR)}</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Add Charge */}
           <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-wrap gap-2 items-center">
@@ -930,7 +1013,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </tbody>
           </table>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 6: COMMUNICATION */}
       {activeTab === 'communication' && (
