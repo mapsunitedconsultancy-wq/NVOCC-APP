@@ -202,7 +202,7 @@ export const PayablesPage: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#1C2D4A] pb-1">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#1C2D4A] pb-1">
         <button
           onClick={() => setActiveTab('bills')}
           className={`px-3 py-1.5 rounded-t-lg font-bold transition-colors ${activeTab === 'bills' ? 'bg-[#16263F] text-[#E88B2A] border-b-2 border-[#E88B2A]' : 'text-[#A8A299] hover:text-[#F4EFE6]'}`}

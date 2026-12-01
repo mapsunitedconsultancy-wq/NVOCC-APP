@@ -233,13 +233,16 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-start justify-center pt-12 sm:pt-20 px-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150">
+    <div
+      onClick={onClose}
+      className="fixed inset-0 z-50 flex items-start justify-center pt-12 sm:pt-20 px-4 bg-black/70 backdrop-blur-sm animate-in fade-in duration-150"
+    >
       <div 
         className="relative w-full max-w-2xl bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[80vh]"
         onClick={e => e.stopPropagation()}
       >
         {/* Search Input Bar */}
-        <div className="flex items-center px-4 py-3.5 border-b border-[#1C2D4A] gap-3 bg-[#0A1628]">
+        <div className="flex items-center px-4 py-3.5 border-b border-[#1C2D4A] gap-2.5 bg-[#0A1628]">
           <Search className="w-5 h-5 text-[#E88B2A] shrink-0" />
           <input
             ref={inputRef}
@@ -250,19 +253,30 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
               setSelectedIndex(0);
             }}
             placeholder="Search shipments, containers, HBLs, parties, invoices, docs... (Cmd+K)"
-            className="w-full bg-transparent text-sm sm:text-base text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none"
+            className="w-full bg-transparent text-sm sm:text-base text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none min-w-0"
           />
           {query && (
             <button
+              type="button"
               onClick={() => setQuery('')}
-              className="p-1 rounded-md text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#16263F]"
+              className="px-2 py-1 rounded-md text-[11px] font-semibold text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#16263F] shrink-0"
+              title="Clear search text"
             >
-              <X className="w-4 h-4" />
+              Clear
             </button>
           )}
-          <kbd className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-semibold text-[#A8A299] bg-[#16263F] border border-[#26395A] rounded">
+          <kbd className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-mono font-semibold text-[#A8A299] bg-[#16263F] border border-[#26395A] rounded shrink-0">
             ESC
           </kbd>
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close Search"
+            title="Close Search (ESC)"
+            className="p-1.5 rounded-lg bg-[#16263F] hover:bg-rose-950/70 text-[#F4EFE6] hover:text-rose-300 border border-[#26395A] hover:border-rose-700/70 transition-colors shrink-0"
+          >
+            <X className="w-4 h-4 stroke-[2.5]" />
+          </button>
         </div>
 
         {/* Entity Category Filter Tabs */}

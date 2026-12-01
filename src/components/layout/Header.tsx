@@ -113,9 +113,9 @@ export const Header: React.FC<HeaderProps> = ({
 
   return (
     <div className="sticky top-0 z-30 shrink-0">
-      <header className="h-14 border-b border-[#1C2D4A] bg-[#0A1628]/95 backdrop-blur-md px-4 sm:px-6 flex items-center justify-between">
+      <header className="min-h-14 py-1.5 border-b border-[#1C2D4A] bg-[#0A1628]/95 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-2 overflow-x-clip">
         {/* Left: Mobile Navigation Trigger only (Branding maintained exclusively on sidebar) */}
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 shrink-0">
           {onToggleMobileMenu && (
             <button
               onClick={onToggleMobileMenu}
@@ -130,7 +130,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Middle: Universal Search (Cmd+K) */}
         <div 
           onClick={() => onOpenSearch ? onOpenSearch() : setShowSearchResults(true)}
-          className="relative flex-1 min-w-[200px] max-w-lg mx-3 hidden md:block cursor-pointer group"
+          className="relative flex-1 min-w-0 max-w-md mx-2 hidden md:block cursor-pointer group"
         >
           <div className="relative">
             <Search className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
@@ -148,7 +148,7 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
 
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
-      <div className="flex items-center gap-2">
+      <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
         {/* Fast Action Buttons (Desktop) */}
         {currentUser.role !== 'customer' && (
           <div className="hidden lg:flex items-center gap-1.5 mr-2">

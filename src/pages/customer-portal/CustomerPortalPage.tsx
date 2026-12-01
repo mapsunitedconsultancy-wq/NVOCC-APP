@@ -108,7 +108,7 @@ export const CustomerPortalPage: React.FC = () => {
                     </p>
                   </div>
 
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     {hbl && (
                       <button
                         onClick={() => setActivePrintDoc({ type: 'HBL', data: hbl })}
