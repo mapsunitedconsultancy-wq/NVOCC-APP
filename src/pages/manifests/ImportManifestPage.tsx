@@ -119,7 +119,7 @@ export const ImportManifestPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setActiveView('arrival_notices')}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold text-xs transition-colors"

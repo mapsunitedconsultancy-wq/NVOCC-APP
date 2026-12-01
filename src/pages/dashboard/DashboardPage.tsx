@@ -310,17 +310,17 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     <div className="space-y-6">
       {/* 1. Greeting Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
-        <div>
-          <div className="flex items-center gap-2">
+        <div className="min-w-0">
+          <div className="flex flex-wrap items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6]">
               Operational Command Center
             </h1>
-            <span className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-950/80 text-emerald-400 border border-emerald-800/60">
+            <span className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-950/80 text-emerald-400 border border-emerald-800/60 shrink-0">
               <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
               Live Mundra Sync ({tickerTime}s)
             </span>
           </div>
-          <p className="text-xs text-[#A8A299] mt-0.5">
+          <p className="text-xs text-[#A8A299] mt-0.5 break-words">
             {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {(() => {
               const parts = (firmDetails.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
               const city = parts.length > 2 ? parts[parts.length - 2] : (parts[0] || 'Gandhidham');
@@ -329,41 +329,41 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <button
             onClick={() => { setActiveView('shipments'); }}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+            className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
           >
-            <Ship className="w-3.5 h-3.5 text-[#E88B2A]" />
-            All Shipments ({shipments.length})
+            <Ship className="w-3.5 h-3.5 text-[#E88B2A] shrink-0" />
+            <span>All Shipments ({shipments.length})</span>
           </button>
           <button
             onClick={onOpenNewShipment}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+            className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
           >
-            <Plus className="w-4 h-4 stroke-[3]" />
-            New Booking
+            <Plus className="w-4 h-4 stroke-[3] shrink-0" />
+            <span>New Booking</span>
           </button>
         </div>
       </div>
 
       {/* 2. Today's Priority Strip (Item 2) */}
-      <div className="bg-[#0D1B2E] border border-amber-500/30 rounded-xl p-2.5 sm:px-4 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3 text-xs bg-gradient-to-r from-amber-950/20 via-[#0D1B2E] to-sky-950/20">
-        <div className="flex items-center gap-2">
+      <div className="bg-[#0D1B2E] border border-amber-500/30 rounded-xl p-2.5 sm:px-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs bg-gradient-to-r from-amber-950/20 via-[#0D1B2E] to-sky-950/20">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
           <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/20 text-[#E88B2A] font-bold text-[11px] uppercase tracking-wider shrink-0 border border-amber-500/40">
-            <AlertCircle className="w-3.5 h-3.5" />
-            Today's Priority
+            <AlertCircle className="w-3.5 h-3.5 shrink-0" />
+            <span>Today's Priority</span>
           </div>
           <span className="text-[11px] text-[#A8A299] hidden sm:inline">• Mundra port queue & compliance checks</span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 sm:gap-4 text-[11px]">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
           {/* Priority 1: Cutoffs */}
           <div 
             onClick={() => { setActiveView('shipments'); setViewParam('MAPS-240345'); }}
-            className="flex items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors"
+            className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
-            <Clock className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
+            <Clock className="w-3.5 h-3.5 text-rose-400 animate-pulse shrink-0" />
             <span className="text-[#F4EFE6] font-semibold">Port Cutoff:</span>
             <span className="text-rose-300 font-mono font-bold">MAPS-240345 (CY 14:00)</span>
           </div>
@@ -371,9 +371,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           {/* Priority 2: Pending LEO */}
           <div 
             onClick={() => { setActiveView('shipments'); setViewParam('filter:active'); }}
-            className="flex items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors"
+            className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
-            <FileCheck className="w-3.5 h-3.5 text-sky-400" />
+            <FileCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
             <span className="text-[#F4EFE6] font-semibold">3 Customs LEO Pending:</span>
             <span className="text-sky-300 font-mono">Mundra Berth 2</span>
           </div>
@@ -381,9 +381,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           {/* Priority 3: Delayed Vessel */}
           <div 
             onClick={() => { setActiveView('shipments'); setViewParam('filter:delayed'); }}
-            className="flex items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors"
+            className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400" />
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
             <span className="text-[#F4EFE6] font-semibold">Vessel Delay:</span>
             <span className="text-amber-300 font-mono font-bold">MAERSK SEOUL (+3d)</span>
           </div>
@@ -391,17 +391,17 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       </div>
 
       {/* 3. 6 Live KPI Cards with Container Control (Sub-Module 10 Integration) */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
         {/* KPI 1 */}
         <div
           onClick={() => { setActiveView('shipments'); setViewParam('filter:active'); }}
-          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm"
+          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
-          <div className="flex items-center justify-between text-[#A8A299]">
-            <span className="text-[10px] font-bold uppercase tracking-wider">Active Shipments</span>
-            <Ship className="w-3.5 h-3.5 text-[#E88B2A] group-hover:scale-110 transition-transform" />
+          <div className="flex items-center justify-between gap-1 text-[#A8A299]">
+            <span className="text-[10px] font-bold uppercase tracking-wider truncate">Active Shipments</span>
+            <Ship className="w-3.5 h-3.5 text-[#E88B2A] group-hover:scale-110 transition-transform shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-1.5">
+          <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{activeShipmentsCount}</span>
             <span className="text-[10px] font-semibold text-emerald-400 flex items-center">
               +14% 7d
@@ -413,22 +413,22 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         {/* KPI 2: Container Control Module 16 */}
         <div
           onClick={() => setActiveView('container_control')}
-          className="bg-[#0F1D33] border border-teal-800/60 rounded-xl p-3 hover:border-teal-400 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-teal-950/25"
+          className="bg-[#0F1D33] border border-teal-800/60 rounded-xl p-3 hover:border-teal-400 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-teal-950/25 min-w-0"
         >
-          <div className="flex items-center justify-between text-teal-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1">
-              <Boxes className="w-3.5 h-3.5 text-teal-400" />
-              Container Control
+          <div className="flex items-center justify-between gap-1 text-teal-300">
+            <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 min-w-0 truncate">
+              <Boxes className="w-3.5 h-3.5 text-teal-400 shrink-0" />
+              <span className="truncate">Container Control</span>
             </span>
-            <span className="text-[9px] px-1 py-0.2 rounded font-extrabold uppercase bg-teal-950 text-teal-300 border border-teal-800">
+            <span className="text-[9px] px-1 py-0.2 rounded font-extrabold uppercase bg-teal-950 text-teal-300 border border-teal-800 shrink-0">
               LIVE
             </span>
           </div>
-          <div className="mt-2 flex items-baseline justify-between">
-            <span className="text-xl font-bold font-mono text-[#F4EFE6]">30 Active</span>
+          <div className="mt-2 flex flex-wrap items-baseline justify-between gap-1">
+            <span className="text-lg xl:text-base 2xl:text-xl font-bold font-mono text-[#F4EFE6]">30 Active</span>
             <span className="text-[10px] font-bold text-rose-400">5 Critical</span>
           </div>
-          <div className="mt-0.5 flex items-center justify-between text-[10px] font-mono">
+          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono">
             <span className="text-amber-400 font-semibold">₹2,45,000 D&D</span>
             <span className="text-emerald-400 font-semibold">₹1,15,000 CFS</span>
           </div>
@@ -438,19 +438,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         {/* KPI 3: At-Risk Containers with ₹ Value at Risk (Item 3) */}
         <div
           onClick={() => { setActiveView('container_control'); }}
-          className="bg-[#0F1D33] border border-rose-800/50 rounded-xl p-3 hover:border-rose-600 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-rose-950/20"
+          className="bg-[#0F1D33] border border-rose-800/50 rounded-xl p-3 hover:border-rose-600 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-rose-950/20 min-w-0"
         >
-          <div className="flex items-center justify-between text-rose-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider">At-Risk Containers</span>
-            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 animate-pulse" />
+          <div className="flex items-center justify-between gap-1 text-rose-300">
+            <span className="text-[10px] font-bold uppercase tracking-wider truncate">At-Risk Containers</span>
+            <AlertTriangle className="w-3.5 h-3.5 text-rose-400 animate-pulse shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-1.5">
+          <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-rose-200">{atRiskCount}</span>
             <span className="text-[9px] px-1.5 py-0.2 rounded font-bold uppercase bg-rose-900/60 text-rose-300 border border-rose-700/50">
               D&D Risk
             </span>
           </div>
-          <div className="mt-0.5 flex items-center justify-between">
+          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1">
             <span className="text-[10px] font-mono font-bold text-rose-400">₹4,25,000 at risk</span>
             <span className="text-[9px] text-[#A8A299]">Penal</span>
           </div>
@@ -460,14 +460,14 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         {/* KPI 4 */}
         <div
           onClick={() => { setActiveView('reports'); setViewParam('tab:revenue'); }}
-          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm"
+          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
-          <div className="flex items-center justify-between text-[#A8A299]">
-            <span className="text-[10px] font-bold uppercase tracking-wider">October Revenue</span>
-            <DollarSign className="w-3.5 h-3.5 text-emerald-400 group-hover:scale-110 transition-transform" />
+          <div className="flex items-center justify-between gap-1 text-[#A8A299]">
+            <span className="text-[10px] font-bold uppercase tracking-wider truncate">October Revenue</span>
+            <DollarSign className="w-3.5 h-3.5 text-emerald-400 group-hover:scale-110 transition-transform shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-1.5">
-            <span className="text-xl font-bold font-mono text-[#F4EFE6]">
+          <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
+            <span className="text-xl font-bold font-mono text-[#F4EFE6] truncate">
               {formatINR(totalRevenue)}
             </span>
           </div>
@@ -480,15 +480,15 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         {/* KPI 5 */}
         <div
           onClick={() => { setActiveView('invoicing'); setViewParam('filter:pending'); }}
-          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm"
+          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
-          <div className="flex items-center justify-between text-[#A8A299]">
-            <span className="text-[10px] font-bold uppercase tracking-wider">Pending Invoices</span>
-            <Receipt className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform" />
+          <div className="flex items-center justify-between gap-1 text-[#A8A299]">
+            <span className="text-[10px] font-bold uppercase tracking-wider truncate">Pending Invoices</span>
+            <Receipt className="w-3.5 h-3.5 text-amber-400 group-hover:scale-110 transition-transform shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-1.5">
+          <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{pendingInvoices.length}</span>
-            <span className="text-[10px] font-semibold text-amber-400">
+            <span className="text-[10px] font-semibold text-amber-400 truncate">
               {formatINR(pendingInvoicesTotal)}
             </span>
           </div>
@@ -498,13 +498,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         {/* KPI 6 */}
         <div
           onClick={() => setActiveView('reports')}
-          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm"
+          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
-          <div className="flex items-center justify-between text-[#A8A299]">
-            <span className="text-[10px] font-bold uppercase tracking-wider">TEU This Month</span>
-            <Container className="w-3.5 h-3.5 text-sky-400 group-hover:scale-110 transition-transform" />
+          <div className="flex items-center justify-between gap-1 text-[#A8A299]">
+            <span className="text-[10px] font-bold uppercase tracking-wider truncate">TEU This Month</span>
+            <Container className="w-3.5 h-3.5 text-sky-400 group-hover:scale-110 transition-transform shrink-0" />
           </div>
-          <div className="mt-2 flex items-baseline gap-1.5">
+          <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{totalTeu}</span>
             <span className="text-[10px] font-semibold text-sky-400 flex items-center">
               +22% MoM
@@ -530,12 +530,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
 
             {/* Filter chips */}
-            <div className="flex items-center gap-1 overflow-x-auto text-xs">
+            <div className="flex flex-wrap items-center gap-1 text-xs">
               {(['all', 'port', 'transit', 'delayed', 'attention'] as const).map(chip => (
                 <button
                   key={chip}
                   onClick={() => setFeedFilter(chip)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize whitespace-nowrap transition-colors ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize transition-colors ${
                     feedFilter === chip
                       ? 'bg-[#E88B2A] text-[#0A1628] font-bold'
                       : 'bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]'
@@ -612,9 +612,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                         <span className="text-[#E88B2A] font-mono">→</span>
                         <span className="text-[#F4EFE6]">{shipment.podName.split(' ')[0]}</span>
                       </div>
-                      <div className="flex items-center justify-between text-[10px] text-[#A8A299] mt-0.5">
-                        <span>{shipment.vesselName} ({shipment.voyageNumber})</span>
-                        <span className="font-mono">ETA: {shipment.eta.split(' ')[0]} {shipment.eta.split(' ')[1]}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#A8A299] mt-0.5">
+                        <span className="truncate max-w-full">{shipment.vesselName} ({shipment.voyageNumber})</span>
+                        <span className="font-mono shrink-0">ETA: {shipment.eta.split(' ')[0]} {shipment.eta.split(' ')[1]}</span>
                       </div>
                     </div>
 
@@ -635,28 +635,28 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                     </div>
 
                     {/* Item 8 & 9 & 13: Scores, Margin & Doc Completeness */}
-                    <div className="mt-2.5 grid grid-cols-3 gap-1.5 text-[10px]">
+                    <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[10px]">
                       {/* Profitability Indicator (Item 8) */}
-                      <div className={`p-1.5 rounded border ${profitBadge.badgeClass} flex flex-col justify-between`}>
-                        <span className="text-[9px] uppercase tracking-wider font-semibold opacity-80">Gross Margin</span>
-                        <span className="font-mono font-bold flex items-center gap-1 mt-0.5">
-                          <span className={`w-1.5 h-1.5 rounded-full ${profitBadge.dotClass}`}></span>
-                          {profitBadge.label}
+                      <div className={`p-1.5 rounded border ${profitBadge.badgeClass} flex flex-col justify-between min-w-0`}>
+                        <span className="text-[9px] uppercase tracking-wider font-semibold opacity-80 truncate">Gross Margin</span>
+                        <span className="font-mono font-bold flex items-center gap-1 mt-0.5 truncate">
+                          <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${profitBadge.dotClass}`}></span>
+                          <span className="truncate">{profitBadge.label}</span>
                         </span>
                       </div>
 
                       {/* Shipper & Carrier Health Score (Item 9) */}
-                      <div className="p-1.5 rounded bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between">
-                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Reliability</span>
-                        <span className="text-[#F4EFE6] font-bold font-mono">
+                      <div className="p-1.5 rounded bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between min-w-0">
+                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold truncate">Reliability</span>
+                        <span className="text-[#F4EFE6] font-bold font-mono truncate">
                           {carrierRel}
                         </span>
                       </div>
 
                       {/* Document Completeness % (Item 13) */}
-                      <div className="p-1.5 rounded bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between">
-                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Vault Docs</span>
-                        <span className="font-mono text-sky-400 font-bold">
+                      <div className="p-1.5 rounded bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between min-w-0">
+                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold truncate">Vault Docs</span>
+                        <span className="font-mono text-sky-400 font-bold truncate">
                           {docComp.count}/{docComp.total} ({docComp.pct}%)
                         </span>
                       </div>
@@ -664,8 +664,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                   </div>
 
                   {/* Card Bottom: Container & Operator */}
-                  <div className="mt-2.5 pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
-                    <span className="font-mono text-[#A8A299]">
+                  <div className="mt-2.5 pt-2 border-t border-[#1C2D4A] flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#6E6A64]">
+                    <span className="font-mono text-[#A8A299] truncate">
                       {shipment.containers[0]?.containerNumber || 'Container'} • {shipment.containers[0]?.equipmentType || "40'HC"}
                     </span>
                     <span className="text-[#A8A299] flex items-center gap-1 font-sans">
@@ -726,12 +726,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           {/* Item 19: Expanded Port Cutoffs Widget (Next 3 with Real Countdown Clocks) */}
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 shadow-sm">
-            <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A] mb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A] mb-2.5">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
-                <Clock className="w-3.5 h-3.5 text-[#E88B2A]" />
-                Port Cutoffs Countdown (Next 3)
+                <Clock className="w-3.5 h-3.5 text-[#E88B2A] shrink-0" />
+                <span>Port Cutoffs Countdown (Next 3)</span>
               </span>
-              <span className="text-[10px] text-emerald-400 font-mono">Live Clock</span>
+              <span className="text-[10px] text-emerald-400 font-mono shrink-0">Live Clock</span>
             </div>
 
             <div className="space-y-2.5">
@@ -748,7 +748,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       : 'bg-[#16263F] border-[#1C2D4A] hover:bg-[#1D3251]'
                   }`}
                 >
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="font-mono font-bold text-[#E88B2A]">{item.shipmentId}</span>
                     <span
                       className={`text-[10px] font-mono font-bold px-2 py-0.5 rounded ${
@@ -763,9 +763,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                   <div className="text-[11px] font-semibold text-[#F4EFE6] mt-1">
                     {item.cutoffType}: {item.deadline}
                   </div>
-                  <div className="text-[10px] text-[#A8A299] mt-0.5 flex items-center justify-between">
-                    <span>Vessel: {item.vessel}</span>
-                    <span className="font-mono text-[#6E6A64]">{item.terminal}</span>
+                  <div className="text-[10px] text-[#A8A299] mt-0.5 flex flex-wrap items-center justify-between gap-1">
+                    <span className="truncate">Vessel: {item.vessel}</span>
+                    <span className="font-mono text-[#6E6A64] truncate">{item.terminal}</span>
                   </div>
                 </div>
               ))}
@@ -774,32 +774,32 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           {/* Item 15: "Last 24h Activity" Summary Card */}
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 shadow-sm bg-gradient-to-br from-[#0F1D33] to-[#12243D]">
-            <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A] mb-2.5">
+            <div className="flex flex-wrap items-center justify-between gap-1.5 pb-2 border-b border-[#1C2D4A] mb-2.5">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-emerald-400" />
-                Last 24h Operations Summary
+                <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                <span>Last 24h Operations Summary</span>
               </span>
-              <span className="px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-400 font-mono text-[10px]">
+              <span className="px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-400 font-mono text-[10px] shrink-0">
                 Active Day
               </span>
             </div>
 
-            <div className="grid grid-cols-2 gap-2 text-xs">
-              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A]">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
+              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Ops Executed</span>
-                <span className="font-mono font-bold text-base text-[#F4EFE6]">{last24hSummary.operationsExecuted} Actions</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-[#F4EFE6] break-words">{last24hSummary.operationsExecuted} Actions</span>
               </div>
-              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A]">
+              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Cutoffs Met</span>
-                <span className="font-mono font-bold text-base text-emerald-400">{last24hSummary.cutoffsMetPercent}% On-Time</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-emerald-400 break-words">{last24hSummary.cutoffsMetPercent}% On-Time</span>
               </div>
-              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A]">
+              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Invoiced & Billed</span>
-                <span className="font-mono font-bold text-base text-[#E88B2A]">{formatINR(last24hSummary.invoicedCollectedINR)}</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-[#E88B2A] break-words">{formatINR(last24hSummary.invoicedCollectedINR)}</span>
               </div>
-              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A]">
+              <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">New Bookings</span>
-                <span className="font-mono font-bold text-base text-sky-400">+{last24hSummary.newBookings} Confirmed</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-sky-400 break-words">+{last24hSummary.newBookings} Confirmed</span>
               </div>
             </div>
           </div>
@@ -809,8 +809,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       {/* 5. Middle Grid: Vessel ETA Tracker (Item 7) & Insurance/LC Expiry Alerts (Item 14) */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
         {/* Item 7: Vessel ETA Tracker — Mundra Arrivals This Week (2 Cols) */}
-        <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm">
-          <div className="flex items-center justify-between pb-3 border-b border-[#1C2D4A]">
+        <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1C2D4A]">
             <div>
               <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
                 <Anchor className="w-4 h-4 text-sky-400" />
@@ -885,18 +885,18 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         {/* Item 14: Expiry Alerts for Insurance / LC on Dashboard (1 Col) */}
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between">
           <div>
-            <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A] mb-3">
+            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A] mb-3">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-amber-400" />
-                Insurance & LC Expiry Alerts
+                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
+                <span>Insurance & LC Expiry Alerts</span>
               </span>
-              <span className="text-[10px] text-amber-400 font-mono font-bold">Action Required</span>
+              <span className="text-[10px] text-amber-400 font-mono font-bold shrink-0">Action Required</span>
             </div>
 
             <div className="space-y-3">
               {expiryAlerts.map((alert, idx) => (
                 <div key={idx} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 text-xs">
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-1">
                     <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 uppercase">
                       {alert.type}
                     </span>
@@ -904,9 +904,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       Expires {alert.expiry}
                     </span>
                   </div>
-                  <h4 className="font-semibold text-[#F4EFE6] text-[11px]">{alert.title}</h4>
+                  <h4 className="font-semibold text-[#F4EFE6] text-[11px] break-words">{alert.title}</h4>
                   <p className="text-[10px] text-[#A8A299] line-clamp-1">{alert.party}</p>
-                  <div className="pt-1 flex items-center justify-between text-[10px]">
+                  <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
                     <span className="font-mono text-[#E88B2A]">{alert.shipmentId}</span>
                     <button
                       onClick={() => showToast('info', 'Renewal Queued', `Extension notice prepared for ${alert.party}`)}
@@ -1039,12 +1039,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           <div className="space-y-2 mt-2 text-xs">
             {topLanes.slice(0, 4).map((l, i) => (
-              <div key={i} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex items-center justify-between">
-                <div>
-                  <p className="font-semibold text-[#F4EFE6] text-[11px] truncate max-w-[140px]">{l.lane.replace('Mundra (INMUN) → ', '')}</p>
+              <div key={i} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex items-center justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <p className="font-semibold text-[#F4EFE6] text-[11px] truncate">{l.lane.replace('Mundra (INMUN) → ', '')}</p>
                   <p className="text-[10px] text-[#A8A299]">{l.teu} TEU this month</p>
                 </div>
-                <span className="font-mono text-emerald-400 font-bold text-[10px]">{l.trend}</span>
+                <span className="font-mono text-emerald-400 font-bold text-[10px] shrink-0">{l.trend}</span>
               </div>
             ))}
           </div>
@@ -1056,14 +1056,14 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         {/* Subtle decorative glow */}
         <div className="absolute top-0 right-0 w-64 h-64 bg-[#E88B2A]/5 rounded-full blur-3xl pointer-events-none"></div>
 
-        <div className="flex items-center justify-between pb-3 border-b border-[#1C2D4A] mb-3">
-          <div className="flex items-center gap-2">
-            <div className="p-1.5 rounded-lg bg-[#E88B2A]/20 text-[#E88B2A]">
+        <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1C2D4A] mb-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <div className="p-1.5 rounded-lg bg-[#E88B2A]/20 text-[#E88B2A] shrink-0">
               <Activity className="w-5 h-5" />
             </div>
-            <div>
-              <h3 className="font-bold text-sm text-[#F4EFE6] flex items-center gap-2">
-                MAPS Operational Intelligence
+            <div className="min-w-0">
+              <h3 className="font-bold text-sm text-[#F4EFE6] flex flex-wrap items-center gap-2">
+                <span>MAPS Operational Intelligence</span>
                 <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#E88B2A] text-[#0A1628] font-black">
                   ACTIVE
                 </span>
@@ -1074,7 +1074,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-2 shrink-0">
             <span className="text-[10px] text-[#A8A299] font-mono hidden sm:inline">
               Insight {aiCardIndex + 1} of {aiInsights.length}
             </span>
@@ -1099,8 +1099,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
         {/* Active AI Insight Card */}
         <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-center animate-fade-in">
-          <div className="md:col-span-3 space-y-2">
-            <div className="flex items-center gap-2">
+          <div className="md:col-span-3 space-y-2 min-w-0">
+            <div className="flex flex-wrap items-center gap-2">
               <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[10px] font-bold border border-emerald-800">
                 {aiInsights[aiCardIndex].badge}
               </span>

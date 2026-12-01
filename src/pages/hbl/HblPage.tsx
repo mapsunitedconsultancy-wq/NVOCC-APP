@@ -97,7 +97,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportHblManifestCsv}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
@@ -282,40 +282,11 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
 
                   <td className="p-3 text-right">
                     <div className="flex items-center justify-end gap-1.5 font-sans">
-                      {/* View & Download DO-style button for HBL */}
-                      <button
-                        onClick={() => setActivePrintDoc({ type: 'HBL', data: hbl })}
-                        className="flex items-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors shadow-sm"
-                        title="View and Download official House Bill of Lading PDF"
-                      >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>View & Download HBL</span>
-                      </button>
-
-                      {/* WhatsApp Button */}
-                      <button
-                        onClick={() => setSelectedHblForWa(hbl)}
-                        className="flex items-center gap-1 px-2 py-1 text-xs font-semibold rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-800/60 transition-colors"
-                        title="Preview & Send WhatsApp notification with HBL PDF"
-                      >
-                        <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-                        <span>WhatsApp</span>
-                      </button>
-
-                      {/* Particulars Quick View */}
-                      <button
-                        onClick={() => setViewParticularsHbl(hbl)}
-                        className="p-1 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
-                        title="View Full B/L Particulars"
-                      >
-                        <Eye className="w-3.5 h-3.5" />
-                      </button>
-
                       {/* Status Transition Button */}
                       {hbl.status === 'Issued' && (
                         <button
                           onClick={() => handleStatusChange(hbl.id, 'Original Released')}
-                          className="px-2 py-1 text-[11px] font-semibold rounded bg-[#16263F] hover:bg-[#1D3251] text-emerald-400 border border-[#26395A]"
+                          className="px-2 py-1 text-[11px] font-semibold rounded bg-[#16263F] hover:bg-[#1D3251] text-emerald-400 border border-[#26395A] whitespace-nowrap shrink-0"
                         >
                           Release
                         </button>
@@ -324,11 +295,40 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                       {hbl.status === 'Original Released' && (
                         <button
                           onClick={() => handleStatusChange(hbl.id, 'Telex Released')}
-                          className="px-2 py-1 text-[11px] font-semibold rounded bg-[#16263F] hover:bg-[#1D3251] text-purple-400 border border-[#26395A]"
+                          className="px-2 py-1 text-[11px] font-semibold rounded bg-[#16263F] hover:bg-[#1D3251] text-purple-400 border border-[#26395A] whitespace-nowrap shrink-0"
                         >
                           Telex
                         </button>
                       )}
+
+                      {/* Particulars Quick View */}
+                      <button
+                        onClick={() => setViewParticularsHbl(hbl)}
+                        className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors shrink-0"
+                        title="View Full B/L Particulars"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+
+                      {/* WhatsApp Button */}
+                      <button
+                        onClick={() => setSelectedHblForWa(hbl)}
+                        className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-800/60 transition-colors whitespace-nowrap shrink-0"
+                        title="Preview & Send WhatsApp notification with HBL PDF"
+                      >
+                        <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                        <span>WhatsApp</span>
+                      </button>
+
+                      {/* View & Download DO-style button for HBL — anchored rightmost for straight vertical alignment */}
+                      <button
+                        onClick={() => setActivePrintDoc({ type: 'HBL', data: hbl })}
+                        className="flex items-center justify-center gap-1.5 min-w-[162px] px-2.5 py-1 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors shadow-sm whitespace-nowrap shrink-0"
+                        title="View and Download official House Bill of Lading PDF"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>View & Download HBL</span>
+                      </button>
                     </div>
                   </td>
                 </tr>

@@ -422,49 +422,49 @@ export const ArrivalNoticePage: React.FC = () => {
                     </td>
 
                     <td className="p-3 text-right">
-                      <div className="inline-flex flex-wrap justify-end gap-1">
+                      <div className="flex items-center justify-end gap-1.5">
                         <button
                           type="button"
-                          onClick={() => setActivePrintDoc({ type: 'ARRIVAL_NOTICE', data: an })}
-                          title="Preview & Download Official Arrival Notice PDF"
-                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center gap-1"
+                          onClick={() => setSelectedNotice(an)}
+                          title="Inspect Dispatch Log"
+                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] shrink-0"
                         >
-                          <Printer className="w-3 h-3 text-[#E88B2A]" />
-                          <span>PDF / Print</span>
+                          <FileText className="w-3 h-3" />
                         </button>
                         <button
                           type="button"
-                          onClick={() => openDispatchModal(an, 'Email')}
-                          title="Send via Email"
-                          className="px-2 py-1 rounded bg-sky-950/70 hover:bg-sky-900 border border-sky-800 text-sky-300 font-semibold flex items-center gap-1"
+                          onClick={() => openEditModal(an)}
+                          title="Edit Free Days / CFS / Notify"
+                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] shrink-0"
                         >
-                          <Mail className="w-3 h-3" />
-                          <span>Email</span>
+                          <Edit3 className="w-3 h-3" />
                         </button>
                         <button
                           type="button"
                           onClick={() => openDispatchModal(an, 'WhatsApp')}
                           title="Send via WhatsApp"
-                          className="px-2 py-1 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 font-semibold flex items-center gap-1"
+                          className="px-2 py-1 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
                         >
                           <MessageSquare className="w-3 h-3" />
                           <span>WA</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => openEditModal(an)}
-                          title="Edit Free Days / CFS / Notify"
-                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6]"
+                          onClick={() => openDispatchModal(an, 'Email')}
+                          title="Send via Email"
+                          className="px-2 py-1 rounded bg-sky-950/70 hover:bg-sky-900 border border-sky-800 text-sky-300 font-semibold flex items-center gap-1 whitespace-nowrap shrink-0"
                         >
-                          <Edit3 className="w-3 h-3" />
+                          <Mail className="w-3 h-3" />
+                          <span>Email</span>
                         </button>
                         <button
                           type="button"
-                          onClick={() => setSelectedNotice(an)}
-                          title="Inspect Dispatch Log"
-                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6]"
+                          onClick={() => setActivePrintDoc({ type: 'ARRIVAL_NOTICE', data: an })}
+                          title="Preview & Download Official Arrival Notice PDF"
+                          className="px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center justify-center gap-1 min-w-[92px] whitespace-nowrap shrink-0"
                         >
-                          <FileText className="w-3 h-3" />
+                          <Printer className="w-3 h-3" />
+                          <span>PDF / Print</span>
                         </button>
                       </div>
                     </td>

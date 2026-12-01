@@ -142,9 +142,9 @@ export const SailingHubPage: React.FC = () => {
                 isSelected ? 'border-[#E88B2A] ring-1 ring-[#E88B2A]/40' : 'border-[#26395A] hover:border-[#3A5785]'
               }`}
             >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-base font-black text-[#F4EFE6]">
                       {s.vesselName} / {s.voyageNo}
                     </span>
@@ -158,7 +158,7 @@ export const SailingHubPage: React.FC = () => {
                       {s.status}
                     </span>
                   </div>
-                  <p className="text-[11px] text-[#A8A299] mt-0.5">
+                  <p className="text-[11px] text-[#A8A299] mt-0.5 break-words">
                     Slot Operator: <strong className="text-[#E88B2A]">{s.slotOperatorName}</strong> • {s.polName} &rarr; {s.podName}
                   </p>
                 </div>
@@ -166,15 +166,15 @@ export const SailingHubPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={e => { e.stopPropagation(); handleGenerateSailingPack(s); }}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px] shadow-md shrink-0"
+                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px] shadow-md max-w-full"
                 >
-                  <PackageCheck className="w-3.5 h-3.5" />
-                  Generate Sailing Pack (.zip)
+                  <PackageCheck className="w-3.5 h-3.5 shrink-0" />
+                  <span>Generate Sailing Pack (.zip)</span>
                 </button>
               </div>
 
               {/* Cutoffs */}
-              <div className="grid grid-cols-4 gap-2 p-2.5 bg-[#16263F] rounded-xl border border-[#26395A] font-mono text-[10px]">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 bg-[#16263F] rounded-xl border border-[#26395A] font-mono text-[10px]">
                 <div><span className="text-[#A8A299] font-sans block">DOC Cutoff</span><strong className="text-[#F4EFE6]">{s.docCutoff}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">VGM Cutoff</span><strong className="text-[#F4EFE6]">{s.vgmCutoff}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">CY Gate-In</span><strong className="text-[#F4EFE6]">{s.cyCutoff}</strong></div>

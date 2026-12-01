@@ -202,7 +202,7 @@ const AppContent: React.FC = () => {
       />
 
       {/* Main Layout Area */}
-      <div className="flex-1 flex overflow-hidden">
+      <div className="flex-1 flex min-w-0 overflow-hidden">
         {/* Left Sidebar (Desktop + Mobile Drawer) */}
         <Sidebar
           collapsed={sidebarCollapsed}
@@ -212,7 +212,7 @@ const AppContent: React.FC = () => {
         />
 
         {/* Dynamic Route Content */}
-        <main className="flex-1 overflow-y-auto p-4 sm:p-6 lg:p-8 max-w-[1550px] w-full mx-auto pb-28 lg:pb-28">
+        <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-6 lg:p-7 max-w-[1550px] w-full mx-auto pb-28 lg:pb-28">
           {/* Module 1: Dashboard */}
           {activeView === 'dashboard' && (
             <DashboardPage

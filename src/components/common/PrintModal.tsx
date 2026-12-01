@@ -25,6 +25,15 @@ export const PrintModal: React.FC = () => {
   const type = activePrintDoc?.type;
   const data = activePrintDoc?.data || {};
 
+  useEffect(() => {
+    if (!activePrintDoc) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setActivePrintDoc(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activePrintDoc, setActivePrintDoc]);
+
   const getHblContainerRows = () => {
     if (data.containers && Array.isArray(data.containers) && data.containers.length > 0) {
       return data.containers;
@@ -614,11 +623,18 @@ export const PrintModal: React.FC = () => {
   if (!activePrintDoc) return null;
 
   return (
-    <div className="print-modal-overlay fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4">
-      <div className="print-modal-container relative w-full max-w-5xl bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl flex flex-col max-h-[96vh] overflow-hidden">
+    <div
+      onClick={() => setActivePrintDoc(null)}
+      className="print-modal-overlay fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-md flex items-center justify-center p-2 sm:p-4"
+    >
+      <div
+        onClick={e => e.stopPropagation()}
+        className="print-modal-container relative w-full max-w-5xl bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl flex flex-col max-h-[96vh] overflow-hidden"
+      >
         
-        {/* Top Control Bar */}
-        <div className="px-4 sm:px-6 py-3 border-b border-[#1C2D4A] flex flex-wrap items-center justify-between gap-3 bg-[#16263F] shrink-0 no-print">
+        {/* Top Control Bar with Pinned Top-Right Close (X) */}
+        <div className="px-4 sm:px-6 py-3 border-b border-[#1C2D4A] flex items-start justify-between gap-3 bg-[#16263F] shrink-0 no-print">
+          <div className="flex flex-wrap items-center justify-between gap-3 flex-1 min-w-0">
           <div className="flex items-center gap-2.5">
             <span className="px-2.5 py-1 text-xs font-bold rounded-lg bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 uppercase tracking-wider flex items-center gap-1.5">
               <FileText className="w-3.5 h-3.5" />
@@ -725,15 +741,19 @@ export const PrintModal: React.FC = () => {
             >
               {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
             </button>
-
-            {/* Close */}
-            <button
-              onClick={() => setActivePrintDoc(null)}
-              className="p-1.5 rounded-lg text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#1D3251] transition-colors ml-1"
-            >
-              <X className="w-5 h-5" />
-            </button>
           </div>
+          </div>
+
+          {/* Pinned Top-Right Close (X) Button */}
+          <button
+            type="button"
+            onClick={() => setActivePrintDoc(null)}
+            aria-label="Close Print Preview"
+            title="Close Print Preview (ESC)"
+            className="p-1.5 rounded-lg bg-[#0F1D33] hover:bg-rose-950/70 text-[#F4EFE6] hover:text-rose-300 border border-[#26395A] hover:border-rose-700/70 transition-colors shrink-0 self-start"
+          >
+            <X className="w-5 h-5 stroke-[2.5]" />
+          </button>
         </div>
 
         {/* Sub-bar for HBL: Page 1 (Face) vs Page 2 (Annexure) vs All Pages */}
@@ -1540,221 +1560,355 @@ CONTAINER IN LINER CUSTODY.`;
                 }
               ];
 
+              const carrierName = (firmDetails?.legalName || 'MAPS NVOCC App').toUpperCase();
+              const asAgentsCarrier = (firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC App').toUpperCase();
+              const totalCntrsLabel = data.totalContainersSummary || `${String(containersList.length).padStart(2, '0')}X20'`;
+
               return (
-                <div id="delivery-order-doc" className="relative z-10 font-sans bg-white text-black border border-black text-[9.5px] leading-normal select-text">
-                  {/* Header: Logo + Maps Nvocc - pro + Address */}
-                  <div className="border-b border-black py-2.5 px-4 flex items-center justify-between bg-white">
-                    {/* Orange Waves / Wings Logo */}
-                    <div className="w-16 shrink-0">
-                      <svg className="w-14 h-11" viewBox="0 0 120 70" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <path d="M10 52 C28 52, 48 42, 68 25 C52 33, 36 37, 20 39 Z" fill="#E8611E" />
-                        <path d="M15 43 C38 43, 64 30, 90 10 C72 20, 52 27, 30 31 Z" fill="#F07C1C" />
-                        <path d="M22 34 C48 32, 80 18, 110 4 C88 14, 66 19, 44 23 Z" fill="#F7941D" />
-                        <path d="M30 25 C58 20, 88 10, 118 0 C96 8, 74 13, 54 15 Z" fill="#FBBA15" />
-                      </svg>
-                    </div>
-
-                    {/* Centered Company Details */}
-                    <div className="flex-1 text-center pr-16">
-                      <h1 className="text-[16px] font-bold text-black tracking-normal leading-snug">
-                        {firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC Pro'}
-                      </h1>
-                      <div className="text-[9px] text-black mt-0.5 leading-relaxed">
-                        <div>{firmDetails?.registeredAddress || '2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201'}</div>
-                        <div>
-                          GST NO: {firmDetails?.gstin || '24AARCM6698J1ZK'} &nbsp;&nbsp;&nbsp;&nbsp; PAN: {firmDetails?.pan || 'AARCM6698J'}
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-
-                  {/* Title Bar */}
-                  <div className="border-b border-black py-1.5 text-center bg-white">
-                    <h2 className="text-[11.5px] font-bold uppercase tracking-wider text-black leading-normal">
+                <div id="delivery-order-doc" className="relative z-10 bg-white text-black font-sans text-[8px] leading-tight select-text w-full max-w-[760px] mx-auto p-2">
+                  {/* Document Title Header — mirrors HBL Page 1 */}
+                  <div className="text-center py-1 mb-1">
+                    <h1 className="text-[13px] font-bold tracking-wider uppercase text-black font-sans">
                       DELIVERY ORDER
-                    </h2>
+                    </h1>
                   </div>
 
-                  {/* TO Section */}
-                  <div className="border-b border-black px-4 py-2.5 text-[9.5px] leading-relaxed text-black bg-white">
-                    <div>TO,</div>
-                    <div>THE MANAGER,</div>
-                    <div className="uppercase">{cfsLine1},</div>
-                    <div className="uppercase">{cfsLine2}</div>
-                  </div>
+                  {/* Main Boxed Layout — exact structural mirror of HBL */}
+                  <div className="border border-black divide-y divide-black bg-white">
+                    {/* Row 1: Left (To CFS / Deliver To, Consignee, Notify) & Right (DO Number + Barcode, Seal/Logo, Directive) */}
+                    <div className="grid grid-cols-2 divide-x divide-black">
+                      {/* Left Column: Stacked CFS Facility, Consignee, Notify */}
+                      <div className="divide-y divide-black flex flex-col justify-between">
+                        {/* TO: CFS / TERMINAL */}
+                        <div className="p-2 min-h-[76px]">
+                          <div className="font-bold uppercase text-[7px] text-black mb-0.5">TO (PORT / CFS / ICD FACILITY)</div>
+                          <div className="font-bold text-[8.5px] leading-snug uppercase">THE MANAGER, {cfsLine1}</div>
+                          <div className="whitespace-pre-line text-[8px] leading-snug text-black uppercase mt-0.5">
+                            {cfsLine2}
+                          </div>
+                          <div className="text-[7.5px] font-semibold uppercase text-black mt-1">
+                            DELIVER TO: {deliverToText}
+                          </div>
+                        </div>
 
-                  {/* 2-Column Info Grid */}
-                  <div className="border-b border-black px-4 py-2.5 text-[9.5px] leading-relaxed bg-white">
-                    <div className="grid grid-cols-2 gap-x-8">
-                      {/* Left Column */}
-                      <div className="space-y-1">
-                        <div className="flex items-baseline">
-                          <span className="w-[145px] shrink-0 text-black">DO Number:</span>
-                          <span className="font-bold text-black uppercase">{data.doNumber}</span>
+                        {/* CONSIGNEE */}
+                        <div className="p-2 min-h-[84px]">
+                          <div className="font-bold uppercase text-[7px] text-black mb-0.5">CONSIGNEE</div>
+                          <div className="font-bold text-[8.5px] leading-snug uppercase">{consigneeName}</div>
+                          <div className="whitespace-pre-line text-[8px] leading-snug text-black uppercase mt-0.5">
+                            {data.consigneeAddress || 'SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM ROAD, MUNDRA INDIA 370410'}
+                          </div>
                         </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[145px] shrink-0 text-black">Vessel/Voyage:</span>
-                          <span className="font-bold text-black uppercase">{data.vesselVoyage}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[145px] shrink-0 text-black">Load Port:</span>
-                          <span className="font-bold text-black uppercase">{data.loadPort}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[145px] shrink-0 text-black">Final Place of Delivery:</span>
-                          <span className="font-bold text-black uppercase">{data.finalPlaceOfDelivery || data.dischargePort}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[145px] shrink-0 text-black">BL Number:</span>
-                          <span className="font-bold text-black uppercase">{data.blNumber}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[145px] shrink-0 text-black">Cargo Description:</span>
-                          <span className="font-bold text-black uppercase">{data.cargoDescription}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[145px] shrink-0 text-black">HS CODE :</span>
-                          <span className="font-bold text-black uppercase">{data.hsCode || '76020010'}</span>
+
+                        {/* NOTIFY PARTY */}
+                        <div className="p-2 min-h-[68px]">
+                          <div className="font-bold uppercase text-[7px] text-black mb-0.5">NOTIFY PARTY</div>
+                          <div className="font-bold text-[8.5px] leading-snug uppercase">{data.notifyParty || 'SAME AS CONSIGNEE'}</div>
                         </div>
                       </div>
 
-                      {/* Right Column */}
-                      <div className="space-y-1">
-                        <div className="flex items-baseline">
-                          <span className="w-[120px] shrink-0 text-black">DO Date:</span>
-                          <span className="font-bold text-black uppercase">{data.doDate}</span>
+                      {/* Right Column: Stacked (1) DO Number + Barcode, (2) Official Seal & Firm Identity, (3) Release Terms */}
+                      <div className="divide-y divide-black flex flex-col justify-between">
+                        {/* 1. DO Number & Barcode */}
+                        <div className="flex flex-col">
+                          <div className="flex border-b border-black text-[8px]">
+                            <div className="w-[110px] p-1.5 font-bold uppercase text-[7.5px] text-black border-r border-black shrink-0">
+                              DO NUMBER
+                            </div>
+                            <div className="p-1.5 font-bold font-mono text-[8.5px] text-black tracking-wide truncate uppercase">
+                              {data.doNumber || 'DO-2026-001'}
+                            </div>
+                          </div>
+
+                          <div className="py-2 px-4 flex justify-center items-center">
+                            <svg className="w-[75%] max-w-[240px] h-7" viewBox="0 0 160 30" preserveAspectRatio="none">
+                              <rect x="0" y="0" width="3" height="30" fill="black" />
+                              <rect x="5" y="0" width="1" height="30" fill="black" />
+                              <rect x="8" y="0" width="4" height="30" fill="black" />
+                              <rect x="14" y="0" width="2" height="30" fill="black" />
+                              <rect x="18" y="0" width="1" height="30" fill="black" />
+                              <rect x="21" y="0" width="3" height="30" fill="black" />
+                              <rect x="26" y="0" width="2" height="30" fill="black" />
+                              <rect x="30" y="0" width="5" height="30" fill="black" />
+                              <rect x="37" y="0" width="2" height="30" fill="black" />
+                              <rect x="41" y="0" width="1" height="30" fill="black" />
+                              <rect x="44" y="0" width="3" height="30" fill="black" />
+                              <rect x="49" y="0" width="4" height="30" fill="black" />
+                              <rect x="55" y="0" width="1" height="30" fill="black" />
+                              <rect x="58" y="0" width="2" height="30" fill="black" />
+                              <rect x="62" y="0" width="4" height="30" fill="black" />
+                              <rect x="68" y="0" width="2" height="30" fill="black" />
+                              <rect x="72" y="0" width="1" height="30" fill="black" />
+                              <rect x="75" y="0" width="3" height="30" fill="black" />
+                              <rect x="80" y="0" width="5" height="30" fill="black" />
+                              <rect x="87" y="0" width="2" height="30" fill="black" />
+                              <rect x="91" y="0" width="1" height="30" fill="black" />
+                              <rect x="94" y="0" width="4" height="30" fill="black" />
+                              <rect x="100" y="0" width="2" height="30" fill="black" />
+                              <rect x="104" y="0" width="3" height="30" fill="black" />
+                              <rect x="109" y="0" width="1" height="30" fill="black" />
+                              <rect x="112" y="0" width="4" height="30" fill="black" />
+                              <rect x="118" y="0" width="2" height="30" fill="black" />
+                              <rect x="122" y="0" width="5" height="30" fill="black" />
+                              <rect x="129" y="0" width="2" height="30" fill="black" />
+                              <rect x="133" y="0" width="1" height="30" fill="black" />
+                              <rect x="136" y="0" width="3" height="30" fill="black" />
+                              <rect x="141" y="0" width="4" height="30" fill="black" />
+                              <rect x="147" y="0" width="2" height="30" fill="black" />
+                              <rect x="151" y="0" width="1" height="30" fill="black" />
+                              <rect x="154" y="0" width="4" height="30" fill="black" />
+                            </svg>
+                          </div>
                         </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[120px] shrink-0 text-black">Arrival Date:</span>
-                          <span className="font-bold text-black uppercase">{data.arrivalDate}</span>
+
+                        {/* 2. Official Company Seal & Firm Details Box */}
+                        <div className="bg-white flex items-center justify-center p-1.5 h-[88px] overflow-hidden select-none gap-2">
+                          <img
+                            src={companySeal || DEFAULT_CARRIER_SEAL_SVG}
+                            alt="Official Company Seal"
+                            className="max-h-full max-w-[140px] object-contain"
+                            crossOrigin="anonymous"
+                          />
+                          <div className="text-[7px] leading-snug text-black uppercase border-l border-black pl-2">
+                            <div className="font-bold text-[8px]">{carrierName}</div>
+                            <div className="max-w-[160px]">{firmDetails?.registeredAddress}</div>
+                            <div className="font-mono mt-0.5">GST: {firmDetails?.gstin} | PAN: {firmDetails?.pan}</div>
+                          </div>
                         </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[120px] shrink-0 text-black">Discharge Port:</span>
-                          <span className="font-bold text-black uppercase">{data.dischargePort}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[120px] shrink-0 text-black">Destuffing Type:</span>
-                          <span className="font-bold text-black uppercase">{data.destuffingType || 'FACTORY DE-STUFF'}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[120px] shrink-0 text-black">BL Date:</span>
-                          <span className="font-bold text-black uppercase">{data.blDate}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[120px] shrink-0 text-black">No. of Packages:</span>
-                          <span className="font-bold text-black uppercase">{data.packageCount || '1 LOT'}</span>
-                        </div>
-                        <div className="flex items-baseline">
-                          <span className="w-[120px] shrink-0 text-black">Total Gross WT:</span>
-                          <span className="font-bold text-black uppercase">{data.totalGrossWt || '25.730 MT'}</span>
+
+                        {/* 3. Delivery Order Release Clause */}
+                        <div className="p-2 text-[6.8px] leading-[1.3] text-justify text-black space-y-1">
+                          <p>
+                            Dear Sir / Madam, please deliver to <strong className="uppercase">{deliverToText}</strong> the undermentioned containers/cargo upon surrender of duly endorsed Original / Telex-Released Bill of Lading and realization of all applicable terminal handling, CFS, and carrier charges.
+                          </p>
+                          <p>
+                            It is required to obtain proper gate-out receipt, customs out-of-charge verification, and empty container return endorsement within the granted DO validity period.
+                          </p>
                         </div>
                       </div>
                     </div>
-                  </div>
 
-                  {/* Consignee & Notify Party Box */}
-                  <div className="border-b border-black grid grid-cols-2 text-[9.5px] leading-relaxed bg-white">
-                    {/* Consignee Column */}
-                    <div className="px-4 py-2.5 border-r border-black min-h-[75px]">
-                      <div className="font-bold uppercase mb-0.5">CONSIGNEE:</div>
-                      <div className="font-bold uppercase text-[10px] leading-snug">{consigneeName}</div>
-                      <div className="text-black uppercase mt-0.5 leading-snug whitespace-pre-line text-[9px]">
-                        {data.consigneeAddress || 'SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM\nROAD, VILL. HATDI MUNDRA INDIA 370410'}
+                    {/* Row 2: Port Grid (7 cols) & Empty Container Return Depot Contact (5 cols) — mirrors HBL Row 2 */}
+                    <div className="grid grid-cols-12 divide-x divide-black">
+                      <div className="col-span-7 divide-y divide-black">
+                        <div className="grid grid-cols-2 divide-x divide-black">
+                          <div className="p-1.5 min-h-[36px]">
+                            <div className="font-bold uppercase text-[7px] text-black">PORT OF LOADING</div>
+                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.loadPort || 'JEBEL ALI'}</div>
+                          </div>
+                          <div className="p-1.5 min-h-[36px]">
+                            <div className="font-bold uppercase text-[7px] text-black">DESTUFFING TYPE</div>
+                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.destuffingType || 'FACTORY DE-STUFF'}</div>
+                          </div>
+                        </div>
+                        <div className="grid grid-cols-2 divide-x divide-black">
+                          <div className="p-1.5 min-h-[36px]">
+                            <div className="font-bold uppercase text-[7px] text-black">PORT OF DISCHARGE</div>
+                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.dischargePort || 'MUNDRA, INDIA'}</div>
+                          </div>
+                          <div className="p-1.5 min-h-[36px]">
+                            <div className="font-bold uppercase text-[7px] text-black">FINAL PLACE OF DELIVERY</div>
+                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.finalPlaceOfDelivery || data.dischargePort || 'MUNDRA'}</div>
+                          </div>
+                        </div>
+                      </div>
+
+                      <div className="col-span-5 p-1.5 min-h-[72px] flex flex-col justify-between">
+                        <div>
+                          <div className="font-bold uppercase text-[7px] text-black mb-0.5">EMPTY RETURN DEPOT CONTACT</div>
+                          <div className="font-bold text-[8px] leading-tight uppercase">
+                            {data.emptyReturnDepot || 'KDPP TERMINALS'}
+                          </div>
+                          <div className="text-[7px] leading-tight whitespace-pre-line uppercase mt-0.5">
+                            {data.emptyReturnAddress || 'Samagoga Survey no.120/1, Pragpar, Vill - Nana Kapaya, Kutch - 370421'}
+                          </div>
+                          <div className="text-[7px] font-bold uppercase mt-0.5">
+                            CONT: {data.emptyReturnContact || '8488006739'} / {data.emptyReturnEmail || 'docs.mundra@kdppcontainer.com'}
+                          </div>
+                        </div>
                       </div>
                     </div>
 
-                    {/* Notify Party Column */}
-                    <div className="px-4 py-2.5 min-h-[75px]">
-                      <div className="font-bold uppercase mb-0.5">NOTIFY PARTY:</div>
-                      <div className="font-bold uppercase text-[10px]">{data.notifyParty || 'SAME AS CONSIGNEE'}</div>
+                    {/* Row 3: Vessel / DO Date / Arrival Date / BL Number — mirrors HBL Row 3 */}
+                    <div className="grid grid-cols-4 divide-x divide-black text-[7.5px]">
+                      <div className="p-1.5 min-h-[34px]">
+                        <div className="font-bold uppercase text-[7px] text-black">OCEAN VESSEL / VOYAGE</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.vesselVoyage || 'MSC JADE / 439W'}</div>
+                      </div>
+                      <div className="p-1.5 min-h-[34px]">
+                        <div className="font-bold uppercase text-[7px] text-black">DO ISSUE DATE</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.doDate || formatDateStandard(getSystemDate())}</div>
+                      </div>
+                      <div className="p-1.5 min-h-[34px]">
+                        <div className="font-bold uppercase text-[7px] text-black">VESSEL ARRIVAL DATE</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.arrivalDate || '16-10-2026'}</div>
+                      </div>
+                      <div className="p-1.5 min-h-[34px]">
+                        <div className="font-bold uppercase text-[7px] text-black">B/L NUMBER &amp; DATE</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.blNumber} ({data.blDate})</div>
+                      </div>
                     </div>
-                  </div>
 
-                  {/* Letter Directive + Containers Table */}
-                  <div className="border-b border-black px-4 py-2.5 text-[9.5px] leading-relaxed bg-white">
-                    <p className="mb-0.5">Dear Sir/Madam,</p>
-                    <p className="leading-snug">
-                      Please deliver to <span className="font-bold">{deliverToText}</span> the following containers.
-                    </p>
-                    <p className="mt-0.5 mb-2.5">
-                      It is required to take proper receipt for the same.
-                    </p>
-
-                    {/* Centered Containers Table with Non-Collapsing Separated Borders */}
-                    <div className="my-2.5 flex justify-center">
-                      <table className="w-full max-w-[530px] border-separate border-spacing-0 border-t border-l border-black text-center text-[9px]">
-                        <thead>
-                          <tr className="bg-white">
-                            <th className="border-r border-b border-black py-1.5 px-3 uppercase font-bold text-black text-center tracking-normal leading-normal">
-                              CONTAINER NUMBER
-                            </th>
-                            <th className="border-r border-b border-black py-1.5 px-3 uppercase font-bold text-black text-center tracking-normal leading-normal">
-                              SEAL NUMBER
-                            </th>
-                            <th className="border-r border-b border-black py-1.5 px-3 uppercase font-bold text-black text-center tracking-normal leading-normal">
-                              SIZE/TYPE
-                            </th>
-                            <th className="border-r border-b border-black py-1.5 px-3 uppercase font-bold text-black text-center tracking-normal leading-normal">
-                              DO VALID TILL
-                            </th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {containersList.map((c: any, idx: number) => (
-                            <tr key={idx} className="bg-white">
-                              <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
-                                {c.containerNumber}
-                              </td>
-                              <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
-                                {c.sealNumber}
-                              </td>
-                              <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
-                                {c.sizeType || '20GP'}
-                              </td>
-                              <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
-                                {c.doValidTill || data.validTillDate || '25-10-2026'}
-                              </td>
-                            </tr>
-                          ))}
-                          <tr className="bg-white">
-                            <td
-                              colSpan={4}
-                              className="border-r border-b border-black py-1.5 px-3 font-bold text-center text-black uppercase leading-normal"
-                            >
-                              TOTAL CONTAINERS: {data.totalContainersSummary || `${String(containersList.length).padStart(2, '0')}X20'`}
-                            </td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  </div>
-
-                  {/* Empty Containers Return Section */}
-                  <div className="border-b border-black px-4 py-2.5 text-[9.5px] leading-relaxed bg-white">
-                    <p className="text-black mb-0.5">
-                      Empty Containers to be returned at below mentioned location within DO validity only.
-                    </p>
-                    <p className="font-bold text-black uppercase text-[10px]">
-                      {data.emptyReturnDepot || 'KDPP TERMINALS'}
-                    </p>
-                    <p className="text-black uppercase mt-0.5 leading-snug whitespace-pre-line text-[9px]">
-                      {data.emptyReturnAddress || 'Samagoga Survey no.120/1,- Near Borana yash\nwater plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421'}
-                    </p>
-                    <p className="font-bold text-black mt-1 text-[9.5px]">
-                      CONT: {data.emptyReturnContact || '8488006739'}/ MAIL ID : {data.emptyReturnEmail || 'docs.mundra@kdppcontainer.com'}
-                    </p>
-                  </div>
-
-                  {/* Footer / Sign-off */}
-                  <div className="px-4 py-3 text-[9.5px] leading-relaxed min-h-[110px] flex flex-col justify-between bg-white">
+                    {/* Row 4: Cargo & Container Particulars — mirrors HBL Row 4 */}
                     <div>
-                      <p className="font-bold text-black">For {firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC Pro'},</p>
-                      <div className="h-10"></div>
-                      <p className="font-bold text-black">As Agents.</p>
+                      <div className="grid grid-cols-12 divide-x divide-black text-[7px] font-bold uppercase text-black text-center bg-white border-b border-black">
+                        <div className="col-span-3 py-1 px-1 text-left">
+                          <div>CONTAINER NO.</div>
+                          <div>SEAL NO.</div>
+                        </div>
+                        <div className="col-span-2 py-1 px-1 flex items-center justify-center">
+                          SIZE / TYPE
+                        </div>
+                        <div className="col-span-4 py-1 px-1 flex items-center justify-center">
+                          DESCRIPTION OF GOODS &amp; PACKAGES
+                        </div>
+                        <div className="col-span-2 py-1 px-1 flex items-center justify-center">
+                          TOTAL GR. WT. / PKGS
+                        </div>
+                        <div className="col-span-1 py-1 px-1 flex items-center justify-center">
+                          VALID TILL
+                        </div>
+                      </div>
+
+                      <div className="grid grid-cols-12 divide-x divide-black min-h-[245px] text-[8px] leading-tight bg-white">
+                        {/* Col 1: Container & Seal list */}
+                        <div className="col-span-3 p-1.5 text-black font-mono text-[7.5px] space-y-1.5">
+                          {containersList.map((c: any, idx: number) => (
+                            <div key={idx} className="border-b border-zinc-200 pb-1 last:border-b-0">
+                              <div className="font-bold">{c.containerNumber}</div>
+                              <div className="text-[7px]">SEAL: {c.sealNumber || 'VERIFIED'}</div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Col 2: Size / Type */}
+                        <div className="col-span-2 p-1.5 text-center font-bold text-black text-[8px] space-y-1.5">
+                          {containersList.map((c: any, idx: number) => (
+                            <div key={idx} className="border-b border-zinc-200 pb-1 last:border-b-0">
+                              <div>{c.sizeType || '20GP'}</div>
+                              <div className="text-[7px] font-normal">FCL/FCL</div>
+                            </div>
+                          ))}
+                        </div>
+
+                        {/* Col 3: Description of Goods */}
+                        <div className="col-span-4 p-1.5 flex flex-col justify-between">
+                          <div className="space-y-1">
+                            <div className="font-bold uppercase text-[8px] text-black">
+                              SAID TO CONTAIN / CUSTOMS VERIFIED
+                            </div>
+                            <div className="whitespace-pre-line text-[7.5px] leading-snug text-black uppercase">
+                              {data.cargoDescription || 'IMPORT GENERAL CARGO AS PER MANIFEST'}
+                            </div>
+                            <div className="font-bold text-[7.5px] text-black pt-1">
+                              HS CODE: {data.hsCode || '76020010'}
+                            </div>
+                          </div>
+                          <div className="font-bold uppercase text-[7.5px] border-t border-black pt-1 mt-2">
+                            TOTAL CONTAINERS: {totalCntrsLabel}
+                          </div>
+                        </div>
+
+                        {/* Col 4: Gross Weight, Packages & Release Stamps */}
+                        <div className="col-span-2 p-1.5 flex flex-col justify-between">
+                          <div className="text-left font-bold text-black">
+                            <div className="text-[8px]">{data.totalGrossWt || '25.730 MT'}</div>
+                            <div className="text-[7px] mt-1 font-semibold">PACKAGES</div>
+                            <div className="text-[7.5px] uppercase">{data.packageCount || '1 LOT'}</div>
+                          </div>
+
+                          <div className="my-2 space-y-1.5 text-center">
+                            <div className="font-bold text-[8px] uppercase tracking-wider text-black">
+                              RELEASE AUTHORIZED
+                            </div>
+                            <div className="font-bold text-[8.5px] uppercase text-black">
+                              {data.paymentCleared ? '*CHARGES CLEARED*' : '*HOLD — CHARGES DUE*'}
+                            </div>
+                          </div>
+                        </div>
+
+                        {/* Col 5: Valid Till */}
+                        <div className="col-span-1 p-1 text-center font-bold text-black text-[7px] space-y-1.5">
+                          {containersList.map((c: any, idx: number) => (
+                            <div key={idx} className="border-b border-zinc-200 pb-1 last:border-b-0">
+                              {c.doValidTill || data.validTillDate || '25-10-2026'}
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+
+                      <div className="border-t border-black py-0.5 text-center font-bold text-[7px] uppercase tracking-wider text-black">
+                        PARTICULARS ABOVE ISSUED FOR CFS / TERMINAL GATE-OUT RELEASE
+                      </div>
                     </div>
-                    <p className="font-bold text-black mt-2">
-                      Please note this is a computer-generated document, hence no signature and stamp required.
-                    </p>
+
+                    {/* Row 5: Status, Validity, Total Containers & Place/Date of Issue — mirrors HBL Row 5 */}
+                    <div className="grid grid-cols-4 divide-x divide-black text-[7.5px]">
+                      <div className="p-1.5">
+                        <div className="font-bold uppercase text-[7px] text-black">DO RELEASE STATUS</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.status || 'ISSUED'}</div>
+                      </div>
+                      <div className="p-1.5">
+                        <div className="font-bold uppercase text-[7px] text-black">EMPTY RETURN VALID TILL</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.validTillDate || '25-10-2026'}</div>
+                      </div>
+                      <div className="p-1.5">
+                        <div className="font-bold uppercase text-[7px] text-black">TOTAL CONTAINERS</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{totalCntrsLabel}</div>
+                      </div>
+                      <div className="p-1.5">
+                        <div className="font-bold uppercase text-[7px] text-black">PLACE AND DATE OF ISSUE</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">GANDHIDHAM, {data.doDate || formatDateStandard(getSystemDate())}</div>
+                      </div>
+                    </div>
+
+                    {/* Row 6: Empty Return Terms & Carrier Signature + Seal Box — mirrors HBL Row 6 */}
+                    <div className="grid grid-cols-12 divide-x divide-black">
+                      <div className="col-span-8 p-1.5 text-[6px] leading-[1.25] text-justify space-y-0.5 text-black">
+                        <p>
+                          <strong className="font-bold">Empty Return Indemnity:</strong> The Merchant / Consignee is responsible for returning any container with interior clean, free of any dangerous goods placards, labels or markings, at the nominated empty yard ({data.emptyReturnDepot || 'KDPP TERMINALS'}) on or before DO validity date ({data.validTillDate || '25-10-2026'}), failing which container detention and equipment repair charges shall be payable as per Carrier Tariff.
+                        </p>
+                        <p>
+                          <strong className="font-bold">Port &amp; Customs Clearance:</strong> Final physical gate-out is subject to ICEGATE Out-Of-Charge (OOC), terminal weighbridge/EIR inspection, and settlement of all port storage, CFS handling, and demurrage dues.
+                        </p>
+                        <p>
+                          <strong className="font-bold">Jurisdiction Clause:</strong> This Delivery Order is issued subject to standard Multimodal Transport / Bill of Lading terms on file with the Carrier and Indian Maritime Law (Gandhidham / Kutch Jurisdiction).
+                        </p>
+                      </div>
+
+                      <div className="col-span-4 p-1.5 flex flex-col justify-between text-[7.5px] min-h-[92px]">
+                        <div className="font-bold uppercase text-black">
+                          FOR: <span className="text-[8px]">{carrierName}</span>
+                        </div>
+
+                        <div className="my-1 relative">
+                          <div className="flex justify-end pr-1">
+                            <img
+                              src={companySeal || DEFAULT_CARRIER_SEAL_SVG}
+                              alt="Carrier Endorsement Seal"
+                              className="h-10 max-w-[95px] object-contain"
+                              crossOrigin="anonymous"
+                            />
+                          </div>
+                          <div className="font-bold uppercase text-[7px] text-black mt-0.5">
+                            AS AGENTS/CARRIER
+                          </div>
+                          <div className="font-bold uppercase text-[7.5px] text-black">
+                            {asAgentsCarrier}
+                          </div>
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Bottom Footer matching HBL */}
+                  <div className="pt-1 flex items-center justify-between text-[7px] font-bold uppercase text-black">
+                    <div>
+                      EMPTY CONTAINERS MUST BE RETURNED SOUND AND CLEAN WITHIN GRANTED DO VALIDITY TO AVOID PENAL DETENTION.
+                    </div>
+                    <div>
+                      PAGE 1
+                    </div>
                   </div>
                 </div>
               );

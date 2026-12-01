@@ -42,6 +42,40 @@ body {
   font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Noto Sans', sans-serif;
   background-color: var(--bg-primary);
   color: var(--text-primary);
+  overflow-x: hidden;
+}
+
+/* Global viewport containment for dashboard cards, module grids & buttons */
+main,
+main > div,
+main .grid > * {
+  min-width: 0;
+}
+
+main button,
+header button {
+  max-width: 100%;
+  white-space: normal;
+  line-height: 1.25;
+}
+
+main button svg,
+header button svg {
+  flex-shrink: 0;
+}
+
+main .overflow-x-auto button,
+main td button,
+main th button {
+  white-space: nowrap;
+}
+
+main h1,
+main h2,
+main h3,
+main h4,
+main p {
+  overflow-wrap: break-word;
 }
 
 .font-display {

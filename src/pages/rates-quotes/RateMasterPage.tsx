@@ -72,7 +72,7 @@ export const RateMasterPage: React.FC<RateMasterPageProps> = ({ onOpenNewQuote }
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => setShowAddRate(!showAddRate)}
             className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold"

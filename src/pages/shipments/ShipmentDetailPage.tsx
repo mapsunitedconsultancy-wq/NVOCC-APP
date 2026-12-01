@@ -283,7 +283,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
 
         {/* Quick Actions */}
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {linkedHbl && (
             <button
               onClick={() => setActivePrintDoc({ type: 'HBL', data: linkedHbl })}
@@ -381,7 +381,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span>{leoAlert}</span>
           </div>
           {/* Gate Actions */}
-          <div className="flex items-center gap-2 shrink-0">
+          <div className="flex flex-wrap items-center gap-2">
             {leoAlert.includes('VGM') && (
               <button
                 onClick={() => setActiveView('vgm')}

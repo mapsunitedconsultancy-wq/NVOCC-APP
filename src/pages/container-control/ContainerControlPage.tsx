@@ -450,7 +450,7 @@ export const ContainerControlPage: React.FC = () => {
               </div>
 
               {/* View Switchers */}
-              <div className="flex items-center gap-2 w-full md:w-auto justify-end">
+              <div className="flex flex-wrap items-center gap-2 w-full md:w-auto justify-end">
                 <div className="flex items-center bg-[#16263F] border border-[#26395A] rounded-lg p-0.5">
                   <button
                     onClick={() => setFleetViewMode('table')}
@@ -571,7 +571,7 @@ export const ContainerControlPage: React.FC = () => {
                   </span>
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   <button
                     onClick={handleBulkWhatsApp}
                     className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors"
@@ -1759,20 +1759,20 @@ export const ContainerControlPage: React.FC = () => {
                       </td>
                       <td className="p-3 text-right font-sans">
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => setSelectedInvoiceForView(inv)}
-                            className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] text-xs font-semibold"
-                          >
-                            View Invoice
-                          </button>
                           {inv.status !== 'Paid' && (
                             <button
                               onClick={() => markContainerInvoicePaid(inv.id)}
-                              className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold"
+                              className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white text-xs font-bold whitespace-nowrap shrink-0"
                             >
                               Mark Paid
                             </button>
                           )}
+                          <button
+                            onClick={() => setSelectedInvoiceForView(inv)}
+                            className="px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] text-xs font-bold whitespace-nowrap shrink-0"
+                          >
+                            View Invoice
+                          </button>
                         </div>
                       </td>
                     </tr>

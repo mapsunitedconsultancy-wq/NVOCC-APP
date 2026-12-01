@@ -127,8 +127,8 @@ export const DangerousGoodsPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="flex items-center gap-2">
-          <div className="flex items-center gap-1 p-1 bg-[#16263F] rounded-lg">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#16263F] rounded-lg">
             <button
               onClick={() => setActiveTab('shipments')}
               className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${

@@ -106,7 +106,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportGstr1Csv}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
@@ -249,31 +249,32 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   </td>
                   <td className="p-3 text-right font-sans">
                     <div className="flex items-center justify-end gap-1.5">
-                      <button
-                        onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
-                        className="p-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#E88B2A]"
-                        title="Print / View GST Tax Invoice"
-                      >
-                        <Printer className="w-3.5 h-3.5" />
-                      </button>
-
                       {inv.status !== 'Paid' && (
                         <>
                           <button
-                            onClick={() => handleOpenPayment(inv)}
-                            className="px-2 py-1 rounded bg-emerald-950 text-emerald-300 hover:bg-emerald-900 border border-emerald-800 text-[10px] font-bold"
-                          >
-                            Record Pay
-                          </button>
-                          <button
                             onClick={() => handleSendReminder(inv)}
-                            className="p-1 rounded bg-[#16263F] text-emerald-400 hover:bg-[#1D3251] border border-[#26395A]"
+                            className="p-1.5 rounded bg-[#16263F] text-emerald-400 hover:bg-[#1D3251] border border-[#26395A] shrink-0"
                             title="Preview & Send WhatsApp Payment Reminder"
                           >
                             <MessageSquare className="w-3.5 h-3.5" />
                           </button>
+                          <button
+                            onClick={() => handleOpenPayment(inv)}
+                            className="px-2 py-1 rounded bg-emerald-950 text-emerald-300 hover:bg-emerald-900 border border-emerald-800 text-[10px] font-bold whitespace-nowrap shrink-0"
+                          >
+                            Record Pay
+                          </button>
                         </>
                       )}
+
+                      <button
+                        onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
+                        className="flex items-center justify-center gap-1 px-2.5 py-1 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] text-[11px] font-bold whitespace-nowrap shrink-0"
+                        title="Print / View & Download GST Tax Invoice"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>View / PDF</span>
+                      </button>
                     </div>
                   </td>
                 </tr>

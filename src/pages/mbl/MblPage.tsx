@@ -162,7 +162,7 @@ export const MblPage: React.FC = () => {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={exportMblManifestCsv}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
@@ -503,18 +503,18 @@ export const MblPage: React.FC = () => {
                     <td className="p-3 text-right">
                       <div className="flex items-center justify-end gap-1.5 font-sans">
                         <button
-                          onClick={() => setActivePrintDoc({ type: 'MBL', data: mbl })}
-                          className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-[#E88B2A]/20 hover:bg-[#E88B2A] text-[#E88B2A] hover:text-[#0A1628] transition-colors"
+                          onClick={() => setReconcileMbl(mbl)}
+                          className="px-2 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] whitespace-nowrap shrink-0"
                         >
-                          <Printer className="w-3.5 h-3.5" />
-                          View
+                          Reconcile
                         </button>
 
                         <button
-                          onClick={() => setReconcileMbl(mbl)}
-                          className="px-2 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A]"
+                          onClick={() => setActivePrintDoc({ type: 'MBL', data: mbl })}
+                          className="flex items-center justify-center gap-1 px-2.5 py-1 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors whitespace-nowrap shrink-0 min-w-[110px]"
                         >
-                          Reconcile
+                          <Download className="w-3.5 h-3.5" />
+                          <span>View / PDF</span>
                         </button>
                       </div>
                     </td>
