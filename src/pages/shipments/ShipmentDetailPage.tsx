@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '../../utils/formatters';
-import { parseStandardDate, getSystemDate } from '../../utils/systemClock';
+import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import {
   ArrowLeft,
   Ship,
@@ -198,8 +198,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   const handleAddEvent = () => {
     if (!newEventTitle.trim()) return;
-    const now = new Date();
-    const timestamp = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timestamp = formatSystemTimestamp();
     const newEvent = {
       id: 'ev-' + Date.now(),
       timestamp,
@@ -643,7 +642,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     {shipment.containers[0]?.freeTimeDays ? `${shipment.containers[0].freeTimeDays}d Left` : 'Active'}
                   </div>
                   <p className="text-[11px] text-[#A8A299] mt-0.5">
-                    Expiry: <strong className="text-[#F4EFE6]">{shipment.containers[0]?.freeTimeExpiry || '22 Oct 2026'}</strong>
+                    Expiry: <strong className="text-[#F4EFE6]">{shipment.containers[0]?.freeTimeExpiry || formatDateStandard(addDays(getSystemDate(), 7)).replace(/-/g, ' ')}</strong>
                   </p>
                 </div>
                 <div className="text-right font-mono">
@@ -689,7 +688,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Gate-In Timestamp:</span>
-                  <span className="font-mono text-[#F4EFE6]">14 Oct 2026, 09:42 IST</span>
+                  <span className="font-mono text-[#F4EFE6]">{shipment.events[0]?.timestamp || formatSystemTimestamp()} IST</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Interchange (EIR) #:</span>
@@ -730,7 +729,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Return Cutoff Date:</span>
-                  <span className="font-mono text-amber-300">24 Oct 2026, 18:00</span>
+                  <span className="font-mono text-amber-300">{formatDateStandard(addDays(getSystemDate(), 9)).replace(/-/g, ' ')}, 18:00</span>
                 </div>
               </div>
             </div>

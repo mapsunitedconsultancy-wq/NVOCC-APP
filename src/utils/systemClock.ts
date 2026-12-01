@@ -26,18 +26,75 @@ export function getSystemDate(): Date {
   return new Date();
 }
 
-export function getSystemDateISO(): string {
-  return getSystemDate().toISOString().slice(0, 10);
+/**
+ * Formats any Date or date string as local YYYY-MM-DD (no UTC timezone drift)
+ */
+export function getSystemDateISO(dateInput?: string | Date | null): string {
+  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
+  if (isNaN(d.getTime())) {
+    const now = getSystemDate();
+    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+  }
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /**
- * Formats any Date or ISO date string to standard format: DD-MMM-YYYY (e.g. 30-Nov-2026)
+ * Formats local time as HH:MM or HH:MM:SS
+ */
+export function formatSystemTime(dateInput?: Date | string | null, includeSeconds: boolean = false): string {
+  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  const hh = String(safe.getHours()).padStart(2, '0');
+  const mm = String(safe.getMinutes()).padStart(2, '0');
+  if (!includeSeconds) return `${hh}:${mm}`;
+  const ss = String(safe.getSeconds()).padStart(2, '0');
+  return `${hh}:${mm}:${ss}`;
+}
+
+/**
+ * Formats local date and time as "DD MMM YYYY HH:MM" (e.g. "01 Dec 2026 22:35")
+ */
+export function formatSystemTimestamp(dateInput?: Date | string | null, includeSeconds: boolean = false): string {
+  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  const datePart = formatDateStandard(safe).replace(/-/g, ' ');
+  return `${datePart} ${formatSystemTime(safe, includeSeconds)}`;
+}
+
+/**
+ * Formats any Date or date string to local DD-MM-YYYY (e.g. "01-12-2026")
+ */
+export function formatDateDMY(dateInput?: string | Date | null): string {
+  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  return `${String(safe.getDate()).padStart(2, '0')}-${String(safe.getMonth() + 1).padStart(2, '0')}-${safe.getFullYear()}`;
+}
+
+/**
+ * Formats local ISO-like timestamp "YYYY-MM-DDTHH:MM" or "YYYY-MM-DDTHH:MM:SS"
+ */
+export function formatLocalDateTimeISO(dateInput?: Date | string | null, includeSeconds: boolean = false): string {
+  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  return `${getSystemDateISO(safe)}T${formatSystemTime(safe, includeSeconds)}`;
+}
+
+/**
+ * Returns full month name in local time (e.g. "December")
+ */
+export function getCurrentMonthName(dateInput?: Date | string | null): string {
+  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  return FULL_MONTH_NAMES[safe.getMonth()];
+}
+
+/**
+ * Formats any Date or ISO date string to standard format: DD-MMM-YYYY (e.g. 01-Dec-2026)
  */
 export function formatDateStandard(dateInput?: string | Date | null): string {
   if (!dateInput) return '';
-  const d = typeof dateInput === 'string' ? new Date(dateInput) : dateInput;
+  const d = typeof dateInput === 'string' ? parseStandardDate(dateInput) : dateInput;
   if (isNaN(d.getTime())) {
-    // If string was formatted like "12 Oct 2026" or "12-10-2026"
     return String(dateInput);
   }
   const day = String(d.getDate()).padStart(2, '0');
@@ -47,10 +104,10 @@ export function formatDateStandard(dateInput?: string | Date | null): string {
 }
 
 /**
- * Formats full human date: e.g. "Monday, 30 November 2026"
+ * Formats full human date: e.g. "Tuesday, 1 December 2026"
  */
 export function formatFullDate(dateInput?: string | Date | null): string {
-  const d = dateInput ? (typeof dateInput === 'string' ? new Date(dateInput) : dateInput) : getSystemDate();
+  const d = dateInput ? (typeof dateInput === 'string' ? parseStandardDate(dateInput) : dateInput) : getSystemDate();
   if (isNaN(d.getTime())) return '';
   const dayName = DAY_NAMES[d.getDay()];
   const day = d.getDate();
@@ -60,28 +117,48 @@ export function formatFullDate(dateInput?: string | Date | null): string {
 }
 
 /**
- * Parses date strings in standard formats: "DD-MM-YYYY", "DD-MMM-YYYY", "YYYY-MM-DD", or ISO
+ * Parses date strings in standard formats: "DD-MM-YYYY", "DD-MMM-YYYY", "DD MMM YYYY", "YYYY-MM-DD", or ISO
  */
 export function parseStandardDate(input: string | Date): Date {
-  if (input instanceof Date) return input;
+  if (input instanceof Date) return new Date(input.getTime());
   if (!input) return new Date();
 
+  const trimmed = input.trim();
+
+  // Handle YYYY-MM-DD as local midnight (avoid UTC shift)
+  if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) {
+    const [y, m, d] = trimmed.split('-').map(Number);
+    return new Date(y, m - 1, d);
+  }
+
   // Handle DD-MM-YYYY
-  if (/^\d{2}-\d{2}-\d{4}$/.test(input)) {
-    const [d, m, y] = input.split('-').map(Number);
+  if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) {
+    const [d, m, y] = trimmed.split('-').map(Number);
     return new Date(y, m - 1, d);
   }
 
   // Handle DD-MMM-YYYY (e.g. 25-Oct-2026)
-  if (/^\d{2}-[a-zA-Z]{3}-\d{4}$/.test(input)) {
-    const parts = input.split('-');
+  if (/^\d{1,2}-[a-zA-Z]{3}-\d{4}$/.test(trimmed)) {
+    const parts = trimmed.split('-');
     const d = parseInt(parts[0], 10);
     const m = MONTH_NAMES.findIndex(mName => mName.toLowerCase() === parts[1].toLowerCase());
     const y = parseInt(parts[2], 10);
     if (m >= 0) return new Date(y, m, d);
   }
 
-  return new Date(input);
+  // Handle "DD MMM YYYY" or "D MMM YYYY" with optional "HH:MM(:SS)"
+  const spaceMatch = trimmed.match(/^(\d{1,2})\s+([a-zA-Z]{3})\s+(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (spaceMatch) {
+    const d = parseInt(spaceMatch[1], 10);
+    const m = MONTH_NAMES.findIndex(mName => mName.toLowerCase() === spaceMatch[2].toLowerCase());
+    const y = parseInt(spaceMatch[3], 10);
+    const hh = spaceMatch[4] ? parseInt(spaceMatch[4], 10) : 0;
+    const mm = spaceMatch[5] ? parseInt(spaceMatch[5], 10) : 0;
+    const ss = spaceMatch[6] ? parseInt(spaceMatch[6], 10) : 0;
+    if (m >= 0) return new Date(y, m, d, hh, mm, ss);
+  }
+
+  return new Date(trimmed);
 }
 
 /**
@@ -98,7 +175,8 @@ export function getTimeOfDayGreeting(): string {
  * Real calendar date arithmetic: adds `days` to `baseDate`, rolling months/years properly
  */
 export function addDays(baseDate: string | Date, days: number): Date {
-  const d = typeof baseDate === 'string' ? new Date(baseDate) : new Date(baseDate.getTime());
+  const parsed = typeof baseDate === 'string' ? parseStandardDate(baseDate) : new Date(baseDate.getTime());
+  const d = isNaN(parsed.getTime()) ? getSystemDate() : parsed;
   d.setDate(d.getDate() + days);
   return d;
 }
@@ -111,9 +189,10 @@ export function addDaysFormatted(baseDate: string | Date, days: number): string 
  * Returns Indian Financial Year string (Apr–Mar), e.g. '26-27'
  */
 export function getCurrentFinancialYear(dateInput?: string | Date): string {
-  const d = dateInput ? (typeof dateInput === 'string' ? new Date(dateInput) : dateInput) : getSystemDate();
-  const year = d.getFullYear();
-  const month = d.getMonth(); // 0 = Jan, 3 = Apr
+  const d = dateInput ? (typeof dateInput === 'string' ? parseStandardDate(dateInput) : dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  const year = safe.getFullYear();
+  const month = safe.getMonth(); // 0 = Jan, 3 = Apr
 
   let startYear = year;
   let endYear = year + 1;
@@ -131,9 +210,10 @@ export function getCurrentFinancialYear(dateInput?: string | Date): string {
 }
 
 export function getCurrentFinancialYearFull(dateInput?: string | Date): string {
-  const d = dateInput ? (typeof dateInput === 'string' ? new Date(dateInput) : dateInput) : getSystemDate();
-  const year = d.getFullYear();
-  const month = d.getMonth();
+  const d = dateInput ? (typeof dateInput === 'string' ? parseStandardDate(dateInput) : dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  const year = safe.getFullYear();
+  const month = safe.getMonth();
 
   let startYear = year;
   let endYear = year + 1;
@@ -150,7 +230,7 @@ export function getCurrentFinancialYearFull(dateInput?: string | Date): string {
  * Calculates remaining hours from now to a target date
  */
 export function calculateRemainingHours(targetDate: string | Date, fromDate?: Date): number {
-  const target = typeof targetDate === 'string' ? new Date(targetDate) : targetDate;
+  const target = typeof targetDate === 'string' ? parseStandardDate(targetDate) : targetDate;
   const now = fromDate || getSystemDate();
   if (isNaN(target.getTime())) return 0;
   const diffMs = target.getTime() - now.getTime();
@@ -234,8 +314,8 @@ export function calculateJourneyProgress(
     return { percentage: 100, dayProgress: 'Delivered · 100%' };
   }
 
-  const etd = typeof etdInput === 'string' ? new Date(etdInput) : etdInput;
-  const eta = typeof etaInput === 'string' ? new Date(etaInput) : etaInput;
+  const etd = typeof etdInput === 'string' ? parseStandardDate(etdInput) : etdInput;
+  const eta = typeof etaInput === 'string' ? parseStandardDate(etaInput) : etaInput;
   const now = getSystemDate();
 
   if (isNaN(etd.getTime()) || isNaN(eta.getTime()) || eta <= etd) {
@@ -279,7 +359,7 @@ export function calculateInvoiceAging(dueDateInput: string | Date, isPaid: boole
     };
   }
 
-  const due = typeof dueDateInput === 'string' ? new Date(dueDateInput) : dueDateInput;
+  const due = typeof dueDateInput === 'string' ? parseStandardDate(dueDateInput) : dueDateInput;
   const now = getSystemDate();
 
   if (isNaN(due.getTime())) {

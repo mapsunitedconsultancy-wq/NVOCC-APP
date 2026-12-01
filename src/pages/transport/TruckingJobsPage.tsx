@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { TruckingTrip, TransporterRateMatrix } from '../../types/v4Types';
 import { MOCK_TRANSPORTER_RATES } from '../../data/v4DemoData';
+import { formatSystemTimestamp } from '../../utils/systemClock';
 import {
   Truck,
   Plus,
@@ -75,8 +76,7 @@ export const TruckingJobsPage: React.FC = () => {
   };
 
   const handleMarkDelivered = (tripId: string) => {
-    const now = new Date();
-    const timeStr = `${now.getDate()} Oct 2026 ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const timeStr = formatSystemTimestamp();
     updateTruckingTrip(tripId, {
       status: 'Completed',
       deliveredTime: timeStr

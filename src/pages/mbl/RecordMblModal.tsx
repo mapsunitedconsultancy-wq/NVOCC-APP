@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
 import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar } from 'lucide-react';
+import { addDays, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 
 interface RecordMblModalProps {
   isOpen: boolean;
@@ -25,8 +26,8 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
   const [vesselVoyage, setVesselVoyage] = useState('MSC JADE / 437W');
   const [pol, setPol] = useState('Mundra Port (INMUN)');
   const [pod, setPod] = useState('Hamburg (DEHAM)');
-  const [etd, setEtd] = useState('18 Oct 2026');
-  const [eta, setEta] = useState('15 Nov 2026');
+  const [etd, setEtd] = useState(() => formatDateStandard(addDays(getSystemDate(), 3)).replace(/-/g, ' '));
+  const [eta, setEta] = useState(() => formatDateStandard(addDays(getSystemDate(), 28)).replace(/-/g, ' '));
   const [containerInput, setContainerInput] = useState('MSKU2345671, MSCU4492104');
   const [totalTeu, setTotalTeu] = useState(2);
   const [totalWeightKg, setTotalWeightKg] = useState(26400);
@@ -81,7 +82,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       reconciled: true,
       shipperName: 'MAPS FREIGHT SOLUTIONS PVT LTD (FORWARDER)',
       consigneeName: 'TO ORDER OF DESTINATION AGENT',
-      dateOfIssue: `${new Date().getDate()} Oct 2026`,
+      dateOfIssue: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
       placeOfIssue: 'Mundra Port Office'
     };
 

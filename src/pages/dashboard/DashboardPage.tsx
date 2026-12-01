@@ -30,7 +30,15 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
-import { getTimeOfDayGreeting, formatFullDate, getSystemDate } from '../../utils/systemClock';
+import {
+  getTimeOfDayGreeting,
+  formatFullDate,
+  getSystemDate,
+  addDays,
+  formatDateStandard,
+  formatSystemTime,
+  getCurrentMonthName
+} from '../../utils/systemClock';
 
 interface DashboardProps {
   onOpenNewShipment: () => void;
@@ -61,12 +69,14 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   const [feedFilter, setFeedFilter] = useState<'all' | 'port' | 'transit' | 'delayed' | 'attention'>('all');
   const [tickerTime, setTickerTime] = useState(60);
+  const [liveNow, setLiveNow] = useState<Date>(() => getSystemDate());
   const [aiCardIndex, setAiCardIndex] = useState(0);
 
-  // Auto-refresh countdown simulator
+  // Auto-refresh countdown & real-time 1s clock synchronization
   useEffect(() => {
     const timer = setInterval(() => {
       setTickerTime(prev => (prev <= 1 ? 60 : prev - 1));
+      setLiveNow(getSystemDate());
     }, 1000);
     return () => clearInterval(timer);
   }, []);
@@ -101,11 +111,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const pinnedShipments = shipments.filter(s => s.isPinned);
 
   // Recalculate dynamic cutoffs on page load based on real-time clock
-  const now = new Date();
-  const currentHour = now.getHours() + (now.getMinutes() / 60);
+  const currentHour = liveNow.getHours() + (liveNow.getMinutes() / 60);
   const cyGateInRemaining = Math.max(0.5, Number((18.5 - (currentHour % 12)).toFixed(1)));
   const siFilingRemaining = Math.max(1.2, Number((21.0 - (currentHour % 14)).toFixed(1)));
   const vgmRemaining = Number((28.0 - (currentHour % 10)).toFixed(1));
+
+  const formatShortFutureDate = (offsetDays: number) =>
+    formatDateStandard(addDays(liveNow, offsetDays)).slice(0, 6).replace('-', ' ');
 
   // Next 3 Port Cutoffs with Dynamic Countdown Clocks
   const next3Cutoffs = [
@@ -154,16 +166,16 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const mundraArrivalsThisWeek = [
     { vessel: 'MSC JADE', voyage: '437W', line: 'MSC', scac: 'MSCU', berth: 'APSEZ Berth 2', eta: 'Today 18:30', status: 'Berthed', teu: '14,000 TEU', linkedJobs: 'MAPS-240342' },
     { vessel: 'MAERSK SEOUL', voyage: '2408W', line: 'Maersk', scac: 'MAEU', berth: 'MICT Berth 4', eta: 'Tomorrow 06:00', status: 'Approaching', teu: '11,000 TEU', linkedJobs: 'MAPS-240352' },
-    { vessel: 'CMA CGM COLUMBA', voyage: '0MSK1W', line: 'CMA CGM', scac: 'CMDU', berth: 'APSEZ CT-3', eta: '17 Oct 14:00', status: 'In Gulf of Kutch', teu: '13,500 TEU', linkedJobs: 'MAPS-240345' },
-    { vessel: 'ONE COMMITMENT', voyage: '028E', line: 'ONE', scac: 'ONEY', berth: 'APSEZ Berth 1', eta: '18 Oct 09:30', status: 'En Route', teu: '8,500 TEU', linkedJobs: 'MAPS-240350' },
-    { vessel: 'VALPARAISO EXPRESS', voyage: '2411W', line: 'Hapag-Lloyd', scac: 'HLCU', berth: 'MICT Berth 3', eta: '19 Oct 22:00', status: 'Scheduled', teu: '10,500 TEU', linkedJobs: 'MAPS-240355' }
+    { vessel: 'CMA CGM COLUMBA', voyage: '0MSK1W', line: 'CMA CGM', scac: 'CMDU', berth: 'APSEZ CT-3', eta: `${formatShortFutureDate(2)} 14:00`, status: 'In Gulf of Kutch', teu: '13,500 TEU', linkedJobs: 'MAPS-240345' },
+    { vessel: 'ONE COMMITMENT', voyage: '028E', line: 'ONE', scac: 'ONEY', berth: 'APSEZ Berth 1', eta: `${formatShortFutureDate(3)} 09:30`, status: 'En Route', teu: '8,500 TEU', linkedJobs: 'MAPS-240350' },
+    { vessel: 'VALPARAISO EXPRESS', voyage: '2411W', line: 'Hapag-Lloyd', scac: 'HLCU', berth: 'MICT Berth 3', eta: `${formatShortFutureDate(4)} 22:00`, status: 'Scheduled', teu: '10,500 TEU', linkedJobs: 'MAPS-240355' }
   ];
 
   // Expiry Alerts for Insurance / LC
   const expiryAlerts = [
-    { type: 'Cargo Insurance', title: 'ICICI Lombard Marine Policy #IC-MUN-9921', shipmentId: 'MAPS-240345', expiry: 'in 4 days (20 Oct)', risk: 'Critical', party: 'Kutch Chemicals Industries' },
-    { type: 'Letter of Credit (LC)', title: 'LC #LC-MORBI-992 (Deutsche Bank)', shipmentId: 'MAPS-240338', expiry: 'in 6 days (22 Oct)', risk: 'Urgent', party: 'Saurashtra Minerals Pvt Ltd' },
-    { type: 'Carrier Contract', title: 'Maersk Service Agreement ME-2401', shipmentId: 'Contract #MAEU-MUN-01', expiry: 'in 7 days (23 Oct)', risk: 'Scheduled', party: 'Maersk Line India' }
+    { type: 'Cargo Insurance', title: 'ICICI Lombard Marine Policy #IC-MUN-9921', shipmentId: 'MAPS-240345', expiry: `in 4 days (${formatShortFutureDate(4)})`, risk: 'Critical', party: 'Kutch Chemicals Industries' },
+    { type: 'Letter of Credit (LC)', title: 'LC #LC-MORBI-992 (Deutsche Bank)', shipmentId: 'MAPS-240338', expiry: `in 6 days (${formatShortFutureDate(6)})`, risk: 'Urgent', party: 'Saurashtra Minerals Pvt Ltd' },
+    { type: 'Carrier Contract', title: 'Maersk Service Agreement ME-2401', shipmentId: 'Contract #MAEU-MUN-01', expiry: `in 7 days (${formatShortFutureDate(7)})`, risk: 'Scheduled', party: 'Maersk Line India' }
   ];
 
   // Last 24h Activity Summary Card
@@ -325,7 +337,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               const parts = (firmDetails.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
               const city = parts.length > 2 ? parts[parts.length - 2] : (parts[0] || 'Gandhidham');
               return city;
-            })()}, Gujarat • {formatFullDate(getSystemDate())}
+            })()}, Gujarat • {formatFullDate(liveNow)} • <span className="font-mono text-[#F4EFE6]">{formatSystemTime(liveNow, true)}</span>
           </p>
         </div>
 
@@ -463,7 +475,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
           <div className="flex items-center justify-between gap-1 text-[#A8A299]">
-            <span className="text-[10px] font-bold uppercase tracking-wider truncate">October Revenue</span>
+            <span className="text-[10px] font-bold uppercase tracking-wider truncate">{getCurrentMonthName(liveNow)} Revenue</span>
             <DollarSign className="w-3.5 h-3.5 text-emerald-400 group-hover:scale-110 transition-transform shrink-0" />
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
@@ -731,7 +743,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 <Clock className="w-3.5 h-3.5 text-[#E88B2A] shrink-0" />
                 <span>Port Cutoffs Countdown (Next 3)</span>
               </span>
-              <span className="text-[10px] text-emerald-400 font-mono shrink-0">Live Clock</span>
+              <span className="text-[10px] text-emerald-400 font-mono shrink-0 tabular-nums">Live • {formatSystemTime(liveNow, true)}</span>
             </div>
 
             <div className="space-y-2.5">

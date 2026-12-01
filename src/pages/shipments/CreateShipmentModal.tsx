@@ -7,7 +7,7 @@ import { validateISO6346, validateHSCode, validateVGM } from '../../utils/valida
 import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert, ShieldCheck } from 'lucide-react';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
-import { addDaysFormatted, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate } from '../../utils/systemClock';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
@@ -171,9 +171,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       eta,
       transitDays: 30,
       cyCutoff,
-      siCutoff: '17 Oct 2026 12:00',
-      vgmCutoff: '18 Oct 2026 10:00',
-      docCutoff: '17 Oct 2026 17:00',
+      siCutoff: `${formatDateStandard(addDays(getSystemDate(), 2)).replace(/-/g, ' ')} 12:00`,
+      vgmCutoff: `${formatDateStandard(addDays(getSystemDate(), 3)).replace(/-/g, ' ')} 10:00`,
+      docCutoff: `${formatDateStandard(addDays(getSystemDate(), 2)).replace(/-/g, ' ')} 17:00`,
       cargoDescription: cargoDesc,
       hsCode,
       packagesCount,
@@ -208,7 +208,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       events: [
         {
           id: 'ev-init',
-          timestamp: '15 Oct 2026 11:30',
+          timestamp: formatSystemTimestamp(),
           title: 'Booking Confirmed with Carrier',
           location: 'Gandhidham Head Office',
           description: `Booking confirmed with ${carrier.name} on ${vesselName} ${voyageNumber}`,

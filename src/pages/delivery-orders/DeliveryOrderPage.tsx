@@ -28,7 +28,7 @@ import {
 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
-import { getSystemDate, parseStandardDate } from '../../utils/systemClock';
+import { addDays, formatDateDMY, formatDateStandard, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 
 interface DeliveryOrderPageProps {
   onOpenNewDo: () => void;
@@ -118,11 +118,17 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleExtendValidity = (doId: string) => {
+    const existing = deliveryOrders.find(d => d.id === doId);
+    const baseDate = existing?.validTillDate ? parseStandardDate(existing.validTillDate) : getSystemDate();
+    const effectiveBase = isNaN(baseDate.getTime()) || baseDate < getSystemDate() ? getSystemDate() : baseDate;
+    const extendedDate = addDays(effectiveBase, 7);
+    const formattedDMY = formatDateDMY(extendedDate);
     updateDeliveryOrder(doId, {
-      validTillDate: '31-10-2026',
+      validTillDate: formattedDMY,
+      containers: existing?.containers?.map(c => ({ ...c, doValidTill: formattedDMY })),
       status: 'Issued'
     });
-    showToast('success', 'DO Validity Extended', 'Extended validity by 7 days to 31 Oct 2026.');
+    showToast('success', 'DO Validity Extended', `Extended validity by 7 days to ${formatDateStandard(extendedDate).replace(/-/g, ' ')}.`);
   };
 
   const handleMarkDelivered = (doId: string) => {
@@ -142,7 +148,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Delivery_Orders_Register_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `Delivery_Orders_Register_${getSystemDateISO()}.csv`;
     a.click();
     showToast('success', 'DO Register Exported', 'Delivery orders register exported as CSV.');
   };

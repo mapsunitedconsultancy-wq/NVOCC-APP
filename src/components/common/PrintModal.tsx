@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, QrCode, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw } from 'lucide-react';
 import { formatINR, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
-import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { addDays, formatDateDMY, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize } from '../../utils/equipmentMaster';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
@@ -1041,7 +1041,7 @@ CONTAINER IN LINER CUSTODY.`;
               const freightTerm = data.freightTerm ? `*FREIGHT ${data.freightTerm.toUpperCase()}*` : '*FREIGHT PREPAID*';
               const freightPayableAt = data.freightPayableAt || 'MUNDRA';
               const numberOfOriginals = data.numberOfOriginals ? `${data.numberOfOriginals} (${data.numberOfOriginals === 3 ? 'THREE' : data.numberOfOriginals})` : '3 (THREE)';
-              const placeAndDateOfIssue = `${data.placeOfIssue || 'MUNDRA'}, ${data.dateOfIssue || '12-OCT-2026'}`;
+              const placeAndDateOfIssue = `${data.placeOfIssue || 'GANDHIDHAM'}, ${data.dateOfIssue || formatDateStandard(getSystemDate()).toUpperCase()}`;
 
               const rawCarrierName = data.carrierName || '';
               const carrierName = (rawCarrierName && !rawCarrierName.toUpperCase().includes('LANCIA') && !/utsav/i.test(rawCarrierName))
@@ -1551,12 +1551,13 @@ CONTAINER IN LINER CUSTODY.`;
               const cfsLine2 = cfsParts.slice(1).join(', ') || data.dischargePort || 'MUNDRA';
 
               // Containers list
+              const fallbackDoValidTill = data.validTillDate || formatDateDMY(addDays(getSystemDate(), 10));
               const containersList = (data.containers && data.containers.length > 0) ? data.containers : [
                 {
                   containerNumber: 'FCIU2316385',
                   sealNumber: '1132934',
                   sizeType: '20GP',
-                  doValidTill: data.validTillDate || '25-10-2026'
+                  doValidTill: fallbackDoValidTill
                 }
               ];
 
@@ -1831,7 +1832,7 @@ CONTAINER IN LINER CUSTODY.`;
                         <div className="col-span-1 p-1 text-center font-bold text-black text-[7px] space-y-1.5">
                           {containersList.map((c: any, idx: number) => (
                             <div key={idx} className="border-b border-zinc-200 pb-1 last:border-b-0">
-                              {c.doValidTill || data.validTillDate || '25-10-2026'}
+                              {c.doValidTill || fallbackDoValidTill}
                             </div>
                           ))}
                         </div>
@@ -1850,7 +1851,7 @@ CONTAINER IN LINER CUSTODY.`;
                       </div>
                       <div className="p-1.5">
                         <div className="font-bold uppercase text-[7px] text-black">EMPTY RETURN VALID TILL</div>
-                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.validTillDate || '25-10-2026'}</div>
+                        <div className="font-bold text-[8.5px] uppercase mt-0.5">{fallbackDoValidTill}</div>
                       </div>
                       <div className="p-1.5">
                         <div className="font-bold uppercase text-[7px] text-black">TOTAL CONTAINERS</div>
@@ -1866,7 +1867,7 @@ CONTAINER IN LINER CUSTODY.`;
                     <div className="grid grid-cols-12 divide-x divide-black">
                       <div className="col-span-8 p-1.5 text-[6px] leading-[1.25] text-justify space-y-0.5 text-black">
                         <p>
-                          <strong className="font-bold">Empty Return Indemnity:</strong> The Merchant / Consignee is responsible for returning any container with interior clean, free of any dangerous goods placards, labels or markings, at the nominated empty yard ({data.emptyReturnDepot || 'KDPP TERMINALS'}) on or before DO validity date ({data.validTillDate || '25-10-2026'}), failing which container detention and equipment repair charges shall be payable as per Carrier Tariff.
+                          <strong className="font-bold">Empty Return Indemnity:</strong> The Merchant / Consignee is responsible for returning any container with interior clean, free of any dangerous goods placards, labels or markings, at the nominated empty yard ({data.emptyReturnDepot || 'KDPP TERMINALS'}) on or before DO validity date ({fallbackDoValidTill}), failing which container detention and equipment repair charges shall be payable as per Carrier Tariff.
                         </p>
                         <p>
                           <strong className="font-bold">Port &amp; Customs Clearance:</strong> Final physical gate-out is subject to ICEGATE Out-Of-Charge (OOC), terminal weighbridge/EIR inspection, and settlement of all port storage, CFS handling, and demurrage dues.
@@ -2399,7 +2400,7 @@ CONTAINER IN LINER CUSTODY.`;
                   </thead>
                   <tbody className="divide-y divide-zinc-200 font-mono">
                     <tr>
-                      <td className="p-1.5 font-sans">12 Oct 2026</td>
+                      <td className="p-1.5 font-sans">{formatDateStandard(addDays(getSystemDate(), -2)).replace(/-/g, ' ')}</td>
                       <td className="p-1.5 font-sans">Destination THC & DO Fee</td>
                       <td className="p-1.5">HBL-240342-01</td>
                       <td className="p-1.5 text-right font-bold text-rose-700">140.00</td>
@@ -2407,7 +2408,7 @@ CONTAINER IN LINER CUSTODY.`;
                       <td className="p-1.5 text-center font-sans text-emerald-700 font-bold">Matched</td>
                     </tr>
                     <tr>
-                      <td className="p-1.5 font-sans">08 Oct 2026</td>
+                      <td className="p-1.5 font-sans">{formatDateStandard(addDays(getSystemDate(), -6)).replace(/-/g, ' ')}</td>
                       <td className="p-1.5 font-sans">Profit Share Split Mundra-Hamburg</td>
                       <td className="p-1.5">HBL-240310-01</td>
                       <td className="p-1.5 text-right">-</td>
@@ -2542,7 +2543,7 @@ CONTAINER IN LINER CUSTODY.`;
                         <span className="text-zinc-500 block text-[8px]">Signatory:</span>
                         <strong className="text-zinc-900">Dr. K. Mehta (Authorized Shipper)</strong>
                       </div>
-                      <span className="font-mono text-[9px] text-zinc-500">Date: {new Date().toLocaleDateString('en-GB')}</span>
+                      <span className="font-mono text-[9px] text-zinc-500">Date: {formatDateStandard(getSystemDate())}</span>
                     </div>
                   </div>
 
@@ -3068,7 +3069,7 @@ CONTAINER IN LINER CUSTODY.`;
                       {type === 'CREDIT_NOTE' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE'}
                     </h2>
                     <p className="text-[9.5px] font-mono text-zinc-600">Note No: <strong>{data.creditNoteNumber || data.debitNoteNumber || 'MAPS/CN/24-25/0014'}</strong></p>
-                    <p className="text-[9px] text-zinc-500">Date: {new Date().toLocaleDateString('en-GB')}</p>
+                    <p className="text-[9px] text-zinc-500">Date: {formatDateStandard(getSystemDate())}</p>
                   </div>
                 </div>
 
