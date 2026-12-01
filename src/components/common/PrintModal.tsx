@@ -3,20 +3,22 @@ import { useApp } from '../../context/AppContext';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, QrCode, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw } from 'lucide-react';
 import { formatINR, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { formatContainerSummaryBySize } from '../../utils/equipmentMaster';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, firmDetails, showToast, companySeal, setCompanySeal } = useApp();
+  const { activePrintDoc, setActivePrintDoc, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL') ? 'pdf' : 'document');
+  const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE') ? 'pdf' : 'document');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState<number>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL') ? 82 : 100);
+  const [zoomLevel, setZoomLevel] = useState<number>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE') ? 82 : 100);
 
   const printDocRef = useRef<HTMLDivElement>(null);
 
@@ -345,7 +347,7 @@ export const PrintModal: React.FC = () => {
         return pdf;
       }
 
-      if (type === 'DO') {
+      if (type === 'DO' || type === 'ARRIVAL_NOTICE') {
         // Proportionally scale to guarantee 100% of the document fits inside A4 with clean margins
         const marginX = 8;
         const marginY = 8;
@@ -400,7 +402,7 @@ export const PrintModal: React.FC = () => {
 
     if (!activePrintDoc) return;
 
-    if (type === 'DO' || type === 'HBL') {
+    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') {
       setPreviewMode('pdf');
       setZoomLevel(82);
     }
@@ -408,6 +410,7 @@ export const PrintModal: React.FC = () => {
     const timer = setTimeout(async () => {
       const targetEl = (
         type === 'DO' ? document.getElementById('delivery-order-doc') :
+        type === 'ARRIVAL_NOTICE' ? document.getElementById('arrival-notice-doc') :
         type === 'HBL' ? (document.getElementById('hbl-document-set') || document.getElementById('hbl-page-1') || printDocRef.current) :
         printDocRef.current
       ) || printDocRef.current;
@@ -549,6 +552,7 @@ export const PrintModal: React.FC = () => {
 
     const element = (
       type === 'DO' ? document.getElementById('delivery-order-doc') :
+      type === 'ARRIVAL_NOTICE' ? document.getElementById('arrival-notice-doc') :
       type === 'HBL' ? (document.getElementById('hbl-document-set') || document.getElementById('hbl-page-1') || printDocRef.current) :
       printDocRef.current
     ) || printDocRef.current;
@@ -914,12 +918,12 @@ export const PrintModal: React.FC = () => {
                 id="printable-document"
                 ref={printDocRef}
                 className={`printable-area w-full bg-white text-zinc-900 shadow-2xl rounded-sm border border-zinc-300 text-xs leading-relaxed font-sans relative overflow-hidden ${
-                  (type === 'DO' || type === 'HBL') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
+                  (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
                 }`}
               >
             
             {/* Background Watermark */}
-            {type !== 'DO' && type !== 'HBL' && (
+            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
                 <span className="text-8xl font-black rotate-[-35deg] tracking-widest text-black uppercase text-center">
                   {getWatermarkText()}
@@ -1020,14 +1024,14 @@ CONTAINER IN LINER CUSTODY.`;
               const placeAndDateOfIssue = `${data.placeOfIssue || 'MUNDRA'}, ${data.dateOfIssue || '12-OCT-2026'}`;
 
               const rawCarrierName = data.carrierName || '';
-              const carrierName = (rawCarrierName && !rawCarrierName.toUpperCase().includes('LANCIA'))
+              const carrierName = (rawCarrierName && !rawCarrierName.toUpperCase().includes('LANCIA') && !/utsav/i.test(rawCarrierName))
                 ? rawCarrierName
-                : (firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd').toUpperCase();
+                : (firmDetails?.legalName || 'MAPS NVOCC App').toUpperCase();
 
               const rawAgents = data.asAgentsCarrier || '';
-              const asAgentsCarrier = (rawAgents && !rawAgents.toUpperCase().includes('LANCER'))
+              const asAgentsCarrier = (rawAgents && !rawAgents.toUpperCase().includes('LANCER') && !/utsav/i.test(rawAgents))
                 ? rawAgents
-                : (firmDetails?.tradeName || 'MAPS NVOCC Pro').toUpperCase();
+                : (firmDetails?.tradeName || 'MAPS NVOCC App').toUpperCase();
 
               const showPage1 = previewMode === 'pdf' || activeTab === 'front' || activeTab === 'all';
               const showPage2 = previewMode === 'pdf' || activeTab === 'annexure' || activeTab === 'all';
@@ -2398,7 +2402,7 @@ CONTAINER IN LINER CUSTODY.`;
                     <div className="pt-2 border-t border-zinc-300 mt-2 flex justify-between items-end">
                       <div>
                         <span className="text-zinc-500 block text-[8px]">MTO / Carrier Surveyor:</span>
-                        <strong className="text-zinc-950 font-serif italic text-xs">Utsav Panchal (Port Operations)</strong>
+                        <strong className="text-zinc-950 font-serif italic text-xs">{firmDetails.legalName} (Port Operations)</strong>
                       </div>
                       <span className="font-mono text-[9px] text-zinc-500">Mundra Port Terminal</span>
                     </div>
@@ -2410,120 +2414,340 @@ CONTAINER IN LINER CUSTODY.`;
             {/* ══════════════════════════════════════════════════════════════════════════
                8. CARGO ARRIVAL NOTICE & FREIGHT ADVICE
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'ARRIVAL_NOTICE' && (
-              <div className="font-sans text-xs bg-white text-zinc-950">
-                <div className="border-2 border-zinc-900 pb-3 p-4 flex justify-between items-start bg-zinc-50">
-                  <div>
-                    <h1 className="font-bold text-base uppercase text-zinc-950 tracking-wider">{firmDetails.legalName}</h1>
-                    <p className="text-[10px] text-zinc-600 font-medium">Multimodal Transport Operator • Container Agency Desk</p>
-                    <p className="text-[9.5px] text-zinc-600 mt-0.5">
-                      {firmDetails.registeredAddress} • Phone: {firmDetails.phone} • Email: {firmDetails.email}
-                    </p>
-                    <p className="font-mono text-[9.5px] font-bold text-zinc-800 mt-1">
-                      GSTIN: {firmDetails.gstin} • PAN: {firmDetails.pan} • MTO Reg: MTO/DGS/2026/0912
-                    </p>
-                  </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-0.5 bg-sky-900 text-white font-bold text-[9px] rounded uppercase tracking-wider mb-1">
-                      INBOUND VESSEL NOTICE
-                    </span>
-                    <h2 className="text-lg font-black font-serif text-zinc-950 uppercase">CARGO ARRIVAL NOTICE</h2>
-                    <p className="text-[9.5px] text-zinc-600 font-mono">Date: {new Date().toLocaleDateString('en-GB')}</p>
-                  </div>
-                </div>
+            {type === 'ARRIVAL_NOTICE' && (() => {
+              const consigneeName = (data.consigneeName || data.consignee || 'SUNIL METAL CORPORATION').trim();
+              const consigneeAddress = (data.consigneeAddress || 'Survey 112, GIDC Phase II, Mundra - 370421, Gujarat, India.').trim();
+              const notifyRaw = (data.notifyPartyName || data.notifyParty || '').trim();
+              const isNotifySameAsConsignee =
+                !notifyRaw ||
+                notifyRaw.toUpperCase() === 'SAME AS CONSIGNEE' ||
+                notifyRaw.toUpperCase() === consigneeName.toUpperCase();
+              const notifyDisplay = isNotifySameAsConsignee ? 'SAME AS CONSIGNEE' : notifyRaw;
 
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 p-3 text-[10px]">
-                  <div className="pr-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-1">TO: Consignee / Importer:</span>
-                    <p className="font-bold text-zinc-950 text-xs">{data.consignee || data.consigneeName || 'KUTCH CHEMICAL INDUSTRIES LTD'}</p>
-                    <p className="text-zinc-700 text-[10px] mt-0.5">Survey 112, GIDC Phase II, Mundra - 370421, Gujarat</p>
-                    <p className="font-mono text-[9px] text-zinc-600 mt-1">GSTIN: {data.consigneeGstin || '24AAACK1122C1Z4'} • IEC: {data.consigneeIec || '0308001294'}</p>
+              const vesselVoy = data.vesselName && data.voyageNo
+                ? `${data.vesselName} / ${data.voyageNo}`
+                : (data.vesselVoyage || 'MSC JADE / 439W');
+
+              const formatPdfContainerSize = (raw: string): string => {
+                const s = (raw || '20GP').trim().toUpperCase();
+                if (s.includes("'")) return s;
+                if (s === '20GP' || s === '20DV') return "20'DV";
+                if (s === '40GP' || s === '40DV') return "40'DV";
+                if (s === '40HC' || s === '40HQ') return "40'HC";
+                if (s === '20RF') return "20'RF";
+                if (s === '40RF') return "40'RF";
+                if (s === '20OT') return "20'OT";
+                if (s === '40OT') return "40'OT";
+                return s;
+              };
+
+              const containers = Array.isArray(data.containers) && data.containers.length > 0
+                ? data.containers
+                : [{
+                    containerNumber: data.containerNumber || 'MSCU7710924',
+                    sizeType: data.sizeType || '40HC',
+                    sealNumber: data.sealNumber || 'MSC88192',
+                    packagesText: data.packageCount || '80 DRUMS',
+                    grossWeightKg: Number(data.grossWeightKg || 24500),
+                  }];
+
+              const totalGrossWeightKg = containers.reduce((sum: number, c: any) => sum + Number(c.grossWeightKg || 0), 0);
+              const sizeSummary = formatContainerSummaryBySize(containers.map((c: any) => ({ sizeType: c.sizeType || '20GP' })));
+
+              const totalPackagesSummary = (() => {
+                if (containers.length === 1) {
+                  return (containers[0].packagesText || '').toUpperCase();
+                }
+                let totalCount = 0;
+                let commonUnit = '';
+                for (const c of containers) {
+                  const m = /^\s*(\d+(?:\.\d+)?)\s*(.*)$/.exec(String(c.packagesText || ''));
+                  if (m) {
+                    totalCount += Number(m[1]);
+                    if (!commonUnit && m[2]) commonUnit = m[2].trim().toUpperCase();
+                  }
+                }
+                if (totalCount > 0) {
+                  return `${totalCount}${commonUnit ? ` ${commonUnit}` : ' PACKAGES'}`;
+                }
+                return `${containers.length} CONTAINER${containers.length === 1 ? '' : 'S'}`;
+              })();
+
+              const hsCodeText = Array.isArray(data.hsCodes) && data.hsCodes.length > 0
+                ? data.hsCodes.join(', ')
+                : (data.hsCode || '382499');
+
+              const activeClauses: string[] = (
+                Array.isArray(data.customBodyClauses) && data.customBodyClauses.length > 0
+                  ? data.customBodyClauses
+                  : (arrivalNoticeClauses && arrivalNoticeClauses.length > 0
+                      ? arrivalNoticeClauses
+                      : [
+                          'This is to inform you that your consignment is expected to arrive on as per details mentioned above.',
+                          'Kindly arrange to present Original Bills of Lading / Sea Way / Surrendered / Telex Release duly discharged and obtain Delivery Order to clear the goods from the Port / CFS / ICD premises on payment of all relative charges as applicable with in normal / granted free days from time of Landing of container / Cargo at Port / CFS / ICD or else detention charges will be applicable as per prevailing tariff.',
+                          'If after 30 calendar days from the date of arrival of the goods have not been collected,{TENANT_LEGAL_NAME}. may notify you of your Uncleared and Abandoned Cargo Notice.',
+                          'You are also requested to note that if you fail to take the delivery of cargo within 60 days of landing at Port / CFS / ICD then your cargo may be auctioned / de-stuffed under section 61 & 62 of Major Port Trust Act, 1963 or TAMP or Section-48 of the Customs Act, 1962.'
+                        ])
+              ).map((c: string) => c.replace(/\{TENANT_LEGAL_NAME\}/g, firmDetails.legalName));
+
+              const clause1 = activeClauses[0] || '';
+              const clause2 = activeClauses[1] || '';
+              const extraClauses = activeClauses.slice(2);
+
+              const shortBrandMark = (firmDetails.tradeName || firmDetails.legalName || 'NVOCC')
+                .trim()
+                .split(/\s+/)[0]
+                .toUpperCase();
+
+              const uploadedFirmLogo = (() => {
+                if ((firmDetails as any).logoUrl) return (firmDetails as any).logoUrl as string;
+                try { return localStorage.getItem('maps_firm_logo'); } catch { return null; }
+              })();
+
+              const topLeftLogo = uploadedFirmLogo || companySeal || null;
+
+              return (
+                <div
+                  id="arrival-notice-doc"
+                  className="relative z-10 font-sans bg-white text-black border border-black text-[9.5px] leading-[1.45] select-text"
+                >
+                  {/* Block 1: Top-Left Logo + Centered Registered Firm Letterhead */}
+                  <div className="border-b border-black px-4 py-3 bg-white flex items-center justify-between gap-3">
+                    <div className="w-28 shrink-0 flex flex-col items-start justify-center">
+                      {topLeftLogo ? (
+                        <img
+                          src={topLeftLogo}
+                          alt={firmDetails.legalName}
+                          className="max-h-14 max-w-[105px] object-contain"
+                          crossOrigin="anonymous"
+                        />
+                      ) : (
+                        <div className="flex flex-col items-center">
+                          <svg className="w-16 h-9" viewBox="0 0 120 65" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <path d="M10 48 C28 48, 52 38, 76 20 C56 30, 38 35, 18 37 Z" fill="#E8611E" />
+                            <path d="M16 39 C40 39, 68 26, 94 8 C74 18, 54 25, 30 29 Z" fill="#F07C1C" />
+                            <path d="M24 30 C52 28, 84 16, 114 3 C90 13, 68 18, 44 21 Z" fill="#F7941D" />
+                          </svg>
+                          <span className="text-[11px] font-black tracking-wider uppercase text-black leading-none mt-1">
+                            {shortBrandMark}
+                          </span>
+                        </div>
+                      )}
+                    </div>
+
+                    <div className="flex-1 text-center px-1">
+                      <h1 className="text-[15.5px] font-bold uppercase text-black tracking-normal leading-[1.3]">
+                        {firmDetails.legalName}
+                      </h1>
+                      <div className="text-[8.5px] uppercase text-black mt-1 leading-[1.4] max-w-[440px] mx-auto">
+                        {firmDetails.registeredAddress}
+                      </div>
+                      <div className="text-[9px] uppercase text-black mt-0.5 leading-[1.4]">
+                        <span>GST NO:{firmDetails.gstin}</span>
+                        <span className="ml-6">PAN: {firmDetails.pan}</span>
+                      </div>
+                    </div>
+
+                    <div className="w-28 shrink-0" />
                   </div>
-                  <div className="pl-3 bg-zinc-50/50">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-1">Vessel & Inward Manifest Details:</span>
-                    <div className="grid grid-cols-2 gap-2 text-[10px]">
-                      <div><span className="text-zinc-500">Vessel/Voy:</span> <strong className="font-mono">{data.vesselVoyage || 'MSC JADE / 439W'}</strong></div>
-                      <div><span className="text-zinc-500">ETA Mundra:</span> <strong className="text-emerald-700 font-mono">{data.eta || '28-10-2026'}</strong></div>
-                      <div><span className="text-zinc-500">Line IGM No:</span> <strong className="font-mono">{data.lineIgmNumber || '249110'}</strong></div>
-                      <div><span className="text-zinc-500">Item No:</span> <strong className="font-mono">{data.itemNumber || '018'}</strong></div>
+
+                  {/* Block 2: Centered Title Row */}
+                  <div className="border-b border-black py-1.5 text-center bg-white">
+                    <h2 className="text-[11px] font-bold uppercase text-black tracking-normal leading-normal">
+                      IMPORT ARRIVAL NOTICE
+                    </h2>
+                  </div>
+
+                  {/* Block 3 & 4: Addressee + Right-aligned DATE + Subject */}
+                  <div className="border-b border-black px-3.5 py-2.5 bg-white">
+                    <table className="w-full border-separate border-spacing-0">
+                      <tbody>
+                        <tr>
+                          <td className="align-top text-[9.5px] leading-[1.45] uppercase pr-4">
+                            <div>TO,</div>
+                            <div>IMPORT DEPARTMENT,</div>
+                            <div className="font-bold text-black">{consigneeName}</div>
+                            <div className="whitespace-pre-line max-w-[480px]">
+                              {consigneeAddress}
+                            </div>
+                          </td>
+                          <td className="align-top text-right text-[9.5px] leading-[1.45] whitespace-nowrap w-[150px]">
+                            <span>DATE:</span>
+                            <span className="ml-4">{data.noticeDate || formatDateStandard(getSystemDate())}</span>
+                          </td>
+                        </tr>
+                      </tbody>
+                    </table>
+
+                    <div className="mt-3 mb-0.5 text-center font-bold uppercase text-[9.5px] leading-normal text-black">
+                      SUB: CARGO ARRIVAL NOTICE FOR IMPORT SHIPMENT
                     </div>
                   </div>
-                </div>
 
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3">
-                  <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">Consignment & Container Schedule:</span>
-                  <table className="w-full text-[10px] border border-zinc-300">
-                    <thead className="bg-zinc-100 font-bold border-b border-zinc-300">
+                  {/* Block 5: Two-Column Structured Shipment Particulars (Real Tables + Non-Collapsing Borders) */}
+                  <table className="w-full table-fixed border-separate border-spacing-0 border-b border-black text-[9px] leading-[1.45] bg-white">
+                    <tbody>
                       <tr>
-                        <th className="p-2 text-left">House B/L No</th>
-                        <th className="p-2 text-left">Container No</th>
-                        <th className="p-2 text-left">Size/Type</th>
-                        <th className="p-2 text-left">Seal No</th>
-                        <th className="p-2 text-left">Package Count & Cargo Description</th>
-                        <th className="p-2 text-right">Gross Wt (KG)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200 font-mono">
-                      <tr>
-                        <td className="p-2 font-bold text-[#E88B2A]">{data.hblNumber || 'LCMUNHAM2600299'}</td>
-                        <td className="p-2 font-bold text-zinc-950">{data.containerNumber || 'MSCU7710924'}</td>
-                        <td className="p-2">{data.sizeType || '40HC'}</td>
-                        <td className="p-2">{data.sealNumber || 'MSC88192'}</td>
-                        <td className="p-2 font-sans font-medium">{data.packageCount || '80 DRUMS'} - {data.cargoDescription || 'INDUSTRIAL ADHESIVES'}</td>
-                        <td className="p-2 text-right">{Number(data.grossWeightKg || 24500).toLocaleString()}</td>
+                        <td className="w-1/2 border-r border-black px-3 py-2 align-top">
+                          <table className="w-full table-fixed border-separate border-spacing-0">
+                            <tbody>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">BILL OF LADING NUMBER:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.hblNumber || 'LOTKACSND2601005'}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">BILL OF LADING DATE:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.blDate || data.noticeDate || '06-10-2026'}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">PORT OF LOADING:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.polName || 'JEDDAH'}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">PORT OF DISCHARGE:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.podName || 'MUNDRA, INDIA'}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">PLACE OF DELIVERY:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.placeOfDelivery || data.podName || 'ICD SANAND, INDIA'}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">VESSEL/VOYAGE:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{vesselVoy}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">ESTIMATED TIME OF ARRIVAL:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.eta || '16-10-2026'}</td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </td>
+
+                        <td className="w-1/2 px-3 py-2 align-top">
+                          <table className="w-full table-fixed border-separate border-spacing-0">
+                            <tbody>
+                              <tr>
+                                <td className="w-[40%] py-[2px] pr-2 align-top uppercase">SHIPPER:</td>
+                                <td className="w-[60%] py-[2px] align-top font-bold uppercase break-words">{data.shipperName || 'RKG INTERNATIONAL FZC'}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[40%] py-[2px] pr-2 align-top uppercase">CONSIGNEE:</td>
+                                <td className="w-[60%] py-[2px] align-top font-bold uppercase break-words">{consigneeName}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[40%] py-[2px] pr-2 align-top uppercase">NOTIFY PARTY:</td>
+                                <td className="w-[60%] py-[2px] align-top font-bold uppercase break-words">{notifyDisplay}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[40%] py-[2px] pr-2 align-top uppercase">DESCRIPTION OF GOODS:</td>
+                                <td className="w-[60%] py-[2px] align-top font-bold uppercase break-words">
+                                  <div>{data.goodsDescription || 'ALUMINIUM SCRAP TAINT TABOR AS PER ISRI'}</div>
+                                  {hsCodeText && <div className="mt-1">HS CODE: {hsCodeText}</div>}
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </td>
                       </tr>
                     </tbody>
                   </table>
-                </div>
 
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 p-3 text-[10px] bg-amber-50/50">
-                  <div className="pr-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-amber-950 uppercase block mb-1">Estimated Inbound Delivery Order Charges:</span>
-                    <div className="space-y-1 font-mono text-[10px]">
-                      <div className="flex justify-between"><span>Destination Terminal Handling (THC):</span> <span>₹14,500</span></div>
-                      <div className="flex justify-between"><span>Delivery Order Issuance Fee:</span> <span>₹4,500</span></div>
-                      <div className="flex justify-between"><span>CFS De-stuffing / Terminal Pass-thru:</span> <span>₹16,500</span></div>
-                      <div className="flex justify-between"><span>Goods & Services Tax (GST 18%):</span> <span>₹6,390</span></div>
-                      <div className="flex justify-between border-t border-amber-300 pt-1 font-bold text-amber-950 text-xs">
-                        <span>Total Payable for DO Release:</span>
-                        <span>₹{Number(data.chargesEstimateINR || 41890).toLocaleString('en-IN')}</span>
+                  {/* Block 6: Centered 5-Column Container Schedule Table (Non-Collapsing Separated Borders) */}
+                  <div className="border-b border-black px-4 py-4 bg-white">
+                    <table className="w-[82%] max-w-[580px] mx-auto border-separate border-spacing-0 border-t border-l border-black text-[9px] leading-[1.45] text-center bg-white">
+                      <thead>
+                        <tr>
+                          <th className="border-r border-b border-black py-1.5 px-2.5 font-bold uppercase text-black align-middle">CONTAINER NO.</th>
+                          <th className="border-r border-b border-black py-1.5 px-2.5 font-bold uppercase text-black align-middle">SIZE</th>
+                          <th className="border-r border-b border-black py-1.5 px-2.5 font-bold uppercase text-black align-middle">SEAL NO.</th>
+                          <th className="border-r border-b border-black py-1.5 px-2.5 font-bold uppercase text-black align-middle">PACKAGES</th>
+                          <th className="border-r border-b border-black py-1.5 px-2.5 font-bold uppercase text-black align-middle">GROSS WEIGHT</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        <tr>
+                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
+                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
+                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
+                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
+                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
+                        </tr>
+                        {containers.map((c: any, idx: number) => (
+                          <tr key={idx} className="uppercase text-black">
+                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{c.containerNumber}</td>
+                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{formatPdfContainerSize(c.sizeType)}</td>
+                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{c.sealNumber || ''}</td>
+                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{c.packagesText}</td>
+                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{Number(c.grossWeightKg || 0).toFixed(3)}</td>
+                          </tr>
+                        ))}
+                        <tr className="font-bold uppercase text-black">
+                          <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">TOTAL</td>
+                          <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{sizeSummary}</td>
+                          <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">&nbsp;</td>
+                          <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{totalPackagesSummary}</td>
+                          <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{totalGrossWeightKg.toFixed(3)}</td>
+                        </tr>
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* Block 7, 8 & 9: Letter Salutation, Clauses, Sign-Off with User Seal & Centered Bold Note/Disclaimer */}
+                  <div className="px-4 pt-3 pb-4 text-[9.5px] leading-[1.45] text-black bg-white">
+                    <div>Dear Sir / Madam,</div>
+
+                    <div className="mt-3">
+                      {clause1 && <div>{clause1}</div>}
+                      {clause2 && <div>{clause2}</div>}
+                    </div>
+
+                    {extraClauses.map((clause: string, idx: number) => (
+                      <div key={idx} className="mt-3">
+                        {clause}
                       </div>
+                    ))}
+
+                    <div className="mt-3">
+                      <div>Thanking you,</div>
+                      <div className="mt-2.5">For , {firmDetails.legalName}</div>
+                      <div className="my-2 flex items-center">
+                        <img
+                          src={companySeal || DEFAULT_CARRIER_SEAL_SVG}
+                          alt="Official Company Seal"
+                          className="h-14 max-w-[180px] object-contain"
+                          crossOrigin="anonymous"
+                        />
+                      </div>
+                      <div>Import Desk.</div>
+                    </div>
+
+                    <div className="mt-4 text-center font-bold text-[9px] leading-[1.45] text-black space-y-2.5">
+                      <p>Important Note: Import Delivery of the Cargo is subject to complete discharge of the containers.</p>
+                      <p className="max-w-[540px] mx-auto">
+                        Disclaimer: The Carrier or his Agents shall not in any circumstances whatsoever be under any liability for failure to notify the Consignee of the arrival of the Goods.
+                      </p>
                     </div>
                   </div>
-                  <div className="pl-3">
-                    <span className="text-[8.5px] font-bold text-zinc-800 uppercase block mb-1">Requirements for Delivery Order Release:</span>
-                    <ul className="list-disc pl-4 space-y-1 text-[9px] text-zinc-700">
-                      <li>Surrender of duly endorsed Original Bill of Lading (3/3) or Bank Guarantee.</li>
-                      <li>Payment of destination THC, DO charges, and applicable CFS pass-through fees.</li>
-                      <li>Submission of empty container return security deposit / detention bond.</li>
-                      <li>14 calendar days free time from vessel discharge; detention applicable thereafter per carrier tariff.</li>
-                    </ul>
-                  </div>
                 </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3 flex justify-between items-end text-[9px] text-zinc-600 bg-white">
-                  <div>
-                    <span>Designated CFS: <strong>{data.cfsName || 'MUNDRA CFS, MUNDRA PORT'}</strong></span><br />
-                    <span>Free Time: <strong>14 Calendar Days from Discharge</strong></span>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-zinc-900 uppercase">{firmDetails.legalName}</p>
-                    <p className="font-serif italic text-xs text-zinc-800">Inbound Import Documentation Desk</p>
-                  </div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* ══════════════════════════════════════════════════════════════════════════
                9. SOLAS VERIFIED GROSS MASS (VGM) DECLARATION
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'VGM' && (
+            {type === 'VGM' && (() => {
+              const cntrNo = data.containerNumber || data.containers?.[0]?.containerNumber || 'MSKU2345619';
+              const tareKg = data.tareWeightKg ?? data.containers?.[0]?.tareWeight ?? 3950;
+              const cargoMass = (data.cargoWeightKg ?? data.containers?.[0]?.grossWeight ?? 25480) + (data.packingWeightKg || 0) + (data.dunnageWeightKg || 0);
+              const totalVgmKg = data.vgmWeightKg || (cargoMass + tareKg);
+              const isM2 = data.method === 'METHOD_2' || data.containers?.[0]?.vgmMethod === 'SM2' || data.containers?.[0]?.vgmMethod === 'Method 2';
+              return (
               <div className="font-sans text-xs bg-white text-zinc-950">
                 <div className="border-2 border-zinc-900 p-4 pb-3 flex justify-between items-start bg-zinc-50">
                   <div>
                     <h1 className="font-bold text-base uppercase text-zinc-950 tracking-wider">{firmDetails.legalName}</h1>
-                    <p className="text-[10px] text-zinc-600">Multimodal Transport Operator & Port Logistics Provider</p>
-                    <p className="text-[9px] text-zinc-600">{firmDetails.registeredAddress} • GSTIN: {firmDetails.gstin}</p>
+                    <p className="text-[10px] text-zinc-600">{firmDetails.registeredAddress}</p>
+                    <p className="text-[9.5px] font-mono text-zinc-700 mt-0.5">GST NO: {firmDetails.gstin} &nbsp; PAN: {firmDetails.pan}</p>
                   </div>
                   <div className="text-right">
                     <span className="inline-block px-2.5 py-0.5 bg-emerald-900 text-white font-bold text-[9px] rounded uppercase tracking-wider mb-1">
@@ -2537,14 +2761,14 @@ CONTAINER IN LINER CUSTODY.`;
                 <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 p-3 text-[10px]">
                   <div className="pr-3 border-r-2 border-zinc-900">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Shipper / Exporter:</span>
-                    <p className="font-bold text-zinc-950 text-xs">{data.shipperName || 'KRISHNA CERAMICS & TILES PVT LTD'}</p>
-                    <p className="text-zinc-700 text-[10px]">Morbi, Gujarat, India • GSTIN: 24AABCK1234D1Z5</p>
+                    <p className="font-bold text-zinc-950 text-xs">{data.shipperName || 'EXPORT SHIPPER'}</p>
+                    <p className="text-zinc-700 text-[10px]">{data.shipperGstin ? `GSTIN: ${data.shipperGstin}` : 'Registered Exporter'}</p>
                   </div>
                   <div className="pl-3">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Shipment & Booking Reference:</span>
-                    <p className="font-mono text-zinc-900">Shipment ID: <strong>{data.id || 'MAPS-240342'}</strong></p>
-                    <p className="font-mono text-zinc-900">HBL No: <strong>{data.hblNo || 'MAPS-HBL-240342-01'}</strong> • MBL No: <strong>{data.mblNo || 'MSKUMUN991024'}</strong></p>
-                    <p className="text-zinc-600 text-[9px]">Vessel: {data.vesselName || 'MSC JADE'} / {data.voyageNumber || '437W'} • POL: MUNDRA (INMUN)</p>
+                    <p className="font-mono text-zinc-900">Shipment ID: <strong>{data.shipmentId || data.id || 'MAPS-249289'}</strong></p>
+                    <p className="font-mono text-zinc-900">HBL No: <strong>{data.hblNumber || data.hblNo || '—'}</strong> • Eq Type: <strong>{data.equipmentType || data.containers?.[0]?.equipmentType || "40'HC"}</strong></p>
+                    <p className="text-zinc-600 text-[9px]">Vessel: {data.vesselName || 'MSC JADE'} / {data.voyageNumber || '437W'} • POL: {data.polCode || 'INMUN'}</p>
                   </div>
                 </div>
 
@@ -2553,19 +2777,19 @@ CONTAINER IN LINER CUSTODY.`;
                   <div className="grid grid-cols-4 gap-3 bg-zinc-50 p-3 rounded border border-zinc-300 font-mono text-center">
                     <div>
                       <span className="text-[9px] text-zinc-500 font-sans block">Container No:</span>
-                      <strong className="text-zinc-950 text-xs">{data.containers?.[0]?.containerNumber || 'MSKU2345671'}</strong>
+                      <strong className="text-zinc-950 text-xs">{cntrNo}</strong>
                     </div>
                     <div>
-                      <span className="text-[9px] text-zinc-500 font-sans block">Tare Weight:</span>
-                      <span className="text-zinc-800 text-xs font-bold">3,880 KG</span>
+                      <span className="text-[9px] text-zinc-500 font-sans block">Container Tare (ISO):</span>
+                      <span className="text-zinc-800 text-xs font-bold">{tareKg.toLocaleString('en-IN')} KG</span>
                     </div>
                     <div>
-                      <span className="text-[9px] text-zinc-500 font-sans block">Cargo + Packing Mass:</span>
-                      <span className="text-zinc-800 text-xs font-bold">24,800 KG</span>
+                      <span className="text-[9px] text-zinc-500 font-sans block">Cargo + Packing + Dunnage:</span>
+                      <span className="text-zinc-800 text-xs font-bold">{cargoMass.toLocaleString('en-IN')} KG</span>
                     </div>
                     <div className="bg-emerald-50 border border-emerald-300 rounded p-1">
                       <span className="text-[9px] text-emerald-800 font-sans font-bold block">TOTAL VGM (KG):</span>
-                      <strong className="text-emerald-950 text-sm font-black">28,680 KG</strong>
+                      <strong className="text-emerald-950 text-sm font-black">{totalVgmKg.toLocaleString('en-IN')} KG</strong>
                     </div>
                   </div>
                 </div>
@@ -2574,13 +2798,15 @@ CONTAINER IN LINER CUSTODY.`;
                   <div className="grid grid-cols-2 gap-3">
                     <div>
                       <span className="font-bold text-zinc-900 block">Weighing Method Used:</span>
-                      <p className="font-semibold text-emerald-800">Method 1 — Calibrated Port Terminal Weighbridge</p>
-                      <p className="text-[9px] text-zinc-600">APSEZ Container Terminal Weighbridge Station #04, Mundra Port</p>
+                      <p className="font-semibold text-emerald-800">
+                        {isM2 ? 'Method 2 — Sum of Verified Cargo, Packing, Dunnage & Container Tare' : 'Method 1 — Calibrated Port Terminal Weighbridge'}
+                      </p>
+                      <p className="text-[9px] text-zinc-600">{data.weighbridgeName || 'Certified Maritime Weighbridge / Packed Inspection Station'}</p>
                     </div>
                     <div>
-                      <span className="font-bold text-zinc-900 block">Weighbridge Certificate / Ticket:</span>
-                      <p className="font-mono text-zinc-800">Ticket No: <strong>WB-MUN-2026-991204</strong></p>
-                      <p className="font-mono text-[9px] text-zinc-600">Timestamp: {new Date().toLocaleDateString('en-GB')} 11:42 IST</p>
+                      <span className="font-bold text-zinc-900 block">Certificate / Weighbridge Slip:</span>
+                      <p className="font-mono text-zinc-800">Ref No: <strong>{data.weighbridgeSlipNo || data.id || 'VGM-CERT'}</strong></p>
+                      <p className="font-mono text-[9px] text-zinc-600">Date: {data.weighbridgeDate || data.signedAt || formatDateStandard(getSystemDate())}</p>
                     </div>
                   </div>
                   <div className="p-2 bg-zinc-100 rounded text-[8.5px] text-zinc-600 italic">
@@ -2590,16 +2816,19 @@ CONTAINER IN LINER CUSTODY.`;
 
                 <div className="border-x-2 border-b-2 border-zinc-900 p-3 flex justify-between items-end text-[9px] text-zinc-600 bg-white">
                   <div>
-                    <span>Weighbridge Calibration Validity: <strong>31-DEC-2026</strong></span><br />
-                    <span>Transmitted to Terminal EDI: <strong>CONFIRMED (APSEZ GATE-IN UNLOCKED)</strong></span>
+                    <span>Max Permissible Gross (ISO): <strong>{(data.maxGrossKg || 30480).toLocaleString('en-IN')} KG</strong></span><br />
+                    <span>Carrier EDI Ack (VERMAS): <strong>{data.lineAckRef || 'VERIFIED & TRANSMITTED'}</strong></span>
                   </div>
                   <div className="text-right">
                     <p className="font-bold text-zinc-950 uppercase">{firmDetails.legalName}</p>
-                    <p className="font-serif italic text-xs text-zinc-800">Authorized Marine Cargo Weighing Officer</p>
+                    <p className="font-serif italic text-xs text-zinc-800">
+                      {(data.signatoryName && !/utsav\s*panchal/i.test(data.signatoryName)) ? data.signatoryName : firmDetails.legalName} ({data.signatoryDesignation || 'Marine Cargo Officer'})
+                    </p>
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* ══════════════════════════════════════════════════════════════════════════
                10. MARINE TRANSIT INSURANCE COVER NOTE

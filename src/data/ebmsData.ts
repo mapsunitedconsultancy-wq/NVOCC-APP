@@ -73,7 +73,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     totalGrossWt: '18.450 MT',
     containers: [
       {
-        containerNumber: 'MSKU8891234',
+        containerNumber: 'MSKU8891237',
         sealNumber: 'KL882194',
         sizeType: '40HC',
         doValidTill: addDaysFormatted(getSystemDate(), 10)
@@ -115,7 +115,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     totalGrossWt: '48.200 MT',
     containers: [
       {
-        containerNumber: 'CMAU2210492',
+        containerNumber: 'CMAU2210490',
         sealNumber: 'CM789120',
         sizeType: '20GP',
         doValidTill: addDaysFormatted(getSystemDate(), 8)
@@ -205,7 +205,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     totalGrossWt: '11.400 MT',
     containers: [
       {
-        containerNumber: 'ONEU7718920',
+        containerNumber: 'ONEU7718927',
         sealNumber: 'SG441029',
         sizeType: '40HC',
         doValidTill: addDaysFormatted(getSystemDate(), 9)
@@ -789,7 +789,7 @@ export const MOCK_EXPORT_MANIFESTS: ExportManifest[] = [
         mblNumber: 'MSKUMUN782910',
         shipperName: 'GUJARAT AGRI EXPORTS CO',
         consigneeName: 'AL FARAJ TRADING LLC (DUBAI)',
-        containerNumber: 'MSKU9981240',
+        containerNumber: 'MSKU9981248',
         sealNumber: 'KL998102',
         sizeType: '20GP',
         packageCount: '450 BAGS',
@@ -841,7 +841,7 @@ export const MOCK_EXPORT_MANIFESTS: ExportManifest[] = [
         mblNumber: 'MAEUMUN449102',
         shipperName: 'SAURASHTRA MINERALS PVT LTD',
         consigneeName: 'MUELLER GMBH (GERMANY)',
-        containerNumber: 'MRKU8891234',
+        containerNumber: 'MRKU8891235',
         sealNumber: 'KL789410',
         sizeType: '40HC',
         packageCount: '45 JUMBO BAGS',
@@ -876,7 +876,7 @@ export const MOCK_EXPORT_MANIFESTS: ExportManifest[] = [
         mblNumber: 'CMDUMUN009841',
         shipperName: 'KUTCH CHEMICALS INDUSTRIES LTD',
         consigneeName: 'ROTTERDAM CHEMICAL TERMINAL BV',
-        containerNumber: 'CMAU7712390',
+        containerNumber: 'CMAU7712399',
         sealNumber: 'CM229104',
         sizeType: '20TK',
         packageCount: '1 ISO TANK',

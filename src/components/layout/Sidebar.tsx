@@ -32,6 +32,9 @@ import {
   ChevronRight,
   ShieldCheck,
   Activity,
+  Scale,
+  Wallet,
+  Bell,
   LucideIcon
 } from 'lucide-react';
 
@@ -94,6 +97,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
       title: 'Operations & Documentation',
       icon: Ship,
       items: [
+        {
+          id: 'sailing_hub',
+          label: 'Sailing Hub',
+          icon: Compass,
+          badge: 'Pack .zip',
+          badgeColor: 'teal',
+          tooltip: 'Vessel Sailings, Cut-offs & 1-Click Manifest Pack',
+          roles: ['super_admin', 'operations']
+        },
         {
           id: 'shipments',
           label: 'Shipments Register',
@@ -169,6 +181,33 @@ export const Sidebar: React.FC<SidebarProps> = ({
           roles: ['super_admin', 'operations', 'finance']
         },
         {
+          id: 'arrival_notices',
+          label: 'Arrival Notices',
+          icon: Bell,
+          badge: '9-Block',
+          badgeColor: 'sky',
+          tooltip: 'Import Arrival Notice Desk, Legal Clauses & Email/WA Dispatch',
+          roles: ['super_admin', 'operations', 'finance']
+        },
+        {
+          id: 'tdr',
+          label: 'TDR / Onboard List',
+          icon: FileSpreadsheet,
+          badge: '.xlsx',
+          badgeColor: 'emerald',
+          tooltip: 'Terminal Departure Report (Seafox ONBOARD LIST .xlsx)',
+          roles: ['super_admin', 'operations']
+        },
+        {
+          id: 'cargo_manifest',
+          label: 'Cargo Manifest',
+          icon: Layers,
+          badge: '12-Col',
+          badgeColor: 'purple',
+          tooltip: 'Slot Operator Cargo Manifest (.xlsx / .csv / .pdf)',
+          roles: ['super_admin', 'operations']
+        },
+        {
           id: 'cha_tracker',
           label: 'CHA & Shipping Bill',
           icon: FileCheck,
@@ -184,6 +223,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           badge: 'IMDG',
           badgeColor: 'rose',
           tooltip: 'IMO DGD Declarations & UN Segregation Checker',
+          roles: ['super_admin', 'operations']
+        },
+        {
+          id: 'vgm',
+          label: 'SOLAS VGM Control',
+          icon: Scale,
+          badge: 'SOLAS VI',
+          badgeColor: 'emerald',
+          tooltip: 'Container Verified Gross Mass (Method 1 & Method 2) & Loading Gate',
           roles: ['super_admin', 'operations']
         }
       ]
@@ -240,6 +288,15 @@ export const Sidebar: React.FC<SidebarProps> = ({
           badgeColor: 'emerald',
           tooltip: 'Tax Invoices, Debit/Credit Notes, GST E-Invoicing',
           roles: ['super_admin', 'finance']
+        },
+        {
+          id: 'payables',
+          label: 'Vendor Payables & P&L',
+          icon: Wallet,
+          badge: 'MARGIN',
+          badgeColor: 'amber',
+          tooltip: 'Vendor Cost Bills & Real Job Profitability',
+          roles: ['super_admin', 'finance', 'operations']
         },
         {
           id: 'agent_accounting',

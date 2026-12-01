@@ -6,9 +6,10 @@ import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUti
 import { getCurrentFinancialYear } from '../../utils/systemClock';
 
 export const SettingsPage: React.FC = () => {
-  const { firmDetails, updateFirmDetails, auditLogs, showToast, currentUser, companySeal, setCompanySeal } = useApp();
+  const { firmDetails, updateFirmDetails, auditLogs, showToast, currentUser, companySeal, setCompanySeal, numberingConfig, updateNumberingConfig } = useApp();
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
+  const [numForm, setNumForm] = useState(numberingConfig);
   const [logoPreview, setLogoPreview] = useState<string | null>(() => localStorage.getItem('maps_firm_logo') || null);
   const [signaturePreview, setSignaturePreview] = useState<string | null>(() => localStorage.getItem('maps_firm_signature') || null);
   const [auditSearch, setAuditSearch] = useState('');
@@ -542,34 +543,162 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 3: NUMBERING */}
+      {/* TAB 3: NUMBERING (Editable A-06 & B-7) */}
       {activeTab === 'numbering' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-            <span className="font-bold text-sm text-[#F4EFE6] block">
-              Financial Year Automated Numbering Series (Active FY {getCurrentFinancialYear()})
-            </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <div>
+              <span className="font-bold text-sm text-[#F4EFE6] block">
+                Configurable Document Numbering Series (Active FY {getCurrentFinancialYear()})
+              </span>
+              <span className="text-[11px] text-[#A8A299]">
+                Customize tenant prefixes, serial widths, and Indian Financial Year (Apr–Mar) rolling counters
+              </span>
+            </div>
             <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 font-bold border border-emerald-800">
-              Auto-Rolling Counter
+              Live Tenant Config (A-06 / B-7)
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono">
-            <div className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg">
-              <span className="font-sans text-[10px] text-[#A8A299] uppercase font-bold block">House B/L (HBL) Format</span>
-              <p className="font-bold text-sm text-[#E88B2A] mt-1">{firmDetails.tradeName?.split(' ')[0] || 'MAPS'}-HBL-{getCurrentFinancialYear().slice(0, 2)}[SEQ]-01</p>
-              <p className="font-sans text-[10px] text-[#6E6A64] mt-0.5">Consecutive numerical sequence</p>
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4 font-mono">
+            {/* House B/L Series */}
+            <div className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2.5">
+              <span className="font-sans text-[11px] text-[#E88B2A] uppercase font-bold block">House B/L (HBL) Series</span>
+              <div>
+                <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Scheme Mode</label>
+                <select
+                  value={numForm.hblFormatMode}
+                  onChange={e => setNumForm(prev => ({ ...prev, hblFormatMode: e.target.value as any }))}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] font-sans"
+                >
+                  <option value="INDUSTRY">Industry Standard ([PREFIX][POL][FPOD][YY][SEQ])</option>
+                  <option value="SIMPLE">Simple Prefix ([PREFIX]-HBL-[YY][SEQ]-01)</option>
+                </select>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Carrier Prefix</label>
+                  <input
+                    type="text"
+                    maxLength={6}
+                    value={numForm.hblPrefix}
+                    onChange={e => setNumForm(prev => ({ ...prev, hblPrefix: e.target.value.toUpperCase() }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#E88B2A] font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next Counter</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={numForm.hblNextSeq}
+                    onChange={e => setNumForm(prev => ({ ...prev, hblNextSeq: Math.max(1, Number(e.target.value)) }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                </div>
+              </div>
+              <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
+                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'MAPS'}MUNJEA${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'MAPS'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
+              </p>
             </div>
-            <div className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg">
-              <span className="font-sans text-[10px] text-[#A8A299] uppercase font-bold block">Tax Invoice Format</span>
-              <p className="font-bold text-sm text-emerald-400 mt-1">{firmDetails.tradeName?.split(' ')[0] || 'MAPS'}/{getCurrentFinancialYear()}/INV/[001]</p>
-              <p className="font-sans text-[10px] text-[#6E6A64] mt-0.5">GSTN Section 31 compliant</p>
+
+            {/* Tax Invoice Series */}
+            <div className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2.5">
+              <span className="font-sans text-[11px] text-emerald-400 uppercase font-bold block">GST Tax Invoice Series</span>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Invoice Prefix (e.g. GOL)</label>
+                  <input
+                    type="text"
+                    maxLength={10}
+                    value={numForm.invoicePrefix}
+                    onChange={e => setNumForm(prev => ({ ...prev, invoicePrefix: e.target.value.toUpperCase() }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-emerald-400 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next Seq</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={numForm.invoiceNextSeq}
+                    onChange={e => setNumForm(prev => ({ ...prev, invoiceNextSeq: Math.max(1, Number(e.target.value)) }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                </div>
+              </div>
+              <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
+                Preview: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/INV/{String(numForm.invoiceNextSeq).padStart(3, '0')}
+              </p>
+              <label className="flex items-center gap-2 font-sans text-[11px] text-[#A8A299] cursor-pointer pt-1">
+                <input
+                  type="checkbox"
+                  checked={numForm.resetYearly}
+                  onChange={e => setNumForm(prev => ({ ...prev, resetYearly: e.target.checked }))}
+                />
+                <span>Auto-reset sequence every Apr 1 (Indian FY)</span>
+              </label>
             </div>
-            <div className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg">
-              <span className="font-sans text-[10px] text-[#A8A299] uppercase font-bold block">Quotations Format</span>
-              <p className="font-bold text-sm text-sky-400 mt-1">{firmDetails.tradeName?.split(' ')[0] || 'MAPS'}/QTN/{getCurrentFinancialYear()}/[001]</p>
-              <p className="font-sans text-[10px] text-[#6E6A64] mt-0.5">Annual rolling counter</p>
+
+            {/* Quotation & DO Series */}
+            <div className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2.5">
+              <span className="font-sans text-[11px] text-sky-400 uppercase font-bold block">Quotation &amp; DO Series</span>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Quote Prefix</label>
+                  <input
+                    type="text"
+                    maxLength={8}
+                    value={numForm.quotePrefix}
+                    onChange={e => setNumForm(prev => ({ ...prev, quotePrefix: e.target.value.toUpperCase() }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-sky-400 font-bold"
+                  />
+                </div>
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next Quote #</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={numForm.quoteNextSeq}
+                    onChange={e => setNumForm(prev => ({ ...prev, quoteNextSeq: Math.max(1, Number(e.target.value)) }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-2">
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">DO Prefix</label>
+                  <input
+                    type="text"
+                    maxLength={8}
+                    value={numForm.doPrefix}
+                    onChange={e => setNumForm(prev => ({ ...prev, doPrefix: e.target.value.toUpperCase() }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                </div>
+                <div>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next DO #</label>
+                  <input
+                    type="number"
+                    min={1}
+                    value={numForm.doNextSeq}
+                    onChange={e => setNumForm(prev => ({ ...prev, doNextSeq: Math.max(1, Number(e.target.value)) }))}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                </div>
+              </div>
             </div>
+          </div>
+
+          <div className="flex justify-end pt-2 border-t border-[#1C2D4A]">
+            <button
+              type="button"
+              onClick={() => updateNumberingConfig(numForm)}
+              className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-md"
+            >
+              <Check className="w-3.5 h-3.5 stroke-[3]" />
+              Save Document Numbering Rules
+            </button>
           </div>
         </div>
       )}

@@ -121,6 +121,13 @@ export const ImportManifestPage: React.FC = () => {
 
         <div className="flex items-center gap-2">
           <button
+            onClick={() => setActiveView('arrival_notices')}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold text-xs transition-colors"
+          >
+            <FileCheck className="w-4 h-4 text-sky-400" />
+            <span>Arrival Notice Desk (9-Block)</span>
+          </button>
+          <button
             onClick={() => setActiveTab('upload')}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >

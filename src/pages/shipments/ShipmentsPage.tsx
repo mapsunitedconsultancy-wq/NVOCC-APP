@@ -151,7 +151,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                   showToast('info', 'Bulk Action Triggered', `Status update notification queued for ${selectedIds.length} shipments.`);
                   setSelectedIds([]);
                 }}
-                className="ml-2 text-xs underline hover:text-white"
+                className="ml-2 text-xs underline hover:text-[#F4EFE6]"
               >
                 Send Updates
               </button>

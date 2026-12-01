@@ -1,0 +1,417 @@
+import React, { useState, useMemo } from 'react';
+import { useApp } from '../../context/AppContext';
+import {
+  buildCargoManifestRows,
+  buildCargoManifestXlsxSpec,
+  validateCargoManifestExport,
+  assembleCargoDescriptionBlock,
+  getHblContainersNormalized
+} from '../../utils/sailingGenerators';
+import { downloadXlsx, triggerFileDownload } from '../../utils/xlsxExporter';
+import { Modal } from '../../components/common/Modal';
+import jsPDF from 'jspdf';
+import {
+  Anchor,
+  Download,
+  FileSpreadsheet,
+  FileText,
+  AlertTriangle,
+  CheckCircle2,
+  Edit3,
+  RotateCcw
+} from 'lucide-react';
+
+export const CargoManifestPage: React.FC = () => {
+  const {
+    sailings,
+    selectedSailingId,
+    setSelectedSailingId,
+    hbls,
+    firmDetails,
+    addAuditLog,
+    showToast
+  } = useApp();
+
+  const activeSailing = sailings.find(s => s.id === selectedSailingId) || sailings[0];
+
+  // Manual Cargo Description overrides keyed by `${hblNumber}::${containerNumber}`
+  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  const [editingRow, setEditingRow] = useState<{
+    key: string;
+    containerNo: string;
+    hblNumber: string;
+    autoBlock: string;
+    draft: string;
+  } | null>(null);
+
+  const linkedHbls = useMemo(() => {
+    if (!activeSailing) return [];
+    const byId = hbls.filter(
+      h => activeSailing.hblIds.includes(h.id) || activeSailing.hblIds.includes(h.hblNumber)
+    );
+    if (byId.length > 0) return byId;
+    return hbls.filter(
+      h =>
+        h.oceanVessel.toUpperCase() === activeSailing.vesselName.toUpperCase() &&
+        h.voyageNo.toUpperCase() === activeSailing.voyageNo.toUpperCase()
+    );
+  }, [activeSailing, hbls]);
+
+  const rows = useMemo(
+    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides) : []),
+    [activeSailing, linkedHbls, overrides]
+  );
+
+  // Build ordered key index matching buildCargoManifestRows order so every row maps to `${hblNumber}::${containerNo}`
+  const rowKeys = useMemo(() => {
+    const keys: { key: string; hblNumber: string; autoBlock: string }[] = [];
+    const sorted = [...linkedHbls].sort((a, b) => a.hblNumber.localeCompare(b.hblNumber));
+    for (const h of sorted) {
+      const cntrs = getHblContainersNormalized(h);
+      for (const c of cntrs) {
+        keys.push({
+          key: `${h.hblNumber}::${c.containerNumber}`,
+          hblNumber: h.hblNumber,
+          autoBlock: assembleCargoDescriptionBlock(h, c)
+        });
+      }
+    }
+    return keys;
+  }, [linkedHbls]);
+
+  const validation = activeSailing
+    ? validateCargoManifestExport(activeSailing, linkedHbls)
+    : { isValid: false, errors: ['No active sailing selected.'] };
+
+  const handleExportXlsx = () => {
+    if (!activeSailing || !validation.isValid) return;
+    const spec = buildCargoManifestXlsxSpec(activeSailing, linkedHbls, overrides);
+    const filename = `CARGO MANIFEST - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`;
+    downloadXlsx(spec, filename);
+    addAuditLog('Exported Cargo Manifest (.xlsx)', 'Cargo Manifest', activeSailing.id, `${rows.length} rows exported for ${activeSailing.vesselName}`);
+    showToast('success', 'Cargo Manifest .xlsx Downloaded', filename);
+  };
+
+  const handleExportCsv = () => {
+    if (!activeSailing || !validation.isValid) return;
+    const headers = [
+      'VSL/VOY',
+      'POL',
+      'POD',
+      'FPOD',
+      'Container No',
+      'HS Code',
+      'Cargo Description',
+      'Uses Of Product',
+      'Used in which industry',
+      'Shipper Name & Address',
+      'Consignee Name & Address',
+      'Notify Party Name & Address'
+    ];
+    const esc = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
+    const lines = [
+      `Slot Operator,${esc(activeSailing.slotOperatorName || 'DIRECT CARRIER')}`,
+      headers.map(esc).join(','),
+      ...rows.map(r =>
+        [
+          r.vslVoy,
+          r.polLocode,
+          r.podName,
+          r.fpodName,
+          r.containerNo,
+          r.hsCode,
+          r.cargoDescriptionBlock,
+          r.usesOfProduct,
+          r.usedInIndustry,
+          r.shipperBlock,
+          r.consigneeBlock,
+          r.notifyBlock
+        ]
+          .map(esc)
+          .join(',')
+      )
+    ];
+    const blob = new Blob(['\uFEFF' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8;' });
+    const filename = `CARGO MANIFEST - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.csv`;
+    triggerFileDownload(blob, filename);
+    addAuditLog('Exported Cargo Manifest (.csv)', 'Cargo Manifest', activeSailing.id, `${rows.length} rows exported as CSV`);
+    showToast('success', 'Cargo Manifest .csv Downloaded', filename);
+  };
+
+  const handleExportPdf = () => {
+    if (!activeSailing || !validation.isValid) return;
+    const doc = new jsPDF({ orientation: 'landscape', unit: 'mm', format: 'a4' });
+    doc.setFont('helvetica', 'bold');
+    doc.setFontSize(13);
+    doc.text('CARGO MANIFEST', 148, 12, { align: 'center' });
+    doc.setFontSize(8.5);
+    doc.setFont('helvetica', 'normal');
+    doc.text(`Issuer: ${firmDetails.legalName}`, 12, 18);
+    doc.text(`Slot Operator: ${(activeSailing.slotOperatorName || 'DIRECT CARRIER').toUpperCase()}  |  Vessel/Voyage: ${activeSailing.vesselName} - ${activeSailing.voyageNo}`, 12, 23);
+
+    let y = 30;
+    rows.forEach((r, idx) => {
+      if (y > 180) {
+        doc.addPage();
+        y = 15;
+      }
+      doc.setDrawColor(180);
+      doc.rect(12, y - 4, 273, 30);
+      doc.setFont('helvetica', 'bold');
+      doc.setFontSize(8);
+      doc.text(`#${idx + 1}  ${r.containerNo}  |  ${r.polLocode} -> ${r.podName} (FPOD: ${r.fpodName})  |  HS: ${r.hsCode}`, 14, y);
+      doc.setFont('helvetica', 'normal');
+      doc.setFontSize(7);
+      const descLines = doc.splitTextToSize(r.cargoDescriptionBlock.replace(/\n/g, ' | '), 125);
+      doc.text(descLines.slice(0, 4), 14, y + 5);
+      const partyText = `SHIPPER: ${r.shipperBlock.split('\n')[0]} | CONSIGNEE: ${r.consigneeBlock.split('\n')[0]} | NOTIFY: ${r.notifyBlock.split('\n')[0]}`;
+      doc.text(doc.splitTextToSize(partyText, 130).slice(0, 4), 145, y + 5);
+      doc.text(`Uses: ${r.usesOfProduct} | Industry: ${r.usedInIndustry}`, 145, y + 21);
+      y += 33;
+    });
+
+    const filename = `CARGO MANIFEST - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.pdf`;
+    doc.save(filename);
+    addAuditLog('Exported Cargo Manifest (.pdf)', 'Cargo Manifest', activeSailing.id, `${rows.length} rows exported as PDF`);
+    showToast('success', 'Cargo Manifest .pdf Downloaded', filename);
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
+              <Anchor className="w-6 h-6 text-[#E88B2A]" />
+              Cargo Manifest Generator (Seafox Spec)
+            </h1>
+            <span className="px-2 py-0.5 rounded-full bg-indigo-950 text-indigo-300 font-mono text-[10px] font-bold border border-indigo-800">
+              12 COLS B..M • 9-PART CARGO BLOCK
+            </span>
+          </div>
+          <p className="text-xs text-[#A8A299] mt-0.5">
+            Slot Operator manifest with LOCODE POL, 9-section Shipping Bill / Batch / HS Cargo Description block, Uses &amp; Independent Notify Party.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={activeSailing?.id || ''}
+            onChange={e => setSelectedSailingId(e.target.value)}
+            className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-[#F4EFE6]"
+          >
+            {sailings.map(s => (
+              <option key={s.id} value={s.id}>{s.vesselName} - {s.voyageNo} ({s.polCode})</option>
+            ))}
+          </select>
+
+          <button
+            type="button"
+            disabled={!validation.isValid}
+            onClick={handleExportXlsx}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold disabled:opacity-40"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>Download .xlsx</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!validation.isValid}
+            onClick={handleExportCsv}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold disabled:opacity-40"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-400" />
+            <span>CSV</span>
+          </button>
+
+          <button
+            type="button"
+            disabled={!validation.isValid}
+            onClick={handleExportPdf}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold disabled:opacity-40"
+          >
+            <FileText className="w-3.5 h-3.5 text-rose-400" />
+            <span>PDF</span>
+          </button>
+        </div>
+      </div>
+
+      {/* Pre-Export Validation */}
+      {!validation.isValid ? (
+        <div className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-1">
+          <div className="flex items-center gap-2 text-rose-300 font-bold">
+            <AlertTriangle className="w-4 h-4" />
+            <span>Cargo Manifest Export Blocked ({validation.errors.length} compliance error{validation.errors.length === 1 ? '' : 's'}):</span>
+          </div>
+          <ul className="list-disc pl-6 text-rose-200 space-y-0.5">
+            {validation.errors.map((err, i) => (
+              <li key={i}>{err}</li>
+            ))}
+          </ul>
+        </div>
+      ) : (
+        <div className="bg-emerald-950/30 border border-emerald-800/70 rounded-xl p-2.5 flex items-center justify-between text-emerald-300">
+          <div className="flex items-center gap-2">
+            <CheckCircle2 className="w-4 h-4" />
+            <span>
+              Validation passed: {rows.length} container manifest row(s) ready &bull; Slot Operator:{' '}
+              <strong className="font-mono text-emerald-200">{(activeSailing?.slotOperatorName || 'DIRECT CARRIER').toUpperCase()}</strong>
+            </span>
+          </div>
+          <span className="text-[11px] font-mono text-emerald-200">
+            {Object.keys(overrides).length > 0 ? `${Object.keys(overrides).length} custom cargo override(s)` : 'Auto 9-section assembly'}
+          </span>
+        </div>
+      )}
+
+      {/* Spreadsheet Preview Matrix matching Seafox Sheet */}
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
+        <div className="p-3 bg-[#16263F] border-b border-[#26395A] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <span className="text-[10px] font-mono uppercase text-[#A8A299] block">SHEET PREVIEW • MERGED HEADER F2:K3</span>
+            <h2 className="text-sm font-black tracking-widest text-[#F4EFE6]">CARGO MANIFEST</h2>
+          </div>
+          <div className="bg-[#0A1628] border border-[#26395A] rounded-lg px-3 py-1.5 font-mono text-[11px]">
+            <span className="text-[#A8A299]">B5 Slot Operator:</span>{' '}
+            <strong className="text-[#E88B2A]">{(activeSailing?.slotOperatorName || 'DIRECT CARRIER').toUpperCase()}</strong>
+          </div>
+        </div>
+
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[11px] border-collapse">
+            <thead className="bg-[#0A1628] text-[#A8A299] border-b border-[#1C2D4A] font-bold">
+              <tr>
+                <th className="p-2.5 whitespace-nowrap">VSL/VOY</th>
+                <th className="p-2.5 whitespace-nowrap">POL</th>
+                <th className="p-2.5 whitespace-nowrap">POD</th>
+                <th className="p-2.5 whitespace-nowrap">FPOD</th>
+                <th className="p-2.5 whitespace-nowrap">Container No</th>
+                <th className="p-2.5 whitespace-nowrap">HS Code</th>
+                <th className="p-2.5 min-w-[290px]">Cargo Description (9-Section Block)</th>
+                <th className="p-2.5 whitespace-nowrap">Uses Of Product</th>
+                <th className="p-2.5 whitespace-nowrap">Industry</th>
+                <th className="p-2.5 min-w-[210px]">Shipper Name &amp; Address</th>
+                <th className="p-2.5 min-w-[210px]">Consignee Name &amp; Address</th>
+                <th className="p-2.5 min-w-[210px]">Notify Party Name &amp; Address</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6] align-top">
+              {rows.map((r, idx) => {
+                const meta = rowKeys[idx];
+                const isOverridden = meta ? Boolean(overrides[meta.key]) : false;
+                return (
+                  <tr key={idx} className="hover:bg-[#16263F]/50 transition-colors">
+                    <td className="p-2.5 font-mono whitespace-nowrap">{r.vslVoy}</td>
+                    <td className="p-2.5 font-mono font-bold text-sky-400">{r.polLocode}</td>
+                    <td className="p-2.5 font-mono">{r.podName}</td>
+                    <td className="p-2.5 font-mono text-amber-300">{r.fpodName}</td>
+                    <td className="p-2.5 font-mono font-bold text-[#E88B2A] whitespace-nowrap">{r.containerNo}</td>
+                    <td className="p-2.5 font-mono whitespace-nowrap">{r.hsCode}</td>
+                    <td className="p-2.5">
+                      <div className="space-y-1.5">
+                        <pre className="whitespace-pre-wrap font-mono text-[10px] leading-snug bg-[#0A1628] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
+                          {r.cargoDescriptionBlock}
+                        </pre>
+                        {meta && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setEditingRow({
+                                key: meta.key,
+                                containerNo: r.containerNo,
+                                hblNumber: meta.hblNumber,
+                                autoBlock: meta.autoBlock,
+                                draft: r.cargoDescriptionBlock
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-400 hover:text-sky-300"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>{isOverridden ? 'Edit Custom Override' : 'Override Block'}</span>
+                          </button>
+                        )}
+                      </div>
+                    </td>
+                    <td className="p-2.5 font-mono text-[10px]">{r.usesOfProduct}</td>
+                    <td className="p-2.5 font-mono text-[10px]">{r.usedInIndustry}</td>
+                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.shipperBlock}</td>
+                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.consigneeBlock}</td>
+                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug text-teal-200">{r.notifyBlock}</td>
+                  </tr>
+                );
+              })}
+
+              {rows.length === 0 && (
+                <tr>
+                  <td colSpan={12} className="p-8 text-center text-[#A8A299]">
+                    No container rows linked to this sailing. Link HBLs in Sailing Hub first.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Override Modal */}
+      <Modal
+        isOpen={Boolean(editingRow)}
+        onClose={() => setEditingRow(null)}
+        title={`Override Cargo Description — ${editingRow?.hblNumber || ''} / ${editingRow?.containerNo || ''}`}
+        maxWidth="2xl"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-[#A8A299]">
+            Edit the 9-section Cargo Description block for this container row, or reset back to the automated HBL/Shipping Bill assembly.
+          </p>
+          <textarea
+            rows={10}
+            value={editingRow?.draft || ''}
+            onChange={e => editingRow && setEditingRow({ ...editingRow, draft: e.target.value })}
+            className="w-full rounded-lg bg-[#0A1628] border border-[#26395A] p-3 font-mono text-[11px] text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
+          />
+          <div className="flex justify-between items-center pt-2">
+            <button
+              type="button"
+              onClick={() => {
+                if (!editingRow) return;
+                const next = { ...overrides };
+                delete next[editingRow.key];
+                setOverrides(next);
+                setEditingRow(null);
+                showToast('info', 'Reset to Automated Block', `Restored auto-generated cargo description for ${editingRow.containerNo}.`);
+              }}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] font-semibold"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Auto Assembly</span>
+            </button>
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setEditingRow(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!editingRow) return;
+                  setOverrides(prev => ({ ...prev, [editingRow.key]: editingRow.draft }));
+                  setEditingRow(null);
+                  showToast('success', 'Cargo Block Overridden', `Saved manifest text override for ${editingRow.containerNo}.`);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold"
+              >
+                Save Override
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+};

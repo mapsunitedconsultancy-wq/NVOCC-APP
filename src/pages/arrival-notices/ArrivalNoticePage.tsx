@@ -1,0 +1,715 @@
+import React, { useState, useMemo } from 'react';
+import { useApp } from '../../context/AppContext';
+import { ArrivalNoticeRecord } from '../../types';
+import { DEFAULT_ARRIVAL_NOTICE_CLAUSES } from '../../data/phase3MockData';
+import { Modal } from '../../components/common/Modal';
+import { formatINR } from '../../utils/formatters';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import {
+  Bell,
+  Mail,
+  MessageSquare,
+  Printer,
+  FileText,
+  Edit3,
+  CheckCircle2,
+  Clock,
+  Sparkles,
+  Search,
+  AlertTriangle,
+  Plus,
+  RotateCcw,
+  Ship
+} from 'lucide-react';
+
+function parseFlexibleDate(dateStr: string): Date | null {
+  if (!dateStr) return null;
+  const trimmed = dateStr.trim();
+  // dd-mm-yyyy or dd/mm/yyyy
+  const dmy = /^(\d{2})[-/](\d{2})[-/](\d{4})$/.exec(trimmed);
+  if (dmy) {
+    return new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]));
+  }
+  const parsed = new Date(trimmed);
+  return isNaN(parsed.getTime()) ? null : parsed;
+}
+
+function addDaysFormatted(baseDateStr: string, days: number): string {
+  const base = parseFlexibleDate(baseDateStr);
+  if (!base) return 'On Arrival + Free Days';
+  const next = new Date(base.getTime());
+  next.setDate(next.getDate() + days);
+  const dd = String(next.getDate()).padStart(2, '0');
+  const mm = String(next.getMonth() + 1).padStart(2, '0');
+  const yyyy = next.getFullYear();
+  return `${dd}-${mm}-${yyyy}`;
+}
+
+function getEtaAlertStatus(etaStr: string, status: ArrivalNoticeRecord['status']): 'CRITICAL_72H' | 'UPCOMING' | 'NORMAL' {
+  if (status === 'ACKNOWLEDGED') return 'NORMAL';
+  const etaDate = parseFlexibleDate(etaStr);
+  if (!etaDate) return 'NORMAL';
+  const now = getSystemDate();
+  const diffHours = (etaDate.getTime() - now.getTime()) / (1000 * 60 * 60);
+  if (diffHours <= 72 && diffHours >= -48) return 'CRITICAL_72H';
+  if (diffHours > 72 && diffHours <= 168) return 'UPCOMING';
+  return 'NORMAL';
+}
+
+export const ArrivalNoticePage: React.FC = () => {
+  const {
+    arrivalNotices,
+    addArrivalNotice,
+    updateArrivalNotice,
+    dispatchArrivalNotice,
+    arrivalNoticeClauses,
+    updateArrivalNoticeClauses,
+    igmRecords,
+    setActivePrintDoc,
+    showToast
+  } = useApp();
+
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'SENT' | 'ACKNOWLEDGED'>('ALL');
+  const [selectedNotice, setSelectedNotice] = useState<ArrivalNoticeRecord | null>(null);
+
+  // Clause template modal
+  const [isClauseModalOpen, setIsClauseModalOpen] = useState(false);
+  const [draftClauses, setDraftClauses] = useState<string[]>(arrivalNoticeClauses);
+
+  // Edit notice modal
+  const [editingNotice, setEditingNotice] = useState<ArrivalNoticeRecord | null>(null);
+  const [editFreeDays, setEditFreeDays] = useState(14);
+  const [editFreeExpiry, setEditFreeExpiry] = useState('');
+  const [editCfs, setEditCfs] = useState('');
+  const [editNotifyParty, setEditNotifyParty] = useState('');
+
+  // Quick dispatch recipient modal
+  const [dispatchTarget, setDispatchTarget] = useState<{
+    notice: ArrivalNoticeRecord;
+    channel: 'Email' | 'WhatsApp';
+  } | null>(null);
+  const [dispatchRecipient, setDispatchRecipient] = useState('');
+
+  const filteredNotices = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    return arrivalNotices.filter(an => {
+      if (statusFilter !== 'ALL' && an.status !== statusFilter) return false;
+      if (!q) return true;
+      return (
+        an.hblNumber.toLowerCase().includes(q) ||
+        an.consigneeName.toLowerCase().includes(q) ||
+        an.vesselName.toLowerCase().includes(q) ||
+        an.podName.toLowerCase().includes(q) ||
+        an.containers.some(c => c.containerNumber.toLowerCase().includes(q))
+      );
+    });
+  }, [arrivalNotices, searchQuery, statusFilter]);
+
+  const urgent72hCount = useMemo(
+    () => arrivalNotices.filter(an => getEtaAlertStatus(an.eta, an.status) === 'CRITICAL_72H' && an.status === 'DRAFT').length,
+    [arrivalNotices]
+  );
+
+  const handleBulkGenerateFromIgm = () => {
+    const existingHbls = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
+    let createdCount = 0;
+
+    igmRecords.forEach(igm => {
+      igm.consignments.forEach((c, idx) => {
+        if (existingHbls.has(c.hblNumber.toUpperCase())) return;
+        existingHbls.add(c.hblNumber.toUpperCase());
+
+        const newNotice: ArrivalNoticeRecord = {
+          id: `an-${Date.now()}-${idx}-${Math.floor(Math.random() * 999)}`,
+          noticeDate: formatDateStandard(getSystemDate()),
+          hblNumber: c.hblNumber,
+          blDate: igm.eta,
+          mblNumber: c.mblNumber,
+          lineIgmNumber: igm.lineIgmNumber,
+          itemNumber: igm.itemNumber,
+          vesselName: igm.vesselName,
+          voyageNo: igm.vesselVoyage.split('/').pop()?.trim() || '439W',
+          eta: igm.eta,
+          polName: igm.agentOrigin || 'PORT OF LOADING',
+          podName: 'MUNDRA, INDIA',
+          placeOfDelivery: 'MUNDRA, INDIA',
+          shipperName: 'OVERSEAS EXPORTER',
+          consigneeName: c.consignee,
+          consigneeAddress: 'Registered Importer Premises, Mundra / Gujarat, India',
+          consigneeIec: c.consigneeIec,
+          consigneeEmail: 'imports@importer-desk.in',
+          consigneePhone: '+91-9825001122',
+          notifyPartyName: 'SAME AS CONSIGNEE',
+          goodsDescription: c.cargoDescription,
+          hsCodes: ['382499'],
+          cfsName: 'MUNDRA CFS, MUNDRA PORT',
+          grantedFreeDays: 14,
+          freeDaysExpiryDate: addDaysFormatted(igm.eta, 14),
+          containers: [
+            {
+              containerNumber: c.containerNumber,
+              sizeType: c.sizeType,
+              sealNumber: c.sealNumber,
+              packagesText: c.packageCount,
+              grossWeightKg: c.grossWeightKg
+            }
+          ],
+          charges: [
+            { description: 'Destination Terminal Handling (THC)', amountINR: 14500, gstRate: 18, gstAmountINR: 2610, totalINR: 17110 },
+            { description: 'Delivery Order Issuance Fee', amountINR: 4500, gstRate: 18, gstAmountINR: 810, totalINR: 5310 },
+            { description: 'CFS De-stuffing / Terminal Pass-thru', amountINR: 16500, gstRate: 18, gstAmountINR: 2970, totalINR: 19470 }
+          ],
+          totalPayableINR: c.chargesEstimateINR || 41890,
+          upiPaymentLink: `upi://pay?pa=seawave@icici&pn=SeawaveGlobal&am=${c.chargesEstimateINR || 41890}&tn=${c.hblNumber}`,
+          status: 'DRAFT',
+          dispatchLogs: []
+        };
+        addArrivalNotice(newNotice);
+        createdCount++;
+      });
+    });
+
+    if (createdCount === 0) {
+      showToast('info', 'All IGM Consignments Covered', 'Every HBL in active IGM records already has an Import Arrival Notice.');
+    } else {
+      showToast('success', `Generated ${createdCount} Arrival Notices`, 'Created inbound Arrival Notices directly from IGM consignments.');
+    }
+  };
+
+  const openEditModal = (an: ArrivalNoticeRecord) => {
+    setEditingNotice(an);
+    setEditFreeDays(an.grantedFreeDays);
+    setEditFreeExpiry(an.freeDaysExpiryDate);
+    setEditCfs(an.cfsName);
+    setEditNotifyParty(an.notifyPartyName);
+  };
+
+  const handleSaveNoticeEdits = () => {
+    if (!editingNotice) return;
+    updateArrivalNotice(editingNotice.id, {
+      grantedFreeDays: editFreeDays,
+      freeDaysExpiryDate: editFreeExpiry,
+      cfsName: editCfs,
+      notifyPartyName: editNotifyParty.trim() || 'SAME AS CONSIGNEE'
+    });
+    if (selectedNotice?.id === editingNotice.id) {
+      setSelectedNotice({
+        ...editingNotice,
+        grantedFreeDays: editFreeDays,
+        freeDaysExpiryDate: editFreeExpiry,
+        cfsName: editCfs,
+        notifyPartyName: editNotifyParty.trim() || 'SAME AS CONSIGNEE'
+      });
+    }
+    setEditingNotice(null);
+    showToast('success', 'Arrival Notice Updated', `Saved free-day expiry & notify settings for ${editingNotice.hblNumber}.`);
+  };
+
+  const openDispatchModal = (notice: ArrivalNoticeRecord, channel: 'Email' | 'WhatsApp') => {
+    setDispatchTarget({ notice, channel });
+    setDispatchRecipient(
+      channel === 'Email'
+        ? (notice.consigneeEmail || 'imports@consignee-desk.com')
+        : (notice.consigneePhone || '+91-9825011223')
+    );
+  };
+
+  const handleConfirmDispatch = () => {
+    if (!dispatchTarget || !dispatchRecipient.trim()) return;
+    dispatchArrivalNotice(dispatchTarget.notice.id, dispatchTarget.channel, dispatchRecipient.trim());
+    setDispatchTarget(null);
+  };
+
+  return (
+    <div className="space-y-4 text-xs">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+        <div>
+          <div className="flex items-center gap-2">
+            <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
+              <Bell className="w-6 h-6 text-[#E88B2A]" />
+              Import Arrival Notice Desk (Seafox 9-Block)
+            </h1>
+            <span className="px-2 py-0.5 rounded-full bg-sky-950 text-sky-400 font-mono text-[10px] font-bold border border-sky-800">
+              PART E • ETA -72H ALERTS
+            </span>
+          </div>
+          <p className="text-xs text-[#A8A299] mt-0.5">
+            Print-ready 9-block statutory notice, UPI DO payment advice, editable legal clauses &amp; timestamped Email/WhatsApp dispatch logs.
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              setDraftClauses([...arrivalNoticeClauses]);
+              setIsClauseModalOpen(true);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold"
+          >
+            <Edit3 className="w-3.5 h-3.5 text-[#E88B2A]" />
+            <span>Customize Legal Clauses</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={handleBulkGenerateFromIgm}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold shadow-sm"
+          >
+            <Plus className="w-3.5 h-3.5" />
+            <span>Bulk Generate from IGM ({igmRecords.reduce((s, r) => s + r.consignments.length, 0)})</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Strip + ETA 72h Alert Banner */}
+      {urgent72hCount > 0 && (
+        <div className="bg-amber-950/35 border border-amber-700/70 rounded-xl p-3 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 text-amber-200">
+            <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
+            <div>
+              <strong className="text-xs uppercase tracking-wider">ETA -72h Pre-Arrival Trigger Active:</strong>{' '}
+              <span>{urgent72hCount} inbound Arrival Notice(s) still in DRAFT within 72 hours of vessel ETA. Dispatch now to avoid port demurrage.</span>
+            </div>
+          </div>
+        </div>
+      )}
+
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
+          <span className="text-[10px] font-bold uppercase text-[#A8A299]">Total Notices</span>
+          <p className="text-2xl font-black font-mono text-[#F4EFE6] mt-1">{arrivalNotices.length}</p>
+        </div>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
+          <span className="text-[10px] font-bold uppercase text-amber-400">Draft / Pending Send</span>
+          <p className="text-2xl font-black font-mono text-amber-400 mt-1">
+            {arrivalNotices.filter(a => a.status === 'DRAFT').length}
+          </p>
+        </div>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
+          <span className="text-[10px] font-bold uppercase text-sky-400">Sent to Importer</span>
+          <p className="text-2xl font-black font-mono text-sky-400 mt-1">
+            {arrivalNotices.filter(a => a.status === 'SENT').length}
+          </p>
+        </div>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
+          <span className="text-[10px] font-bold uppercase text-emerald-400">Acknowledged / Paid</span>
+          <p className="text-2xl font-black font-mono text-emerald-400 mt-1">
+            {arrivalNotices.filter(a => a.status === 'ACKNOWLEDGED').length}
+          </p>
+        </div>
+      </div>
+
+      {/* Filter Bar */}
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(['ALL', 'DRAFT', 'SENT', 'ACKNOWLEDGED'] as const).map(st => (
+            <button
+              key={st}
+              type="button"
+              onClick={() => setStatusFilter(st)}
+              className={`px-3 py-1.5 rounded-lg font-bold text-[11px] transition-colors ${
+                statusFilter === st
+                  ? 'bg-[#E88B2A] text-[#0A1628]'
+                  : 'bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]'
+              }`}
+            >
+              {st}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative">
+          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#A8A299]" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={e => setSearchQuery(e.target.value)}
+            placeholder="Search B/L, Consignee, Vessel, Container..."
+            className="w-full sm:w-72 pl-9 pr-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none focus:border-[#E88B2A]"
+          />
+        </div>
+      </div>
+
+      {/* Notices Table */}
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#0A1628] text-[#A8A299] border-b border-[#1C2D4A] font-semibold text-[11px]">
+              <tr>
+                <th className="p-3">B/L No &amp; Date</th>
+                <th className="p-3">Consignee &amp; Notify</th>
+                <th className="p-3">Vessel / Voy &amp; Route</th>
+                <th className="p-3">Containers &amp; Free Time</th>
+                <th className="p-3 text-right">DO Payable (INR)</th>
+                <th className="p-3 text-center">Status &amp; Dispatch</th>
+                <th className="p-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+              {filteredNotices.map(an => {
+                const etaFlag = getEtaAlertStatus(an.eta, an.status);
+                const notifyLabel =
+                  !an.notifyPartyName ||
+                  an.notifyPartyName.toUpperCase() === 'SAME AS CONSIGNEE' ||
+                  an.notifyPartyName.toUpperCase() === an.consigneeName.toUpperCase()
+                    ? 'SAME AS CONSIGNEE'
+                    : an.notifyPartyName;
+
+                return (
+                  <tr key={an.id} className="hover:bg-[#16263F]/50 transition-colors">
+                    <td className="p-3 font-mono">
+                      <span className="font-bold text-[#E88B2A] block">{an.hblNumber}</span>
+                      <span className="text-[10px] text-[#A8A299]">Notice: {an.noticeDate}</span>
+                      {an.lineIgmNumber && (
+                        <span className="text-[10px] text-[#A8A299] block">IGM: {an.lineIgmNumber}</span>
+                      )}
+                    </td>
+
+                    <td className="p-3 max-w-[230px]">
+                      <span className="font-bold text-[#F4EFE6] block truncate">{an.consigneeName}</span>
+                      <span className="text-[10px] text-[#A8A299] block truncate">Notify: {notifyLabel}</span>
+                    </td>
+
+                    <td className="p-3">
+                      <span className="font-mono font-bold text-[#F4EFE6] block">
+                        <Ship className="w-3 h-3 inline mr-1 text-sky-400" />
+                        {an.vesselName} / {an.voyageNo}
+                      </span>
+                      <span className="text-[10px] text-[#A8A299] block">
+                        {an.polName} &rarr; {an.podName}
+                      </span>
+                      <div className="flex items-center gap-1.5 mt-0.5">
+                        <span className="text-[10px] font-mono text-sky-400 font-bold">ETA: {an.eta}</span>
+                        {etaFlag === 'CRITICAL_72H' && (
+                          <span className="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 text-[9px] font-bold">
+                            ETA &le; 72H
+                          </span>
+                        )}
+                      </div>
+                    </td>
+
+                    <td className="p-3 font-mono">
+                      <span className="font-semibold text-[#F4EFE6] block">
+                        {an.containers.map(c => c.containerNumber).join(', ')}
+                      </span>
+                      <span className="text-[10px] text-amber-300 block">
+                        {an.grantedFreeDays} Free Days &bull; Exp: {an.freeDaysExpiryDate}
+                      </span>
+                    </td>
+
+                    <td className="p-3 text-right font-mono font-bold text-[#F4EFE6]">
+                      {formatINR(an.totalPayableINR)}
+                    </td>
+
+                    <td className="p-3 text-center">
+                      <span className={`inline-block px-2 py-0.5 rounded text-[9.5px] font-bold uppercase border ${
+                        an.status === 'ACKNOWLEDGED'
+                          ? 'bg-emerald-950 text-emerald-300 border-emerald-700'
+                          : an.status === 'SENT'
+                          ? 'bg-sky-950 text-sky-300 border-sky-700'
+                          : 'bg-amber-950 text-amber-300 border-amber-700'
+                      }`}>
+                        {an.status}
+                      </span>
+                      <span className="text-[10px] text-[#A8A299] block mt-1">
+                        {an.dispatchLogs.length > 0
+                          ? `Last: ${an.dispatchLogs[0].channel} (${an.dispatchLogs[0].sentAt})`
+                          : 'Not yet dispatched'}
+                      </span>
+                    </td>
+
+                    <td className="p-3 text-right">
+                      <div className="inline-flex flex-wrap justify-end gap-1">
+                        <button
+                          type="button"
+                          onClick={() => setActivePrintDoc({ type: 'ARRIVAL_NOTICE', data: an })}
+                          title="Preview & Download Official Arrival Notice PDF"
+                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center gap-1"
+                        >
+                          <Printer className="w-3 h-3 text-[#E88B2A]" />
+                          <span>PDF / Print</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDispatchModal(an, 'Email')}
+                          title="Send via Email"
+                          className="px-2 py-1 rounded bg-sky-950/70 hover:bg-sky-900 border border-sky-800 text-sky-300 font-semibold flex items-center gap-1"
+                        >
+                          <Mail className="w-3 h-3" />
+                          <span>Email</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openDispatchModal(an, 'WhatsApp')}
+                          title="Send via WhatsApp"
+                          className="px-2 py-1 rounded bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 font-semibold flex items-center gap-1"
+                        >
+                          <MessageSquare className="w-3 h-3" />
+                          <span>WA</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => openEditModal(an)}
+                          title="Edit Free Days / CFS / Notify"
+                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6]"
+                        >
+                          <Edit3 className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setSelectedNotice(an)}
+                          title="Inspect Dispatch Log"
+                          className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6]"
+                        >
+                          <FileText className="w-3 h-3" />
+                        </button>
+                      </div>
+                    </td>
+                  </tr>
+                );
+              })}
+
+              {filteredNotices.length === 0 && (
+                <tr>
+                  <td colSpan={7} className="p-8 text-center text-[#A8A299]">
+                    No Arrival Notices match your current filter. Click &ldquo;Bulk Generate from IGM&rdquo; to populate inbound notices.
+                  </td>
+                </tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      {/* Selected Notice Dispatch Log Drawer Card */}
+      {selectedNotice && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
+          <div className="flex items-center justify-between border-b border-[#1C2D4A] pb-2">
+            <div>
+              <h3 className="font-bold text-sm text-[#F4EFE6]">
+                Dispatch Audit Trail &mdash; <span className="font-mono text-[#E88B2A]">{selectedNotice.hblNumber}</span> ({selectedNotice.consigneeName})
+              </h3>
+              <p className="text-[11px] text-[#A8A299]">
+                CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {selectedNotice.freeDaysExpiryDate})
+              </p>
+            </div>
+            <div className="flex items-center gap-2">
+              {selectedNotice.status !== 'ACKNOWLEDGED' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    updateArrivalNotice(selectedNotice.id, { status: 'ACKNOWLEDGED' });
+                    setSelectedNotice({ ...selectedNotice, status: 'ACKNOWLEDGED' });
+                    showToast('success', 'Marked Acknowledged', `${selectedNotice.hblNumber} acknowledged by consignee/CHA.`);
+                  }}
+                  className="px-3 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] flex items-center gap-1"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>Mark Acknowledged</span>
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setSelectedNotice(null)}
+                className="px-2.5 py-1 rounded-lg bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+
+          {selectedNotice.dispatchLogs.length === 0 ? (
+            <p className="text-[#A8A299] italic">No Email or WhatsApp transmissions logged yet.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
+              {selectedNotice.dispatchLogs.map(log => (
+                <div key={log.id} className="bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 flex items-center justify-between">
+                  <div>
+                    <span className="font-bold text-[#F4EFE6]">{log.channel} &rarr; {log.recipient}</span>
+                    <span className="text-[10px] text-[#A8A299] block">Sent by {log.sentBy} &bull; {log.sentAt}</span>
+                  </div>
+                  <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 text-[10px] font-bold">
+                    {log.status}
+                  </span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Customize Clauses Modal */}
+      <Modal
+        isOpen={isClauseModalOpen}
+        onClose={() => setIsClauseModalOpen(false)}
+        title="Customize Import Arrival Notice Legal Clauses"
+        maxWidth="2xl"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-[#A8A299]">
+            These 4 statutory notice paragraphs print in Block 7 of every Import Arrival Notice. Use <code className="text-[#E88B2A]">{'{TENANT_LEGAL_NAME}'}</code> to dynamically insert your company&rsquo;s registered legal name.
+          </p>
+
+          {draftClauses.map((clause, idx) => (
+            <div key={idx} className="space-y-1">
+              <label className="font-bold text-[#F4EFE6] block">Clause {idx + 1}</label>
+              <textarea
+                rows={3}
+                value={clause}
+                onChange={e => {
+                  const next = [...draftClauses];
+                  next[idx] = e.target.value;
+                  setDraftClauses(next);
+                }}
+                className="w-full rounded-lg bg-[#16263F] border border-[#26395A] p-2.5 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
+              />
+            </div>
+          ))}
+
+          <div className="flex justify-between items-center pt-2">
+            <button
+              type="button"
+              onClick={() => setDraftClauses([...DEFAULT_ARRIVAL_NOTICE_CLAUSES])}
+              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] font-semibold"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>Reset Seafox Defaults</span>
+            </button>
+
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={() => setIsClauseModalOpen(false)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateArrivalNoticeClauses(draftClauses);
+                  setIsClauseModalOpen(false);
+                }}
+                className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold"
+              >
+                Save Clauses
+              </button>
+            </div>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Edit Notice Modal */}
+      <Modal
+        isOpen={Boolean(editingNotice)}
+        onClose={() => setEditingNotice(null)}
+        title={`Edit Notice Terms — ${editingNotice?.hblNumber || ''}`}
+        maxWidth="lg"
+      >
+        <div className="space-y-3 text-xs">
+          <div>
+            <label className="font-bold text-[#A8A299] block mb-1">Notify Party (leave blank or SAME AS CONSIGNEE)</label>
+            <input
+              type="text"
+              value={editNotifyParty}
+              onChange={e => setEditNotifyParty(e.target.value)}
+              className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6]"
+            />
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="font-bold text-[#A8A299] block mb-1">Granted Free Days</label>
+              <input
+                type="number"
+                min={0}
+                value={editFreeDays}
+                onChange={e => setEditFreeDays(Number(e.target.value))}
+                className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono"
+              />
+            </div>
+            <div>
+              <label className="font-bold text-[#A8A299] block mb-1">Free-Day Expiry Date</label>
+              <input
+                type="text"
+                value={editFreeExpiry}
+                onChange={e => setEditFreeExpiry(e.target.value)}
+                className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono"
+              />
+            </div>
+          </div>
+          <div>
+            <label className="font-bold text-[#A8A299] block mb-1">Designated CFS / Terminal</label>
+            <input
+              type="text"
+              value={editCfs}
+              onChange={e => setEditCfs(e.target.value)}
+              className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6]"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setEditingNotice(null)}
+              className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleSaveNoticeEdits}
+              className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold"
+            >
+              Save Changes
+            </button>
+          </div>
+        </div>
+      </Modal>
+
+      {/* Dispatch Email / WhatsApp Modal */}
+      <Modal
+        isOpen={Boolean(dispatchTarget)}
+        onClose={() => setDispatchTarget(null)}
+        title={`Dispatch Arrival Notice via ${dispatchTarget?.channel || ''}`}
+        maxWidth="md"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-[#A8A299]">
+            Sending 9-block Arrival Notice for <strong className="text-[#F4EFE6] font-mono">{dispatchTarget?.notice.hblNumber}</strong> ({dispatchTarget?.notice.consigneeName}).
+          </p>
+          <div>
+            <label className="font-bold text-[#A8A299] block mb-1">
+              Recipient {dispatchTarget?.channel === 'Email' ? 'Email Address' : 'WhatsApp Number'}
+            </label>
+            <input
+              type="text"
+              value={dispatchRecipient}
+              onChange={e => setDispatchRecipient(e.target.value)}
+              className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono"
+            />
+          </div>
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setDispatchTarget(null)}
+              className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+            >
+              Cancel
+            </button>
+            <button
+              type="button"
+              onClick={handleConfirmDispatch}
+              className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5"
+            >
+              <Sparkles className="w-3.5 h-3.5" />
+              <span>Send &amp; Log {dispatchTarget?.channel}</span>
+            </button>
+          </div>
+        </div>
+      </Modal>
+    </div>
+  );
+};

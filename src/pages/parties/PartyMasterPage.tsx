@@ -254,7 +254,7 @@ export const PartyMasterPage: React.FC = () => {
                 <button
                   type="button"
                   onClick={() => setFormError(null)}
-                  className="text-xs text-rose-300 hover:text-white underline"
+                  className="text-xs text-rose-300 hover:text-[#F4EFE6] underline"
                 >
                   Dismiss
                 </button>

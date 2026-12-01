@@ -33,9 +33,14 @@ import { SettingsPage } from './pages/settings';
 import { IntelligencePage } from './pages/intelligence';
 import { PublicContainerTrackingView } from './components/container-control/PublicContainerTrackingView';
 import { DeliveryOrderPage, CreateDeliveryOrderModal } from './pages/delivery-orders';
-import { ExportManifestPage, ImportManifestPage } from './pages/manifests';
+import { ExportManifestPage, ImportManifestPage, CargoManifestPage } from './pages/manifests';
 import { ShippingInstructionsPage, ChaTrackerPage } from './pages/customs-cha';
 import { TruckingJobsPage, DangerousGoodsPage } from './pages/transport';
+import { VgmPage } from './pages/vgm';
+import { PayablesPage } from './pages/payables';
+import { SailingHubPage } from './pages/sailing-hub';
+import { TdrPage } from './pages/tdr';
+import { ArrivalNoticePage } from './pages/arrival-notices';
 
 // Auth Pages
 import { LoginPage, RegisterPage } from './pages/auth';
@@ -313,6 +318,18 @@ const AppContent: React.FC = () => {
 
           {/* V4 Module 7: Dangerous Goods (IMDG) */}
           {activeView === 'dangerous_goods' && <DangerousGoodsPage />}
+
+          {/* Phase 2 Module: SOLAS VGM Verification */}
+          {activeView === 'vgm' && <VgmPage />}
+
+          {/* Phase 2 Module: Vendor Payables & True Job Margins */}
+          {activeView === 'payables' && <PayablesPage />}
+
+          {/* Phase 3 Module: Sailing Hub, TDR, Arrival Notices & Cargo Manifest */}
+          {activeView === 'sailing_hub' && <SailingHubPage />}
+          {activeView === 'tdr' && <TdrPage />}
+          {activeView === 'arrival_notices' && <ArrivalNoticePage />}
+          {activeView === 'cargo_manifest' && <CargoManifestPage />}
         </main>
       </div>
 

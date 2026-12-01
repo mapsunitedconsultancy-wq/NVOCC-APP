@@ -16,8 +16,28 @@ import {
   DeliveryOrderItem,
   SpecialRateRequest,
   ExportManifest,
-  TimelineEvent
+  TimelineEvent,
+  VgmDeclaration,
+  VendorBill,
+  DocumentNumberingConfig,
+  Sailing,
+  ArrivalNoticeRecord,
+  ArrivalNoticeDispatchLog
 } from '../types';
+import {
+  DEFAULT_NUMBERING_CONFIG,
+  EXTRA_PARTIES_B8,
+  MOCK_VGM_DECLARATIONS,
+  MOCK_VENDOR_BILLS
+} from '../data/phase2MockData';
+import {
+  PHASE3_SAILING_HBLS,
+  MOCK_SAILINGS,
+  MOCK_ARRIVAL_NOTICES,
+  DEFAULT_ARRIVAL_NOTICE_CLAUSES
+} from '../data/phase3MockData';
+import { generateIndustryHblNumber } from '../utils/equipmentMaster';
+import { getCurrentFinancialYear } from '../utils/systemClock';
 import {
   EgmFiling,
   IgmRecord,
@@ -272,6 +292,37 @@ interface AppContextType {
   toggleDensity: () => void;
 
   rollShipment: (shipmentId: string, reason: string, newVessel: string, newEtd: string, newEta: string) => void;
+
+  // Phase 2 Modules: SOLAS VGM, Vendor Payables, Configurable Document Numbering
+  vgmDeclarations: VgmDeclaration[];
+  addVgmDeclaration: (vgm: VgmDeclaration) => void;
+  updateVgmDeclaration: (id: string, updates: Partial<VgmDeclaration>) => void;
+  deleteVgmDeclaration: (id: string) => void;
+
+  vendorBills: VendorBill[];
+  addVendorBill: (bill: VendorBill) => void;
+  updateVendorBill: (id: string, updates: Partial<VendorBill>) => void;
+  recordVendorPayment: (id: string, amountINR: number, ref: string) => void;
+  deleteVendorBill: (id: string) => void;
+
+  numberingConfig: DocumentNumberingConfig;
+  updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
+  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+
+  // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
+  sailings: Sailing[];
+  selectedSailingId: string;
+  setSelectedSailingId: (id: string) => void;
+  addSailing: (s: Sailing) => void;
+  updateSailing: (id: string, updates: Partial<Sailing>) => void;
+
+  arrivalNotices: ArrivalNoticeRecord[];
+  addArrivalNotice: (an: ArrivalNoticeRecord) => void;
+  updateArrivalNotice: (id: string, updates: Partial<ArrivalNoticeRecord>) => void;
+  dispatchArrivalNotice: (id: string, channel: 'Email' | 'WhatsApp', recipient: string) => void;
+
+  arrivalNoticeClauses: string[];
+  updateArrivalNoticeClauses: (clauses: string[]) => void;
 }
 
 const AppContext = createContext<AppContextType | undefined>(undefined);
@@ -569,20 +620,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
+  const sanitizeFirmForDocuments = (rawFirm: Partial<typeof FIRM_DETAILS>, userFullName?: string): typeof FIRM_DETAILS => {
+    const merged = { ...FIRM_DETAILS, ...rawFirm };
+    const isPersonalName = (val?: string) => {
+      if (!val || !val.trim()) return true;
+      const trimmed = val.trim();
+      if (/utsav\s*panchal/i.test(trimmed)) return true;
+      if (userFullName && trimmed.toLowerCase() === userFullName.trim().toLowerCase()) return true;
+      return false;
+    };
+
+    const hadPersonalLegal = isPersonalName(merged.legalName);
+    if (hadPersonalLegal) {
+      merged.legalName = 'MAPS NVOCC App';
+    }
+    if (isPersonalName(merged.tradeName)) {
+      merged.tradeName = 'MAPS NVOCC App';
+    }
+    if (hadPersonalLegal || !merged.registeredAddress || /utsav/i.test(merged.registeredAddress)) {
+      merged.registeredAddress = FIRM_DETAILS.registeredAddress;
+    }
+    return merged;
+  };
+
   // Company Firm Details (initialized from local storage or defaults)
   const [firmDetails, setFirmDetails] = useState<typeof FIRM_DETAILS>(() => {
     const saved = localStorage.getItem('maps_firm_details');
     if (saved) {
       try {
-        return { ...FIRM_DETAILS, ...JSON.parse(saved) };
+        return sanitizeFirmForDocuments(JSON.parse(saved), currentUser?.name);
       } catch {}
     }
     return FIRM_DETAILS;
   });
 
-  const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>) => {
+  const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>, userFullName?: string) => {
     setFirmDetails(prev => {
-      const merged = { ...prev, ...updates };
+      const merged = sanitizeFirmForDocuments({ ...prev, ...updates }, userFullName || currentUser?.name);
       try {
         localStorage.setItem('maps_firm_details', JSON.stringify(merged));
       } catch {}
@@ -629,7 +703,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCurrentUser(formatted);
         localStorage.setItem('maps_current_user', JSON.stringify(formatted));
         if (authUser.user_metadata?.firm) {
-          updateFirmDetails(authUser.user_metadata.firm);
+          updateFirmDetails(authUser.user_metadata.firm, formatted.name);
         }
       }
     } else {
@@ -672,7 +746,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const formatted = formatSupabaseUser(session.user);
           setCurrentUser(formatted);
           if (session.user.user_metadata?.firm) {
-            updateFirmDetails(session.user.user_metadata.firm);
+            updateFirmDetails(session.user.user_metadata.firm, formatted.name);
           }
           syncUserToDatabase(session.user, session.user.user_metadata?.firm || firmDetails).catch(() => {});
         }
@@ -697,7 +771,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const formatted = formatSupabaseUser(session.user);
           setCurrentUser(formatted);
           if (session.user.user_metadata?.firm) {
-            updateFirmDetails(session.user.user_metadata.firm);
+            updateFirmDetails(session.user.user_metadata.firm, formatted.name);
           }
           syncUserToDatabase(session.user, session.user.user_metadata?.firm || firmDetails).catch(() => {});
         }
@@ -729,10 +803,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return MOCK_HBLS;
         }
       }
-      return MOCK_HBLS;
+      return [...MOCK_HBLS, ...PHASE3_SAILING_HBLS];
     })();
+    const mergedRaw = [...(raw || []), ...PHASE3_SAILING_HBLS];
     const seen = new Set<string>();
-    return (raw || []).filter((item: HBL) => {
+    return mergedRaw.filter((item: HBL) => {
       const key = item.id || item.hblNumber;
       if (!key || seen.has(key)) return false;
       seen.add(key);
@@ -779,7 +854,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [parties, setParties] = useState<Party[]>(() => {
     const local = localStorage.getItem('maps_parties');
-    return local ? JSON.parse(local) : MOCK_PARTIES;
+    const base: Party[] = local ? JSON.parse(local) : MOCK_PARTIES;
+    const existingIds = new Set(base.map(p => p.id));
+    const additions = EXTRA_PARTIES_B8.filter(ep => !existingIds.has(ep.id));
+    return [...base, ...additions];
   });
 
   const [carrierRates, setCarrierRates] = useState<CarrierRate[]>(() => {
@@ -1786,6 +1864,260 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', 'Cargo Rolled & Rebooked', `Shipment ${shipmentId} transferred to ${newVessel}. Customer notified.`);
   };
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // PHASE 2 STATE: SOLAS VGM, PAYABLES (VENDOR BILLS), EDITABLE NUMBERING
+  // ══════════════════════════════════════════════════════════════════════════
+  const [vgmDeclarations, setVgmDeclarations] = useState<VgmDeclaration[]>(() => {
+    try {
+      const local = localStorage.getItem('maps_vgm_declarations');
+      if (local) return JSON.parse(local);
+    } catch {}
+    return MOCK_VGM_DECLARATIONS;
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('maps_vgm_declarations', JSON.stringify(vgmDeclarations)); } catch {}
+  }, [vgmDeclarations]);
+
+  const addVgmDeclaration = (vgm: VgmDeclaration) => {
+    setVgmDeclarations(prev => [vgm, ...prev]);
+    addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString()} KG (Tare: ${vgm.tareWeightKg} KG)`);
+    showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString()} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
+  };
+
+  const updateVgmDeclaration = (id: string, updates: Partial<VgmDeclaration>) => {
+    setVgmDeclarations(prev => prev.map(v => v.id === id ? { ...v, ...updates } : v));
+    addAuditLog('Updated VGM', 'SOLAS VGM', id, `Updated VGM status/details: ${Object.keys(updates).join(', ')}`);
+  };
+
+  const deleteVgmDeclaration = (id: string) => {
+    setVgmDeclarations(prev => prev.filter(v => v.id !== id));
+    showToast('info', 'VGM Record Removed', `Deleted declaration ${id}`);
+  };
+
+  const [vendorBills, setVendorBills] = useState<VendorBill[]>(() => {
+    try {
+      const local = localStorage.getItem('maps_vendor_bills');
+      if (local) return JSON.parse(local);
+    } catch {}
+    return MOCK_VENDOR_BILLS;
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('maps_vendor_bills', JSON.stringify(vendorBills)); } catch {}
+  }, [vendorBills]);
+
+  const syncShipmentMarginFromBills = (shipmentId: string, billsList: VendorBill[]) => {
+    const jobBills = billsList.filter(b => b.shipmentId === shipmentId && b.status !== 'Disputed');
+    const bookedCostINR = jobBills.reduce((sum, b) => sum + (b.totalAmountINR || 0), 0);
+    setShipments(prev => prev.map(s => {
+      if (s.id !== shipmentId) return s;
+      const rev = s.totalRevenueINR || 0;
+      const cost = bookedCostINR > 0 ? bookedCostINR : (s.totalCostINR || 0);
+      const margin = rev - cost;
+      const pct = rev > 0 ? Number(((margin / rev) * 100).toFixed(2)) : 0;
+      return {
+        ...s,
+        totalCostINR: cost,
+        marginINR: margin,
+        marginPercent: pct
+      };
+    }));
+  };
+
+  const addVendorBill = (bill: VendorBill) => {
+    setVendorBills(prev => {
+      const updated = [bill, ...prev];
+      if (bill.shipmentId) syncShipmentMarginFromBills(bill.shipmentId, updated);
+      return updated;
+    });
+    addAuditLog('Booked Vendor Bill', 'Payables', bill.billNumber, `Booked ${bill.costCategory} bill from ${bill.vendorName}: ₹${bill.totalAmountINR.toLocaleString('en-IN')} against ${bill.shipmentId}`);
+    showToast('success', `Payable Booked (${bill.billNumber})`, `${bill.costCategory} ₹${bill.totalAmountINR.toLocaleString('en-IN')} linked to ${bill.shipmentId}. Margin recalculated.`);
+  };
+
+  const updateVendorBill = (id: string, updates: Partial<VendorBill>) => {
+    setVendorBills(prev => {
+      const updated = prev.map(b => b.id === id ? { ...b, ...updates } : b);
+      const target = updated.find(b => b.id === id);
+      if (target?.shipmentId) syncShipmentMarginFromBills(target.shipmentId, updated);
+      return updated;
+    });
+  };
+
+  const recordVendorPayment = (id: string, amountINR: number, ref: string) => {
+    setVendorBills(prev => prev.map(b => {
+      if (b.id !== id) return b;
+      const newPaid = (b.paidAmountINR || 0) + amountINR;
+      const status = newPaid >= b.netPayableINR ? 'Paid' : 'Partially Paid';
+      return { ...b, paidAmountINR: newPaid, status, paymentRef: ref };
+    }));
+    addAuditLog('Vendor Payment Released', 'Payables', id, `Paid ₹${amountINR.toLocaleString('en-IN')} (Ref: ${ref})`);
+    showToast('success', 'Vendor Payment Released', `₹${amountINR.toLocaleString('en-IN')} remitted (Ref: ${ref}).`);
+  };
+
+  const deleteVendorBill = (id: string) => {
+    setVendorBills(prev => {
+      const target = prev.find(b => b.id === id);
+      const updated = prev.filter(b => b.id !== id);
+      if (target?.shipmentId) syncShipmentMarginFromBills(target.shipmentId, updated);
+      return updated;
+    });
+    showToast('warning', 'Vendor Bill Removed', `Deleted payable ${id} and recalculated shipment margin.`);
+  };
+
+  const [numberingConfig, setNumberingConfig] = useState<DocumentNumberingConfig>(() => {
+    try {
+      const local = localStorage.getItem('maps_numbering_config');
+      if (local) return { ...DEFAULT_NUMBERING_CONFIG, ...JSON.parse(local) };
+    } catch {}
+    return DEFAULT_NUMBERING_CONFIG;
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('maps_numbering_config', JSON.stringify(numberingConfig)); } catch {}
+  }, [numberingConfig]);
+
+  const updateNumberingConfig = (updates: Partial<DocumentNumberingConfig>) => {
+    setNumberingConfig(prev => ({ ...prev, ...updates }));
+    addAuditLog('Updated Numbering Series', 'Settings', 'DOC-NUM', `Updated series config: ${Object.keys(updates).join(', ')}`);
+    showToast('success', 'Numbering Series Updated', 'Next generated documents will use your new custom series.');
+  };
+
+  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
+    const fy = getCurrentFinancialYear();
+    const yr = String(new Date().getFullYear()).slice(-2);
+    if (docType === 'HBL') {
+      const seq = numberingConfig.hblNextSeq;
+      const num = generateIndustryHblNumber({
+        prefix: numberingConfig.hblPrefix,
+        polCode: opts?.polCode || 'INMUN',
+        fpodCode: opts?.fpodCode || 'AEJEA',
+        yearTwoDigit: yr,
+        serial: seq,
+        serialWidth: numberingConfig.hblSerialWidth,
+        mode: numberingConfig.hblFormatMode
+      });
+      setNumberingConfig(prev => ({ ...prev, hblNextSeq: prev.hblNextSeq + 1 }));
+      return num;
+    }
+    if (docType === 'INVOICE') {
+      const seq = numberingConfig.invoiceNextSeq;
+      const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
+      setNumberingConfig(prev => ({ ...prev, invoiceNextSeq: prev.invoiceNextSeq + 1 }));
+      return `${prefix}/${fy}/INV/${String(seq).padStart(3, '0')}`;
+    }
+    if (docType === 'QUOTE') {
+      const seq = numberingConfig.quoteNextSeq;
+      const prefix = numberingConfig.quotePrefix.replace(/\/+$/, '') || 'MAPS';
+      setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
+      return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
+    }
+    const seq = numberingConfig.doNextSeq;
+    const prefix = numberingConfig.doPrefix || 'LANDO';
+    setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
+    return `${prefix}MUN${seq}`;
+  };
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // PHASE 3 STATE: SAILING HUB, TDR, IMPORT ARRIVAL NOTICE, CARGO MANIFEST
+  // ══════════════════════════════════════════════════════════════════════════
+  const [sailings, setSailings] = useState<Sailing[]>(() => {
+    try {
+      const local = localStorage.getItem('maps_sailings');
+      if (local) return JSON.parse(local);
+    } catch {}
+    return MOCK_SAILINGS;
+  });
+
+  const [selectedSailingId, setSelectedSailingId] = useState<string>(MOCK_SAILINGS[0]?.id || 'SAIL-FHS-2604');
+
+  useEffect(() => {
+    try { localStorage.setItem('maps_sailings', JSON.stringify(sailings)); } catch {}
+  }, [sailings]);
+
+  const addSailing = (s: Sailing) => {
+    setSailings(prev => [s, ...prev]);
+    addAuditLog('Created Sailing', 'Sailing Hub', s.id, `${s.vesselName} - ${s.voyageNo} (${s.polCode} -> ${s.podCode})`);
+    showToast('success', `Sailing Added (${s.vesselName})`, `Voyage ${s.voyageNo} registered in Sailing Hub.`);
+  };
+
+  const updateSailing = (id: string, updates: Partial<Sailing>) => {
+    setSailings(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
+  };
+
+  const [arrivalNotices, setArrivalNotices] = useState<ArrivalNoticeRecord[]>(() => {
+    try {
+      const local = localStorage.getItem('maps_arrival_notices');
+      if (local) return JSON.parse(local);
+    } catch {}
+    return MOCK_ARRIVAL_NOTICES;
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('maps_arrival_notices', JSON.stringify(arrivalNotices)); } catch {}
+  }, [arrivalNotices]);
+
+  const addArrivalNotice = (an: ArrivalNoticeRecord) => {
+    setArrivalNotices(prev => [an, ...prev]);
+    addAuditLog('Generated Arrival Notice', 'Arrival Notice', an.hblNumber, `Import Arrival Notice generated for ${an.consigneeName} (${an.vesselName})`);
+    showToast('success', `Arrival Notice Created (${an.hblNumber})`, `Ready to dispatch to ${an.consigneeName}.`);
+  };
+
+  const updateArrivalNotice = (id: string, updates: Partial<ArrivalNoticeRecord>) => {
+    setArrivalNotices(prev => prev.map(an => an.id === id ? { ...an, ...updates } : an));
+  };
+
+  const dispatchArrivalNotice = (id: string, channel: 'Email' | 'WhatsApp', recipient: string) => {
+    const now = new Date();
+    const sentAt = `${now.toISOString().slice(0, 10)} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+    const logItem: ArrivalNoticeDispatchLog = {
+      id: `dl-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      channel,
+      recipient,
+      sentAt,
+      sentBy: currentUser.name,
+      status: 'Sent'
+    };
+
+    const target = arrivalNotices.find(an => an.id === id);
+    setArrivalNotices(prev => prev.map(an => {
+      if (an.id !== id) return an;
+      return {
+        ...an,
+        status: an.status === 'ACKNOWLEDGED' ? 'ACKNOWLEDGED' : 'SENT',
+        dispatchLogs: [logItem, ...(an.dispatchLogs || [])]
+      };
+    }));
+
+    if (target) {
+      sendMessage({
+        partyName: target.consigneeName,
+        recipient,
+        channel,
+        direction: 'Outbound',
+        status: 'Sent',
+        subject: `Import Arrival Notice — B/L ${target.hblNumber} (${target.vesselName}/${target.voyageNo})`,
+        body: `Dear ${target.consigneeName}, your cargo under B/L ${target.hblNumber} arriving on ${target.vesselName} (ETA ${target.eta}) at ${target.podName} / ${target.cfsName}. Payable for DO: ₹${target.totalPayableINR.toLocaleString('en-IN')}. Free days expire ${target.freeDaysExpiryDate}.`
+      });
+      addAuditLog(`Dispatched Arrival Notice (${channel})`, 'Arrival Notice', target.hblNumber, `Sent to ${recipient} by ${currentUser.name} at ${sentAt}`);
+      showToast('success', `Arrival Notice Sent via ${channel}`, `Logged dispatch to ${recipient} at ${sentAt}.`);
+    }
+  };
+
+  const [arrivalNoticeClauses, setArrivalNoticeClauses] = useState<string[]>(() => {
+    try {
+      const local = localStorage.getItem('maps_an_clauses');
+      if (local) return JSON.parse(local);
+    } catch {}
+    return DEFAULT_ARRIVAL_NOTICE_CLAUSES;
+  });
+
+  const updateArrivalNoticeClauses = (clauses: string[]) => {
+    setArrivalNoticeClauses(clauses);
+    try { localStorage.setItem('maps_an_clauses', JSON.stringify(clauses)); } catch {}
+    showToast('success', 'Arrival Notice Clauses Saved', 'Legal notice paragraphs updated for all future notices.');
+  };
+
   return (
     <AppContext.Provider
       value={{
@@ -1909,7 +2241,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addRepositioningJob,
         eirRecords,
         addEirRecord,
-        rollShipment
+        rollShipment,
+        vgmDeclarations,
+        addVgmDeclaration,
+        updateVgmDeclaration,
+        deleteVgmDeclaration,
+        vendorBills,
+        addVendorBill,
+        updateVendorBill,
+        recordVendorPayment,
+        deleteVendorBill,
+        numberingConfig,
+        updateNumberingConfig,
+        allocateNextDocNumber,
+        sailings,
+        selectedSailingId,
+        setSelectedSailingId,
+        addSailing,
+        updateSailing,
+        arrivalNotices,
+        addArrivalNotice,
+        updateArrivalNotice,
+        dispatchArrivalNotice,
+        arrivalNoticeClauses,
+        updateArrivalNoticeClauses
       }}
     >
       {children}

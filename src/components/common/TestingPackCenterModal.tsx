@@ -623,7 +623,7 @@ export const TestingPackCenterModal: React.FC<TestingPackCenterModalProps> = ({ 
                 <button
                   type="button"
                   onClick={handleClearLogs}
-                  className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299] hover:text-white"
+                  className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]"
                 >
                   Clear Logs
                 </button>

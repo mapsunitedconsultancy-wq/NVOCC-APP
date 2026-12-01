@@ -21,3 +21,8 @@ export * from './settings';
 export * from './shipments';
 export * from './tracking';
 export * from './transport';
+export * from './vgm';
+export * from './payables';
+export * from './sailing-hub';
+export * from './tdr';
+export * from './arrival-notices';
