@@ -256,7 +256,7 @@ export interface ApprovalRule {
   conditionDescription: string;
   thresholdType: 'PERCENT' | 'AMOUNT' | 'FLAG';
   thresholdValue: number;
-  requiredRole: 'owner';
+  requiredRole: 'operations' | 'finance' | 'super_admin';
   isActive: boolean;
 }
 
@@ -269,7 +269,7 @@ export interface ApprovalRequest {
   entityReference: string;
   requestedBy: string;
   requestedAt: string;
-  requiredRole: 'owner';
+  requiredRole: 'operations' | 'finance' | 'super_admin';
   status: 'Pending' | 'Approved' | 'Rejected';
   amountOrPercent?: number;
   reason: string;

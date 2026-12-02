@@ -315,11 +315,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
   };
 
-  const handleDemoLogin = () => {
+  const handleDemoLogin = (role: 'super_admin' | 'operations' | 'finance' | 'sales') => {
     setErrorMessage(null);
-    setEmail('owner@mapsfreight.com');
+    const demoEmails: Record<'super_admin' | 'operations' | 'finance' | 'sales', string> = {
+      super_admin: 'admin@mapsfreight.com',
+      operations: 'ops@mapsfreight.com',
+      finance: 'finance@mapsfreight.com',
+      sales: 'sales@mapsfreight.com',
+    };
+    const roleLabels: Record<'super_admin' | 'operations' | 'finance' | 'sales', string> = {
+      super_admin: 'Super Admin',
+      operations: 'Operations',
+      finance: 'Finance',
+      sales: 'Sales',
+    };
+    setEmail(demoEmails[role]);
     setPassword('Admin@123');
-    showToast('info', 'Credentials Loaded', 'Owner credentials filled into form. Please click Sign In to authenticate.');
+    showToast('info', 'Credentials Loaded', `Credentials for ${roleLabels[role]} filled into form. Please click Sign In to authenticate.`);
   };
 
   return (
@@ -349,6 +361,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
+          <button
+            onClick={() => setActiveView('public_tracking')}
+            className="hidden sm:flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] px-3 py-1.5 rounded-lg border border-[#1C2E4C] hover:bg-[#12223A] transition-colors cursor-pointer"
+          >
+            <Anchor className="w-3.5 h-3.5 text-[#E88B2A]" />
+            <span>Public Container Tracking</span>
+          </button>
+
           <button
             onClick={onNavigateToRegister}
             className="flex items-center gap-1.5 text-xs font-semibold text-[#E88B2A] hover:text-[#FFB356] px-3.5 py-1.5 rounded-lg bg-[#E88B2A]/10 border border-[#E88B2A]/30 hover:bg-[#E88B2A]/20 transition-all cursor-pointer"
@@ -485,19 +505,51 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                 </span>
                 <span className="text-[10px] text-amber-400 font-medium">Auto-fill</span>
               </div>
-              <button
-                type="button"
-                onClick={handleDemoLogin}
-                className="w-full px-3 py-2.5 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group flex items-center justify-between"
-              >
-                <div>
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => handleDemoLogin('super_admin')}
+                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
+                >
                   <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                    Shipping Company Owner
+                    Super Admin
                   </div>
-                  <div className="text-[10px] text-[#A8A299]">Full Company &amp; Maritime ERP Access</div>
-                </div>
-                <ArrowRight className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A]" />
-              </button>
+                  <div className="text-[10px] text-[#A8A299]">Full Control &amp; Approvals</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDemoLogin('operations')}
+                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
+                >
+                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
+                    Operations
+                  </div>
+                  <div className="text-[10px] text-[#A8A299]">Shipments, HBL &amp; Port Ops</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDemoLogin('finance')}
+                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
+                >
+                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
+                    Finance
+                  </div>
+                  <div className="text-[10px] text-[#A8A299]">Tax Invoices &amp; Ledgers</div>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => handleDemoLogin('sales')}
+                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
+                >
+                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
+                    Sales
+                  </div>
+                  <div className="text-[10px] text-[#A8A299]">Quotes, Tariffs &amp; CRM</div>
+                </button>
+              </div>
             </div>
           )}
 

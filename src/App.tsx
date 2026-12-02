@@ -25,10 +25,13 @@ import { InvoicingPage, CreateInvoiceModal } from './pages/invoicing';
 import { PartyMasterPage } from './pages/parties';
 import { AgentAccountingPage } from './pages/accounting';
 import { DocumentVaultPage } from './pages/documents';
+import { CustomerPortalPage } from './pages/customer-portal';
+import { PublicTrackingPage } from './pages/tracking';
 import { CommunicationHubPage } from './pages/communication';
 import { ReportsPage } from './pages/reports';
 import { SettingsPage } from './pages/settings';
 import { IntelligencePage } from './pages/intelligence';
+import { PublicContainerTrackingView } from './components/container-control/PublicContainerTrackingView';
 import { DeliveryOrderPage, CreateDeliveryOrderModal } from './pages/delivery-orders';
 import { ExportManifestPage, ImportManifestPage, CargoManifestPage } from './pages/manifests';
 import { ShippingInstructionsPage, ChaTrackerPage } from './pages/customs-cha';
@@ -111,10 +114,35 @@ const AppContent: React.FC = () => {
   }, []);
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // SECURED ROUTE GUARDS
+  // SECURED ROUTE GUARDS & PUBLIC ROUTES
   // ─────────────────────────────────────────────────────────────────────────────
 
-  // 1. Active Registration Route
+  // 1. Dedicated Public Routes (Live Shipment Tracking & Public Container Tracking)
+  if (activeView === 'public_tracking') {
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-4 sm:p-8">
+        <PublicTrackingPage
+          initialShipmentId={viewParam || 'MAPS-240342'}
+          onNavigateHome={() => setActiveView(isAuthenticated ? 'dashboard' : 'login')}
+        />
+        <ToastContainer />
+      </div>
+    );
+  }
+
+  if (activeView === 'ccontrol_public') {
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6]">
+        <PublicContainerTrackingView
+          containerNumber={viewParam || 'MSKU2345671'}
+          onBack={() => setActiveView(isAuthenticated ? 'container_control' : 'login')}
+        />
+        <ToastContainer />
+      </div>
+    );
+  }
+
+  // 2. Active Registration Route
   // MUST ALWAYS render RegisterPage when on /register (even when Supabase session gets created at Step 2)
   // The user must complete Step 3 (Set Password) and Step 4 (Add Firm Details) before reaching Dashboard!
   if (activeView === 'register') {
@@ -254,6 +282,9 @@ const AppContent: React.FC = () => {
           {activeView === 'vault' && (
             <DocumentVaultPage onOpenNewShipment={() => setShowNewShipmentModal(true)} />
           )}
+
+          {/* Module 11: Customer Self-Service Portal */}
+          {activeView === 'customer_portal' && <CustomerPortalPage />}
 
           {/* Module 12: Communication Hub */}
           {activeView === 'communication' && <CommunicationHubPage />}
