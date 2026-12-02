@@ -512,7 +512,7 @@ export async function saveFirmDetails(
             onboardingCompleted: true, // EXPLICITLY MARKED COMPLETE ONLY HERE AT STEP 4
             full_name: userMetadata?.fullName || stagedReg?.fullName,
             phone: normalizedPayload.phone,
-            role: userMetadata?.role || 'super_admin',
+            role: 'owner',
           },
         });
       } catch (sbErr) {
@@ -565,9 +565,16 @@ export async function syncUserToDatabase(
   try {
     const meta = user.user_metadata || {};
     const email = user.email || meta.email || '';
-    const name = meta.full_name || user.name || email.split('@')[0] || 'User';
+    const isLegacyPerson = (val?: string) =>
+      Boolean(val && /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(val.trim()));
+
+    const rawName = meta.full_name || user.name || email.split('@')[0] || 'Shipping Company Owner';
+    const name = isLegacyPerson(rawName) ? 'Shipping Company Owner' : rawName;
     const phone = meta.phone || user.phone || firm?.phone || '';
-    const role = meta.role || user.role || 'super_admin';
+    const role = 'owner';
+
+    const cleanLegalName = (!firm?.legalName || isLegacyPerson(firm.legalName)) ? 'MAPS NVOCC App' : firm.legalName;
+    const cleanTradeName = (!firm?.tradeName || isLegacyPerson(firm.tradeName)) ? cleanLegalName : firm.tradeName;
 
     // 1. Identify target tenant ID (lookup existing tenant or fallback to DEFAULT_TENANT_ID)
     let activeTenantId = DEFAULT_TENANT_ID;
@@ -587,8 +594,8 @@ export async function syncUserToDatabase(
         const { error: updateTenantErr } = await supabase
           .from('tenants')
           .update({
-            legal_name: firm.legalName || 'MAPS Freight Solutions Pvt Ltd',
-            trade_name: firm.tradeName || firm.legalName || 'MAPS NVOCC PRO',
+            legal_name: cleanLegalName,
+            trade_name: cleanTradeName,
             gstin: firm.gstin,
             pan: firm.pan || (firm.gstin ? firm.gstin.slice(2, 12) : null),
             iec: firm.iec || null,
@@ -602,7 +609,7 @@ export async function syncUserToDatabase(
       }
     } else {
       // Create primary tenant
-      const tenantCode = (firm?.tradeName || firm?.legalName || 'MAPS')
+      const tenantCode = (cleanTradeName || cleanLegalName || 'MAPS')
         .replace(/[^A-Za-z0-9]/g, '')
         .slice(0, 10)
         .toUpperCase() || 'MAPS-HQ';
@@ -611,11 +618,11 @@ export async function syncUserToDatabase(
         {
           id: DEFAULT_TENANT_ID,
           code: tenantCode,
-          legal_name: firm?.legalName || 'MAPS Freight Solutions Pvt Ltd',
-          trade_name: firm?.tradeName || firm?.legalName || 'MAPS NVOCC PRO',
+          legal_name: cleanLegalName,
+          trade_name: cleanTradeName,
           gstin: firm?.gstin || '24AARCM6698J1ZK',
           pan: firm?.pan || (firm?.gstin ? firm.gstin.slice(2, 12) : 'AARCM6698J'),
-          iec: firm?.iec || null,
+          iec: firm?.iec || 'AARCM6698J',
           base_currency: 'INR',
           is_active: true,
         },
@@ -628,9 +635,11 @@ export async function syncUserToDatabase(
     }
 
     // 2. Upsert user into public.users with complete profile fields
-    const firmName = firm?.legalName || firm?.firm_name || firm?.tradeName || null;
+    const rawFirmName = firm?.legalName || firm?.firm_name || firm?.tradeName || null;
+    const firmName = (rawFirmName && isLegacyPerson(rawFirmName)) ? cleanLegalName : rawFirmName;
     const gstNumber = firm?.gstin || firm?.gst_number || null;
-    const contactPerson = firm?.contact_person || name || meta.full_name || 'Administrator';
+    const rawContact = firm?.contact_person || name || 'Shipping Company Owner';
+    const contactPerson = isLegacyPerson(rawContact) ? 'Shipping Company Owner' : rawContact;
 
     const userPayload = {
       id: user.id,
@@ -643,18 +652,28 @@ export async function syncUserToDatabase(
       phone: phone || null,
       gst_number: gstNumber,
       plan: firm?.plan || 'demo',
-      role: role === 'customer' ? 'customer' : 'super_admin',
-      title: meta.title || (role === 'super_admin' ? 'Managing Director / Super Admin' : 'Operations Executive'),
-      department: meta.department || 'Executive Management',
-      avatar: name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'AD',
+      role,
+      title: (!meta.title || /super\s*admin|operations|finance|sales|director/i.test(meta.title)) ? 'Shipping Company Owner' : meta.title,
+      department: (!meta.department || /operations|finance|sales/i.test(meta.department)) ? 'Executive Ownership' : meta.department,
+      avatar: name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'OW',
       status: 'active',
       last_login: new Date().toISOString(),
     };
 
-    const { data: savedUser, error: userError } = await supabase
+    let { data: savedUser, error: userError } = await supabase
       .from('users')
       .upsert(userPayload, { onConflict: 'id' })
       .select();
+
+    // Compatibility fallback if public.users.role in Supabase uses legacy PostgreSQL user_role enum without 'owner'
+    if (userError && /user_role/i.test(userError.message || '')) {
+      const retry = await supabase
+        .from('users')
+        .upsert({ ...userPayload, role: 'super_admin' }, { onConflict: 'id' })
+        .select();
+      savedUser = retry.data;
+      userError = retry.error;
+    }
 
     if (userError) {
       console.error('Failed to upsert user in public.users table:', userError);
@@ -738,7 +757,7 @@ export async function loginWithEmailPassword(
 
   // If not in local credentials, allow standard demo accounts only with matching password
   if (!userMatched) {
-    const isDemoAccount = email === 'ops@mapsfreight.com' || email === 'rahul.verma@mapsfreight.com' || email === 'amandana3094@gmail.com';
+    const isDemoAccount = email === 'owner@mapsfreight.com' || email === 'ops@mapsfreight.com';
     const isDemoPass = password === 'Admin@123' || password === 'Demo@2025' || password === '12345678';
     if (!isDemoAccount || !isDemoPass) {
       return { success: false, error: 'Invalid email or password. Please verify your credentials.' };
@@ -757,11 +776,11 @@ export async function loginWithEmailPassword(
   const isOnboardingComplete = localStorage.getItem('maps_onboarding_completed') === 'true' && Boolean(savedFirm?.gstin);
 
   const fallbackUser = {
-    id: email === 'rahul.verma@mapsfreight.com' ? 'user-2' : 'user-1',
+    id: 'user-owner',
     email,
     user_metadata: {
-      full_name: email === 'rahul.verma@mapsfreight.com' ? 'Rahul Verma' : 'Aman Dana',
-      role: email === 'rahul.verma@mapsfreight.com' ? 'operations' : 'super_admin',
+      full_name: savedFirm?.tradeName || 'Shipping Company Owner',
+      role: 'owner',
       onboardingCompleted: isOnboardingComplete,
       firm: savedFirm,
     },
@@ -933,9 +952,12 @@ export async function signOutUser(): Promise<AuthResult> {
  */
 export function formatSupabaseUser(authUser: any): User {
   const meta = authUser?.user_metadata || {};
-  const email = authUser?.email || 'user@mapsfreight.com';
-  const name = meta.full_name || email.split('@')[0];
-  const role: UserRole = meta.role || 'super_admin';
+  const email = authUser?.email || 'owner@mapsfreight.com';
+  const rawName = meta.full_name || email.split('@')[0];
+  const name = /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(rawName.trim())
+    ? 'Shipping Company Owner'
+    : rawName;
+  const role: UserRole = 'owner';
   const initials = name
     .split(' ')
     .map((n: string) => n[0])
@@ -949,9 +971,9 @@ export function formatSupabaseUser(authUser: any): User {
     email,
     phone: meta.phone || '',
     role,
-    avatar: initials || 'AD',
-    title: meta.title || (role === 'super_admin' ? 'Managing Director / Super Admin' : 'Operations Lead'),
-    department: meta.department || 'Commercial & Operations',
+    avatar: initials || 'OW',
+    title: (!meta.title || /super\s*admin|operations|finance|sales|director/i.test(meta.title)) ? 'Shipping Company Owner' : meta.title,
+    department: (!meta.department || /operations|finance|sales/i.test(meta.department)) ? 'Executive Ownership' : meta.department,
     status: 'active',
     lastLogin: new Date().toISOString(),
     onboardingCompleted: Boolean(meta.onboardingCompleted),

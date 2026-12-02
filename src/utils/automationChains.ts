@@ -52,7 +52,7 @@ export interface AutomationResult {
 export function executeShipmentCreationChain(
   shipment: Shipment,
   parties: Party[],
-  user: string = 'Aman Dana'
+  user: string = 'Company Owner'
 ): AutomationResult {
   const now = getSystemDate();
   const timestamp = formatSystemTimestamp(now);
@@ -263,7 +263,7 @@ export function executeShipmentCreationChain(
 export function executeHblIssueChain(
   hbl: HBL,
   shipment?: Shipment,
-  user: string = 'Aman Dana'
+  user: string = 'Company Owner'
 ): AutomationResult {
   const now = getSystemDate();
   const timestamp = formatSystemTimestamp(now);
@@ -314,7 +314,7 @@ export function executeHblIssueChain(
  */
 export function executeInvoiceCreationFromShipment(
   shipment: Shipment,
-  user: string = 'Aman Dana'
+  user: string = 'Company Owner'
 ): { invoice: Invoice; actions: string[] } {
   const now = getSystemDate();
   const invoiceNumber = `MAPS/${getCurrentFinancialYear(now)}/INV/${Math.floor(500 + Math.random() * 500)}`;
@@ -387,7 +387,7 @@ export function executePaymentReceivedChain(
   amount: number,
   mode: string,
   ref: string,
-  user: string = 'Aman Dana'
+  user: string = 'Company Owner'
 ): {
   updatedInvoice: Partial<Invoice>;
   thankYouMessage: CommunicationMessage;
@@ -451,7 +451,7 @@ export function executeVesselDelayChain(
   delayDays: number,
   revisedEta: string,
   affectedShipments: Shipment[],
-  user: string = 'Aman Dana'
+  user: string = 'Company Owner'
 ): {
   updatedShipmentIds: string[];
   alertMessages: CommunicationMessage[];

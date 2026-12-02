@@ -17,7 +17,6 @@ import {
   MessageSquare,
   BarChart3,
   Settings,
-  ExternalLink,
   X,
   Anchor,
   Truck,
@@ -94,7 +93,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const navSections: NavSection[] = [
     {
       id: 'operations',
-      title: 'Operations & Documentation',
+      title: 'Freight & Documentation',
       icon: Ship,
       items: [
         {
@@ -103,8 +102,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Compass,
           badge: 'Pack .zip',
           badgeColor: 'teal',
-          tooltip: 'Vessel Sailings, Cut-offs & 1-Click Manifest Pack',
-          roles: ['super_admin', 'operations']
+          tooltip: 'Vessel Sailings, Cut-offs & 1-Click Manifest Pack'
         },
         {
           id: 'shipments',
@@ -112,8 +110,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Ship,
           badge: activeShipmentsCount > 0 ? `${activeShipmentsCount}` : '25',
           badgeColor: 'amber',
-          tooltip: 'All Active FCL/LCL Corridors',
-          roles: ['super_admin', 'operations', 'sales']
+          tooltip: 'All Active FCL/LCL Corridors'
         },
         {
           id: 'shipping_instructions',
@@ -121,23 +118,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: FileSpreadsheet,
           badge: pendingSiCount > 0 ? `${pendingSiCount} New` : undefined,
           badgeColor: 'purple',
-          tooltip: 'Multi-Channel SI Inbox & Verification',
-          roles: ['super_admin', 'operations', 'sales']
+          tooltip: 'Multi-Channel SI Inbox & Verification'
         },
         {
           id: 'hbl',
           label: 'House B/L (HBL)',
           icon: FileText,
           badge: 'Print',
-          tooltip: 'HBL Generation & Originals Issuance',
-          roles: ['super_admin', 'operations']
+          tooltip: 'HBL Generation & Originals Issuance'
         },
         {
           id: 'mbl',
           label: 'Master B/L (MBL)',
           icon: Layers,
-          tooltip: 'Carrier Ocean Booking & Liner Releases',
-          roles: ['super_admin', 'operations']
+          tooltip: 'Carrier Ocean Booking & Liner Releases'
         },
         {
           id: 'delivery_orders',
@@ -145,16 +139,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: FileCheck,
           badge: 'DO',
           badgeColor: 'sky',
-          tooltip: 'CFS Destuffing & Empty Container Return Release',
-          roles: ['super_admin', 'operations', 'sales', 'finance']
+          tooltip: 'CFS Destuffing & Empty Container Return Release'
         },
         {
           id: 'consolidation',
           label: 'LCL Consolidation',
           icon: Boxes,
           badge: 'Groupage',
-          tooltip: 'LCL Cargo Consolidation Load Planner',
-          roles: ['super_admin', 'operations']
+          tooltip: 'LCL Cargo Consolidation Load Planner'
         }
       ]
     },
@@ -169,16 +161,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Ship,
           badge: pendingEgmCount > 0 ? `${pendingEgmCount} Due` : '7-Day',
           badgeColor: pendingEgmCount > 0 ? 'amber' : 'slate',
-          tooltip: 'ICEGATE 7-Day Sailed Manifest Filing Desk',
-          roles: ['super_admin', 'operations']
+          tooltip: 'ICEGATE 7-Day Sailed Manifest Filing Desk'
         },
         {
           id: 'import_manifest',
           label: 'Import Manifest (IGM)',
           icon: Anchor,
           badge: 'Inbound',
-          tooltip: 'Inbound Vessel IGM & Arrival Notices',
-          roles: ['super_admin', 'operations', 'finance']
+          tooltip: 'Inbound Vessel IGM & Arrival Notices'
         },
         {
           id: 'arrival_notices',
@@ -186,8 +176,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Bell,
           badge: '9-Block',
           badgeColor: 'sky',
-          tooltip: 'Import Arrival Notice Desk, Legal Clauses & Email/WA Dispatch',
-          roles: ['super_admin', 'operations', 'finance']
+          tooltip: 'Import Arrival Notice Desk, Legal Clauses & Email/WA Dispatch'
         },
         {
           id: 'tdr',
@@ -195,8 +184,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: FileSpreadsheet,
           badge: '.xlsx',
           badgeColor: 'emerald',
-          tooltip: 'Terminal Departure Report (Seafox ONBOARD LIST .xlsx)',
-          roles: ['super_admin', 'operations']
+          tooltip: 'Terminal Departure Report (Seafox ONBOARD LIST .xlsx)'
         },
         {
           id: 'cargo_manifest',
@@ -204,8 +192,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Layers,
           badge: '12-Col',
           badgeColor: 'purple',
-          tooltip: 'Slot Operator Cargo Manifest (.xlsx / .csv / .pdf)',
-          roles: ['super_admin', 'operations']
+          tooltip: 'Slot Operator Cargo Manifest (.xlsx / .csv / .pdf)'
         },
         {
           id: 'cha_tracker',
@@ -213,8 +200,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: FileCheck,
           badge: 'ICEGATE',
           badgeColor: 'teal',
-          tooltip: 'Shipping Bill & LEO Customs Clearance Tracker',
-          roles: ['super_admin', 'operations']
+          tooltip: 'Shipping Bill & LEO Customs Clearance Tracker'
         },
         {
           id: 'dangerous_goods',
@@ -222,8 +208,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Flame,
           badge: 'IMDG',
           badgeColor: 'rose',
-          tooltip: 'IMO DGD Declarations & UN Segregation Checker',
-          roles: ['super_admin', 'operations']
+          tooltip: 'IMO DGD Declarations & UN Segregation Checker'
         },
         {
           id: 'vgm',
@@ -231,8 +216,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Scale,
           badge: 'SOLAS VI',
           badgeColor: 'emerald',
-          tooltip: 'Container Verified Gross Mass (Method 1 & Method 2) & Loading Gate',
-          roles: ['super_admin', 'operations']
+          tooltip: 'Container Verified Gross Mass (Method 1 & Method 2) & Loading Gate'
         }
       ]
     },
@@ -247,22 +231,20 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Container,
           badge: 'LIVE D&D',
           badgeColor: 'teal',
-          tooltip: 'Live Container Fleet Tracking + D&D Calculations',
-          roles: ['super_admin', 'operations', 'finance']
+          tooltip: 'Live Container Fleet Tracking + D&D Calculations'
         },
         {
           id: 'trucking_jobs',
           label: 'Trucking & Drayage',
           icon: Truck,
           badge: 'LR Bilty',
-          tooltip: 'Port & CFS Drayage Trips & Lorry Receipts (LR)',
-          roles: ['super_admin', 'operations']
+          tooltip: 'Port & CFS Drayage Trips & Lorry Receipts (LR)'
         }
       ]
     },
     {
       id: 'commercial',
-      title: 'Commercial & Financials',
+      title: 'Commercial & Billing',
       icon: Receipt,
       items: [
         {
@@ -270,15 +252,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'Quotation Pipeline',
           icon: TrendingUp,
           badge: 'Funnel',
-          tooltip: 'Sales Pipeline, RFQs & Conversion Funnel',
-          roles: ['super_admin', 'sales', 'operations']
+          tooltip: 'Freight Quote Pipeline, RFQs & Conversion Funnel'
         },
         {
           id: 'quotes',
           label: 'Rates & Ocean Tariffs',
           icon: BadgePercent,
-          tooltip: 'Ocean Carrier Contracts & Surcharge Matrix',
-          roles: ['super_admin', 'sales', 'operations']
+          tooltip: 'Ocean Carrier Contracts & Surcharge Matrix'
         },
         {
           id: 'invoicing',
@@ -286,8 +266,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Receipt,
           badge: 'IRN / EWB',
           badgeColor: 'emerald',
-          tooltip: 'Tax Invoices, Debit/Credit Notes, GST E-Invoicing',
-          roles: ['super_admin', 'finance']
+          tooltip: 'Tax Invoices, Debit/Credit Notes, GST E-Invoicing'
         },
         {
           id: 'payables',
@@ -295,16 +274,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Wallet,
           badge: 'MARGIN',
           badgeColor: 'amber',
-          tooltip: 'Vendor Cost Bills & Real Job Profitability',
-          roles: ['super_admin', 'finance', 'operations']
+          tooltip: 'Vendor Cost Bills & Real Job Profitability'
         },
         {
           id: 'agent_accounting',
           label: 'Agent Accounting',
           icon: Coins,
           badge: 'D/C Note',
-          tooltip: 'Overseas Agent Settlements & Multi-Currency Ledgers',
-          roles: ['super_admin', 'finance']
+          tooltip: 'Overseas Agent Settlements & Multi-Currency Ledgers'
         }
       ]
     },
@@ -317,16 +294,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'crm',
           label: 'Party Master (CRM)',
           icon: Users,
-          tooltip: 'Shippers, Consignees, Liners & Transporters Master',
-          roles: ['super_admin', 'sales', 'operations', 'finance']
+          tooltip: 'Shippers, Consignees, Liners & Transporters Master'
         },
         {
           id: 'vault',
           label: 'Document Vault',
           icon: Archive,
           badge: 'OCR',
-          tooltip: 'Digital Document Repository & Customs OCR Files',
-          roles: ['super_admin', 'operations', 'finance']
+          tooltip: 'Digital Document Repository & Customs OCR Files'
         },
         {
           id: 'communication',
@@ -334,52 +309,25 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: MessageSquare,
           badge: 'WhatsApp',
           badgeColor: 'emerald',
-          tooltip: 'Automated WhatsApp & Email Customer Notifications',
-          roles: ['super_admin', 'operations', 'sales']
+          tooltip: 'Automated WhatsApp & Email Customer Notifications'
         },
         {
           id: 'reports',
           label: 'Reports & Analytics',
           icon: BarChart3,
-          tooltip: 'Executive MIS, Volume Trends & Profitability Reports',
-          roles: ['super_admin', 'finance', 'operations']
+          tooltip: 'Executive MIS, Volume Trends & Profitability Reports'
         },
         {
           id: 'intelligence',
           label: 'Corridor Intelligence',
           icon: Activity,
-          tooltip: 'Real-Time Port Alerts & Margin Optimization Telemetry',
-          roles: ['super_admin', 'operations', 'finance']
+          tooltip: 'Real-Time Port Alerts & Margin Optimization Telemetry'
         },
         {
           id: 'settings',
-          label: 'Settings & Admin',
+          label: 'Company Settings',
           icon: Settings,
-          tooltip: 'Branch, Tariffs, Users & System Administration',
-          roles: ['super_admin']
-        }
-      ]
-    },
-    {
-      id: 'portals',
-      title: 'Portals & External Access',
-      icon: Compass,
-      items: [
-        {
-          id: 'customer_portal',
-          label: 'Customer Portal',
-          icon: Compass,
-          badge: 'B2B',
-          badgeColor: 'emerald',
-          tooltip: 'Customer Self-Service Portal & Inward Tracking'
-        },
-        {
-          id: 'public_tracking',
-          label: 'Public Tracking',
-          icon: ExternalLink,
-          badge: '/track',
-          badgeColor: 'sky',
-          tooltip: 'Public Ocean Freight Live Milestone Tracker'
+          tooltip: 'Branch, Tariffs, Bank Details & Company Profile'
         }
       ]
     }
@@ -391,8 +339,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
     customs: true,
     fleet: true,
     commercial: true,
-    master_data: true,
-    portals: true
+    master_data: true
   });
 
   // Global ⌘B / Ctrl+B keyboard shortcut to toggle sidebar collapse

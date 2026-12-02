@@ -35,7 +35,7 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
@@ -242,9 +242,9 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
       </div>
 
       {/* Filters & Search Bar */}
-      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-wrap items-center justify-between gap-3">
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3">
         {/* Status Filter Chips */}
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-1 sm:pb-0">
+        <div className="flex flex-wrap items-center gap-1.5">
           {[
             { id: 'all', label: 'All Orders' },
             { id: 'issued', label: 'Issued (Valid)' },
@@ -279,107 +279,31 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
         </div>
       </div>
 
-      {/* Delivery Orders List */}
-      <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl overflow-hidden shadow-sm">
-        <div className="overflow-x-auto">
-          <table className="w-full text-left text-xs">
-            <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A] uppercase text-[10px] tracking-wider font-bold">
-              <tr>
-                <th className="p-3.5">DO Number & Date</th>
-                <th className="p-3.5">B/L Particulars</th>
-                <th className="p-3.5">Consignee & Deliver-To</th>
-                <th className="p-3.5">Vessel / Voyage</th>
-                <th className="p-3.5">CFS / Terminal</th>
-                <th className="p-3.5">Containers (Validity)</th>
-                <th className="p-3.5 text-center">Status</th>
-                <th className="p-3.5 text-right">Actions</th>
-              </tr>
-            </thead>
-            <tbody className="divide-y divide-[#1C2D4A]">
-              {filteredOrders.length === 0 ? (
-                <tr>
-                  <td colSpan={8} className="p-8 text-center text-[#A8A299]">
-                    <FileCheck className="w-8 h-8 text-[#6E6A64] mx-auto mb-2 opacity-50" />
-                    <p className="font-semibold text-sm text-[#F4EFE6]">No Delivery Orders Found</p>
-                    <p className="text-xs text-[#6E6A64] mt-0.5">Click "+ Issue Delivery Order" above to create one.</p>
-                  </td>
-                </tr>
-              ) : (
-                filteredOrders.map((doItem, idx) => (
-                  <tr key={`${doItem.id || doItem.doNumber}-${idx}`} className="hover:bg-[#16263F]/50 transition-colors">
-                    {/* DO Number & Date */}
-                    <td className="p-3.5">
-                      <div className="flex items-center gap-1.5">
-                        <span className="font-mono font-bold text-[#E88B2A] text-xs">
-                          {doItem.doNumber}
-                        </span>
-                      </div>
-                      <span className="text-[11px] text-[#A8A299] font-mono block mt-0.5">
-                        Date: {doItem.doDate}
+      {/* Stacked Full-Width Delivery Orders List (No Horizontal Scroll) */}
+      <div className="space-y-3">
+        {filteredOrders.length === 0 ? (
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-8 text-center text-[#A8A299]">
+            <FileCheck className="w-8 h-8 text-[#6E6A64] mx-auto mb-2 opacity-50" />
+            <p className="font-semibold text-sm text-[#F4EFE6]">No Delivery Orders Found</p>
+            <p className="text-xs text-[#6E6A64] mt-0.5">Click "+ Issue Delivery Order" above to create one.</p>
+          </div>
+        ) : (
+          filteredOrders.map((doItem, idx) => (
+            <div
+              key={`${doItem.id || doItem.doNumber}-${idx}`}
+              className="bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/45 rounded-xl p-4 shadow-sm transition-colors"
+            >
+              {/* Row Top Strip: DO # & Status + Consignee + Uniform Right-Aligned Action Bar */}
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 flex-1 min-w-0">
+                  {/* Col A: DO Number, Date & Status */}
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="font-mono font-bold text-sm text-[#E88B2A] break-all">
+                        {doItem.doNumber}
                       </span>
-                    </td>
-
-                    {/* B/L Particulars */}
-                    <td className="p-3.5">
-                      <span className="font-mono font-bold text-[#F4EFE6] block">
-                        {doItem.blNumber}
-                      </span>
-                      <span className="text-[10px] text-teal-400 font-semibold block">
-                        {doItem.destuffingType}
-                      </span>
-                    </td>
-
-                    {/* Consignee & Deliver To */}
-                    <td className="p-3.5 max-w-[200px]">
-                      <span className="font-bold text-[#F4EFE6] block truncate" title={doItem.consigneeName}>
-                        {doItem.consigneeName}
-                      </span>
-                      <span className="text-[10px] text-[#A8A299] block truncate mt-0.5" title={doItem.deliverToParty}>
-                        Bearer: {doItem.deliverToParty.split(' or bearer')[0]}
-                      </span>
-                    </td>
-
-                    {/* Vessel / Voyage */}
-                    <td className="p-3.5">
-                      <span className="font-semibold text-[#F4EFE6] block">
-                        {doItem.vesselVoyage}
-                      </span>
-                      <span className="text-[10px] text-[#A8A299] block font-mono">
-                        POD: {doItem.dischargePort} • Arr: {doItem.arrivalDate}
-                      </span>
-                    </td>
-
-                    {/* CFS / Terminal */}
-                    <td className="p-3.5">
-                      <span className="font-semibold text-[#F4EFE6] block">
-                        {doItem.cfsName.split(',')[0]}
-                      </span>
-                      <span className="text-[10px] text-[#A8A299] block">
-                        Empty to: {doItem.emptyReturnDepot.split(' ')[0]}
-                      </span>
-                    </td>
-
-                    {/* Containers & Validity */}
-                    <td className="p-3.5">
-                      <div className="space-y-1">
-                        {doItem.containers.map((c, cIdx) => (
-                          <div key={cIdx} className="flex items-center gap-1.5 font-mono text-[11px]">
-                            <span className="font-bold text-[#F4EFE6]">{c.containerNumber}</span>
-                            <span className="px-1 py-0.2 rounded bg-amber-950/60 border border-amber-800 text-[#E88B2A] text-[9px] font-bold">
-                              {c.sizeType}
-                            </span>
-                          </div>
-                        ))}
-                        <span className="text-[10px] text-emerald-400 font-semibold block">
-                          Valid Till: {doItem.validTillDate}
-                        </span>
-                      </div>
-                    </td>
-
-                    {/* Status Badge */}
-                    <td className="p-3.5 text-center">
                       <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${
+                        className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
                           doItem.status === 'Issued'
                             ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                             : doItem.status === 'Pending Charges'
@@ -391,67 +315,144 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                       >
                         {doItem.status}
                       </span>
-                    </td>
+                    </div>
+                    <span className="text-[11px] text-[#A8A299] font-mono block">
+                      DO Date: <strong className="text-[#F4EFE6]">{doItem.doDate}</strong>
+                    </span>
+                  </div>
 
-                    {/* Actions */}
-                    <td className="p-3.5 text-right">
-                      <div className="flex items-center justify-end gap-1.5">
-                        {/* Mark Delivered */}
-                        {doItem.status === 'Issued' && (
-                          <button
-                            onClick={() => handleMarkDelivered(doItem.id)}
-                            className="p-1.5 rounded-lg bg-teal-950 hover:bg-teal-900 border border-teal-800 text-teal-400 transition-colors shrink-0"
-                            title="Mark Cargo Delivered to Consignee"
-                          >
-                            <CheckCircle2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
+                  {/* Col B: Consignee & Deliver-To */}
+                  <div className="min-w-0">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">
+                      Consignee &amp; Deliver-To
+                    </span>
+                    <span className="font-bold text-xs text-[#F4EFE6] block break-words mt-0.5">
+                      {doItem.consigneeName}
+                    </span>
+                    <span className="text-[11px] text-[#A8A299] block break-words">
+                      Bearer: {doItem.deliverToParty.split(' or bearer')[0]}
+                    </span>
+                  </div>
+                </div>
 
-                        {/* Extend Validity */}
-                        {doItem.status !== 'Delivered' && (
-                          <button
-                            onClick={() => handleExtendValidity(doItem.id)}
-                            className="px-2 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] text-xs transition-colors whitespace-nowrap shrink-0"
-                            title="Extend DO Validity by 7 Days"
-                          >
-                            +7d
-                          </button>
-                        )}
+                {/* Col C: Aligned Action Buttons */}
+                <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2 shrink-0">
+                  {doItem.status === 'Issued' && (
+                    <button
+                      onClick={() => handleMarkDelivered(doItem.id)}
+                      className="h-8 px-2.5 flex items-center gap-1 rounded-lg bg-teal-950 hover:bg-teal-900 border border-teal-800 text-teal-300 text-[11px] font-semibold transition-colors whitespace-nowrap shrink-0"
+                      title="Mark Cargo Delivered to Consignee"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5 shrink-0" />
+                      <span>Delivered</span>
+                    </button>
+                  )}
 
-                        {/* WhatsApp Share */}
-                        <button
-                          onClick={() => setSelectedDoForWa(doItem)}
-                          className="p-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 border border-emerald-800 text-emerald-400 transition-colors shrink-0"
-                          title="Dispatch Delivery Order via WhatsApp to CHA/Consignee"
-                        >
-                          <Share2 className="w-3.5 h-3.5" />
-                        </button>
+                  {doItem.status !== 'Delivered' && (
+                    <button
+                      onClick={() => handleExtendValidity(doItem.id)}
+                      className="h-8 px-2.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                      title="Extend DO Validity by 7 Days"
+                    >
+                      +7d
+                    </button>
+                  )}
 
-                        {/* View / Download DO PDF — anchored rightmost for straight vertical alignment */}
-                        <button
-                          onClick={() => handleOpenDoDocument(doItem)}
-                          className={`flex items-center justify-center gap-1.5 min-w-[156px] px-2.5 py-1.5 rounded-lg font-bold text-xs transition-colors shadow-sm whitespace-nowrap shrink-0 ${
-                            doItem.status === 'Pending Charges' || !doItem.paymentCleared
-                              ? 'bg-amber-950/80 hover:bg-amber-900/90 text-amber-300 border border-amber-700/60'
-                              : 'bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628]'
-                          }`}
-                          title={doItem.status === 'Pending Charges' || !doItem.paymentCleared ? 'Charges Pending - Gate Blocked' : 'View and Download official PDF Delivery Order'}
-                        >
-                          {doItem.status === 'Pending Charges' || !doItem.paymentCleared ? (
-                            <ShieldAlert className="w-3.5 h-3.5 text-amber-400" />
-                          ) : (
-                            <Download className="w-3.5 h-3.5" />
-                          )}
-                          <span>View & Download DO</span>
-                        </button>
-                      </div>
-                    </td>
-                  </tr>
-                ))
-              )}
-            </tbody>
-          </table>
-        </div>
+                  <button
+                    onClick={() => setSelectedDoForWa(doItem)}
+                    className="h-8 flex items-center justify-center gap-1.5 min-w-[96px] px-2.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 border border-emerald-800 text-emerald-300 text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
+                    title="Dispatch Delivery Order via WhatsApp to CHA/Consignee"
+                  >
+                    <Share2 className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                    <span>WhatsApp</span>
+                  </button>
+
+                  <button
+                    onClick={() => handleOpenDoDocument(doItem)}
+                    className={`h-8 flex items-center justify-center gap-1.5 min-w-[168px] px-3 rounded-lg font-bold text-xs transition-colors shadow-sm whitespace-nowrap shrink-0 ${
+                      doItem.status === 'Pending Charges' || !doItem.paymentCleared
+                        ? 'bg-amber-950/80 hover:bg-amber-900/90 text-amber-300 border border-amber-700/60'
+                        : 'bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628]'
+                    }`}
+                    title={doItem.status === 'Pending Charges' || !doItem.paymentCleared ? 'Charges Pending - Gate Blocked' : 'View and Download official PDF Delivery Order'}
+                  >
+                    {doItem.status === 'Pending Charges' || !doItem.paymentCleared ? (
+                      <ShieldAlert className="w-3.5 h-3.5 text-amber-400 shrink-0" />
+                    ) : (
+                      <Download className="w-3.5 h-3.5 shrink-0" />
+                    )}
+                    <span>View &amp; Download DO</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Row Stacked Details Grid (Fits Inside Page Width) */}
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 pt-3">
+                {/* Block 1: B/L Particulars & Release Mode */}
+                <div className="bg-[#16263F]/65 border border-[#1C2D4A] rounded-lg p-2.5 min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">
+                    B/L Particulars
+                  </span>
+                  <span className="font-mono font-bold text-xs text-[#F4EFE6] block mt-1 break-all">
+                    {doItem.blNumber}
+                  </span>
+                  <span className="text-[11px] text-teal-400 font-semibold block">
+                    {doItem.destuffingType} • Deposit {formatINR(doItem.securityDepositINR)}
+                  </span>
+                </div>
+
+                {/* Block 2: Vessel / Voyage & Arrival */}
+                <div className="bg-[#16263F]/65 border border-[#1C2D4A] rounded-lg p-2.5 min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] flex items-center gap-1">
+                    <Ship className="w-3 h-3 text-sky-400 shrink-0" />
+                    <span>Vessel / Voyage</span>
+                  </span>
+                  <span className="font-semibold text-xs text-[#F4EFE6] block mt-1 break-words">
+                    {doItem.vesselVoyage}
+                  </span>
+                  <span className="text-[11px] text-[#A8A299] block font-mono">
+                    POD: {doItem.dischargePort} • Arr: {doItem.arrivalDate}
+                  </span>
+                </div>
+
+                {/* Block 3: CFS & Empty Return Yard */}
+                <div className="bg-[#16263F]/65 border border-[#1C2D4A] rounded-lg p-2.5 min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] flex items-center gap-1">
+                    <MapPin className="w-3 h-3 text-[#E88B2A] shrink-0" />
+                    <span>CFS / Empty Return</span>
+                  </span>
+                  <span className="font-semibold text-xs text-[#F4EFE6] block mt-1 break-words">
+                    {doItem.cfsName.split(',')[0]}
+                  </span>
+                  <span className="text-[11px] text-[#A8A299] block break-words">
+                    Empty to: {doItem.emptyReturnDepot}
+                  </span>
+                </div>
+
+                {/* Block 4: Containers & Validity */}
+                <div className="bg-[#16263F]/65 border border-[#1C2D4A] rounded-lg p-2.5 min-w-0">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] flex items-center gap-1">
+                    <Boxes className="w-3 h-3 text-emerald-400 shrink-0" />
+                    <span>Containers &amp; Validity</span>
+                  </span>
+                  <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                    {doItem.containers.map((c, cIdx) => (
+                      <span key={cIdx} className="inline-flex items-center gap-1 font-mono text-[11px]">
+                        <span className="font-bold text-[#F4EFE6]">{c.containerNumber}</span>
+                        <span className="px-1 py-0.2 rounded bg-amber-950/60 border border-amber-800 text-[#E88B2A] text-[9px] font-bold">
+                          {c.sizeType}
+                        </span>
+                      </span>
+                    ))}
+                  </div>
+                  <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
+                    Valid Till: {doItem.validTillDate}
+                  </span>
+                </div>
+              </div>
+            </div>
+          ))
+        )}
       </div>
 
       {/* WhatsApp Dispatch Modal */}
@@ -462,7 +463,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           recipientName={selectedDoForWa.consigneeName}
           phoneNumber="+91 98250 88992"
           docTitle={`Delivery Order ${selectedDoForWa.doNumber}`}
-          defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nDownload verified DO document:\nhttps://mapsnvocc.in/tracking/do/${selectedDoForWa.doNumber}\n\nWarm regards,\n*MAPS Freight Solutions Pvt Ltd, Gandhidham*`}
+          defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || 'MAPS NVOCC App'}*`}
         />
       )}
 
@@ -523,7 +524,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#0A1628] text-xs font-bold transition-all shadow-md"
               >
                 <Unlock className="w-4 h-4" />
-                <span>Manager Credit Override</span>
+                <span>Owner Credit Override</span>
               </button>
             </div>
           </div>

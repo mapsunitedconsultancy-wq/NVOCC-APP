@@ -371,24 +371,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null>(null);
 
   // ══════════════════════════════════════════════════════════════════════════
-  // USER & RBAC STATE
+  // OWNER ACCOUNT STATE
   // ══════════════════════════════════════════════════════════════════════════
   const [users] = useState<User[]>(MOCK_USERS);
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const savedUser = localStorage.getItem('maps_current_user');
     if (savedUser) {
       try {
-        return JSON.parse(savedUser);
+        const parsed = JSON.parse(savedUser);
+        const personalName = /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test((parsed.name || '').trim());
+        const normalized: User = {
+          ...parsed,
+          role: 'owner',
+          name: personalName ? 'Shipping Company Owner' : (parsed.name || 'Shipping Company Owner'),
+          title: (!parsed.title || /super\s*admin|operations|finance|sales|director/i.test(parsed.title)) ? 'Shipping Company Owner' : parsed.title,
+          department: (!parsed.department || /operations|finance|sales/i.test(parsed.department)) ? 'Executive Ownership' : parsed.department,
+          avatar: personalName ? 'OW' : (parsed.avatar || 'OW')
+        };
+        return normalized;
       } catch {
         // fallback
       }
     }
-    const savedRole = localStorage.getItem('maps_user_role') as UserRole;
-    if (savedRole) {
-      const found = MOCK_USERS.find(u => u.role === savedRole);
-      if (found) return found;
-    }
-    return MOCK_USERS[0]; // Aman Dana (Super Admin)
+    return MOCK_USERS[0];
   });
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -450,7 +455,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Parameterized or explicit paths
     if (typeof window !== 'undefined' && window.location.pathname && window.location.pathname !== '/') {
       // SECURED ROUTE GUARD: If unauthenticated, redirect /dashboard and internal views to /login
-      if (!hasSession && initialRoute.view !== 'public_tracking' && initialRoute.view !== 'ccontrol_public' && initialRoute.view !== 'register' && initialRoute.view !== 'login') {
+      if (!hasSession && initialRoute.view !== 'register' && initialRoute.view !== 'login') {
         return 'login';
       }
       return initialRoute.view;
@@ -490,7 +495,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setActiveView = useCallback((action: string | ((prev: string) => string)) => {
     setActiveViewState(prev => {
       const nextView = typeof action === 'function' ? action(prev) : action;
-      if (nextView !== prev && nextView !== 'shipments' && nextView !== 'public_tracking' && nextView !== 'ccontrol_public') {
+      if (nextView !== prev && nextView !== 'shipments') {
         setViewParamState(undefined);
       }
       return nextView;
@@ -529,7 +534,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const hasSession = Boolean(localStorage.getItem('maps_supabase_session'));
 
       // If user presses back button to an internal route while signed out:
-      if (!hasSession && route.view !== 'login' && route.view !== 'register' && route.view !== 'public_tracking' && route.view !== 'ccontrol_public') {
+      if (!hasSession && route.view !== 'login' && route.view !== 'register') {
         isPopStateRef.current = true;
         setActiveViewState('login');
         setViewParamState(undefined);
@@ -593,12 +598,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Profile Updated', 'Account settings and preferences saved successfully.');
   };
 
-  const switchUserRole = (role: UserRole) => {
-    const match = users.find(u => u.role === role) || users[0];
-    setCurrentUser(match);
-    localStorage.setItem('maps_user_role', role);
-    localStorage.setItem('maps_current_user', JSON.stringify(match));
-    showToast('info', `Switched Role to ${match.title}`, `Now logged in as ${match.name} (${role.toUpperCase()})`);
+  const switchUserRole = (_role: UserRole) => {
+    const ownerProfile = users[0];
+    setCurrentUser(ownerProfile);
+    localStorage.setItem('maps_user_role', 'owner');
+    localStorage.setItem('maps_current_user', JSON.stringify(ownerProfile));
   };
 
   // Company Seal state (persisted in localStorage and linked to user/firm)
@@ -633,6 +637,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const isPersonalName = (val?: string) => {
       if (!val || !val.trim()) return true;
       const trimmed = val.trim();
+      if (/^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(trimmed)) return true;
       if (/utsav\s*panchal/i.test(trimmed)) return true;
       if (userFullName && trimmed.toLowerCase() === userFullName.trim().toLowerCase()) return true;
       return false;
@@ -640,10 +645,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const hadPersonalLegal = isPersonalName(merged.legalName);
     if (hadPersonalLegal) {
-      merged.legalName = 'MAPS NVOCC App';
+      merged.legalName = FIRM_DETAILS.legalName;
     }
     if (isPersonalName(merged.tradeName)) {
-      merged.tradeName = 'MAPS NVOCC App';
+      merged.tradeName = FIRM_DETAILS.tradeName;
     }
     if (hadPersonalLegal || !merged.registeredAddress || /utsav/i.test(merged.registeredAddress)) {
       merged.registeredAddress = FIRM_DETAILS.registeredAddress;
@@ -681,7 +686,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (!isAuthenticated) {
       // When unauthenticated, internal routes must be redirected to /login
-      if (activeView !== 'login' && activeView !== 'register' && activeView !== 'public_tracking' && activeView !== 'ccontrol_public') {
+      if (activeView !== 'login' && activeView !== 'register') {
         setActiveView('login');
       }
     } else {
@@ -1605,9 +1610,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'Draft',
       shippersLoadCountSeal: true,
       saidToContain: true,
-      carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
-      asAgentsCarrier: 'MAPS FREIGHT SOLUTIONS',
-      signatoryName: 'Aman Dana',
+      carrierName: firmDetails.legalName || 'MAPS NVOCC App',
+      asAgentsCarrier: firmDetails.tradeName || firmDetails.legalName || 'MAPS NVOCC App',
+      signatoryName: firmDetails.legalName || 'MAPS NVOCC App',
       containers: si.parsedData.containers?.map(c => ({
         containerNumber: c.containerNumber,
         containerType: c.sizeType || '20GP',

@@ -79,7 +79,7 @@ test('Shipment Creation Chain auto-generates linked HBL and Invoice', () => {
     status: 'booked',
     statusLabel: 'Booked',
     createdDate: '16 Oct 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Company Owner',
     shipperId: 'p-1',
     shipperName: 'Krishna Ceramics Ltd',
     shipperAddress: 'Morbi Industrial Zone, Gujarat',

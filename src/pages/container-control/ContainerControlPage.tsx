@@ -57,7 +57,6 @@ import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewMod
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
 import { BulkImportContainersModal } from '../../components/container-control/BulkImportContainersModal';
 import { ContainerInvoiceModal } from '../../components/container-control/ContainerInvoiceModal';
-import { PublicContainerTrackingView } from '../../components/container-control/PublicContainerTrackingView';
 
 export const ContainerControlPage: React.FC = () => {
   const {
@@ -98,7 +97,6 @@ export const ContainerControlPage: React.FC = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [selectedContainerForLifecycle, setSelectedContainerForLifecycle] = useState<ManagedContainer | null>(null);
-  const [selectedContainerForPublic, setSelectedContainerForPublic] = useState<string | null>(null);
   const [selectedContainerForWa, setSelectedContainerForWa] = useState<ManagedContainer | null>(null);
   const [selectedInvoiceForView, setSelectedInvoiceForView] = useState<any | null>(null);
 
@@ -237,16 +235,6 @@ export const ContainerControlPage: React.FC = () => {
       freeTimeDays: dndCustomFreeDays
     });
   }, [dndCarrier, dndEquip, dndTotalDays, dndCustomFreeDays]);
-
-  // If public tracking preview is open
-  if (selectedContainerForPublic) {
-    return (
-      <PublicContainerTrackingView
-        containerNumber={selectedContainerForPublic}
-        onBack={() => setSelectedContainerForPublic(null)}
-      />
-    );
-  }
 
   return (
     <div className="space-y-5 text-xs">
@@ -774,15 +762,6 @@ export const ContainerControlPage: React.FC = () => {
                                 title="Send Real-time WhatsApp Demurrage Alert to Shipper"
                               >
                                 <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
-                              </button>
-
-                              {/* Public Tracking Client Link */}
-                              <button
-                                onClick={() => setSelectedContainerForPublic(c.containerNumber)}
-                                className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-400 border border-[#26395A] transition-colors"
-                                title="Open Client Self-Service Tracking Page (/ccontrol)"
-                              >
-                                <ExternalLink className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </td>
@@ -1969,18 +1948,7 @@ export const ContainerControlPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex justify-between items-center pt-3 border-t border-[#1C2D4A]">
-              <button
-                onClick={() => {
-                  setSelectedContainerForPublic(selectedContainerForLifecycle.containerNumber);
-                  setSelectedContainerForLifecycle(null);
-                }}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded bg-[#16263F] hover:bg-[#1E3558] text-xs font-semibold text-sky-400 border border-[#26395A]"
-              >
-                <ExternalLink className="w-3.5 h-3.5" />
-                <span>Open Public Tracking Client View</span>
-              </button>
-
+            <div className="flex justify-end items-center pt-3 border-t border-[#1C2D4A]">
               <button
                 onClick={() => setSelectedContainerForLifecycle(null)}
                 className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"

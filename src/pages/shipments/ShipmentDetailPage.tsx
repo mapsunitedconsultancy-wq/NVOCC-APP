@@ -295,24 +295,13 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
           <button
             onClick={() => {
-              setWaMessage(`Dear ${shipment.shipperName}, your shipment ${shipment.id} on vessel ${shipment.vesselName} is currently ${shipment.statusLabel}. Live tracking: https://mapsfreight.com/track/${shipment.id}`);
+              setWaMessage(`Dear ${shipment.shipperName}, your shipment ${shipment.id} on vessel ${shipment.vesselName} is currently ${shipment.statusLabel}.`);
               setShowWhatsAppBox(true);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-400 border border-emerald-800/60 transition-colors"
           >
             <MessageSquare className="w-3.5 h-3.5" />
             WhatsApp Update
-          </button>
-
-          <button
-            onClick={() => {
-              setActiveView('public_tracking');
-              setViewParam(shipment.id);
-            }}
-            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-400 border border-[#26395A] transition-colors"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-            Track Link
           </button>
         </div>
       </div>
@@ -1066,9 +1055,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <span className="font-bold text-sm text-[#F4EFE6]">Immutable Change History</span>
           <div className="space-y-2">
             {[
-              { d: '15 Oct 10:15', u: 'Utsav Panchal', act: 'Container seal KL789412 verified with port gate' },
-              { d: '14 Oct 16:40', u: 'Seema Dana', act: 'Recorded payment of ₹2,75,317 against linked invoice' },
-              { d: '12 Oct 08:20', u: 'Aman Dana', act: 'HBL MAPS-HBL-240342-01 issued and digitally signed' }
+              { d: '15 Oct 10:15', u: 'Port Verification Desk', act: 'Container seal KL789412 verified with port gate' },
+              { d: '14 Oct 16:40', u: 'Accounts Desk', act: 'Recorded payment of ₹2,75,317 against linked invoice' },
+              { d: '12 Oct 08:20', u: 'Company Owner', act: 'HBL MAPS-HBL-240342-01 issued and digitally signed' }
             ].map((aud, i) => (
               <div key={i} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex justify-between">
                 <div>

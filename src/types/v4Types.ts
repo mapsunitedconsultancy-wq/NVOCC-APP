@@ -139,7 +139,7 @@ export interface SalesQuotation {
   marginINR: number;
   validTill: string;
   requiredByDate: string;
-  salesPerson: 'Rahul Sharma' | 'Utsav Joshi' | 'Seema Patel' | 'Aman Dana';
+  salesPerson: string;
   stage: 'RFQ Received' | 'Quote Drafted' | 'Sent to Customer' | 'Negotiating' | 'Won' | 'Lost' | 'Expired';
   lossReason?: 'Rate Too High' | 'Transit Time' | 'No Space / Equipment' | 'Customer Delayed' | 'Competitor Won';
   ageDays: number;
@@ -256,7 +256,7 @@ export interface ApprovalRule {
   conditionDescription: string;
   thresholdType: 'PERCENT' | 'AMOUNT' | 'FLAG';
   thresholdValue: number;
-  requiredRole: 'operations' | 'finance' | 'super_admin';
+  requiredRole: 'owner';
   isActive: boolean;
 }
 
@@ -269,7 +269,7 @@ export interface ApprovalRequest {
   entityReference: string;
   requestedBy: string;
   requestedAt: string;
-  requiredRole: 'operations' | 'finance' | 'super_admin';
+  requiredRole: 'owner';
   status: 'Pending' | 'Approved' | 'Rejected';
   amountOrPercent?: number;
   reason: string;

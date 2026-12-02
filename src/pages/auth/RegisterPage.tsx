@@ -497,9 +497,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
     try {
       const result = await saveFirmDetails(payload, {
-        fullName: fullName.trim() || 'Director',
+        fullName: fullName.trim() || 'Company Owner',
         phone: payload.phone,
-        role: 'super_admin'
+        role: 'owner'
       });
 
       if (!result.success) {
@@ -538,12 +538,12 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
       // Update AppContext user
       updateCurrentUser({
-        name: fullName.trim() || 'Director',
+        name: fullName.trim() || 'Company Owner',
         email,
         phone: payload.phone,
-        role: 'super_admin',
-        title: 'Managing Director / Super Admin',
-        department: 'Executive Management',
+        role: 'owner',
+        title: 'Shipping Company Owner',
+        department: 'Executive Ownership',
         onboardingCompleted: true
       });
 
@@ -763,7 +763,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                 {/* Mandatory Full Legal Name */}
                 <div>
                   <label className="block text-xs font-medium text-[#C5BFA9] mb-1.5">
-                    Full Legal Name of Principal Director / Admin *
+                    Full Legal Name of Company Owner *
                   </label>
                   <div className="relative">
                     <User className="w-4 h-4 absolute left-3.5 top-1/2 -translate-y-1/2 text-[#6E6A64]" />
@@ -772,7 +772,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       required
                       value={fullName}
                       onChange={e => setFullName(e.target.value)}
-                      placeholder="e.g. Aman Dana"
+                      placeholder="e.g. Owner Full Legal Name"
                       className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl pl-10 pr-3 py-2.5 text-xs text-[#F4EFE6] placeholder-[#556379] focus:outline-hidden"
                     />
                   </div>
@@ -1346,7 +1346,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                   COMPLIANCE VERIFIED & ACTIVATED
                 </span>
                 <h2 className="text-3xl font-black font-display text-[#F4EFE6] mt-3">
-                  Welcome aboard, {fullName || 'Director'}!
+                  Welcome aboard, {fullName || 'Owner'}!
                 </h2>
                 <p className="text-sm text-[#A8A299] mt-2 max-w-md mx-auto">
                   <strong className="text-white">{firmLegalName || 'Your Firm'}</strong> is now officially registered. Email identity, unique phone, and GSTIN compliance verified.
@@ -1356,8 +1356,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
               {/* Firm Summary Card */}
               <div className="p-4 bg-[#081220] border border-[#21375B] rounded-2xl text-left max-w-md mx-auto space-y-2 text-xs">
                 <div className="flex justify-between border-b border-[#16263F] pb-2">
-                  <span className="text-[#A8A299]">Operating Persona:</span>
-                  <span className="font-bold text-[#E88B2A]">Managing Director / Super Admin</span>
+                  <span className="text-[#A8A299]">Account Access:</span>
+                  <span className="font-bold text-[#E88B2A]">Shipping Company Owner</span>
                 </div>
                 <div className="flex justify-between border-b border-[#16263F] pb-2">
                   <span className="text-[#A8A299]">Registered Email:</span>
