@@ -801,10 +801,10 @@ export const SettingsPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
-              { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Headquarter Desk', address: 'Plot 45-48, Sector 9, Gandhidham, Kutch, Gujarat - 370201', ops: 'Owner Head Office', gstin: '24AABCM9012E1Z8' },
-              { code: 'MUN-PT', name: 'Mundra Port Terminal Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Terminal Desk', gstin: '24AABCM9012E1Z8' },
-              { code: 'IXY-PT', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: '24AABCM9012E1Z8' },
-              { code: 'JNPT-PT', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '27AABCM9012E1Z5' }
+              { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Financial HQ', address: 'Plot 45-48, Sector 9, Gandhidham, Kutch, Gujarat - 370201', ops: 'Executive Head Office', gstin: '24AABCM9012E1Z8' },
+              { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: '24AABCM9012E1Z8' },
+              { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: '24AABCM9012E1Z8' },
+              { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '27AABCM9012E1Z5' }
             ].map(b => (
               <div key={b.code} className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2">
                 <div className="flex items-center justify-between">
@@ -830,22 +830,22 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Owner Policy &amp; Authorization Gates</span>
-              <p className="text-[11px] text-[#A8A299]">Enforce company owner authorization before high-risk maritime actions execute</p>
+              <span className="font-bold text-sm text-[#F4EFE6]">Automated Multi-Level Approval Chains (RBAC)</span>
+              <p className="text-[11px] text-[#A8A299]">Enforce policy gates before high-risk maritime operations execute</p>
             </div>
             <button
-              onClick={() => showToast('success', 'Policy Saved', 'Owner authorization policy updated.')}
+              onClick={() => showToast('success', 'Policy Saved', 'Approval matrix updated.')}
               className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
             >
-              Save Policy
+              Save Approval Policy
             </button>
           </div>
 
           <div className="space-y-3">
             {[
-              { title: 'Credit Limit Exception Approval', desc: 'Required when shipper booking value exceeds established trade credit threshold (>₹10,00,000)', approver: 'Shipping Company Owner', defaultAuto: false },
-              { title: 'Delivery Order (DO) Release Waiver', desc: 'Allows releasing DO without ocean freight invoice clearance or unendorsed HBL', approver: 'Company Owner (Legal Lock)', defaultAuto: false },
-              { title: 'Carrier Demurrage & Detention Tariff Discount', desc: 'Discounts on accrued container detention exceeding 15% of standard carrier daily slab', approver: 'Shipping Company Owner', defaultAuto: false },
+              { title: 'Credit Limit Exception Approval', desc: 'Required when shipper booking value exceeds established trade credit threshold (>₹10,00,000)', approver: 'Super Admin or Finance Director', defaultAuto: false },
+              { title: 'Delivery Order (DO) Release Waiver', desc: 'Allows releasing DO without ocean freight invoice clearance or unendorsed HBL', approver: 'Super Admin Only (Legal Lock)', defaultAuto: false },
+              { title: 'Carrier Demurrage & Detention Tariff Discount', desc: 'Discounts on accrued container detention exceeding 15% of standard carrier daily slab', approver: 'Operations Head', defaultAuto: false },
               { title: 'Dangerous Goods (IMDG) Port Gate-In Clearance', desc: 'Mandatory verification of signed IMO Dangerous Goods Declaration prior to terminal gate pass', approver: 'Hazmat Compliance Officer', defaultAuto: true }
             ].map((chain, idx) => (
               <div key={idx} className="p-3 bg-[#16263F] border border-[#26395A] rounded-xl flex items-center justify-between gap-4">

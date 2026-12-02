@@ -371,7 +371,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null>(null);
 
   // ══════════════════════════════════════════════════════════════════════════
-  // OWNER ACCOUNT STATE
+  // USER & RBAC STATE
   // ══════════════════════════════════════════════════════════════════════════
   const [users] = useState<User[]>(MOCK_USERS);
   const [currentUser, setCurrentUser] = useState<User>(() => {
@@ -379,21 +379,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (savedUser) {
       try {
         const parsed = JSON.parse(savedUser);
+        const normalizedRole: UserRole =
+          parsed.role === 'operations' || parsed.role === 'finance' || parsed.role === 'sales' || parsed.role === 'customer' || parsed.role === 'super_admin'
+            ? parsed.role
+            : 'super_admin';
         const personalName = /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test((parsed.name || '').trim());
-        const normalized: User = {
+        const fallbackRoleUser = MOCK_USERS.find(u => u.role === normalizedRole) || MOCK_USERS[0];
+        return {
+          ...fallbackRoleUser,
           ...parsed,
-          role: 'owner',
-          name: personalName ? 'Shipping Company Owner' : (parsed.name || 'Shipping Company Owner'),
-          title: (!parsed.title || /super\s*admin|operations|finance|sales|director/i.test(parsed.title)) ? 'Shipping Company Owner' : parsed.title,
-          department: (!parsed.department || /operations|finance|sales/i.test(parsed.department)) ? 'Executive Ownership' : parsed.department,
-          avatar: personalName ? 'OW' : (parsed.avatar || 'OW')
+          role: normalizedRole,
+          name: personalName || parsed.name === 'Shipping Company Owner' ? fallbackRoleUser.name : (parsed.name || fallbackRoleUser.name),
+          title: (!parsed.title || parsed.title === 'Shipping Company Owner') ? fallbackRoleUser.title : parsed.title,
+          department: (!parsed.department || parsed.department === 'Executive Ownership') ? fallbackRoleUser.department : parsed.department,
+          avatar: personalName || parsed.avatar === 'OW' ? fallbackRoleUser.avatar : (parsed.avatar || fallbackRoleUser.avatar),
         };
-        return normalized;
       } catch {
         // fallback
       }
     }
-    return MOCK_USERS[0];
+    const savedRole = localStorage.getItem('maps_user_role') as UserRole;
+    if (savedRole) {
+      const found = MOCK_USERS.find(u => u.role === savedRole);
+      if (found) return found;
+    }
+    return MOCK_USERS[0]; // Super Admin
   });
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -455,7 +465,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Parameterized or explicit paths
     if (typeof window !== 'undefined' && window.location.pathname && window.location.pathname !== '/') {
       // SECURED ROUTE GUARD: If unauthenticated, redirect /dashboard and internal views to /login
-      if (!hasSession && initialRoute.view !== 'register' && initialRoute.view !== 'login') {
+      if (!hasSession && initialRoute.view !== 'public_tracking' && initialRoute.view !== 'ccontrol_public' && initialRoute.view !== 'register' && initialRoute.view !== 'login') {
         return 'login';
       }
       return initialRoute.view;
@@ -495,7 +505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setActiveView = useCallback((action: string | ((prev: string) => string)) => {
     setActiveViewState(prev => {
       const nextView = typeof action === 'function' ? action(prev) : action;
-      if (nextView !== prev && nextView !== 'shipments') {
+      if (nextView !== prev && nextView !== 'shipments' && nextView !== 'public_tracking' && nextView !== 'ccontrol_public') {
         setViewParamState(undefined);
       }
       return nextView;
@@ -534,7 +544,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const hasSession = Boolean(localStorage.getItem('maps_supabase_session'));
 
       // If user presses back button to an internal route while signed out:
-      if (!hasSession && route.view !== 'login' && route.view !== 'register') {
+      if (!hasSession && route.view !== 'login' && route.view !== 'register' && route.view !== 'public_tracking' && route.view !== 'ccontrol_public') {
         isPopStateRef.current = true;
         setActiveViewState('login');
         setViewParamState(undefined);
@@ -598,11 +608,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Profile Updated', 'Account settings and preferences saved successfully.');
   };
 
-  const switchUserRole = (_role: UserRole) => {
-    const ownerProfile = users[0];
-    setCurrentUser(ownerProfile);
-    localStorage.setItem('maps_user_role', 'owner');
-    localStorage.setItem('maps_current_user', JSON.stringify(ownerProfile));
+  const switchUserRole = (role: UserRole) => {
+    const match = users.find(u => u.role === role) || users[0];
+    setCurrentUser(match);
+    localStorage.setItem('maps_user_role', role);
+    localStorage.setItem('maps_current_user', JSON.stringify(match));
+    showToast('info', `Switched Role to ${match.title}`, `Active workspace role: ${role.replace('_', ' ').toUpperCase()}`);
   };
 
   // Company Seal state (persisted in localStorage and linked to user/firm)
@@ -686,7 +697,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (!isAuthenticated) {
       // When unauthenticated, internal routes must be redirected to /login
-      if (activeView !== 'login' && activeView !== 'register') {
+      if (activeView !== 'login' && activeView !== 'register' && activeView !== 'public_tracking' && activeView !== 'ccontrol_public') {
         setActiveView('login');
       }
     } else {

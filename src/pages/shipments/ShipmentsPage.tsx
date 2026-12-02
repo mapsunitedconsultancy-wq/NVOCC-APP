@@ -378,13 +378,15 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          <button
-                            onClick={() => deleteShipment(shipment.id)}
-                            className="p-1 rounded hover:bg-rose-950 text-[#6E6A64] hover:text-rose-400 shrink-0"
-                            title="Delete Shipment"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {currentUser.role === 'super_admin' && (
+                            <button
+                              onClick={() => deleteShipment(shipment.id)}
+                              className="p-1 rounded hover:bg-rose-950 text-[#6E6A64] hover:text-rose-400 shrink-0"
+                              title="Delete (Super Admin)"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                           <button
                             onClick={() => onSelectShipment(shipment.id)}
                             className="p-1 rounded hover:bg-[#1D3251] text-[#A8A299] hover:text-[#F4EFE6] shrink-0"

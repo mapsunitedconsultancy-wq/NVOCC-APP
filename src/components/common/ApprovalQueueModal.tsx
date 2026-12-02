@@ -25,13 +25,14 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   const { approvalRequests, decideApprovalRequest, currentUser } = useApp();
 
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
-  const [filterRole, setFilterRole] = useState<'ALL' | 'PENDING'>('PENDING');
+  const [filterRole, setFilterRole] = useState<'ALL' | 'MINE'>('MINE');
 
   if (!isOpen) return null;
 
   const relevantRequests = approvalRequests.filter(req => {
-    if (filterRole === 'PENDING') {
-      return req.status === 'Pending';
+    if (filterRole === 'MINE') {
+      if (currentUser.role === 'super_admin') return true;
+      return req.requiredRole === currentUser.role;
     }
     return true;
   });
@@ -58,7 +59,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                 </span>
               </h2>
               <p className="text-xs text-[#A8A299]">
-                Authorized account: <strong className="text-[#E88B2A]">Company Owner</strong> ({currentUser.name})
+                Authorized role: <strong className="text-[#E88B2A] uppercase">{currentUser.role.replace('_', ' ')}</strong> ({currentUser.name})
               </p>
             </div>
           </div>
@@ -75,12 +76,12 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
         <div className="px-5 py-2.5 bg-[#0A1628] border-b border-[#1C2D4A] flex items-center justify-between text-xs">
           <div className="flex gap-2">
             <button
-              onClick={() => setFilterRole('PENDING')}
+              onClick={() => setFilterRole('MINE')}
               className={`px-3 py-1 rounded-md font-semibold transition-colors ${
-                filterRole === 'PENDING' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+                filterRole === 'MINE' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
               }`}
             >
-              Pending Owner Review
+              Actionable by My Role
             </button>
             <button
               onClick={() => setFilterRole('ALL')}

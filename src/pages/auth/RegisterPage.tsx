@@ -497,9 +497,9 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
     try {
       const result = await saveFirmDetails(payload, {
-        fullName: fullName.trim() || 'Company Owner',
+        fullName: fullName.trim() || 'Super Admin',
         phone: payload.phone,
-        role: 'owner'
+        role: 'super_admin'
       });
 
       if (!result.success) {
@@ -538,12 +538,12 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
 
       // Update AppContext user
       updateCurrentUser({
-        name: fullName.trim() || 'Company Owner',
+        name: fullName.trim() || 'Super Admin',
         email,
         phone: payload.phone,
-        role: 'owner',
-        title: 'Shipping Company Owner',
-        department: 'Executive Ownership',
+        role: 'super_admin',
+        title: 'Managing Director / Super Admin',
+        department: 'Executive Management',
         onboardingCompleted: true
       });
 

@@ -303,6 +303,17 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <MessageSquare className="w-3.5 h-3.5" />
             WhatsApp Update
           </button>
+
+          <button
+            onClick={() => {
+              setActiveView('public_tracking');
+              setViewParam(shipment.id);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-400 border border-[#26395A] transition-colors"
+          >
+            <ExternalLink className="w-3.5 h-3.5" />
+            Track Link
+          </button>
         </div>
       </div>
 

@@ -13,7 +13,9 @@ import {
   DollarSign,
   AlertTriangle,
   ChevronDown,
+  Shield,
   ShieldAlert,
+  UserCheck,
   Menu,
   User,
   Settings,
@@ -48,6 +50,7 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const {
     currentUser,
+    switchUserRole,
     theme,
     toggleTheme,
     density,
@@ -63,6 +66,7 @@ export const Header: React.FC<HeaderProps> = ({
 
   const pendingApprovalsCount = approvalRequests ? approvalRequests.filter(r => r.status === 'Pending').length : 0;
 
+  const [showRoleMenu, setShowRoleMenu] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showSearchResults, setShowSearchResults] = useState(false);
@@ -76,6 +80,7 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const searchRef = useRef<HTMLDivElement>(null);
+  const roleRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
 
   // Close popups on click outside
@@ -83,6 +88,9 @@ export const Header: React.FC<HeaderProps> = ({
     const handleClickOutside = (e: MouseEvent) => {
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
         setShowSearchResults(false);
+      }
+      if (roleRef.current && !roleRef.current.contains(e.target as Node)) {
+        setShowRoleMenu(false);
       }
       if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
         setShowAccountMenu(false);
@@ -103,6 +111,14 @@ export const Header: React.FC<HeaderProps> = ({
         (s.hblNo && s.hblNo.toLowerCase().includes(universalSearch.toLowerCase()))
       ).slice(0, 5)
     : [];
+
+  const roles: { role: UserRole; label: string; desc: string }[] = [
+    { role: 'super_admin', label: 'Super Admin', desc: 'Full system, approvals & financial control' },
+    { role: 'operations', label: 'Operations', desc: 'Shipments, HBLs, manifests & container ops' },
+    { role: 'finance', label: 'Finance', desc: 'Tax invoices, agent ledgers & payments' },
+    { role: 'sales', label: 'Sales', desc: 'Quotes, tariffs, CRM & commercial pipeline' },
+    { role: 'customer', label: 'Customer (Krishna Ceramics)', desc: 'External shipper self-service portal' }
+  ];
 
   return (
     <div className="sticky top-0 z-30 shrink-0">
@@ -143,6 +159,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
         {/* Fast Action Buttons (Desktop) */}
+        {currentUser.role !== 'customer' && (
         <div className="hidden lg:flex items-center gap-1.5 mr-1">
           <button
             onClick={onOpenNewShipment}
@@ -177,6 +194,7 @@ export const Header: React.FC<HeaderProps> = ({
             <span>Invoice</span>
           </button>
         </div>
+        )}
 
         {/* Live System Clock Pill */}
         <div
@@ -187,6 +205,57 @@ export const Header: React.FC<HeaderProps> = ({
           <span>{formatDateStandard(liveNow)}</span>
           <span className="text-[#6E6A64]">•</span>
           <span className="text-emerald-400 tabular-nums">{formatSystemTime(liveNow, true)}</span>
+        </div>
+
+        {/* Role Switcher Pill */}
+        <div ref={roleRef} className="relative">
+          <button
+            onClick={() => setShowRoleMenu(!showRoleMenu)}
+            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/50 transition-colors"
+            title="Switch Active Workspace Role (RBAC)"
+          >
+            <Shield className="w-3.5 h-3.5 text-[#E88B2A]" />
+            <span className="capitalize font-semibold text-[#F4EFE6] hidden md:inline">
+              {currentUser.role.replace('_', ' ')}
+            </span>
+            <ChevronDown className="w-3.5 h-3.5 text-[#A8A299]" />
+          </button>
+
+          {showRoleMenu && (
+            <div className="absolute right-0 mt-2 w-72 bg-[#0F1D33] border border-[#26395A] rounded-xl shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-100">
+              <div className="px-3 py-2 border-b border-[#1C2D4A] mb-1">
+                <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">
+                  Role-Based Access Control (RBAC)
+                </span>
+                <p className="text-[11px] text-[#F4EFE6] font-medium mt-0.5">Switch active workspace role:</p>
+              </div>
+              <div className="space-y-1">
+                {roles.map(r => (
+                  <button
+                    key={r.role}
+                    onClick={() => {
+                      switchUserRole(r.role);
+                      setShowRoleMenu(false);
+                      if (r.role === 'customer') {
+                        setActiveView('customer_portal');
+                      }
+                    }}
+                    className={`w-full text-left p-2 rounded-lg text-xs transition-colors flex items-start gap-2.5 ${
+                      currentUser.role === r.role
+                        ? 'bg-[#E88B2A]/15 text-[#E88B2A] border border-[#E88B2A]/30'
+                        : 'hover:bg-[#16263F] text-slate-300'
+                    }`}
+                  >
+                    <UserCheck className={`w-4 h-4 shrink-0 mt-0.5 ${currentUser.role === r.role ? 'text-[#E88B2A]' : 'text-[#6E6A64]'}`} />
+                    <div>
+                      <div className="font-semibold text-[#F4EFE6]">{r.label}</div>
+                      <div className="text-[10px] text-[#A8A299]">{r.desc}</div>
+                    </div>
+                  </button>
+                ))}
+              </div>
+            </div>
+          )}
         </div>
 
         {/* Unified Approvals Queue Gatekeeper */}
@@ -254,14 +323,14 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="text-xs font-bold text-[#F4EFE6] leading-tight group-hover:text-[#E88B2A] transition-colors truncate max-w-[125px]">
                 {currentUser.name}
               </div>
-              <div className="text-[10px] text-[#A8A299] font-medium truncate max-w-[125px]">
-                Company Owner
+              <div className="text-[10px] text-[#A8A299] font-medium capitalize truncate max-w-[125px]">
+                {currentUser.role.replace('_', ' ')}
               </div>
             </div>
 
             <div className="relative">
               <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#E88B2A] to-[#B06010] text-slate-950 font-black text-xs flex items-center justify-center shadow-md shadow-[#E88B2A]/20">
-                {currentUser.avatar || 'OW'}
+                {currentUser.avatar || 'SA'}
               </div>
               <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 border border-[#0A1628]" />
             </div>
@@ -276,15 +345,15 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="p-3 bg-[#08101E] border border-[#16263F] rounded-xl mb-2">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#E88B2A] to-[#B06010] text-slate-950 font-black text-sm flex items-center justify-center shrink-0 shadow-md">
-                    {currentUser.avatar || 'OW'}
+                    {currentUser.avatar || 'SA'}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <h3 className="font-bold text-xs text-[#F4EFE6] truncate">
                         {currentUser.name}
                       </h3>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 shrink-0">
-                        Owner
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 capitalize shrink-0">
+                        {currentUser.role.replace('_', ' ')}
                       </span>
                     </div>
                     <p className="text-[11px] text-[#A8A299] truncate">{currentUser.email}</p>
@@ -360,8 +429,22 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
               </div>
 
-              {/* Sign Out */}
-              <div className="pt-2 mt-2 border-t border-[#1C2D4A]">
+              {/* Role Switcher Drawer Accordion & Sign Out */}
+              <div className="pt-2 mt-2 border-t border-[#1C2D4A] space-y-1.5">
+                <button
+                  onClick={() => {
+                    setShowAccountMenu(false);
+                    setShowRoleMenu(true);
+                  }}
+                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-amber-300 bg-amber-950/30 hover:bg-amber-950/50 border border-amber-900/50 transition-colors cursor-pointer"
+                >
+                  <span className="flex items-center gap-2 font-semibold">
+                    <Shield className="w-3.5 h-3.5" />
+                    <span>Switch Active Role (RBAC)</span>
+                  </span>
+                  <ChevronDown className="w-3.5 h-3.5" />
+                </button>
+
                 <button
                   onClick={() => {
                     setShowAccountMenu(false);

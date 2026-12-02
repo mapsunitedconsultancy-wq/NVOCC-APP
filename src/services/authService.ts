@@ -512,7 +512,7 @@ export async function saveFirmDetails(
             onboardingCompleted: true, // EXPLICITLY MARKED COMPLETE ONLY HERE AT STEP 4
             full_name: userMetadata?.fullName || stagedReg?.fullName,
             phone: normalizedPayload.phone,
-            role: 'owner',
+            role: userMetadata?.role || 'super_admin',
           },
         });
       } catch (sbErr) {
@@ -568,10 +568,11 @@ export async function syncUserToDatabase(
     const isLegacyPerson = (val?: string) =>
       Boolean(val && /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(val.trim()));
 
-    const rawName = meta.full_name || user.name || email.split('@')[0] || 'Shipping Company Owner';
-    const name = isLegacyPerson(rawName) ? 'Shipping Company Owner' : rawName;
+    const rawName = meta.full_name || user.name || email.split('@')[0] || 'Super Admin';
+    const name = isLegacyPerson(rawName) ? 'Super Admin' : rawName;
     const phone = meta.phone || user.phone || firm?.phone || '';
-    const role = 'owner';
+    const rawRole = meta.role || user.role;
+    const role = (!rawRole || rawRole === 'owner') ? 'super_admin' : rawRole;
 
     const cleanLegalName = (!firm?.legalName || isLegacyPerson(firm.legalName)) ? 'MAPS NVOCC App' : firm.legalName;
     const cleanTradeName = (!firm?.tradeName || isLegacyPerson(firm.tradeName)) ? cleanLegalName : firm.tradeName;
@@ -652,10 +653,10 @@ export async function syncUserToDatabase(
       phone: phone || null,
       gst_number: gstNumber,
       plan: firm?.plan || 'demo',
-      role,
-      title: (!meta.title || /super\s*admin|operations|finance|sales|director/i.test(meta.title)) ? 'Shipping Company Owner' : meta.title,
-      department: (!meta.department || /operations|finance|sales/i.test(meta.department)) ? 'Executive Ownership' : meta.department,
-      avatar: name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'OW',
+      role: role === 'super_admin' || role === 'operations' || role === 'finance' || role === 'sales' || role === 'customer' ? role : 'super_admin',
+      title: meta.title || (role === 'super_admin' ? 'Managing Director / Super Admin' : role === 'operations' ? 'Head of Operations' : role === 'finance' ? 'Finance Controller' : role === 'customer' ? 'External Shipper Portal' : 'Sales Manager'),
+      department: meta.department || (role === 'finance' ? 'Finance & Tax Accounts' : role === 'operations' ? 'Operations & CFS Logistics' : role === 'sales' ? 'Commercial & Sales' : 'Executive Management'),
+      avatar: name.split(' ').map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'SA',
       status: 'active',
       last_login: new Date().toISOString(),
     };
@@ -757,7 +758,12 @@ export async function loginWithEmailPassword(
 
   // If not in local credentials, allow standard demo accounts only with matching password
   if (!userMatched) {
-    const isDemoAccount = email === 'owner@mapsfreight.com' || email === 'ops@mapsfreight.com';
+    const isDemoAccount =
+      email === 'admin@mapsfreight.com' ||
+      email === 'ops@mapsfreight.com' ||
+      email === 'finance@mapsfreight.com' ||
+      email === 'sales@mapsfreight.com' ||
+      email === 'owner@mapsfreight.com';
     const isDemoPass = password === 'Admin@123' || password === 'Demo@2025' || password === '12345678';
     if (!isDemoAccount || !isDemoPass) {
       return { success: false, error: 'Invalid email or password. Please verify your credentials.' };
@@ -775,12 +781,24 @@ export async function loginWithEmailPassword(
 
   const isOnboardingComplete = localStorage.getItem('maps_onboarding_completed') === 'true' && Boolean(savedFirm?.gstin);
 
+  const demoRole: UserRole =
+    email === 'ops@mapsfreight.com' ? 'operations' :
+    email === 'finance@mapsfreight.com' ? 'finance' :
+    email === 'sales@mapsfreight.com' ? 'sales' :
+    'super_admin';
+
+  const demoName =
+    demoRole === 'operations' ? 'Operations Head' :
+    demoRole === 'finance' ? 'Finance Controller' :
+    demoRole === 'sales' ? 'Sales Manager' :
+    'Super Admin';
+
   const fallbackUser = {
-    id: 'user-owner',
+    id: `user-${demoRole}`,
     email,
     user_metadata: {
-      full_name: savedFirm?.tradeName || 'Shipping Company Owner',
-      role: 'owner',
+      full_name: savedFirm?.tradeName ? `${demoName} (${savedFirm.tradeName})` : demoName,
+      role: demoRole,
       onboardingCompleted: isOnboardingComplete,
       firm: savedFirm,
     },
@@ -952,12 +970,22 @@ export async function signOutUser(): Promise<AuthResult> {
  */
 export function formatSupabaseUser(authUser: any): User {
   const meta = authUser?.user_metadata || {};
-  const email = authUser?.email || 'owner@mapsfreight.com';
+  const email = authUser?.email || 'admin@mapsfreight.com';
+  const rawRole = meta.role;
+  const role: UserRole =
+    rawRole === 'operations' || rawRole === 'finance' || rawRole === 'sales' || rawRole === 'customer' || rawRole === 'super_admin'
+      ? rawRole
+      : 'super_admin';
+  const defaultRoleLabel =
+    role === 'operations' ? 'Operations Head' :
+    role === 'finance' ? 'Finance Controller' :
+    role === 'sales' ? 'Sales Manager' :
+    role === 'customer' ? 'Customer (Krishna Ceramics)' :
+    'Super Admin';
   const rawName = meta.full_name || email.split('@')[0];
   const name = /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(rawName.trim())
-    ? 'Shipping Company Owner'
+    ? defaultRoleLabel
     : rawName;
-  const role: UserRole = 'owner';
   const initials = name
     .split(' ')
     .map((n: string) => n[0])
@@ -971,9 +999,9 @@ export function formatSupabaseUser(authUser: any): User {
     email,
     phone: meta.phone || '',
     role,
-    avatar: initials || 'OW',
-    title: (!meta.title || /super\s*admin|operations|finance|sales|director/i.test(meta.title)) ? 'Shipping Company Owner' : meta.title,
-    department: (!meta.department || /operations|finance|sales/i.test(meta.department)) ? 'Executive Ownership' : meta.department,
+    avatar: initials || 'SA',
+    title: meta.title || (role === 'super_admin' ? 'Managing Director / Super Admin' : role === 'operations' ? 'Head of Port Operations' : role === 'finance' ? 'Financial Controller' : 'Sales Manager'),
+    department: meta.department || (role === 'finance' ? 'Finance & Tax Accounts' : role === 'operations' ? 'Operations & CFS Logistics' : role === 'sales' ? 'Commercial & Sales' : 'Executive Management'),
     status: 'active',
     lastLogin: new Date().toISOString(),
     onboardingCompleted: Boolean(meta.onboardingCompleted),

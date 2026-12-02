@@ -834,19 +834,19 @@ export const MOCK_APPROVAL_RULES: ApprovalRule[] = [
   {
     id: 'rule-01',
     title: 'Quote Discount > 10%',
-    conditionDescription: 'Requires Owner review if rate discount exceeds 10% of base tariff',
+    conditionDescription: 'Requires Finance approval if rate discount exceeds 10% of base tariff',
     thresholdType: 'PERCENT',
     thresholdValue: 10,
-    requiredRole: 'owner',
+    requiredRole: 'finance',
     isActive: true
   },
   {
     id: 'rule-02',
     title: 'Quote Discount > 25%',
-    conditionDescription: 'Requires Owner sign-off for deep discounts over 25%',
+    conditionDescription: 'Requires Super Admin approval for deep discounts over 25%',
     thresholdType: 'PERCENT',
     thresholdValue: 25,
-    requiredRole: 'owner',
+    requiredRole: 'super_admin',
     isActive: true
   },
   {
@@ -855,34 +855,34 @@ export const MOCK_APPROVAL_RULES: ApprovalRule[] = [
     conditionDescription: 'Blocked from DO release if freight/terminal invoices remain unpaid without credit terms',
     thresholdType: 'FLAG',
     thresholdValue: 1,
-    requiredRole: 'owner',
+    requiredRole: 'finance',
     isActive: true
   },
   {
     id: 'rule-04',
     title: 'Credit Limit Increase',
-    conditionDescription: 'Credit line extension beyond sanctioned ₹10,00,000 limit requires Owner sign-off',
+    conditionDescription: 'Credit line extension beyond sanctioned ₹10,00,000 limit requires Super Admin sign-off',
     thresholdType: 'AMOUNT',
     thresholdValue: 1000000,
-    requiredRole: 'owner',
+    requiredRole: 'super_admin',
     isActive: true
   },
   {
     id: 'rule-05',
     title: 'Invoice Write-Off > ₹25,000',
-    conditionDescription: 'Requires Owner review to forgive demurrage or documentation discrepancy fees',
+    conditionDescription: 'Requires Finance approval to forgive demurrage or documentation discrepancy fees',
     thresholdType: 'AMOUNT',
     thresholdValue: 25000,
-    requiredRole: 'owner',
+    requiredRole: 'finance',
     isActive: true
   },
   {
     id: 'rule-06',
     title: 'Agent SWIFT Payment > ₹5,00,000',
-    conditionDescription: 'Overseas agent remittance above threshold requires Owner validation',
+    conditionDescription: 'Overseas agent remittance above threshold requires Super Admin validation',
     thresholdType: 'AMOUNT',
     thresholdValue: 500000,
-    requiredRole: 'owner',
+    requiredRole: 'super_admin',
     isActive: true
   }
 ];
@@ -895,9 +895,9 @@ export const MOCK_APPROVAL_REQUESTS: ApprovalRequest[] = [
     entityType: 'QUOTE_DISCOUNT',
     entityId: 'Q-2026-1041',
     entityReference: 'Quote Q-2026-1041 (Krishna Ceramics)',
-    requestedBy: 'Commercial Desk',
+    requestedBy: 'Commercial Desk (Sales)',
     requestedAt: '18-10-2026 16:30',
-    requiredRole: 'owner',
+    requiredRole: 'finance',
     status: 'Pending',
     amountOrPercent: 12.5,
     reason: 'Client will commit 20 FEU per month if special introductory rate is granted.'
@@ -909,9 +909,9 @@ export const MOCK_APPROVAL_REQUESTS: ApprovalRequest[] = [
     entityType: 'DO_RELEASE_UNPAID',
     entityId: 'LANDOMUN3632027',
     entityReference: 'DO LANDOMUN3632027 (Kutch Chemical)',
-    requestedBy: 'Mundra Terminal Desk',
+    requestedBy: 'Mundra Terminal Desk (Operations)',
     requestedAt: '19-10-2026 09:15',
-    requiredRole: 'owner',
+    requiredRole: 'finance',
     status: 'Pending',
     amountOrPercent: 48000,
     reason: 'Consignee promises RTGS payment by 4 PM. Plant shutdown risk if container is delayed at CFS.'
@@ -923,14 +923,14 @@ export const MOCK_APPROVAL_REQUESTS: ApprovalRequest[] = [
     entityType: 'INVOICE_WRITEOFF',
     entityId: 'INV-2026-081',
     entityReference: 'Invoice INV-2026-081 (Western Timber)',
-    requestedBy: 'Accounts Desk',
+    requestedBy: 'Accounts Desk (Finance)',
     requestedAt: '17-10-2026 14:00',
-    requiredRole: 'owner',
+    requiredRole: 'super_admin',
     status: 'Approved',
     amountOrPercent: 32000,
     reason: 'Port congestion waiver granted by Adani Ports CT-2 passed on to customer.',
     decisionNotes: 'Approved per APSEZ circular CT2/2026/09.',
-    decidedBy: 'Company Owner',
+    decidedBy: 'Super Admin',
     decidedAt: '17-10-2026 15:30'
   }
 ];

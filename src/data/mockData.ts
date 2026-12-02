@@ -60,16 +60,64 @@ export const FIRM_DETAILS = {
 
 export const MOCK_USERS: User[] = [
   {
-    id: 'user-owner',
-    name: 'Shipping Company Owner',
-    email: 'owner@mapsfreight.com',
+    id: 'user-1',
+    name: 'Super Admin',
+    email: 'admin@mapsfreight.com',
     phone: '+91 98765 43210',
-    role: 'owner',
-    avatar: 'OW',
-    title: 'Shipping Company Owner',
-    department: 'Executive Ownership',
+    role: 'super_admin',
+    avatar: 'SA',
+    title: 'Managing Director / Super Admin',
+    department: 'Executive Management',
     status: 'active',
     lastLogin: 'Today at 10:45 AM'
+  },
+  {
+    id: 'user-2',
+    name: 'Operations Head',
+    email: 'ops@mapsfreight.com',
+    phone: '+91 98765 43211',
+    role: 'operations',
+    avatar: 'OP',
+    title: 'Head of Port Operations & Documentation',
+    department: 'Operations & CFS Logistics',
+    status: 'active',
+    lastLogin: 'Today at 09:12 AM'
+  },
+  {
+    id: 'user-3',
+    name: 'Finance Controller',
+    email: 'finance@mapsfreight.com',
+    phone: '+91 98765 43212',
+    role: 'finance',
+    avatar: 'FC',
+    title: 'Financial Controller & Tax Lead',
+    department: 'Finance & Tax Accounts',
+    status: 'active',
+    lastLogin: 'Today at 11:20 AM'
+  },
+  {
+    id: 'user-4',
+    name: 'Sales Manager',
+    email: 'sales@mapsfreight.com',
+    phone: '+91 98765 43213',
+    role: 'sales',
+    avatar: 'SM',
+    title: 'Freight Sales & Trade Manager',
+    department: 'Commercial & Sales',
+    status: 'active',
+    lastLogin: 'Yesterday at 05:40 PM'
+  },
+  {
+    id: 'user-5',
+    name: 'Customer (Krishna Ceramics)',
+    email: 'export@krishnaceramics.com',
+    phone: '+91 98250 11223',
+    role: 'customer',
+    avatar: 'KC',
+    title: 'External Shipper Portal',
+    department: 'External Shipper',
+    status: 'active',
+    lastLogin: 'Today at 08:30 AM'
   }
 ];
 
