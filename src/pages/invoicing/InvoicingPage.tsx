@@ -5,14 +5,14 @@ import { formatINR } from '../../utils/formatters';
 import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
-import { formatDateStandard } from '../../utils/systemClock';
+import { formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, setActivePrintDoc, showToast, sendMessage, viewParam } = useApp();
+  const { invoices, recordPayment, setActivePrintDoc, showToast, sendMessage, viewParam, firmDetails } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -87,7 +87,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `GSTR-1_B2B_Returns_${new Date().toISOString().slice(0, 7)}.csv`;
+    a.download = `GSTR-1_B2B_Returns_${getSystemDateISO().slice(0, 7)}.csv`;
     a.click();
     showToast('success', 'GSTR-1 B2B Return Exported', 'Compliant with GST Portal Offline Tool schema.');
   };
@@ -351,7 +351,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           onClose={() => setWaReminderInvoice(null)}
           recipientName={waReminderInvoice.billToPartyName}
           phoneNumber="+91 98250 12345"
-          defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}. Pay instantly via UPI: mapsfreight@hdfcbank or HDFC Bank RTGS.\nDownload GST Invoice PDF: https://mapsfreight.in/inv/${waReminderInvoice.invoiceNumber}.pdf\n\nMAPS Freight Solutions Pvt Ltd, Gandhidham`}
+          defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}. Pay instantly via UPI: ${firmDetails?.bankAccounts?.[0]?.upiId || 'mapsfreight@hdfcbank'} or ${firmDetails?.bankAccounts?.[0]?.bankName || 'HDFC Bank'} RTGS.\n\n${firmDetails?.legalName || 'MAPS NVOCC App'}, Gandhidham`}
           shipmentId={waReminderInvoice.shipmentId}
           docTitle={`Tax Invoice ${waReminderInvoice.invoiceNumber}`}
         />

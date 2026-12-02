@@ -1,32 +1,202 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { numberToWordsINR, formatINR } from '../../utils/formatters';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
-import { Receipt, Plus, Trash2, ShieldCheck } from 'lucide-react';
+import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
+const DEFAULT_TERMS = [
+  'Payment due within 14 days. Late payment attracts interest @ 18% p.a.',
+  'All disputes subject to Gandhidham, Kutch jurisdiction only.',
+  'Freight in USD settled at RBI reference rate on invoice date.',
+  'Cargo released only upon full payment and valid BL.',
+  'E-invoice IRN & QR generated as per CBIC notification.'
+];
+
+const QUICK_CHARGE_PRESETS: Array<{
+  label: string;
+  hsnSacCode: string;
+  description: string;
+  subDescription: string;
+  currency: 'USD' | 'INR';
+  rate: number;
+  gstRate: number;
+  unit: string;
+}> = [
+  { label: '+ Ocean Freight (USD)', hsnSacCode: '996521', description: 'Ocean Freight', subDescription: "FCL 40'HC · Prepaid", currency: 'USD', rate: 2850, gstRate: 18, unit: 'CNTR' },
+  { label: '+ BAF Surcharge (USD)', hsnSacCode: '996521', description: 'Bunker Adjustment Factor (BAF)', subDescription: 'As per carrier surcharge', currency: 'USD', rate: 185, gstRate: 18, unit: 'CNTR' },
+  { label: '+ Origin THC (INR)', hsnSacCode: '996719', description: 'Terminal Handling Charge — Origin', subDescription: 'Mundra Terminal', currency: 'INR', rate: 14500, gstRate: 18, unit: 'CNTR' },
+  { label: '+ Doc / BL Fee (INR)', hsnSacCode: '996719', description: 'Documentation Charges', subDescription: 'House BL issuance, manifest filing, LEO coordination', currency: 'INR', rate: 3500, gstRate: 18, unit: 'BL' },
+  { label: '+ Seal Charges (INR)', hsnSacCode: '996719', description: 'Seal Charges', subDescription: 'Line seal + bolt seal, tamper-evident', currency: 'INR', rate: 450, gstRate: 18, unit: 'SET' },
+  { label: '+ Inland Transport (INR)', hsnSacCode: '996791', description: 'Container Transportation', subDescription: 'Factory to Port CFS trailer movement', currency: 'INR', rate: 18200, gstRate: 18, unit: 'TRIP' },
+  { label: '+ CFS Handling (INR)', hsnSacCode: '996713', description: 'CFS Handling & Stuffing', subDescription: 'CFS tariff handling charges', currency: 'INR', rate: 6800, gstRate: 18, unit: 'CNTR' }
+];
+
+const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem => {
+  const qty = partial?.quantity ?? 1;
+  const rate = partial?.rate ?? 0;
+  const amount = Number((qty * rate).toFixed(2));
+  const gstRate = partial?.gstRate ?? 18;
+  const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
+  return {
+    id: partial?.id || `li-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+    hsnSacCode: partial?.hsnSacCode || '996719',
+    description: partial?.description || '',
+    subDescription: partial?.subDescription || '',
+    quantity: qty,
+    unit: partial?.unit || 'Job',
+    rate,
+    currency: partial?.currency || 'INR',
+    amount,
+    gstRate,
+    gstAmount,
+    totalAmount: Number((amount + gstAmount).toFixed(2))
+  };
+};
+
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
-  const { addInvoice, parties, shipments, numberingConfig, allocateNextDocNumber, setActivePrintDoc } = useApp();
+  const { addInvoice, parties, shipments, hbls, numberingConfig, allocateNextDocNumber, setActivePrintDoc, firmDetails, showToast } = useApp();
 
   const shippers = parties.filter(p => p.type === 'Shipper');
+  const consignees = parties.filter(p => p.type === 'Consignee');
 
-  const [invoiceType, setInvoiceType] = useState<any>('Tax Invoice');
-  const [selectedPartyId, setSelectedPartyId] = useState(shippers[0]?.id || '');
-  const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
-
-  const party = parties.find(p => p.id === selectedPartyId) || shippers[0];
-  const shipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
+  const today = getSystemDate();
+  const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
+  const dueDisplay = addDaysFormatted(today, 14).replace(/-/g, ' ');
 
   const previewPrefix = (numberingConfig.invoicePrefix || 'MAPS').replace(/\/+$/, '');
-  const previewNumber = `${previewPrefix}/${getCurrentFinancialYear()}/INV/${String(numberingConfig.invoiceNextSeq).padStart(3, '0')}`;
+  const previewNumber = `${previewPrefix}/${today.getFullYear()}/${String(numberingConfig.invoiceNextSeq).padStart(6, '0')}`;
+
+  // 1. Invoice Metadata (Editable)
+  const [invoiceType, setInvoiceType] = useState<Invoice['invoiceType']>('Tax Invoice');
+  const [copyLabel, setCopyLabel] = useState('ORIGINAL FOR RECIPIENT');
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
-  const [testStateMode, setTestStateMode] = useState<'Gujarat' | 'Maharashtra'>('Gujarat');
+  const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
+  const [dueDate, setDueDate] = useState(dueDisplay);
+  const [placeOfSupply, setPlaceOfSupply] = useState('24 — Gujarat');
+  const [isReverseCharge, setIsReverseCharge] = useState(false);
+  const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('INTRA');
+  const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('UNIFORM_18');
+  const [exchangeRate, setExchangeRate] = useState<number>(84.25);
+  const [exchangeRateRefDate, setExchangeRateRefDate] = useState(todayDisplay);
+  const [autoRoundOff, setAutoRoundOff] = useState(true);
+  const [paymentTermsLabel, setPaymentTermsLabel] = useState('14 Days Credit');
+  const [lutArn, setLutArn] = useState(firmDetails?.lutNumber || 'AD240324001928K');
+
+  // 2. Bill To (Prefill + All Fields Editable)
+  const defaultBillParty = shippers[0] || parties[0];
+  const [selectedPartyId, setSelectedPartyId] = useState(defaultBillParty?.id || '');
+  const [billToPartyName, setBillToPartyName] = useState(defaultBillParty?.name || 'Krishna Ceramics Pvt Ltd');
+  const [billToAddress, setBillToAddress] = useState(defaultBillParty?.address || 'Survey No. 245/2, Lakhdhirpur Road, Morbi — 363 642, Gujarat, India');
+  const [billToAttn, setBillToAttn] = useState(defaultBillParty?.primaryContactName ? `${defaultBillParty.primaryContactName} · Accounts` : 'Accounts Department');
+  const [billToGstin, setBillToGstin] = useState(defaultBillParty?.gstin || '24AABCK1234L1Z5');
+  const [billToStateCode, setBillToStateCode] = useState(defaultBillParty?.gstin?.slice(0, 2) || '24');
+  const [billToState, setBillToState] = useState(defaultBillParty?.state || 'Gujarat');
+  const [billToPan, setBillToPan] = useState(defaultBillParty?.pan || (defaultBillParty?.gstin ? defaultBillParty.gstin.slice(2, 12) : 'AABCK1234L'));
+
+  // 3. Ship To / Consignee (Prefill + All Fields Editable)
+  const defaultShipTo = consignees[0];
+  const [selectedShipToId, setSelectedShipToId] = useState(defaultShipTo?.id || '');
+  const [shipToPartyName, setShipToPartyName] = useState(defaultShipTo?.name || 'Mueller GmbH');
+  const [shipToAddress, setShipToAddress] = useState(defaultShipTo?.address || 'Große Elbstraße 68,\n22767 Hamburg, Germany');
+  const [shipToAttn, setShipToAttn] = useState(defaultShipTo?.primaryContactName ? `${defaultShipTo.primaryContactName} · Imports` : 'Imports Desk');
+  const [shipToVatId, setShipToVatId] = useState(defaultShipTo?.vatTaxId || 'DE 272 847 192');
+  const [shipToCountry, setShipToCountry] = useState(defaultShipTo?.country ? `${defaultShipTo.country === 'Germany' ? 'DE — Germany' : defaultShipTo.country}` : 'DE — Germany');
+  const [shipToEori, setShipToEori] = useState('DE272847192000');
+
+  // 4. Shipment & Voyage Particulars (Prefill + All 12 Fields Editable)
+  const initialShipment = shipments[0];
+  const [selectedShipmentId, setSelectedShipmentId] = useState(initialShipment?.id || '');
+  const [shipmentJobNo, setShipmentJobNo] = useState(initialShipment?.id || 'MAPS-240342');
+  const [houseBlNo, setHouseBlNo] = useState(initialShipment?.hblNo || 'MAPS-HBL-240342-01');
+  const [masterBlNo, setMasterBlNo] = useState(initialShipment?.mblNo || 'MEDUH9348172');
+  const [containerInfo, setContainerInfo] = useState(
+    initialShipment?.containers?.[0]
+      ? `${initialShipment.containers[0].containerNumber} / ${initialShipment.containers[0].equipmentType}`
+      : "MSKU 2345678 / 40'HC"
+  );
+  const [vesselVoyage, setVesselVoyage] = useState(
+    initialShipment ? `${initialShipment.vesselName} / ${initialShipment.voyageNumber}` : 'MSC JADE / 437W'
+  );
+  const [etdDate, setEtdDate] = useState(initialShipment?.etd || todayDisplay);
+  const [polName, setPolName] = useState(
+    initialShipment ? `${initialShipment.polCode || 'INMUN'} · ${initialShipment.polName.split(' ')[0]}` : 'INMUN · Mundra'
+  );
+  const [podName, setPodName] = useState(
+    initialShipment ? `${initialShipment.podCode || 'DEHAM'} · ${initialShipment.podName.split(' ')[0]}` : 'DEHAM · Hamburg'
+  );
+  const [etaDate, setEtaDate] = useState(initialShipment?.eta || addDaysFormatted(today, 24).replace(/-/g, ' '));
+  const [cargoDescription, setCargoDescription] = useState(initialShipment?.cargoDescription || 'Vitrified Tiles');
+  const [grossWeight, setGrossWeight] = useState(
+    initialShipment?.grossWeight ? `${initialShipment.grossWeight.toLocaleString('en-IN')} KG` : '25,480 KG'
+  );
+  const [referenceNo, setReferenceNo] = useState(initialShipment?.referenceNo || 'KC/EXP/26-27/178');
+
+  // 5. Line Items (100% Editable & Add/Delete Rows)
+  const [lineItems, setLineItems] = useState<InvoiceLineItem[]>([
+    buildInitialLine({
+      id: 'li-1',
+      hsnSacCode: '996521',
+      description: 'Ocean Freight · Mundra to Hamburg',
+      subDescription: "FCL 40'HC · Prepaid · Via MSC JADE V.437W",
+      quantity: 1,
+      unit: "40'HC",
+      rate: 2850,
+      currency: 'USD',
+      gstRate: 18
+    }),
+    buildInitialLine({
+      id: 'li-2',
+      hsnSacCode: '996521',
+      description: 'Bunker Adjustment Factor (BAF)',
+      subDescription: 'As per carrier surcharge',
+      quantity: 1,
+      unit: 'CNTR',
+      rate: 185,
+      currency: 'USD',
+      gstRate: 18
+    }),
+    buildInitialLine({
+      id: 'li-3',
+      hsnSacCode: '996719',
+      description: 'Terminal Handling Charge — Origin',
+      subDescription: 'Mundra Terminal',
+      quantity: 1,
+      unit: 'CNTR',
+      rate: 14500,
+      currency: 'INR',
+      gstRate: 18
+    }),
+    buildInitialLine({
+      id: 'li-4',
+      hsnSacCode: '996719',
+      description: 'Documentation Charges',
+      subDescription: 'House BL issuance, manifest filing, LEO coordination',
+      quantity: 1,
+      unit: 'BL',
+      rate: 3500,
+      currency: 'INR',
+      gstRate: 18
+    })
+  ]);
+
+  // 6. Bank Details & Payment Terms & IRN (Editable)
+  const primaryBank = firmDetails?.bankAccounts?.[0];
+  const [bankAccountName, setBankAccountName] = useState(firmDetails?.legalName || 'MAPS NVOCC App');
+  const [bankAccountNumber, setBankAccountNumber] = useState(primaryBank?.accountNumber || '50200012345678');
+  const [bankName, setBankName] = useState(primaryBank ? `${primaryBank.bankName}, Gandhidham` : 'HDFC Bank Ltd, Gandhidham');
+  const [bankIfsc, setBankIfsc] = useState(primaryBank?.ifsc || 'HDFC0001234');
+  const [bankSwift, setBankSwift] = useState(primaryBank?.swift || 'HDFCINBB');
+  const [bankUpi, setBankUpi] = useState(primaryBank?.upiId || 'mapsfreight@hdfcbank');
+  const [termsText, setTermsText] = useState(DEFAULT_TERMS.join('\n'));
+  const [irnNumber, setIrnNumber] = useState('a7f3c21e9b4d6f58e82910ac4419...');
+  const [ackNumber, setAckNumber] = useState(`1125${today.getFullYear().toString().slice(-2)}${String(numberingConfig.invoiceNextSeq).padStart(6, '0')}`);
 
   useEffect(() => {
     if (isOpen) {
@@ -34,94 +204,265 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
   }, [isOpen, previewNumber]);
 
-  // Point 10: Line items
-  const [lineItems, setLineItems] = useState<InvoiceLineItem[]>([
-    {
-      id: 'li-1',
-      hsnSacCode: '996521',
-      description: 'Ocean Freight (export, LUT - 0%)',
-      quantity: 1,
-      unit: '40HC',
-      rate: 248000,
-      currency: 'INR',
-      amount: 248000,
-      gstRate: 0,
-      gstAmount: 0,
-      totalAmount: 248000
-    },
-    {
-      id: 'li-2',
-      hsnSacCode: '996611',
-      description: 'Terminal Handling (Origin, Mundra)',
-      quantity: 1,
-      unit: 'Job',
-      rate: 15500,
-      currency: 'INR',
-      amount: 15500,
-      gstRate: 18,
-      gstAmount: 2790,
-      totalAmount: 18290
-    },
-    {
-      id: 'li-3',
-      hsnSacCode: '996713',
-      description: 'Documentation / BL fee',
-      quantity: 1,
-      unit: 'Doc',
-      rate: 2500,
-      currency: 'INR',
-      amount: 2500,
-      gstRate: 18,
-      gstAmount: 450,
-      totalAmount: 2950
+  const applyCustomerParty = (partyId: string) => {
+    setSelectedPartyId(partyId);
+    const found = parties.find(p => p.id === partyId);
+    if (!found) return;
+    setBillToPartyName(found.name);
+    setBillToAddress(found.address || '');
+    setBillToAttn(found.primaryContactName ? `${found.primaryContactName} · Accounts` : 'Accounts Department');
+    setBillToGstin(found.gstin || '');
+    const stCode = found.gstin?.slice(0, 2) || '24';
+    const stName = found.state || (stCode === '24' ? 'Gujarat' : 'Maharashtra');
+    setBillToStateCode(stCode);
+    setBillToState(stName);
+    setBillToPan(found.pan || (found.gstin ? found.gstin.slice(2, 12) : ''));
+    setPlaceOfSupply(`${stCode} — ${stName}`);
+    if (stCode === '24') setTaxRegime('INTRA');
+    else setTaxRegime('INTER');
+  };
+
+  const applyShipToParty = (partyId: string) => {
+    setSelectedShipToId(partyId);
+    const found = parties.find(p => p.id === partyId);
+    if (!found) return;
+    setShipToPartyName(found.name);
+    setShipToAddress(found.address || '');
+    setShipToAttn(found.primaryContactName ? `${found.primaryContactName} · Imports` : 'Imports Desk');
+    setShipToVatId(found.vatTaxId || found.gstin || '');
+    setShipToCountry(found.country || '');
+  };
+
+  const applyShipmentDetails = (shipmentId: string) => {
+    setSelectedShipmentId(shipmentId);
+    const found = shipments.find(s => s.id === shipmentId);
+    if (!found) return;
+    setShipmentJobNo(found.id);
+    const linkedHbl = hbls.find(h => h.shipmentId === found.id || h.hblNumber === found.hblNo);
+    setHouseBlNo(found.hblNo || linkedHbl?.hblNumber || '');
+    setMasterBlNo(found.mblNo || linkedHbl?.mblNumber || '');
+    setContainerInfo(
+      found.containers?.length
+        ? found.containers.map(c => `${c.containerNumber} / ${c.equipmentType}`).join(', ')
+        : ''
+    );
+    setVesselVoyage(`${found.vesselName} / ${found.voyageNumber}`);
+    setEtdDate(found.etd || todayDisplay);
+    setPolName(`${found.polCode || ''} · ${found.polName.replace(/\s*\([^)]*\)/g, '')}`.replace(/^\s*·\s*/, ''));
+    setPodName(`${found.podCode || ''} · ${found.podName.replace(/\s*\([^)]*\)/g, '')}`.replace(/^\s*·\s*/, ''));
+    setEtaDate(found.eta || '');
+    setCargoDescription(found.cargoDescription || '');
+    setGrossWeight(found.grossWeight ? `${found.grossWeight.toLocaleString('en-IN')} KG` : '');
+    setReferenceNo(found.referenceNo || found.id);
+    if (found.shipperId) applyCustomerParty(found.shipperId);
+    if (found.consigneeId) applyShipToParty(found.consigneeId);
+  };
+
+  const updateLineItem = (idx: number, field: keyof InvoiceLineItem, value: any) => {
+    setLineItems(prev => {
+      const copy = [...prev];
+      const item = { ...copy[idx], [field]: value };
+      const qty = Math.max(0, Number(item.quantity) || 0);
+      const rate = Math.max(0, Number(item.rate) || 0);
+      const gstRate = taxRegime === 'EXPORT_LUT' ? 0 : Math.max(0, Number(item.gstRate) || 0);
+      const amount = Number((qty * rate).toFixed(2));
+      const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
+      copy[idx] = {
+        ...item,
+        quantity: qty,
+        rate,
+        gstRate: Number(item.gstRate) || 0,
+        amount,
+        gstAmount,
+        totalAmount: Number((amount + gstAmount).toFixed(2))
+      };
+      return copy;
+    });
+  };
+
+  const addNewLineItem = (preset?: (typeof QUICK_CHARGE_PRESETS)[number]) => {
+    setLineItems(prev => [
+      ...prev,
+      buildInitialLine(
+        preset
+          ? {
+              hsnSacCode: preset.hsnSacCode,
+              description: preset.description,
+              subDescription: preset.subDescription,
+              currency: preset.currency,
+              rate: preset.rate,
+              gstRate: taxRegime === 'EXPORT_LUT' ? 0 : preset.gstRate,
+              unit: preset.unit
+            }
+          : {
+              hsnSacCode: '996719',
+              description: '',
+              subDescription: '',
+              currency: 'INR',
+              rate: 0,
+              gstRate: taxRegime === 'EXPORT_LUT' ? 0 : 18,
+              unit: 'Job'
+            }
+      )
+    ]);
+  };
+
+  const removeLineItem = (idx: number) => {
+    if (lineItems.length <= 1) {
+      showToast('warning', 'At Least One Item Required', 'Keep at least one charge line on the invoice.');
+      return;
     }
-  ]);
+    setLineItems(prev => prev.filter((_, i) => i !== idx));
+  };
 
-  const subtotal = Math.round(lineItems.reduce((sum, item) => sum + item.amount, 0));
-  const totalGst = Math.round(lineItems.reduce((sum, item) => sum + item.gstAmount, 0));
+  // Live financial summary matching PDF calculations
+  const totals = useMemo(() => {
+    const safeFx = Math.max(1, Number(exchangeRate) || 84.25);
+    const usdSubtotal = Number(
+      lineItems.filter(l => l.currency === 'USD').reduce((sum, l) => sum + (l.amount || 0), 0).toFixed(2)
+    );
+    const usdInInrSubtotal = Number((usdSubtotal * safeFx).toFixed(2));
+    const inrSubtotal = Number(
+      lineItems.filter(l => l.currency !== 'USD').reduce((sum, l) => sum + (l.amount || 0), 0).toFixed(2)
+    );
+    const taxableValueINR = Number((usdInInrSubtotal + inrSubtotal).toFixed(2));
 
-  // Auto-determine Intra-state (Gujarat Code 24: CGST + SGST) vs Inter-state (IGST)
-  const isIntraState = testStateMode === 'Gujarat';
-  const partyState = testStateMode;
-  const cgstAmount = isIntraState ? Math.round(totalGst / 2) : 0;
-  const sgstAmount = isIntraState ? (totalGst - Math.round(totalGst / 2)) : 0;
-  const igstAmount = isIntraState ? 0 : totalGst;
-  const grandTotal = subtotal + totalGst;
+    let totalTaxINR = 0;
+    if (taxRegime === 'EXPORT_LUT') {
+      totalTaxINR = 0;
+    } else if (taxCalculationBasis === 'UNIFORM_18') {
+      totalTaxINR = Number((taxableValueINR * 0.18).toFixed(2));
+    } else {
+      totalTaxINR = Number(
+        lineItems
+          .reduce((sum, l) => {
+            const lineInr = l.currency === 'USD' ? l.amount * safeFx : l.amount;
+            return sum + (lineInr * (l.gstRate || 0)) / 100;
+          }, 0)
+          .toFixed(2)
+      );
+    }
+
+    const cgstAmount = taxRegime === 'INTRA' ? Number((totalTaxINR / 2).toFixed(2)) : 0;
+    const sgstAmount = taxRegime === 'INTRA' ? Number((totalTaxINR - cgstAmount).toFixed(2)) : 0;
+    const igstAmount = taxRegime === 'INTER' ? Number(totalTaxINR.toFixed(2)) : 0;
+    const effectiveTax = cgstAmount + sgstAmount + igstAmount;
+
+    const rawTotal = taxableValueINR + effectiveTax;
+    const finalTotal = autoRoundOff ? Math.round(rawTotal) : Number(rawTotal.toFixed(2));
+    const roundOff = Number((finalTotal - rawTotal).toFixed(2));
+
+    return {
+      safeFx,
+      usdSubtotal,
+      usdInInrSubtotal,
+      inrSubtotal,
+      taxableValueINR,
+      cgstAmount,
+      sgstAmount,
+      igstAmount,
+      totalTax: effectiveTax,
+      roundOff,
+      grandTotal: finalTotal
+    };
+  }, [lineItems, exchangeRate, taxRegime, taxCalculationBasis, autoRoundOff]);
+
+  const currencyModeLabel = useMemo(() => {
+    const hasUsd = lineItems.some(l => l.currency === 'USD');
+    const hasInr = lineItems.some(l => l.currency === 'INR');
+    if (hasUsd && hasInr) return 'USD / INR';
+    if (hasUsd) return 'USD';
+    return 'INR';
+  }, [lineItems]);
 
   const handleSaveInvoice = (shouldPrint = true) => {
-    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber('INVOICE') : invoiceNumber;
-    const today = getSystemDate();
+    if (!billToPartyName.trim()) {
+      showToast('error', 'Missing Customer Name', 'Please enter Bill To party name.');
+      return;
+    }
+    if (lineItems.some(li => !li.description.trim())) {
+      showToast('error', 'Blank Description', 'Please enter a description for every line item.');
+      return;
+    }
+
+    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber('INVOICE') : invoiceNumber.trim() || previewNumber;
+    const parsedTerms = termsText
+      .split(/\r?\n/)
+      .map(t => t.trim())
+      .filter(Boolean);
+
     const newInvoice: Invoice = {
       id: finalInvNo,
       invoiceNumber: finalInvNo,
       invoiceType,
-      invoiceDate: formatDateStandard(today),
-      dueDate: addDaysFormatted(today, 15),
-      shipmentId: shipment?.id,
-      hblId: shipment?.hblNo,
-      referenceNo: shipment?.referenceNo,
-      billToPartyId: party.id,
-      billToPartyName: party.name,
-      billToAddress: party.address,
-      billToGstin: party.gstin || '24AABCK1234D1Z5',
-      billToState: partyState,
-      billToStateCode: isIntraState ? '24' : (party.gstin?.slice(0, 2) || '27'),
-      placeOfSupply: isIntraState ? 'Gujarat (State Code 24)' : `${partyState} (Inter-State IGST)`,
-      isExport: false,
-      isReverseCharge: false,
+      copyLabel: copyLabel.trim() || 'ORIGINAL FOR RECIPIENT',
+      invoiceDate: invoiceDate.trim() || todayDisplay,
+      dueDate: dueDate.trim() || dueDisplay,
+      shipmentId: shipmentJobNo.trim() || undefined,
+      hblId: houseBlNo.trim() || undefined,
+      houseBlNo: houseBlNo.trim() || undefined,
+      masterBlNo: masterBlNo.trim() || undefined,
+      containerInfo: containerInfo.trim() || undefined,
+      vesselVoyage: vesselVoyage.trim() || undefined,
+      etdDate: etdDate.trim() || undefined,
+      etaDate: etaDate.trim() || undefined,
+      polName: polName.trim() || undefined,
+      podName: podName.trim() || undefined,
+      cargoDescription: cargoDescription.trim() || undefined,
+      grossWeight: grossWeight.trim() || undefined,
+      referenceNo: referenceNo.trim() || undefined,
+
+      billToPartyId: selectedPartyId || 'custom-party',
+      billToPartyName: billToPartyName.trim(),
+      billToAddress: billToAddress.trim(),
+      billToAttn: billToAttn.trim(),
+      billToGstin: billToGstin.trim(),
+      billToPan: billToPan.trim(),
+      billToState: billToState.trim(),
+      billToStateCode: billToStateCode.trim(),
+
+      shipToPartyName: shipToPartyName.trim(),
+      shipToAddress: shipToAddress.trim(),
+      shipToAttn: shipToAttn.trim(),
+      shipToVatId: shipToVatId.trim(),
+      shipToCountry: shipToCountry.trim(),
+      shipToEori: shipToEori.trim(),
+
+      placeOfSupply: placeOfSupply.trim(),
+      isExport: taxRegime === 'EXPORT_LUT',
+      isReverseCharge,
+      currencyMode: currencyModeLabel,
+      exchangeRate: totals.safeFx,
+      exchangeRateRefDate: exchangeRateRefDate.trim() || invoiceDate,
+      lutArn: lutArn.trim(),
+
       lineItems,
-      subtotal,
-      cgstAmount,
-      sgstAmount,
-      igstAmount,
-      totalTax: totalGst,
-      roundOff: 0,
-      grandTotal,
-      amountInWords: numberToWordsINR(grandTotal),
+      usdSubtotal: totals.usdSubtotal,
+      usdInInrSubtotal: totals.usdInInrSubtotal,
+      inrSubtotal: totals.inrSubtotal,
+      subtotal: totals.taxableValueINR,
+      cgstAmount: totals.cgstAmount,
+      sgstAmount: totals.sgstAmount,
+      igstAmount: totals.igstAmount,
+      totalTax: totals.totalTax,
+      roundOff: totals.roundOff,
+      grandTotal: totals.grandTotal,
+      amountInWords: `Indian Rupees ${numberToWordsINR(Math.round(totals.grandTotal)).replace(/\s*Rupees Only$/, ' Only')}`,
+
+      bankAccountName: bankAccountName.trim(),
+      bankAccountNumber: bankAccountNumber.trim(),
+      bankName: bankName.trim(),
+      bankIfsc: bankIfsc.trim(),
+      bankSwift: bankSwift.trim(),
+      bankUpi: bankUpi.trim(),
+      termsConditions: parsedTerms,
+      irnNumber: irnNumber.trim(),
+      ackNumber: ackNumber.trim(),
+
       amountPaid: 0,
-      balanceDue: grandTotal,
+      balanceDue: totals.grandTotal,
       status: 'Issued',
-      paymentTerms: '15 Days Credit'
+      paymentTerms: paymentTermsLabel.trim() || '14 Days Credit'
     };
 
     addInvoice(newInvoice);
@@ -136,151 +477,693 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       isOpen={isOpen}
       onClose={onClose}
       title="Create GST Tax Invoice"
-      subtitle="Automated CGST+SGST / IGST tax calculation with SAC codes (996521, 996611, 996713)"
-      maxWidth="4xl"
+      subtitle="Full editable builder matching MAPS Tax Invoice PDF template — multi-currency (USD/INR), GST, Bank & Terms"
+      maxWidth="6xl"
     >
-      <div className="space-y-4 text-xs">
-        {/* Top meta */}
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-          <div>
-            <label className="block text-[#A8A299] mb-1 font-semibold">Invoice Type</label>
-            <select
-              value={invoiceType}
-              onChange={e => setInvoiceType(e.target.value)}
-              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-            >
-              <option value="Tax Invoice">Tax Invoice</option>
-              <option value="Freight Invoice">Freight Invoice</option>
-              <option value="Credit Note">Credit Note</option>
-              <option value="Debit Note">Debit Note</option>
-              <option value="Proforma">Proforma Invoice</option>
-            </select>
-          </div>
-          <div>
-            <label className="block text-[#A8A299] mb-1 font-semibold">Bill To Customer</label>
-            <select
-              value={selectedPartyId}
-              onChange={e => setSelectedPartyId(e.target.value)}
-              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-            >
-              {shippers.map(s => (
-                <option key={s.id} value={s.id}>{s.name} ({s.city})</option>
-              ))}
-            </select>
-          </div>
-          <div>
-            <label className="block text-[#A8A299] mb-1 font-semibold">Link Shipment (Optional)</label>
-            <select
-              value={selectedShipmentId}
-              onChange={e => setSelectedShipmentId(e.target.value)}
-              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-            >
-              {shipments.map(s => (
-                <option key={s.id} value={s.id}>{s.id} — {s.shipperName}</option>
-              ))}
-            </select>
-          </div>
-        </div>
-
-        {/* Line items table */}
-        <div className="space-y-2">
-          <span className="font-bold text-[#E88B2A] uppercase tracking-wider block">Line Items</span>
-          <div className="border border-[#26395A] rounded-lg overflow-hidden">
-            <table className="w-full text-left font-mono">
-              <thead className="bg-[#16263F] text-[#A8A299] font-sans text-[10px] uppercase">
-                <tr>
-                  <th className="p-2">SAC</th>
-                  <th className="p-2">Description</th>
-                  <th className="p-2 text-right">Taxable (₹)</th>
-                  <th className="p-2 text-center">GST %</th>
-                  <th className="p-2 text-right">Total (₹)</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1C2D4A]">
-                {lineItems.map(item => (
-                  <tr key={item.id}>
-                    <td className="p-2 text-[#E88B2A]">{item.hsnSacCode}</td>
-                    <td className="p-2 font-sans font-medium text-[#F4EFE6]">{item.description}</td>
-                    <td className="p-2 text-right">{item.amount.toLocaleString('en-IN')}</td>
-                    <td className="p-2 text-center font-sans">{item.gstRate}%</td>
-                    <td className="p-2 text-right font-bold text-emerald-400">{item.totalAmount.toLocaleString('en-IN')}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Point 10 Place of Supply & Tax Mode Selector */}
-        <div className="p-3 bg-[#0F1D33] rounded-lg border border-[#26395A] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-[#A8A299]">Point 10 Tax Regime:</span>
-            <span className={`px-2 py-0.5 rounded font-mono font-bold ${
-              isIntraState ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-sky-950 text-sky-300 border border-sky-800'
-            }`}>
-              {isIntraState ? '24-Gujarat Intrastate (CGST 9% + SGST 9%)' : '27-Maharashtra Interstate (IGST 18%)'}
+      <div className="space-y-5 text-xs">
+        {/* SECTION 1: Invoice Meta & Tax Controls */}
+        <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C2D4A] pb-2">
+            <span className="font-bold text-[#E88B2A] uppercase tracking-wider flex items-center gap-1.5">
+              <FileText className="w-3.5 h-3.5" />
+              Invoice Header &amp; Tax Particulars
             </span>
+            <span className="text-[10px] text-[#A8A299] font-mono">Currency Detected: {currencyModeLabel}</span>
           </div>
 
-          <div className="flex items-center gap-2">
-            <span className="text-[10px] text-[#A8A299]">Test Switch:</span>
-            <button
-              type="button"
-              onClick={() => setTestStateMode('Gujarat')}
-              className={`text-[10px] px-2 py-1 rounded font-bold transition-all ${
-                testStateMode === 'Gujarat' ? 'bg-[#E88B2A] text-[#0A1628]' : 'bg-[#16263F] text-[#A8A299]'
-              }`}
-            >
-              Gujarat (CGST ₹1,620 + SGST ₹1,620)
-            </button>
-            <button
-              type="button"
-              onClick={() => setTestStateMode('Maharashtra')}
-              className={`text-[10px] px-2 py-1 rounded font-bold transition-all ${
-                testStateMode === 'Maharashtra' ? 'bg-sky-500 text-slate-950' : 'bg-[#16263F] text-[#A8A299]'
-              }`}
-            >
-              Maharashtra (IGST ₹3,240)
-            </button>
-          </div>
-        </div>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Invoice Number *</label>
+              <input
+                type="text"
+                value={invoiceNumber}
+                onChange={e => setInvoiceNumber(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono font-bold text-[#E88B2A] focus:border-[#E88B2A] focus:outline-none"
+              />
+            </div>
 
-        {/* GST Breakdown */}
-        <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] grid grid-cols-2 gap-4 font-mono">
-          <div className="text-[11px] space-y-1">
-            <div><span className="font-sans text-[#A8A299]">Subtotal (Taxable):</span> ₹{subtotal.toLocaleString('en-IN')}</div>
-            {isIntraState ? (
-              <>
-                <div><span className="font-sans text-[#A8A299]">CGST 9% (Gujarat Intra-State):</span> ₹{cgstAmount.toLocaleString('en-IN')}</div>
-                <div><span className="font-sans text-[#A8A299]">SGST 9% (Gujarat Intra-State):</span> ₹{sgstAmount.toLocaleString('en-IN')}</div>
-              </>
-            ) : (
-              <div><span className="font-sans text-[#A8A299]">IGST 18% (Maharashtra Inter-State):</span> ₹{igstAmount.toLocaleString('en-IN')}</div>
-            )}
-            <div className="text-[10px] text-emerald-400 font-sans">
-              LUT Export Freight SAC 996521 taxed @ 0% • THC & Doc Fee taxed @ 18%
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Invoice Type</label>
+              <select
+                value={invoiceType}
+                onChange={e => setInvoiceType(e.target.value as any)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]"
+              >
+                <option value="Tax Invoice">Tax Invoice</option>
+                <option value="Freight Invoice">Freight Invoice</option>
+                <option value="Proforma">Proforma Invoice</option>
+                <option value="Debit Note">Debit Note</option>
+                <option value="Credit Note">Credit Note</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Invoice Date</label>
+              <input
+                type="text"
+                value={invoiceDate}
+                onChange={e => setInvoiceDate(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Due Date</label>
+              <input
+                type="text"
+                value={dueDate}
+                onChange={e => setDueDate(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Place of Supply</label>
+              <input
+                type="text"
+                value={placeOfSupply}
+                onChange={e => setPlaceOfSupply(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Copy Header Tag</label>
+              <select
+                value={copyLabel}
+                onChange={e => setCopyLabel(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]"
+              >
+                <option value="ORIGINAL FOR RECIPIENT">ORIGINAL FOR RECIPIENT</option>
+                <option value="DUPLICATE FOR TRANSPORTER">DUPLICATE FOR TRANSPORTER</option>
+                <option value="TRIPLICATE FOR SUPPLIER">TRIPLICATE FOR SUPPLIER</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">USD → INR Exch Rate</label>
+              <input
+                type="number"
+                step="0.01"
+                value={exchangeRate}
+                onChange={e => setExchangeRate(Number(e.target.value))}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-emerald-400 font-bold"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Reverse Charge</label>
+              <select
+                value={isReverseCharge ? 'Yes' : 'No'}
+                onChange={e => setIsReverseCharge(e.target.value === 'Yes')}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]"
+              >
+                <option value="No">No</option>
+                <option value="Yes">Yes</option>
+              </select>
             </div>
           </div>
-          <div className="text-right flex flex-col justify-end">
-            <span className="font-sans text-[10px] text-[#A8A299] uppercase font-bold">Grand Total (INR):</span>
-            <span className="text-2xl font-bold text-[#E88B2A]">{formatINR(grandTotal)}</span>
+        </div>
+
+        {/* SECTION 2: Bill To & Ship To / Consignee (All Editable) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {/* BILL TO */}
+          <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-[#1C2D4A] pb-2">
+              <span className="font-bold text-[#E88B2A] uppercase tracking-wider flex items-center gap-1.5">
+                <Building2 className="w-3.5 h-3.5" />
+                Bill To (Billed Party)
+              </span>
+              <select
+                value={selectedPartyId}
+                onChange={e => applyCustomerParty(e.target.value)}
+                className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[200px]"
+              >
+                <option value="">-- Prefill from CRM --</option>
+                {parties.map(p => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.city})</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Company Name *</label>
+                <input
+                  type="text"
+                  value={billToPartyName}
+                  onChange={e => setBillToPartyName(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6] font-semibold"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Registered Address</label>
+                <textarea
+                  rows={2}
+                  value={billToAddress}
+                  onChange={e => setBillToAddress(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Attn / Contact</label>
+                <input
+                  type="text"
+                  value={billToAttn}
+                  onChange={e => setBillToAttn(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">GSTIN</label>
+                <input
+                  type="text"
+                  value={billToGstin}
+                  onChange={e => setBillToGstin(e.target.value.toUpperCase())}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">State Code &amp; State</label>
+                <div className="flex gap-1.5">
+                  <input
+                    type="text"
+                    value={billToStateCode}
+                    onChange={e => setBillToStateCode(e.target.value)}
+                    placeholder="24"
+                    className="w-14 bg-[#16263F] border border-[#26395A] rounded px-2 py-1.5 font-mono text-[#F4EFE6]"
+                  />
+                  <input
+                    type="text"
+                    value={billToState}
+                    onChange={e => setBillToState(e.target.value)}
+                    placeholder="Gujarat"
+                    className="flex-1 bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                  />
+                </div>
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">PAN</label>
+                <input
+                  type="text"
+                  value={billToPan}
+                  onChange={e => setBillToPan(e.target.value.toUpperCase())}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* SHIP TO / CONSIGNEE */}
+          <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-2.5">
+            <div className="flex items-center justify-between gap-2 border-b border-[#1C2D4A] pb-2">
+              <span className="font-bold text-[#E88B2A] uppercase tracking-wider flex items-center gap-1.5">
+                <Ship className="w-3.5 h-3.5" />
+                Ship To · Consignee
+              </span>
+              <select
+                value={selectedShipToId}
+                onChange={e => applyShipToParty(e.target.value)}
+                className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[200px]"
+              >
+                <option value="">-- Prefill Consignee --</option>
+                {parties.map(p => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.country})</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Consignee Name</label>
+                <input
+                  type="text"
+                  value={shipToPartyName}
+                  onChange={e => setShipToPartyName(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6] font-semibold"
+                />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Destination Address</label>
+                <textarea
+                  rows={2}
+                  value={shipToAddress}
+                  onChange={e => setShipToAddress(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Attn / Desk</label>
+                <input
+                  type="text"
+                  value={shipToAttn}
+                  onChange={e => setShipToAttn(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">VAT ID</label>
+                <input
+                  type="text"
+                  value={shipToVatId}
+                  onChange={e => setShipToVatId(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Country</label>
+                <input
+                  type="text"
+                  value={shipToCountry}
+                  onChange={e => setShipToCountry(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">EORI / Tax Reg</label>
+                <input
+                  type="text"
+                  value={shipToEori}
+                  onChange={e => setShipToEori(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* SECTION 3: Shipment & Voyage 12-Field Strip (All Editable) */}
+        <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C2D4A] pb-2">
+            <span className="font-bold text-[#E88B2A] uppercase tracking-wider">
+              Shipment &amp; Voyage Particulars
+            </span>
+            <select
+              value={selectedShipmentId}
+              onChange={e => applyShipmentDetails(e.target.value)}
+              className="bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1 text-[11px] text-[#F4EFE6]"
+            >
+              <option value="">-- Custom / Unlinked --</option>
+              {shipments.map(s => (
+                <option key={s.id} value={s.id}>{s.id} — {s.shipperName} ({s.podCode})</option>
+              ))}
+            </select>
+          </div>
+
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">Shipment</label>
+              <input type="text" value={shipmentJobNo} onChange={e => setShipmentJobNo(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#E88B2A] font-bold" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">House BL</label>
+              <input type="text" value={houseBlNo} onChange={e => setHouseBlNo(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">Master BL</label>
+              <input type="text" value={masterBlNo} onChange={e => setMasterBlNo(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">Container</label>
+              <input type="text" value={containerInfo} onChange={e => setContainerInfo(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">Vessel / Voyage</label>
+              <input type="text" value={vesselVoyage} onChange={e => setVesselVoyage(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">ETD</label>
+              <input type="text" value={etdDate} onChange={e => setEtdDate(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">POL</label>
+              <input type="text" value={polName} onChange={e => setPolName(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">POD</label>
+              <input type="text" value={podName} onChange={e => setPodName(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">ETA</label>
+              <input type="text" value={etaDate} onChange={e => setEtaDate(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">Cargo</label>
+              <input type="text" value={cargoDescription} onChange={e => setCargoDescription(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">Weight (VGM)</label>
+              <input type="text" value={grossWeight} onChange={e => setGrossWeight(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-0.5">PO / Reference</label>
+              <input type="text" value={referenceNo} onChange={e => setReferenceNo(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+            </div>
+          </div>
+        </div>
+
+        {/* SECTION 4: Editable Line Items Builder + Add / Remove */}
+        <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="font-bold text-[#E88B2A] uppercase tracking-wider">
+              Line Items &amp; Service Charges ({lineItems.length})
+            </span>
+            <button
+              type="button"
+              onClick={() => addNewLineItem()}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-sm transition-colors"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+              Add New Line Item
+            </button>
+          </div>
+
+          {/* Quick Add Presets */}
+          <div className="flex flex-wrap items-center gap-1.5">
+            <span className="text-[10px] text-[#A8A299] font-semibold mr-1">Quick Add:</span>
+            {QUICK_CHARGE_PRESETS.map(p => (
+              <button
+                key={p.label}
+                type="button"
+                onClick={() => addNewLineItem(p)}
+                className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[10px] text-[#F4EFE6] font-medium transition-colors"
+              >
+                {p.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Editable Items List */}
+          <div className="space-y-2">
+            {lineItems.map((item, idx) => (
+              <div
+                key={item.id}
+                className="p-2.5 bg-[#16263F]/80 border border-[#26395A] rounded-lg grid grid-cols-1 lg:grid-cols-12 gap-2 items-start"
+              >
+                <div className="lg:col-span-5 space-y-1.5">
+                  <div className="flex items-center gap-1.5">
+                    <span className="font-mono text-[10px] text-[#E88B2A] font-bold w-6 shrink-0">
+                      {String(idx + 1).padStart(2, '0')}
+                    </span>
+                    <input
+                      type="text"
+                      value={item.description}
+                      onChange={e => updateLineItem(idx, 'description', e.target.value)}
+                      placeholder="Description of service (e.g. Ocean Freight)"
+                      className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-xs font-semibold text-[#F4EFE6]"
+                    />
+                  </div>
+                  <div className="pl-7">
+                    <input
+                      type="text"
+                      value={item.subDescription || ''}
+                      onChange={e => updateLineItem(idx, 'subDescription', e.target.value)}
+                      placeholder="Optional italic sub-note (e.g. 40'HC · Prepaid · Via Vessel)"
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[11px] italic text-[#A8A299]"
+                    />
+                  </div>
+                </div>
+
+                <div className="lg:col-span-7 grid grid-cols-2 sm:grid-cols-6 gap-2 items-center">
+                  <div>
+                    <label className="block text-[9px] text-[#A8A299] mb-0.5">SAC</label>
+                    <input
+                      type="text"
+                      value={item.hsnSacCode}
+                      onChange={e => updateLineItem(idx, 'hsnSacCode', e.target.value)}
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-[#E88B2A]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] text-[#A8A299] mb-0.5">CCY</label>
+                    <select
+                      value={item.currency}
+                      onChange={e => updateLineItem(idx, 'currency', e.target.value)}
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-1 font-mono text-[#F4EFE6]"
+                    >
+                      <option value="INR">INR</option>
+                      <option value="USD">USD</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] text-[#A8A299] mb-0.5">Qty</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={item.quantity}
+                      onChange={e => updateLineItem(idx, 'quantity', e.target.value)}
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-right text-[#F4EFE6]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] text-[#A8A299] mb-0.5">Rate</label>
+                    <input
+                      type="number"
+                      min="0"
+                      step="0.01"
+                      value={item.rate}
+                      onChange={e => updateLineItem(idx, 'rate', e.target.value)}
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-right text-[#F4EFE6]"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-[9px] text-[#A8A299] mb-0.5">GST %</label>
+                    <select
+                      value={taxRegime === 'EXPORT_LUT' ? 0 : item.gstRate}
+                      disabled={taxRegime === 'EXPORT_LUT' || taxCalculationBasis === 'UNIFORM_18'}
+                      onChange={e => updateLineItem(idx, 'gstRate', Number(e.target.value))}
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-1 font-mono text-[#F4EFE6] disabled:opacity-50"
+                    >
+                      <option value={0}>0%</option>
+                      <option value={5}>5%</option>
+                      <option value={12}>12%</option>
+                      <option value={18}>18%</option>
+                    </select>
+                  </div>
+
+                  <div className="flex items-end justify-between gap-1 pt-3 sm:pt-0">
+                    <div className="text-right flex-1 min-w-0">
+                      <span className="block text-[9px] text-[#A8A299]">Amount ({item.currency})</span>
+                      <span className="font-mono font-bold text-emerald-400 block truncate">
+                        {item.amount.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                      </span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => removeLineItem(idx)}
+                      className="p-1.5 rounded bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800/60 shrink-0"
+                      title="Remove Line Item"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+
+        {/* SECTION 5: Tax Regime, Exchange Summary & Live Breakdown */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-3">
+            <span className="font-bold text-[#E88B2A] uppercase tracking-wider block">
+              GST Tax Regime &amp; Exchange Reference
+            </span>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <button
+                type="button"
+                onClick={() => setTaxRegime('INTRA')}
+                className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
+                  taxRegime === 'INTRA' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                }`}
+              >
+                CGST + SGST (9% + 9%)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTaxRegime('INTER')}
+                className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
+                  taxRegime === 'INTER' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                }`}
+              >
+                IGST (18%)
+              </button>
+              <button
+                type="button"
+                onClick={() => setTaxRegime('EXPORT_LUT')}
+                className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
+                  taxRegime === 'EXPORT_LUT' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                }`}
+              >
+                LUT Export (0%)
+              </button>
+            </div>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+              <div className="flex items-center gap-2">
+                <span className="text-[11px] text-[#A8A299]">Tax Basis:</span>
+                <select
+                  value={taxCalculationBasis}
+                  onChange={e => setTaxCalculationBasis(e.target.value as any)}
+                  className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
+                >
+                  <option value="UNIFORM_18">Flat 18% on All Taxable (PDF Standard)</option>
+                  <option value="PER_LINE">Per-Line GST %</option>
+                </select>
+              </div>
+
+              <label className="flex items-center gap-1.5 text-[11px] text-[#F4EFE6] cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={autoRoundOff}
+                  onChange={e => setAutoRoundOff(e.target.checked)}
+                  className="rounded accent-[#E88B2A]"
+                />
+                Auto Round-off to ₹
+              </label>
+            </div>
+
+            <div className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A]">
+              <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Amount in Words Preview:</span>
+              <span className="text-xs italic text-[#F4EFE6] font-medium block mt-0.5">
+                Indian Rupees {numberToWordsINR(Math.round(totals.grandTotal)).replace(/\s*Rupees Only$/, ' Only')}
+              </span>
+            </div>
+          </div>
+
+          <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-3.5 font-mono text-xs space-y-1.5">
+            {totals.usdSubtotal > 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-[#A8A299]">
+                  USD charges · ${totals.usdSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} @ ₹{totals.safeFx.toFixed(2)}
+                </span>
+                <span className="text-[#F4EFE6]">₹ {totals.usdInInrSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            <div className="flex justify-between">
+              <span className="font-sans text-[#A8A299]">INR charges</span>
+              <span className="text-[#F4EFE6]">₹ {totals.inrSubtotal.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+            </div>
+            <div className="flex justify-between border-t border-[#26395A] pt-1 font-bold">
+              <span className="font-sans text-[#F4EFE6]">Taxable Value</span>
+              <span className="text-[#F4EFE6]">₹ {totals.taxableValueINR.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+            </div>
+            {totals.cgstAmount > 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-[#A8A299]">CGST @ 9%</span>
+                <span className="text-[#F4EFE6]">₹ {totals.cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            {totals.sgstAmount > 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-[#A8A299]">SGST @ 9%</span>
+                <span className="text-[#F4EFE6]">₹ {totals.sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            {totals.igstAmount > 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-[#A8A299]">IGST @ 18%</span>
+                <span className="text-[#F4EFE6]">₹ {totals.igstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
+              </div>
+            )}
+            {totals.roundOff !== 0 && (
+              <div className="flex justify-between">
+                <span className="font-sans text-[#A8A299]">Round-off</span>
+                <span className="text-[#F4EFE6]">{totals.roundOff >= 0 ? '+ ' : '- '}₹ {Math.abs(totals.roundOff).toFixed(2)}</span>
+              </div>
+            )}
+            <div className="flex justify-between items-center bg-[#0A1628] px-3 py-2 rounded-lg border border-[#E88B2A]/40 mt-2">
+              <span className="font-sans font-bold text-[#F4EFE6] text-sm">Total Amount Due</span>
+              <span className="text-lg font-bold text-[#E88B2A]">
+                ₹ {totals.grandTotal.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+              </span>
+            </div>
+          </div>
+        </div>
+
+        {/* SECTION 6: Bank Details, Payment Terms & IRN (Editable) */}
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-2">
+            <span className="font-bold text-[#E88B2A] uppercase tracking-wider flex items-center gap-1.5 border-b border-[#1C2D4A] pb-1.5">
+              <Landmark className="w-3.5 h-3.5" />
+              Bank Details · For Payment
+            </span>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">A/C Name</label>
+                <input type="text" value={bankAccountName} onChange={e => setBankAccountName(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">A/C No.</label>
+                <input type="text" value={bankAccountNumber} onChange={e => setBankAccountNumber(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Bank Name &amp; Branch</label>
+                <input type="text" value={bankName} onChange={e => setBankName(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">IFSC / SWIFT</label>
+                <div className="flex gap-1.5">
+                  <input type="text" value={bankIfsc} onChange={e => setBankIfsc(e.target.value)} placeholder="IFSC" className="w-1/2 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+                  <input type="text" value={bankSwift} onChange={e => setBankSwift(e.target.value)} placeholder="SWIFT" className="w-1/2 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+                </div>
+              </div>
+              <div className="sm:col-span-2">
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">UPI ID</label>
+                <input type="text" value={bankUpi} onChange={e => setBankUpi(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]" />
+              </div>
+            </div>
+          </div>
+
+          <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-2">
+            <span className="font-bold text-[#E88B2A] uppercase tracking-wider block border-b border-[#1C2D4A] pb-1.5">
+              Payment Terms &amp; E-Invoice IRN
+            </span>
+            <textarea
+              rows={4}
+              value={termsText}
+              onChange={e => setTermsText(e.target.value)}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[11px] text-[#F4EFE6]"
+            />
+            <div className="grid grid-cols-2 gap-2">
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">E-Invoice IRN</label>
+                <input type="text" value={irnNumber} onChange={e => setIrnNumber(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[11px] text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Ack No.</label>
+                <input type="text" value={ackNumber} onChange={e => setAckNumber(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 font-mono text-[11px] text-[#F4EFE6]" />
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Actions */}
-        <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
-          <button onClick={onClose} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">
+        <div className="pt-3 border-t border-[#1C2D4A] flex flex-wrap justify-end gap-2">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#A8A299] font-semibold"
+          >
             Cancel
           </button>
           <button
+            type="button"
             onClick={() => handleSaveInvoice(false)}
-            className="px-4 py-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold"
+            className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-semibold"
           >
             Save Invoice
           </button>
           <button
+            type="button"
             onClick={() => handleSaveInvoice(true)}
-            className="px-5 py-1.5 rounded font-bold bg-emerald-500 hover:bg-emerald-600 text-slate-950 shadow-md shadow-emerald-500/20"
+            className="px-5 py-2 rounded-lg font-bold bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] shadow-md shadow-[#E88B2A]/20"
           >
             Generate Tax Invoice PDF
           </button>

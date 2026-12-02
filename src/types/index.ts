@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
+export type UserRole = 'owner';
 
 export interface User {
   id: string;
@@ -443,6 +443,7 @@ export interface InvoiceLineItem {
   id: string;
   hsnSacCode: string;
   description: string;
+  subDescription?: string;
   quantity: number;
   unit: string;
   rate: number;
@@ -457,29 +458,53 @@ export interface Invoice {
   id: string; // MAPS/24-25/INV/001
   invoiceNumber: string;
   invoiceType: 'Tax Invoice' | 'Freight Invoice' | 'Credit Note' | 'Debit Note' | 'Proforma' | 'Advance' | 'Final' | 'Commission';
+  copyLabel?: string;
   invoiceDate: string;
   dueDate: string;
   shipmentId?: string;
   hblId?: string;
+  houseBlNo?: string;
+  masterBlNo?: string;
+  containerInfo?: string;
+  vesselVoyage?: string;
+  etdDate?: string;
+  etaDate?: string;
+  polName?: string;
+  podName?: string;
+  cargoDescription?: string;
+  grossWeight?: string;
   referenceNo?: string;
   
   // Parties
   billToPartyId: string;
   billToPartyName: string;
   billToAddress: string;
+  billToAttn?: string;
   billToGstin: string;
+  billToPan?: string;
   billToState: string;
   billToStateCode: string;
 
   shipToPartyName?: string;
   shipToAddress?: string;
+  shipToAttn?: string;
   shipToGstin?: string;
+  shipToVatId?: string;
+  shipToCountry?: string;
+  shipToEori?: string;
 
   placeOfSupply: string;
   isExport: boolean;
   isReverseCharge: boolean;
+  currencyMode?: string;
+  exchangeRate?: number;
+  exchangeRateRefDate?: string;
+  lutArn?: string;
 
   lineItems: InvoiceLineItem[];
+  usdSubtotal?: number;
+  usdInInrSubtotal?: number;
+  inrSubtotal?: number;
   subtotal: number;
   cgstAmount: number;
   sgstAmount: number;
@@ -488,6 +513,16 @@ export interface Invoice {
   roundOff: number;
   grandTotal: number;
   amountInWords: string;
+
+  bankAccountName?: string;
+  bankAccountNumber?: string;
+  bankName?: string;
+  bankIfsc?: string;
+  bankSwift?: string;
+  bankUpi?: string;
+  termsConditions?: string[];
+  irnNumber?: string;
+  ackNumber?: string;
 
   amountPaid: number;
   balanceDue: number;

@@ -15,10 +15,10 @@ export const PrintModal: React.FC = () => {
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE') ? 'pdf' : 'document');
+  const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE') ? 'pdf' : 'document');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState<number>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE') ? 82 : 100);
+  const [zoomLevel, setZoomLevel] = useState<number>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE') ? 82 : 100);
 
   const printDocRef = useRef<HTMLDivElement>(null);
 
@@ -356,7 +356,7 @@ export const PrintModal: React.FC = () => {
         return pdf;
       }
 
-      if (type === 'DO' || type === 'ARRIVAL_NOTICE') {
+      if (type === 'DO' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE') {
         // Proportionally scale to guarantee 100% of the document fits inside A4 with clean margins
         const marginX = 8;
         const marginY = 8;
@@ -411,7 +411,7 @@ export const PrintModal: React.FC = () => {
 
     if (!activePrintDoc) return;
 
-    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') {
+    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE') {
       setPreviewMode('pdf');
       setZoomLevel(82);
     }
@@ -420,6 +420,7 @@ export const PrintModal: React.FC = () => {
       const targetEl = (
         type === 'DO' ? document.getElementById('delivery-order-doc') :
         type === 'ARRIVAL_NOTICE' ? document.getElementById('arrival-notice-doc') :
+        type === 'INVOICE' ? document.getElementById('tax-invoice-doc') :
         type === 'HBL' ? (document.getElementById('hbl-document-set') || document.getElementById('hbl-page-1') || printDocRef.current) :
         printDocRef.current
       ) || printDocRef.current;
@@ -446,7 +447,7 @@ export const PrintModal: React.FC = () => {
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [activePrintDoc?.type, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activeTab, companySeal]);
+  }, [activePrintDoc?.type, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal]);
 
   const handleDownloadFullHbl = async () => {
     setIsGeneratingPdf(true);
@@ -562,6 +563,7 @@ export const PrintModal: React.FC = () => {
     const element = (
       type === 'DO' ? document.getElementById('delivery-order-doc') :
       type === 'ARRIVAL_NOTICE' ? document.getElementById('arrival-notice-doc') :
+      type === 'INVOICE' ? document.getElementById('tax-invoice-doc') :
       type === 'HBL' ? (document.getElementById('hbl-document-set') || document.getElementById('hbl-page-1') || printDocRef.current) :
       printDocRef.current
     ) || printDocRef.current;
@@ -2098,169 +2100,473 @@ CONTAINER IN LINER CUSTODY.`;
             )}
 
             {/* ══════════════════════════════════════════════════════════════════════════
-               3. TAX INVOICE TEMPLATE
+               3. TAX INVOICE TEMPLATE (MAPS-Tax-Invoice-Template.pdf Standard)
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'INVOICE' && (
-              <div>
-                <div className="border-b-2 border-zinc-900 pb-4 mb-4 flex justify-between items-start">
-                  <div>
-                    <h1 className="font-bold text-lg text-zinc-900 tracking-wider uppercase">{firmDetails.legalName}</h1>
-                    <p className="text-zinc-600 text-[10px] max-w-md mt-0.5 leading-tight">
-                      {firmDetails.registeredAddress}<br />
-                      Phone: {firmDetails.phone} | Email: {firmDetails.financeEmail}<br />
-                      State: Gujarat (State Code: 24)
-                    </p>
-                    <div className="flex gap-4 mt-2 font-mono text-[10px] font-bold text-zinc-800">
-                      <span>GSTIN: {firmDetails.gstin}</span>
-                      <span>PAN: {firmDetails.pan}</span>
-                      <span>IEC: {firmDetails.iec}</span>
-                    </div>
-                  </div>
+            {type === 'INVOICE' && (() => {
+              const items: any[] = Array.isArray(data.lineItems) ? data.lineItems : [];
+              const fxRate = Number(data.exchangeRate || 84.25);
+              const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
+              const dueDateLabel = data.dueDate ? formatDateStandard(data.dueDate) : '—';
+              const fxRefDateLabel = data.exchangeRateRefDate ? formatDateStandard(data.exchangeRateRefDate) : invDateLabel;
 
-                  <div className="text-right">
-                    <h2 className="text-2xl font-black font-serif text-zinc-950 uppercase tracking-tight">TAX INVOICE</h2>
-                    <span className="inline-block px-2.5 py-0.5 bg-zinc-900 text-white font-bold text-[10px] rounded uppercase mt-1">
-                      ORIGINAL FOR RECIPIENT
-                    </span>
-                    <div className="mt-3 text-left bg-zinc-100 p-2.5 rounded border border-zinc-300 font-mono text-[11px] space-y-1">
-                      <div><span className="text-zinc-500 font-sans text-[10px]">Invoice No:</span> <strong>{data.invoiceNumber}</strong></div>
-                      <div><span className="text-zinc-500 font-sans text-[10px]">Invoice Date:</span> {data.invoiceDate}</div>
-                      <div><span className="text-zinc-500 font-sans text-[10px]">Due Date:</span> {data.dueDate}</div>
-                      <div><span className="text-zinc-500 font-sans text-[10px]">Place of Supply:</span> {data.placeOfSupply}</div>
-                      <div><span className="text-zinc-500 font-sans text-[10px]">Tax Payable on RCM:</span> <strong className="text-zinc-900">NO</strong></div>
-                      <div><span className="text-zinc-500 font-sans text-[10px]">LUT ARN (Zero-Rated Export):</span> <strong className="text-zinc-800">AD240326001928K</strong></div>
-                    </div>
-                    {/* Official GST e-Invoice IRN Authentication */}
-                    <div className="mt-2 text-left bg-emerald-50 border border-emerald-300 p-2 rounded flex items-center justify-between">
-                      <div className="space-y-0.5 font-mono text-[8.5px] text-emerald-950">
-                        <span className="font-extrabold uppercase tracking-wider block text-emerald-800 text-[8px]">NIC / GST e-Invoice Authenticated:</span>
-                        <div className="truncate max-w-[210px] text-zinc-700">IRN: 8e91f092b3490bca2341908efc091...</div>
-                        <div className="text-emerald-800 font-semibold">Ack No: 112610992341 • Ack Date: {data.invoiceDate}</div>
+              const computedUsdSub = items
+                .filter((it) => (it.currency || 'INR').toUpperCase() === 'USD')
+                .reduce((acc, it) => acc + Number(it.amount ?? (Number(it.quantity || 0) * Number(it.rate || 0))), 0);
+              const computedInrSub = items
+                .filter((it) => (it.currency || 'INR').toUpperCase() !== 'USD')
+                .reduce((acc, it) => acc + Number(it.amount ?? (Number(it.quantity || 0) * Number(it.rate || 0))), 0);
+
+              const usdSubtotal = data.usdSubtotal !== undefined ? Number(data.usdSubtotal) : computedUsdSub;
+              const usdInInrSubtotal = data.usdInInrSubtotal !== undefined ? Number(data.usdInInrSubtotal) : Math.round(usdSubtotal * fxRate * 100) / 100;
+              const inrSubtotal = data.inrSubtotal !== undefined ? Number(data.inrSubtotal) : computedInrSub;
+
+              const taxableTotal = Number(
+                data.subtotal ?? data.subTotal ?? (usdInInrSubtotal + inrSubtotal)
+              );
+              const cgstVal = Number(data.cgstAmount ?? data.cgstTotal ?? 0);
+              const sgstVal = Number(data.sgstAmount ?? data.sgstTotal ?? 0);
+              const igstVal = Number(data.igstAmount ?? data.igstTotal ?? 0);
+              const preRoundTotal = taxableTotal + cgstVal + sgstVal + igstVal;
+              const grandTotalVal = Number(data.grandTotal ?? Math.round(preRoundTotal));
+              const roundOffVal = data.roundOff !== undefined
+                ? Number(data.roundOff)
+                : Math.round((grandTotalVal - preRoundTotal) * 100) / 100;
+
+              const hasUsd = usdSubtotal > 0;
+              const hasInr = inrSubtotal > 0;
+              const currencyBadge = data.currencyMode || (hasUsd && hasInr ? 'USD / INR' : hasUsd ? 'USD' : 'INR');
+              const copyTitle = (data.copyLabel || 'ORIGINAL FOR RECIPIENT').toUpperCase();
+
+              const primaryBank = firmDetails?.bankAccounts?.[0];
+              const bankAcName = data.bankAccountName || firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd';
+              const bankAcNo = data.bankAccountNumber || primaryBank?.accountNumber || '5021 1234 5678 9012';
+              const bankNameLabel = data.bankName || (primaryBank ? `${primaryBank.bankName}${primaryBank.branch ? `, ${primaryBank.branch}` : ''}` : 'HDFC Bank Ltd, Gandhidham');
+              const bankIfsc = data.bankIfsc || primaryBank?.ifsc || 'HDFC0001234';
+              const bankSwift = data.bankSwift || 'HDFCINBB';
+              const bankUpi = data.bankUpi || primaryBank?.upiId || 'mapsfreight@hdfcbank';
+
+              const rawWords = numberToWordsINR(Math.round(grandTotalVal));
+              const amountInWords = rawWords.startsWith('Indian ')
+                ? rawWords
+                : rawWords.replace(/^Rupees\s+/i, 'Indian Rupees ');
+
+              const termsList = String(
+                data.termsConditions ||
+                [
+                  '1. Payment due within 14 days. Late payment attracts interest @ 18% p.a.',
+                  '2. All disputes subject to Gandhidham, Kutch jurisdiction only.',
+                  '3. Freight in USD settled at RBI reference rate on invoice date.',
+                  '4. Cargo released only upon full payment and valid BL.',
+                  '5. E-invoice IRN & QR generated as per CBIC notification.',
+                ].join('\n')
+              )
+                .split('\n')
+                .map((l) => l.trim())
+                .filter(Boolean);
+
+              const shortBrandName = (firmDetails?.legalName || 'MAPS Freight Solutions').replace(/\s+Pvt\.?\s*Ltd\.?$/i, '');
+              const placeOfSupplyText = data.placeOfSupply
+                ? data.placeOfSupply
+                : (data.billToStateCode && data.billToState ? `${data.billToStateCode} — ${data.billToState}` : (data.billToState || '24 — Gujarat'));
+              const stateCodeText = data.billToStateCode
+                ? (data.billToState ? `${data.billToStateCode} — ${data.billToState}` : data.billToStateCode)
+                : (data.billToState || '—');
+              const derivedPan = data.billToPan || (data.billToGstin && data.billToGstin.length >= 12 ? data.billToGstin.slice(2, 12) : '—');
+              const fmt2 = (val: number) => Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+              const fmtUsd2 = (val: number) => Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+              return (
+                <div
+                  id="tax-invoice-doc"
+                  className="bg-white text-[#111111] mx-auto select-text"
+                  style={{ width: '760px', padding: '10px 14px', fontFamily: 'Inter, system-ui, -apple-system, sans-serif' }}
+                >
+                  {/* ── TOP BRAND & TAX INVOICE METADATA HEADER ── */}
+                  <div className="flex justify-between items-start pb-4 mb-4 border-b border-[#E5E0D8]">
+                    <div className="max-w-[390px]">
+                      <div className="flex items-center gap-3">
+                        <div className="w-9 h-9 rounded-[6px] bg-[#D96B0C] flex items-center justify-center shrink-0">
+                          <svg viewBox="0 0 24 24" className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                            <line x1="8" y1="4" x2="8" y2="20" />
+                            <line x1="16" y1="4" x2="16" y2="20" />
+                            <line x1="4" y1="8" x2="20" y2="8" />
+                            <line x1="4" y1="16" x2="20" y2="16" />
+                          </svg>
+                        </div>
+                        <div>
+                          <h1 className="text-[20px] font-bold text-[#111111] tracking-tight leading-none">
+                            {shortBrandName}
+                          </h1>
+                          <p className="text-[8.5px] font-bold tracking-[0.22em] text-[#C2640A] uppercase mt-1">
+                            NVOCC · FREIGHT FORWARDER · LOGISTICS
+                          </p>
+                        </div>
                       </div>
-                      <div className="w-8 h-8 p-0.5 bg-white border border-emerald-400 rounded shrink-0">
-                        <QrCode className="w-full h-full text-zinc-900" />
+
+                      <p className="text-[9.5px] text-[#52525B] leading-[1.45] mt-2.5">
+                        {firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd'} · {firmDetails?.registeredAddress || '204, Gurukul City Center, Plot 23, Sector 8, Gandhidham, Kutch — 370 201, Gujarat, India'}
+                      </p>
+
+                      <div className="mt-1.5 text-[9px] text-[#3F3F46] space-y-0.5">
+                        <div className="flex items-center gap-4">
+                          <span><span className="text-[#71717A]">GSTIN:</span> <strong className="font-mono text-[#111111]">{firmDetails?.gstin || '24AARCM6698J1ZK'}</strong></span>
+                          <span><span className="text-[#71717A]">CIN:</span> <strong className="font-mono text-[#111111]">{(firmDetails as any)?.cin || 'U63090GJ2024PTC000000'}</strong></span>
+                        </div>
+                        <div className="flex items-center gap-4">
+                          <span><span className="text-[#71717A]">PAN:</span> <strong className="font-mono text-[#111111]">{firmDetails?.pan || 'AARCM6698J'}</strong></span>
+                          <span><span className="text-[#71717A]">IEC:</span> <strong className="font-mono text-[#111111]">{firmDetails?.iec || '2412000000'}</strong></span>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="text-right min-w-[235px]">
+                      <h2 className="text-[27px] font-serif font-normal text-[#111111] leading-none tracking-tight">
+                        Tax Invoice
+                      </h2>
+                      <p className="text-[9px] font-bold tracking-[0.24em] text-[#C2640A] uppercase mt-1.5">
+                        {copyTitle}
+                      </p>
+
+                      <div className="mt-3.5 text-[9.5px] space-y-1">
+                        <div className="flex justify-between gap-5">
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">INVOICE NO</span>
+                          <span className="font-mono font-bold text-[#C2640A]">{data.invoiceNumber}</span>
+                        </div>
+                        <div className="flex justify-between gap-5">
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">INVOICE DATE</span>
+                          <span className="font-mono font-semibold text-[#111111]">{invDateLabel}</span>
+                        </div>
+                        <div className="flex justify-between gap-5">
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">DUE DATE</span>
+                          <span className="font-mono font-semibold text-[#111111]">{dueDateLabel}</span>
+                        </div>
+                        <div className="flex justify-between gap-5">
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">PLACE OF SUPPLY</span>
+                          <span className="font-semibold text-[#111111]">{placeOfSupplyText}</span>
+                        </div>
+                        <div className="flex justify-between gap-5">
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">REVERSE CHARGE</span>
+                          <span className="font-semibold text-[#111111]">{data.reverseChargeApplicable ? 'Yes' : 'No'}</span>
+                        </div>
+                        <div className="flex justify-between gap-5">
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">CURRENCY</span>
+                          <span className="font-mono font-semibold text-[#111111]">{currencyBadge}</span>
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Bill To & Ship To */}
-                <div className="grid grid-cols-2 gap-4 border border-zinc-300 rounded p-3 mb-4 bg-zinc-50">
-                  <div>
-                    <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">Details of Receiver / Billed To:</span>
-                    <h3 className="font-bold text-zinc-900 text-sm">{data.billToPartyName}</h3>
-                    <p className="text-zinc-600 text-[11px] whitespace-pre-line mt-0.5">{data.billToAddress}</p>
-                    <p className="font-mono font-bold text-[11px] text-zinc-900 mt-2">GSTIN: {data.billToGstin}</p>
-                    <p className="text-zinc-600 text-[10px]">State: {data.billToState} ({data.billToStateCode})</p>
-                  </div>
-                  <div>
-                    <span className="text-[9px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">Shipment & Reference:</span>
-                    <div className="space-y-1 text-[11px]">
-                      <div><span className="text-zinc-500">Shipment Job No:</span> <strong className="font-mono">{data.shipmentId || 'N/A'}</strong></div>
-                      <div><span className="text-zinc-500">House B/L No:</span> <strong className="font-mono">{data.hblId || 'N/A'}</strong></div>
-                      <div><span className="text-zinc-500">Customer Ref / PO:</span> <span className="font-mono">{data.referenceNo || 'PO-DIRECT'}</span></div>
-                      <div><span className="text-zinc-500">Payment Terms:</span> <span>{data.paymentTerms || '15 Days Credit'}</span></div>
+                  {/* ── BILL TO & SHIP TO · CONSIGNEE TWO-CARD ROW ── */}
+                  <div className="grid grid-cols-2 gap-3.5 mb-3.5">
+                    <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3 flex flex-col justify-between">
+                      <div>
+                        <p className="text-[8.5px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-1.5">BILL TO</p>
+                        <h3 className="text-[13px] font-bold text-[#111111] leading-snug">{data.billToPartyName || '—'}</h3>
+                        <p className="text-[9.5px] text-[#52525B] whitespace-pre-line leading-[1.45] mt-1">
+                          {data.billToAddress || '—'}
+                        </p>
+                        {data.billToAttn && (
+                          <p className="text-[9px] text-[#71717A] mt-0.5">Attn: {data.billToAttn}</p>
+                        )}
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-[#EBE6DE] grid grid-cols-[78px_1fr] gap-y-0.5 text-[9px]">
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">GSTIN</span>
+                        <span className="font-mono font-bold text-[#111111]">{data.billToGstin || '—'}</span>
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">STATE CODE</span>
+                        <span className="font-semibold text-[#111111]">{stateCodeText}</span>
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">PAN</span>
+                        <span className="font-mono font-bold text-[#111111]">{derivedPan}</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3 flex flex-col justify-between">
+                      <div>
+                        <p className="text-[8.5px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-1.5">SHIP TO · CONSIGNEE</p>
+                        <h3 className="text-[13px] font-bold text-[#111111] leading-snug">{data.shipToPartyName || '—'}</h3>
+                        <p className="text-[9.5px] text-[#52525B] whitespace-pre-line leading-[1.45] mt-1">
+                          {data.shipToAddress || '—'}
+                        </p>
+                        {data.shipToAttn && (
+                          <p className="text-[9px] text-[#71717A] mt-0.5">Attn: {data.shipToAttn}</p>
+                        )}
+                      </div>
+                      <div className="mt-2.5 pt-2 border-t border-[#EBE6DE] grid grid-cols-[78px_1fr] gap-y-0.5 text-[9px]">
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">VAT ID</span>
+                        <span className="font-mono font-bold text-[#111111]">{data.shipToVatId || '—'}</span>
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">COUNTRY</span>
+                        <span className="font-semibold text-[#111111]">{data.shipToCountry || '—'}</span>
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">EORI</span>
+                        <span className="font-mono font-bold text-[#111111]">{data.shipToEori || '—'}</span>
+                      </div>
                     </div>
                   </div>
-                </div>
 
-                {/* Items Table */}
-                <table className="w-full border border-zinc-300 text-[11px] mb-4">
-                  <thead className="bg-zinc-200 font-bold text-zinc-700 border-b border-zinc-300">
-                    <tr>
-                      <th className="p-2 text-left">SN</th>
-                      <th className="p-2 text-left">SAC / HSN</th>
-                      <th className="p-2 text-left">Description of Service</th>
-                      <th className="p-2 text-right">Qty</th>
-                      <th className="p-2 text-right">Rate (INR)</th>
-                      <th className="p-2 text-right">Taxable Val</th>
-                      <th className="p-2 text-right">GST %</th>
-                      <th className="p-2 text-right">GST (INR)</th>
-                      <th className="p-2 text-right">Total (INR)</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-zinc-200 font-mono">
-                    {(data.lineItems || []).map((item: any, idx: number) => (
-                      <tr key={item.id || idx}>
-                        <td className="p-2 font-sans">{idx + 1}</td>
-                        <td className="p-2">{item.hsnSacCode}</td>
-                        <td className="p-2 font-sans font-medium text-zinc-900">{item.description}</td>
-                        <td className="p-2 text-right">{item.quantity}</td>
-                        <td className="p-2 text-right">{item.rate.toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-right font-bold">{item.amount.toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-right">{item.gstRate}%</td>
-                        <td className="p-2 text-right">{item.gstAmount.toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-right font-bold text-zinc-900">{item.totalAmount.toLocaleString('en-IN')}</td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
+                  {/* ── 6x2 SHIPMENT & VOYAGE PARTICULARS STRIP ── */}
+                  <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-2.5 mb-4">
+                    <div className="grid grid-cols-6 gap-x-3 gap-y-2.5 text-[9px]">
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">SHIPMENT</p>
+                        <p className="font-mono font-bold text-[#C2640A] mt-0.5">{data.shipmentId || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">HOUSE BL</p>
+                        <p className="font-mono font-semibold text-[#111111] mt-0.5 break-words">{data.houseBlNo || data.hblId || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">MASTER BL</p>
+                        <p className="font-mono font-semibold text-[#111111] mt-0.5 break-words">{data.masterBlNo || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">CONTAINER</p>
+                        <p className="font-mono font-semibold text-[#111111] mt-0.5">{data.containerInfo || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">VESSEL / VOYAGE</p>
+                        <p className="font-semibold text-[#111111] mt-0.5">{data.vesselVoyage || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">ETD MUNDRA</p>
+                        <p className="font-semibold text-[#111111] mt-0.5">{data.etdDate || '—'}</p>
+                      </div>
 
-                {/* Tax & Total Summary */}
-                <div className="grid grid-cols-2 gap-4 mb-4">
-                  <div className="border border-zinc-300 rounded p-3 text-[10px] space-y-1 bg-zinc-50">
-                    <span className="font-bold text-zinc-900 uppercase block mb-1">Amount Chargeable in Words:</span>
-                    <p className="font-semibold text-zinc-900 italic text-xs">{numberToWordsINR(data.grandTotal)}</p>
-                    <div className="pt-2 border-t border-zinc-200 mt-2">
-                      <span className="font-bold text-zinc-700 uppercase block">Bank Details for Electronic Remittance (NEFT / RTGS / UPI):</span>
-                      <p className="font-mono mt-0.5">
-                        Bank: {firmDetails.bankAccounts[0].bankName} ({firmDetails.bankAccounts[0].branch})<br />
-                        A/C No: <strong>{firmDetails.bankAccounts[0].accountNumber}</strong> • IFSC: <strong>{firmDetails.bankAccounts[0].ifsc}</strong><br />
-                        UPI ID: <strong>{firmDetails.bankAccounts[0].upiId}</strong>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">POL</p>
+                        <p className="font-semibold text-[#111111] mt-0.5">{data.polName || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">POD</p>
+                        <p className="font-semibold text-[#111111] mt-0.5">{data.podName || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">ETA</p>
+                        <p className="font-semibold text-[#111111] mt-0.5">{data.etaDate || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">CARGO</p>
+                        <p className="font-semibold text-[#111111] mt-0.5">{data.cargoDescription || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">WEIGHT (VGM)</p>
+                        <p className="font-mono font-semibold text-[#111111] mt-0.5">{data.grossWeight || '—'}</p>
+                      </div>
+                      <div>
+                        <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">PO / REFERENCE</p>
+                        <p className="font-mono font-semibold text-[#111111] mt-0.5 break-words">{data.referenceNo || '—'}</p>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* ── LINE ITEMS TABLE WITH DARK HEADER ── */}
+                  <div className="mb-4 rounded-[6px] overflow-hidden border-b border-[#E5E0D8]">
+                    <table className="w-full border-collapse">
+                      <thead>
+                        <tr className="bg-[#111111] text-white text-[8px] font-bold tracking-[0.12em] uppercase">
+                          <th className="py-2.5 pl-3 pr-2 text-left w-[38px]">S.NO</th>
+                          <th className="py-2.5 px-2 text-left">DESCRIPTION OF SERVICE</th>
+                          <th className="py-2.5 px-2 text-center w-[64px]">SAC</th>
+                          <th className="py-2.5 px-2 text-center w-[46px]">CCY</th>
+                          <th className="py-2.5 px-2 text-right w-[40px]">QTY</th>
+                          <th className="py-2.5 px-2 text-right w-[86px]">RATE</th>
+                          <th className="py-2.5 pl-2 pr-3 text-right w-[90px]">AMOUNT</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#ECE7DF] text-[9.5px]">
+                        {items.map((item: any, idx: number) => {
+                          const ccy = (item.currency || 'INR').toUpperCase();
+                          const qty = Number(item.quantity ?? 1);
+                          const rate = Number(item.rate ?? 0);
+                          const amt = Number(item.amount ?? (qty * rate));
+                          const formatAmt = ccy === 'USD' ? fmtUsd2 : fmt2;
+                          return (
+                            <tr key={item.id || idx} className="align-top">
+                              <td className="py-2.5 pl-3 pr-2 font-mono text-[#71717A]">
+                                {String(idx + 1).padStart(2, '0')}
+                              </td>
+                              <td className="py-2.5 px-2 text-[#111111]">
+                                <span className="font-semibold">{item.description}</span>
+                                {item.subDescription && (
+                                  <span className="italic text-[#71717A] font-normal"> · {item.subDescription}</span>
+                                )}
+                              </td>
+                              <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
+                                {item.hsnSacCode || '996521'}
+                              </td>
+                              <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
+                                {ccy}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono text-[#111111]">
+                                {qty}
+                              </td>
+                              <td className="py-2.5 px-2 text-right font-mono text-[#3F3F46]">
+                                {formatAmt(rate)}
+                              </td>
+                              <td className="py-2.5 pl-2 pr-3 text-right font-mono font-bold text-[#111111]">
+                                {formatAmt(amt)}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+
+                  {/* ── AMOUNT IN WORDS / FX & TAX TOTAL BREAKDOWN ── */}
+                  <div className="grid grid-cols-[1.06fr_0.94fr] gap-4 mb-4 items-start">
+                    <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3 space-y-3">
+                      <div>
+                        <p className="text-[8px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-1">
+                          AMOUNT IN WORDS
+                        </p>
+                        <p className="font-serif italic text-[11.5px] text-[#111111] leading-snug">
+                          {amountInWords}
+                        </p>
+                      </div>
+                      {(hasUsd || data.exchangeRate) && (
+                        <div>
+                          <p className="text-[8px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-1">
+                            EXCHANGE RATE
+                          </p>
+                          <p className="font-mono text-[10px] text-[#3F3F46]">
+                            1 USD = ₹{fxRate.toFixed(2)} · RBI ref. {fxRefDateLabel}
+                          </p>
+                        </div>
+                      )}
+                      {data.isExportZeroRated && (
+                        <p className="text-[8.5px] font-mono font-semibold text-[#92400E] bg-[#FEF3C7] px-2 py-1 rounded">
+                          Export of Services under LUT (ARN: {data.lutArn || 'AD240326001928K'}) · 0% IGST
+                        </p>
+                      )}
+                    </div>
+
+                    <div>
+                      <div className="px-2 space-y-1.5 text-[9.5px] mb-2.5">
+                        {hasUsd && (
+                          <div className="flex justify-between items-center text-[#52525B]">
+                            <span>USD charges · $ {fmtUsd2(usdSubtotal)} @ ₹{fxRate.toFixed(2)}</span>
+                            <span className="font-mono text-[#111111]">₹ {fmt2(usdInInrSubtotal)}</span>
+                          </div>
+                        )}
+                        {hasInr && (
+                          <div className="flex justify-between items-center text-[#52525B]">
+                            <span>INR charges</span>
+                            <span className="font-mono text-[#111111]">₹ {fmt2(inrSubtotal)}</span>
+                          </div>
+                        )}
+                        <div className="flex justify-between items-center pt-1.5 border-t border-[#E5E0D8] font-semibold text-[#111111]">
+                          <span>Taxable Value</span>
+                          <span className="font-mono">₹ {fmt2(taxableTotal)}</span>
+                        </div>
+                        {cgstVal > 0 && (
+                          <div className="flex justify-between items-center text-[#52525B]">
+                            <span>CGST @ 9%</span>
+                            <span className="font-mono text-[#111111]">₹ {fmt2(cgstVal)}</span>
+                          </div>
+                        )}
+                        {sgstVal > 0 && (
+                          <div className="flex justify-between items-center text-[#52525B]">
+                            <span>SGST @ 9%</span>
+                            <span className="font-mono text-[#111111]">₹ {fmt2(sgstVal)}</span>
+                          </div>
+                        )}
+                        {igstVal > 0 && (
+                          <div className="flex justify-between items-center text-[#52525B]">
+                            <span>IGST @ 18%</span>
+                            <span className="font-mono text-[#111111]">₹ {fmt2(igstVal)}</span>
+                          </div>
+                        )}
+                        {Math.abs(roundOffVal) > 0.001 && (
+                          <div className="flex justify-between items-center text-[#52525B]">
+                            <span>Round-off</span>
+                            <span className="font-mono text-[#111111]">
+                              {roundOffVal >= 0 ? '+ ₹ ' : '- ₹ '}{Math.abs(roundOffVal).toFixed(2)}
+                            </span>
+                          </div>
+                        )}
+                      </div>
+
+                      <div className="bg-[#111111] text-white rounded-[6px] px-4 py-2.5 flex justify-between items-center">
+                        <span className="text-[11.5px] font-semibold tracking-tight">Total Amount Due</span>
+                        <span className="font-mono text-[15px] font-bold text-[#F59E0B]">
+                          ₹ {fmt2(grandTotalVal)}
+                        </span>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* ── BANK DETAILS & PAYMENT TERMS TWO-CARD ROW ── */}
+                  <div className="grid grid-cols-2 gap-3.5 mb-4">
+                    <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3">
+                      <p className="text-[8.5px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-2">
+                        BANK DETAILS · FOR PAYMENT
+                      </p>
+                      <div className="grid grid-cols-[72px_1fr] gap-y-1 text-[9px]">
+                        <span className="text-[#71717A] tracking-[0.1em] uppercase">A/C NAME</span>
+                        <span className="font-bold text-[#111111]">{bankAcName}</span>
+                        <span className="text-[#71717A] tracking-[0.1em] uppercase">A/C NO.</span>
+                        <span className="font-mono font-bold text-[#111111]">{bankAcNo}</span>
+                        <span className="text-[#71717A] tracking-[0.1em] uppercase">BANK</span>
+                        <span className="font-semibold text-[#111111]">{bankNameLabel}</span>
+                        <span className="text-[#71717A] tracking-[0.1em] uppercase">IFSC</span>
+                        <span className="font-mono font-bold text-[#111111]">{bankIfsc}</span>
+                        <span className="text-[#71717A] tracking-[0.1em] uppercase">SWIFT</span>
+                        <span className="font-mono font-bold text-[#111111]">{bankSwift}</span>
+                        <span className="text-[#71717A] tracking-[0.1em] uppercase">UPI</span>
+                        <span className="font-mono font-semibold text-[#111111]">{bankUpi}</span>
+                      </div>
+                    </div>
+
+                    <div className="bg-[#FAF8F5] border border-[#EBE6DE] rounded-[6px] px-4 py-3">
+                      <p className="text-[8.5px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-2">
+                        PAYMENT TERMS &amp; CONDITIONS
+                      </p>
+                      <div className="space-y-1 text-[8.8px] text-[#52525B] leading-[1.38]">
+                        {termsList.map((line, idx) => {
+                          const match = line.match(/^(\d+\.)\s*(.*)$/);
+                          if (match) {
+                            return (
+                              <p key={idx}>
+                                <span className="font-bold text-[#111111] mr-1">{match[1]}</span>
+                                {match[2]}
+                              </p>
+                            );
+                          }
+                          return <p key={idx}>{line}</p>;
+                        })}
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* ── FOOTER: E-INVOICE IRN / QR & AUTHORISED SIGNATORY ── */}
+                  <div className="border-t border-[#E5E0D8] pt-3 flex justify-between items-end">
+                    <div className="flex items-center gap-2.5">
+                      <div className="w-8 h-8 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0">
+                        <QrCode className="w-full h-full text-[#111111]" />
+                      </div>
+                      <div className="text-[8.5px] leading-[1.45]">
+                        <p className="text-[#3F3F46]">
+                          <strong className="text-[#111111]">E-Invoice IRN:</strong>{' '}
+                          <span className="font-mono text-[#71717A]">{data.irnNumber || 'a7f3c21e9b4d6f58e...'}</span>{' '}
+                          <span className="text-[#71717A]">· Ack {data.ackNumber || '112526001142'}</span>
+                        </p>
+                        <p className="italic text-[#71717A]">
+                          Thank you for your business. · mapsai.in · Invoice {data.invoiceNumber}
+                        </p>
+                      </div>
+                    </div>
+
+                    <div className="text-right min-w-[180px]">
+                      <p className="text-[8.5px] text-[#71717A] mb-0.5">For</p>
+                      <p className="text-[10.5px] font-bold text-[#111111] pb-1.5 border-b border-[#52525B]">
+                        {firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd'}
+                      </p>
+                      <p className="text-[7.5px] font-semibold tracking-[0.14em] text-[#71717A] uppercase mt-1">
+                        AUTHORISED SIGNATORY
                       </p>
                     </div>
                   </div>
-
-                  <div className="border border-zinc-300 rounded p-3 text-[11px] font-mono space-y-1.5 bg-zinc-50">
-                    <div className="flex justify-between">
-                      <span className="font-sans text-zinc-600">Subtotal Taxable Amount:</span>
-                      <span className="font-bold">{formatINR(data.subTotal)}</span>
-                    </div>
-                    {data.cgstTotal > 0 && (
-                      <div className="flex justify-between">
-                        <span className="font-sans text-zinc-600">Central GST (CGST 9%):</span>
-                        <span>{formatINR(data.cgstTotal)}</span>
-                      </div>
-                    )}
-                    {data.sgstTotal > 0 && (
-                      <div className="flex justify-between">
-                        <span className="font-sans text-zinc-600">State GST (SGST 9%):</span>
-                        <span>{formatINR(data.sgstTotal)}</span>
-                      </div>
-                    )}
-                    {data.igstTotal > 0 && (
-                      <div className="flex justify-between">
-                        <span className="font-sans text-zinc-600">Integrated GST (IGST 18%):</span>
-                        <span>{formatINR(data.igstTotal)}</span>
-                      </div>
-                    )}
-                    <div className="flex justify-between border-t border-zinc-300 pt-1.5 font-sans text-sm font-bold text-zinc-950">
-                      <span>Total Invoice Value:</span>
-                      <span className="font-mono text-base text-zinc-900">{formatINR(data.grandTotal)}</span>
-                    </div>
-                  </div>
                 </div>
-
-                {/* Export / SEZ LUT Endorsement */}
-                <div className="mb-3 p-2 bg-amber-50 border border-amber-300 rounded text-[9.5px] font-mono text-amber-950 font-bold text-center">
-                  SUPPLY MEANT FOR EXPORT OF SERVICES UNDER LETTER OF UNDERTAKING (LUT) WITHOUT PAYMENT OF INTEGRATED TAX (LUT ARN: AD240326001928K)
-                </div>
-
-                {/* Signatory */}
-                <div className="border-t border-zinc-300 pt-3 flex justify-between items-end">
-                  <div className="text-[10px] text-zinc-500">
-                    E. & O.E. • This is a computer generated invoice requiring no physical signature.
-                  </div>
-                  <div className="text-right">
-                    <p className="text-[10px] text-zinc-600 mb-1">For {firmDetails.legalName}</p>
-                    <p className="font-serif italic font-bold text-base text-zinc-900 border-b border-zinc-800 pb-0.5 inline-block min-w-[150px] text-center">
-                      Aman Dana
-                    </p>
-                    <p className="text-[9px] text-zinc-500 uppercase font-semibold block mt-0.5">Authorized Signatory</p>
-                  </div>
-                </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* ══════════════════════════════════════════════════════════════════════════
                4. QUOTATION TEMPLATE
