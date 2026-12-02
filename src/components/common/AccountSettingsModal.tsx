@@ -267,11 +267,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       onChange={e => setDepartment(e.target.value)}
                       className="w-full bg-[#0F1D33] border border-[#26395A] focus:border-[#E88B2A] rounded-lg pl-9 pr-3 py-2 text-[#F4EFE6] focus:outline-hidden"
                     >
-                      <option value="Executive Management">Executive Management</option>
-                      <option value="Operations & CFS Logistics">Operations & CFS Logistics</option>
-                      <option value="Commercial & Sales">Commercial & Sales</option>
-                      <option value="Finance & Tax Accounts">Finance & Tax Accounts</option>
-                      <option value="Customs Documentation">Customs Documentation</option>
+                      <option value="Executive Ownership">Executive Ownership</option>
+                      <option value="Fleet & Chartering">Fleet &amp; Chartering</option>
+                      <option value="Commercial & Freight Desk">Commercial &amp; Freight Desk</option>
+                      <option value="Accounts & Billing">Accounts &amp; Billing</option>
+                      <option value="Customs & Compliance">Customs &amp; Compliance</option>
                     </select>
                   </div>
                 </div>

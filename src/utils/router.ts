@@ -17,7 +17,6 @@ export const VIEW_TO_PATH: Record<string, string> = {
   agent_accounting: '/accounting',
   crm: '/parties',
   vault: '/documents', // Links appear as /documents
-  customer_portal: '/customer-portal',
   communication: '/communication',
   reports: '/reports',
   settings: '/settings',
@@ -34,8 +33,6 @@ export const VIEW_TO_PATH: Record<string, string> = {
   tdr: '/tdr',
   arrival_notices: '/arrival-notices',
   cargo_manifest: '/cargo-manifest',
-  public_tracking: '/track',
-  ccontrol_public: '/ccontrol',
   login: '/login',
   register: '/register',
 };
@@ -64,8 +61,6 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/crm': 'crm',
   '/documents': 'vault', // Links appear as /documents
   '/vault': 'vault',
-  '/customer-portal': 'customer_portal',
-  '/customer_portal': 'customer_portal',
   '/communication': 'communication',
   '/reports': 'reports',
   '/settings': 'settings',
@@ -91,10 +86,6 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/onboard-list': 'tdr',
   '/arrival-notices': 'arrival_notices',
   '/cargo-manifest': 'cargo_manifest',
-  '/track': 'public_tracking',
-  '/public-tracking': 'public_tracking',
-  '/public_tracking': 'public_tracking',
-  '/ccontrol': 'ccontrol_public',
   '/login': 'login',
   '/register': 'register',
   '/landing': 'login',
@@ -110,12 +101,6 @@ export function getPathForView(view: string, param?: string): string {
   if (view === 'shipments' && param && !param.startsWith('filter:')) {
     return `/shipments/${encodeURIComponent(param)}`;
   }
-  if (view === 'public_tracking' && param) {
-    return `/track/${encodeURIComponent(param)}`;
-  }
-  if (view === 'ccontrol_public' && param) {
-    return `/ccontrol/${encodeURIComponent(param)}`;
-  }
 
   return VIEW_TO_PATH[view] || '/login';
 }
@@ -130,18 +115,6 @@ export function getViewForPath(pathname: string): RouteInfo {
   const shipmentMatch = cleanPath.match(/^\/shipments\/(.+)$/);
   if (shipmentMatch) {
     return { view: 'shipments', param: decodeURIComponent(shipmentMatch[1]) };
-  }
-
-  // Check sub-routes: /track/:id
-  const trackMatch = cleanPath.match(/^\/track\/(.+)$/);
-  if (trackMatch) {
-    return { view: 'public_tracking', param: decodeURIComponent(trackMatch[1]) };
-  }
-
-  // Check sub-routes: /ccontrol/:container
-  const ccontrolMatch = cleanPath.match(/^\/ccontrol\/(.+)$/);
-  if (ccontrolMatch) {
-    return { view: 'ccontrol_public', param: decodeURIComponent(ccontrolMatch[1]) };
   }
 
   const directView = PATH_TO_VIEW[cleanPath.toLowerCase()];

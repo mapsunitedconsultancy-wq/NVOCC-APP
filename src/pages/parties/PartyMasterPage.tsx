@@ -71,7 +71,7 @@ export const PartyMasterPage: React.FC = () => {
       gstin: newGstin,
       pan: newPan || (newGstin ? newGstin.substring(2, 12) : undefined),
       iec: newIec,
-      primaryContactName: 'Operations Lead',
+      primaryContactName: 'Authorized Representative',
       email: newEmail,
       phone: newPhone,
       creditTermsDays: 30,

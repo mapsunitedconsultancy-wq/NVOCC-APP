@@ -539,40 +539,18 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                     >
                       Approve with 100% Advance
                     </button>
-                    {(currentUser.role === 'super_admin' || currentUser.role === 'finance') ? (
                       <button
                         type="button"
                         onClick={() => {
                           setCreditResolution('OVERRIDE');
                           setStepError(null);
                           addAuditLog('Booking Credit Override', 'Shipments', activeShipper.id, `Credit override approved by ${currentUser.name} for ${activeShipper.name}`);
-                          showToast('warning', 'Manager Credit Override Granted', `Authorized by ${currentUser.name} and logged to Audit Trail.`);
+                          showToast('warning', 'Owner Credit Override Granted', `Authorized by ${currentUser.name} and logged to Audit Trail.`);
                         }}
                         className={`px-2.5 py-1 rounded text-[11px] font-bold border ${creditResolution === 'OVERRIDE' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-[#0F1D33] text-amber-300 border-amber-700'}`}
                       >
                         Grant Credit Override ({currentUser.name})
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          createApprovalRequest({
-                            ruleId: 'rule-credit-hold',
-                            ruleTitle: 'Booking Credit Limit Hold Override',
-                            entityType: 'BOOKING_CREDIT_HOLD',
-                            entityId: activeShipper.id,
-                            entityReference: activeShipper.name,
-                            requestedBy: currentUser.name,
-                            requiredRole: 'finance',
-                            amountOrPercent: Math.abs(availableCredit),
-                            reason: `Shipper ${activeShipper.name} exceeded credit limit by ₹${Math.abs(availableCredit).toLocaleString('en-IN')}.`
-                          });
-                        }}
-                        className="px-2.5 py-1 rounded text-[11px] font-bold bg-[#0F1D33] text-amber-300 border border-amber-700"
-                      >
-                        Request Finance Approval Override
-                      </button>
-                    )}
                   </div>
                 )}
               </div>

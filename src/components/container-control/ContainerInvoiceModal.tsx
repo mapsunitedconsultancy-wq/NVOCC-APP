@@ -265,7 +265,7 @@ export const ContainerInvoiceModal: React.FC<ContainerInvoiceModalProps> = ({
                     AUTHORIZED
                   </div>
                   <div className="border-b border-zinc-900 w-32 text-center pb-0.5">
-                    <span className="font-serif italic text-xs font-bold text-zinc-900">Aman Dana</span>
+                    <span className="font-serif italic text-xs font-bold text-zinc-900">{firmDetails.legalName}</span>
                   </div>
                 </div>
 

@@ -60,64 +60,16 @@ export const FIRM_DETAILS = {
 
 export const MOCK_USERS: User[] = [
   {
-    id: 'user-1',
-    name: 'Aman Dana',
-    email: 'amandana3094@gmail.com',
+    id: 'user-owner',
+    name: 'Shipping Company Owner',
+    email: 'owner@mapsfreight.com',
     phone: '+91 98765 43210',
-    role: 'super_admin',
-    avatar: 'AD',
-    title: 'Managing Director & Founder',
-    department: 'Executive Management',
+    role: 'owner',
+    avatar: 'OW',
+    title: 'Shipping Company Owner',
+    department: 'Executive Ownership',
     status: 'active',
     lastLogin: 'Today at 10:45 AM'
-  },
-  {
-    id: 'user-2',
-    name: 'Utsav Panchal',
-    email: 'utsav@mapsai.in',
-    phone: '+91 98765 43211',
-    role: 'operations',
-    avatar: 'UP',
-    title: 'Head of Port Operations & Documentation',
-    department: 'Mundra / Kandla Ops',
-    status: 'active',
-    lastLogin: 'Today at 09:12 AM'
-  },
-  {
-    id: 'user-3',
-    name: 'Seema Dana',
-    email: 'seema@mapsai.in',
-    phone: '+91 98765 43212',
-    role: 'finance',
-    avatar: 'SD',
-    title: 'Financial Controller & Tax Lead',
-    department: 'Finance & Accounts',
-    status: 'active',
-    lastLogin: 'Today at 11:20 AM'
-  },
-  {
-    id: 'user-4',
-    name: 'Rahul Mehta',
-    email: 'rahul@mapsai.in',
-    phone: '+91 98765 43213',
-    role: 'sales',
-    avatar: 'RM',
-    title: 'Freight Sales & Trade Manager',
-    department: 'Commercial Sales',
-    status: 'active',
-    lastLogin: 'Yesterday at 05:40 PM'
-  },
-  {
-    id: 'user-5',
-    name: 'Rajesh Patel (Krishna Ceramics)',
-    email: 'export@krishnaceramics.com',
-    phone: '+91 98250 11223',
-    role: 'customer',
-    avatar: 'KC',
-    title: 'Export Director',
-    department: 'External Shipper',
-    status: 'active',
-    lastLogin: 'Today at 08:30 AM'
   }
 ];
 
@@ -847,7 +799,7 @@ export const MOCK_PARTIES: Party[] = [
     gstin: '24AARCM6698J1ZK',
     pan: 'AARCM6698J',
     iec: 'AARCM6698J',
-    primaryContactName: 'Aman Dana',
+    primaryContactName: 'Agent Accounts Desk',
     email: 'ops@mapsfreight.com',
     phone: '+919876543210',
     creditTermsDays: 30,
@@ -876,7 +828,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'sailed',
     statusLabel: 'Sailed (EGM Filed)',
     createdDate: '15 Oct 2026',
-    assignedTo: 'Aman Dana',
+    assignedTo: 'Company Owner',
     shipperId: 'party-s-1',
     shipperName: 'Krishna Ceramics',
     shipperAddress: 'Plot 45, Ceramic Zone, Lalpar, Morbi 363642',
@@ -1005,7 +957,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         description: 'Customer PO-9289 confirmed with Maersk for 1x40HC on MSC JADE 437W',
         category: 'booking',
         source: 'MANUAL',
-        user: 'Aman Dana'
+        user: 'Company Owner'
       },
       {
         id: 'ev-g2',
@@ -1099,7 +1051,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'discharged',
     statusLabel: 'Discharged (DO Available)',
     createdDate: '10 Oct 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-c-2',
     shipperName: 'Sohar Metal Export LLC',
     shipperAddress: 'Industrial Port of Sohar, Sultanate of Oman',
@@ -1238,7 +1190,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'on_vessel',
     statusLabel: 'On Vessel (Sailing)',
     createdDate: '02 Oct 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-1',
     shipperName: 'Krishna Ceramics',
     shipperAddress: 'Plot No. 45, Ceramic Zone, Lalpar, Morbi 363642',
@@ -1358,7 +1310,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         description: 'Booking accepted with MSC for 1x40HC on MSC JADE 437W',
         category: 'booking',
         source: 'MANUAL',
-        user: 'Utsav Panchal'
+        user: 'Mundra Desk'
       },
       {
         id: 'ev-2',
@@ -1442,7 +1394,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'discharged',
     statusLabel: 'At Destination Port (Demurrage Risk)',
     createdDate: '18 Sep 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-2',
     shipperName: 'Saurashtra Minerals Pvt Ltd',
     shipperAddress: 'Industrial Area, Post Box 14, Bhuj 370001',
@@ -1558,7 +1510,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'loaded',
     statusLabel: 'Loaded on Vessel (Cutoff Today)',
     createdDate: '06 Oct 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-3',
     shipperName: 'Kutch Chemicals Industries',
     shipperAddress: 'Plot 12, GIDC Industrial Estate, Gandhidham 370201',
@@ -1648,7 +1600,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         description: 'DG Class 8 corrosive labels verified, stowed in bottom deck under safety protocol.',
         category: 'customs',
         source: 'MANUAL',
-        user: 'Utsav Panchal'
+        user: 'Mundra Desk'
       }
     ],
     isPinned: false
@@ -1667,7 +1619,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'at_cfs',
     statusLabel: 'At CFS (Customs Filing & Stuffing)',
     createdDate: '10 Oct 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-4',
     shipperName: 'Pragati Ceramics Ltd',
     shipperAddress: 'Lakhdhirpur Road, 8-A National Highway, Morbi 363641',
@@ -1740,7 +1692,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         description: '4 truckloads received from Morbi. Cargo examination scheduled with Customs appraiser.',
         category: 'port',
         source: 'MANUAL',
-        user: 'Utsav Panchal'
+        user: 'Mundra Desk'
       }
     ],
     isPinned: false
@@ -1759,7 +1711,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'at_port',
     statusLabel: 'At Port (Customs LEO Done)',
     createdDate: '11 Oct 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-5',
     shipperName: 'Gujarat Agri Exports Pvt Ltd',
     shipperAddress: 'Agri Export Zone Phase 2, Gondal Road, Rajkot 360001',
@@ -1850,7 +1802,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'booked',
     statusLabel: 'Booked (Reefer Pre-Cooling)',
     createdDate: '13 Oct 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-10',
     shipperName: 'Western Marine Exports',
     shipperAddress: 'Fisheries Harbour Zone, Bedi Port, Jamnagar 361001',
@@ -1924,7 +1876,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         description: 'Reefer container MEDU9912049 pre-cooled to -18°C, genset calibrated.',
         category: 'vessel',
         source: 'MANUAL',
-        user: 'Utsav Panchal'
+        user: 'Mundra Desk'
       }
     ],
     isPinned: false
@@ -1944,7 +1896,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'delayed',
     statusLabel: 'Delayed by Carrier (Suez Congestion)',
     createdDate: '15 Sep 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-1',
     shipperName: 'Krishna Ceramics',
     shipperAddress: 'Plot No. 45, Ceramic Zone, Lalpar, Morbi 363642',
@@ -2036,7 +1988,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     status: 'delivered',
     statusLabel: 'Delivered & Completed',
     createdDate: '28 Aug 2026',
-    assignedTo: 'Utsav Panchal',
+    assignedTo: 'Mundra Desk',
     shipperId: 'party-s-2',
     shipperName: 'Saurashtra Minerals Pvt Ltd',
     shipperAddress: 'Industrial Area, Post Box 14, Bhuj 370001',
@@ -2111,7 +2063,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         description: 'Signed Proof of Delivery (POD) received from Barcelona Freight Services.',
         category: 'delivery',
         source: 'MANUAL',
-        user: 'Utsav Panchal'
+        user: 'Mundra Desk'
       }
     ],
     isPinned: false
@@ -2157,7 +2109,7 @@ additionalShipmentsBase.forEach((item, idx) => {
     status: item.st as any,
     statusLabel: item.st === 'delivered' ? 'Delivered' : item.st === 'on_vessel' ? 'On Vessel' : item.st === 'delayed' ? 'Delayed' : 'Active Ops',
     createdDate: `${1 + (idx % 28)} Sep 2026`,
-    assignedTo: idx % 2 === 0 ? 'Utsav Panchal' : 'Aman Dana',
+    assignedTo: idx % 2 === 0 ? 'Mundra Desk' : 'Company Owner',
     shipperId: shipper.id,
     shipperName: shipper.name,
     shipperAddress: shipper.address,
@@ -2587,7 +2539,7 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     shippersLoadCountSeal: true,
     saidToContain: true,
     carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
-    signatoryName: 'Aman Dana (Authorized Signatory)'
+    signatoryName: 'MAPS NVOCC App (Authorized Signatory)'
   },
   {
     id: 'MAPS-HBL-240338-01',
@@ -2705,7 +2657,7 @@ for (let i = 2; i < 22; i++) {
     shippersLoadCountSeal: true,
     saidToContain: true,
     carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
-    signatoryName: 'Aman Dana (Authorized Signatory)'
+    signatoryName: 'MAPS NVOCC App (Authorized Signatory)'
   });
 }
 
@@ -3834,7 +3786,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     fileName: 'KC-INV-24-25-118-Signed.pdf',
     fileSize: '1.4 MB',
     uploadedAt: '03 Oct 2026 11:20',
-    uploadedBy: 'Utsav Panchal',
+    uploadedBy: 'Mundra Desk',
     status: 'Verified',
     ocrExtracted: {
       invoiceNumber: 'KC/EXP/24-25/118',
@@ -3852,7 +3804,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     fileName: 'VGM-CERT-MSKU2345671.pdf',
     fileSize: '480 KB',
     uploadedAt: '11 Oct 2026 14:15',
-    uploadedBy: 'Utsav Panchal',
+    uploadedBy: 'Mundra Desk',
     status: 'Verified',
     ocrExtracted: {
       containerNo: 'MSKU2345671',
@@ -3886,7 +3838,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     fileName: 'IMO-DGD-UN1823-Class8.pdf',
     fileSize: '890 KB',
     uploadedAt: '14 Oct 2026 10:10',
-    uploadedBy: 'Utsav Panchal',
+    uploadedBy: 'Mundra Desk',
     status: 'Verified',
     ocrExtracted: {
       unNumber: 'UN 1823',
@@ -3903,7 +3855,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     fileName: 'PQ-CERT-INDIA-JAPAN-0091.pdf',
     fileSize: '1.2 MB',
     uploadedAt: '14 Oct 2026 15:30',
-    uploadedBy: 'Utsav Panchal',
+    uploadedBy: 'Mundra Desk',
     status: 'Verified',
     expiryDate: '14 Jan 2027'
   }
@@ -3997,7 +3949,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     channel: 'WhatsApp',
     direction: 'Inbound',
     recipient: '+91 98765 43210',
-    body: 'Thank you Aman bhai! Please share the draft HBL and invoice copy so we can present papers to Deutsche Bank.',
+    body: 'Thank you! Please share the draft HBL and invoice copy so we can present papers to Deutsche Bank.',
     timestamp: '13 Oct 2026 07:22',
     status: 'Read'
   },
@@ -4022,7 +3974,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     direction: 'Outbound',
     recipient: 'import@mueller-tiles.de; agency@hamburgshipping.de',
     subject: 'URGENT: Demurrage Warning for Container MRKU8891235 at Hamburg Eurogate',
-    body: 'Dear Klaus / Hans,\n\nContainer MRKU8891235 discharged on 11 Oct at Eurogate Hamburg. 5 days free time expires in 18 hours (16 Oct 08:00 CEST). Please process customs release urgently to avoid EUR 110/day demurrage penalty.\n\nBest regards,\nAman Dana',
+    body: 'Dear Klaus / Hans,\n\nContainer MRKU8891235 discharged on 11 Oct at Eurogate Hamburg. 5 days free time expires in 18 hours (16 Oct 08:00 CEST). Please process customs release urgently to avoid EUR 110/day demurrage penalty.\n\nBest regards,\nMAPS NVOCC App',
     timestamp: '14 Oct 2026 11:00',
     status: 'Read'
   }
@@ -4032,7 +3984,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   {
     id: 'aud-1',
     timestamp: '15 Oct 2026 10:15',
-    user: 'Utsav Panchal',
+    user: 'Mundra Desk',
     action: 'Container Seal Updated',
     module: 'Shipments',
     entityId: 'MAPS-240345',
@@ -4041,7 +3993,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   {
     id: 'aud-2',
     timestamp: '14 Oct 2026 16:40',
-    user: 'Seema Dana',
+    user: 'Accounts Desk',
     action: 'Payment Recorded',
     module: 'Invoicing',
     entityId: 'MAPS/24-25/INV/042',
@@ -4050,7 +4002,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   {
     id: 'aud-3',
     timestamp: '13 Oct 2026 08:20',
-    user: 'Aman Dana',
+    user: 'Company Owner',
     action: 'HBL Issued & Signed',
     module: 'HBL',
     entityId: 'MAPS-HBL-240342-01',
@@ -4059,7 +4011,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   {
     id: 'aud-4',
     timestamp: '12 Oct 2026 14:10',
-    user: 'Rahul Mehta',
+    user: 'Commercial Desk',
     action: 'Quotation Accepted',
     module: 'Quotes',
     entityId: 'QTN-24-0089',

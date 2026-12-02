@@ -167,7 +167,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const [offeredRateUSD, setOfferedRateUSD] = useState('820');
   const [marginINR, setMarginINR] = useState('35000');
   const [requiredByDate, setRequiredByDate] = useState(() => formatDateDMY(addDays(getSystemDate(), 10)));
-  const [salesPerson, setSalesPerson] = useState<'Rahul Sharma' | 'Utsav Joshi' | 'Seema Patel' | 'Aman Dana'>('Rahul Sharma');
+  const [salesPerson, setSalesPerson] = useState<string>('Commercial Desk');
 
   // Filtered quotes
   const filteredQuotes = salesQuotations.filter(q => {
@@ -237,7 +237,7 @@ export const QuotationPipelinePage: React.FC = () => {
                 Quotation Pipeline &amp; Sales CRM
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Live Sales Kanban Funnel &bull; Carrier Rate Multi-Option Builder &bull; Rahul Sharma Sales Performance
+                Live Quotation Kanban Funnel &bull; Carrier Rate Multi-Option Builder &bull; Commercial Desk Analytics
               </p>
             </div>
           </div>
@@ -312,12 +312,12 @@ export const QuotationPipelinePage: React.FC = () => {
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Lead Sales Rep</span>
+            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Top Trade Desk</span>
             <span className="p-1.5 rounded-lg bg-purple-950/60 text-purple-400">
               <User className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-base font-bold text-[#F4EFE6] truncate block">Rahul Sharma</span>
+          <span className="text-base font-bold text-[#F4EFE6] truncate block">Commercial Desk</span>
           <span className="text-[11px] text-purple-300/80 block mt-1">₹4.8L gross margin booked</span>
         </div>
       </div>
@@ -328,16 +328,16 @@ export const QuotationPipelinePage: React.FC = () => {
           {/* Filter Bar */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
             <div className="flex items-center gap-2">
-              <span className="text-xs text-[#A8A299] font-semibold">Filter Rep:</span>
+              <span className="text-xs text-[#A8A299] font-semibold">Filter Desk:</span>
               <select
                 value={filterSalesPerson}
                 onChange={e => setFilterSalesPerson(e.target.value)}
                 className="bg-[#16263F] border border-[#26395A] text-xs text-[#F4EFE6] rounded-lg px-2.5 py-1"
               >
-                <option value="ALL">All Sales Persons</option>
-                <option value="Rahul Sharma">Rahul Sharma (Sales Lead)</option>
-                <option value="Utsav Joshi">Utsav Joshi (Operations)</option>
-                <option value="Aman Dana">Aman Dana (Director)</option>
+                <option value="ALL">All Desks</option>
+                <option value="Commercial Desk">Commercial Desk</option>
+                <option value="Mundra Export Desk">Mundra Export Desk</option>
+                <option value="Company Owner">Company Owner</option>
               </select>
             </div>
 
@@ -494,16 +494,16 @@ export const QuotationPipelinePage: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-[#A8A299] block mb-1">Sales Person (Assigned):</label>
+                <label className="text-[#A8A299] block mb-1">Assigned Desk:</label>
                 <select
                   value={salesPerson}
                   onChange={e => setSalesPerson(e.target.value as any)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
                 >
-                  <option value="Rahul Sharma">Rahul Sharma (Sales Lead)</option>
-                  <option value="Utsav Joshi">Utsav Joshi (Operations)</option>
-                  <option value="Seema Patel">Seema Patel (Finance)</option>
-                  <option value="Aman Dana">Aman Dana (Director)</option>
+                  <option value="Commercial Desk">Commercial Desk</option>
+                  <option value="Mundra Export Desk">Mundra Export Desk</option>
+                  <option value="Kandla Trade Desk">Kandla Trade Desk</option>
+                  <option value="Company Owner">Company Owner</option>
                 </select>
               </div>
             </div>
@@ -636,14 +636,14 @@ export const QuotationPipelinePage: React.FC = () => {
               <div className="space-y-2 text-xs">
                 <div className="p-3 bg-[#16263F] rounded-lg flex justify-between items-center">
                   <div>
-                    <span className="font-bold text-[#F4EFE6] block">Rahul Sharma (Sales Lead)</span>
+                    <span className="font-bold text-[#F4EFE6] block">Mundra Commercial Desk</span>
                     <span className="text-[10px] text-[#A8A299]">Win Rate: 68% &bull; 14 Quotes Closed</span>
                   </div>
                   <span className="font-mono font-bold text-emerald-400">₹4,80,000 Margin</span>
                 </div>
                 <div className="p-3 bg-[#16263F] rounded-lg flex justify-between items-center">
                   <div>
-                    <span className="font-bold text-[#F4EFE6] block">Utsav Joshi (Operations / Cross-sell)</span>
+                    <span className="font-bold text-[#F4EFE6] block">Kandla Export Desk</span>
                     <span className="text-[10px] text-[#A8A299]">Win Rate: 50% &bull; 6 Quotes Closed</span>
                   </div>
                   <span className="font-mono font-bold text-emerald-400">₹1,95,000 Margin</span>

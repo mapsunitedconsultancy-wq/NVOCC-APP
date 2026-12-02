@@ -13,10 +13,7 @@ import {
   DollarSign,
   AlertTriangle,
   ChevronDown,
-  ExternalLink,
-  Shield,
   ShieldAlert,
-  UserCheck,
   Menu,
   User,
   Settings,
@@ -51,7 +48,6 @@ export const Header: React.FC<HeaderProps> = ({
 }) => {
   const {
     currentUser,
-    switchUserRole,
     theme,
     toggleTheme,
     density,
@@ -67,7 +63,6 @@ export const Header: React.FC<HeaderProps> = ({
 
   const pendingApprovalsCount = approvalRequests ? approvalRequests.filter(r => r.status === 'Pending').length : 0;
 
-  const [showRoleMenu, setShowRoleMenu] = useState(false);
   const [showAccountMenu, setShowAccountMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
   const [showSearchResults, setShowSearchResults] = useState(false);
@@ -81,7 +76,6 @@ export const Header: React.FC<HeaderProps> = ({
   }, []);
 
   const searchRef = useRef<HTMLDivElement>(null);
-  const roleRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
 
   // Close popups on click outside
@@ -89,9 +83,6 @@ export const Header: React.FC<HeaderProps> = ({
     const handleClickOutside = (e: MouseEvent) => {
       if (searchRef.current && !searchRef.current.contains(e.target as Node)) {
         setShowSearchResults(false);
-      }
-      if (roleRef.current && !roleRef.current.contains(e.target as Node)) {
-        setShowRoleMenu(false);
       }
       if (accountRef.current && !accountRef.current.contains(e.target as Node)) {
         setShowAccountMenu(false);
@@ -113,14 +104,6 @@ export const Header: React.FC<HeaderProps> = ({
       ).slice(0, 5)
     : [];
 
-  const roles: { role: UserRole; label: string; desc: string }[] = [
-    { role: 'super_admin', label: 'Super Admin (Aman Dana)', desc: 'Full system & financial control' },
-    { role: 'operations', label: 'Operations (Utsav Panchal)', desc: 'Shipments, HBLs, container ops' },
-    { role: 'finance', label: 'Finance (Seema Dana)', desc: 'Invoices, agent ledgers, payments' },
-    { role: 'sales', label: 'Sales (Rahul Mehta)', desc: 'Quotes, CRM, customer pipeline' },
-    { role: 'customer', label: 'Customer (Krishna Ceramics)', desc: 'External shipper self-service portal' }
-  ];
-
   return (
     <div className="sticky top-0 z-30 shrink-0">
       <header className="min-h-14 py-1.5 border-b border-[#1C2D4A] bg-[#0A1628]/95 backdrop-blur-md px-3 sm:px-5 flex items-center justify-between gap-2 overflow-x-clip">
@@ -140,7 +123,7 @@ export const Header: React.FC<HeaderProps> = ({
         {/* Middle: Universal Search (Cmd+K) */}
         <div 
           onClick={() => onOpenSearch ? onOpenSearch() : setShowSearchResults(true)}
-          className="relative flex-1 min-w-0 max-w-md mx-2 hidden md:block cursor-pointer group"
+          className="relative flex-1 min-w-0 max-w-xs xl:max-w-md mx-1.5 hidden md:block cursor-pointer group"
         >
           <div className="relative">
             <Search className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A] absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none transition-colors" />
@@ -160,102 +143,50 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
         {/* Fast Action Buttons (Desktop) */}
-        {currentUser.role !== 'customer' && (
-          <div className="hidden lg:flex items-center gap-1.5 mr-2">
+        <div className="hidden lg:flex items-center gap-1.5 mr-1">
+          <button
+            onClick={onOpenNewShipment}
+            className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-sm shadow-[#E88B2A]/20 whitespace-nowrap"
+            title="Shortcut: ⌘N"
+          >
+            <Plus className="w-3.5 h-3.5 stroke-[3]" />
+            <span>Shipment</span>
+          </button>
+          <button
+            onClick={onOpenNewHbl}
+            className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#E88B2A]" />
+            <span>HBL</span>
+          </button>
+          {onOpenNewDo && (
             <button
-              onClick={onOpenNewShipment}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-sm shadow-[#E88B2A]/20"
-              title="Shortcut: ⌘N"
+              onClick={onOpenNewDo}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
+              title="Create & Issue Delivery Order"
             >
-              <Plus className="w-3.5 h-3.5 stroke-[3]" />
-              <span>Shipment</span>
+              <FileCheck className="w-3.5 h-3.5 text-teal-400" />
+              <span>DO</span>
             </button>
-            <button
-              onClick={onOpenNewHbl}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
-            >
-              <FileText className="w-3.5 h-3.5 text-[#E88B2A]" />
-              <span>HBL</span>
-            </button>
-            {onOpenNewDo && (
-              <button
-                onClick={onOpenNewDo}
-                className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
-                title="Create & Issue Delivery Order"
-              >
-                <FileCheck className="w-3.5 h-3.5 text-teal-400" />
-                <span>DO</span>
-              </button>
-            )}
-            <button
-              onClick={onOpenNewInvoice}
-              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
-            >
-              <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
-              <span>Invoice</span>
-            </button>
-          </div>
-        )}
+          )}
+          <button
+            onClick={onOpenNewInvoice}
+            className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
+          >
+            <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Invoice</span>
+          </button>
+        </div>
 
         {/* Live System Clock Pill */}
         <div
-          className="hidden lg:flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] shrink-0"
+          className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] shrink-0 whitespace-nowrap"
           title="Live Local System Date & Time"
         >
           <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span>{formatDateStandard(liveNow)}</span>
           <span className="text-[#6E6A64]">•</span>
           <span className="text-emerald-400 tabular-nums">{formatSystemTime(liveNow, true)}</span>
-        </div>
-
-        {/* Role Switcher Pill */}
-        <div ref={roleRef} className="relative">
-          <button
-            onClick={() => setShowRoleMenu(!showRoleMenu)}
-            className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/50 transition-colors"
-          >
-            <Shield className="w-3.5 h-3.5 text-[#E88B2A]" />
-            <span className="capitalize font-semibold text-[#F4EFE6]">
-              {currentUser.role.replace('_', ' ')}
-            </span>
-            <ChevronDown className="w-3.5 h-3.5 text-[#A8A299]" />
-          </button>
-
-          {showRoleMenu && (
-            <div className="absolute right-0 mt-2 w-72 bg-[#0F1D33] border border-[#26395A] rounded-xl shadow-2xl p-2 z-50 animate-in fade-in zoom-in-95 duration-100">
-              <div className="px-3 py-2 border-b border-[#1C2D4A] mb-1">
-                <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">
-                  Test Role-Based Access Control (RBAC)
-                </span>
-                <p className="text-[11px] text-[#F4EFE6] font-medium mt-0.5">Switch active user persona:</p>
-              </div>
-              <div className="space-y-1">
-                {roles.map(r => (
-                  <button
-                    key={r.role}
-                    onClick={() => {
-                      switchUserRole(r.role);
-                      setShowRoleMenu(false);
-                      if (r.role === 'customer') {
-                        setActiveView('customer_portal');
-                      }
-                    }}
-                    className={`w-full text-left p-2 rounded-lg text-xs transition-colors flex items-start gap-2.5 ${
-                      currentUser.role === r.role
-                        ? 'bg-[#E88B2A]/15 text-[#E88B2A] border border-[#E88B2A]/30'
-                        : 'hover:bg-[#16263F] text-slate-300'
-                    }`}
-                  >
-                    <UserCheck className={`w-4 h-4 shrink-0 mt-0.5 ${currentUser.role === r.role ? 'text-[#E88B2A]' : 'text-[#6E6A64]'}`} />
-                    <div>
-                      <div className="font-semibold text-[#F4EFE6]">{r.label}</div>
-                      <div className="text-[10px] text-[#A8A299]">{r.desc}</div>
-                    </div>
-                  </button>
-                ))}
-              </div>
-            </div>
-          )}
         </div>
 
         {/* Unified Approvals Queue Gatekeeper */}
@@ -323,14 +254,14 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="text-xs font-bold text-[#F4EFE6] leading-tight group-hover:text-[#E88B2A] transition-colors truncate max-w-[125px]">
                 {currentUser.name}
               </div>
-              <div className="text-[10px] text-[#A8A299] font-medium capitalize truncate max-w-[125px]">
-                {currentUser.role.replace('_', ' ')}
+              <div className="text-[10px] text-[#A8A299] font-medium truncate max-w-[125px]">
+                Company Owner
               </div>
             </div>
 
             <div className="relative">
               <div className="w-8 h-8 rounded-lg bg-gradient-to-br from-[#E88B2A] to-[#B06010] text-slate-950 font-black text-xs flex items-center justify-center shadow-md shadow-[#E88B2A]/20">
-                {currentUser.avatar || 'AD'}
+                {currentUser.avatar || 'OW'}
               </div>
               <span className="absolute -bottom-0.5 -right-0.5 w-2 h-2 rounded-full bg-emerald-400 border border-[#0A1628]" />
             </div>
@@ -345,15 +276,15 @@ export const Header: React.FC<HeaderProps> = ({
               <div className="p-3 bg-[#08101E] border border-[#16263F] rounded-xl mb-2">
                 <div className="flex items-center gap-3">
                   <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-[#E88B2A] to-[#B06010] text-slate-950 font-black text-sm flex items-center justify-center shrink-0 shadow-md">
-                    {currentUser.avatar || 'AD'}
+                    {currentUser.avatar || 'OW'}
                   </div>
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <h3 className="font-bold text-xs text-[#F4EFE6] truncate">
                         {currentUser.name}
                       </h3>
-                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 capitalize shrink-0">
-                        {currentUser.role.replace('_', ' ')}
+                      <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 shrink-0">
+                        Owner
                       </span>
                     </div>
                     <p className="text-[11px] text-[#A8A299] truncate">{currentUser.email}</p>
@@ -429,22 +360,8 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
               </div>
 
-              {/* Role Switcher Drawer Accordion & Sign Out */}
-              <div className="pt-2 mt-2 border-t border-[#1C2D4A] space-y-1.5">
-                <button
-                  onClick={() => {
-                    setShowAccountMenu(false);
-                    setShowRoleMenu(true);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-amber-300 bg-amber-950/30 hover:bg-amber-950/50 border border-amber-900/50 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 font-semibold">
-                    <Shield className="w-3.5 h-3.5" />
-                    <span>Switch Active Persona (RBAC)</span>
-                  </span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
-
+              {/* Sign Out */}
+              <div className="pt-2 mt-2 border-t border-[#1C2D4A]">
                 <button
                   onClick={() => {
                     setShowAccountMenu(false);

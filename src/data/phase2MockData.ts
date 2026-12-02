@@ -141,8 +141,8 @@ export const MOCK_VGM_DECLARATIONS: VgmDeclaration[] = [
     weighbridgeName: 'Gujarat Weighbridge Mundra Pvt Ltd (Cert #WB-GJ-221)',
     weighbridgeSlipNo: 'WB-GJ-26-44102',
     weighbridgeDate: addDaysFormatted(sysDate, -6),
-    signatoryName: 'Aman Dana',
-    signatoryDesignation: 'Managing Director',
+    signatoryName: 'MAPS NVOCC App',
+    signatoryDesignation: 'Shipping Company Owner',
     signedAt: addDaysFormatted(sysDate, -6),
     submittedToLineAt: addDaysFormatted(sysDate, -5),
     lineAckRef: 'MSC-VERMAS-771029',
@@ -184,7 +184,7 @@ export const MOCK_VGM_DECLARATIONS: VgmDeclaration[] = [
     vgmWeightKg: 25450,
     maxGrossKg: 30480,
     signatoryName: 'MAPS NVOCC App',
-    signatoryDesignation: 'Operations Head',
+    signatoryDesignation: 'Authorized Cargo Officer',
     vgmCutoff: addDaysFormatted(sysDate, 1),
     status: 'Draft'
   }

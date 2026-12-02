@@ -34,7 +34,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
       fileName: `EXP-PACKING-${nextSeq}.pdf`,
       fileSize: '740 KB',
       uploadedAt: '15 Oct 2026 12:10',
-      uploadedBy: 'Utsav Panchal',
+      uploadedBy: 'Company Owner',
       status: 'Verified',
       ocrExtracted: {
         totalPackages: '1,100 Cartons',

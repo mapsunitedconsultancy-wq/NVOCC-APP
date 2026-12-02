@@ -76,7 +76,7 @@ export const MOCK_EGM_FILINGS: EgmFiling[] = [
     status: 'Filed',
     iemNumber: 'IEM-MUN-2026-881920',
     filedAt: '15-10-2026 14:32',
-    filedBy: 'Utsav Joshi (Operations)',
+    filedBy: 'Mundra Export Desk',
     isDeadlineUrgent: false,
     hoursRemaining: 0,
     hblList: ['MSKUMUN2600407', 'MAPS-HBL-240344-01'],
@@ -98,7 +98,7 @@ export const MOCK_EGM_FILINGS: EgmFiling[] = [
     status: 'Amended',
     iemNumber: 'IEM-PAV-2026-440192',
     filedAt: '12-10-2026 11:20',
-    filedBy: 'Utsav Joshi (Operations)',
+    filedBy: 'Mundra Export Desk',
     isDeadlineUrgent: false,
     hoursRemaining: 0,
     hblList: ['CMA-PAVRTM-26019'],
@@ -110,7 +110,7 @@ export const MOCK_EGM_FILINGS: EgmFiling[] = [
         newValues: { grossWeightKg: 25200, packageCount: '930 BAGS' },
         reasonCode: 'DGFT-01',
         reasonDescription: 'Weight & packaging adjustment per final customs examination voucher',
-        approvedBy: 'Aman Dana (Admin)'
+        approvedBy: 'Company Owner'
       }
     ]
   },
@@ -130,7 +130,7 @@ export const MOCK_EGM_FILINGS: EgmFiling[] = [
     status: 'Filed',
     iemNumber: 'IEM-IXY-2026-119402',
     filedAt: '16-10-2026 09:15',
-    filedBy: 'Utsav Joshi (Operations)',
+    filedBy: 'Mundra Export Desk',
     isDeadlineUrgent: false,
     hoursRemaining: 0,
     hblList: ['COS-IXYDMM-26002'],
@@ -409,7 +409,7 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     marginINR: 42000,
     validTill: '31-10-2026',
     requiredByDate: '24-10-2026',
-    salesPerson: 'Rahul Sharma',
+    salesPerson: 'Commercial Desk',
     stage: 'Negotiating',
     ageDays: 3,
     paymentTerms: 'Credit 30 Days',
@@ -435,7 +435,7 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     marginINR: 88000,
     validTill: '05-11-2026',
     requiredByDate: '26-10-2026',
-    salesPerson: 'Rahul Sharma',
+    salesPerson: 'Commercial Desk',
     stage: 'Sent to Customer',
     ageDays: 2,
     paymentTerms: 'CAD / Sight LC',
@@ -458,7 +458,7 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     marginINR: 35000,
     validTill: '28-10-2026',
     requiredByDate: '20-10-2026',
-    salesPerson: 'Rahul Sharma',
+    salesPerson: 'Commercial Desk',
     stage: 'Won',
     bookingCreatedId: 'MAPS-EXP-240391',
     ageDays: 6,
@@ -483,7 +483,7 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     marginINR: 22000,
     validTill: '20-10-2026',
     requiredByDate: '15-10-2026',
-    salesPerson: 'Rahul Sharma',
+    salesPerson: 'Commercial Desk',
     stage: 'Lost',
     lossReason: 'Rate Too High',
     ageDays: 10,
@@ -506,7 +506,7 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     marginINR: 52000,
     validTill: '10-11-2026',
     requiredByDate: '28-10-2026',
-    salesPerson: 'Rahul Sharma',
+    salesPerson: 'Commercial Desk',
     stage: 'RFQ Received',
     ageDays: 1,
     paymentTerms: 'Credit 30 Days',
@@ -834,19 +834,19 @@ export const MOCK_APPROVAL_RULES: ApprovalRule[] = [
   {
     id: 'rule-01',
     title: 'Quote Discount > 10%',
-    conditionDescription: 'Requires Finance approval if rate discount exceeds 10% of base tariff',
+    conditionDescription: 'Requires Owner review if rate discount exceeds 10% of base tariff',
     thresholdType: 'PERCENT',
     thresholdValue: 10,
-    requiredRole: 'finance',
+    requiredRole: 'owner',
     isActive: true
   },
   {
     id: 'rule-02',
     title: 'Quote Discount > 25%',
-    conditionDescription: 'Requires Super Admin approval for deep discounts over 25%',
+    conditionDescription: 'Requires Owner sign-off for deep discounts over 25%',
     thresholdType: 'PERCENT',
     thresholdValue: 25,
-    requiredRole: 'super_admin',
+    requiredRole: 'owner',
     isActive: true
   },
   {
@@ -855,34 +855,34 @@ export const MOCK_APPROVAL_RULES: ApprovalRule[] = [
     conditionDescription: 'Blocked from DO release if freight/terminal invoices remain unpaid without credit terms',
     thresholdType: 'FLAG',
     thresholdValue: 1,
-    requiredRole: 'finance',
+    requiredRole: 'owner',
     isActive: true
   },
   {
     id: 'rule-04',
     title: 'Credit Limit Increase',
-    conditionDescription: 'Credit line extension beyond sanctioned ₹10,00,000 limit requires Super Admin sign-off',
+    conditionDescription: 'Credit line extension beyond sanctioned ₹10,00,000 limit requires Owner sign-off',
     thresholdType: 'AMOUNT',
     thresholdValue: 1000000,
-    requiredRole: 'super_admin',
+    requiredRole: 'owner',
     isActive: true
   },
   {
     id: 'rule-05',
     title: 'Invoice Write-Off > ₹25,000',
-    conditionDescription: 'Requires Finance approval to forgive demurrage or documentation discrepancy fees',
+    conditionDescription: 'Requires Owner review to forgive demurrage or documentation discrepancy fees',
     thresholdType: 'AMOUNT',
     thresholdValue: 25000,
-    requiredRole: 'finance',
+    requiredRole: 'owner',
     isActive: true
   },
   {
     id: 'rule-06',
     title: 'Agent SWIFT Payment > ₹5,00,000',
-    conditionDescription: 'Overseas agent remittance above threshold requires Super Admin validation',
+    conditionDescription: 'Overseas agent remittance above threshold requires Owner validation',
     thresholdType: 'AMOUNT',
     thresholdValue: 500000,
-    requiredRole: 'super_admin',
+    requiredRole: 'owner',
     isActive: true
   }
 ];
@@ -895,9 +895,9 @@ export const MOCK_APPROVAL_REQUESTS: ApprovalRequest[] = [
     entityType: 'QUOTE_DISCOUNT',
     entityId: 'Q-2026-1041',
     entityReference: 'Quote Q-2026-1041 (Krishna Ceramics)',
-    requestedBy: 'Rahul Sharma (Sales)',
+    requestedBy: 'Commercial Desk',
     requestedAt: '18-10-2026 16:30',
-    requiredRole: 'finance',
+    requiredRole: 'owner',
     status: 'Pending',
     amountOrPercent: 12.5,
     reason: 'Client will commit 20 FEU per month if special introductory rate is granted.'
@@ -909,9 +909,9 @@ export const MOCK_APPROVAL_REQUESTS: ApprovalRequest[] = [
     entityType: 'DO_RELEASE_UNPAID',
     entityId: 'LANDOMUN3632027',
     entityReference: 'DO LANDOMUN3632027 (Kutch Chemical)',
-    requestedBy: 'Utsav Joshi (Operations)',
+    requestedBy: 'Mundra Terminal Desk',
     requestedAt: '19-10-2026 09:15',
-    requiredRole: 'finance',
+    requiredRole: 'owner',
     status: 'Pending',
     amountOrPercent: 48000,
     reason: 'Consignee promises RTGS payment by 4 PM. Plant shutdown risk if container is delayed at CFS.'
@@ -923,14 +923,14 @@ export const MOCK_APPROVAL_REQUESTS: ApprovalRequest[] = [
     entityType: 'INVOICE_WRITEOFF',
     entityId: 'INV-2026-081',
     entityReference: 'Invoice INV-2026-081 (Western Timber)',
-    requestedBy: 'Seema Patel (Finance)',
+    requestedBy: 'Accounts Desk',
     requestedAt: '17-10-2026 14:00',
-    requiredRole: 'super_admin',
+    requiredRole: 'owner',
     status: 'Approved',
     amountOrPercent: 32000,
     reason: 'Port congestion waiver granted by Adani Ports CT-2 passed on to customer.',
     decisionNotes: 'Approved per APSEZ circular CT2/2026/09.',
-    decidedBy: 'Aman Dana (Super Admin)',
+    decidedBy: 'Company Owner',
     decidedAt: '17-10-2026 15:30'
   }
 ];

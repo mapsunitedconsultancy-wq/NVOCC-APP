@@ -68,14 +68,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = useApp();
 
   const [feedFilter, setFeedFilter] = useState<'all' | 'port' | 'transit' | 'delayed' | 'attention'>('all');
-  const [tickerTime, setTickerTime] = useState(60);
+  const [showAllFeed, setShowAllFeed] = useState(false);
   const [liveNow, setLiveNow] = useState<Date>(() => getSystemDate());
   const [aiCardIndex, setAiCardIndex] = useState(0);
 
-  // Auto-refresh countdown & real-time 1s clock synchronization
+  // Real-time 1s clock synchronization
   useEffect(() => {
     const timer = setInterval(() => {
-      setTickerTime(prev => (prev <= 1 ? 60 : prev - 1));
       setLiveNow(getSystemDate());
     }, 1000);
     return () => clearInterval(timer);
@@ -107,6 +106,27 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     if (feedFilter === 'attention') return s.status === 'delayed' || s.status === 'discharged' || s.containers.some(c => c.vgmWeight === 0);
     return true;
   });
+
+  const formatPortShort = (portName: string) =>
+    (portName || '').replace(/\s*\([^)]*\)/g, '').trim() || portName;
+
+  const displayedFeed = showAllFeed ? filteredFeed : filteredFeed.slice(0, 4);
+
+  const revenueTrendBars = (() => {
+    const monthShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const heights = ['45%', '60%', '70%', '75%', '88%', '82%'];
+    const values = ['32L', '41L', '48L', '52L', '59L', '55L'];
+    const currentM = liveNow.getMonth();
+    return heights.map((h, i) => {
+      const idx = (currentM - (5 - i) + 12) % 12;
+      return {
+        m: monthShort[idx],
+        h,
+        v: values[i],
+        active: i === 5
+      };
+    });
+  })();
 
   const pinnedShipments = shipments.filter(s => s.isPinned);
 
@@ -327,10 +347,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6]">
               Operational Command Center
             </h1>
-            <span className="flex items-center gap-1.5 px-2 py-0.5 text-[11px] font-semibold rounded-full bg-emerald-950/80 text-emerald-400 border border-emerald-800/60 shrink-0">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse"></span>
-              Live Mundra Sync ({tickerTime}s)
-            </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5 break-words">
             {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {(() => {
@@ -403,7 +419,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       </div>
 
       {/* 3. 6 Live KPI Cards with Container Control (Sub-Module 10 Integration) */}
-      <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3">
+      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
         {/* KPI 1 */}
         <div
           onClick={() => { setActiveView('shipments'); setViewParam('filter:active'); }}
@@ -479,7 +495,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <DollarSign className="w-3.5 h-3.5 text-emerald-400 group-hover:scale-110 transition-transform shrink-0" />
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
-            <span className="text-xl font-bold font-mono text-[#F4EFE6] truncate">
+            <span className="text-xl font-bold font-mono text-[#F4EFE6] break-words">
               {formatINR(totalRevenue)}
             </span>
           </div>
@@ -500,7 +516,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{pendingInvoices.length}</span>
-            <span className="text-[10px] font-semibold text-amber-400 truncate">
+            <span className="text-[10px] font-semibold text-amber-400 break-words">
               {formatINR(pendingInvoicesTotal)}
             </span>
           </div>
@@ -527,30 +543,30 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       </div>
 
       {/* 4. Middle Section: Live Shipment Feed with Enhanced Cards & Right Sidebar */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
         {/* Left 2 Cols: Shipment Feed */}
-        <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-3 border-b border-[#1C2D4A]">
-            <div className="flex items-center gap-2">
+        <div className="xl:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col min-w-0">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[#1C2D4A]">
+            <div className="flex flex-wrap items-center gap-2 min-w-0">
               <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
-                <Ship className="w-4 h-4 text-[#E88B2A]" />
-                Active Shipments Live Stream
+                <Ship className="w-4 h-4 text-[#E88B2A] shrink-0" />
+                <span>Active Shipments Live Stream</span>
               </h2>
-              <span className="text-[10px] px-2 py-0.5 rounded bg-[#16263F] text-[#A8A299] font-mono">
-                {filteredFeed.length} showing
+              <span className="text-[10px] px-2 py-0.5 rounded bg-[#16263F] text-[#A8A299] font-mono shrink-0">
+                {displayedFeed.length} of {filteredFeed.length} showing
               </span>
             </div>
 
             {/* Filter chips */}
-            <div className="flex flex-wrap items-center gap-1 text-xs">
+            <div className="flex flex-wrap items-center gap-1.5 text-xs">
               {(['all', 'port', 'transit', 'delayed', 'attention'] as const).map(chip => (
                 <button
                   key={chip}
                   onClick={() => setFeedFilter(chip)}
-                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize transition-colors ${
+                  className={`px-2.5 py-1 rounded-md text-[11px] font-medium capitalize transition-colors whitespace-nowrap ${
                     feedFilter === chip
                       ? 'bg-[#E88B2A] text-[#0A1628] font-bold'
-                      : 'bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]'
+                      : 'bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A]'
                   }`}
                 >
                   {chip === 'all' ? 'All Live' : chip === 'port' ? 'At Port' : chip === 'transit' ? 'In Transit' : chip === 'delayed' ? 'Delayed' : 'Needs Attention'}
@@ -559,9 +575,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
           </div>
 
-          {/* Shipment Cards Grid (Items 4, 5, 8, 9, 13) */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-3 mt-3 flex-1 overflow-y-auto max-h-[520px] pr-1">
-            {filteredFeed.map((shipment, index) => {
+          {/* Shipment Cards Grid — Full Height, Unclipped Cards */}
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-3.5">
+            {displayedFeed.map((shipment, index) => {
               const carrierBadge = getCarrierBadge(shipment.carrierName);
               const shipperHealth = getShipperHealth(shipment.shipperName);
               const carrierRel = getCarrierReliability(shipment.carrierName);
@@ -580,25 +596,24 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                     setActiveView('shipments');
                     setViewParam(shipment.id);
                   }}
-                  className="bg-[#16263F]/70 border border-[#1C2D4A] hover:border-[#E88B2A]/50 rounded-lg p-3 cursor-pointer transition-all hover:bg-[#16263F] group flex flex-col justify-between"
+                  className="bg-[#16263F]/75 border border-[#26395A] hover:border-[#E88B2A]/60 rounded-xl p-3.5 cursor-pointer transition-all hover:bg-[#16263F] group flex flex-col justify-between gap-2.5 min-w-0"
                 >
-                  <div>
-                    {/* Top Row: ID, Status, Carrier Logo (Item 4) & Pin */}
+                  <div className="space-y-2.5 min-w-0">
+                    {/* Top Row: ID, Status, Carrier Logo & Pin */}
                     <div className="flex items-start justify-between gap-2">
-                      <div>
+                      <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-mono font-bold text-sm text-[#E88B2A] group-hover:underline">
                             {shipment.id}
                           </span>
                           <StatusPill status={shipment.status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
-                          {/* Item 4: Carrier Logo Badge */}
                           {carrierBadge}
                         </div>
 
-                        <h3 className="text-xs font-semibold text-[#F4EFE6] mt-1 line-clamp-1">
+                        <h3 className="text-xs font-semibold text-[#F4EFE6] mt-1.5 break-words leading-snug">
                           {shipment.shipperName}
                         </h3>
-                        <p className="text-[11px] text-[#A8A299] line-clamp-1">
+                        <p className="text-[11px] text-[#A8A299] break-words leading-snug">
                           Consignee: {shipment.consigneeName} ({shipment.consigneeCountry})
                         </p>
                       </div>
@@ -608,8 +623,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           e.stopPropagation();
                           togglePinShipment(shipment.id);
                         }}
-                        className={`p-1 rounded hover:bg-[#1D3251] transition-colors ${
-                          shipment.isPinned ? 'text-[#E88B2A]' : 'text-[#6E6A64] hover:text-[#A8A299]'
+                        className={`p-1.5 rounded-lg hover:bg-[#1D3251] transition-colors shrink-0 ${
+                          shipment.isPinned ? 'text-[#E88B2A] bg-[#1D3251]/60' : 'text-[#A8A299] hover:text-[#F4EFE6]'
                         }`}
                         title={shipment.isPinned ? 'Unpin' : 'Pin to Dashboard'}
                       >
@@ -617,21 +632,21 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       </button>
                     </div>
 
-                    {/* Route & Vessel */}
-                    <div className="mt-2.5 p-2 bg-[#0F1D33] rounded border border-[#1C2D4A] text-[11px]">
-                      <div className="flex items-center justify-between font-medium">
-                        <span className="text-[#F4EFE6]">{shipment.polName.split(' ')[0]}</span>
-                        <span className="text-[#E88B2A] font-mono">→</span>
-                        <span className="text-[#F4EFE6]">{shipment.podName.split(' ')[0]}</span>
+                    {/* Route & Vessel — Full Port Names */}
+                    <div className="p-2.5 bg-[#0F1D33] rounded-lg border border-[#1C2D4A] text-[11px] space-y-1">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-0.5 font-semibold">
+                        <span className="text-[#F4EFE6]">{formatPortShort(shipment.polName)}</span>
+                        <span className="text-[#E88B2A] font-mono shrink-0">→</span>
+                        <span className="text-[#F4EFE6] text-right">{formatPortShort(shipment.podName)}</span>
                       </div>
-                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#A8A299] mt-0.5">
-                        <span className="truncate max-w-full">{shipment.vesselName} ({shipment.voyageNumber})</span>
-                        <span className="font-mono shrink-0">ETA: {shipment.eta.split(' ')[0]} {shipment.eta.split(' ')[1]}</span>
+                      <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#A8A299]">
+                        <span className="break-words">{shipment.vesselName} ({shipment.voyageNumber})</span>
+                        <span className="font-mono shrink-0 text-[#F4EFE6]">ETA: {shipment.eta}</span>
                       </div>
                     </div>
 
-                    {/* Item 5: Shipment Age & Progress Bar */}
-                    <div className="mt-2.5 space-y-1">
+                    {/* Journey Progress Bar */}
+                    <div className="space-y-1">
                       <div className="flex items-center justify-between text-[10px] text-[#A8A299]">
                         <span>Journey Progress: <strong className="text-[#F4EFE6]">Day {ageDay}</strong> / {totalDays}</span>
                         <span className="font-mono text-emerald-400 font-bold">{progressPct}%</span>
@@ -646,29 +661,26 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* Item 8 & 9 & 13: Scores, Margin & Doc Completeness */}
-                    <div className="mt-2.5 grid grid-cols-1 sm:grid-cols-3 gap-1.5 text-[10px]">
-                      {/* Profitability Indicator (Item 8) */}
-                      <div className={`p-1.5 rounded border ${profitBadge.badgeClass} flex flex-col justify-between min-w-0`}>
-                        <span className="text-[9px] uppercase tracking-wider font-semibold opacity-80 truncate">Gross Margin</span>
-                        <span className="font-mono font-bold flex items-center gap-1 mt-0.5 truncate">
+                    {/* Scores, Margin & Doc Completeness */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px]">
+                      <div className={`p-2 rounded-lg border ${profitBadge.badgeClass} flex flex-col justify-between gap-0.5 min-w-0`}>
+                        <span className="text-[9px] uppercase tracking-wider font-semibold opacity-90">Gross Margin</span>
+                        <span className="font-mono font-bold flex items-center gap-1 break-words">
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${profitBadge.dotClass}`}></span>
-                          <span className="truncate">{profitBadge.label}</span>
+                          <span>{profitBadge.label}</span>
                         </span>
                       </div>
 
-                      {/* Shipper & Carrier Health Score (Item 9) */}
-                      <div className="p-1.5 rounded bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between min-w-0">
-                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold truncate">Reliability</span>
-                        <span className="text-[#F4EFE6] font-bold font-mono truncate">
+                      <div className="p-2 rounded-lg bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between gap-0.5 min-w-0">
+                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Reliability</span>
+                        <span className="text-[#F4EFE6] font-bold font-mono break-words">
                           {carrierRel}
                         </span>
                       </div>
 
-                      {/* Document Completeness % (Item 13) */}
-                      <div className="p-1.5 rounded bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between min-w-0">
-                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold truncate">Vault Docs</span>
-                        <span className="font-mono text-sky-400 font-bold truncate">
+                      <div className="p-2 rounded-lg bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between gap-0.5 min-w-0">
+                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Vault Docs</span>
+                        <span className="font-mono text-sky-400 font-bold break-words">
                           {docComp.count}/{docComp.total} ({docComp.pct}%)
                         </span>
                       </div>
@@ -676,11 +688,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                   </div>
 
                   {/* Card Bottom: Container & Operator */}
-                  <div className="mt-2.5 pt-2 border-t border-[#1C2D4A] flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#6E6A64]">
-                    <span className="font-mono text-[#A8A299] truncate">
+                  <div className="pt-2 border-t border-[#1C2D4A] flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[#A8A299]">
+                    <span className="font-mono break-words">
                       {shipment.containers[0]?.containerNumber || 'Container'} • {shipment.containers[0]?.equipmentType || "40'HC"}
                     </span>
-                    <span className="text-[#A8A299] flex items-center gap-1 font-sans">
+                    <span className="flex items-center gap-1 font-sans shrink-0">
                       Shipper Score: <strong className="text-emerald-400">{shipperHealth.score} ({shipperHealth.grade})</strong>
                     </span>
                   </div>
@@ -688,51 +700,88 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               );
             })}
           </div>
+
+          {/* Clear Footer Controls for Feed */}
+          <div className="mt-4 pt-3 border-t border-[#1C2D4A] flex flex-wrap items-center justify-between gap-2">
+            {filteredFeed.length > 4 ? (
+              <button
+                onClick={() => setShowAllFeed(prev => !prev)}
+                className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] text-xs font-semibold transition-colors"
+              >
+                {showAllFeed ? 'Collapse to Top 4 Shipments' : `Show All ${filteredFeed.length} Shipments`}
+              </button>
+            ) : (
+              <span className="text-[11px] text-[#A8A299]">Showing all matching shipments</span>
+            )}
+            <button
+              onClick={() => setActiveView('shipments')}
+              className="px-3 py-1.5 rounded-lg bg-[#E88B2A]/15 hover:bg-[#E88B2A]/25 text-[#E88B2A] border border-[#E88B2A]/40 text-xs font-bold flex items-center gap-1.5 transition-colors"
+            >
+              <span>Open Full Shipments Register</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </button>
+          </div>
         </div>
 
         {/* Right Column: Quick Actions, Expanded Port Cutoffs (Item 19) & Last 24h Summary (Item 15) */}
-        <div className="space-y-4">
+        <div className="space-y-4 min-w-0">
           {/* Quick Actions Card */}
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 shadow-sm">
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-2.5">
               Quick Actions
             </h3>
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-2 gap-2.5">
               <button
                 onClick={onOpenNewShipment}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] rounded-lg text-left transition-colors group"
+                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg text-left transition-colors group min-w-0"
               >
                 <Plus className="w-4 h-4 text-[#E88B2A] mb-1 group-hover:scale-110 transition-transform" />
                 <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Shipment</span>
-                <span className="text-[10px] text-[#6E6A64]">Booking wizard</span>
+                <span className="block text-[10px] text-[#A8A299] mt-0.5">Booking wizard</span>
               </button>
 
               <button
                 onClick={onOpenNewHbl}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] rounded-lg text-left transition-colors group"
+                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg text-left transition-colors group min-w-0"
               >
                 <FileText className="w-4 h-4 text-[#E88B2A] mb-1 group-hover:scale-110 transition-transform" />
                 <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ New HBL</span>
-                <span className="text-[10px] text-[#6E6A64]">3-Original draft</span>
+                <span className="block text-[10px] text-[#A8A299] mt-0.5">3-Original draft</span>
               </button>
 
               <button
                 onClick={onOpenNewQuote}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] rounded-lg text-left transition-colors group"
+                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-emerald-400/50 rounded-lg text-left transition-colors group min-w-0"
               >
                 <TrendingUp className="w-4 h-4 text-emerald-400 mb-1 group-hover:scale-110 transition-transform" />
                 <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ New Quote</span>
-                <span className="text-[10px] text-[#6E6A64]">Rate master sync</span>
+                <span className="block text-[10px] text-[#A8A299] mt-0.5">Rate master sync</span>
               </button>
 
               <button
                 onClick={onOpenNewInvoice}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] rounded-lg text-left transition-colors group"
+                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-sky-400/50 rounded-lg text-left transition-colors group min-w-0"
               >
                 <DollarSign className="w-4 h-4 text-sky-400 mb-1 group-hover:scale-110 transition-transform" />
                 <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Invoice</span>
-                <span className="text-[10px] text-[#6E6A64]">GST compliant</span>
+                <span className="block text-[10px] text-[#A8A299] mt-0.5">GST compliant</span>
               </button>
+
+              {onOpenNewDo && (
+                <button
+                  onClick={onOpenNewDo}
+                  className="col-span-2 p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-teal-400/50 rounded-lg flex items-center justify-between transition-colors group min-w-0"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileCheck className="w-4 h-4 text-teal-400 shrink-0 group-hover:scale-110 transition-transform" />
+                    <div className="text-left min-w-0">
+                      <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Issue Delivery Order (DO)</span>
+                      <span className="block text-[10px] text-[#A8A299]">Telex/Surrender &amp; empty return gate</span>
+                    </div>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-[#A8A299] shrink-0" />
+                </button>
+              )}
             </div>
           </div>
 
@@ -819,9 +868,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       </div>
 
       {/* 5. Middle Grid: Vessel ETA Tracker (Item 7) & Insurance/LC Expiry Alerts (Item 14) */}
-      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
         {/* Item 7: Vessel ETA Tracker — Mundra Arrivals This Week (2 Cols) */}
-        <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm min-w-0">
+        <div className="xl:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1C2D4A]">
             <div>
               <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
@@ -922,9 +971,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                     <span className="font-mono text-[#E88B2A]">{alert.shipmentId}</span>
                     <button
                       onClick={() => showToast('info', 'Renewal Queued', `Extension notice prepared for ${alert.party}`)}
-                      className="text-sky-400 hover:text-sky-300 font-semibold"
+                      className="px-2 py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-sky-400 hover:text-sky-300 border border-sky-700/50 font-semibold transition-colors"
                     >
-                      Renew / Extend &rarr;
+                      Renew / Extend →
                     </button>
                   </div>
                 </div>
@@ -939,19 +988,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       </div>
 
       {/* 6. Visual Analytics Charts Grid (4 Live Charts) */}
-      <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+      <div className="grid grid-cols-1 md:grid-cols-2 2xl:grid-cols-4 gap-4">
         {/* Chart 1: Shipments by Status Donut */}
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between">
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between min-w-0">
           <div className="pb-2 border-b border-[#1C2D4A]">
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Shipments by Status
             </h3>
-            <p className="text-[10px] text-[#A8A299]">Live distribution of 25 active jobs</p>
+            <p className="text-[10px] text-[#A8A299]">Live distribution of {shipments.length} active jobs</p>
           </div>
 
-          <div className="my-4 flex items-center justify-center gap-4">
+          <div className="my-4 flex flex-wrap items-center justify-center gap-4">
             {/* Visual SVG Donut */}
-            <div className="relative w-28 h-28">
+            <div className="relative w-24 h-24 shrink-0">
               <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
                 <circle cx="18" cy="18" r="14" fill="none" stroke="#16263F" strokeWidth="4" />
                 <circle cx="18" cy="18" r="14" fill="none" stroke="#E88B2A" strokeWidth="4" strokeDasharray="32 100" strokeDashoffset="0" />
@@ -960,22 +1009,22 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 <circle cx="18" cy="18" r="14" fill="none" stroke="#E85A4F" strokeWidth="4" strokeDasharray="20 100" strokeDashoffset="-80" />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="text-lg font-bold font-mono text-[#F4EFE6]">25</span>
-                <span className="text-[8px] uppercase tracking-wider text-[#A8A299]">Total Jobs</span>
+                <span className="text-base font-bold font-mono text-[#F4EFE6]">{shipments.length}</span>
+                <span className="text-[8px] uppercase tracking-wider text-[#A8A299]">Jobs</span>
               </div>
             </div>
 
             <div className="space-y-1 text-[11px]">
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#E88B2A]"></span><span>On Vessel (32%)</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#4FBDA3]"></span><span>Delivered (24%)</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#5BA3D4]"></span><span>At Port/CFS (24%)</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#E85A4F]"></span><span>Delayed (20%)</span></div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#E88B2A] shrink-0"></span><span>On Vessel (32%)</span></div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#4FBDA3] shrink-0"></span><span>Delivered (24%)</span></div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#5BA3D4] shrink-0"></span><span>At Port/CFS (24%)</span></div>
+              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#E85A4F] shrink-0"></span><span>Delayed (20%)</span></div>
             </div>
           </div>
         </div>
 
-        {/* Chart 2: Monthly Revenue Trend (12 Months) */}
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between">
+        {/* Chart 2: Monthly Revenue Trend */}
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between min-w-0">
           <div className="pb-2 border-b border-[#1C2D4A]">
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Revenue Trend (INR)
@@ -983,17 +1032,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <p className="text-[10px] text-[#A8A299]">Past 6 months vs ₹60L target</p>
           </div>
 
-          <div className="my-3 flex items-end justify-between h-28 gap-1.5 px-2">
-            {[
-              { m: 'May', h: '45%', v: '32L' },
-              { m: 'Jun', h: '60%', v: '41L' },
-              { m: 'Jul', h: '70%', v: '48L' },
-              { m: 'Aug', h: '75%', v: '52L' },
-              { m: 'Sep', h: '88%', v: '59L' },
-              { m: 'Oct', h: '82%', v: '55L', active: true }
-            ].map((bar, i) => (
-              <div key={i} className="flex-1 flex flex-col items-center gap-1 group">
-                <span className="text-[9px] font-mono text-[#A8A299] opacity-0 group-hover:opacity-100 transition-opacity">
+          <div className="my-3 flex items-end justify-between h-28 gap-1.5 px-1">
+            {revenueTrendBars.map((bar, i) => (
+              <div key={i} className="flex-1 flex flex-col items-center gap-1 group min-w-0">
+                <span className="text-[9px] font-mono text-[#A8A299]">
                   {bar.v}
                 </span>
                 <div className="w-full bg-[#16263F] rounded-t overflow-hidden h-20 flex items-end">
@@ -1004,7 +1046,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                     }`}
                   ></div>
                 </div>
-                <span className="text-[9px] font-medium text-[#6E6A64]">{bar.m}</span>
+                <span className={`text-[9px] font-medium ${bar.active ? 'text-[#E88B2A] font-bold' : 'text-[#A8A299]'}`}>{bar.m}</span>
               </div>
             ))}
           </div>

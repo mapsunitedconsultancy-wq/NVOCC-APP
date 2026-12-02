@@ -353,7 +353,7 @@ export const MOCK_ARRIVAL_NOTICES: ArrivalNoticeRecord[] = [
         channel: 'Email',
         recipient: 'logistics@anantametal.in',
         sentAt: `${addDaysFormatted(sysDate, -1)} 16:45`,
-        sentBy: 'Aman Dana',
+        sentBy: 'Company Owner',
         status: 'Sent'
       },
       {
@@ -361,7 +361,7 @@ export const MOCK_ARRIVAL_NOTICES: ArrivalNoticeRecord[] = [
         channel: 'WhatsApp',
         recipient: '+91 98791 44500',
         sentAt: `${addDaysFormatted(sysDate, -1)} 16:46`,
-        sentBy: 'Aman Dana',
+        sentBy: 'Company Owner',
         status: 'Delivered'
       }
     ]

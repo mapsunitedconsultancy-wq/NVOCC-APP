@@ -315,12 +315,11 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     }
   };
 
-  const handleDemoLogin = (role: 'super_admin' | 'operations') => {
+  const handleDemoLogin = () => {
     setErrorMessage(null);
-    const demoEmail = role === 'super_admin' ? 'ops@mapsfreight.com' : 'rahul.verma@mapsfreight.com';
-    setEmail(demoEmail);
+    setEmail('owner@mapsfreight.com');
     setPassword('Admin@123');
-    showToast('info', 'Credentials Loaded', `Demo credentials for ${role === 'super_admin' ? 'Super Admin' : 'Operations'} filled into form. Please click Sign In to authenticate.`);
+    showToast('info', 'Credentials Loaded', 'Owner credentials filled into form. Please click Sign In to authenticate.');
   };
 
   return (
@@ -350,14 +349,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setActiveView('public_tracking')}
-            className="hidden sm:flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] px-3 py-1.5 rounded-lg border border-[#1C2E4C] hover:bg-[#12223A] transition-colors"
-          >
-            <Anchor className="w-3.5 h-3.5 text-[#E88B2A]" />
-            <span>Public Container Tracking</span>
-          </button>
-
           <button
             onClick={onNavigateToRegister}
             className="flex items-center gap-1.5 text-xs font-semibold text-[#E88B2A] hover:text-[#FFB356] px-3.5 py-1.5 rounded-lg bg-[#E88B2A]/10 border border-[#E88B2A]/30 hover:bg-[#E88B2A]/20 transition-all cursor-pointer"
@@ -490,33 +481,23 @@ export const LoginPage: React.FC<LoginPageProps> = ({
             <div className="mt-6 pt-5 border-t border-[#1C2F4D]">
               <div className="flex items-center justify-between mb-2.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#6E6A64]">
-                  Pre-fill Demo Credentials
+                  Quick Workspace Access
                 </span>
                 <span className="text-[10px] text-amber-400 font-medium">Auto-fill</span>
               </div>
-              <div className="grid grid-cols-2 gap-2">
-                <button
-                  type="button"
-                  onClick={() => handleDemoLogin('super_admin')}
-                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-                >
+              <button
+                type="button"
+                onClick={handleDemoLogin}
+                className="w-full px-3 py-2.5 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group flex items-center justify-between"
+              >
+                <div>
                   <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                    Aman Dana
+                    Shipping Company Owner
                   </div>
-                  <div className="text-[10px] text-[#A8A299]">Super Admin</div>
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => handleDemoLogin('operations')}
-                  className="px-3 py-2 rounded-lg bg-[#12223A] hover:bg-[#182C4A] border border-[#21375B] text-left transition-colors text-xs group"
-                >
-                  <div className="font-semibold text-[#F4EFE6] group-hover:text-[#E88B2A]">
-                    Rahul Verma
-                  </div>
-                  <div className="text-[10px] text-[#A8A299]">Operations Lead</div>
-                </button>
-              </div>
+                  <div className="text-[10px] text-[#A8A299]">Full Company &amp; Maritime ERP Access</div>
+                </div>
+                <ArrowRight className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A]" />
+              </button>
             </div>
           )}
 
