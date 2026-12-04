@@ -26,7 +26,7 @@ import { PartyMasterPage } from './pages/parties';
 import { AgentAccountingPage } from './pages/accounting';
 import { DocumentVaultPage } from './pages/documents';
 import { CustomerPortalPage } from './pages/customer-portal';
-import { PublicTrackingPage } from './pages/tracking';
+import { PublicTrackingPage, TrackingHubPage } from './pages/tracking';
 import { CommunicationHubPage } from './pages/communication';
 import { ReportsPage } from './pages/reports';
 import { SettingsPage } from './pages/settings';
@@ -114,7 +114,8 @@ const AppContent: React.FC = () => {
   }, []);
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // SECURED ROUTE GUARDS (ALL routes strictly require active verified auth)
+  // SECURED ROUTE GUARDS (/tracking/:id is customer-facing without auth;
+  // /tracking list and all other routes strictly require active verified auth)
   // ─────────────────────────────────────────────────────────────────────────────
 
   // 1. Active Registration Route
@@ -132,8 +133,22 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 2. Session Hydration Gate:
-  // Block ALL route rendering until initial Supabase session verification/refresh finishes
+  // 2. Customer-Facing Public Tracking Route (/tracking/:id & /track/:id) — EXCLUDED from auth guard
+  if (activeView === 'public_tracking' && viewParam) {
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-4 sm:p-8">
+        <PublicTrackingPage
+          initialShipmentId={viewParam}
+          isAuthenticated={isAuthenticated}
+          onNavigateHome={isAuthenticated ? () => setActiveView('tracking_hub') : undefined}
+        />
+        <ToastContainer />
+      </div>
+    );
+  }
+
+  // 3. Session Hydration Gate:
+  // Block ALL protected route rendering until initial Supabase session verification/refresh finishes
   // so no backend data or view flashes prior to strict authentication confirmation.
   if (!isSessionHydrated) {
     return (
@@ -149,7 +164,7 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 3. Login & Password Recovery Route:
+  // 4. Login & Password Recovery Route:
   // MUST render LoginPage when unauthenticated, when activeView is 'login', OR when in password recovery mode!
   if (!isAuthenticated || activeView === 'login' || isPasswordRecovery) {
     return (
@@ -160,7 +175,7 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 4. Authenticated Users: Check if the user is already registered (onboarding completed + firm details)
+  // 5. Authenticated Users: Check if the user is already registered (onboarding completed + firm details)
   // When a user is already registered, only then it should move towards the dashboard!
   const hasCompletedCompliance = isRegistrationComplete(currentUser, firmDetails);
   if (!hasCompletedCompliance) {
@@ -179,13 +194,14 @@ const AppContent: React.FC = () => {
     );
   }
 
-  // 5. Dedicated Authenticated Tracking Views (Live Shipment Tracking & Container Tracking)
+  // 6. Dedicated Authenticated Tracking Views
   if (activeView === 'public_tracking') {
     return (
       <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-4 sm:p-8">
         <PublicTrackingPage
           initialShipmentId={viewParam || 'MAPS-240342'}
-          onNavigateHome={() => setActiveView('dashboard')}
+          isAuthenticated={true}
+          onNavigateHome={() => setActiveView('tracking_hub')}
         />
         <ToastContainer />
       </div>
@@ -291,8 +307,9 @@ const AppContent: React.FC = () => {
             <DocumentVaultPage onOpenNewShipment={() => setShowNewShipmentModal(true)} />
           )}
 
-          {/* Module 11: Customer Self-Service Portal */}
+          {/* Module 11: Customer Self-Service Portal & Authenticated Tracking List */}
           {activeView === 'customer_portal' && <CustomerPortalPage />}
+          {activeView === 'tracking_hub' && <TrackingHubPage />}
 
           {/* Module 12: Communication Hub */}
           {activeView === 'communication' && <CommunicationHubPage />}

@@ -32,6 +32,13 @@ export const FIRM_DETAILS = {
   email: 'ops@mapsfreight.com',
   financeEmail: 'accounts@mapsfreight.com',
   website: 'mapsfreight.com',
+  logoUrl: '',
+  logoStoragePath: '',
+  letterheadUrl: '',
+  letterheadStoragePath: '',
+  signatureUrl: '',
+  signatureStoragePath: '',
+  letterheadTagline: 'NVOCC · FREIGHT FORWARDER · LOGISTICS',
   bankAccounts: [
     {
       id: 'bank-1',

@@ -33,6 +33,7 @@ export const VIEW_TO_PATH: Record<string, string> = {
   tdr: '/tdr',
   arrival_notices: '/arrival-notices',
   cargo_manifest: '/cargo-manifest',
+  tracking_hub: '/tracking',
   public_tracking: '/track',
   ccontrol_public: '/ccontrol',
   login: '/login',
@@ -92,10 +93,10 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/onboard-list': 'tdr',
   '/arrival-notices': 'arrival_notices',
   '/cargo-manifest': 'cargo_manifest',
-  '/track': 'public_tracking',
-  '/tracking': 'public_tracking',
-  '/public-tracking': 'public_tracking',
-  '/public_tracking': 'public_tracking',
+  '/track': 'tracking_hub',
+  '/tracking': 'tracking_hub',
+  '/public-tracking': 'tracking_hub',
+  '/public_tracking': 'tracking_hub',
   '/ccontrol': 'ccontrol_public',
   '/login': 'login',
   '/register': 'register',
@@ -113,7 +114,7 @@ export function getPathForView(view: string, param?: string): string {
     return `/shipments/${encodeURIComponent(param)}`;
   }
   if (view === 'public_tracking' && param) {
-    return `/track/${encodeURIComponent(param)}`;
+    return `/tracking/${encodeURIComponent(param)}`;
   }
   if (view === 'ccontrol_public' && param) {
     return `/ccontrol/${encodeURIComponent(param)}`;

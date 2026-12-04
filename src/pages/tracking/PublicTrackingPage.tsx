@@ -1,56 +1,91 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Ship, Search, Share2, Anchor } from 'lucide-react';
+import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
-  onNavigateHome: () => void;
+  isAuthenticated?: boolean;
+  onNavigateHome?: () => void;
 }
 
-export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({ initialShipmentId, onNavigateHome }) => {
-  const { shipments, showToast } = useApp();
+export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
+  initialShipmentId,
+  isAuthenticated = false,
+  onNavigateHome,
+}) => {
+  const { shipments, showToast, firmDetails, setViewParam } = useApp();
 
   const [searchId, setSearchId] = useState(initialShipmentId || 'MAPS-240342');
   const [activeShipmentId, setActiveShipmentId] = useState(initialShipmentId || 'MAPS-240342');
 
-  const shipment = shipments.find(s => s.id === activeShipmentId) || shipments[0];
+  useEffect(() => {
+    if (initialShipmentId) {
+      setSearchId(initialShipmentId);
+      setActiveShipmentId(initialShipmentId);
+    }
+  }, [initialShipmentId]);
+
+  const query = activeShipmentId.trim().toUpperCase();
+  const shipment = shipments.find(s =>
+    s.id.toUpperCase() === query ||
+    (s.hblNo && s.hblNo.toUpperCase() === query) ||
+    (s.bookingNo && s.bookingNo.toUpperCase() === query) ||
+    (s.containers || []).some(c => c.containerNumber.toUpperCase() === query)
+  );
 
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
-    if (searchId.trim()) {
-      setActiveShipmentId(searchId.trim().toUpperCase());
+    const cleaned = searchId.trim().toUpperCase();
+    if (cleaned) {
+      setActiveShipmentId(cleaned);
+      setViewParam(cleaned);
     }
   };
 
   const handleShareWhatsApp = () => {
-    const url = `${window.location.origin}/track/${shipment.id}`;
+    if (!shipment) return;
+    const url = `${window.location.origin}/tracking/${encodeURIComponent(shipment.id)}`;
     if (navigator.clipboard) {
       navigator.clipboard.writeText(url);
     }
-    showToast('success', 'Tracking Link Copied', `Direct tracking link for ${shipment.id} copied to clipboard.`);
+    showToast('success', 'Tracking Link Copied', `Public tracking link ${url} copied to clipboard.`);
   };
 
   return (
     <div className="max-w-4xl mx-auto space-y-6 text-xs pb-12">
       {/* Public Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#1C2D4A]">
-        <div className="flex items-center gap-2 cursor-pointer" onClick={onNavigateHome}>
-          <div className="w-8 h-8 rounded-lg bg-[#E88B2A] flex items-center justify-center font-bold text-slate-950">
-            <Ship className="w-5 h-5 text-slate-950" />
-          </div>
+        <div className="flex items-center gap-2.5">
+          {firmDetails?.logoUrl ? (
+            <img src={firmDetails.logoUrl} alt="Carrier Logo" className="h-9 max-w-[120px] object-contain bg-white rounded px-1.5 py-0.5" />
+          ) : (
+            <div className="w-8 h-8 rounded-lg bg-[#E88B2A] flex items-center justify-center font-bold text-slate-950">
+              <Ship className="w-5 h-5 text-slate-950" />
+            </div>
+          )}
           <div>
-            <h1 className="font-display font-bold text-base text-[#F4EFE6] tracking-tight">MAPS PUBLIC CARGO TRACKER</h1>
-            <p className="text-[10px] text-[#A8A299]">Live Container &amp; Vessel Tracking Portal</p>
+            <h1 className="font-display font-bold text-base text-[#F4EFE6] tracking-tight">
+              {(firmDetails?.tradeName || 'MAPS').toUpperCase()} PUBLIC CARGO TRACKER
+            </h1>
+            <p className="text-[10px] text-[#A8A299]">Customer Live Container &amp; Vessel Tracking Portal</p>
           </div>
         </div>
 
-        <button
-          onClick={onNavigateHome}
-          className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#E88B2A] border border-[#26395A] font-semibold"
-        >
-          Back to NVOCC Dashboard →
-        </button>
+        {isAuthenticated && onNavigateHome ? (
+          <button
+            type="button"
+            onClick={onNavigateHome}
+            className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#E88B2A] border border-[#26395A] font-semibold flex items-center gap-1.5"
+          >
+            <ArrowLeft className="w-3.5 h-3.5" />
+            <span>Back to Tracking Hub</span>
+          </button>
+        ) : (
+          <span className="px-2.5 py-1 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/80 font-mono text-[10px] font-bold uppercase tracking-wider">
+            Live Customer Feed
+          </span>
+        )}
       </div>
 
       {/* Search Bar */}
@@ -73,7 +108,17 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({ initialShipm
         </button>
       </form>
 
-      {/* Shipment Tracker Card */}
+      {/* Shipment Tracker Card or Not Found State */}
+      {!shipment && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-8 text-center space-y-3">
+          <AlertCircle className="w-8 h-8 text-[#E88B2A] mx-auto" />
+          <h3 className="font-bold text-base text-[#F4EFE6]">No Shipment Found for "{activeShipmentId}"</h3>
+          <p className="text-xs text-[#A8A299] max-w-md mx-auto">
+            Please verify the Shipment ID, House B/L number, or Container number (for example: <span className="font-mono text-[#E88B2A]">MAPS-240342</span>).
+          </p>
+        </div>
+      )}
+
       {shipment && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-5 space-y-6 shadow-xl">
           {/* Header Info */}

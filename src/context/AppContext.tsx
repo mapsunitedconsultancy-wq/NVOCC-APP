@@ -202,6 +202,9 @@ interface AppContextType {
   parties: Party[];
   addParty: (party: Party) => void;
   updateParty: (id: string, updates: Partial<Party>) => void;
+  getLinkedShipmentsForParty: (partyOrId: Party | string) => Shipment[];
+  softDeleteParty: (id: string) => { success: boolean; linkedShipments: Shipment[] };
+  restoreParty: (id: string) => void;
 
   carrierRates: CarrierRate[];
   addCarrierRate: (rate: CarrierRate) => void;
@@ -468,6 +471,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // ══════════════════════════════════════════════════════════════════════════
   const initialRoute = typeof window !== 'undefined' ? getViewForPath(window.location.pathname) : { view: 'login' };
 
+  const isPublicTrackingDetailRoute = (view: string, param?: string): boolean => {
+    return view === 'public_tracking' && Boolean(param && param.trim());
+  };
+
+  const isUnauthenticatedAllowedRoute = (view: string, param?: string): boolean => {
+    return view === 'login' || view === 'register' || isPublicTrackingDetailRoute(view, param);
+  };
+
   const [activeView, setActiveViewState] = useState<string>(() => {
     const hasValidSession =
       typeof window !== 'undefined' &&
@@ -475,10 +486,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Parameterized or explicit paths
     if (typeof window !== 'undefined' && window.location.pathname && window.location.pathname !== '/') {
+      // Customer-facing /tracking/:id is strictly public (never blocked by auth guard)
+      if (isUnauthenticatedAllowedRoute(initialRoute.view, initialRoute.param)) {
+        return initialRoute.view;
+      }
+
       // If unauthenticated and no async Supabase hydration is pending, lock immediately to /login
       // (When Supabase is configured, hold initialRoute.view only during brief hydration so a
       // valid sb-* / refresh_token session is not prematurely clobbered; AppContent gates UI until hydrated.)
-      if (!hasValidSession && !supabase && initialRoute.view !== 'register' && initialRoute.view !== 'login') {
+      if (!hasValidSession && !supabase) {
         try {
           sessionStorage.setItem(INTENDED_ROUTE_STORAGE_KEY, JSON.stringify(initialRoute));
         } catch {}
@@ -535,10 +551,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Sync browser URL whenever activeView or viewParam changes
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    if (!isSessionHydrated) return;
+    if (!isSessionHydrated && !isPublicTrackingDetailRoute(activeView, viewParam)) return;
 
     if (isPopStateRef.current) {
       isPopStateRef.current = false;
+      return;
+    }
+
+    // Preserve explicit alias paths (/billing, /vessels, /tracking, /tracking/:id) when they already match activeView/param
+    const currentRoute = getViewForPath(window.location.pathname);
+    if (
+      window.location.pathname !== '/' &&
+      currentRoute.view === activeView &&
+      (currentRoute.param || '') === (viewParam || '')
+    ) {
       return;
     }
 
@@ -562,8 +588,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         isAuthenticatedRef.current ||
         isValidSessionPayload(readStoredAuthSession(), isSupabaseConfigured);
 
-      // If user presses back button to ANY protected/app route while signed out:
-      if (!hasSession && route.view !== 'login' && route.view !== 'register') {
+      // If user presses back button to ANY protected/app route (except /login, /register, /tracking/:id) while signed out:
+      if (!hasSession && !isUnauthenticatedAllowedRoute(route.view, route.param)) {
         try {
           sessionStorage.setItem(INTENDED_ROUTE_STORAGE_KEY, JSON.stringify(route));
         } catch {}
@@ -600,7 +626,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (typeof window === 'undefined') return;
     const root = document.documentElement;
 
-    const isAuthRoute = !isAuthenticated || activeView === 'login' || activeView === 'register';
+    const isAuthRoute =
+      !isAuthenticated ||
+      activeView === 'login' ||
+      activeView === 'register' ||
+      isPublicTrackingDetailRoute(activeView, viewParam);
 
     if (isAuthRoute) {
       // Force permanent dark theme on Login and Register pages regardless of dashboard setting
@@ -689,15 +719,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return merged;
   };
 
-  // Company Firm Details (initialized from local storage or defaults)
+  // Company Firm Details (initialized from local storage or defaults, including uploaded branding URLs)
   const [firmDetails, setFirmDetails] = useState<typeof FIRM_DETAILS>(() => {
+    const localLogo = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_logo') || '') : '';
+    const localLetterhead = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_letterhead') || '') : '';
+    const localSignature = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_signature') || '') : '';
+
     const saved = localStorage.getItem('maps_firm_details');
     if (saved) {
       try {
-        return sanitizeFirmForDocuments(JSON.parse(saved), currentUser?.name);
+        const sanitized = sanitizeFirmForDocuments(JSON.parse(saved), currentUser?.name);
+        return {
+          ...sanitized,
+          logoUrl: sanitized.logoUrl || localLogo,
+          letterheadUrl: sanitized.letterheadUrl || localLetterhead,
+          signatureUrl: sanitized.signatureUrl || localSignature,
+        };
       } catch {}
     }
-    return FIRM_DETAILS;
+    return {
+      ...FIRM_DETAILS,
+      logoUrl: localLogo || FIRM_DETAILS.logoUrl,
+      letterheadUrl: localLetterhead || FIRM_DETAILS.letterheadUrl,
+      signatureUrl: localSignature || FIRM_DETAILS.signatureUrl,
+    };
   });
 
   const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>, userFullName?: string) => {
@@ -710,15 +755,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  // Route Guard Effect: Keeps ALL routes (except /login & /register) strictly locked behind auth
+  // Route Guard Effect: Keeps all internal routes (including /tracking list) locked behind auth,
+  // while excluding /login, /register, and customer-facing /tracking/:id
   useEffect(() => {
     if (typeof window === 'undefined') return;
+
+    // Customer-facing /tracking/:id must remain accessible without auth or waiting on hydration
+    if (isPublicTrackingDetailRoute(activeView, viewParam)) return;
 
     // Wait for initial session verification / refresh before redirecting deep-linked routes
     if (!isSessionHydrated) return;
 
     if (!isAuthenticated) {
-      if (activeView !== 'login' && activeView !== 'register') {
+      if (!isUnauthenticatedAllowedRoute(activeView, viewParam)) {
         try {
           sessionStorage.setItem(
             INTENDED_ROUTE_STORAGE_KEY,
@@ -1528,6 +1577,89 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', `Party Updated`, 'Record updated successfully.');
   };
 
+  const getLinkedShipmentsForParty = (partyOrId: Party | string): Shipment[] => {
+    const party = typeof partyOrId === 'string' ? parties.find(p => p.id === partyOrId) : partyOrId;
+    if (!party) return [];
+    const nameKey = party.name.trim().toLowerCase();
+    return shipments.filter(s =>
+      s.shipperId === party.id ||
+      s.consigneeId === party.id ||
+      s.agentId === party.id ||
+      s.slotOperatorId === party.id ||
+      s.coloadFromPartyId === party.id ||
+      s.coloadToPartyId === party.id ||
+      (Boolean(nameKey) && (
+        s.shipperName?.trim().toLowerCase() === nameKey ||
+        s.consigneeName?.trim().toLowerCase() === nameKey ||
+        s.agentName?.trim().toLowerCase() === nameKey ||
+        s.carrierName?.trim().toLowerCase() === nameKey ||
+        s.slotOperatorName?.trim().toLowerCase() === nameKey
+      ))
+    );
+  };
+
+  const softDeleteParty = (id: string): { success: boolean; linkedShipments: Shipment[] } => {
+    const target = parties.find(p => p.id === id);
+    if (!target) {
+      showToast('error', 'Party Not Found', 'Unable to locate the selected trade party.');
+      return { success: false, linkedShipments: [] };
+    }
+
+    const linkedShipments = getLinkedShipmentsForParty(target);
+    if (linkedShipments.length > 0) {
+      const sampleIds = linkedShipments.slice(0, 3).map(s => s.id).join(', ');
+      showToast(
+        'error',
+        'Cannot Delete Linked Party',
+        `${target.name} is linked to ${linkedShipments.length} shipment(s) (${sampleIds}${linkedShipments.length > 3 ? '...' : ''}).`
+      );
+      return { success: false, linkedShipments };
+    }
+
+    const deletedAt = new Date().toISOString();
+    setParties(prev => prev.map(p => (p.id === id ? { ...p, deleted_at: deletedAt } : p)));
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        supabase
+          .from('parties')
+          .update({ deleted_at: deletedAt, updated_at: deletedAt })
+          .eq('party_code', target.code)
+          .then(() => {});
+      } catch {}
+    }
+
+    addAuditLog('Archived Party', 'CRM', target.code, `Soft-deleted party ${target.name} (deleted_at=${deletedAt})`);
+    showToast('warning', 'Party Archived', `${target.name} moved to Archived Parties.`);
+    return { success: true, linkedShipments: [] };
+  };
+
+  const restoreParty = (id: string) => {
+    const target = parties.find(p => p.id === id);
+    if (!target) return;
+
+    setParties(prev => prev.map(p => (p.id === id ? { ...p, deleted_at: null } : p)));
+
+    if (isSupabaseConfigured && supabase) {
+      try {
+        supabase
+          .from('parties')
+          .update({ deleted_at: null, updated_at: new Date().toISOString() })
+          .eq('party_code', target.code)
+          .then(() => {});
+      } catch {}
+    }
+
+    addAuditLog('Restored Party', 'CRM', target.code, `Restored archived party ${target.name}`);
+    showToast('success', 'Party Restored', `${target.name} restored to active Party Master.`);
+  };
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('maps_parties', JSON.stringify(parties));
+    } catch {}
+  }, [parties]);
+
   const addCarrierRate = (rate: CarrierRate) => {
     setCarrierRates(prev => [rate, ...prev]);
     addAuditLog('Added Carrier Rate', 'Rate Master', rate.contractNo, `${rate.carrierName} ${rate.polName}->${rate.podName} $${rate.baseFreightUSD}`);
@@ -2274,6 +2406,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         parties,
         addParty,
         updateParty,
+        getLinkedShipmentsForParty,
+        softDeleteParty,
+        restoreParty,
         carrierRates,
         addCarrierRate,
         quotations,

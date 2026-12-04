@@ -555,6 +555,7 @@ export interface Party {
   rating: number; // 1-5
   lastTransactionDate: string;
   shipmentCount: number;
+  deleted_at?: string | null;
   bankDetails?: {
     bankName: string;
     accountNumber: string;
