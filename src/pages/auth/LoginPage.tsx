@@ -12,7 +12,6 @@ import {
   KeyRound,
   ExternalLink,
   CheckCircle2,
-  Anchor,
   HelpCircle,
   RotateCcw,
   Check,
@@ -381,14 +380,6 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         </div>
 
         <div className="flex items-center gap-3">
-          <button
-            onClick={() => setActiveView('public_tracking')}
-            className="hidden sm:flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] px-3 py-1.5 rounded-lg border border-[#1C2E4C] hover:bg-[#12223A] transition-colors cursor-pointer"
-          >
-            <Anchor className="w-3.5 h-3.5 text-[#E88B2A]" />
-            <span>Public Container Tracking</span>
-          </button>
-
           <button
             onClick={onNavigateToRegister}
             className="flex items-center gap-1.5 text-xs font-semibold text-[#E88B2A] hover:text-[#FFB356] px-3.5 py-1.5 rounded-lg bg-[#E88B2A]/10 border border-[#E88B2A]/30 hover:bg-[#E88B2A]/20 transition-all cursor-pointer"
