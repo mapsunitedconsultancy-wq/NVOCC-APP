@@ -1,19 +1,88 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock } from 'lucide-react';
+import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
-import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
+import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
 import { getCurrentFinancialYear } from '../../utils/systemClock';
+import { uploadBrandingAsset, removeBrandingAsset, BRANDING_STORAGE_BUCKET, BrandingAssetKind } from '../../services/brandingService';
 
 export const SettingsPage: React.FC = () => {
   const { firmDetails, updateFirmDetails, auditLogs, showToast, currentUser, companySeal, setCompanySeal, numberingConfig, updateNumberingConfig } = useApp();
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
   const [numForm, setNumForm] = useState(numberingConfig);
-  const [logoPreview, setLogoPreview] = useState<string | null>(() => localStorage.getItem('maps_firm_logo') || null);
-  const [signaturePreview, setSignaturePreview] = useState<string | null>(() => localStorage.getItem('maps_firm_signature') || null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || localStorage.getItem('maps_firm_logo') || null);
+  const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || localStorage.getItem('maps_firm_letterhead') || null);
+  const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || localStorage.getItem('maps_firm_signature') || null);
+  const [letterheadTagline, setLetterheadTagline] = useState<string>(firmDetails.letterheadTagline || 'NVOCC · FREIGHT FORWARDER · LOGISTICS');
+  const [uploadingAsset, setUploadingAsset] = useState<BrandingAssetKind | null>(null);
   const [auditSearch, setAuditSearch] = useState('');
   const [selectedAuditModule, setSelectedAuditModule] = useState('ALL');
+
+  const handleBrandingUpload = async (file: File, kind: BrandingAssetKind) => {
+    setUploadingAsset(kind);
+    try {
+      const tenantKey = firmDetails.gstin || firmDetails.tradeName || 'maps-nvocc';
+      const res = await uploadBrandingAsset(file, kind, tenantKey);
+
+      if (kind === 'logo') {
+        setLogoPreview(res.assetUrl);
+        updateFirmDetails({
+          logoUrl: res.assetUrl,
+          logoStoragePath: res.storagePath || '',
+        });
+      } else if (kind === 'letterhead') {
+        setLetterheadPreview(res.assetUrl);
+        updateFirmDetails({
+          letterheadUrl: res.assetUrl,
+          letterheadStoragePath: res.storagePath || '',
+        });
+      } else if (kind === 'seal') {
+        setCompanySeal(res.assetUrl);
+      } else if (kind === 'signature') {
+        setSignaturePreview(res.assetUrl);
+        updateFirmDetails({
+          signatureUrl: res.assetUrl,
+          signatureStoragePath: res.storagePath || '',
+        });
+      }
+
+      showToast(
+        'success',
+        res.storedInSupabase ? 'Uploaded to Supabase Storage' : 'Branding Asset Saved',
+        res.storedInSupabase
+          ? `${kind.toUpperCase()} synced to bucket "${BRANDING_STORAGE_BUCKET}" and applied to HBLs, Invoices & Delivery Orders.`
+          : `${kind.toUpperCase()} applied dynamically to HBLs, Invoices & Delivery Orders.${res.message ? ` (${res.message})` : ''}`
+      );
+    } catch {
+      showToast('error', 'Upload Error', `Could not process ${kind} file.`);
+    } finally {
+      setUploadingAsset(null);
+    }
+  };
+
+  const handleBrandingRemove = async (kind: BrandingAssetKind) => {
+    if (kind === 'logo') {
+      await removeBrandingAsset('logo', firmDetails.logoStoragePath);
+      setLogoPreview(null);
+      updateFirmDetails({ logoUrl: '', logoStoragePath: '' });
+      showToast('info', 'Logo Removed', 'Restored default emblem on PDFs.');
+    } else if (kind === 'letterhead') {
+      await removeBrandingAsset('letterhead', firmDetails.letterheadStoragePath);
+      setLetterheadPreview(null);
+      updateFirmDetails({ letterheadUrl: '', letterheadStoragePath: '' });
+      showToast('info', 'Letterhead Removed', 'Restored clean header strip on PDFs.');
+    } else if (kind === 'seal') {
+      await removeBrandingAsset('seal');
+      setCompanySeal(null);
+      showToast('info', 'Seal Reset', 'Default official carrier seal restored for HBL.');
+    } else if (kind === 'signature') {
+      await removeBrandingAsset('signature', firmDetails.signatureStoragePath);
+      setSignaturePreview(null);
+      updateFirmDetails({ signatureUrl: '', signatureStoragePath: '' });
+      showToast('info', 'Signature Removed', 'Cleared custom signatory image.');
+    }
+  };
 
   // Firm Editable State (GSTIN is strictly immutable)
   const [legalName, setLegalName] = useState(firmDetails.legalName);
@@ -207,18 +276,86 @@ export const SettingsPage: React.FC = () => {
       {/* TAB 2: FIRM BRANDING & LETTERHEAD */}
       {activeTab === 'branding' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-5">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
                 Custom Firm Branding, Letterhead & Digital Signatures
               </span>
               <p className="text-[11px] text-[#A8A299]">
-                These assets are automatically embedded into your generated HBLs, GST Tax Invoices, Quotations, and Container Gate Passes
+                Uploaded assets sync to Supabase Storage bucket <code className="text-[#E88B2A] font-mono">{BRANDING_STORAGE_BUCKET}</code> and automatically render on generated HBLs, GST Tax Invoices, and Delivery Orders
               </p>
             </div>
-            <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[10px] border border-emerald-800">
-              Active on PDFs & Invoices
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 font-mono text-[10px] border border-sky-800 flex items-center gap-1">
+                <Cloud className="w-3 h-3" />
+                Bucket: {BRANDING_STORAGE_BUCKET}
+              </span>
+              <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[10px] border border-emerald-800">
+                Active on HBL · Invoice · DO PDFs
+              </span>
+            </div>
+          </div>
+
+          {/* Live Dynamic PDF Letterhead Strip Preview */}
+          <div className="bg-white text-slate-900 rounded-xl border border-[#26395A] p-4 shadow-inner space-y-3">
+            <div className="flex items-center justify-between border-b border-slate-200 pb-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Live PDF Letterhead Preview (HBL · Tax Invoice · Delivery Order)
+              </span>
+              <span className="text-[10px] font-mono font-semibold text-emerald-700">
+                {firmDetails.logoStoragePath ? '✓ Synced in Supabase Storage' : 'Ready for Dynamic PDF Render'}
+              </span>
+            </div>
+
+            {letterheadPreview && (
+              <div className="w-full max-h-20 overflow-hidden rounded border border-slate-200 bg-white flex items-center justify-center">
+                <img src={letterheadPreview} alt="Letterhead Header Strip" className="max-h-20 w-full object-contain" />
+              </div>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="flex items-center gap-3">
+                {logoPreview ? (
+                  <img src={logoPreview} alt="Company Logo" className="h-12 max-w-[160px] object-contain" />
+                ) : (
+                  <div className="w-11 h-11 rounded-lg bg-[#D96B0C] text-white flex items-center justify-center font-black text-xs">
+                    MAPS
+                  </div>
+                )}
+                <div>
+                  <div className="text-base font-bold text-slate-900 leading-tight">{firmDetails.legalName}</div>
+                  <div className="text-[10px] font-bold tracking-[0.18em] text-[#C2640A] uppercase mt-0.5">
+                    {letterheadTagline}
+                  </div>
+                  <div className="text-[10px] text-slate-600 mt-0.5">{firmDetails.registeredAddress}</div>
+                </div>
+              </div>
+
+              <div className="text-right text-[10px] text-slate-600 font-mono">
+                <div>GSTIN: <strong className="text-slate-900">{firmDetails.gstin}</strong></div>
+                <div>PAN: <strong className="text-slate-900">{firmDetails.pan}</strong></div>
+              </div>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center gap-2">
+              <label className="text-[10px] font-bold text-slate-600 uppercase">Letterhead Subtitle:</label>
+              <input
+                type="text"
+                value={letterheadTagline}
+                onChange={e => setLetterheadTagline(e.target.value)}
+                className="flex-1 min-w-[220px] bg-slate-50 border border-slate-300 rounded px-2.5 py-1 text-[11px] text-slate-900 focus:outline-none focus:border-[#E88B2A]"
+              />
+              <button
+                type="button"
+                onClick={() => {
+                  updateFirmDetails({ letterheadTagline });
+                  showToast('success', 'Letterhead Subtitle Saved', 'Updated header subtitle for Invoices & HBLs.');
+                }}
+                className="px-3 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-slate-950 font-bold text-[10px]"
+              >
+                Save Tagline
+              </button>
+            </div>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -227,13 +364,13 @@ export const SettingsPage: React.FC = () => {
               <div>
                 <span className="font-bold text-xs text-[#F4EFE6] flex items-center gap-1.5">
                   <Image className="w-4 h-4 text-[#E88B2A]" />
-                  Company Logo (Header)
+                  Company Logo (PDF Header)
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
-                  High-res logo for header & customer tracking portal. Recommended 400x120px transparent PNG.
+                  Rendered in header blocks of HBLs, GST Tax Invoices, and Delivery Orders.
                 </p>
 
-                <div className="mt-3 aspect-video bg-[#0F1D33] border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
+                <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
                   {logoPreview ? (
                     <img src={logoPreview} alt="Logo Preview" className="max-h-16 object-contain" />
                   ) : (
@@ -242,37 +379,41 @@ export const SettingsPage: React.FC = () => {
                         MAPS
                       </div>
                       <div className="text-left">
-                        <span className="font-bold text-xs text-[#F4EFE6] block">MAPS NVOCC</span>
-                        <span className="text-[9px] text-[#A8A299]">Gandhidham, Gujarat</span>
+                        <span className="font-bold text-xs text-slate-900 block">MAPS NVOCC</span>
+                        <span className="text-[9px] text-slate-500">Default Brand Mark</span>
                       </div>
                     </div>
                   )}
                 </div>
               </div>
 
-              <div>
-                <label className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] font-semibold cursor-pointer transition-colors text-center">
-                  <Upload className="w-3.5 h-3.5 text-[#E88B2A]" />
-                  Upload New Logo
+              <div className="space-y-1.5">
+                <label className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-slate-950 font-bold cursor-pointer transition-colors text-center">
+                  {uploadingAsset === 'logo' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  {uploadingAsset === 'logo' ? 'Uploading...' : (logoPreview ? 'Change Logo' : 'Upload New Logo')}
                   <input
                     type="file"
                     accept="image/*"
                     className="hidden"
+                    disabled={uploadingAsset !== null}
                     onChange={async e => {
                       const file = e.target.files?.[0];
-                      if (file) {
-                        try {
-                          const dataUrl = await processImageFile(file);
-                          setLogoPreview(dataUrl);
-                          localStorage.setItem('maps_firm_logo', dataUrl);
-                          showToast('success', 'Logo Uploaded', 'New firm logo applied to documents.');
-                        } catch {
-                          showToast('error', 'Upload Error', 'Could not process logo file.');
-                        }
-                      }
+                      if (file) await handleBrandingUpload(file, 'logo');
+                      e.target.value = '';
                     }}
                   />
                 </label>
+
+                {logoPreview && (
+                  <button
+                    type="button"
+                    onClick={() => handleBrandingRemove('logo')}
+                    className="w-full flex items-center justify-center gap-1 text-[10px] text-rose-300 hover:text-rose-200 py-0.5 transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Remove Custom Logo
+                  </button>
+                )}
               </div>
             </div>
 
@@ -287,7 +428,7 @@ export const SettingsPage: React.FC = () => {
                   Company Seal (HBL)
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
-                  Printed in the designated Carrier Seal box in the top-right quadrant of House Bills of Lading.
+                  Printed in the Carrier Seal box in the top-right quadrant of House Bills of Lading.
                 </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center shadow-inner overflow-hidden">
@@ -301,23 +442,17 @@ export const SettingsPage: React.FC = () => {
 
               <div className="space-y-1.5">
                 <label className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-slate-950 font-bold cursor-pointer transition-colors text-center text-xs shadow-sm">
-                  <Upload className="w-3.5 h-3.5" />
-                  {companySeal ? 'Change HBL Seal' : 'Upload HBL Seal'}
+                  {uploadingAsset === 'seal' ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Upload className="w-3.5 h-3.5" />}
+                  {uploadingAsset === 'seal' ? 'Uploading...' : (companySeal ? 'Change HBL Seal' : 'Upload HBL Seal')}
                   <input
                     type="file"
                     accept="image/*"
                     className="hidden"
+                    disabled={uploadingAsset !== null}
                     onChange={async e => {
                       const file = e.target.files?.[0];
-                      if (file) {
-                        try {
-                          const dataUrl = await processImageFile(file);
-                          setCompanySeal(dataUrl);
-                          showToast('success', 'Company Seal Linked', 'Image updated and ready to print in HBL box.');
-                        } catch {
-                          showToast('error', 'Upload Error', 'Could not process seal image.');
-                        }
-                      }
+                      if (file) await handleBrandingUpload(file, 'seal');
+                      e.target.value = '';
                     }}
                   />
                 </label>
@@ -325,10 +460,7 @@ export const SettingsPage: React.FC = () => {
                 {companySeal && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setCompanySeal(null);
-                      showToast('info', 'Seal Reset', 'Default official carrier seal restored for HBL.');
-                    }}
+                    onClick={() => handleBrandingRemove('seal')}
                     className="w-full flex items-center justify-center gap-1 text-[10px] text-rose-300 hover:text-rose-200 py-0.5 transition-colors"
                   >
                     <Trash2 className="w-3 h-3" />
@@ -338,37 +470,57 @@ export const SettingsPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Asset 3: Letterhead Artwork */}
+            {/* Asset 3: Letterhead Artwork / Banner */}
             <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-3.5 space-y-3 flex flex-col justify-between">
               <div>
                 <span className="font-bold text-xs text-[#F4EFE6] flex items-center gap-1.5">
                   <FileText className="w-4 h-4 text-sky-400" />
-                  Letterhead Artwork / Border
+                  Letterhead Header Banner
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
-                  Official letterhead border with ISO 9001 and Gandhidham Chamber of Commerce badge.
+                  Wide letterhead graphic applied across top of printed Invoices, HBLs & Delivery Orders.
                 </p>
 
-                <div className="mt-3 aspect-video bg-[#0F1D33] border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
-                  <div className="w-full h-full border border-sky-800/40 rounded p-2 flex flex-col justify-between bg-sky-950/10">
-                    <div className="h-2 bg-gradient-to-r from-[#E88B2A] to-sky-500 rounded-sm"></div>
-                    <span className="text-[9px] text-[#A8A299] font-mono">MAPS FREIGHT SOLUTIONS PVT LTD • GANDHIDHAM</span>
-                    <div className="h-1 bg-[#26395A] rounded-sm"></div>
-                  </div>
+                <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center overflow-hidden">
+                  {letterheadPreview ? (
+                    <img src={letterheadPreview} alt="Letterhead Preview" className="max-h-16 w-full object-contain" />
+                  ) : (
+                    <div className="w-full h-full border border-sky-800/30 rounded p-2 flex flex-col justify-between bg-slate-50">
+                      <div className="h-2 bg-gradient-to-r from-[#E88B2A] to-sky-500 rounded-sm"></div>
+                      <span className="text-[9px] text-slate-600 font-mono truncate">{firmDetails.legalName}</span>
+                      <div className="h-1 bg-slate-300 rounded-sm"></div>
+                    </div>
+                  )}
                 </div>
               </div>
 
-              <div>
+              <div className="space-y-1.5">
                 <label className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] font-semibold cursor-pointer transition-colors text-center">
-                  <Upload className="w-3.5 h-3.5 text-sky-400" />
-                  Upload Letterhead
+                  {uploadingAsset === 'letterhead' ? <Loader2 className="w-3.5 h-3.5 animate-spin text-sky-400" /> : <Upload className="w-3.5 h-3.5 text-sky-400" />}
+                  {uploadingAsset === 'letterhead' ? 'Uploading...' : (letterheadPreview ? 'Change Letterhead' : 'Upload Letterhead')}
                   <input
                     type="file"
-                    accept="image/*,.pdf"
+                    accept="image/*"
                     className="hidden"
-                    onChange={() => showToast('success', 'Letterhead Updated', 'Letterhead frame applied.')}
+                    disabled={uploadingAsset !== null}
+                    onChange={async e => {
+                      const file = e.target.files?.[0];
+                      if (file) await handleBrandingUpload(file, 'letterhead');
+                      e.target.value = '';
+                    }}
                   />
                 </label>
+
+                {letterheadPreview && (
+                  <button
+                    type="button"
+                    onClick={() => handleBrandingRemove('letterhead')}
+                    className="w-full flex items-center justify-center gap-1 text-[10px] text-rose-300 hover:text-rose-200 py-0.5 transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Remove Letterhead
+                  </button>
+                )}
               </div>
             </div>
 
@@ -380,48 +532,52 @@ export const SettingsPage: React.FC = () => {
                   Authorized Signature Stamp
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
-                  Digital signature and agent endorsement stamp for the signing block.
+                  Digital signature embedded in HBL carrier signing box & Invoice Authorised Signatory block.
                 </p>
 
-                <div className="mt-3 aspect-video bg-[#0F1D33] border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
+                <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
                   {signaturePreview ? (
                     <img src={signaturePreview} alt="Signature Preview" className="max-h-16 object-contain" />
                   ) : (
                     <div className="space-y-1">
-                      <div className="font-serif italic text-base text-sky-300 font-bold border-b border-sky-400/40 pb-0.5">
+                      <div className="font-serif italic text-base text-slate-800 font-bold border-b border-slate-400 pb-0.5">
                         {firmDetails.legalName}
                       </div>
-                      <div className="text-[8px] font-mono text-[#E88B2A] border border-[#E88B2A]/40 px-1 rounded inline-block">
-                        MAPS FREIGHT (SEAL #MUN-7712)
+                      <div className="text-[8px] font-mono text-[#C2640A] border border-[#E88B2A]/40 px-1 rounded inline-block">
+                        AUTHORISED SIGNATORY
                       </div>
                     </div>
                   )}
                 </div>
               </div>
 
-              <div>
+              <div className="space-y-1.5">
                 <label className="w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] font-semibold cursor-pointer transition-colors text-center">
-                  <Upload className="w-3.5 h-3.5 text-emerald-400" />
-                  Upload Signature Stamp
+                  {uploadingAsset === 'signature' ? <Loader2 className="w-3.5 h-3.5 animate-spin text-emerald-400" /> : <Upload className="w-3.5 h-3.5 text-emerald-400" />}
+                  {uploadingAsset === 'signature' ? 'Uploading...' : (signaturePreview ? 'Change Signature' : 'Upload Signature Stamp')}
                   <input
                     type="file"
                     accept="image/*"
                     className="hidden"
+                    disabled={uploadingAsset !== null}
                     onChange={async e => {
                       const file = e.target.files?.[0];
-                      if (file) {
-                        try {
-                          const dataUrl = await processImageFile(file);
-                          setSignaturePreview(dataUrl);
-                          localStorage.setItem('maps_firm_signature', dataUrl);
-                          showToast('success', 'Signature Stamp Saved', 'Authorized stamp linked to HBL printing.');
-                        } catch {
-                          showToast('error', 'Upload Error', 'Could not process signature file.');
-                        }
-                      }
+                      if (file) await handleBrandingUpload(file, 'signature');
+                      e.target.value = '';
                     }}
                   />
                 </label>
+
+                {signaturePreview && (
+                  <button
+                    type="button"
+                    onClick={() => handleBrandingRemove('signature')}
+                    className="w-full flex items-center justify-center gap-1 text-[10px] text-rose-300 hover:text-rose-200 py-0.5 transition-colors"
+                  >
+                    <Trash2 className="w-3 h-3" />
+                    Remove Signature
+                  </button>
+                )}
               </div>
             </div>
           </div>

@@ -366,12 +366,12 @@ export const Sidebar: React.FC<SidebarProps> = ({
           tooltip: 'Customer Self-Service Portal & Inward Tracking'
         },
         {
-          id: 'public_tracking',
+          id: 'tracking_hub',
           label: 'Public Tracking',
           icon: ExternalLink,
-          badge: '/track',
+          badge: '/tracking',
           badgeColor: 'sky',
-          tooltip: 'Public Ocean Freight Live Milestone Tracker'
+          tooltip: 'Shipment Tracking Directory & Shareable Customer Links'
         }
       ]
     }

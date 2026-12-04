@@ -16,6 +16,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
+  const [activeBillingTab, setActiveBillingTab] = useState<'invoices' | 'ledger' | 'outstanding'>('invoices');
 
   // Sync drilldown filters
   React.useEffect(() => {
@@ -146,20 +147,52 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         </div>
       </div>
 
-      {/* Controls */}
+      {/* Controls & Billing View Tabs */}
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="relative flex-1 w-full sm:max-w-md">
-          <Search className="w-4 h-4 text-[#A8A299] absolute left-3 top-1/2 -translate-y-1/2" />
-          <input
-            type="text"
-            value={searchTerm}
-            onChange={e => setSearchTerm(e.target.value)}
-            placeholder="Search invoice #, customer name, shipment..."
-            className="w-full bg-[#16263F] border border-[#26395A] rounded-lg pl-9 pr-3 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none focus:border-[#E88B2A]"
-          />
+        <div className="flex flex-wrap items-center gap-2 w-full sm:w-auto">
+          <div className="inline-flex rounded-lg bg-[#16263F] border border-[#26395A] p-0.5">
+            <button
+              type="button"
+              onClick={() => setActiveBillingTab('invoices')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                activeBillingTab === 'invoices' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+              }`}
+            >
+              Invoice Listing ({invoices.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveBillingTab('ledger')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                activeBillingTab === 'ledger' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+              }`}
+            >
+              Payment Ledger
+            </button>
+            <button
+              type="button"
+              onClick={() => setActiveBillingTab('outstanding')}
+              className={`px-3 py-1 rounded-md text-xs font-semibold transition-colors ${
+                activeBillingTab === 'outstanding' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+              }`}
+            >
+              Outstanding Tracking
+            </button>
+          </div>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-1 items-center justify-end gap-2 w-full sm:w-auto">
+          <div className="relative flex-1 sm:max-w-xs">
+            <Search className="w-4 h-4 text-[#A8A299] absolute left-3 top-1/2 -translate-y-1/2" />
+            <input
+              type="text"
+              value={searchTerm}
+              onChange={e => setSearchTerm(e.target.value)}
+              placeholder="Search invoice #, customer, job..."
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg pl-9 pr-3 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none focus:border-[#E88B2A]"
+            />
+          </div>
+
           <select
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value)}
@@ -168,12 +201,119 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             <option value="all">All Statuses</option>
             <option value="issued">Issued / Unpaid</option>
             <option value="overdue">Overdue</option>
+            <option value="partially paid">Partially Paid</option>
             <option value="paid">Paid</option>
           </select>
         </div>
       </div>
 
+      {/* Invoices / Payment Ledger / Outstanding Tracking Views */}
+      {activeBillingTab === 'ledger' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
+          <div className="px-4 py-3 border-b border-[#1C2D4A] flex items-center justify-between">
+            <div>
+              <h2 className="font-bold text-sm text-[#F4EFE6]">Payment Ledger &amp; Settlement Receipts</h2>
+              <p className="text-[11px] text-[#A8A299]">Chronological AR payment status across RTGS, NEFT, and UPI settlements</p>
+            </div>
+            <span className="font-mono text-xs font-bold text-emerald-400">
+              Settled: {formatINR(totalCollected)}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A] font-semibold uppercase text-[10px]">
+                <tr>
+                  <th className="p-3">Invoice Ref</th>
+                  <th className="p-3">Customer</th>
+                  <th className="p-3">Payment Terms / Mode</th>
+                  <th className="p-3 text-right">Billed (₹)</th>
+                  <th className="p-3 text-right">Paid (₹)</th>
+                  <th className="p-3 text-right">Balance (₹)</th>
+                  <th className="p-3">Settlement Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {filteredInvoices.map(inv => (
+                  <tr key={`ledger-${inv.id}`} className="hover:bg-[#16263F]/40">
+                    <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
+                    <td className="p-3 font-sans text-[#F4EFE6]">{inv.billToPartyName}</td>
+                    <td className="p-3 font-sans text-[#A8A299]">{inv.paymentTerms || 'Due on Receipt'}</td>
+                    <td className="p-3 text-right text-zinc-300">{formatINR(Math.round(inv.grandTotal))}</td>
+                    <td className="p-3 text-right font-bold text-emerald-400">{formatINR(Math.round(inv.amountPaid || 0))}</td>
+                    <td className="p-3 text-right font-bold text-amber-300">{formatINR(Math.round(inv.balanceDue || 0))}</td>
+                    <td className="p-3 font-sans">
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                        inv.status === 'Paid' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' :
+                        inv.status === 'Partially Paid' ? 'bg-sky-950 text-sky-300 border border-sky-800' :
+                        'bg-amber-950 text-amber-300 border border-amber-800'
+                      }`}>{inv.status}</span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {activeBillingTab === 'outstanding' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
+          <div className="px-4 py-3 border-b border-[#1C2D4A] flex items-center justify-between">
+            <div>
+              <h2 className="font-bold text-sm text-[#F4EFE6]">Customer Outstanding &amp; Aging Tracker</h2>
+              <p className="text-[11px] text-[#A8A299]">Open receivables sorted by balance due with quick settlement actions</p>
+            </div>
+            <span className="font-mono text-xs font-bold text-rose-300">
+              Total Outstanding: {formatINR(totalReceivables)}
+            </span>
+          </div>
+          <div className="overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A] font-semibold uppercase text-[10px]">
+                <tr>
+                  <th className="p-3">Customer / Party</th>
+                  <th className="p-3">Invoice #</th>
+                  <th className="p-3">Due Date</th>
+                  <th className="p-3 text-right">Balance Due (₹)</th>
+                  <th className="p-3">Bucket</th>
+                  <th className="p-3 text-right">Follow-Up</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {filteredInvoices
+                  .filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid')
+                  .sort((a, b) => (b.balanceDue || 0) - (a.balanceDue || 0))
+                  .map(inv => (
+                    <tr key={`out-${inv.id}`} className="hover:bg-[#16263F]/40">
+                      <td className="p-3 font-sans font-semibold text-[#F4EFE6]">{inv.billToPartyName}</td>
+                      <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
+                      <td className="p-3 font-sans text-[#A8A299]">{formatDateStandard(inv.dueDate)}</td>
+                      <td className="p-3 text-right font-bold text-rose-300">{formatINR(Math.round(inv.balanceDue))}</td>
+                      <td className="p-3 font-sans">
+                        <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
+                          inv.status === 'Overdue' ? 'bg-rose-950 text-rose-300 border border-rose-800' : 'bg-amber-950 text-amber-300 border border-amber-800'
+                        }`}>
+                          {inv.status === 'Overdue' ? '30+ Days Overdue' : 'Current Open'}
+                        </span>
+                      </td>
+                      <td className="p-3 text-right font-sans">
+                        <button
+                          onClick={() => handleOpenPayment(inv)}
+                          className="px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 hover:bg-emerald-900 border border-emerald-800 text-[10px] font-bold"
+                        >
+                          Record Payment
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
       {/* Invoices Table */}
+      {activeBillingTab === 'invoices' && (
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
           <table className="w-full text-left">
@@ -283,6 +423,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           </table>
         </div>
       </div>
+      )}
 
       {/* Record Payment Dialog */}
       {selectedInvoice && (

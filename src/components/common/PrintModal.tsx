@@ -223,6 +223,20 @@ export const PrintModal: React.FC = () => {
     };
 
     try {
+      // Wait for all embedded branding/seal/signature images to decode before canvas capture
+      const imgs = Array.from(targetEl.querySelectorAll('img'));
+      await Promise.all(
+        imgs.map(
+          (img) =>
+            new Promise<void>((resolve) => {
+              if (img.complete) return resolve();
+              const timer = setTimeout(resolve, 2500);
+              img.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
+              img.addEventListener('error', () => { clearTimeout(timer); resolve(); }, { once: true });
+            })
+        )
+      );
+
       // High-DPI canvas capture with modern color translation in clone
       const canvas = await html2canvas(targetEl, {
         scale: 2.4,
@@ -447,7 +461,7 @@ export const PrintModal: React.FC = () => {
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [activePrintDoc?.type, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal]);
+  }, [activePrintDoc?.type, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal, firmDetails?.logoUrl, firmDetails?.letterheadUrl, firmDetails?.signatureUrl, firmDetails?.letterheadTagline]);
 
   const handleDownloadFullHbl = async () => {
     setIsGeneratingPdf(true);
@@ -1068,11 +1082,34 @@ CONTAINER IN LINER CUSTODY.`;
                       id="hbl-page-1"
                       className="relative z-10 bg-white text-black font-sans text-[8px] leading-tight select-text w-full p-2"
                     >
-                      {/* Document Title Header */}
-                      <div className="text-center py-1 mb-1">
-                        <h1 className="text-[13px] font-bold tracking-wider uppercase text-black font-sans">
+                      {/* Document Title Header with Dynamic Firm Letterhead / Logo */}
+                      {firmDetails?.letterheadUrl && (
+                        <div className="mb-1 border-b border-black pb-1 flex justify-center">
+                          <img
+                            src={firmDetails.letterheadUrl}
+                            alt="Firm Letterhead Banner"
+                            className="max-h-14 w-full object-contain"
+                            crossOrigin="anonymous"
+                          />
+                        </div>
+                      )}
+                      <div className="flex items-center justify-between py-1 mb-1">
+                        <div className="w-28 flex items-center">
+                          {firmDetails?.logoUrl && (
+                            <img
+                              src={firmDetails.logoUrl}
+                              alt="Firm Logo"
+                              className="max-h-8 max-w-[110px] object-contain"
+                              crossOrigin="anonymous"
+                            />
+                          )}
+                        </div>
+                        <h1 className="text-[13px] font-bold tracking-wider uppercase text-black font-sans text-center">
                           COMBINED TRANSPORT BILL OF LADING
                         </h1>
+                        <div className="w-28 text-right text-[7px] font-bold uppercase text-black truncate">
+                          {firmDetails?.tradeName || 'MAPS NVOCC App'}
+                        </div>
                       </div>
 
                       {/* Main Boxed Layout */}
@@ -1428,10 +1465,19 @@ CONTAINER IN LINER CUSTODY.`;
                             <div className="my-1 relative">
                               {companySeal ? (
                                 <div className="absolute -top-3 right-0 opacity-40 pointer-events-none">
-                                  <img src={companySeal} alt="Carrier Endorsement Stamp" className="h-10 max-w-[80px] object-contain" />
+                                  <img src={companySeal} alt="Carrier Endorsement Stamp" className="h-10 max-w-[80px] object-contain" crossOrigin="anonymous" />
                                 </div>
                               ) : null}
-                              <div className="h-6"></div>
+                              {firmDetails?.signatureUrl ? (
+                                <img
+                                  src={firmDetails.signatureUrl}
+                                  alt="Authorized Signature"
+                                  className="h-7 max-w-[120px] object-contain mb-0.5"
+                                  crossOrigin="anonymous"
+                                />
+                              ) : (
+                                <div className="h-6"></div>
+                              )}
                               <div className="font-bold uppercase text-[7px] text-black">
                                 AS AGENTS/CARRIER
                               </div>
@@ -1565,28 +1611,49 @@ CONTAINER IN LINER CUSTODY.`;
 
               return (
                 <div id="delivery-order-doc" className="relative z-10 font-sans bg-white text-black border border-black text-[9.5px] leading-normal select-text w-full max-w-[760px] mx-auto">
-                  {/* Header: MAPS Tech & AI Logo + Maps NVOCC App + Address */}
+                  {firmDetails?.letterheadUrl && (
+                    <div className="border-b border-black px-4 py-1.5 bg-white flex justify-center">
+                      <img
+                        src={firmDetails.letterheadUrl}
+                        alt="Firm Letterhead"
+                        className="max-h-14 w-full object-contain"
+                        crossOrigin="anonymous"
+                      />
+                    </div>
+                  )}
+                  {/* Header: Dynamic Uploaded Logo (or MAPS Tech & AI Default) + Firm Name + Address */}
                   <div className="border-b border-black py-2.5 px-4 flex items-center justify-between gap-3 bg-white">
-                    {/* MAPS Tech & AI Brand Logo */}
+                    {/* Brand Logo */}
                     <div className="w-32 shrink-0 flex items-center gap-2">
-                      <svg className="w-10 h-10 shrink-0" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                        <rect x="2" y="2" width="44" height="44" rx="10" fill="#0F172A" />
-                        <path d="M12 32V16L20 26L28 16V32" stroke="#FFFFFF" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-                        <circle cx="35.5" cy="15.5" r="3" fill="#38BDF8" />
-                        <path d="M35.5 20V32" stroke="#38BDF8" strokeWidth="2.8" strokeLinecap="round" />
-                        <circle cx="12" cy="16" r="1.8" fill="#FFFFFF" />
-                        <circle cx="28" cy="16" r="1.8" fill="#FFFFFF" />
-                      </svg>
-                      <div className="leading-none">
-                        <div className="text-[12px] font-black tracking-tight text-[#0F172A]">MAPS</div>
-                        <div className="text-[7px] font-bold tracking-[0.14em] uppercase text-[#1E3A8A] mt-0.5">TECH &amp; AI</div>
-                      </div>
+                      {firmDetails?.logoUrl ? (
+                        <img
+                          src={firmDetails.logoUrl}
+                          alt="Company Logo"
+                          className="max-h-11 max-w-[124px] object-contain"
+                          crossOrigin="anonymous"
+                        />
+                      ) : (
+                        <>
+                          <svg className="w-10 h-10 shrink-0" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
+                            <rect x="2" y="2" width="44" height="44" rx="10" fill="#0F172A" />
+                            <path d="M12 32V16L20 26L28 16V32" stroke="#FFFFFF" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
+                            <circle cx="35.5" cy="15.5" r="3" fill="#38BDF8" />
+                            <path d="M35.5 20V32" stroke="#38BDF8" strokeWidth="2.8" strokeLinecap="round" />
+                            <circle cx="12" cy="16" r="1.8" fill="#FFFFFF" />
+                            <circle cx="28" cy="16" r="1.8" fill="#FFFFFF" />
+                          </svg>
+                          <div className="leading-none">
+                            <div className="text-[12px] font-black tracking-tight text-[#0F172A]">MAPS</div>
+                            <div className="text-[7px] font-bold tracking-[0.14em] uppercase text-[#1E3A8A] mt-0.5">TECH &amp; AI</div>
+                          </div>
+                        </>
+                      )}
                     </div>
 
                     {/* Centered Company Details */}
                     <div className="flex-1 text-center">
                       <h1 className="text-[16px] font-bold text-black tracking-normal leading-snug">
-                        Maps NVOCC App
+                        {firmDetails?.tradeName || 'Maps NVOCC App'}
                       </h1>
                       <div className="text-[9px] text-black mt-0.5 leading-relaxed">
                         <div>{firmDetails?.registeredAddress || '2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201'}</div>
@@ -1779,8 +1846,17 @@ CONTAINER IN LINER CUSTODY.`;
                   {/* Footer / Sign-off */}
                   <div className="px-4 py-3 text-[9.5px] leading-relaxed min-h-[110px] flex flex-col justify-between bg-white">
                     <div>
-                      <p className="font-bold text-black">For Maps NVOCC App,</p>
-                      <div className="h-10"></div>
+                      <p className="font-bold text-black">For {firmDetails?.tradeName || 'Maps NVOCC App'},</p>
+                      {firmDetails?.signatureUrl ? (
+                        <img
+                          src={firmDetails.signatureUrl}
+                          alt="Authorized Signature"
+                          className="h-10 max-w-[140px] object-contain my-1"
+                          crossOrigin="anonymous"
+                        />
+                      ) : (
+                        <div className="h-10"></div>
+                      )}
                       <p className="font-bold text-black">As Agents.</p>
                     </div>
                     <p className="font-bold text-black mt-2">
@@ -2055,24 +2131,43 @@ CONTAINER IN LINER CUSTODY.`;
                   className="bg-white text-[#111111] mx-auto select-text"
                   style={{ width: '760px', padding: '10px 14px', fontFamily: 'Inter, system-ui, -apple-system, sans-serif' }}
                 >
+                  {firmDetails?.letterheadUrl && (
+                    <div className="mb-3 pb-2 border-b border-[#E5E0D8] flex justify-center">
+                      <img
+                        src={firmDetails.letterheadUrl}
+                        alt="Firm Letterhead"
+                        className="max-h-16 w-full object-contain"
+                        crossOrigin="anonymous"
+                      />
+                    </div>
+                  )}
                   {/* ── TOP BRAND & TAX INVOICE METADATA HEADER ── */}
                   <div className="flex justify-between items-start pb-4 mb-4 border-b border-[#E5E0D8]">
                     <div className="max-w-[390px]">
                       <div className="flex items-center gap-3">
-                        <div className="w-9 h-9 rounded-[6px] bg-[#D96B0C] flex items-center justify-center shrink-0">
-                          <svg viewBox="0 0 24 24" className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                            <line x1="8" y1="4" x2="8" y2="20" />
-                            <line x1="16" y1="4" x2="16" y2="20" />
-                            <line x1="4" y1="8" x2="20" y2="8" />
-                            <line x1="4" y1="16" x2="20" y2="16" />
-                          </svg>
-                        </div>
+                        {firmDetails?.logoUrl ? (
+                          <img
+                            src={firmDetails.logoUrl}
+                            alt="Firm Logo"
+                            className="max-h-11 max-w-[140px] object-contain shrink-0"
+                            crossOrigin="anonymous"
+                          />
+                        ) : (
+                          <div className="w-9 h-9 rounded-[6px] bg-[#D96B0C] flex items-center justify-center shrink-0">
+                            <svg viewBox="0 0 24 24" className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
+                              <line x1="8" y1="4" x2="8" y2="20" />
+                              <line x1="16" y1="4" x2="16" y2="20" />
+                              <line x1="4" y1="8" x2="20" y2="8" />
+                              <line x1="4" y1="16" x2="20" y2="16" />
+                            </svg>
+                          </div>
+                        )}
                         <div>
                           <h1 className="text-[20px] font-bold text-[#111111] tracking-tight leading-none">
                             {shortBrandName}
                           </h1>
                           <p className="text-[8.5px] font-bold tracking-[0.22em] text-[#C2640A] uppercase mt-1">
-                            NVOCC · FREIGHT FORWARDER · LOGISTICS
+                            {firmDetails?.letterheadTagline || 'NVOCC · FREIGHT FORWARDER · LOGISTICS'}
                           </p>
                         </div>
                       </div>
@@ -2430,6 +2525,16 @@ CONTAINER IN LINER CUSTODY.`;
 
                     <div className="text-right min-w-[180px]">
                       <p className="text-[8.5px] text-[#71717A] mb-0.5">For</p>
+                      {firmDetails?.signatureUrl && (
+                        <div className="flex justify-end mb-1">
+                          <img
+                            src={firmDetails.signatureUrl}
+                            alt="Authorized Signature"
+                            className="h-9 max-w-[130px] object-contain"
+                            crossOrigin="anonymous"
+                          />
+                        </div>
+                      )}
                       <p className="text-[10.5px] font-bold text-[#111111] pb-1.5 border-b border-[#52525B]">
                         {firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd'}
                       </p>

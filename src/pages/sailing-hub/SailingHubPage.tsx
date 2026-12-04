@@ -23,6 +23,7 @@ export const SailingHubPage: React.FC = () => {
     sailings,
     addSailing,
     updateSailing,
+    reportVesselDelay,
     hbls,
     firmDetails,
     parties,
@@ -34,6 +35,14 @@ export const SailingHubPage: React.FC = () => {
   } = useApp();
 
   const [showCreateModal, setShowCreateModal] = useState(false);
+  const [carrierFilter, setCarrierFilter] = useState('ALL');
+  const [editingScheduleSailing, setEditingScheduleSailing] = useState<Sailing | null>(null);
+  const [editDocCutoff, setEditDocCutoff] = useState('');
+  const [editVgmCutoff, setEditVgmCutoff] = useState('');
+  const [editCyCutoff, setEditCyCutoff] = useState('');
+  const [editEtd, setEditEtd] = useState('');
+  const [editEta, setEditEta] = useState('');
+  const [delayDaysDelta, setDelayDaysDelta] = useState(0);
   const [vesselName, setVesselName] = useState('MSC ORION');
   const [voyageNo, setVoyageNo] = useState('502W');
   const [slotOperatorName, setSlotOperatorName] = useState('DIAMOND MARITIME');
@@ -41,8 +50,40 @@ export const SailingHubPage: React.FC = () => {
   const [podCode, setPodCode] = useState('AEJEA');
   const [selectedHblIds, setSelectedHblIds] = useState<string[]>([]);
 
-  const slotOperators = parties.filter(p => p.type === 'Slot Operator' || p.type === 'Carrier');
-  const activeSailing = sailings.find(s => s.id === selectedSailingId) || sailings[0];
+  const slotOperators = parties.filter(p => (p.type === 'Slot Operator' || p.type === 'Carrier') && !p.deleted_at);
+  const carrierList = Array.from(new Set(sailings.map(s => s.slotOperatorName || s.carrierName).filter(Boolean)));
+  const filteredSailings = carrierFilter === 'ALL'
+    ? sailings
+    : sailings.filter(s => (s.slotOperatorName || s.carrierName) === carrierFilter);
+  const activeSailing = filteredSailings.find(s => s.id === selectedSailingId) || filteredSailings[0] || sailings[0];
+
+  const openScheduleEditor = (s: Sailing) => {
+    setEditingScheduleSailing(s);
+    setEditDocCutoff(s.docCutoff);
+    setEditVgmCutoff(s.vgmCutoff);
+    setEditCyCutoff(s.cyCutoff);
+    setEditEtd(s.etd);
+    setEditEta(s.eta);
+    setDelayDaysDelta(0);
+  };
+
+  const handleSaveScheduleCutoffs = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editingScheduleSailing) return;
+    updateSailing(editingScheduleSailing.id, {
+      docCutoff: editDocCutoff,
+      vgmCutoff: editVgmCutoff,
+      cyCutoff: editCyCutoff,
+      etd: editEtd,
+      eta: editEta,
+    });
+    if (delayDaysDelta > 0) {
+      reportVesselDelay(editingScheduleSailing.vesselName, delayDaysDelta, editEta);
+    } else {
+      showToast('success', 'Schedule & Cutoffs Updated', `${editingScheduleSailing.vesselName} / ${editingScheduleSailing.voyageNo} cutoffs and ETA updated.`);
+    }
+    setEditingScheduleSailing(null);
+  };
 
   const getLinkedHbls = (s: Sailing) => {
     const byId = hbls.filter(h => s.hblIds.includes(h.id) || s.hblIds.includes(h.hblNumber));
@@ -117,18 +158,31 @@ export const SailingHubPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowCreateModal(true)}
-          className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md"
-        >
-          <Plus className="w-4 h-4 stroke-[3]" />
-          New Vessel Sailing
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <select
+            value={carrierFilter}
+            onChange={e => setCarrierFilter(e.target.value)}
+            className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6]"
+          >
+            <option value="ALL">All Carrier Schedules ({sailings.length})</option>
+            {carrierList.map(c => (
+              <option key={c} value={c}>{c}</option>
+            ))}
+          </select>
+
+          <button
+            onClick={() => setShowCreateModal(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md"
+          >
+            <Plus className="w-4 h-4 stroke-[3]" />
+            New Vessel Sailing
+          </button>
+        </div>
       </div>
 
       {/* Sailings Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {sailings.map(s => {
+        {filteredSailings.map(s => {
           const linked = getLinkedHbls(s);
           const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked);
           const val = validateTdrExport(s, linked);
@@ -173,12 +227,26 @@ export const SailingHubPage: React.FC = () => {
                 </button>
               </div>
 
-              {/* Cutoffs */}
-              <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 p-2.5 bg-[#16263F] rounded-xl border border-[#26395A] font-mono text-[10px]">
+              {/* Cutoffs & ETA Tracking */}
+              <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2.5 bg-[#16263F] rounded-xl border border-[#26395A] font-mono text-[10px]">
                 <div><span className="text-[#A8A299] font-sans block">DOC Cutoff</span><strong className="text-[#F4EFE6]">{s.docCutoff}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">VGM Cutoff</span><strong className="text-[#F4EFE6]">{s.vgmCutoff}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">CY Gate-In</span><strong className="text-[#F4EFE6]">{s.cyCutoff}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">ETD / ATD</span><strong className="text-emerald-400">{s.atd || s.etd}</strong></div>
+                <div className="flex items-center justify-between gap-1">
+                  <div>
+                    <span className="text-[#A8A299] font-sans block">POD ETA</span>
+                    <strong className="text-sky-400">{s.eta}</strong>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={e => { e.stopPropagation(); openScheduleEditor(s); }}
+                    className="px-1.5 py-0.5 rounded bg-[#0F1D33] hover:bg-[#1D3251] border border-[#26395A] text-[9px] font-sans font-bold text-[#E88B2A]"
+                    title="Manage cutoffs & ETA tracking"
+                  >
+                    Edit
+                  </button>
+                </div>
               </div>
 
               {/* Aggregated Stats */}
@@ -278,6 +346,58 @@ export const SailingHubPage: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+
+      {/* Cutoff Management & ETA Tracking Modal */}
+      {editingScheduleSailing && (
+        <Modal
+          isOpen={true}
+          onClose={() => setEditingScheduleSailing(null)}
+          title={`Manage Cutoffs & ETA — ${editingScheduleSailing.vesselName} / ${editingScheduleSailing.voyageNo}`}
+          subtitle={`${editingScheduleSailing.slotOperatorName} • ${editingScheduleSailing.polName} → ${editingScheduleSailing.podName}`}
+          maxWidth="md"
+        >
+          <form onSubmit={handleSaveScheduleCutoffs} className="space-y-3 text-xs">
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">DOC Cutoff</label>
+                <input type="text" value={editDocCutoff} onChange={e => setEditDocCutoff(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">VGM Cutoff</label>
+                <input type="text" value={editVgmCutoff} onChange={e => setEditVgmCutoff(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">CY Gate-In Cutoff</label>
+                <input type="text" value={editCyCutoff} onChange={e => setEditCyCutoff(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Vessel ETD</label>
+                <input type="text" value={editEtd} onChange={e => setEditEtd(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-emerald-400" />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">POD ETA</label>
+                <input type="text" value={editEta} onChange={e => setEditEta(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-sky-400" />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Report Delay (Days)</label>
+                <input type="number" min={0} max={45} value={delayDaysDelta} onChange={e => setDelayDaysDelta(Number(e.target.value))} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-amber-300" />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">
+              <button type="button" onClick={() => setEditingScheduleSailing(null)} className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299]">
+                Cancel
+              </button>
+              <button type="submit" className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">
+                Save Schedule &amp; Cutoffs
+              </button>
+            </div>
+          </form>
+        </Modal>
       )}
 
       {/* New Sailing Modal */}
