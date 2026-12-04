@@ -8,7 +8,6 @@ import {
   Layers,
   Boxes,
   Container,
-  BadgePercent,
   Receipt,
   Users,
   Coins,
@@ -271,13 +270,6 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: TrendingUp,
           badge: 'Funnel',
           tooltip: 'Sales Pipeline, RFQs & Conversion Funnel',
-          roles: ['super_admin', 'sales', 'operations']
-        },
-        {
-          id: 'quotes',
-          label: 'Rates & Ocean Tariffs',
-          icon: BadgePercent,
-          tooltip: 'Ocean Carrier Contracts & Surcharge Matrix',
           roles: ['super_admin', 'sales', 'operations']
         },
         {

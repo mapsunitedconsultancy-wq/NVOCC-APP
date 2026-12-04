@@ -22,8 +22,8 @@ export const IntelligencePage: React.FC = () => {
       severity: 'success',
       title: 'Carrier Margin Arbitrage: CMA CGM vs Maersk on Mundra-Hamburg',
       description: 'Your realized gross margin on CMA CGM bookings is 18.2% (average ₹48,000/container) compared to 13.4% on Maersk Line on the identical Mundra-Hamburg lane. Shifting 4 monthly bookings will increase net margin by ₹1,40,000.',
-      action: 'Compare Rates on Rate Master',
-      targetView: 'quotes'
+      action: 'Review Margin in Pipeline',
+      targetView: 'quotation_pipeline'
     },
     {
       id: 'ins-3',
@@ -32,7 +32,7 @@ export const IntelligencePage: React.FC = () => {
       title: 'Morbi Exporter Volume Drop: Krishna Ceramics',
       description: 'Krishna Ceramics export bookings to Northern Europe dropped 20% compared to Q3. Recent quotes were viewed but unbooked. Propose revised volume rebate under Credit Note framework to capture November ceramic runs.',
       action: 'Create Volume Quote',
-      targetView: 'quotes'
+      targetView: 'quotation_pipeline'
     },
     {
       id: 'ins-4',

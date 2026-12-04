@@ -804,11 +804,19 @@ export async function loginWithEmailPassword(
     },
   };
 
+  const nowSeconds = Math.floor(Date.now() / 1000);
+  const offlineSession = {
+    access_token: 'local-session-token',
+    refresh_token: 'local-refresh-token',
+    expires_at: nowSeconds + 30 * 24 * 60 * 60, // 30 days for offline fallback mode
+    user: fallbackUser,
+  };
+
   return {
     success: true,
     data: {
       user: fallbackUser,
-      session: { access_token: 'local-session-token', user: fallbackUser },
+      session: offlineSession,
       isOnboardingComplete,
     },
   };

@@ -214,8 +214,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       title: 'Spot freight drop on Mundra → Hamburg via CMA CGM',
       text: 'Carrier spot rate dropped $120/TEU on CMA CGM Columba (0MSK1W). Booking 4 unassigned FEUs on this vessel captures ₹84,000 in immediate gross margin gain.',
       impact: '+₹84,000 Margin Gain',
-      action: 'Open Rate Master',
-      view: 'quotes'
+      action: 'Open Quotation Pipeline',
+      view: 'quotation_pipeline'
     },
     {
       category: 'Detention Risk Prevention',
@@ -232,8 +232,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       title: 'Jebel Ali berth congestion warning — 36h wait time',
       text: 'Adani Mundra port advisory reports 36-hour waiting time at DP World Jebel Ali. Recommend routing urgent Dubai reefer shipments via Salalah feeder.',
       impact: 'Save 48h Transit Time',
-      action: 'View Alternative Routing',
-      view: 'quotes'
+      action: 'Open Sailing Hub',
+      view: 'sailing_hub'
     },
     {
       category: 'GST & Compliance Alert',
@@ -755,7 +755,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               >
                 <TrendingUp className="w-4 h-4 text-emerald-400 mb-1 group-hover:scale-110 transition-transform" />
                 <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ New Quote</span>
-                <span className="block text-[10px] text-[#A8A299] mt-0.5">Rate master sync</span>
+                <span className="block text-[10px] text-[#A8A299] mt-0.5">Quote pipeline</span>
               </button>
 
               <button

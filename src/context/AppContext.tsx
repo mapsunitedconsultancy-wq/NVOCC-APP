@@ -121,7 +121,15 @@ import {
   AutomationResult
 } from '../utils/automationChains';
 
-import { supabase } from '../services/supabase';
+import {
+  supabase,
+  isSupabaseConfigured,
+  isValidSessionPayload,
+  readStoredAuthSession,
+  persistAuthSession,
+  ensureFreshSupabaseSession,
+  INTENDED_ROUTE_STORAGE_KEY
+} from '../services/supabase';
 import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
 import { getViewForPath, getPathForView } from '../utils/router';
 
@@ -144,6 +152,7 @@ interface AppContextType {
 
   // Supabase Authentication state
   isAuthenticated: boolean;
+  isSessionHydrated: boolean;
   authSession: any;
   setAuthSession: (session: any, user?: any) => void;
   isPasswordRecovery: boolean;
@@ -411,21 +420,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Declared before routing to guarantee zero TDZ issues across all views
   // ══════════════════════════════════════════════════════════════════════════
   const [authSession, setAuthSessionState] = useState<any>(() => {
-    const saved = localStorage.getItem('maps_supabase_session');
-    if (saved) {
-      try {
-        return JSON.parse(saved);
-      } catch {}
-    }
-    return null;
+    const saved = readStoredAuthSession();
+    return isValidSessionPayload(saved, isSupabaseConfigured) ? saved : null;
   });
 
   const [isAuthenticated, setIsAuthenticated] = useState<boolean>(() => {
-    return Boolean(localStorage.getItem('maps_supabase_session'));
+    return isValidSessionPayload(readStoredAuthSession(), isSupabaseConfigured);
   });
 
+  const isAuthenticatedRef = useRef<boolean>(isAuthenticated);
+  useEffect(() => {
+    isAuthenticatedRef.current = isAuthenticated;
+  }, [isAuthenticated]);
+
   const [isSessionHydrated, setIsSessionHydrated] = useState<boolean>(() => {
-    // If running in browser and supabase client exists, wait for initial getSession resolution
+    // If running in browser and supabase client exists, wait for initial getSession/refresh resolution
     return !supabase;
   });
 
@@ -460,12 +469,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const initialRoute = typeof window !== 'undefined' ? getViewForPath(window.location.pathname) : { view: 'login' };
 
   const [activeView, setActiveViewState] = useState<string>(() => {
-    const hasSession = typeof window !== 'undefined' && Boolean(localStorage.getItem('maps_supabase_session'));
+    const hasValidSession =
+      typeof window !== 'undefined' &&
+      isValidSessionPayload(readStoredAuthSession(), isSupabaseConfigured);
 
     // Parameterized or explicit paths
     if (typeof window !== 'undefined' && window.location.pathname && window.location.pathname !== '/') {
-      // SECURED ROUTE GUARD: If unauthenticated, redirect /dashboard and internal views to /login
-      if (!hasSession && initialRoute.view !== 'public_tracking' && initialRoute.view !== 'ccontrol_public' && initialRoute.view !== 'register' && initialRoute.view !== 'login') {
+      // If unauthenticated and no async Supabase hydration is pending, lock immediately to /login
+      // (When Supabase is configured, hold initialRoute.view only during brief hydration so a
+      // valid sb-* / refresh_token session is not prematurely clobbered; AppContent gates UI until hydrated.)
+      if (!hasValidSession && !supabase && initialRoute.view !== 'register' && initialRoute.view !== 'login') {
+        try {
+          sessionStorage.setItem(INTENDED_ROUTE_STORAGE_KEY, JSON.stringify(initialRoute));
+        } catch {}
         return 'login';
       }
       return initialRoute.view;
@@ -519,6 +535,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Sync browser URL whenever activeView or viewParam changes
   useEffect(() => {
     if (typeof window === 'undefined') return;
+    if (!isSessionHydrated) return;
 
     if (isPopStateRef.current) {
       isPopStateRef.current = false;
@@ -533,7 +550,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         window.history.pushState({ view: activeView, param: viewParam }, '', targetPath);
       }
     }
-  }, [activeView, viewParam]);
+  }, [activeView, viewParam, isSessionHydrated]);
 
   // Listen to browser Back and Forward navigation buttons
   useEffect(() => {
@@ -541,10 +558,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const handlePopState = () => {
       const route = getViewForPath(window.location.pathname);
-      const hasSession = Boolean(localStorage.getItem('maps_supabase_session'));
+      const hasSession =
+        isAuthenticatedRef.current ||
+        isValidSessionPayload(readStoredAuthSession(), isSupabaseConfigured);
 
-      // If user presses back button to an internal route while signed out:
-      if (!hasSession && route.view !== 'login' && route.view !== 'register' && route.view !== 'public_tracking' && route.view !== 'ccontrol_public') {
+      // If user presses back button to ANY protected/app route while signed out:
+      if (!hasSession && route.view !== 'login' && route.view !== 'register') {
+        try {
+          sessionStorage.setItem(INTENDED_ROUTE_STORAGE_KEY, JSON.stringify(route));
+        } catch {}
         isPopStateRef.current = true;
         setActiveViewState('login');
         setViewParamState(undefined);
@@ -688,16 +710,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  // Route Guard Effect: Keeps secured routes strictly locked
+  // Route Guard Effect: Keeps ALL routes (except /login & /register) strictly locked behind auth
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
-    // Do not redirect internal views before session hydration completes
+    // Wait for initial session verification / refresh before redirecting deep-linked routes
     if (!isSessionHydrated) return;
 
     if (!isAuthenticated) {
-      // When unauthenticated, internal routes must be redirected to /login
-      if (activeView !== 'login' && activeView !== 'register' && activeView !== 'public_tracking' && activeView !== 'ccontrol_public') {
+      if (activeView !== 'login' && activeView !== 'register') {
+        try {
+          sessionStorage.setItem(
+            INTENDED_ROUTE_STORAGE_KEY,
+            JSON.stringify({ view: activeView, param: viewParam })
+          );
+        } catch {}
         setActiveView('login');
       }
     } else {
@@ -713,15 +740,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // CRITICAL SECURITY FIX: When activeView is 'login' or 'register', NEVER redirect away automatically!
       // The user must explicitly submit valid credentials on the login screen to enter the dashboard.
     }
-  }, [isAuthenticated, activeView, setActiveView, currentUser, firmDetails, isPasswordRecovery]);
+  }, [isAuthenticated, isSessionHydrated, activeView, viewParam, setActiveView, currentUser, firmDetails, isPasswordRecovery]);
 
   const setAuthSession = (session: any, authUser?: any) => {
-    setAuthSessionState(session);
-    setIsAuthenticated(Boolean(session));
-    if (session) {
-      try {
-        localStorage.setItem('maps_supabase_session', JSON.stringify(session));
-      } catch {}
+    const valid = isValidSessionPayload(session, isSupabaseConfigured);
+    setAuthSessionState(valid ? session : null);
+    setIsAuthenticated(valid);
+    isAuthenticatedRef.current = valid;
+    if (valid && session) {
+      persistAuthSession(session);
       if (authUser) {
         const formatted = formatSupabaseUser(authUser);
         setCurrentUser(formatted);
@@ -731,7 +758,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
       }
     } else {
-      localStorage.removeItem('maps_supabase_session');
+      persistAuthSession(null);
     }
   };
 
@@ -744,7 +771,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setAuthSessionState(null);
     setIsAuthenticated(false);
-    localStorage.removeItem('maps_supabase_session');
+    isAuthenticatedRef.current = false;
+    persistAuthSession(null);
     localStorage.removeItem('maps_current_user');
     localStorage.removeItem('maps_onboarding_completed');
     try {
@@ -757,57 +785,121 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', 'Signed Out', 'You have been securely signed out of your workspace.');
   };
 
-  // Sync Supabase Auth session on initialization
+  // Sync Supabase Auth session on initialization & keep session refreshed during active use
   useEffect(() => {
-    if (!supabase) return;
+    const client = supabase;
+    if (!client) return;
 
-    supabase.auth.getSession().then(({ data: { session } }) => {
-      setIsSessionHydrated(true);
-      if (session) {
-        setAuthSessionState(session);
-        setIsAuthenticated(true);
-        if (session.user) {
-          const formatted = formatSupabaseUser(session.user);
-          setCurrentUser(formatted);
-          if (session.user.user_metadata?.firm) {
-            updateFirmDetails(session.user.user_metadata.firm, formatted.name);
-          }
-          syncUserToDatabase(session.user, session.user.user_metadata?.firm || firmDetails).catch(() => {});
+    let isMounted = true;
+    let lastKeepaliveAt = 0;
+
+    const applyAuthenticatedSession = (session: any) => {
+      if (!isMounted || !session) return;
+      persistAuthSession(session);
+      setAuthSessionState(session);
+      setIsAuthenticated(true);
+      isAuthenticatedRef.current = true;
+      if (session.user) {
+        const formatted = formatSupabaseUser(session.user);
+        setCurrentUser(formatted);
+        try {
+          localStorage.setItem('maps_current_user', JSON.stringify(formatted));
+        } catch {}
+        if (session.user.user_metadata?.firm) {
+          updateFirmDetails(session.user.user_metadata.firm, formatted.name);
         }
-      } else {
-        setAuthSessionState(null);
-        setIsAuthenticated(false);
-        localStorage.removeItem('maps_supabase_session');
+        syncUserToDatabase(session.user, session.user.user_metadata?.firm || firmDetails).catch(() => {});
       }
-    }).catch(() => {
-      setIsSessionHydrated(true);
-    });
+    };
 
-    const { data: { subscription } } = supabase.auth.onAuthStateChange((event, session) => {
+    const clearAuthenticatedSession = () => {
+      if (!isMounted) return;
+      persistAuthSession(null);
+      setAuthSessionState(null);
+      setIsAuthenticated(false);
+      isAuthenticatedRef.current = false;
+    };
+
+    // Start Supabase auto-refresh while app is mounted in foreground
+    client.auth.startAutoRefresh();
+
+    ensureFreshSupabaseSession(readStoredAuthSession())
+      .then((session) => {
+        if (!isMounted) return;
+        if (session) {
+          applyAuthenticatedSession(session);
+        } else {
+          clearAuthenticatedSession();
+        }
+      })
+      .catch(() => {
+        if (!isMounted) return;
+        clearAuthenticatedSession();
+      })
+      .finally(() => {
+        if (isMounted) {
+          setIsSessionHydrated(true);
+        }
+      });
+
+    const { data: { subscription } } = client.auth.onAuthStateChange((event, session) => {
+      if (!isMounted) return;
       if (event === 'PASSWORD_RECOVERY') {
         setIsPasswordRecovery(true);
         setActiveViewState('login');
       }
-      if (session) {
-        setAuthSessionState(session);
-        setIsAuthenticated(true);
-        if (session.user) {
-          const formatted = formatSupabaseUser(session.user);
-          setCurrentUser(formatted);
-          if (session.user.user_metadata?.firm) {
-            updateFirmDetails(session.user.user_metadata.firm, formatted.name);
-          }
-          syncUserToDatabase(session.user, session.user.user_metadata?.firm || firmDetails).catch(() => {});
-        }
-      } else {
-        setAuthSessionState(null);
-        setIsAuthenticated(false);
-        localStorage.removeItem('maps_supabase_session');
+      if (session && isValidSessionPayload(session, true)) {
+        applyAuthenticatedSession(session);
+      } else if (event === 'SIGNED_OUT') {
+        clearAuthenticatedSession();
       }
     });
 
+    const runKeepaliveCheck = async (force = false) => {
+      if (!isMounted) return;
+      const now = Date.now();
+      if (!force && now - lastKeepaliveAt < 30_000) return;
+      lastKeepaliveAt = now;
+
+      const fresh = await ensureFreshSupabaseSession(readStoredAuthSession());
+      if (!isMounted) return;
+      if (fresh) {
+        applyAuthenticatedSession(fresh);
+      } else if (isAuthenticatedRef.current) {
+        clearAuthenticatedSession();
+      }
+    };
+
+    const handleVisibilityChange = () => {
+      if (document.visibilityState === 'visible') {
+        client.auth.startAutoRefresh();
+        runKeepaliveCheck(false).catch(() => {});
+      } else {
+        client.auth.stopAutoRefresh();
+      }
+    };
+
+    const handleWindowFocus = () => {
+      runKeepaliveCheck(false).catch(() => {});
+    };
+
+    document.addEventListener('visibilitychange', handleVisibilityChange);
+    window.addEventListener('focus', handleWindowFocus);
+
+    // Periodic 10-minute keepalive while tab is open so access tokens never lapse silently
+    const keepaliveTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && isAuthenticatedRef.current) {
+        runKeepaliveCheck(true).catch(() => {});
+      }
+    }, 10 * 60 * 1000);
+
     return () => {
+      isMounted = false;
       subscription.unsubscribe();
+      client.auth.stopAutoRefresh();
+      document.removeEventListener('visibilitychange', handleVisibilityChange);
+      window.removeEventListener('focus', handleWindowFocus);
+      window.clearInterval(keepaliveTimer);
     };
   }, []);
 
@@ -2150,6 +2242,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         companySeal,
         setCompanySeal,
         isAuthenticated,
+        isSessionHydrated,
         authSession,
         setAuthSession,
         isPasswordRecovery,

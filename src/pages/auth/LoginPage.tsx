@@ -19,6 +19,7 @@ import {
   ArrowLeft
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { INTENDED_ROUTE_STORAGE_KEY } from '../../services/supabase';
 import {
   loginWithEmailPassword,
   sendPasswordResetOtp,
@@ -41,6 +42,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setAuthSession,
     updateCurrentUser,
     setActiveView,
+    setViewParam,
     isPasswordRecovery,
     setIsPasswordRecovery,
     currentUser
@@ -265,12 +267,30 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     setIsPasswordRecovery(false);
     setShowForgotModal(false);
 
-    // 4. Synchronize user and session, then open the Dashboard
+    // 4. Synchronize user and session, then open intended route or Dashboard
     if (result.data?.session) {
       setAuthSession(result.data.session, result.data.user);
     } else if (result.data?.user) {
       updateCurrentUser(formatSupabaseUser(result.data.user));
     }
+    navigateToTargetRoute();
+  };
+
+  const navigateToTargetRoute = () => {
+    try {
+      const savedRaw = sessionStorage.getItem(INTENDED_ROUTE_STORAGE_KEY);
+      if (savedRaw) {
+        sessionStorage.removeItem(INTENDED_ROUTE_STORAGE_KEY);
+        const parsed = JSON.parse(savedRaw);
+        if (parsed?.view && parsed.view !== 'login' && parsed.view !== 'register') {
+          if (parsed.param) {
+            setViewParam(parsed.param);
+          }
+          setActiveView(parsed.view);
+          return;
+        }
+      }
+    } catch {}
     setActiveView('dashboard');
   };
 
@@ -307,7 +327,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
         showToast('success', 'Authentication Successful', `Welcome back, ${user.user_metadata?.full_name || user.email}!`);
       }
 
-      setActiveView('dashboard');
+      navigateToTargetRoute();
     } catch (err: any) {
       setErrorMessage(err?.message || 'Unexpected network error during login');
     } finally {
