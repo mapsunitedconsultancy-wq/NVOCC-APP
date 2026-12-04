@@ -20,7 +20,7 @@ import { HblPage, CreateHblModal } from './pages/hbl';
 import { MblPage } from './pages/mbl';
 import { ConsolidationPage } from './pages/consolidation';
 import { ContainerControlPage } from './pages/container-control';
-import { RateMasterPage, QuoteBuilderPage, QuotationPipelinePage } from './pages/rates-quotes';
+import { QuotationPipelinePage } from './pages/rates-quotes';
 import { InvoicingPage, CreateInvoiceModal } from './pages/invoicing';
 import { PartyMasterPage } from './pages/parties';
 import { AgentAccountingPage } from './pages/accounting';
@@ -58,6 +58,7 @@ const AppContent: React.FC = () => {
     setViewParam,
     currentUser,
     isAuthenticated,
+    isSessionHydrated,
     firmDetails,
     isPasswordRecovery,
     logout
@@ -71,7 +72,6 @@ const AppContent: React.FC = () => {
   const [showNewHblModal, setShowNewHblModal] = useState(false);
   const [showNewDoModal, setShowNewDoModal] = useState(false);
   const [showNewInvoiceModal, setShowNewInvoiceModal] = useState(false);
-  const [showQuoteBuilder, setShowQuoteBuilder] = useState(false);
   const [showApprovalQueueModal, setShowApprovalQueueModal] = useState(false);
   const [showAccountSettingsModal, setShowAccountSettingsModal] = useState(false);
 
@@ -114,35 +114,10 @@ const AppContent: React.FC = () => {
   }, []);
 
   // ─────────────────────────────────────────────────────────────────────────────
-  // SECURED ROUTE GUARDS & PUBLIC ROUTES
+  // SECURED ROUTE GUARDS (ALL routes strictly require active verified auth)
   // ─────────────────────────────────────────────────────────────────────────────
 
-  // 1. Dedicated Public Routes (Live Shipment Tracking & Public Container Tracking)
-  if (activeView === 'public_tracking') {
-    return (
-      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-4 sm:p-8">
-        <PublicTrackingPage
-          initialShipmentId={viewParam || 'MAPS-240342'}
-          onNavigateHome={() => setActiveView(isAuthenticated ? 'dashboard' : 'login')}
-        />
-        <ToastContainer />
-      </div>
-    );
-  }
-
-  if (activeView === 'ccontrol_public') {
-    return (
-      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6]">
-        <PublicContainerTrackingView
-          containerNumber={viewParam || 'MSKU2345671'}
-          onBack={() => setActiveView(isAuthenticated ? 'container_control' : 'login')}
-        />
-        <ToastContainer />
-      </div>
-    );
-  }
-
-  // 2. Active Registration Route
+  // 1. Active Registration Route
   // MUST ALWAYS render RegisterPage when on /register (even when Supabase session gets created at Step 2)
   // The user must complete Step 3 (Set Password) and Step 4 (Add Firm Details) before reaching Dashboard!
   if (activeView === 'register') {
@@ -154,6 +129,23 @@ const AppContent: React.FC = () => {
         }} />
         <ToastContainer />
       </>
+    );
+  }
+
+  // 2. Session Hydration Gate:
+  // Block ALL route rendering until initial Supabase session verification/refresh finishes
+  // so no backend data or view flashes prior to strict authentication confirmation.
+  if (!isSessionHydrated) {
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] flex items-center justify-center p-6">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <div className="w-8 h-8 rounded-full border-2 border-[#C8862B] border-t-transparent animate-spin" />
+          <p className="text-xs tracking-[0.18em] uppercase text-[#C8862B] font-mono">
+            Verifying Secure Session
+          </p>
+        </div>
+        <ToastContainer />
+      </div>
     );
   }
 
@@ -184,6 +176,31 @@ const AppContent: React.FC = () => {
         />
         <ToastContainer />
       </>
+    );
+  }
+
+  // 5. Dedicated Authenticated Tracking Views (Live Shipment Tracking & Container Tracking)
+  if (activeView === 'public_tracking') {
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-4 sm:p-8">
+        <PublicTrackingPage
+          initialShipmentId={viewParam || 'MAPS-240342'}
+          onNavigateHome={() => setActiveView('dashboard')}
+        />
+        <ToastContainer />
+      </div>
+    );
+  }
+
+  if (activeView === 'ccontrol_public') {
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6]">
+        <PublicContainerTrackingView
+          containerNumber={viewParam || 'MSKU2345671'}
+          onBack={() => setActiveView('container_control')}
+        />
+        <ToastContainer />
+      </div>
     );
   }
 
@@ -220,7 +237,7 @@ const AppContent: React.FC = () => {
               onOpenNewHbl={() => setShowNewHblModal(true)}
               onOpenNewDo={() => setShowNewDoModal(true)}
               onOpenNewInvoice={() => setShowNewInvoiceModal(true)}
-              onOpenNewQuote={() => setShowQuoteBuilder(true)}
+              onOpenNewQuote={() => setActiveView('quotation_pipeline')}
             />
           )}
 
@@ -257,15 +274,6 @@ const AppContent: React.FC = () => {
 
           {/* Module: Container Control & Fleet Tracking */}
           {activeView === 'container_control' && <ContainerControlPage />}
-
-          {/* Module 6: Rates & Quotes */}
-          {activeView === 'quotes' && (
-            showQuoteBuilder ? (
-              <QuoteBuilderPage onBack={() => setShowQuoteBuilder(false)} />
-            ) : (
-              <RateMasterPage onOpenNewQuote={() => setShowQuoteBuilder(true)} />
-            )
-          )}
 
           {/* Module 7: Invoicing & Billing */}
           {activeView === 'invoicing' && (

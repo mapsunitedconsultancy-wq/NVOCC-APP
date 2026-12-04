@@ -11,7 +11,6 @@ export const VIEW_TO_PATH: Record<string, string> = {
   delivery_orders: '/delivery-orders',
   consolidation: '/consolidation',
   container_control: '/container-control',
-  quotes: '/rates',
   quotation_pipeline: '/pipeline',
   invoicing: '/invoicing',
   agent_accounting: '/accounting',
@@ -50,13 +49,13 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/consolidation': 'consolidation',
   '/container-control': 'container_control',
   '/container_control': 'container_control',
-  '/rates': 'quotes',
-  '/quotes': 'quotes',
+  '/equipment': 'container_control',
   '/pipeline': 'quotation_pipeline',
   '/quotation-pipeline': 'quotation_pipeline',
   '/quotation_pipeline': 'quotation_pipeline',
   '/invoicing': 'invoicing',
   '/invoices': 'invoicing',
+  '/billing': 'invoicing',
   '/accounting': 'agent_accounting',
   '/agent-accounting': 'agent_accounting',
   '/agent_accounting': 'agent_accounting',
@@ -78,6 +77,7 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/shipping_instructions': 'shipping_instructions',
   '/cha-tracker': 'cha_tracker',
   '/cha_tracker': 'cha_tracker',
+  '/customs': 'cha_tracker',
   '/trucking': 'trucking_jobs',
   '/trucking-jobs': 'trucking_jobs',
   '/trucking_jobs': 'trucking_jobs',
@@ -87,11 +87,13 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/payables': 'payables',
   '/vendor-bills': 'payables',
   '/sailing-hub': 'sailing_hub',
+  '/vessels': 'sailing_hub',
   '/tdr': 'tdr',
   '/onboard-list': 'tdr',
   '/arrival-notices': 'arrival_notices',
   '/cargo-manifest': 'cargo_manifest',
   '/track': 'public_tracking',
+  '/tracking': 'public_tracking',
   '/public-tracking': 'public_tracking',
   '/public_tracking': 'public_tracking',
   '/ccontrol': 'ccontrol_public',
@@ -132,8 +134,8 @@ export function getViewForPath(pathname: string): RouteInfo {
     return { view: 'shipments', param: decodeURIComponent(shipmentMatch[1]) };
   }
 
-  // Check sub-routes: /track/:id
-  const trackMatch = cleanPath.match(/^\/track\/(.+)$/);
+  // Check sub-routes: /track/:id or /tracking/:id
+  const trackMatch = cleanPath.match(/^\/(?:track|tracking)\/(.+)$/);
   if (trackMatch) {
     return { view: 'public_tracking', param: decodeURIComponent(trackMatch[1]) };
   }
