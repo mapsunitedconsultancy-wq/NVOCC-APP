@@ -201,8 +201,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   useEffect(() => {
     if (isOpen) {
       setInvoiceNumber(previewNumber);
+      setBankAccountName(firmDetails?.legalName || firmDetails?.tradeName || 'MAPS NVOCC App');
     }
-  }, [isOpen, previewNumber]);
+  }, [isOpen, previewNumber, firmDetails?.legalName, firmDetails?.tradeName]);
 
   const applyCustomerParty = (partyId: string) => {
     setSelectedPartyId(partyId);

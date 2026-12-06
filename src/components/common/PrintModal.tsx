@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, QrCode, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw } from 'lucide-react';
 import { formatINR, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
+import { readCachedBrandingAsset } from '../../services/brandingService';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize } from '../../utils/equipmentMaster';
 import jsPDF from 'jspdf';
@@ -24,6 +25,11 @@ export const PrintModal: React.FC = () => {
 
   const type = activePrintDoc?.type;
   const data = activePrintDoc?.data || {};
+
+  const effectiveLogoUrl = firmDetails?.logoUrl || readCachedBrandingAsset('logo') || '';
+  const effectiveLetterheadUrl = firmDetails?.letterheadUrl || readCachedBrandingAsset('letterhead') || '';
+  const effectiveSignatureUrl = firmDetails?.signatureUrl || readCachedBrandingAsset('signature') || '';
+  const effectiveSealUrl = companySeal || readCachedBrandingAsset('seal') || '';
 
   useEffect(() => {
     if (!activePrintDoc) return;
@@ -215,6 +221,65 @@ export const PrintModal: React.FC = () => {
     }
   };
 
+  const prepareImagesForCapture = async (rootEl: HTMLElement): Promise<() => void> => {
+    const imgs = Array.from(rootEl.querySelectorAll('img'));
+    const restores: Array<{ img: HTMLImageElement; origSrc: string }> = [];
+
+    const toDataUrl = (blob: Blob): Promise<string> =>
+      new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(String(reader.result || ''));
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+
+    await Promise.all(
+      imgs.map(async (img) => {
+        const src = img.getAttribute('src') || img.src || '';
+        if (!src) return;
+
+        // Inline http(s) remote storage URLs to eliminate Chrome CORS disk-cache rejections inside html2canvas
+        if (/^https?:\/\//i.test(src)) {
+          try {
+            const resp = await fetch(src, { mode: 'cors', cache: 'reload' });
+            if (resp.ok) {
+              const dataUri = await toDataUrl(await resp.blob());
+              if (dataUri) {
+                restores.push({ img, origSrc: src });
+                img.src = dataUri;
+              }
+            }
+          } catch {
+            // Best-effort fallback from localStorage if matching asset kind
+            const alt = img.alt.toLowerCase();
+            const fallback =
+              alt.includes('letterhead') ? readCachedBrandingAsset('letterhead') :
+              alt.includes('logo') ? readCachedBrandingAsset('logo') :
+              alt.includes('signature') ? readCachedBrandingAsset('signature') :
+              alt.includes('seal') ? readCachedBrandingAsset('seal') : '';
+            if (fallback) {
+              restores.push({ img, origSrc: src });
+              img.src = fallback;
+            }
+          }
+        }
+
+        await new Promise<void>((resolve) => {
+          if (img.complete && img.naturalWidth > 0) return resolve();
+          const timer = setTimeout(resolve, 2500);
+          img.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
+          img.addEventListener('error', () => { clearTimeout(timer); resolve(); }, { once: true });
+        });
+      })
+    );
+
+    return () => {
+      for (const item of restores) {
+        item.img.src = item.origSrc;
+      }
+    };
+  };
+
   const generatePdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
     const origWindowGetComputedStyle = window.getComputedStyle;
     window.getComputedStyle = function(elt: Element, pseudoElt?: string | null) {
@@ -222,21 +287,9 @@ export const PrintModal: React.FC = () => {
       return createSafeComputedStyle(real);
     };
 
-    try {
-      // Wait for all embedded branding/seal/signature images to decode before canvas capture
-      const imgs = Array.from(targetEl.querySelectorAll('img'));
-      await Promise.all(
-        imgs.map(
-          (img) =>
-            new Promise<void>((resolve) => {
-              if (img.complete) return resolve();
-              const timer = setTimeout(resolve, 2500);
-              img.addEventListener('load', () => { clearTimeout(timer); resolve(); }, { once: true });
-              img.addEventListener('error', () => { clearTimeout(timer); resolve(); }, { once: true });
-            })
-        )
-      );
+    const restoreImages = await prepareImagesForCapture(targetEl);
 
+    try {
       // High-DPI canvas capture with modern color translation in clone
       const canvas = await html2canvas(targetEl, {
         scale: 2.4,
@@ -409,6 +462,7 @@ export const PrintModal: React.FC = () => {
 
       return pdf;
     } finally {
+      restoreImages();
       window.getComputedStyle = origWindowGetComputedStyle;
     }
   };
@@ -461,7 +515,7 @@ export const PrintModal: React.FC = () => {
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [activePrintDoc?.type, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal, firmDetails?.logoUrl, firmDetails?.letterheadUrl, firmDetails?.signatureUrl, firmDetails?.letterheadTagline]);
+  }, [activePrintDoc?.type, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal, effectiveLogoUrl, effectiveLetterheadUrl, effectiveSignatureUrl, firmDetails?.letterheadTagline, firmDetails?.tradeName, firmDetails?.legalName, firmDetails?.registeredAddress, firmDetails?.gstin, firmDetails?.pan, (firmDetails as any)?.cin, firmDetails?.iec, firmDetails?.website]);
 
   const handleDownloadFullHbl = async () => {
     setIsGeneratingPdf(true);
@@ -499,27 +553,33 @@ export const PrintModal: React.FC = () => {
         }
         if (!pageEl) continue;
 
-        const canvas = await html2canvas(pageEl, {
-          scale: 2.2,
-          useCORS: true,
-          logging: false,
-          backgroundColor: '#ffffff',
-          onclone: (clonedDoc: Document) => {
-            const win = clonedDoc.defaultView || window;
-            const origCloned = win.getComputedStyle;
-            win.getComputedStyle = function(elt: Element, pseudoElt?: string | null) {
-              const real = origCloned.call(win, elt, pseudoElt);
-              return createSafeComputedStyle(real);
-            };
+        const restorePageImgs = await prepareImagesForCapture(pageEl);
+        let canvas: HTMLCanvasElement;
+        try {
+          canvas = await html2canvas(pageEl, {
+            scale: 2.2,
+            useCORS: true,
+            logging: false,
+            backgroundColor: '#ffffff',
+            onclone: (clonedDoc: Document) => {
+              const win = clonedDoc.defaultView || window;
+              const origCloned = win.getComputedStyle;
+              win.getComputedStyle = function(elt: Element, pseudoElt?: string | null) {
+                const real = origCloned.call(win, elt, pseudoElt);
+                return createSafeComputedStyle(real);
+              };
 
-            const allEls = clonedDoc.querySelectorAll('*');
-            allEls.forEach((node) => {
-              if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
-                node.style.cssText = convertModernColorToRgb(node.style.cssText);
-              }
-            });
-          }
-        });
+              const allEls = clonedDoc.querySelectorAll('*');
+              allEls.forEach((node) => {
+                if (node instanceof HTMLElement && node.style && node.style.cssText && hasModernColor(node.style.cssText)) {
+                  node.style.cssText = convertModernColorToRgb(node.style.cssText);
+                }
+              });
+            }
+          });
+        } finally {
+          restorePageImgs();
+        }
 
         const imgData = canvas.toDataURL('image/jpeg', 0.95);
         const imgH = (canvas.height * pdfWidth) / canvas.width;
@@ -1083,21 +1143,21 @@ CONTAINER IN LINER CUSTODY.`;
                       className="relative z-10 bg-white text-black font-sans text-[8px] leading-tight select-text w-full p-2"
                     >
                       {/* Document Title Header with Dynamic Firm Letterhead / Logo */}
-                      {firmDetails?.letterheadUrl && (
-                        <div className="mb-1 border-b border-black pb-1 flex justify-center">
+                      {effectiveLetterheadUrl && (
+                        <div className="mb-1.5 border-b border-black pb-1 flex justify-center bg-white">
                           <img
-                            src={firmDetails.letterheadUrl}
+                            src={effectiveLetterheadUrl}
                             alt="Firm Letterhead Banner"
-                            className="max-h-14 w-full object-contain"
+                            className="max-h-16 w-full object-contain"
                             crossOrigin="anonymous"
                           />
                         </div>
                       )}
                       <div className="flex items-center justify-between py-1 mb-1">
                         <div className="w-28 flex items-center">
-                          {firmDetails?.logoUrl && (
+                          {effectiveLogoUrl && (
                             <img
-                              src={firmDetails.logoUrl}
+                              src={effectiveLogoUrl}
                               alt="Firm Logo"
                               className="max-h-8 max-w-[110px] object-contain"
                               crossOrigin="anonymous"
@@ -1463,14 +1523,14 @@ CONTAINER IN LINER CUSTODY.`;
                             </div>
 
                             <div className="my-1 relative">
-                              {companySeal ? (
+                              {effectiveSealUrl ? (
                                 <div className="absolute -top-3 right-0 opacity-40 pointer-events-none">
-                                  <img src={companySeal} alt="Carrier Endorsement Stamp" className="h-10 max-w-[80px] object-contain" crossOrigin="anonymous" />
+                                  <img src={effectiveSealUrl} alt="Carrier Endorsement Stamp" className="h-10 max-w-[80px] object-contain" crossOrigin="anonymous" />
                                 </div>
                               ) : null}
-                              {firmDetails?.signatureUrl ? (
+                              {effectiveSignatureUrl ? (
                                 <img
-                                  src={firmDetails.signatureUrl}
+                                  src={effectiveSignatureUrl}
                                   alt="Authorized Signature"
                                   className="h-7 max-w-[120px] object-contain mb-0.5"
                                   crossOrigin="anonymous"
@@ -1519,6 +1579,16 @@ CONTAINER IN LINER CUSTODY.`;
                       className="relative z-10 bg-white text-black font-sans text-[8.5px] leading-tight select-text w-full p-4 sm:p-6 min-h-[900px] flex flex-col justify-between"
                     >
                       <div>
+                        {effectiveLetterheadUrl && (
+                          <div className="mb-2 border-b border-black pb-1.5 flex justify-center bg-white">
+                            <img
+                              src={effectiveLetterheadUrl}
+                              alt="Firm Letterhead Banner"
+                              className="max-h-14 w-full object-contain"
+                              crossOrigin="anonymous"
+                            />
+                          </div>
+                        )}
                         {/* Centered Heading */}
                         <div className="text-center my-3 pb-1">
                           <h2 className="text-[12px] font-bold text-black uppercase tracking-normal">
@@ -1611,50 +1681,38 @@ CONTAINER IN LINER CUSTODY.`;
 
               return (
                 <div id="delivery-order-doc" className="relative z-10 font-sans bg-white text-black border border-black text-[9.5px] leading-normal select-text w-full max-w-[760px] mx-auto">
-                  {firmDetails?.letterheadUrl && (
+                  {effectiveLetterheadUrl && (
                     <div className="border-b border-black px-4 py-1.5 bg-white flex justify-center">
                       <img
-                        src={firmDetails.letterheadUrl}
+                        src={effectiveLetterheadUrl}
                         alt="Firm Letterhead"
                         className="max-h-14 w-full object-contain"
                         crossOrigin="anonymous"
                       />
                     </div>
                   )}
-                  {/* Header: Dynamic Uploaded Logo (or MAPS Tech & AI Default) + Firm Name + Address */}
+                  {/* Header: Same Company Seal Logo as HBL/Settings + Firm Name + Address */}
                   <div className="border-b border-black py-2.5 px-4 flex items-center justify-between gap-3 bg-white">
-                    {/* Brand Logo */}
-                    <div className="w-32 shrink-0 flex items-center gap-2">
-                      {firmDetails?.logoUrl ? (
-                        <img
-                          src={firmDetails.logoUrl}
-                          alt="Company Logo"
-                          className="max-h-11 max-w-[124px] object-contain"
-                          crossOrigin="anonymous"
-                        />
-                      ) : (
-                        <>
-                          <svg className="w-10 h-10 shrink-0" viewBox="0 0 48 48" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <rect x="2" y="2" width="44" height="44" rx="10" fill="#0F172A" />
-                            <path d="M12 32V16L20 26L28 16V32" stroke="#FFFFFF" strokeWidth="3.2" strokeLinecap="round" strokeLinejoin="round" />
-                            <circle cx="35.5" cy="15.5" r="3" fill="#38BDF8" />
-                            <path d="M35.5 20V32" stroke="#38BDF8" strokeWidth="2.8" strokeLinecap="round" />
-                            <circle cx="12" cy="16" r="1.8" fill="#FFFFFF" />
-                            <circle cx="28" cy="16" r="1.8" fill="#FFFFFF" />
-                          </svg>
-                          <div className="leading-none">
-                            <div className="text-[12px] font-black tracking-tight text-[#0F172A]">MAPS</div>
-                            <div className="text-[7px] font-bold tracking-[0.14em] uppercase text-[#1E3A8A] mt-0.5">TECH &amp; AI</div>
-                          </div>
-                        </>
-                      )}
+                    {/* Brand Logo (Same as Company Seal) */}
+                    <div className="w-36 shrink-0 flex items-center justify-start">
+                      <img
+                        src={effectiveSealUrl || DEFAULT_CARRIER_SEAL_SVG}
+                        alt="Company Seal Logo"
+                        className="max-h-14 max-w-[140px] object-contain"
+                        crossOrigin="anonymous"
+                      />
                     </div>
 
                     {/* Centered Company Details */}
-                    <div className="flex-1 text-center">
-                      <h1 className="text-[16px] font-bold text-black tracking-normal leading-snug">
-                        {firmDetails?.tradeName || 'Maps NVOCC App'}
+                    <div className="flex-1 text-center min-w-0 px-2">
+                      <h1 className={`${(firmDetails?.tradeName || firmDetails?.legalName || '').length > 42 ? 'text-[13px]' : 'text-[16px]'} font-bold text-black tracking-normal leading-snug break-words`}>
+                        {firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC App'}
                       </h1>
+                      {firmDetails?.legalName && firmDetails?.tradeName && firmDetails.legalName.trim() !== firmDetails.tradeName.trim() && (
+                        <div className="text-[9.5px] font-semibold text-black leading-snug">
+                          {firmDetails.legalName}
+                        </div>
+                      )}
                       <div className="text-[9px] text-black mt-0.5 leading-relaxed">
                         <div>{firmDetails?.registeredAddress || '2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201'}</div>
                         <div>
@@ -1663,7 +1721,7 @@ CONTAINER IN LINER CUSTODY.`;
                       </div>
                     </div>
 
-                    <div className="w-32 shrink-0" />
+                    <div className="w-36 shrink-0" />
                   </div>
 
                   {/* Title Bar */}
@@ -1846,10 +1904,13 @@ CONTAINER IN LINER CUSTODY.`;
                   {/* Footer / Sign-off */}
                   <div className="px-4 py-3 text-[9.5px] leading-relaxed min-h-[110px] flex flex-col justify-between bg-white">
                     <div>
-                      <p className="font-bold text-black">For {firmDetails?.tradeName || 'Maps NVOCC App'},</p>
-                      {firmDetails?.signatureUrl ? (
+                      <p className="font-bold text-black">
+                        For {firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC App'}
+                        {firmDetails?.legalName && firmDetails?.tradeName && firmDetails.legalName.trim() !== firmDetails.tradeName.trim() ? ` (${firmDetails.legalName})` : ''},
+                      </p>
+                      {effectiveSignatureUrl ? (
                         <img
-                          src={firmDetails.signatureUrl}
+                          src={effectiveSignatureUrl}
                           alt="Authorized Signature"
                           className="h-10 max-w-[140px] object-contain my-1"
                           crossOrigin="anonymous"
@@ -2088,7 +2149,8 @@ CONTAINER IN LINER CUSTODY.`;
               const copyTitle = (data.copyLabel || 'ORIGINAL FOR RECIPIENT').toUpperCase();
 
               const primaryBank = firmDetails?.bankAccounts?.[0];
-              const bankAcName = data.bankAccountName || firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd';
+              const isLegacyBankDefault = !data.bankAccountName || /^(maps nvocc app|maps freight solutions pvt ltd)$/i.test(String(data.bankAccountName).trim());
+              const bankAcName = isLegacyBankDefault ? (firmDetails?.legalName || firmDetails?.tradeName || 'MAPS NVOCC App') : data.bankAccountName;
               const bankAcNo = data.bankAccountNumber || primaryBank?.accountNumber || '5021 1234 5678 9012';
               const bankNameLabel = data.bankName || (primaryBank ? `${primaryBank.bankName}${primaryBank.branch ? `, ${primaryBank.branch}` : ''}` : 'HDFC Bank Ltd, Gandhidham');
               const bankIfsc = data.bankIfsc || primaryBank?.ifsc || 'HDFC0001234';
@@ -2114,7 +2176,7 @@ CONTAINER IN LINER CUSTODY.`;
                 .map((l) => l.trim())
                 .filter(Boolean);
 
-              const shortBrandName = (firmDetails?.legalName || 'MAPS Freight Solutions').replace(/\s+Pvt\.?\s*Ltd\.?$/i, '');
+              const shortBrandName = (firmDetails?.tradeName || firmDetails?.legalName || 'MAPS Freight Solutions').trim();
               const placeOfSupplyText = data.placeOfSupply
                 ? data.placeOfSupply
                 : (data.billToStateCode && data.billToState ? `${data.billToStateCode} — ${data.billToState}` : (data.billToState || '24 — Gujarat'));
@@ -2131,10 +2193,10 @@ CONTAINER IN LINER CUSTODY.`;
                   className="bg-white text-[#111111] mx-auto select-text"
                   style={{ width: '760px', padding: '10px 14px', fontFamily: 'Inter, system-ui, -apple-system, sans-serif' }}
                 >
-                  {firmDetails?.letterheadUrl && (
+                  {effectiveLetterheadUrl && (
                     <div className="mb-3 pb-2 border-b border-[#E5E0D8] flex justify-center">
                       <img
-                        src={firmDetails.letterheadUrl}
+                        src={effectiveLetterheadUrl}
                         alt="Firm Letterhead"
                         className="max-h-16 w-full object-contain"
                         crossOrigin="anonymous"
@@ -2145,9 +2207,9 @@ CONTAINER IN LINER CUSTODY.`;
                   <div className="flex justify-between items-start pb-4 mb-4 border-b border-[#E5E0D8]">
                     <div className="max-w-[390px]">
                       <div className="flex items-center gap-3">
-                        {firmDetails?.logoUrl ? (
+                        {effectiveLogoUrl ? (
                           <img
-                            src={firmDetails.logoUrl}
+                            src={effectiveLogoUrl}
                             alt="Firm Logo"
                             className="max-h-11 max-w-[140px] object-contain shrink-0"
                             crossOrigin="anonymous"
@@ -2162,8 +2224,8 @@ CONTAINER IN LINER CUSTODY.`;
                             </svg>
                           </div>
                         )}
-                        <div>
-                          <h1 className="text-[20px] font-bold text-[#111111] tracking-tight leading-none">
+                        <div className="min-w-0">
+                          <h1 className={`${shortBrandName.length > 42 ? 'text-[14px]' : shortBrandName.length > 26 ? 'text-[17px]' : 'text-[20px]'} font-bold text-[#111111] tracking-tight leading-tight break-words`}>
                             {shortBrandName}
                           </h1>
                           <p className="text-[8.5px] font-bold tracking-[0.22em] text-[#C2640A] uppercase mt-1">
@@ -2518,17 +2580,17 @@ CONTAINER IN LINER CUSTODY.`;
                           <span className="text-[#71717A]">· Ack {data.ackNumber || '112526001142'}</span>
                         </p>
                         <p className="italic text-[#71717A]">
-                          Thank you for your business. · mapsai.in · Invoice {data.invoiceNumber}
+                          Thank you for your business. · {firmDetails?.website || 'mapsai.in'} · Invoice {data.invoiceNumber}
                         </p>
                       </div>
                     </div>
 
                     <div className="text-right min-w-[180px]">
                       <p className="text-[8.5px] text-[#71717A] mb-0.5">For</p>
-                      {firmDetails?.signatureUrl && (
+                      {effectiveSignatureUrl && (
                         <div className="flex justify-end mb-1">
                           <img
-                            src={firmDetails.signatureUrl}
+                            src={effectiveSignatureUrl}
                             alt="Authorized Signature"
                             className="h-9 max-w-[130px] object-contain"
                             crossOrigin="anonymous"
@@ -2536,7 +2598,7 @@ CONTAINER IN LINER CUSTODY.`;
                         </div>
                       )}
                       <p className="text-[10.5px] font-bold text-[#111111] pb-1.5 border-b border-[#52525B]">
-                        {firmDetails?.legalName || 'MAPS Freight Solutions Pvt Ltd'}
+                        {firmDetails?.legalName || firmDetails?.tradeName || 'MAPS NVOCC App'}
                       </p>
                       <p className="text-[7.5px] font-semibold tracking-[0.14em] text-[#71717A] uppercase mt-1">
                         AUTHORISED SIGNATORY
@@ -2552,10 +2614,20 @@ CONTAINER IN LINER CUSTODY.`;
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'QUOTE' && (
               <div>
-                <div className="border-b-2 border-zinc-900 pb-4 mb-4 flex justify-between items-start">
-                  <div>
-                    <h1 className="font-bold text-lg text-zinc-900 uppercase">{firmDetails.legalName}</h1>
-                    <p className="text-zinc-600 text-[10px]">{firmDetails.registeredAddress}</p>
+                {effectiveLetterheadUrl && (
+                  <div className="mb-3 pb-2 border-b border-zinc-300 flex justify-center">
+                    <img src={effectiveLetterheadUrl} alt="Firm Letterhead" className="max-h-16 w-full object-contain" crossOrigin="anonymous" />
+                  </div>
+                )}
+                <div className="border-b-2 border-zinc-900 pb-4 mb-4 flex justify-between items-start gap-4">
+                  <div className="flex items-center gap-3">
+                    {effectiveLogoUrl && (
+                      <img src={effectiveLogoUrl} alt="Firm Logo" className="max-h-11 max-w-[130px] object-contain shrink-0" crossOrigin="anonymous" />
+                    )}
+                    <div>
+                      <h1 className="font-bold text-lg text-zinc-900 uppercase">{firmDetails.legalName}</h1>
+                      <p className="text-zinc-600 text-[10px]">{firmDetails.registeredAddress}</p>
+                    </div>
                   </div>
                   <div className="text-right">
                     <h2 className="text-xl font-bold font-serif text-zinc-950 uppercase">FREIGHT QUOTATION</h2>
@@ -2939,18 +3011,18 @@ CONTAINER IN LINER CUSTODY.`;
                 .split(/\s+/)[0]
                 .toUpperCase();
 
-              const uploadedFirmLogo = (() => {
-                if ((firmDetails as any).logoUrl) return (firmDetails as any).logoUrl as string;
-                try { return localStorage.getItem('maps_firm_logo'); } catch { return null; }
-              })();
-
-              const topLeftLogo = uploadedFirmLogo || companySeal || null;
+              const topLeftLogo = effectiveLogoUrl || effectiveSealUrl || null;
 
               return (
                 <div
                   id="arrival-notice-doc"
                   className="relative z-10 font-sans bg-white text-black border border-black text-[9.5px] leading-[1.45] select-text"
                 >
+                  {effectiveLetterheadUrl && (
+                    <div className="border-b border-black px-4 py-1.5 bg-white flex justify-center">
+                      <img src={effectiveLetterheadUrl} alt="Firm Letterhead" className="max-h-14 w-full object-contain" crossOrigin="anonymous" />
+                    </div>
+                  )}
                   {/* Block 1: Top-Left Logo + Centered Registered Firm Letterhead */}
                   <div className="border-b border-black px-4 py-3 bg-white flex items-center justify-between gap-3">
                     <div className="w-28 shrink-0 flex flex-col items-start justify-center">

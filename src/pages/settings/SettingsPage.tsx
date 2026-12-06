@@ -1,23 +1,56 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
 import { getCurrentFinancialYear } from '../../utils/systemClock';
-import { uploadBrandingAsset, removeBrandingAsset, BRANDING_STORAGE_BUCKET, BrandingAssetKind } from '../../services/brandingService';
+import {
+  uploadBrandingAsset,
+  removeBrandingAsset,
+  saveBrandingTaglineToSupabase,
+  saveFirmIdentityToSupabase,
+  readCachedBrandingAsset,
+  BRANDING_STORAGE_BUCKET,
+  BrandingAssetKind,
+} from '../../services/brandingService';
 
 export const SettingsPage: React.FC = () => {
-  const { firmDetails, updateFirmDetails, auditLogs, showToast, currentUser, companySeal, setCompanySeal, numberingConfig, updateNumberingConfig } = useApp();
+  const {
+    firmDetails,
+    updateFirmDetails,
+    auditLogs,
+    showToast,
+    currentUser,
+    companySeal,
+    setCompanySeal,
+    numberingConfig,
+    updateNumberingConfig,
+    hbls,
+    invoices,
+    deliveryOrders,
+    setActivePrintDoc,
+  } = useApp();
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
   const [numForm, setNumForm] = useState(numberingConfig);
-  const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || localStorage.getItem('maps_firm_logo') || null);
-  const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || localStorage.getItem('maps_firm_letterhead') || null);
-  const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || localStorage.getItem('maps_firm_signature') || null);
+  const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
+  const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
+  const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
   const [letterheadTagline, setLetterheadTagline] = useState<string>(firmDetails.letterheadTagline || 'NVOCC · FREIGHT FORWARDER · LOGISTICS');
   const [uploadingAsset, setUploadingAsset] = useState<BrandingAssetKind | null>(null);
+  const [isSavingFirm, setIsSavingFirm] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
   const [selectedAuditModule, setSelectedAuditModule] = useState('ALL');
+
+  // Keep Settings previews synced with AppContext / Supabase hydration
+  useEffect(() => {
+    setLogoPreview(firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
+    setLetterheadPreview(firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
+    setSignaturePreview(firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
+    if (firmDetails.letterheadTagline) {
+      setLetterheadTagline(firmDetails.letterheadTagline);
+    }
+  }, [firmDetails.logoUrl, firmDetails.letterheadUrl, firmDetails.signatureUrl, firmDetails.letterheadTagline]);
 
   const handleBrandingUpload = async (file: File, kind: BrandingAssetKind) => {
     setUploadingAsset(kind);
@@ -54,8 +87,8 @@ export const SettingsPage: React.FC = () => {
           ? `${kind.toUpperCase()} synced to bucket "${BRANDING_STORAGE_BUCKET}" and applied to HBLs, Invoices & Delivery Orders.`
           : `${kind.toUpperCase()} applied dynamically to HBLs, Invoices & Delivery Orders.${res.message ? ` (${res.message})` : ''}`
       );
-    } catch {
-      showToast('error', 'Upload Error', `Could not process ${kind} file.`);
+    } catch (err: any) {
+      showToast('error', 'Upload Error', err?.message || `Could not process ${kind} file.`);
     } finally {
       setUploadingAsset(null);
     }
@@ -84,14 +117,30 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  // Firm Editable State (GSTIN is strictly immutable)
+  // Firm Editable State
   const [legalName, setLegalName] = useState(firmDetails.legalName);
   const [tradeName, setTradeName] = useState(firmDetails.tradeName);
+  const [gstin, setGstin] = useState(firmDetails.gstin || '24AARCM6698J1ZK');
+  const [pan, setPan] = useState(firmDetails.pan || 'AARCM6698J');
+  const [cin, setCin] = useState((firmDetails as any).cin || '');
   const [iec, setIec] = useState(firmDetails.iec);
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [email, setEmail] = useState(firmDetails.email || '');
   const [website, setWebsite] = useState(firmDetails.website || '');
+
+  useEffect(() => {
+    setLegalName(firmDetails.legalName || '');
+    setTradeName(firmDetails.tradeName || '');
+    setGstin(firmDetails.gstin || '');
+    setPan(firmDetails.pan || '');
+    setCin((firmDetails as any).cin || '');
+    setIec(firmDetails.iec || '');
+    setRegisteredAddress(firmDetails.registeredAddress || '');
+    setPhone(firmDetails.phone || '');
+    setEmail(firmDetails.email || '');
+    setWebsite(firmDetails.website || '');
+  }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, firmDetails.email, firmDetails.website]);
 
   const filteredLogs = auditLogs.filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
@@ -158,54 +207,109 @@ export const SettingsPage: React.FC = () => {
 
       {/* TAB 1: FIRM */}
       {activeTab === 'firm' && (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
+        <form
+          onSubmit={async (e) => {
+            e.preventDefault();
+            const cleanLegal = (legalName || '').trim().slice(0, 100) || firmDetails.legalName;
+            const cleanTrade = (tradeName || '').trim().slice(0, 100) || cleanLegal;
+            const payload = {
+              legalName: cleanLegal,
+              tradeName: cleanTrade,
+              gstin: (gstin || '').trim(),
+              pan: (pan || '').trim(),
+              cin: (cin || '').trim(),
+              iec: (iec || '').trim(),
+              registeredAddress: (registeredAddress || '').trim(),
+              phone: (phone || '').trim(),
+              email: (email || '').trim(),
+              website: (website || '').trim(),
+              firmUpdatedAt: new Date().toISOString(),
+            };
+            setLegalName(cleanLegal);
+            setTradeName(cleanTrade);
+            setIsSavingFirm(true);
+            updateFirmDetails(payload as any);
+            const syncedToCloud = await saveFirmIdentityToSupabase(payload);
+            setIsSavingFirm(false);
+            if (syncedToCloud) {
+              showToast('success', 'Firm Details Saved', 'Legal Name & Brand / Trade Name saved and synced across Invoices, DOs, HBLs & reloads.');
+            } else {
+              showToast('success', 'Firm Details Saved Locally', 'Saved in browser storage and reflected across Invoices, DOs & reloads.');
+            }
+          }}
+          className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4"
+        >
           <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
             Registered Business Entity Profile
           </span>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Legal Entity Name</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[#A8A299] font-semibold">Legal Entity Name</label>
+                <span className="text-[10px] font-mono text-[#6E6A64]">{legalName.length}/100</span>
+              </div>
               <input
                 type="text"
+                maxLength={100}
                 value={legalName}
-                onChange={e => setLegalName(e.target.value)}
+                onChange={e => setLegalName(e.target.value.slice(0, 100))}
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-semibold focus:outline-hidden"
               />
             </div>
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Brand / Trade Name</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[#A8A299] font-semibold">Brand / Trade Name</label>
+                <span className="text-[10px] font-mono text-[#E88B2A]">{tradeName.length}/100</span>
+              </div>
               <input
                 type="text"
+                maxLength={100}
                 value={tradeName}
-                onChange={e => setTradeName(e.target.value)}
+                onChange={e => setTradeName(e.target.value.slice(0, 100))}
+                placeholder="Up to 100 characters — shown on Invoices & DOs"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
             </div>
 
-            {/* GSTIN: STRICTLY IMMUTABLE / LOCKED */}
+            {/* GSTIN & Tax Identifiers */}
             <div>
-              <div className="flex items-center justify-between mb-1">
-                <label className="text-[#A8A299] font-semibold flex items-center gap-1.5">
-                  <Lock className="w-3.5 h-3.5 text-amber-400" />
-                  <span>GSTIN Number</span>
-                </label>
-                <span className="text-[10px] font-mono font-bold px-1.5 py-0.5 rounded bg-amber-950/60 text-amber-300 border border-amber-800/60">
-                  LOCKED (Statutory Anchor)
-                </span>
-              </div>
-              <div className="relative">
-                <input
-                  type="text"
-                  readOnly
-                  disabled
-                  value={firmDetails.gstin || '24AARCM6698J1ZK'}
-                  className="w-full bg-[#0B1424] border border-[#21375B] rounded-lg p-2 text-[#C5BFA9] font-mono font-bold opacity-80 cursor-not-allowed select-all"
-                />
-              </div>
-              <span className="text-[10px] text-[#8C877D] mt-1 block">
-                GSTIN is permanently anchored to this business entity for GST / e-Way bill & customs compliance. It cannot be edited.
-              </span>
+              <label className="block text-[#A8A299] mb-1 font-semibold">GSTIN Number (15-Char)</label>
+              <input
+                type="text"
+                value={gstin}
+                onChange={e => {
+                  const val = e.target.value.toUpperCase();
+                  setGstin(val);
+                  if (val.length >= 12) setPan(val.substring(2, 12));
+                }}
+                maxLength={15}
+                placeholder="24AARCM6698J1ZK"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">PAN Number</label>
+              <input
+                type="text"
+                value={pan}
+                onChange={e => setPan(e.target.value.toUpperCase())}
+                maxLength={10}
+                placeholder="AARCM6698J"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Corporate Identification No. (CIN)</label>
+              <input
+                type="text"
+                value={cin}
+                onChange={e => setCin(e.target.value.toUpperCase())}
+                placeholder="U63090GJ2024PTC145890"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
             </div>
 
             <div>
@@ -239,6 +343,17 @@ export const SettingsPage: React.FC = () => {
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
             </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[#A8A299] mb-1 font-semibold">Company Website / Domain</label>
+              <input
+                type="text"
+                value={website}
+                onChange={e => setWebsite(e.target.value)}
+                placeholder="mapsfreight.com"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
+              />
+            </div>
           </div>
 
           <div>
@@ -253,24 +368,15 @@ export const SettingsPage: React.FC = () => {
 
           <div className="flex justify-end pt-2">
             <button
-              onClick={() => {
-                updateFirmDetails({
-                  legalName,
-                  tradeName,
-                  iec,
-                  registeredAddress,
-                  phone,
-                  email,
-                  website
-                });
-                showToast('success', 'Firm Details Saved', 'Company identity updated across all HBLs, manifests & invoices.');
-              }}
-              className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-md shadow-[#E88B2A]/20 cursor-pointer"
+              type="submit"
+              disabled={isSavingFirm}
+              className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-md shadow-[#E88B2A]/20 cursor-pointer disabled:opacity-60 flex items-center gap-1.5"
             >
-              Save Profile Changes
+              {isSavingFirm && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+              <span>{isSavingFirm ? 'Saving Changes...' : 'Save Profile Changes'}</span>
             </button>
           </div>
-        </div>
+        </form>
       )}
 
       {/* TAB 2: FIRM BRANDING & LETTERHEAD */}
@@ -309,14 +415,32 @@ export const SettingsPage: React.FC = () => {
 
             {letterheadPreview && (
               <div className="w-full max-h-20 overflow-hidden rounded border border-slate-200 bg-white flex items-center justify-center">
-                <img src={letterheadPreview} alt="Letterhead Header Strip" className="max-h-20 w-full object-contain" />
+                <img
+                  src={letterheadPreview}
+                  alt="Letterhead Header Strip"
+                  className="max-h-20 w-full object-contain"
+                  crossOrigin="anonymous"
+                  onError={() => {
+                    const cached = readCachedBrandingAsset('letterhead');
+                    if (cached && cached !== letterheadPreview) setLetterheadPreview(cached);
+                  }}
+                />
               </div>
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-4">
               <div className="flex items-center gap-3">
                 {logoPreview ? (
-                  <img src={logoPreview} alt="Company Logo" className="h-12 max-w-[160px] object-contain" />
+                  <img
+                    src={logoPreview}
+                    alt="Company Logo"
+                    className="h-12 max-w-[160px] object-contain"
+                    crossOrigin="anonymous"
+                    onError={() => {
+                      const cached = readCachedBrandingAsset('logo');
+                      if (cached && cached !== logoPreview) setLogoPreview(cached);
+                    }}
+                  />
                 ) : (
                   <div className="w-11 h-11 rounded-lg bg-[#D96B0C] text-white flex items-center justify-center font-black text-xs">
                     MAPS
@@ -349,12 +473,51 @@ export const SettingsPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   updateFirmDetails({ letterheadTagline });
+                  saveBrandingTaglineToSupabase(letterheadTagline).catch(() => {});
                   showToast('success', 'Letterhead Subtitle Saved', 'Updated header subtitle for Invoices & HBLs.');
                 }}
                 className="px-3 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-slate-950 font-bold text-[10px]"
               >
                 Save Tagline
               </button>
+            </div>
+
+            <div className="pt-2 border-t border-slate-200 flex flex-wrap items-center justify-between gap-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                Verify on Live PDF Generator:
+              </span>
+              <div className="flex flex-wrap items-center gap-2">
+                {hbls[0] && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePrintDoc({ type: 'HBL', data: hbls[0] })}
+                    className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[10px] flex items-center gap-1"
+                  >
+                    <Eye className="w-3 h-3 text-[#E88B2A]" />
+                    Preview HBL PDF
+                  </button>
+                )}
+                {invoices[0] && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePrintDoc({ type: 'INVOICE', data: invoices[0] })}
+                    className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[10px] flex items-center gap-1"
+                  >
+                    <Eye className="w-3 h-3 text-[#E88B2A]" />
+                    Preview Tax Invoice PDF
+                  </button>
+                )}
+                {deliveryOrders[0] && (
+                  <button
+                    type="button"
+                    onClick={() => setActivePrintDoc({ type: 'DO', data: deliveryOrders[0] })}
+                    className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[10px] flex items-center gap-1"
+                  >
+                    <Eye className="w-3 h-3 text-[#E88B2A]" />
+                    Preview Delivery Order PDF
+                  </button>
+                )}
+              </div>
             </div>
           </div>
 
@@ -372,7 +535,7 @@ export const SettingsPage: React.FC = () => {
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
                   {logoPreview ? (
-                    <img src={logoPreview} alt="Logo Preview" className="max-h-16 object-contain" />
+                    <img src={logoPreview} alt="Logo Preview" className="max-h-16 object-contain" crossOrigin="anonymous" />
                   ) : (
                     <div className="flex items-center gap-2">
                       <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-[#E88B2A] to-[#B06010] flex items-center justify-center font-black text-slate-950 text-sm shadow">
@@ -483,7 +646,7 @@ export const SettingsPage: React.FC = () => {
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center overflow-hidden">
                   {letterheadPreview ? (
-                    <img src={letterheadPreview} alt="Letterhead Preview" className="max-h-16 w-full object-contain" />
+                    <img src={letterheadPreview} alt="Letterhead Preview" className="max-h-16 w-full object-contain" crossOrigin="anonymous" />
                   ) : (
                     <div className="w-full h-full border border-sky-800/30 rounded p-2 flex flex-col justify-between bg-slate-50">
                       <div className="h-2 bg-gradient-to-r from-[#E88B2A] to-sky-500 rounded-sm"></div>
@@ -537,7 +700,7 @@ export const SettingsPage: React.FC = () => {
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
                   {signaturePreview ? (
-                    <img src={signaturePreview} alt="Signature Preview" className="max-h-16 object-contain" />
+                    <img src={signaturePreview} alt="Signature Preview" className="max-h-16 object-contain" crossOrigin="anonymous" />
                   ) : (
                     <div className="space-y-1">
                       <div className="font-serif italic text-base text-slate-800 font-bold border-b border-slate-400 pb-0.5">
