@@ -345,10 +345,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
         },
         {
           id: 'settings',
-          label: 'Settings & Admin',
+          label: 'Tenant Firm & System Settings',
           icon: Settings,
-          tooltip: 'Branch, Tariffs, Users & System Administration',
-          roles: ['super_admin']
+          tooltip: 'Firm Identity, Branding, GST, Bank Accounts, Users & System Administration',
+          roles: ['super_admin', 'operations', 'finance', 'sales']
         }
       ]
     },

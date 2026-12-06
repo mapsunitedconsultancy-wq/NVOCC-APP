@@ -65,11 +65,13 @@ export async function processImageFile(
   file: File,
   maxWidth = 1200,
   maxHeight = 600,
-  quality = 0.92
+  quality = 0.88
 ): Promise<string> {
   return new Promise((resolve, reject) => {
-    if (!file.type.startsWith('image/')) {
-      reject(new Error('Selected file is not an image format.'));
+    const isImageMime = Boolean(file.type && file.type.startsWith('image/'));
+    const isImageExt = /\.(png|jpe?g|webp|gif|svg|bmp)$/i.test(file.name || '');
+    if (!isImageMime && !isImageExt) {
+      reject(new Error('Please select an image file (PNG, JPG, WEBP, or SVG). PDF uploads cannot be embedded as an image banner.'));
       return;
     }
 
@@ -78,22 +80,22 @@ export async function processImageFile(
     reader.onload = () => {
       const result = reader.result as string;
 
-      // Keep SVGs or smaller files intact without canvas redraw
-      if (file.type.includes('svg') || file.size < 400 * 1024) {
+      // Keep SVGs or compact files (< 220 KB) intact without canvas redraw
+      if (file.type.includes('svg') || /\.svg$/i.test(file.name) || file.size < 220 * 1024) {
         resolve(result);
         return;
       }
 
-      // Resize larger raster photos (PNG/JPEG)
+      // Scale & optimize larger raster photos (PNG/JPEG) so localStorage + PDFs stay fast
       const img = new Image();
-      img.onerror = () => resolve(result); // Fallback to raw data if image load fails
+      img.onerror = () => resolve(result);
       img.onload = () => {
         try {
           let { width, height } = img;
           if (width > maxWidth || height > maxHeight) {
             const ratio = Math.min(maxWidth / width, maxHeight / height);
-            width = Math.round(width * ratio);
-            height = Math.round(height * ratio);
+            width = Math.max(1, Math.round(width * ratio));
+            height = Math.max(1, Math.round(height * ratio));
           }
 
           const canvas = document.createElement('canvas');
@@ -106,8 +108,15 @@ export async function processImageFile(
           }
 
           ctx.drawImage(img, 0, 0, width, height);
-          const mimeType = file.type === 'image/jpeg' ? 'image/jpeg' : 'image/png';
-          const compressed = canvas.toDataURL(mimeType, quality);
+          const mimeType = file.type === 'image/jpeg' || /\.jpe?g$/i.test(file.name) ? 'image/jpeg' : 'image/png';
+          let compressed = canvas.toDataURL(mimeType, quality);
+          // If transparent PNG stays > 450 KB, re-encode with JPEG/WebP quality reduction to protect localStorage quota
+          if (compressed.length > 450_000) {
+            const webp = canvas.toDataURL('image/webp', 0.85);
+            if (webp.startsWith('data:image/webp') && webp.length < compressed.length) {
+              compressed = webp;
+            }
+          }
           resolve(compressed);
         } catch {
           resolve(result);

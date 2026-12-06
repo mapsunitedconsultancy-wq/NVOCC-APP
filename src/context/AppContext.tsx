@@ -132,6 +132,12 @@ import {
 } from '../services/supabase';
 import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
 import { getViewForPath, getPathForView } from '../utils/router';
+import {
+  readFirmIdentityBackup,
+  writeFirmIdentityBackup,
+  readFirmIdentityFromIndexedDB,
+  readFirmIdentityFromTenants,
+} from '../services/brandingService';
 
 export interface ToastMessage {
   id: string;
@@ -695,48 +701,71 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  const sanitizeFirmForDocuments = (rawFirm: Partial<typeof FIRM_DETAILS>, userFullName?: string): typeof FIRM_DETAILS => {
-    const merged = { ...FIRM_DETAILS, ...rawFirm };
-    const isPersonalName = (val?: string) => {
+  const sanitizeFirmForDocuments = (rawFirm: Partial<typeof FIRM_DETAILS>): typeof FIRM_DETAILS => {
+    const cleanedRaw: Record<string, any> = {};
+    for (const [k, v] of Object.entries(rawFirm || {})) {
+      if (v !== undefined) cleanedRaw[k] = v;
+    }
+    const merged = { ...FIRM_DETAILS, ...cleanedRaw };
+    const isExplicitUserSave = Boolean((rawFirm as any)?.firmUpdatedAt);
+    const isLegacyPersonalName = (val?: string) => {
       if (!val || !val.trim()) return true;
+      if (isExplicitUserSave) return false;
       const trimmed = val.trim();
       if (/^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(trimmed)) return true;
       if (/utsav\s*panchal/i.test(trimmed)) return true;
-      if (userFullName && trimmed.toLowerCase() === userFullName.trim().toLowerCase()) return true;
       return false;
     };
 
-    const hadPersonalLegal = isPersonalName(merged.legalName);
-    if (hadPersonalLegal) {
+    const hadLegacyLegal = isLegacyPersonalName(merged.legalName);
+    if (hadLegacyLegal) {
       merged.legalName = FIRM_DETAILS.legalName;
+    } else {
+      merged.legalName = String(merged.legalName).trim().slice(0, 100);
     }
-    if (isPersonalName(merged.tradeName)) {
+
+    if (isLegacyPersonalName(merged.tradeName)) {
       merged.tradeName = FIRM_DETAILS.tradeName;
+    } else {
+      merged.tradeName = String(merged.tradeName).trim().slice(0, 100);
     }
-    if (hadPersonalLegal || !merged.registeredAddress || /utsav/i.test(merged.registeredAddress)) {
+
+    if (hadLegacyLegal || !merged.registeredAddress || (!isExplicitUserSave && /utsav/i.test(merged.registeredAddress))) {
       merged.registeredAddress = FIRM_DETAILS.registeredAddress;
     }
     return merged;
   };
 
-  // Company Firm Details (initialized from local storage or defaults, including uploaded branding URLs)
+  // Company Firm Details (initialized from local storage + compact maps_firm_identity backup + branding assets)
   const [firmDetails, setFirmDetails] = useState<typeof FIRM_DETAILS>(() => {
     const localLogo = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_logo') || '') : '';
     const localLetterhead = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_letterhead') || '') : '';
     const localSignature = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_signature') || '') : '';
+    const identityBackup = readFirmIdentityBackup();
 
     const saved = localStorage.getItem('maps_firm_details');
+    let parsedSaved: Record<string, any> = {};
     if (saved) {
       try {
-        const sanitized = sanitizeFirmForDocuments(JSON.parse(saved), currentUser?.name);
-        return {
-          ...sanitized,
-          logoUrl: sanitized.logoUrl || localLogo,
-          letterheadUrl: sanitized.letterheadUrl || localLetterhead,
-          signatureUrl: sanitized.signatureUrl || localSignature,
-        };
+        parsedSaved = JSON.parse(saved) || {};
       } catch {}
     }
+
+    const combined = {
+      ...parsedSaved,
+      ...(identityBackup || {}),
+    };
+
+    if (Object.keys(combined).length > 0) {
+      const sanitized = sanitizeFirmForDocuments(combined);
+      return {
+        ...sanitized,
+        logoUrl: sanitized.logoUrl || localLogo,
+        letterheadUrl: sanitized.letterheadUrl || localLetterhead,
+        signatureUrl: sanitized.signatureUrl || localSignature,
+      };
+    }
+
     return {
       ...FIRM_DETAILS,
       logoUrl: localLogo || FIRM_DETAILS.logoUrl,
@@ -745,14 +774,127 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   });
 
-  const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>, userFullName?: string) => {
-    setFirmDetails(prev => {
-      const merged = sanitizeFirmForDocuments({ ...prev, ...updates }, userFullName || currentUser?.name);
-      try {
-        localStorage.setItem('maps_firm_details', JSON.stringify(merged));
-      } catch {}
-      return merged;
+  const firmDetailsRef = useRef<typeof FIRM_DETAILS>(firmDetails);
+  firmDetailsRef.current = firmDetails;
+
+  const persistFirmSnapshot = (merged: typeof FIRM_DETAILS) => {
+    // Always write compact firm identity key (~350 bytes) first so quota pressure never loses Legal/Brand name
+    writeFirmIdentityBackup({
+      legalName: merged.legalName,
+      tradeName: merged.tradeName,
+      gstin: merged.gstin,
+      pan: merged.pan,
+      cin: (merged as any).cin,
+      iec: merged.iec,
+      registeredAddress: merged.registeredAddress,
+      phone: merged.phone,
+      email: merged.email,
+      website: merged.website,
+      letterheadTagline: merged.letterheadTagline,
+      firmUpdatedAt: (merged as any).firmUpdatedAt || new Date().toISOString(),
     });
+
+    try {
+      // Keep base64 data URLs in their dedicated keys (maps_firm_logo / letterhead / signature)
+      // so maps_firm_details never hits localStorage 5MB quota limits.
+      const storable = {
+        ...merged,
+        logoUrl: merged.logoUrl?.startsWith('data:') ? '' : (merged.logoUrl || ''),
+        letterheadUrl: merged.letterheadUrl?.startsWith('data:') ? '' : (merged.letterheadUrl || ''),
+        signatureUrl: merged.signatureUrl?.startsWith('data:') ? '' : (merged.signatureUrl || ''),
+      };
+      localStorage.setItem('maps_firm_details', JSON.stringify(storable));
+    } catch {}
+  };
+
+  const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>, _userFullName?: string) => {
+    const merged = sanitizeFirmForDocuments({
+      ...firmDetailsRef.current,
+      ...updates,
+      firmUpdatedAt: (updates as any).firmUpdatedAt || new Date().toISOString(),
+    } as any);
+    firmDetailsRef.current = merged;
+    // Persist synchronously BEFORE React batches state updates or triggers async Supabase sync
+    persistFirmSnapshot(merged);
+    setFirmDetails(merged);
+  };
+
+  const isDefaultFirmName = (val?: string): boolean => {
+    const normalized = (val || '').trim().toLowerCase();
+    return (
+      !normalized ||
+      normalized === FIRM_DETAILS.legalName.toLowerCase() ||
+      normalized === FIRM_DETAILS.tradeName.toLowerCase() ||
+      normalized === 'maps nvocc app' ||
+      normalized === 'maps freight solutions pvt ltd' ||
+      normalized === 'maps nvocc pro'
+    );
+  };
+
+  const applyFirmAndBrandingFromAuthUser = (authUser: any) => {
+    if (!authUser) return;
+    const rawFirm = authUser.user_metadata?.firm;
+    const rawBranding = authUser.user_metadata?.branding;
+    if (!rawFirm && !rawBranding) return;
+
+    const cachedLogo = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_logo') || '') : '';
+    const cachedLetterhead = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_letterhead') || '') : '';
+    const cachedSignature = typeof window !== 'undefined' ? (localStorage.getItem('maps_firm_signature') || '') : '';
+    const localBackup = readFirmIdentityBackup();
+
+    const baseLocal = localBackup
+      ? sanitizeFirmForDocuments({ ...firmDetailsRef.current, ...localBackup })
+      : firmDetailsRef.current;
+
+    const localIsCustom = !isDefaultFirmName(baseLocal.tradeName) || !isDefaultFirmName(baseLocal.legalName);
+    const incomingIsDefault = isDefaultFirmName(rawFirm?.tradeName) && isDefaultFirmName(rawFirm?.legalName);
+
+    const localEdited =
+      Boolean(localBackup?.firmUpdatedAt) ||
+      Boolean((baseLocal as any).firmUpdatedAt) ||
+      localIsCustom;
+
+    const localTime = Date.parse((localBackup?.firmUpdatedAt || (baseLocal as any).firmUpdatedAt) || '') || 0;
+    const incomingTime = Date.parse(rawFirm?.firmUpdatedAt || '') || 0;
+    // Never let a default 'MAPS NVOCC App' metadata payload overwrite a customized local firm identity
+    const useIncomingFirm =
+      Boolean(rawFirm) &&
+      !(localIsCustom && incomingIsDefault) &&
+      (!localEdited || incomingTime > localTime);
+
+    const incomingFirm = useIncomingFirm ? { ...rawFirm } : {};
+    // Field-level guard: never let an incoming default field overwrite a customized local legalName or tradeName
+    if (!isDefaultFirmName(baseLocal.legalName) && isDefaultFirmName((incomingFirm as any).legalName)) {
+      delete (incomingFirm as any).legalName;
+    }
+    if (!isDefaultFirmName(baseLocal.tradeName) && isDefaultFirmName((incomingFirm as any).tradeName)) {
+      delete (incomingFirm as any).tradeName;
+    }
+    // Prevent onboarding firm payload without branding keys from wiping uploaded branding
+    delete (incomingFirm as any).logoUrl;
+    delete (incomingFirm as any).letterheadUrl;
+    delete (incomingFirm as any).signatureUrl;
+    delete (incomingFirm as any).letterheadTagline;
+
+    const merged = sanitizeFirmForDocuments({
+      ...baseLocal,
+      ...incomingFirm,
+      logoUrl: cachedLogo || baseLocal.logoUrl || rawBranding?.logoUrl || '',
+      logoStoragePath: baseLocal.logoStoragePath || rawBranding?.logoStoragePath || '',
+      letterheadUrl: cachedLetterhead || baseLocal.letterheadUrl || rawBranding?.letterheadUrl || '',
+      letterheadStoragePath: baseLocal.letterheadStoragePath || rawBranding?.letterheadStoragePath || '',
+      signatureUrl: cachedSignature || baseLocal.signatureUrl || rawBranding?.signatureUrl || '',
+      signatureStoragePath: baseLocal.signatureStoragePath || rawBranding?.signatureStoragePath || '',
+      letterheadTagline: baseLocal.letterheadTagline || rawBranding?.letterheadTagline || FIRM_DETAILS.letterheadTagline,
+    });
+
+    firmDetailsRef.current = merged;
+    persistFirmSnapshot(merged);
+    setFirmDetails(merged);
+
+    if (!localStorage.getItem('maps_company_seal') && rawBranding?.sealUrl) {
+      setCompanySealState(rawBranding.sealUrl);
+    }
   };
 
   // Route Guard Effect: Keeps all internal routes (including /tracking list) locked behind auth,
@@ -802,9 +944,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const formatted = formatSupabaseUser(authUser);
         setCurrentUser(formatted);
         localStorage.setItem('maps_current_user', JSON.stringify(formatted));
-        if (authUser.user_metadata?.firm) {
-          updateFirmDetails(authUser.user_metadata.firm, formatted.name);
-        }
+        applyFirmAndBrandingFromAuthUser(authUser);
       }
     } else {
       persistAuthSession(null);
@@ -834,6 +974,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', 'Signed Out', 'You have been securely signed out of your workspace.');
   };
 
+  // Unconditionally hydrate saved firm identity from IndexedDB (survives localStorage quota & page reloads even offline)
+  useEffect(() => {
+    let active = true;
+    readFirmIdentityFromIndexedDB()
+      .then((idbFirm) => {
+        if (!active || !idbFirm) return;
+        const current = firmDetailsRef.current;
+        const currentTs = Date.parse(String((current as any)?.firmUpdatedAt || '')) || 0;
+        const idbTs = Date.parse(String(idbFirm.firmUpdatedAt || '')) || 0;
+        const isCurrentDefault = isDefaultFirmName(current.legalName) && isDefaultFirmName(current.tradeName);
+        const isIdbCustom = !isDefaultFirmName(idbFirm.legalName) || !isDefaultFirmName(idbFirm.tradeName);
+        if ((isIdbCustom && isCurrentDefault) || (isIdbCustom && idbTs > currentTs)) {
+          const patch: Record<string, any> = { ...idbFirm };
+          if (!isDefaultFirmName(current.legalName) && isDefaultFirmName(patch.legalName)) {
+            delete patch.legalName;
+          }
+          if (!isDefaultFirmName(current.tradeName) && isDefaultFirmName(patch.tradeName)) {
+            delete patch.tradeName;
+          }
+          const restored = sanitizeFirmForDocuments({ ...current, ...patch });
+          firmDetailsRef.current = restored;
+          persistFirmSnapshot(restored);
+          setFirmDetails(restored);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, []);
+
   // Sync Supabase Auth session on initialization & keep session refreshed during active use
   useEffect(() => {
     const client = supabase;
@@ -854,10 +1025,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           localStorage.setItem('maps_current_user', JSON.stringify(formatted));
         } catch {}
-        if (session.user.user_metadata?.firm) {
-          updateFirmDetails(session.user.user_metadata.firm, formatted.name);
-        }
-        syncUserToDatabase(session.user, session.user.user_metadata?.firm || firmDetails).catch(() => {});
+        applyFirmAndBrandingFromAuthUser(session.user);
+        syncUserToDatabase(session.user, firmDetailsRef.current || session.user.user_metadata?.firm).catch(() => {});
       }
     };
 
@@ -877,6 +1046,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!isMounted) return;
         if (session) {
           applyAuthenticatedSession(session);
+          // Hydrate from Supabase tenants table ONLY when local firm identity is still at factory default
+          readFirmIdentityFromTenants()
+            .then((tenantFirm) => {
+              if (!isMounted || !tenantFirm) return;
+              const current = firmDetailsRef.current;
+              const hasLocalSave = Boolean((current as any)?.firmUpdatedAt) || !isDefaultFirmName(current.legalName) || !isDefaultFirmName(current.tradeName);
+              if (hasLocalSave) return;
+              const isTenantCustom = !isDefaultFirmName(tenantFirm.legalName) || !isDefaultFirmName(tenantFirm.tradeName);
+              if (isTenantCustom) {
+                const merged = sanitizeFirmForDocuments({ ...current, ...tenantFirm });
+                firmDetailsRef.current = merged;
+                persistFirmSnapshot(merged);
+                setFirmDetails(merged);
+              }
+            })
+            .catch(() => {});
         } else {
           clearAuthenticatedSession();
         }
@@ -1297,19 +1482,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Sync back to local storage
   useEffect(() => {
-    localStorage.setItem('maps_shipments', JSON.stringify(shipments));
+    try { localStorage.setItem('maps_shipments', JSON.stringify(shipments)); } catch {}
   }, [shipments]);
 
   useEffect(() => {
-    localStorage.setItem('maps_hbls', JSON.stringify(hbls));
+    try { localStorage.setItem('maps_hbls', JSON.stringify(hbls)); } catch {}
   }, [hbls]);
 
   useEffect(() => {
-    localStorage.setItem('maps_invoices_v3', JSON.stringify(invoices));
+    try { localStorage.setItem('maps_invoices_v3', JSON.stringify(invoices)); } catch {}
   }, [invoices]);
 
   useEffect(() => {
-    localStorage.setItem('maps_mbls', JSON.stringify(mbls));
+    try { localStorage.setItem('maps_mbls', JSON.stringify(mbls)); } catch {}
   }, [mbls]);
 
   const [automationHistory, setAutomationHistory] = useState<AutomationResult[]>([]);
