@@ -2526,7 +2526,7 @@ TOTAL NET WT. 137000 KGS
 SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING GROUND RENT/PORT STORAGE AT POD WILL BE ON A/C OF CONSIGNEE. LINE OR CARRIERS NOT LIABLE FOR ANY CLAIMS IF CARGO FOUND IN DAMAGE CONDITION. CONTENTS AND PACKAGES DECLARED BY SHIPPER-QUALITY, QUANTITY AND NATURE OF THE CARGO STUFFED INSIDE THE CONTAINER IS UNKNOWN TO CARRIER. EMPTY CONTAINER RETURNED IN SOUND CONDITION TO THE LINE'S NOMINATED DEPOT ON CONSIGNEE'S COST AND RISK. SHIPMENT TO BE CLEARED WITHIN 30 DAYS OF DISCHARGE AT FPOD FAILING WHICH CARRIER OR ITS AGENTS RESERVE ALL THE RIGHTS TO GET BACK EMPTY CONTAINER IN LINER CUSTODY.`,
     grossWeightKg: 278000.0,
     netWeightKg: 274000.0,
-    measurementCbm: 0,
+    measurementCbm: 330,
     freightPayableAt: 'MUNDRA',
     freightTerm: 'Prepaid',
     freightCharges: [
@@ -2545,16 +2545,16 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     asAgentsCarrier: 'MAPS NVOCC PRO',
     signatoryName: 'Authorized Signatory',
     containers: [
-      { containerNumber: 'CBHU5692536', containerType: '20GP', sealNumber: '262547', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'CNCU1526300', containerType: '20GP', sealNumber: '262615', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'FCIU2348783', containerType: '20GP', sealNumber: '262619', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'LCUU0190645', containerType: '20GP', sealNumber: '262527', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'LCUU0193686', containerType: '20GP', sealNumber: '262624', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'MSCU1387966', containerType: '20GP', sealNumber: '262621', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'PMLU2036516', containerType: '20GP', sealNumber: '262535', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'RFCU2220078', containerType: '20GP', sealNumber: '262526', packageCount: '895', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'TCKU2294610', containerType: '20GP', sealNumber: '262549', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'YMLU2830171', containerType: '20GP', sealNumber: '262608', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 }
+      { containerNumber: 'CBHU5692536', containerType: '20GP', sealNumber: '262547', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'CNCU1526300', containerType: '20GP', sealNumber: '262615', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'FCIU2348783', containerType: '20GP', sealNumber: '262619', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'LCUU0190645', containerType: '20GP', sealNumber: '262527', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'LCUU0193686', containerType: '20GP', sealNumber: '262624', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'MSCU1387966', containerType: '20GP', sealNumber: '262621', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'PMLU2036516', containerType: '20GP', sealNumber: '262535', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'RFCU2220078', containerType: '20GP', sealNumber: '262526', packageCount: '895', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'TCKU2294610', containerType: '20GP', sealNumber: '262549', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 },
+      { containerNumber: 'YMLU2830171', containerType: '20GP', sealNumber: '262608', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 33.0 }
     ]
   },
   {

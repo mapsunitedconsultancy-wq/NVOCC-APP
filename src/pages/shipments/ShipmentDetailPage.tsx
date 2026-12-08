@@ -39,6 +39,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     shipments,
     updateShipment,
     hbls,
+    deliveryOrders,
+    igmRecords,
     vgmDeclarations,
     vendorBills,
     setActivePrintDoc,
@@ -82,7 +84,99 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     );
   }
 
+  const isImport = shipment.jobType === 'Import';
   const linkedHbl = hbls.find(h => h.shipmentId === shipment.id || h.hblNumber === shipment.hblNo);
+  const linkedDo = deliveryOrders.find(
+    d => d.shipmentId === shipment.id || (shipment.hblNo && d.blNumber === shipment.hblNo) || (shipment.mblNo && d.blNumber === shipment.mblNo)
+  );
+  const linkedIgm = igmRecords.find(
+    i =>
+      i.vesselName.toLowerCase() === shipment.vesselName.toLowerCase() ||
+      (i.consignments || []).some(c => c.hblNumber === shipment.hblNo)
+  );
+
+  const shortPortLabel = (fullName?: string, fallbackCode?: string) => {
+    const cleaned = (fullName || '').split('(')[0].split(',')[0].trim();
+    return cleaned || fallbackCode || 'Port';
+  };
+  const polLabel = shortPortLabel(shipment.polName, shipment.polCode);
+  const podLabel = shortPortLabel(shipment.podName, shipment.podCode);
+
+  const shipmentDocuments = isImport
+    ? [
+        {
+          title: 'Import General Manifest (IGM)',
+          category: 'IGM Filing',
+          file: `${linkedIgm?.lineIgmNumber || 'IGM-INMUN-2026-8841'}.pdf`,
+          size: '740 KB',
+          ocr: `${linkedIgm?.status || 'Filed with Customs'} • MBL ${shipment.mblNo || '—'}`
+        },
+        {
+          title: 'Customs Bill of Entry (BoE)',
+          category: 'Bill of Entry',
+          file: `ICEGATE-BOE-${shipment.referenceNo || shipment.id}.pdf`,
+          size: '1.1 MB',
+          ocr: `Out of Charge (OOC) • ${shipment.podCode || 'INMUN'}`
+        },
+        {
+          title: 'Customs Duty Assessment & TR-6 Challan',
+          category: 'Duty Assessment',
+          file: `DUTY-ASSESS-${shipment.referenceNo || shipment.id}.pdf`,
+          size: '540 KB',
+          ocr: `IGST + BCD Assessed • Verified`
+        },
+        {
+          title: 'Delivery Order (CFS / Yard Release)',
+          category: 'Delivery Order',
+          file: `${linkedDo?.doNumber || 'DO-INMUN-3632026'}.pdf`,
+          size: '610 KB',
+          ocr: linkedDo ? `${linkedDo.status} • Valid till ${linkedDo.validTillDate}` : 'Ready for Importer Release'
+        },
+        {
+          title: 'Master Bill of Lading (Carrier Copy)',
+          category: 'MBL',
+          file: `${shipment.mblNo || 'CARRIER-MBL'}.pdf`,
+          size: '890 KB',
+          ocr: `${shipment.vesselName} • ${shipment.containers.length} Box(es)`
+        }
+      ]
+    : [
+        {
+          title: 'Commercial Invoice (Shipper)',
+          category: 'Commercial Invoice',
+          file: `INV-${shipment.referenceNo || shipment.id}.pdf`,
+          size: '1.4 MB',
+          ocr: `USD 38,400 • ${shipment.grossWeight.toLocaleString('en-IN')} KG`
+        },
+        {
+          title: 'Verified Gross Mass (VGM)',
+          category: 'VGM Certificate',
+          file: `VGM-CERT-${shipment.containers[0]?.containerNumber || 'CONTAINER'}.pdf`,
+          size: '480 KB',
+          ocr: `${(shipment.containers[0]?.vgmWeight || shipment.grossWeight).toLocaleString('en-IN')} KG (Method SM1)`
+        },
+        {
+          title: 'Customs Let Export Order (LEO)',
+          category: 'Customs LEO',
+          file: `ICEGATE-LEO-${shipment.shippingBillNo || '7891234'}.pdf`,
+          size: '620 KB',
+          ocr: `SB #${shipment.shippingBillNo || '7891234'} • ${shipment.leoDate ? `Granted ${shipment.leoDate}` : 'Pending'}`
+        },
+        {
+          title: 'House Bill of Lading (Original)',
+          category: 'HBL',
+          file: `${shipment.hblNo || 'MAPS-HBL-240342-01'}.pdf`,
+          size: '890 KB',
+          ocr: '3 Originals Issued'
+        },
+        {
+          title: 'Packing List & Net Tare Sheet',
+          category: 'Packing List',
+          file: `PL-${shipment.referenceNo || shipment.id}.pdf`,
+          size: '320 KB',
+          ocr: `${shipment.packagesCount} ${shipment.packageType}`
+        }
+      ];
 
   // Status progress pipeline
   const stages = [
@@ -98,16 +192,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const currentStageIndex = stages.findIndex(st => st.key === shipment.status);
 
   const handleStageChange = (newStatus: string) => {
-    // 1. LEO Gate Check — HBL cannot reach 'loaded' or beyond until LEO date is recorded
-    if ((newStatus === 'loaded' || newStatus === 'on_vessel') && !shipment.leoDate) {
+    // 1. Export LEO Gate Check — Export HBL cannot reach 'loaded' or beyond until LEO date is recorded
+    if (!isImport && (newStatus === 'loaded' || newStatus === 'on_vessel') && !shipment.leoDate) {
       const msg = `LEO Gate Violation: Shipment ${shipment.id} (HBL ${shipment.hblNo || '—'}) CANNOT reach "Loaded" until Customs Let Export Order (LEO) date is recorded.`;
       setLeoAlert(msg);
       showToast('error', 'Vessel Loading Blocked', 'LEO date must be recorded before container loading.');
       return;
     }
 
-    // 2. SOLAS VGM Loading Gate (B-6 & T-18): Shipment cannot reach LOADED / READY_TO_LOAD without verified VGM per container
-    if (newStatus === 'loaded' || newStatus === 'on_vessel') {
+    // 2. Export SOLAS VGM Loading Gate (B-6 & T-18): Export shipment cannot reach LOADED / ON_VESSEL without verified VGM per container
+    if (!isImport && (newStatus === 'loaded' || newStatus === 'on_vessel')) {
       const missingVgmContainers = (shipment.containers || []).filter(c => {
         const filing = vgmDeclarations.find(
           v => v.containerNumber === c.containerNumber && v.shipmentId === shipment.id
@@ -328,49 +422,94 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         docTitle={`Shipment Advice — ${shipment.id}`}
       />
 
-      {/* Point 05 LEO Gate Status & Actions Strip */}
-      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-2">
-          <span className="font-bold text-[#A8A299]">Point 05 LEO Gate:</span>
-          {shipment.leoDate ? (
-            <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold flex items-center gap-1">
-              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-              LEO Recorded ({shipment.leoDate}) • SB #{shipment.shippingBillNo || '7891234'}
+      {/* Direction-Specific Customs / Operational Gate Strip */}
+      {isImport ? (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-[#A8A299]">Import Customs &amp; DO Gate:</span>
+            <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
+              <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
+              IGM: {linkedIgm ? `${linkedIgm.lineIgmNumber} (${linkedIgm.status})` : 'Filed & Verified'}
             </span>
-          ) : (
-            <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 font-mono font-semibold flex items-center gap-1">
-              <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-              LEO Pending • Vessel Loading Blocked
+            <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold">
+              Duty / BoE: Assessed (OOC)
             </span>
-          )}
-        </div>
+            <span className={`px-2 py-0.5 rounded border font-mono font-semibold ${
+              linkedDo?.status === 'Pending Charges' || (linkedDo && !linkedDo.paymentCleared)
+                ? 'bg-amber-950 text-amber-300 border-amber-800'
+                : 'bg-emerald-950 text-emerald-300 border-emerald-800'
+            }`}>
+              DO: {linkedDo ? `${linkedDo.doNumber} (${linkedDo.status})` : 'Pending Release'}
+            </span>
+          </div>
 
-        <div className="flex items-center gap-2">
-          {shipment.leoDate ? (
+          <div className="flex flex-wrap items-center gap-2">
             <button
-              onClick={handleClearLeo}
-              className="text-[10px] px-2 py-1 rounded bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800"
+              onClick={() => setActiveView('import_manifest')}
+              className="text-[10px] px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold transition-all"
             >
-              Clear LEO (Test Gate Block)
+              View IGM Manifest
             </button>
-          ) : (
             <button
-              onClick={() => handleRecordLeo('2026-10-19')}
-              className="text-[10px] px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold transition-all shadow-sm"
+              onClick={() => {
+                if (linkedDo) {
+                  setViewParam(linkedDo.id);
+                } else {
+                  setViewParam(undefined);
+                }
+                setActiveView('delivery_orders');
+              }}
+              className="text-[10px] px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-sm flex items-center gap-1"
             >
-              Record LEO Date (2026-10-19)
+              <FileCheck className="w-3 h-3" />
+              {linkedDo ? `Open DO (${linkedDo.doNumber})` : 'Manage Delivery Order'}
             </button>
-          )}
-
-          <button
-            onClick={handleGenerateEgmManifest}
-            className="text-[10px] px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-sm flex items-center gap-1"
-          >
-            <Printer className="w-3 h-3" />
-            Build EGM Manifest (MSC JADE)
-          </button>
+          </div>
         </div>
-      </div>
+      ) : (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2">
+            <span className="font-bold text-[#A8A299]">Point 05 LEO Gate:</span>
+            {shipment.leoDate ? (
+              <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                LEO Recorded ({shipment.leoDate}) • SB #{shipment.shippingBillNo || '7891234'}
+              </span>
+            ) : (
+              <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 font-mono font-semibold flex items-center gap-1">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
+                LEO Pending • Vessel Loading Blocked
+              </span>
+            )}
+          </div>
+
+          <div className="flex items-center gap-2">
+            {shipment.leoDate ? (
+              <button
+                onClick={handleClearLeo}
+                className="text-[10px] px-2 py-1 rounded bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800"
+              >
+                Clear LEO (Test Gate Block)
+              </button>
+            ) : (
+              <button
+                onClick={() => handleRecordLeo('2026-10-19')}
+                className="text-[10px] px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold transition-all shadow-sm"
+              >
+                Record LEO Date (2026-10-19)
+              </button>
+            )}
+
+            <button
+              onClick={handleGenerateEgmManifest}
+              className="text-[10px] px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-sm flex items-center gap-1"
+            >
+              <Printer className="w-3 h-3" />
+              Build EGM Manifest ({shipment.vesselName})
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* LEO Gate Alert Banner */}
       {leoAlert && (
@@ -457,7 +596,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         {[
           { id: 'overview', label: 'Overview' },
           { id: 'containers', label: `Containers (${shipment.containers.length})` },
-          { id: 'documents', label: 'Documents (5)' },
+          { id: 'documents', label: `Documents (${shipmentDocuments.length})` },
           { id: 'timeline', label: `Timeline (${shipment.events.length})` },
           { id: 'charges', label: `Charges & P&L` },
           { id: 'communication', label: 'Communication Hub' },
@@ -544,11 +683,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <span className="font-bold text-[#F4EFE6]">{shipment.vesselName} / {shipment.voyageNumber}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#A8A299] font-sans">ETD Mundra:</span>
+                <span className="text-[#A8A299] font-sans">ETD {polLabel}:</span>
                 <span className="text-emerald-400 font-bold">{shipment.etd}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#A8A299] font-sans">ETA Destination:</span>
+                <span className="text-[#A8A299] font-sans">ETA {podLabel}:</span>
                 <span className="text-sky-400 font-bold">{shipment.eta}</span>
               </div>
               <div className="pt-2 border-t border-[#1C2D4A] space-y-1 text-[11px]">
@@ -799,13 +938,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {[
-              { title: 'Commercial Invoice (Shipper)', category: 'Commercial Invoice', file: 'KC-INV-118.pdf', size: '1.4 MB', ocr: 'USD 38,400 • 25,480 KG' },
-              { title: 'Verified Gross Mass (VGM)', category: 'VGM Certificate', file: 'VGM-CERT-MSKU2345671.pdf', size: '480 KB', ocr: '29,360 KG (Method SM1)' },
-              { title: 'Customs Let Export Order (LEO)', category: 'Customs LEO', file: 'ICEGATE-LEO-7891234.pdf', size: '620 KB', ocr: 'SB #7891234 • Passed' },
-              { title: 'House Bill of Lading (Original)', category: 'HBL', file: 'MAPS-HBL-240342-01.pdf', size: '890 KB', ocr: '3 Originals Issued' },
-              { title: 'Packing List & Net Tare Sheet', category: 'Packing List', file: 'PL-MORBI-4401.pdf', size: '320 KB', ocr: '1100 Bags on 22 Pallets' }
-            ].map((doc, idx) => (
+            {shipmentDocuments.map((doc, idx) => (
               <div key={idx} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col justify-between space-y-2">
                 <div>
                   <div className="flex items-center justify-between">
