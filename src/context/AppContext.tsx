@@ -132,6 +132,7 @@ import {
 } from '../services/supabase';
 import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
 import { getViewForPath, getPathForView } from '../utils/router';
+import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
 import {
   readFirmIdentityBackup,
   writeFirmIdentityBackup,
@@ -424,6 +425,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return MOCK_USERS[0]; // Super Admin
   });
 
+  const currentUserRoleRef = useRef<UserRole>(currentUser.role);
+  useEffect(() => {
+    currentUserRoleRef.current = currentUser.role;
+  }, [currentUser.role]);
+
   // ══════════════════════════════════════════════════════════════════════════
   // SUPABASE AUTHENTICATION STATE
   // Declared before routing to guarantee zero TDZ issues across all views
@@ -542,7 +548,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const setActiveView = useCallback((action: string | ((prev: string) => string)) => {
     setActiveViewState(prev => {
-      const nextView = typeof action === 'function' ? action(prev) : action;
+      const requestedView = typeof action === 'function' ? action(prev) : action;
+      const bypassViews = ['login', 'register', 'public_tracking', 'ccontrol_public'];
+      const nextView =
+        isAuthenticatedRef.current &&
+        !bypassViews.includes(requestedView) &&
+        !canAccessModule(currentUserRoleRef.current, requestedView)
+          ? getDefaultViewForRole(currentUserRoleRef.current)
+          : requestedView;
       const detailViews = ['shipments', 'public_tracking', 'ccontrol_public', 'hbl', 'delivery_orders', 'mbl', 'invoicing', 'crm', 'cha_tracker'];
       if (nextView !== prev && !detailViews.includes(nextView)) {
         setViewParamState(undefined);
@@ -667,11 +680,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Profile Updated', 'Account settings and preferences saved successfully.');
   };
 
+  const buildUserForRole = useCallback((baseUser: User | undefined, role: UserRole): User => {
+    const match = users.find(u => u.role === role) || users[0];
+    return {
+      ...match,
+      id: baseUser?.id || match.id,
+      email: baseUser?.email || match.email,
+      phone: baseUser?.phone || match.phone,
+      companySeal: baseUser?.companySeal,
+      onboardingCompleted: Boolean((baseUser as any)?.onboardingCompleted ?? true),
+    };
+  }, [users]);
+
   const switchUserRole = (role: UserRole) => {
     const match = users.find(u => u.role === role) || users[0];
-    setCurrentUser(match);
-    localStorage.setItem('maps_user_role', role);
-    localStorage.setItem('maps_current_user', JSON.stringify(match));
+    currentUserRoleRef.current = role;
+    setCurrentUser(prev => {
+      const updated = buildUserForRole(prev, role);
+      try {
+        localStorage.setItem('maps_user_role', role);
+        localStorage.setItem('maps_current_user', JSON.stringify(updated));
+        if (updated.onboardingCompleted) {
+          localStorage.setItem('maps_onboarding_completed', 'true');
+        }
+      } catch {}
+      return updated;
+    });
+
+    // Redirect immediately if current view is not permitted for the newly selected role
+    const bypassViews = ['login', 'register', 'public_tracking', 'ccontrol_public'];
+    if (!bypassViews.includes(activeView) && !canAccessModule(role, activeView)) {
+      setActiveViewState(getDefaultViewForRole(role));
+      setViewParamState(undefined);
+    }
+
     showToast('info', `Switched Role to ${match.title}`, `Active workspace role: ${role.replace('_', ' ').toUpperCase()}`);
   };
 
@@ -931,6 +973,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
       // CRITICAL SECURITY FIX: When activeView is 'login' or 'register', NEVER redirect away automatically!
       // The user must explicitly submit valid credentials on the login screen to enter the dashboard.
+      if (
+        activeView !== 'login' &&
+        activeView !== 'register' &&
+        activeView !== 'ccontrol_public' &&
+        !canAccessModule(currentUser?.role, activeView)
+      ) {
+        setActiveViewState(getDefaultViewForRole(currentUser?.role));
+        setViewParamState(undefined);
+      }
     }
   }, [isAuthenticated, isSessionHydrated, activeView, viewParam, setActiveView, currentUser, firmDetails, isPasswordRecovery]);
 
@@ -943,8 +994,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       persistAuthSession(session);
       if (authUser) {
         const formatted = formatSupabaseUser(authUser);
+        currentUserRoleRef.current = formatted.role;
         setCurrentUser(formatted);
-        localStorage.setItem('maps_current_user', JSON.stringify(formatted));
+        try {
+          localStorage.setItem('maps_user_role', formatted.role);
+          localStorage.setItem('maps_current_user', JSON.stringify(formatted));
+          if ((formatted as any).onboardingCompleted) {
+            localStorage.setItem('maps_onboarding_completed', 'true');
+          }
+        } catch {}
         applyFirmAndBrandingFromAuthUser(authUser);
       }
     } else {
@@ -964,6 +1022,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     isAuthenticatedRef.current = false;
     persistAuthSession(null);
     localStorage.removeItem('maps_current_user');
+    localStorage.removeItem('maps_user_role');
     localStorage.removeItem('maps_onboarding_completed');
     try {
       sessionStorage.clear();
@@ -1022,9 +1081,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isAuthenticatedRef.current = true;
       if (session.user) {
         const formatted = formatSupabaseUser(session.user);
-        setCurrentUser(formatted);
+        const storedRole = (() => {
+          try {
+            return localStorage.getItem('maps_user_role') as UserRole | null;
+          } catch {
+            return null;
+          }
+        })();
+        const hasValidStoredRole =
+          storedRole === 'super_admin' ||
+          storedRole === 'operations' ||
+          storedRole === 'finance' ||
+          storedRole === 'sales' ||
+          storedRole === 'customer';
+        const effectiveUser =
+          hasValidStoredRole && storedRole !== formatted.role
+            ? buildUserForRole(formatted, storedRole)
+            : formatted;
+        currentUserRoleRef.current = effectiveUser.role;
+        setCurrentUser(effectiveUser);
         try {
-          localStorage.setItem('maps_current_user', JSON.stringify(formatted));
+          localStorage.setItem('maps_current_user', JSON.stringify(effectiveUser));
+          if ((formatted as any).onboardingCompleted) {
+            localStorage.setItem('maps_onboarding_completed', 'true');
+          }
         } catch {}
         applyFirmAndBrandingFromAuthUser(session.user);
         syncUserToDatabase(session.user, firmDetailsRef.current || session.user.user_metadata?.firm).catch(() => {});

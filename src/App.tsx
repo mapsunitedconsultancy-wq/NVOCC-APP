@@ -49,6 +49,7 @@ import { isRegistrationComplete } from './services/authService';
 // V4 Global Modals
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
+import { canAccessModule, getDefaultViewForRole } from './utils/rbac';
 
 const AppContent: React.FC = () => {
   const {
@@ -98,20 +99,26 @@ const AppContent: React.FC = () => {
       }
       if ((e.metaKey || e.ctrlKey) && e.key === 'n') {
         e.preventDefault();
-        setShowNewShipmentModal(true);
+        if (canAccessModule(currentUser?.role, 'shipments')) {
+          setShowNewShipmentModal(true);
+        }
       }
       if ((e.metaKey || e.ctrlKey) && e.key === 'h') {
         e.preventDefault();
-        setShowNewHblModal(true);
+        if (canAccessModule(currentUser?.role, 'hbl')) {
+          setShowNewHblModal(true);
+        }
       }
       if ((e.metaKey || e.ctrlKey) && e.key === 'i') {
         e.preventDefault();
-        setShowNewInvoiceModal(true);
+        if (canAccessModule(currentUser?.role, 'invoicing')) {
+          setShowNewInvoiceModal(true);
+        }
       }
     };
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [currentUser?.role]);
 
   // ─────────────────────────────────────────────────────────────────────────────
   // SECURED ROUTE GUARDS (/tracking/:id is customer-facing without auth;
@@ -246,8 +253,14 @@ const AppContent: React.FC = () => {
 
         {/* Dynamic Route Content */}
         <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-6 lg:p-7 max-w-[1550px] w-full mx-auto pb-28 lg:pb-28">
+          {(() => {
+            const effectiveView = canAccessModule(currentUser?.role, activeView)
+              ? activeView
+              : getDefaultViewForRole(currentUser?.role);
+            return (
+              <>
           {/* Module 1: Dashboard */}
-          {activeView === 'dashboard' && (
+          {effectiveView === 'dashboard' && (
             <DashboardPage
               onOpenNewShipment={() => setShowNewShipmentModal(true)}
               onOpenNewHbl={() => setShowNewHblModal(true)}
@@ -258,7 +271,7 @@ const AppContent: React.FC = () => {
           )}
 
           {/* Module 2: Shipments (List vs Detail) */}
-          {activeView === 'shipments' && (
+          {effectiveView === 'shipments' && (
             viewParam && !viewParam.startsWith('filter:') ? (
               <ShipmentDetailPage
                 shipmentId={viewParam}
@@ -273,88 +286,91 @@ const AppContent: React.FC = () => {
           )}
 
           {/* Module 3: House Bill of Lading */}
-          {activeView === 'hbl' && (
+          {effectiveView === 'hbl' && (
             <HblPage onOpenNewHbl={() => setShowNewHblModal(true)} />
           )}
 
           {/* Module: Delivery Orders (DO) */}
-          {activeView === 'delivery_orders' && (
+          {effectiveView === 'delivery_orders' && (
             <DeliveryOrderPage onOpenNewDo={() => setShowNewDoModal(true)} />
           )}
 
           {/* Module 4: Master Bill of Lading */}
-          {activeView === 'mbl' && <MblPage />}
+          {effectiveView === 'mbl' && <MblPage />}
 
           {/* Module 5: LCL Consolidation Engine */}
-          {activeView === 'consolidation' && <ConsolidationPage />}
+          {effectiveView === 'consolidation' && <ConsolidationPage />}
 
           {/* Module: Container Control & Fleet Tracking */}
-          {activeView === 'container_control' && <ContainerControlPage />}
+          {effectiveView === 'container_control' && <ContainerControlPage />}
 
           {/* Module 7: Invoicing & Billing */}
-          {activeView === 'invoicing' && (
+          {effectiveView === 'invoicing' && (
             <InvoicingPage onOpenNewInvoice={() => setShowNewInvoiceModal(true)} />
           )}
 
           {/* Module 8: Party Master CRM */}
-          {activeView === 'crm' && <PartyMasterPage />}
+          {effectiveView === 'crm' && <PartyMasterPage />}
 
           {/* Module 9: Agent Accounting */}
-          {activeView === 'agent_accounting' && <AgentAccountingPage />}
+          {effectiveView === 'agent_accounting' && <AgentAccountingPage />}
 
           {/* Module 10: Document Vault */}
-          {activeView === 'vault' && (
+          {effectiveView === 'vault' && (
             <DocumentVaultPage onOpenNewShipment={() => setShowNewShipmentModal(true)} />
           )}
 
           {/* Module 11: Customer Self-Service Portal & Authenticated Tracking List */}
-          {activeView === 'customer_portal' && <CustomerPortalPage />}
-          {activeView === 'tracking_hub' && <TrackingHubPage />}
+          {effectiveView === 'customer_portal' && <CustomerPortalPage />}
+          {effectiveView === 'tracking_hub' && <TrackingHubPage />}
 
           {/* Module 12: Communication Hub */}
-          {activeView === 'communication' && <CommunicationHubPage />}
+          {effectiveView === 'communication' && <CommunicationHubPage />}
 
           {/* Module 13: Reports & MIS */}
-          {activeView === 'reports' && <ReportsPage />}
+          {effectiveView === 'reports' && <ReportsPage />}
 
           {/* Module 14: Settings & Admin */}
-          {activeView === 'settings' && <SettingsPage />}
+          {effectiveView === 'settings' && <SettingsPage />}
 
           {/* Module 15: AI Intelligence & Insights */}
-          {activeView === 'intelligence' && <IntelligencePage />}
+          {effectiveView === 'intelligence' && <IntelligencePage />}
 
           {/* V4 Module 1: Export General Manifest (EGM) */}
-          {activeView === 'export_manifest' && <ExportManifestPage />}
+          {effectiveView === 'export_manifest' && <ExportManifestPage />}
 
           {/* V4 Module 2: Import General Manifest (IGM) */}
-          {activeView === 'import_manifest' && <ImportManifestPage />}
+          {effectiveView === 'import_manifest' && <ImportManifestPage />}
 
           {/* V4 Module 3: Shipping Instructions (SI) */}
-          {activeView === 'shipping_instructions' && <ShippingInstructionsPage />}
+          {effectiveView === 'shipping_instructions' && <ShippingInstructionsPage />}
 
           {/* V4 Module 4: Quotation Pipeline */}
-          {activeView === 'quotation_pipeline' && <QuotationPipelinePage />}
+          {effectiveView === 'quotation_pipeline' && <QuotationPipelinePage />}
 
           {/* V4 Module 5: CHA & Shipping Bill Tracker */}
-          {activeView === 'cha_tracker' && <ChaTrackerPage />}
+          {effectiveView === 'cha_tracker' && <ChaTrackerPage />}
 
           {/* V4 Module 6: Trucking & Drayage */}
-          {activeView === 'trucking_jobs' && <TruckingJobsPage />}
+          {effectiveView === 'trucking_jobs' && <TruckingJobsPage />}
 
           {/* V4 Module 7: Dangerous Goods (IMDG) */}
-          {activeView === 'dangerous_goods' && <DangerousGoodsPage />}
+          {effectiveView === 'dangerous_goods' && <DangerousGoodsPage />}
 
           {/* Phase 2 Module: SOLAS VGM Verification */}
-          {activeView === 'vgm' && <VgmPage />}
+          {effectiveView === 'vgm' && <VgmPage />}
 
           {/* Phase 2 Module: Vendor Payables & True Job Margins */}
-          {activeView === 'payables' && <PayablesPage />}
+          {effectiveView === 'payables' && <PayablesPage />}
 
           {/* Phase 3 Module: Sailing Hub, TDR, Arrival Notices & Cargo Manifest */}
-          {activeView === 'sailing_hub' && <SailingHubPage />}
-          {activeView === 'tdr' && <TdrPage />}
-          {activeView === 'arrival_notices' && <ArrivalNoticePage />}
-          {activeView === 'cargo_manifest' && <CargoManifestPage />}
+          {effectiveView === 'sailing_hub' && <SailingHubPage />}
+          {effectiveView === 'tdr' && <TdrPage />}
+          {effectiveView === 'arrival_notices' && <ArrivalNoticePage />}
+          {effectiveView === 'cargo_manifest' && <CargoManifestPage />}
+              </>
+            );
+          })()}
         </main>
       </div>
 

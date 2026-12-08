@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
+import { canAccessModule, getDefaultViewForRole } from '../../utils/rbac';
 import {
   LayoutDashboard,
   Ship,
@@ -348,7 +349,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           label: 'Tenant Firm & System Settings',
           icon: Settings,
           tooltip: 'Firm Identity, Branding, GST, Bank Accounts, Users & System Administration',
-          roles: ['super_admin', 'operations', 'finance', 'sales']
+          roles: ['super_admin']
         }
       ]
     },
@@ -363,7 +364,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: Compass,
           badge: 'B2B',
           badgeColor: 'emerald',
-          tooltip: 'Customer Self-Service Portal & Inward Tracking'
+          tooltip: 'Customer Self-Service Portal & Inward Tracking',
+          roles: ['super_admin', 'customer']
         },
         {
           id: 'tracking_hub',
@@ -371,7 +373,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: ExternalLink,
           badge: '/tracking',
           badgeColor: 'sky',
-          tooltip: 'Shipment Tracking Directory & Shareable Customer Links'
+          tooltip: 'Shipment Tracking Directory & Shareable Customer Links',
+          roles: ['super_admin', 'operations', 'sales', 'customer']
         }
       ]
     }
@@ -416,11 +419,13 @@ export const Sidebar: React.FC<SidebarProps> = ({
     }));
   };
 
-  // Filter items by search query (keeps all functions fully accessible without hiding)
+  // Strictly filter navigation items by active role, then apply optional search query
   const filteredSections = useMemo(() => {
+    const activeRole = currentUser?.role;
     return navSections
       .map(sec => {
         const matchingItems = sec.items.filter(item => {
+          if (!canAccessModule(activeRole, item.id)) return false;
           if (!searchFilter.trim()) return true;
           return (
             item.label.toLowerCase().includes(searchFilter.toLowerCase()) ||
@@ -435,7 +440,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
         };
       })
       .filter(sec => sec.items.length > 0);
-  }, [navSections, searchFilter]);
+  }, [navSections, searchFilter, currentUser?.role]);
 
   const renderBadge = (badge: string, color?: string) => {
     let classes = isLight
@@ -489,7 +494,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <div className="flex items-center justify-between">
             <div
               onClick={() => {
-                setActiveView('dashboard');
+                setActiveView(getDefaultViewForRole(currentUser?.role));
                 setViewParam(undefined);
                 if (isMobile) onCloseMobile();
               }}
@@ -566,7 +571,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* 2. Scrollable ERP Nav Menu List */}
         <div className="flex-1 py-2.5 px-2 overflow-y-auto space-y-3 scrollbar-thin scrollbar-thumb-[#1C2E4C]">
-          {/* Top Quick Access Shelf: Command Center */}
+          {/* Top Quick Access Shelf: Command Center (hidden when role does not include dashboard) */}
+          {canAccessModule(currentUser?.role, 'dashboard') && (
           <div className="px-1 space-y-1">
             <button
               onClick={() => {
@@ -604,6 +610,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               )}
             </button>
           </div>
+          )}
 
           {/* Module Categories (Accordions) */}
           {filteredSections.map(section => {

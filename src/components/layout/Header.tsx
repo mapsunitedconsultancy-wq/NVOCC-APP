@@ -26,6 +26,7 @@ import {
 
 import { NotificationsCenter } from '../common/NotificationsCenter';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
+import { canAccessModule } from '../../utils/rbac';
 
 interface HeaderProps {
   onOpenNewShipment: () => void;
@@ -158,25 +159,29 @@ export const Header: React.FC<HeaderProps> = ({
 
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
-        {/* Fast Action Buttons (Desktop) */}
+        {/* Fast Action Buttons (Desktop) — strictly filtered by active role */}
         {currentUser.role !== 'customer' && (
         <div className="hidden lg:flex items-center gap-1.5 mr-1">
-          <button
-            onClick={onOpenNewShipment}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-sm shadow-[#E88B2A]/20 whitespace-nowrap"
-            title="Shortcut: ⌘N"
-          >
-            <Plus className="w-3.5 h-3.5 stroke-[3]" />
-            <span>Shipment</span>
-          </button>
-          <button
-            onClick={onOpenNewHbl}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
-          >
-            <FileText className="w-3.5 h-3.5 text-[#E88B2A]" />
-            <span>HBL</span>
-          </button>
-          {onOpenNewDo && (
+          {canAccessModule(currentUser.role, 'shipments') && (
+            <button
+              onClick={onOpenNewShipment}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-semibold rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-sm shadow-[#E88B2A]/20 whitespace-nowrap"
+              title="Shortcut: ⌘N"
+            >
+              <Plus className="w-3.5 h-3.5 stroke-[3]" />
+              <span>Shipment</span>
+            </button>
+          )}
+          {canAccessModule(currentUser.role, 'hbl') && (
+            <button
+              onClick={onOpenNewHbl}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
+            >
+              <FileText className="w-3.5 h-3.5 text-[#E88B2A]" />
+              <span>HBL</span>
+            </button>
+          )}
+          {onOpenNewDo && canAccessModule(currentUser.role, 'delivery_orders') && (
             <button
               onClick={onOpenNewDo}
               className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
@@ -186,13 +191,15 @@ export const Header: React.FC<HeaderProps> = ({
               <span>DO</span>
             </button>
           )}
-          <button
-            onClick={onOpenNewInvoice}
-            className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
-          >
-            <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Invoice</span>
-          </button>
+          {canAccessModule(currentUser.role, 'invoicing') && (
+            <button
+              onClick={onOpenNewInvoice}
+              className="flex items-center gap-1 px-2.5 py-1 text-xs font-medium rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors whitespace-nowrap"
+            >
+              <DollarSign className="w-3.5 h-3.5 text-emerald-400" />
+              <span>Invoice</span>
+            </button>
+          )}
         </div>
         )}
 
@@ -258,8 +265,8 @@ export const Header: React.FC<HeaderProps> = ({
           )}
         </div>
 
-        {/* Unified Approvals Queue Gatekeeper */}
-        {onOpenApprovals && (
+        {/* Unified Approvals Queue Gatekeeper (Super Admin / Operations / Finance only) */}
+        {onOpenApprovals && (currentUser.role === 'super_admin' || currentUser.role === 'operations' || currentUser.role === 'finance') && (
           <button
             onClick={onOpenApprovals}
             className="flex items-center gap-1.5 px-2.5 py-1 text-xs font-medium rounded-lg bg-[#16263F] border border-[#26395A] hover:border-amber-500/50 hover:bg-[#1D3251] text-[#F4EFE6] transition-colors"
@@ -378,20 +385,22 @@ export const Header: React.FC<HeaderProps> = ({
                   </div>
                 </button>
 
-                <button
-                  onClick={() => {
-                    setShowAccountMenu(false);
-                    setActiveView('settings');
-                    setViewParam(undefined);
-                  }}
-                  className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-[#F4EFE6] hover:bg-[#16263F] transition-colors text-left group cursor-pointer"
-                >
-                  <Settings className="w-4 h-4 text-sky-400 shrink-0" />
-                  <div className="flex-1">
-                    <span className="font-semibold block">Tenant Firm & System Settings</span>
-                    <span className="text-[10px] text-[#A8A299]">GST, Bank accounts, API tokens, numbering</span>
-                  </div>
-                </button>
+                {canAccessModule(currentUser.role, 'settings') && (
+                  <button
+                    onClick={() => {
+                      setShowAccountMenu(false);
+                      setActiveView('settings');
+                      setViewParam(undefined);
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-xs text-[#F4EFE6] hover:bg-[#16263F] transition-colors text-left group cursor-pointer"
+                  >
+                    <Settings className="w-4 h-4 text-sky-400 shrink-0" />
+                    <div className="flex-1">
+                      <span className="font-semibold block">Tenant Firm & System Settings</span>
+                      <span className="text-[10px] text-[#A8A299]">GST, Bank accounts, API tokens, numbering</span>
+                    </div>
+                  </button>
+                )}
               </div>
 
               {/* Quick Settings Section */}
