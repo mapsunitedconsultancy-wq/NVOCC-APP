@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
+import { canAccessModule } from '../../utils/rbac';
 import {
   Ship,
   TrendingUp,
@@ -357,22 +358,24 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            onClick={() => { setActiveView('shipments'); }}
-            className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
-          >
-            <Ship className="w-3.5 h-3.5 text-[#E88B2A] shrink-0" />
-            <span>All Shipments ({shipments.length})</span>
-          </button>
-          <button
-            onClick={onOpenNewShipment}
-            className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
-          >
-            <Plus className="w-4 h-4 stroke-[3] shrink-0" />
-            <span>New Booking</span>
-          </button>
-        </div>
+        {canAccessModule(currentUser.role, 'shipments') && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
+            <button
+              onClick={() => { setActiveView('shipments'); }}
+              className="flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+            >
+              <Ship className="w-3.5 h-3.5 text-[#E88B2A] shrink-0" />
+              <span>All Shipments ({shipments.length})</span>
+            </button>
+            <button
+              onClick={onOpenNewShipment}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+            >
+              <Plus className="w-4 h-4 stroke-[3] shrink-0" />
+              <span>New Booking</span>
+            </button>
+          </div>
+        )}
       </div>
 
       {/* 2. Today's Priority Strip (Item 2) */}
@@ -388,7 +391,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
           {/* Priority 1: Cutoffs */}
           <div 
-            onClick={() => { setActiveView('shipments'); setViewParam('MAPS-240345'); }}
+            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('MAPS-240345'); } }}
             className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
             <Clock className="w-3.5 h-3.5 text-rose-400 animate-pulse shrink-0" />
@@ -398,7 +401,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           {/* Priority 2: Pending LEO */}
           <div 
-            onClick={() => { setActiveView('shipments'); setViewParam('filter:active'); }}
+            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('filter:active'); } }}
             className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
             <FileCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
@@ -408,7 +411,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           {/* Priority 3: Delayed Vessel */}
           <div 
-            onClick={() => { setActiveView('shipments'); setViewParam('filter:delayed'); }}
+            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('filter:delayed'); } }}
             className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
@@ -422,7 +425,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 2xl:grid-cols-6 gap-3">
         {/* KPI 1 */}
         <div
-          onClick={() => { setActiveView('shipments'); setViewParam('filter:active'); }}
+          onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('filter:active'); } }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
           <div className="flex items-center justify-between gap-1 text-[#A8A299]">
@@ -440,7 +443,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
         {/* KPI 2: Container Control Module 16 */}
         <div
-          onClick={() => setActiveView('container_control')}
+          onClick={() => { if (canAccessModule(currentUser.role, 'container_control')) setActiveView('container_control'); }}
           className="bg-[#0F1D33] border border-teal-800/60 rounded-xl p-3 hover:border-teal-400 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-teal-950/25 min-w-0"
         >
           <div className="flex items-center justify-between gap-1 text-teal-300">
@@ -465,7 +468,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
         {/* KPI 3: At-Risk Containers with ₹ Value at Risk (Item 3) */}
         <div
-          onClick={() => { setActiveView('container_control'); }}
+          onClick={() => { if (canAccessModule(currentUser.role, 'container_control')) setActiveView('container_control'); }}
           className="bg-[#0F1D33] border border-rose-800/50 rounded-xl p-3 hover:border-rose-600 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-rose-950/20 min-w-0"
         >
           <div className="flex items-center justify-between gap-1 text-rose-300">
@@ -487,7 +490,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
         {/* KPI 4 */}
         <div
-          onClick={() => { setActiveView('reports'); setViewParam('tab:revenue'); }}
+          onClick={() => { if (canAccessModule(currentUser.role, 'reports')) { setActiveView('reports'); setViewParam('tab:revenue'); } }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
           <div className="flex items-center justify-between gap-1 text-[#A8A299]">
@@ -507,7 +510,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
         {/* KPI 5 */}
         <div
-          onClick={() => { setActiveView('invoicing'); setViewParam('filter:pending'); }}
+          onClick={() => { if (canAccessModule(currentUser.role, 'invoicing')) { setActiveView('invoicing'); setViewParam('filter:pending'); } }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
           <div className="flex items-center justify-between gap-1 text-[#A8A299]">
@@ -525,7 +528,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
         {/* KPI 6 */}
         <div
-          onClick={() => setActiveView('reports')}
+          onClick={() => { if (canAccessModule(currentUser.role, 'reports')) setActiveView('reports'); }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
         >
           <div className="flex items-center justify-between gap-1 text-[#A8A299]">
@@ -731,43 +734,51 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               Quick Actions
             </h3>
             <div className="grid grid-cols-2 gap-2.5">
-              <button
-                onClick={onOpenNewShipment}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg text-left transition-colors group min-w-0"
-              >
-                <Plus className="w-4 h-4 text-[#E88B2A] mb-1 group-hover:scale-110 transition-transform" />
-                <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Shipment</span>
-                <span className="block text-[10px] text-[#A8A299] mt-0.5">Booking wizard</span>
-              </button>
+              {canAccessModule(currentUser.role, 'shipments') && (
+                <button
+                  onClick={onOpenNewShipment}
+                  className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg text-left transition-colors group min-w-0"
+                >
+                  <Plus className="w-4 h-4 text-[#E88B2A] mb-1 group-hover:scale-110 transition-transform" />
+                  <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Shipment</span>
+                  <span className="block text-[10px] text-[#A8A299] mt-0.5">Booking wizard</span>
+                </button>
+              )}
 
-              <button
-                onClick={onOpenNewHbl}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg text-left transition-colors group min-w-0"
-              >
-                <FileText className="w-4 h-4 text-[#E88B2A] mb-1 group-hover:scale-110 transition-transform" />
-                <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ New HBL</span>
-                <span className="block text-[10px] text-[#A8A299] mt-0.5">3-Original draft</span>
-              </button>
+              {canAccessModule(currentUser.role, 'hbl') && (
+                <button
+                  onClick={onOpenNewHbl}
+                  className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg text-left transition-colors group min-w-0"
+                >
+                  <FileText className="w-4 h-4 text-[#E88B2A] mb-1 group-hover:scale-110 transition-transform" />
+                  <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ New HBL</span>
+                  <span className="block text-[10px] text-[#A8A299] mt-0.5">3-Original draft</span>
+                </button>
+              )}
 
-              <button
-                onClick={onOpenNewQuote}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-emerald-400/50 rounded-lg text-left transition-colors group min-w-0"
-              >
-                <TrendingUp className="w-4 h-4 text-emerald-400 mb-1 group-hover:scale-110 transition-transform" />
-                <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ New Quote</span>
-                <span className="block text-[10px] text-[#A8A299] mt-0.5">Quote pipeline</span>
-              </button>
+              {canAccessModule(currentUser.role, 'quotation_pipeline') && (
+                <button
+                  onClick={onOpenNewQuote}
+                  className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-emerald-400/50 rounded-lg text-left transition-colors group min-w-0"
+                >
+                  <TrendingUp className="w-4 h-4 text-emerald-400 mb-1 group-hover:scale-110 transition-transform" />
+                  <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ New Quote</span>
+                  <span className="block text-[10px] text-[#A8A299] mt-0.5">Quote pipeline</span>
+                </button>
+              )}
 
-              <button
-                onClick={onOpenNewInvoice}
-                className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-sky-400/50 rounded-lg text-left transition-colors group min-w-0"
-              >
-                <DollarSign className="w-4 h-4 text-sky-400 mb-1 group-hover:scale-110 transition-transform" />
-                <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Invoice</span>
-                <span className="block text-[10px] text-[#A8A299] mt-0.5">GST compliant</span>
-              </button>
+              {canAccessModule(currentUser.role, 'invoicing') && (
+                <button
+                  onClick={onOpenNewInvoice}
+                  className="p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-sky-400/50 rounded-lg text-left transition-colors group min-w-0"
+                >
+                  <DollarSign className="w-4 h-4 text-sky-400 mb-1 group-hover:scale-110 transition-transform" />
+                  <span className="block text-xs font-semibold text-[#F4EFE6] leading-tight">+ Invoice</span>
+                  <span className="block text-[10px] text-[#A8A299] mt-0.5">GST compliant</span>
+                </button>
+              )}
 
-              {onOpenNewDo && (
+              {onOpenNewDo && canAccessModule(currentUser.role, 'delivery_orders') && (
                 <button
                   onClick={onOpenNewDo}
                   className="col-span-2 p-2.5 bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] hover:border-teal-400/50 rounded-lg flex items-center justify-between transition-colors group min-w-0"
@@ -1182,16 +1193,18 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               </span>
             </div>
 
-            <button
-              onClick={() => {
-                setActiveView(aiInsights[aiCardIndex].view);
-                showToast('success', 'Insight Action Triggered', aiInsights[aiCardIndex].title);
-              }}
-              className="w-full py-1.5 px-3 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md flex items-center justify-center gap-1.5"
-            >
-              <span>{aiInsights[aiCardIndex].action}</span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            {canAccessModule(currentUser.role, aiInsights[aiCardIndex].view) && (
+              <button
+                onClick={() => {
+                  setActiveView(aiInsights[aiCardIndex].view);
+                  showToast('success', 'Insight Action Triggered', aiInsights[aiCardIndex].title);
+                }}
+                className="w-full py-1.5 px-3 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md flex items-center justify-center gap-1.5"
+              >
+                <span>{aiInsights[aiCardIndex].action}</span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+            )}
           </div>
         </div>
 

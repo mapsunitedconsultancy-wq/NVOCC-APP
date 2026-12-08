@@ -27,6 +27,7 @@ import {
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
+import { canAccessModule } from '../../utils/rbac';
 
 interface AccountSettingsModalProps {
   isOpen: boolean;
@@ -142,18 +143,20 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           </div>
 
           <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                setActiveView('settings');
-              }}
-              className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] text-[11px] font-semibold transition-colors"
-              title="Edit Legal Name, Brand / Trade Name, GSTIN, Branding & Bank Accounts"
-            >
-              <Settings className="w-3.5 h-3.5 text-[#E88B2A]" />
-              <span>Tenant Firm &amp; System Settings</span>
-            </button>
+            {canAccessModule(currentUser.role, 'settings') && (
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  setActiveView('settings');
+                }}
+                className="hidden sm:flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] text-[11px] font-semibold transition-colors"
+                title="Edit Legal Name, Brand / Trade Name, GSTIN, Branding & Bank Accounts"
+              >
+                <Settings className="w-3.5 h-3.5 text-[#E88B2A]" />
+                <span>Tenant Firm &amp; System Settings</span>
+              </button>
+            )}
             <button
               onClick={onClose}
               className="p-1.5 rounded-lg text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#16263F] transition-colors"

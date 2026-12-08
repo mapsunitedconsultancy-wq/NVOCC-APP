@@ -13,6 +13,7 @@ import {
   X
 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
+import { canAccessModule } from '../../utils/rbac';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -38,6 +39,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
     invoices,
     parties,
     documents,
+    currentUser,
     setActiveView,
     setViewParam
   } = useApp();
@@ -154,7 +156,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         category: 'party',
         badge: p.type,
         badgeColor: 'bg-sky-950 text-sky-300 border-sky-800',
-        route: { view: 'parties', param: p.id }
+        route: { view: 'crm', param: p.id }
       });
     }
   });
@@ -181,8 +183,9 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
     }
   });
 
-  // Filter by active category tab
+  // Filter by role permissions & active category tab
   const filteredResults = allItems
+    .filter(item => canAccessModule(currentUser?.role, item.route.view))
     .filter(item => (selectedCategory === 'all' ? true : item.category === selectedCategory))
     .slice(0, 15);
 
