@@ -20,12 +20,16 @@ import {
 } from 'lucide-react';
 
 export const ChaTrackerPage: React.FC = () => {
-  const { chaJobs, addChaJob, updateChaJob, showToast } = useApp();
+  const { chaJobs, addChaJob, updateChaJob, showToast, viewParam, setViewParam, setActiveView } = useApp();
 
   const [selectedJob, setSelectedJob] = useState<ChaJob | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStage, setFilterStage] = useState<string>('ALL');
   const [showNewJobModal, setShowNewJobModal] = useState(false);
+
+  const activeDetailJob = viewParam && !viewParam.startsWith('filter:')
+    ? (chaJobs.find(j => j.id === viewParam || j.shippingBillNumber === viewParam) || selectedJob)
+    : selectedJob;
 
   // New Job state
   const [shipmentId, setShipmentId] = useState('MAPS-240345');
@@ -171,12 +175,15 @@ export const ChaTrackerPage: React.FC = () => {
       </div>
 
       {/* Detail or Table View */}
-      {selectedJob ? (
+      {activeDetailJob ? (
         <div className="space-y-4">
-          <div className="flex items-center justify-between bg-[#16263F] border border-[#26395A] rounded-xl p-3 sm:p-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#16263F] border border-[#26395A] rounded-xl p-3 sm:p-4">
             <div className="flex items-center gap-3">
               <button
-                onClick={() => setSelectedJob(null)}
+                onClick={() => {
+                  setSelectedJob(null);
+                  setViewParam(undefined);
+                }}
                 className="p-1.5 rounded-lg bg-[#0F1D33] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A]"
               >
                 &larr; Back
@@ -184,25 +191,46 @@ export const ChaTrackerPage: React.FC = () => {
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-base font-bold text-[#F4EFE6] font-mono">
-                    Shipping Bill: {selectedJob.shippingBillNumber}
+                    Shipping Bill: {activeDetailJob.shippingBillNumber}
                   </h2>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-950 text-emerald-300 border border-emerald-800">
-                    {selectedJob.currentStage}
+                    {activeDetailJob.currentStage}
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  CHA: <strong className="text-[#F4EFE6]">{selectedJob.chaName}</strong> ({selectedJob.chaContact}) &bull; HBL: <strong className="text-[#E88B2A]">{selectedJob.hblNumber}</strong> &bull; SB Date: {selectedJob.shippingBillDate}
+                  CHA: <strong className="text-[#F4EFE6]">{activeDetailJob.chaName}</strong> ({activeDetailJob.chaContact}) &bull; HBL: <strong className="text-[#E88B2A]">{activeDetailJob.hblNumber}</strong> &bull; SB Date: {activeDetailJob.shippingBillDate}
                 </p>
               </div>
             </div>
 
-            <div className="flex items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2">
+              {activeDetailJob.shipmentId && (
+                <button
+                  onClick={() => {
+                    setViewParam(activeDetailJob.shipmentId);
+                    setActiveView('shipments');
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-semibold text-xs"
+                >
+                  <ExternalLink className="w-3.5 h-3.5 text-[#E88B2A]" />
+                  <span>Open Shipment ({activeDetailJob.shipmentId})</span>
+                </button>
+              )}
+              <a
+                href="https://enquiry.icegate.gov.in/enquiryatices/sbTrack"
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1D3251] border border-[#26395A] text-emerald-400 font-semibold text-xs"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>ICEGATE Portal</span>
+              </a>
               <button
-                onClick={() => handleIcegateCheck(selectedJob)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-sky-400 font-semibold text-xs"
+                onClick={() => handleIcegateCheck(activeDetailJob)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Live ICEGATE Query</span>
+                <span>Check Live on ICEGATE</span>
               </button>
             </div>
           </div>
@@ -210,18 +238,18 @@ export const ChaTrackerPage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-1">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">Duty Status</span>
-              <p className="text-sm font-bold text-[#F4EFE6]">{selectedJob.dutyStatus}</p>
-              <span className="text-[10px] text-[#A8A299] font-mono block">Paid: ₹{selectedJob.dutyPaidAmountINR}</span>
+              <p className="text-sm font-bold text-[#F4EFE6]">{activeDetailJob.dutyStatus}</p>
+              <span className="text-[10px] text-[#A8A299] font-mono block">Paid: ₹{activeDetailJob.dutyPaidAmountINR}</span>
             </div>
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-1">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">Export Incentive Scheme</span>
-              <p className="text-sm font-bold text-purple-400">{selectedJob.scheme}</p>
-              <span className="text-[10px] text-[#A8A299] font-mono block">Ref: {selectedJob.schemeReference || 'N/A'}</span>
+              <p className="text-sm font-bold text-purple-400">{activeDetailJob.scheme}</p>
+              <span className="text-[10px] text-[#A8A299] font-mono block">Ref: {activeDetailJob.schemeReference || 'N/A'}</span>
             </div>
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-1">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">ICEGATE Status</span>
-              <p className="text-sm font-bold text-emerald-400">{selectedJob.icegateStatus}</p>
-              <span className="text-[10px] text-[#A8A299] block">Checked: {selectedJob.lastCheckedIcegateAt || 'Recently'}</span>
+              <p className="text-sm font-bold text-emerald-400">{activeDetailJob.icegateStatus}</p>
+              <span className="text-[10px] text-[#A8A299] block">Checked: {activeDetailJob.lastCheckedIcegateAt || 'Recently'}</span>
             </div>
           </div>
         </div>
@@ -272,7 +300,14 @@ export const ChaTrackerPage: React.FC = () => {
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
                   {filteredJobs.map(job => (
-                    <tr key={job.id} className="hover:bg-[#16263F]/50 transition-colors">
+                    <tr
+                      key={job.id}
+                      onClick={() => {
+                        setSelectedJob(job);
+                        setViewParam(job.id || job.shippingBillNumber);
+                      }}
+                      className="hover:bg-[#16263F]/50 transition-colors cursor-pointer"
+                    >
                       <td className="p-3.5 font-mono">
                         <span className="font-bold text-[#E88B2A] block">{job.shippingBillNumber}</span>
                         <span className="text-[10px] text-[#A8A299] block">{job.icegateStatus}</span>
@@ -313,7 +348,7 @@ export const ChaTrackerPage: React.FC = () => {
                         </span>
                       </td>
 
-                      <td className="p-3.5 text-right">
+                      <td onClick={e => e.stopPropagation()} className="p-3.5 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => handleIcegateCheck(job)}
@@ -324,7 +359,10 @@ export const ChaTrackerPage: React.FC = () => {
                             <span>Check</span>
                           </button>
                           <button
-                            onClick={() => setSelectedJob(job)}
+                            onClick={() => {
+                              setSelectedJob(job);
+                              setViewParam(job.id || job.shippingBillNumber);
+                            }}
                             className="px-2.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
                           >
                             Details

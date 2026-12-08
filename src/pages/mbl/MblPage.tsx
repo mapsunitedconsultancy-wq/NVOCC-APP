@@ -23,14 +23,16 @@ import {
   MessageSquare,
   RefreshCw,
   LayoutGrid,
-  Table as TableIcon
+  Table as TableIcon,
+  ArrowLeft,
+  Eye
 } from 'lucide-react';
 import { formatUSD } from '../../utils/formatters';
 import { RecordMblModal } from './RecordMblModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
 export const MblPage: React.FC = () => {
-  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls } = useApp();
+  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, viewParam, setViewParam, setActiveView } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -41,6 +43,10 @@ export const MblPage: React.FC = () => {
   const [reconcileMbl, setReconcileMbl] = useState<MBL | null>(null);
   const [ediMbl, setEdiMbl] = useState<MBL | null>(null);
   const [selectedMblForWa, setSelectedMblForWa] = useState<MBL | null>(null);
+
+  const detailMbl = viewParam && !viewParam.startsWith('filter:')
+    ? mbls.find(m => m.id === viewParam || m.mblNumber === viewParam)
+    : null;
 
   // Filtered MBL list
   const filteredMbls = mbls.filter(m => {
@@ -145,6 +151,126 @@ export const MblPage: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
+      {viewParam && !viewParam.startsWith('filter:') ? (
+        !detailMbl ? (
+          <div className="p-8 text-center text-xs bg-[#0F1D33] border border-[#26395A] rounded-xl">
+            <p className="text-rose-400 font-semibold">Master Bill of Lading not found: {viewParam}</p>
+            <button
+              onClick={() => setViewParam(undefined)}
+              className="mt-3 px-4 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold"
+            >
+              Back to MBL Operations
+            </button>
+          </div>
+        ) : (() => {
+          const matchingHbls = hbls.filter(h => h.mblNumber === detailMbl.mblNumber || detailMbl.linkedHbls.includes(h.hblNumber));
+          return (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+                <div>
+                  <button
+                    onClick={() => setViewParam(undefined)}
+                    className="flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] transition-colors mb-1.5"
+                  >
+                    <ArrowLeft className="w-3.5 h-3.5" /> Back to MBL Operations
+                  </button>
+                  <div className="flex flex-wrap items-center gap-2.5">
+                    <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
+                      {detailMbl.mblNumber}
+                    </h1>
+                    {getCarrierBadge(detailMbl.carrierName)}
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusBadge(detailMbl.status)}`}>
+                      {detailMbl.status}
+                    </span>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    onClick={() => setReconcileMbl(detailMbl)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] font-semibold"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
+                    Audit HBLs
+                  </button>
+                  <button
+                    onClick={() => setEdiMbl(detailMbl)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-400 border border-[#26395A] font-semibold"
+                  >
+                    <Radio className="w-3.5 h-3.5" />
+                    EDI Telemetry
+                  </button>
+                  <button
+                    onClick={() => setSelectedMblForWa(detailMbl)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-semibold"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    WhatsApp
+                  </button>
+                  <button
+                    onClick={() => setActivePrintDoc({ type: 'MBL', data: detailMbl })}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold shadow-md"
+                  >
+                    <Printer className="w-3.5 h-3.5" />
+                    View / Print MBL PDF
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
+                  <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Carrier Contract &amp; Vessel</span>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Carrier:</span><span className="text-[#F4EFE6] font-bold">{detailMbl.carrierName}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Booking Ref:</span><span className="text-[#F4EFE6]">{detailMbl.carrierBookingRef}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Vessel / Voy:</span><span className="text-[#F4EFE6] font-bold">{detailMbl.vesselVoyage}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Freight (USD):</span><span className="text-emerald-400 font-bold">{formatUSD(detailMbl.freightAmountUSD)} ({detailMbl.paymentStatus})</span></div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
+                  <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Routing &amp; Schedule</span>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POL:</span><span className="text-emerald-400 font-bold">{detailMbl.pol}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POD:</span><span className="text-sky-400 font-bold">{detailMbl.pod}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">ETD:</span><span className="text-[#F4EFE6]">{detailMbl.etd}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">ETA:</span><span className="text-[#F4EFE6]">{detailMbl.eta}</span></div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Slot Containers ({detailMbl.containerNumbers.length})</span>
+                  <p className="font-mono text-[#F4EFE6]">{detailMbl.totalTeu} TEU • {(detailMbl.totalWeightKg || 0).toLocaleString()} KG</p>
+                  <div className="flex flex-wrap gap-1.5 pt-1">
+                    {detailMbl.containerNumbers.map(c => (
+                      <span key={c} className="px-2 py-0.5 rounded bg-[#16263F] border border-[#26395A] font-mono text-[11px] text-[#E88B2A]">{c}</span>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
+                <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
+                  Consolidated House Bills of Lading ({matchingHbls.length || detailMbl.linkedHbls.length})
+                </span>
+                <div className="flex flex-wrap gap-2">
+                  {detailMbl.linkedHbls.map(hblNo => (
+                    <button
+                      key={hblNo}
+                      onClick={() => {
+                        setViewParam(hblNo);
+                        setActiveView('hbl');
+                      }}
+                      className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] border border-amber-800/60 text-[#E88B2A] font-mono font-bold flex items-center gap-1.5"
+                    >
+                      <FileText className="w-3.5 h-3.5" />
+                      <span>{hblNo}</span>
+                      <ExternalLink className="w-3 h-3 text-[#A8A299]" />
+                    </button>
+                  ))}
+                </div>
+              </div>
+            </div>
+          );
+        })()
+      ) : (
+        <>
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
@@ -287,7 +413,8 @@ export const MblPage: React.FC = () => {
           {filteredMbls.map(mbl => (
             <div
               key={mbl.id}
-              className="bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/50 transition-all rounded-xl p-4 space-y-3.5 shadow-sm flex flex-col justify-between"
+              onClick={() => setViewParam(mbl.id || mbl.mblNumber)}
+              className="bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/60 transition-all rounded-xl p-4 space-y-3.5 shadow-sm flex flex-col justify-between cursor-pointer"
             >
               <div>
                 {/* Header Row */}
@@ -373,7 +500,7 @@ export const MblPage: React.FC = () => {
               </div>
 
               {/* Action Buttons */}
-              <div className="pt-3 border-t border-[#1C2D4A] space-y-2">
+              <div onClick={e => e.stopPropagation()} className="pt-3 border-t border-[#1C2D4A] space-y-2">
                 <div className="flex items-center justify-between gap-1.5">
                   <button
                     onClick={() => setActivePrintDoc({ type: 'MBL', data: mbl })}
@@ -382,6 +509,14 @@ export const MblPage: React.FC = () => {
                   >
                     <Printer className="w-3.5 h-3.5" />
                     <span>View / Print MBL</span>
+                  </button>
+
+                  <button
+                    onClick={() => setViewParam(mbl.id || mbl.mblNumber)}
+                    className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
+                    title="Open MBL Detail View"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
                   </button>
 
                   <button
@@ -459,7 +594,11 @@ export const MblPage: React.FC = () => {
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 {filteredMbls.map(mbl => (
-                  <tr key={mbl.id} className="hover:bg-[#16263F]/50 transition-colors">
+                  <tr
+                    key={mbl.id}
+                    onClick={() => setViewParam(mbl.id || mbl.mblNumber)}
+                    className="hover:bg-[#16263F]/50 transition-colors cursor-pointer"
+                  >
                     <td className="p-3 font-bold text-[#E88B2A]">
                       {mbl.mblNumber}
                       <span className="text-[10px] text-[#A8A299] font-normal block font-sans">
@@ -500,7 +639,7 @@ export const MblPage: React.FC = () => {
                       </span>
                     </td>
 
-                    <td className="p-3 text-right">
+                    <td onClick={e => e.stopPropagation()} className="p-3 text-right">
                       <div className="flex items-center justify-end gap-1.5 font-sans">
                         <button
                           onClick={() => setReconcileMbl(mbl)}
@@ -524,6 +663,8 @@ export const MblPage: React.FC = () => {
             </table>
           </div>
         </div>
+      )}
+        </>
       )}
 
       {/* ══════════════════════════════════════════════════════════════════════════

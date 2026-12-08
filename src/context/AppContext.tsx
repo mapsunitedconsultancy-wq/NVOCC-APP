@@ -543,7 +543,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const setActiveView = useCallback((action: string | ((prev: string) => string)) => {
     setActiveViewState(prev => {
       const nextView = typeof action === 'function' ? action(prev) : action;
-      if (nextView !== prev && nextView !== 'shipments' && nextView !== 'public_tracking' && nextView !== 'ccontrol_public') {
+      const detailViews = ['shipments', 'public_tracking', 'ccontrol_public', 'hbl', 'delivery_orders', 'mbl', 'invoicing', 'crm', 'cha_tracker'];
+      if (nextView !== prev && !detailViews.includes(nextView)) {
         setViewParamState(undefined);
       }
       return nextView;
@@ -1157,12 +1158,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     })();
     const mergedRaw = [...(raw || []), ...PHASE3_SAILING_HBLS];
     const seen = new Set<string>();
-    return mergedRaw.filter((item: HBL) => {
-      const key = item.id || item.hblNumber;
-      if (!key || seen.has(key)) return false;
-      seen.add(key);
-      return true;
-    });
+    return mergedRaw
+      .filter((item: HBL) => {
+        const key = item.id || item.hblNumber;
+        if (!key || seen.has(key)) return false;
+        seen.add(key);
+        return true;
+      })
+      .map((item: HBL) => {
+        const cntrs = item.containers || [];
+        if (cntrs.length > 0 && (!item.measurementCbm || Number(item.measurementCbm) <= 0)) {
+          const normalizedContainers = cntrs.map((c: any) => {
+            if (c.volumeCbm && Number(c.volumeCbm) > 0) return c;
+            const upper = String(c.containerType || '').toUpperCase();
+            const minCbm = upper.includes('45') ? 86 : upper.includes('40') && upper.includes('HC') ? 68 : upper.includes('40') ? 67 : 33;
+            return { ...c, volumeCbm: minCbm };
+          });
+          const totalCbm = Number(normalizedContainers.reduce((sum: number, c: any) => sum + (Number(c.volumeCbm) || 0), 0).toFixed(1));
+          return { ...item, containers: normalizedContainers, measurementCbm: totalCbm };
+        }
+        return item;
+      });
   });
 
   const [mbls, setMbls] = useState<MBL[]>(() => {
@@ -1259,7 +1275,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Delivery Orders, SRRs, Export Manifests State
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrderItem[]>(() => {
     const local = localStorage.getItem('maps_delivery_orders');
-    return local ? JSON.parse(local) : MOCK_DELIVERY_ORDERS;
+    if (!local) return MOCK_DELIVERY_ORDERS;
+    try {
+      const parsed: DeliveryOrderItem[] = JSON.parse(local);
+      const now = getSystemDate();
+      const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+      return parsed.map(item => {
+        if (item.status === 'Issued' && item.id?.startsWith('do-')) {
+          const mockSeed = MOCK_DELIVERY_ORDERS.find(m => m.id === item.id);
+          const parsedValid = new Date(item.validTillDate).getTime();
+          if (mockSeed && (!Number.isFinite(parsedValid) || parsedValid < todayStart)) {
+            return { ...item, validTillDate: mockSeed.validTillDate };
+          }
+        }
+        return item;
+      });
+    } catch {
+      return MOCK_DELIVERY_ORDERS;
+    }
   });
 
   const [srrs, setSrrs] = useState<SpecialRateRequest[]>(() => {
@@ -1273,15 +1306,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    localStorage.setItem('maps_delivery_orders', JSON.stringify(deliveryOrders));
+    try { localStorage.setItem('maps_delivery_orders', JSON.stringify(deliveryOrders)); } catch {}
   }, [deliveryOrders]);
 
   useEffect(() => {
-    localStorage.setItem('maps_srrs', JSON.stringify(srrs));
+    try { localStorage.setItem('maps_srrs', JSON.stringify(srrs)); } catch {}
   }, [srrs]);
 
   useEffect(() => {
-    localStorage.setItem('maps_manifests', JSON.stringify(exportManifests));
+    try { localStorage.setItem('maps_manifests', JSON.stringify(exportManifests)); } catch {}
   }, [exportManifests]);
 
   const addDeliveryOrder = (doItem: DeliveryOrderItem) => {

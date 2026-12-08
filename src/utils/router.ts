@@ -72,8 +72,10 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/intelligence': 'intelligence',
   '/export-manifest': 'export_manifest',
   '/export_manifest': 'export_manifest',
+  '/egm': 'export_manifest',
   '/import-manifest': 'import_manifest',
   '/import_manifest': 'import_manifest',
+  '/igm': 'import_manifest',
   '/shipping-instructions': 'shipping_instructions',
   '/shipping_instructions': 'shipping_instructions',
   '/cha-tracker': 'cha_tracker',
@@ -88,11 +90,16 @@ export const PATH_TO_VIEW: Record<string, string> = {
   '/payables': 'payables',
   '/vendor-bills': 'payables',
   '/sailing-hub': 'sailing_hub',
+  '/sailing-schedule': 'sailing_hub',
   '/vessels': 'sailing_hub',
   '/tdr': 'tdr',
   '/onboard-list': 'tdr',
   '/arrival-notices': 'arrival_notices',
+  '/arrival-notice': 'arrival_notices',
   '/cargo-manifest': 'cargo_manifest',
+  '/containers': 'container_control',
+  '/document-vault': 'vault',
+  '/quotations': 'quotation_pipeline',
   '/track': 'tracking_hub',
   '/tracking': 'tracking_hub',
   '/public-tracking': 'tracking_hub',
@@ -112,6 +119,24 @@ export function getPathForView(view: string, param?: string): string {
   // Parameterized routes
   if (view === 'shipments' && param && !param.startsWith('filter:')) {
     return `/shipments/${encodeURIComponent(param)}`;
+  }
+  if (view === 'hbl' && param && !param.startsWith('filter:')) {
+    return `/hbl/${encodeURIComponent(param)}`;
+  }
+  if (view === 'delivery_orders' && param && !param.startsWith('filter:')) {
+    return `/delivery-orders/${encodeURIComponent(param)}`;
+  }
+  if (view === 'mbl' && param && !param.startsWith('filter:')) {
+    return `/mbl/${encodeURIComponent(param)}`;
+  }
+  if (view === 'invoicing' && param && !param.startsWith('filter:')) {
+    return `/invoices/${encodeURIComponent(param)}`;
+  }
+  if (view === 'crm' && param && !param.startsWith('filter:')) {
+    return `/crm/${encodeURIComponent(param)}`;
+  }
+  if (view === 'cha_tracker' && param && !param.startsWith('filter:')) {
+    return `/customs/${encodeURIComponent(param)}`;
   }
   if (view === 'public_tracking' && param) {
     return `/tracking/${encodeURIComponent(param)}`;
@@ -133,6 +158,42 @@ export function getViewForPath(pathname: string): RouteInfo {
   const shipmentMatch = cleanPath.match(/^\/shipments\/(.+)$/);
   if (shipmentMatch) {
     return { view: 'shipments', param: decodeURIComponent(shipmentMatch[1]) };
+  }
+
+  // Check sub-routes: /hbl/:id
+  const hblMatch = cleanPath.match(/^\/hbl\/(.+)$/i);
+  if (hblMatch) {
+    return { view: 'hbl', param: decodeURIComponent(hblMatch[1]) };
+  }
+
+  // Check sub-routes: /delivery-orders/:id or /delivery_orders/:id
+  const doMatch = cleanPath.match(/^\/(?:delivery-orders|delivery_orders)\/(.+)$/i);
+  if (doMatch) {
+    return { view: 'delivery_orders', param: decodeURIComponent(doMatch[1]) };
+  }
+
+  // Check sub-routes: /mbl/:id
+  const mblMatch = cleanPath.match(/^\/mbl\/(.+)$/i);
+  if (mblMatch) {
+    return { view: 'mbl', param: decodeURIComponent(mblMatch[1]) };
+  }
+
+  // Check sub-routes: /invoices/:id, /invoicing/:id, /billing/:id
+  const invoiceMatch = cleanPath.match(/^\/(?:invoices|invoicing|billing)\/(.+)$/i);
+  if (invoiceMatch) {
+    return { view: 'invoicing', param: decodeURIComponent(invoiceMatch[1]) };
+  }
+
+  // Check sub-routes: /crm/:id or /parties/:id
+  const crmMatch = cleanPath.match(/^\/(?:crm|parties)\/(.+)$/i);
+  if (crmMatch) {
+    return { view: 'crm', param: decodeURIComponent(crmMatch[1]) };
+  }
+
+  // Check sub-routes: /customs/:id, /cha-tracker/:id, /cha_tracker/:id
+  const customsMatch = cleanPath.match(/^\/(?:customs|cha-tracker|cha_tracker)\/(.+)$/i);
+  if (customsMatch) {
+    return { view: 'cha_tracker', param: decodeURIComponent(customsMatch[1]) };
   }
 
   // Check sub-routes: /track/:id or /tracking/:id

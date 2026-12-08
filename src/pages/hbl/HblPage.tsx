@@ -14,7 +14,9 @@ import {
   Boxes,
   ChevronDown,
   Ship,
-  MapPin
+  MapPin,
+  ArrowLeft,
+  ExternalLink
 } from 'lucide-react';
 import { formatUSD } from '../../utils/formatters';
 import { getSystemDateISO } from '../../utils/systemClock';
@@ -25,13 +27,17 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls, updateHBL, setActivePrintDoc, showToast, firmDetails } = useApp();
+  const { hbls, updateHBL, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedHblForWa, setSelectedHblForWa] = useState<HBL | null>(null);
   const [viewParticularsHbl, setViewParticularsHbl] = useState<HBL | null>(null);
   const [expandedHblId, setExpandedHblId] = useState<string | null>(null);
+
+  const detailHbl = viewParam && !viewParam.startsWith('filter:')
+    ? hbls.find(h => h.id === viewParam || h.hblNumber === viewParam)
+    : null;
 
   const rawFilteredHbls = hbls.filter(h => {
     const matchSearch =
@@ -72,6 +78,193 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     a.click();
     showToast('success', 'Manifest Exported', 'HBL Cargo Manifest CSV saved to your computer.');
   };
+
+  if (viewParam && !viewParam.startsWith('filter:')) {
+    if (!detailHbl) {
+      return (
+        <div className="p-8 text-center text-xs bg-[#0F1D33] border border-[#26395A] rounded-xl">
+          <p className="text-rose-400 font-semibold">House Bill of Lading not found: {viewParam}</p>
+          <button
+            onClick={() => setViewParam(undefined)}
+            className="mt-3 px-4 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold"
+          >
+            Back to HBL Register
+          </button>
+        </div>
+      );
+    }
+
+    const detailContainers = detailHbl.containers && detailHbl.containers.length > 0
+      ? detailHbl.containers
+      : [{
+          containerNumber: detailHbl.containerAndSeals?.split('\n')[0] || 'CONTAINER',
+          containerType: "40'HC",
+          sealNumber: 'ON FILE',
+          grossWeightKg: detailHbl.grossWeightKg,
+          netWeightKg: detailHbl.netWeightKg,
+          volumeCbm: detailHbl.measurementCbm,
+          vgmKg: detailHbl.grossWeightKg + 3950,
+        }];
+
+    return (
+      <div className="space-y-4 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+          <div>
+            <button
+              onClick={() => setViewParam(undefined)}
+              className="flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] transition-colors mb-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to HBL Register
+            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
+                {detailHbl.hblNumber}
+              </h1>
+              <span className="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-950 text-blue-300 border border-blue-800">
+                {detailHbl.status}
+              </span>
+              <span className="text-xs font-mono text-[#A8A299]">
+                MBL: <strong className="text-[#F4EFE6]">{detailHbl.mblNumber || '—'}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {detailHbl.shipmentId && (
+              <button
+                onClick={() => {
+                  setViewParam(detailHbl.shipmentId);
+                  setActiveView('shipments');
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open Shipment ({detailHbl.shipmentId})
+              </button>
+            )}
+            {detailHbl.status === 'Issued' && (
+              <button
+                onClick={() => handleStatusChange(detailHbl.id, 'Original Released')}
+                className="px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-semibold"
+              >
+                Mark Original Released
+              </button>
+            )}
+            {detailHbl.status === 'Original Released' && (
+              <button
+                onClick={() => handleStatusChange(detailHbl.id, 'Telex Released')}
+                className="px-3 py-1.5 rounded-lg bg-purple-950/70 hover:bg-purple-900 text-purple-300 border border-purple-800 font-semibold"
+              >
+                Issue Telex Release
+              </button>
+            )}
+            <button
+              onClick={() => setSelectedHblForWa(detailHbl)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-800/60 font-semibold"
+            >
+              <MessageSquare className="w-3.5 h-3.5" />
+              WhatsApp
+            </button>
+            <button
+              onClick={() => setActivePrintDoc({ type: 'HBL', data: detailHbl })}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold shadow-md"
+            >
+              <Download className="w-3.5 h-3.5" />
+              View &amp; Download HBL PDF
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Shipper / Exporter</span>
+            <p className="font-bold text-sm text-[#F4EFE6]">{detailHbl.shipperName}</p>
+            <p className="text-[#A8A299] whitespace-pre-line">{detailHbl.shipperAddress}</p>
+            <div className="pt-2 border-t border-[#1C2D4A]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">Place of Receipt</span>
+              <p className="text-[#F4EFE6] font-semibold">{detailHbl.placeOfReceipt}</p>
+            </div>
+          </div>
+
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Consignee &amp; Notify Party</span>
+            <p className="font-semibold text-[#F4EFE6] whitespace-pre-line">{detailHbl.consigneeText}</p>
+            <div className="pt-2 border-t border-[#1C2D4A]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">Notify Party</span>
+              <p className="text-[#A8A299] whitespace-pre-line">{detailHbl.notifyPartyText}</p>
+            </div>
+          </div>
+
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
+            <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Vessel, Voyage &amp; Routing</span>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Vessel / Voy:</span><span className="text-[#F4EFE6] font-bold">{detailHbl.oceanVessel} / {detailHbl.voyageNo}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POL:</span><span className="text-emerald-400 font-bold">{detailHbl.portOfLoading}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POD:</span><span className="text-sky-400 font-bold">{detailHbl.portOfDischarge}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Place of Delivery:</span><span className="text-[#F4EFE6]">{detailHbl.fpodName || detailHbl.placeOfDelivery}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Originals / Issue:</span><span className="text-[#F4EFE6]">{detailHbl.numberOfOriginals || 3} Orig • {detailHbl.dateOfIssue}</span></div>
+          </div>
+        </div>
+
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <span className="font-bold text-sm text-[#F4EFE6]">Container Breakdown ({detailContainers.length})</span>
+            <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
+              <span>Packages: <strong className="text-[#F4EFE6]">{detailHbl.packageCountAndType}</strong></span>
+              <span>Gross Weight: <strong className="text-[#F4EFE6]">{detailHbl.grossWeightKg.toLocaleString()} KG</strong></span>
+              <span>Volume: <strong className="text-[#E88B2A]">{detailHbl.measurementCbm} CBM</strong></span>
+              <span>Freight ({detailHbl.freightTerm}): <strong className="text-emerald-400">{formatUSD(detailHbl.totalFreightUSD)}</strong></span>
+            </div>
+          </div>
+
+          <div className="border border-[#26395A] rounded-lg overflow-x-auto">
+            <table className="w-full text-left min-w-[650px]">
+              <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A]">
+                <tr>
+                  <th className="p-2.5">Container No</th>
+                  <th className="p-2.5">Type</th>
+                  <th className="p-2.5">Seal No</th>
+                  <th className="p-2.5">Gross Wt (KG)</th>
+                  <th className="p-2.5">VGM (KG)</th>
+                  <th className="p-2.5 text-right">Volume (CBM)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {detailContainers.map((c: any, idx: number) => (
+                  <tr key={idx} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-bold text-[#E88B2A]">{c.containerNumber}</td>
+                    <td className="p-2.5 text-[#F4EFE6] font-sans">{c.containerType}</td>
+                    <td className="p-2.5 text-[#A8A299]">{c.sealNumber}</td>
+                    <td className="p-2.5 text-[#F4EFE6]">{Number(c.grossWeightKg || 0).toLocaleString()}</td>
+                    <td className="p-2.5 text-emerald-400">{Number(c.vgmKg || c.grossWeightKg || 0).toLocaleString()}</td>
+                    <td className="p-2.5 text-right text-sky-400">{Number(c.volumeCbm || 0).toFixed(1)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+
+          <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1">
+            <span className="text-[10px] font-bold uppercase text-[#A8A299] block">Cargo Particulars &amp; Terms</span>
+            <p className="text-[#F4EFE6] whitespace-pre-line">{detailHbl.cargoDescription}</p>
+            {detailHbl.freeDaysText && (
+              <p className="font-mono text-emerald-400 pt-1">Free Time: {detailHbl.freeDaysText}</p>
+            )}
+          </div>
+        </div>
+
+        {selectedHblForWa && (
+          <WhatsAppPreviewModal
+            isOpen={!!selectedHblForWa}
+            onClose={() => setSelectedHblForWa(null)}
+            recipientName={selectedHblForWa.shipperName}
+            shipmentId={selectedHblForWa.shipmentId}
+            docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
+            defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || 'MAPS NVOCC App'}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${selectedHblForWa.portOfLoading} ➔ ${selectedHblForWa.portOfDischarge}${selectedHblForWa.fpodName ? ` ➔ ${selectedHblForWa.fpodName}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || 'MAPS NVOCC App'}*`}
+          />
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 text-xs">
@@ -192,7 +385,8 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             return (
               <div
                 key={`${hbl.id || hbl.hblNumber}-${idx}`}
-                className="bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/45 rounded-xl p-4 shadow-sm transition-colors"
+                onClick={() => setViewParam(hbl.id || hbl.hblNumber)}
+                className="bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/60 rounded-xl p-4 shadow-sm transition-colors cursor-pointer"
               >
                 {/* Row Top Strip: HBL ID + Status + Shipper + Uniform Right-Aligned Action Bar */}
                 <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
@@ -237,7 +431,10 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                   </div>
 
                   {/* Col C: Aligned Action Buttons */}
-                  <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2 shrink-0">
+                  <div
+                    onClick={e => e.stopPropagation()}
+                    className="flex flex-wrap items-center justify-start lg:justify-end gap-2 shrink-0"
+                  >
                     {hbl.status === 'Issued' && (
                       <button
                         onClick={() => handleStatusChange(hbl.id, 'Original Released')}
@@ -257,9 +454,9 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     )}
 
                     <button
-                      onClick={() => setViewParticularsHbl(hbl)}
+                      onClick={() => setViewParam(hbl.id || hbl.hblNumber)}
                       className="h-8 w-8 flex items-center justify-center rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors shrink-0"
-                      title="View Full B/L Particulars"
+                      title="Open House B/L Detail View"
                     >
                       <Eye className="w-3.5 h-3.5" />
                     </button>
@@ -294,7 +491,10 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     <div className="flex items-center justify-between gap-2">
                       <button
                         type="button"
-                        onClick={() => setExpandedHblId(isExpanded ? null : hbl.id)}
+                        onClick={e => {
+                          e.stopPropagation();
+                          setExpandedHblId(isExpanded ? null : hbl.id);
+                        }}
                         className="flex items-center gap-1.5 px-2.5 py-1 rounded-md bg-[#0F1D33] hover:bg-[#1D3251] border border-[#26395A] text-[11px] font-bold text-[#E88B2A] transition-colors"
                         title="Expand container breakdown"
                       >

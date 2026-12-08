@@ -1,19 +1,23 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
-import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle } from 'lucide-react';
+import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { validateGSTIN, validatePAN, validateIEC } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast } = useApp();
+  const { parties, addParty, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, setActivePrintDoc } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived'>('active');
   const [selectedParty, setSelectedParty] = useState<Party | null>(null);
   const [partyToDelete, setPartyToDelete] = useState<Party | null>(null);
+
+  const detailParty = viewParam && !viewParam.startsWith('filter:')
+    ? parties.find(p => p.id === viewParam || p.code === viewParam)
+    : selectedParty;
 
   const [showAddParty, setShowAddParty] = useState(false);
   const [newName, setNewName] = useState('Krishna Ceramics');
@@ -100,6 +104,155 @@ export const PartyMasterPage: React.FC = () => {
 
   return (
     <div className="space-y-4 text-xs">
+      {detailParty ? (() => {
+        const linkedShipments = getLinkedShipmentsForParty(detailParty);
+        const linkedInvoices = invoices.filter(
+          inv =>
+            inv.billToPartyId === detailParty.id ||
+            inv.billToPartyName.toLowerCase() === detailParty.name.toLowerCase()
+        );
+        const totalBilledINR = linkedInvoices.reduce((s, inv) => s + (inv.grandTotal || 0), 0);
+        const outstandingINR = linkedInvoices.reduce((s, inv) => s + (inv.balanceDue || 0), 0);
+
+        return (
+          <>
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+              <div>
+                <button
+                  onClick={() => {
+                    setSelectedParty(null);
+                    setViewParam(undefined);
+                  }}
+                  className="flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] transition-colors mb-1.5"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Back to CRM &amp; Trade Parties
+                </button>
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6]">
+                    {detailParty.name}
+                  </h1>
+                  <span className="px-2 py-0.5 rounded bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/40 font-bold text-[10px] uppercase">
+                    {detailParty.type}
+                  </span>
+                  {detailParty.deleted_at && (
+                    <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 font-mono text-[10px]">
+                      ARCHIVED ({detailParty.deleted_at.slice(0, 10)})
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-[#A8A299] mt-0.5 font-mono">
+                  Code: {detailParty.code} • {detailParty.city}, {detailParty.country}
+                </p>
+              </div>
+
+              <div className="flex items-center gap-2">
+                {detailParty.deleted_at ? (
+                  <button
+                    onClick={() => restoreParty(detailParty.id)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-bold flex items-center gap-1.5"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    Restore Party
+                  </button>
+                ) : (
+                  <button
+                    onClick={() => setPartyToDelete(detailParty)}
+                    className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-rose-950/70 text-rose-300 border border-[#26395A] font-semibold flex items-center gap-1.5"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    Archive Party
+                  </button>
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Tax &amp; Regulatory Profile</span>
+                <div className="space-y-1 font-mono">
+                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">GSTIN:</span><span className="text-[#F4EFE6] font-bold">{detailParty.gstin || '—'}</span></div>
+                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">PAN:</span><span className="text-[#F4EFE6]">{detailParty.pan || '—'}</span></div>
+                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">IEC:</span><span className="text-[#F4EFE6]">{detailParty.iec || '—'}</span></div>
+                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Credit Limit:</span><span className="text-emerald-400 font-bold">{formatINR(detailParty.creditLimitINR)} ({detailParty.creditTermsDays}d)</span></div>
+                </div>
+              </div>
+
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Primary Contact &amp; Address</span>
+                <p className="font-semibold text-[#F4EFE6]">{detailParty.primaryContactName || 'Trade Desk'}</p>
+                <p className="text-[#A8A299] flex items-center gap-1.5"><Mail className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.email || '—'}</p>
+                <p className="text-[#A8A299] flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.phone || '—'}</p>
+                <p className="text-[#A8A299] pt-1 border-t border-[#1C2D4A]">{detailParty.address || `${detailParty.city}, ${detailParty.country}`}</p>
+              </div>
+
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
+                <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account Ledger Snapshot</span>
+                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
+                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(Math.round(totalBilledINR))}</span></div>
+                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
+                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{detailParty.rating}.0 / 5.0</span></div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+                  <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><Ship className="w-4 h-4 text-[#E88B2A]" /> Linked Shipments ({linkedShipments.length})</span>
+                </div>
+                {linkedShipments.length === 0 ? (
+                  <p className="text-[#A8A299] py-4 text-center">No active shipments linked to this account.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {linkedShipments.map(s => (
+                      <button
+                        key={s.id}
+                        onClick={() => {
+                          setViewParam(s.id);
+                          setActiveView('shipments');
+                        }}
+                        className="w-full text-left p-2.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] flex items-center justify-between"
+                      >
+                        <div>
+                          <span className="font-mono font-bold text-[#E88B2A]">{s.id}</span>
+                          <span className="block text-[11px] text-[#A8A299]">{s.polCode} → {s.podCode} • {s.vesselName}</span>
+                        </div>
+                        <ExternalLink className="w-3.5 h-3.5 text-[#A8A299]" />
+                      </button>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
+                <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+                  <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><Receipt className="w-4 h-4 text-emerald-400" /> Invoices &amp; Credit History ({linkedInvoices.length})</span>
+                </div>
+                {linkedInvoices.length === 0 ? (
+                  <p className="text-[#A8A299] py-4 text-center">No invoices recorded for this trade party.</p>
+                ) : (
+                  <div className="space-y-2">
+                    {linkedInvoices.map(inv => (
+                      <div key={inv.id} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex items-center justify-between gap-2">
+                        <div>
+                          <span className="font-mono font-bold text-[#F4EFE6]">{inv.invoiceNumber}</span>
+                          <span className="block text-[11px] text-[#A8A299]">{formatINR(Math.round(inv.grandTotal))} • {inv.status}</span>
+                        </div>
+                        <button
+                          onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
+                          className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-[11px]"
+                        >
+                          View PDF
+                        </button>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            </div>
+          </>
+        );
+      })() : (
+        <>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
@@ -198,7 +351,10 @@ export const PartyMasterPage: React.FC = () => {
             return (
               <div
                 key={party.id}
-                onClick={() => setSelectedParty(party)}
+                onClick={() => {
+                  setSelectedParty(party);
+                  setViewParam(party.id || party.code);
+                }}
                 className="p-4 rounded-xl bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/60 cursor-pointer transition-all flex flex-col justify-between group shadow-sm"
               >
                 <div>
@@ -291,6 +447,8 @@ export const PartyMasterPage: React.FC = () => {
             );
           })}
         </div>
+      )}
+        </>
       )}
 
       {/* Soft-Delete Confirmation & Linked Shipments Guard Modal */}

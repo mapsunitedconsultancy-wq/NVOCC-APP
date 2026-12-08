@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Invoice } from '../../types';
 import { formatINR } from '../../utils/formatters';
-import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet } from 'lucide-react';
+import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
@@ -12,11 +12,16 @@ interface InvoicingPageProps {
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, setActivePrintDoc, showToast, sendMessage, viewParam, firmDetails } = useApp();
+  const { invoices, recordPayment, setActivePrintDoc, showToast, sendMessage, viewParam, setViewParam, setActiveView, firmDetails } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [activeBillingTab, setActiveBillingTab] = useState<'invoices' | 'ledger' | 'outstanding'>('invoices');
+
+  const exactInvoiceMatch = React.useMemo(() => {
+    if (!viewParam || viewParam.startsWith('filter:')) return null;
+    return invoices.find(inv => inv.id === viewParam || inv.invoiceNumber === viewParam) || null;
+  }, [invoices, viewParam]);
 
   // Sync drilldown filters
   React.useEffect(() => {
@@ -25,11 +30,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         setStatusFilter('Issued');
       } else if (viewParam === 'filter:overdue') {
         setStatusFilter('Overdue');
-      } else if (!viewParam.startsWith('filter:')) {
+      } else if (!viewParam.startsWith('filter:') && !exactInvoiceMatch) {
         setSearchTerm(viewParam);
       }
     }
-  }, [viewParam]);
+  }, [viewParam, exactInvoiceMatch]);
 
   // Record payment modal
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
@@ -95,6 +100,131 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   return (
     <div className="space-y-4 text-xs">
+      {exactInvoiceMatch ? (
+        <>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+            <div>
+              <button
+                onClick={() => setViewParam(undefined)}
+                className="flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] transition-colors mb-1.5"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" /> Back to Invoices Register
+              </button>
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
+                  {exactInvoiceMatch.invoiceNumber}
+                </h1>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
+                  exactInvoiceMatch.invoiceType === 'Credit Note'
+                    ? 'bg-purple-950 text-purple-300 border border-purple-800'
+                    : exactInvoiceMatch.status === 'Paid'
+                    ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                    : exactInvoiceMatch.status === 'Overdue'
+                    ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                    : 'bg-amber-950 text-amber-300 border border-amber-800'
+                }`}>
+                  {exactInvoiceMatch.invoiceType === 'Credit Note' ? 'Adjusted' : exactInvoiceMatch.status}
+                </span>
+                <span className="text-xs text-[#A8A299]">{exactInvoiceMatch.invoiceType}</span>
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {exactInvoiceMatch.shipmentId && (
+                <button
+                  onClick={() => {
+                    setViewParam(exactInvoiceMatch.shipmentId);
+                    setActiveView('shipments');
+                  }}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  Open Shipment ({exactInvoiceMatch.shipmentId})
+                </button>
+              )}
+              {exactInvoiceMatch.status !== 'Paid' && (
+                <>
+                  <button
+                    onClick={() => handleSendReminder(exactInvoiceMatch)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-emerald-400 border border-[#26395A] font-semibold"
+                  >
+                    <MessageSquare className="w-3.5 h-3.5" />
+                    WhatsApp Reminder
+                  </button>
+                  <button
+                    onClick={() => handleOpenPayment(exactInvoiceMatch)}
+                    className="px-3 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-bold"
+                  >
+                    Record Payment
+                  </button>
+                </>
+              )}
+              <button
+                onClick={() => setActivePrintDoc({ type: 'INVOICE', data: exactInvoiceMatch })}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold shadow-md"
+              >
+                <Download className="w-3.5 h-3.5" />
+                View / Download GST Tax Invoice PDF
+              </button>
+            </div>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Billed To Party</span>
+              <p className="font-bold text-sm text-[#F4EFE6]">{exactInvoiceMatch.billToPartyName}</p>
+              <p className="font-mono text-[#A8A299]">GSTIN: {exactInvoiceMatch.billToGstin || '24AABCK1234D1Z5'}</p>
+              <p className="text-[#A8A299]">Place of Supply: {exactInvoiceMatch.placeOfSupply || '24 — Gujarat'}</p>
+            </div>
+
+            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5 font-mono">
+              <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Dates &amp; Compliance</span>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Invoice Date:</span><span className="text-[#F4EFE6]">{formatDateStandard(exactInvoiceMatch.invoiceDate)}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Due Date:</span><span className="text-[#F4EFE6]">{formatDateStandard(exactInvoiceMatch.dueDate)}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Issuer Legal Name:</span><span className="text-[#F4EFE6] font-sans">{firmDetails?.legalName || 'MAPS NVOCC App'}</span></div>
+            </div>
+
+            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5 font-mono">
+              <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Tax &amp; Balance Summary</span>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Taxable Value:</span><span className="text-[#F4EFE6]">{formatINR(Math.round(exactInvoiceMatch.subtotal || 0))}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Total GST:</span><span className="text-amber-300">{formatINR(Math.round(exactInvoiceMatch.totalTax || 0))}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Grand Total:</span><span className="text-emerald-400 font-bold">{formatINR(Math.round(exactInvoiceMatch.grandTotal))}</span></div>
+              <div className="flex justify-between border-t border-[#1C2D4A] pt-1"><span className="text-[#A8A299] font-sans">Balance Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(exactInvoiceMatch.balanceDue || 0))}</span></div>
+            </div>
+          </div>
+
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
+            <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
+              Line Items &amp; HSN/SAC Breakdown ({exactInvoiceMatch.lineItems?.length || 0})
+            </span>
+            <div className="border border-[#26395A] rounded-lg overflow-x-auto">
+              <table className="w-full text-left">
+                <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A]">
+                  <tr>
+                    <th className="p-2.5">Description</th>
+                    <th className="p-2.5">SAC/HSN</th>
+                    <th className="p-2.5 text-right">Taxable (₹)</th>
+                    <th className="p-2.5 text-right">GST %</th>
+                    <th className="p-2.5 text-right">Total (₹)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                  {(exactInvoiceMatch.lineItems || []).map((li: any, idx: number) => (
+                    <tr key={idx} className="hover:bg-[#16263F]/40">
+                      <td className="p-2.5 font-sans text-[#F4EFE6]">{li.description}</td>
+                      <td className="p-2.5 text-[#A8A299]">{li.sacCode || '996521'}</td>
+                      <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(Math.round(li.taxableAmountINR || li.amountINR || 0))}</td>
+                      <td className="p-2.5 text-right text-amber-300">{li.gstRate ?? 18}%</td>
+                      <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(Math.round(li.totalINR || li.taxableAmountINR || 0))}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </>
+      ) : (
+        <>
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
@@ -333,7 +463,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
               {filteredInvoices.map((inv, idx) => (
-                <tr key={`${inv.id}-${idx}`} className="hover:bg-[#16263F]/40 transition-colors">
+                <tr
+                  key={`${inv.id}-${idx}`}
+                  onClick={() => setViewParam(inv.id || inv.invoiceNumber)}
+                  className="hover:bg-[#16263F]/40 transition-colors cursor-pointer"
+                >
                   <td className="p-3 font-bold text-[#E88B2A]">
                     {inv.invoiceNumber}
                     {inv.shipmentId && (
@@ -387,8 +521,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status}
                     </span>
                   </td>
-                  <td className="p-3 text-right font-sans">
+                  <td onClick={e => e.stopPropagation()} className="p-3 text-right font-sans">
                     <div className="flex items-center justify-end gap-1.5">
+                      <button
+                        onClick={() => setViewParam(inv.id || inv.invoiceNumber)}
+                        className="p-1.5 rounded bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] shrink-0"
+                        title="Open Invoice Detail View"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
                       {inv.status !== 'Paid' && (
                         <>
                           <button
@@ -423,6 +564,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           </table>
         </div>
       </div>
+      )}
+        </>
       )}
 
       {/* Record Payment Dialog */}

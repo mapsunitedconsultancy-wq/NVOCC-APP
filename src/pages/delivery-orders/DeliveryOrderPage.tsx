@@ -24,7 +24,9 @@ import {
   RefreshCw,
   ShieldAlert,
   Unlock,
-  X
+  X,
+  ArrowLeft,
+  Eye
 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
@@ -35,7 +37,7 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
@@ -43,16 +45,21 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   const [blockedDoModal, setBlockedDoModal] = useState<DeliveryOrderItem | null>(null);
 
   const sysDate = getSystemDate();
+  const todayStart = new Date(sysDate.getFullYear(), sysDate.getMonth(), sysDate.getDate());
 
-  // Helper to check validity expiration dynamically
+  // Helper to check validity expiration dynamically at day granularity
   const isDoExpired = (validTillDate: string) => {
     try {
       const vDate = parseStandardDate(validTillDate);
-      return vDate < sysDate;
+      return !isNaN(vDate.getTime()) && vDate < todayStart;
     } catch {
       return false;
     }
   };
+
+  const detailDo = viewParam && !viewParam.startsWith('filter:')
+    ? deliveryOrders.find(d => d.id === viewParam || d.doNumber === viewParam)
+    : null;
 
   // Filter Delivery Orders
   const filteredOrders = deliveryOrders.filter(d => {
@@ -152,6 +159,224 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     a.click();
     showToast('success', 'DO Register Exported', 'Delivery orders register exported as CSV.');
   };
+
+  if (viewParam && !viewParam.startsWith('filter:')) {
+    if (!detailDo) {
+      return (
+        <div className="p-8 text-center text-xs bg-[#0F1D33] border border-[#26395A] rounded-xl">
+          <p className="text-rose-400 font-semibold">Delivery Order not found: {viewParam}</p>
+          <button
+            onClick={() => setViewParam(undefined)}
+            className="mt-3 px-4 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold"
+          >
+            Back to Delivery Orders
+          </button>
+        </div>
+      );
+    }
+
+    const detailEffectiveStatus = isDoExpired(detailDo.validTillDate) && detailDo.status !== 'Delivered'
+      ? 'Expired'
+      : detailDo.status;
+
+    return (
+      <div className="space-y-4 text-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+          <div>
+            <button
+              onClick={() => setViewParam(undefined)}
+              className="flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] transition-colors mb-1.5"
+            >
+              <ArrowLeft className="w-3.5 h-3.5" /> Back to Delivery Orders
+            </button>
+            <div className="flex flex-wrap items-center gap-2.5">
+              <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
+                {detailDo.doNumber}
+              </h1>
+              <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider border ${
+                detailEffectiveStatus === 'Issued'
+                  ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                  : detailEffectiveStatus === 'Pending Charges'
+                  ? 'bg-amber-950 text-amber-300 border-amber-800'
+                  : detailEffectiveStatus === 'Delivered'
+                  ? 'bg-teal-950 text-teal-300 border-teal-800'
+                  : 'bg-rose-950 text-rose-300 border-rose-800'
+              }`}>
+                {detailEffectiveStatus}
+              </span>
+              <span className="text-xs font-mono text-[#A8A299]">
+                Valid Till: <strong className="text-emerald-400">{detailDo.validTillDate}</strong>
+              </span>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            {detailDo.shipmentId && (
+              <button
+                onClick={() => {
+                  setViewParam(detailDo.shipmentId);
+                  setActiveView('shipments');
+                }}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                Open Shipment ({detailDo.shipmentId})
+              </button>
+            )}
+            {detailDo.status !== 'Delivered' && (
+              <button
+                onClick={() => handleExtendValidity(detailDo.id)}
+                className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold"
+              >
+                Extend Validity (+7d)
+              </button>
+            )}
+            {detailDo.status === 'Issued' && (
+              <button
+                onClick={() => handleMarkDelivered(detailDo.id)}
+                className="px-3 py-1.5 rounded-lg bg-teal-950 hover:bg-teal-900 text-teal-300 border border-teal-800 font-semibold"
+              >
+                Mark Delivered
+              </button>
+            )}
+            <button
+              onClick={() => setSelectedDoForWa(detailDo)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-semibold"
+            >
+              <Share2 className="w-3.5 h-3.5" />
+              WhatsApp
+            </button>
+            <button
+              onClick={() => handleOpenDoDocument(detailDo)}
+              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-bold shadow-md ${
+                detailDo.status === 'Pending Charges' || !detailDo.paymentCleared
+                  ? 'bg-amber-950/80 hover:bg-amber-900 text-amber-300 border border-amber-700'
+                  : 'bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628]'
+              }`}
+            >
+              <Download className="w-3.5 h-3.5" />
+              View &amp; Download DO PDF
+            </button>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Consignee &amp; Bearer</span>
+            <p className="font-bold text-sm text-[#F4EFE6]">{detailDo.consigneeName}</p>
+            <p className="text-[#A8A299]">{detailDo.consigneeAddress}</p>
+            <div className="pt-2 border-t border-[#1C2D4A]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">Deliver To</span>
+              <p className="text-[#F4EFE6] font-semibold">{detailDo.deliverToParty}</p>
+            </div>
+          </div>
+
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
+            <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">B/L &amp; Vessel Details</span>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">HBL / BL No:</span><span className="text-[#F4EFE6] font-bold">{detailDo.blNumber}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">MBL No:</span><span className="text-[#F4EFE6]">{detailDo.mblNumber}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Vessel / Voy:</span><span className="text-[#F4EFE6]">{detailDo.vesselVoyage}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Route:</span><span className="text-sky-400">{detailDo.loadPort} → {detailDo.dischargePort}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Arrival Date:</span><span className="text-[#F4EFE6]">{detailDo.arrivalDate}</span></div>
+          </div>
+
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">CFS Pickup &amp; Empty Return</span>
+            <p className="font-bold text-[#F4EFE6]">{detailDo.cfsName}</p>
+            <p className="text-[#A8A299]">{detailDo.cfsAddress}</p>
+            <div className="pt-2 border-t border-[#1C2D4A]">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">Empty Return Yard ({detailDo.destuffingType})</span>
+              <p className="font-bold text-teal-300">{detailDo.emptyReturnDepot}</p>
+              <p className="text-[#A8A299]">{detailDo.emptyReturnAddress}</p>
+              <p className="font-mono text-[#E88B2A] mt-1">Deposit Held: {formatINR(detailDo.securityDepositINR)} • {detailDo.paymentCleared ? 'Payment Cleared' : 'Payment Pending'}</p>
+            </div>
+          </div>
+        </div>
+
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <span className="font-bold text-sm text-[#F4EFE6]">Container Release Schedule ({detailDo.totalContainersSummary})</span>
+            <span className="font-mono text-[#A8A299]">{detailDo.packageCount} • Gross Wt: <strong className="text-[#F4EFE6]">{detailDo.totalGrossWt}</strong></span>
+          </div>
+          <div className="border border-[#26395A] rounded-lg overflow-x-auto">
+            <table className="w-full text-left">
+              <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A]">
+                <tr>
+                  <th className="p-2.5">Container Number</th>
+                  <th className="p-2.5">Size / Type</th>
+                  <th className="p-2.5">Seal Number</th>
+                  <th className="p-2.5">DO Valid Till</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {detailDo.containers.map((c, idx) => (
+                  <tr key={idx} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-bold text-[#E88B2A]">{c.containerNumber}</td>
+                    <td className="p-2.5 text-[#F4EFE6]">{c.sizeType}</td>
+                    <td className="p-2.5 text-[#A8A299]">{c.sealNumber}</td>
+                    <td className="p-2.5 text-emerald-400">{c.doValidTill || detailDo.validTillDate}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
+            <span className="text-[10px] font-bold uppercase text-[#A8A299] block">Cargo Description (HS {detailDo.hsCode || '—'})</span>
+            <p className="text-[#F4EFE6] mt-0.5">{detailDo.cargoDescription}</p>
+          </div>
+        </div>
+
+        {selectedDoForWa && (
+          <WhatsAppPreviewModal
+            isOpen={!!selectedDoForWa}
+            onClose={() => setSelectedDoForWa(null)}
+            recipientName={selectedDoForWa.consigneeName}
+            phoneNumber="+91 98250 88992"
+            docTitle={`Delivery Order ${selectedDoForWa.doNumber}`}
+            defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || 'MAPS NVOCC App'}*`}
+          />
+        )}
+
+        {blockedDoModal && (
+          <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+            <div className="bg-[#0F1D33] border border-rose-800/80 rounded-2xl max-w-lg w-full p-6 shadow-2xl space-y-4">
+              <div className="flex items-start gap-3">
+                <div className="p-3 bg-rose-950/80 rounded-xl border border-rose-800 text-rose-400 shrink-0">
+                  <ShieldAlert className="w-6 h-6" />
+                </div>
+                <div className="flex-1">
+                  <div className="flex items-center justify-between">
+                    <h3 className="text-base font-bold text-[#F4EFE6]">Delivery Order Release Blocked</h3>
+                    <button onClick={() => setBlockedDoModal(null)} className="text-[#A8A299] hover:text-[#F4EFE6]">
+                      <X className="w-5 h-5" />
+                    </button>
+                  </div>
+                  <p className="text-xs text-rose-300 font-mono mt-0.5">
+                    DO #{blockedDoModal.doNumber} • Consignee: {blockedDoModal.consigneeName}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center justify-between pt-2 border-t border-[#1C2D4A]">
+                <button
+                  onClick={() => setBlockedDoModal(null)}
+                  className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] text-xs font-semibold border border-[#26395A]"
+                >
+                  Close
+                </button>
+                <button
+                  onClick={() => handleManagerOverride(blockedDoModal)}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-amber-600 hover:bg-amber-500 text-[#0A1628] text-xs font-bold transition-all shadow-md"
+                >
+                  <Unlock className="w-4 h-4" />
+                  <span>Owner Credit Override</span>
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-6">
@@ -291,7 +516,8 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           filteredOrders.map((doItem, idx) => (
             <div
               key={`${doItem.id || doItem.doNumber}-${idx}`}
-              className="bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/45 rounded-xl p-4 shadow-sm transition-colors"
+              onClick={() => setViewParam(doItem.id || doItem.doNumber)}
+              className="bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/60 rounded-xl p-4 shadow-sm transition-colors cursor-pointer"
             >
               {/* Row Top Strip: DO # & Status + Consignee + Uniform Right-Aligned Action Bar */}
               <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
@@ -302,19 +528,26 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                       <span className="font-mono font-bold text-sm text-[#E88B2A] break-all">
                         {doItem.doNumber}
                       </span>
-                      <span
-                        className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
-                          doItem.status === 'Issued'
-                            ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                            : doItem.status === 'Pending Charges'
-                            ? 'bg-amber-950 text-amber-300 border border-amber-800'
-                            : doItem.status === 'Delivered'
-                            ? 'bg-teal-950 text-teal-300 border border-teal-800'
-                            : 'bg-rose-950 text-rose-300 border border-rose-800'
-                        }`}
-                      >
-                        {doItem.status}
-                      </span>
+                      {(() => {
+                        const effectiveStatus = isDoExpired(doItem.validTillDate) && doItem.status !== 'Delivered'
+                          ? 'Expired'
+                          : doItem.status;
+                        return (
+                          <span
+                            className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider shrink-0 ${
+                              effectiveStatus === 'Issued'
+                                ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                                : effectiveStatus === 'Pending Charges'
+                                ? 'bg-amber-950 text-amber-300 border border-amber-800'
+                                : effectiveStatus === 'Delivered'
+                                ? 'bg-teal-950 text-teal-300 border border-teal-800'
+                                : 'bg-rose-950 text-rose-300 border border-rose-800'
+                            }`}
+                          >
+                            {effectiveStatus}
+                          </span>
+                        );
+                      })()}
                     </div>
                     <span className="text-[11px] text-[#A8A299] font-mono block">
                       DO Date: <strong className="text-[#F4EFE6]">{doItem.doDate}</strong>
@@ -336,7 +569,17 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                 </div>
 
                 {/* Col C: Aligned Action Buttons */}
-                <div className="flex flex-wrap items-center justify-start lg:justify-end gap-2 shrink-0">
+                <div
+                  onClick={e => e.stopPropagation()}
+                  className="flex flex-wrap items-center justify-start lg:justify-end gap-2 shrink-0"
+                >
+                  <button
+                    onClick={() => setViewParam(doItem.id || doItem.doNumber)}
+                    className="h-8 w-8 flex items-center justify-center rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors shrink-0"
+                    title="Open Delivery Order Detail View"
+                  >
+                    <Eye className="w-3.5 h-3.5" />
+                  </button>
                   {doItem.status === 'Issued' && (
                     <button
                       onClick={() => handleMarkDelivered(doItem.id)}

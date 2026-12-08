@@ -254,6 +254,14 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     ]);
   };
 
+  const getDefaultCbmForType = (containerType?: string): number => {
+    const upper = (containerType || '').toUpperCase();
+    if (upper.includes('45')) return 86.0;
+    if (upper.includes('40') && upper.includes('HC')) return 68.0;
+    if (upper.includes('40')) return 67.0;
+    return 33.0;
+  };
+
   const updateContainerRow = (idx: number, patch: Partial<HblContainerItem>) => {
     setHblContainers(prev =>
       prev.map((row, i) => {
@@ -263,6 +271,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           const spec = getEquipmentSpec(patch.containerType);
           merged.isoSizeType = spec.isoCode;
           merged.tareKg = spec.tareKg;
+          if (!merged.volumeCbm || merged.volumeCbm <= 0) {
+            merged.volumeCbm = getDefaultCbmForType(patch.containerType);
+          }
         }
         const gross = Number(merged.grossWeightKg) || 0;
         const tare = Number(merged.tareKg) || getEquipmentSpec(merged.containerType).tareKg;
@@ -289,6 +300,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const handleIssue = (shouldPrint = false) => {
     if (invalidContainers.length > 0) {
       showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber).join(', ')}`);
+      return;
+    }
+
+    if (hblContainers.length > 0 && totalCbm <= 0) {
+      showToast('error', 'Invalid Volume (CBM)', 'Measurement (CBM) cannot be 0 when containers are attached. Enter valid CBM (e.g. 33 CBM per 20GP or 67 CBM per 40GP).');
       return;
     }
 
