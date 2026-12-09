@@ -3,6 +3,41 @@ import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 
+const PORT_LOCODE_MAP: Record<string, string> = {
+  mundra: 'INMUN',
+  hamburg: 'DEHAM',
+  'jebel ali': 'AEJEA',
+  jebel: 'AEJEA',
+  rotterdam: 'NLRTM',
+  'los angeles': 'USLAX',
+  'long beach': 'USLGB',
+  kandla: 'INIXY',
+  'nhava sheva': 'INNSA',
+  jnpt: 'INNSA',
+  dubai: 'AEDXB',
+  singapore: 'SGSIN',
+  antwerp: 'BEANR',
+  felixstowe: 'GBFXT',
+  durban: 'ZADUR',
+  shanghai: 'CNSHA',
+  ningbo: 'CNNGB',
+  busan: 'KRPUS',
+  tokyo: 'JPTYO',
+  yokohama: 'JPYOK',
+};
+
+const formatPortWithLocode = (portName?: string, portCode?: string): string => {
+  const cleanName = (portName || '').trim();
+  if (!cleanName) return portCode ? `(${portCode})` : '—';
+  if (/\([A-Z]{5}\)/.test(cleanName)) return cleanName;
+  if (portCode && /^[A-Z]{5}$/.test(portCode.trim().toUpperCase())) {
+    return `${cleanName} (${portCode.trim().toUpperCase()})`;
+  }
+  const lower = cleanName.toLowerCase();
+  const matched = Object.entries(PORT_LOCODE_MAP).find(([key]) => lower.includes(key));
+  return matched ? `${cleanName} (${matched[1]})` : cleanName;
+};
+
 export const ReportsPage: React.FC = () => {
   const { shipments, invoices, showToast } = useApp();
 
@@ -17,7 +52,7 @@ export const ReportsPage: React.FC = () => {
       rows = shipments.map(s => [
         s.id,
         s.shipperName,
-        s.podName,
+        formatPortWithLocode(s.podName, s.podCode),
         s.carrierName,
         s.vesselName,
         s.voyageNumber,
@@ -158,7 +193,7 @@ export const ReportsPage: React.FC = () => {
                   <tr key={s.id} className="hover:bg-[#16263F]/40">
                     <td className="p-2.5 font-bold text-[#E88B2A]">{s.id}</td>
                     <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{s.shipperName}</td>
-                    <td className="p-2.5 font-sans text-sky-400 font-semibold">{s.podName.split(' ')[0]}</td>
+                    <td className="p-2.5 font-sans text-sky-400 font-semibold">{formatPortWithLocode(s.podName, s.podCode)}</td>
                     <td className="p-2.5 font-sans text-zinc-300">{s.carrierName}</td>
                     <td className="p-2.5 font-sans text-zinc-300">{s.vesselName} ({s.voyageNumber})</td>
                     <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</td>

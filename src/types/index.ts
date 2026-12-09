@@ -643,14 +643,16 @@ export interface DocumentItem {
     | 'Insurance Certificate'
     | 'Customs LEO'
     | 'Delivery Order'
+    | 'DG Compliance'
     | 'Agreement';
   fileName: string;
   fileSize: string;
   uploadedAt: string;
   uploadedBy: string;
   ocrExtracted?: Record<string, string | number>;
+  ocrError?: string;
   expiryDate?: string;
-  status: 'Verified' | 'Pending' | 'Expiring Soon';
+  status: 'Verified' | 'Pending' | 'Expiring Soon' | 'OCR Failed';
 }
 
 export interface AuditLogItem {

@@ -226,6 +226,7 @@ interface AppContextType {
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
+  updateDocument: (id: string, updates: Partial<DocumentItem>) => void;
 
   communications: CommunicationMessage[];
   sendMessage: (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => void;
@@ -1991,6 +1992,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `Document Uploaded & Verified`, `${doc.title} scanned by OCR.`);
   };
 
+  const updateDocument = (id: string, updates: Partial<DocumentItem>) => {
+    setDocuments(prev => prev.map(d => (d.id === id ? { ...d, ...updates } : d)));
+  };
+
   const sendMessage = (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => {
     const timestamp = formatSystemTimestamp();
     const newMsg: CommunicationMessage = {
@@ -2717,6 +2722,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reconcileTransaction,
         documents,
         addDocument,
+        updateDocument,
         communications,
         sendMessage,
         auditLogs,

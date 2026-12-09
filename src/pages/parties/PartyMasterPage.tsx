@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
+import { getSystemDate, parseStandardDate } from '../../utils/systemClock';
 import { validateGSTIN, validatePAN, validateIEC } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 
@@ -13,6 +14,7 @@ export const PartyMasterPage: React.FC = () => {
   const [typeFilter, setTypeFilter] = useState('all');
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived'>('active');
   const [selectedParty, setSelectedParty] = useState<Party | null>(null);
+  const [detailTab, setDetailTab] = useState<'profile' | 'credit_terms' | 'current' | '0_30' | '31_60' | '61_90' | '90_plus'>('profile');
   const [partyToDelete, setPartyToDelete] = useState<Party | null>(null);
 
   const detailParty = viewParam && !viewParam.startsWith('filter:')
@@ -114,6 +116,54 @@ export const PartyMasterPage: React.FC = () => {
         const totalBilledINR = linkedInvoices.reduce((s, inv) => s + (inv.grandTotal || 0), 0);
         const outstandingINR = linkedInvoices.reduce((s, inv) => s + (inv.balanceDue || 0), 0);
 
+        const today = getSystemDate();
+        const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+        const getDaysOverdue = (dueDateStr?: string): number => {
+          if (!dueDateStr) return 0;
+          const d = parseStandardDate(dueDateStr);
+          if (isNaN(d.getTime())) return 0;
+          const dueMidnight = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+          return Math.floor((todayMidnight - dueMidnight) / (1000 * 60 * 60 * 24));
+        };
+
+        const openInvoices = linkedInvoices.filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Cancelled');
+        const agingBuckets = {
+          current: openInvoices.filter(inv => getDaysOverdue(inv.dueDate) <= 0),
+          '0_30': openInvoices.filter(inv => {
+            const d = getDaysOverdue(inv.dueDate);
+            return d >= 1 && d <= 30;
+          }),
+          '31_60': openInvoices.filter(inv => {
+            const d = getDaysOverdue(inv.dueDate);
+            return d >= 31 && d <= 60;
+          }),
+          '61_90': openInvoices.filter(inv => {
+            const d = getDaysOverdue(inv.dueDate);
+            return d >= 61 && d <= 90;
+          }),
+          '90_plus': openInvoices.filter(inv => getDaysOverdue(inv.dueDate) > 90),
+        };
+
+        const sumBalance = (list: typeof openInvoices) => list.reduce((sum, inv) => sum + (inv.balanceDue || 0), 0);
+        const creditUtilizationPct = detailParty.creditLimitINR > 0
+          ? Math.min(100, Math.round((outstandingINR / detailParty.creditLimitINR) * 100))
+          : 0;
+
+        const detailTabs: { id: typeof detailTab; label: string; count?: number }[] = [
+          { id: 'profile', label: 'Profile' },
+          { id: 'credit_terms', label: 'Credit & Terms' },
+          { id: 'current', label: 'Current Not Due', count: agingBuckets.current.length },
+          { id: '0_30', label: '0-30 Days', count: agingBuckets['0_30'].length },
+          { id: '31_60', label: '31-60 Days', count: agingBuckets['31_60'].length },
+          { id: '61_90', label: '61-90 Days', count: agingBuckets['61_90'].length },
+          { id: '90_plus', label: '90+ Days', count: agingBuckets['90_plus'].length },
+        ];
+
+        const activeBucketInvoices =
+          detailTab === 'current' || detailTab === '0_30' || detailTab === '31_60' || detailTab === '61_90' || detailTab === '90_plus'
+            ? agingBuckets[detailTab]
+            : [];
+
         return (
           <>
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
@@ -121,6 +171,7 @@ export const PartyMasterPage: React.FC = () => {
                 <button
                   onClick={() => {
                     setSelectedParty(null);
+                    setDetailTab('profile');
                     setViewParam(undefined);
                   }}
                   className="flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] transition-colors mb-1.5"
@@ -166,89 +217,234 @@ export const PartyMasterPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Tax &amp; Regulatory Profile</span>
-                <div className="space-y-1 font-mono">
-                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">GSTIN:</span><span className="text-[#F4EFE6] font-bold">{detailParty.gstin || '—'}</span></div>
-                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">PAN:</span><span className="text-[#F4EFE6]">{detailParty.pan || '—'}</span></div>
-                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">IEC:</span><span className="text-[#F4EFE6]">{detailParty.iec || '—'}</span></div>
-                  <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Credit Limit:</span><span className="text-emerald-400 font-bold">{formatINR(detailParty.creditLimitINR)} ({detailParty.creditTermsDays}d)</span></div>
-                </div>
-              </div>
-
-              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Primary Contact &amp; Address</span>
-                <p className="font-semibold text-[#F4EFE6]">{detailParty.primaryContactName || 'Trade Desk'}</p>
-                <p className="text-[#A8A299] flex items-center gap-1.5"><Mail className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.email || '—'}</p>
-                <p className="text-[#A8A299] flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.phone || '—'}</p>
-                <p className="text-[#A8A299] pt-1 border-t border-[#1C2D4A]">{detailParty.address || `${detailParty.city}, ${detailParty.country}`}</p>
-              </div>
-
-              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
-                <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account Ledger Snapshot</span>
-                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
-                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(Math.round(totalBilledINR))}</span></div>
-                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
-                <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{detailParty.rating}.0 / 5.0</span></div>
-              </div>
+            {/* 7-Tab Profile & Receivable Aging Navigation */}
+            <div className="flex items-center gap-1.5 border-b border-[#1C2D4A] pb-1 overflow-x-auto">
+              {detailTabs.map(tab => (
+                <button
+                  key={tab.id}
+                  onClick={() => setDetailTab(tab.id)}
+                  className={`px-3 py-1.5 rounded-t-lg text-xs font-semibold whitespace-nowrap transition-colors flex items-center gap-1.5 ${
+                    detailTab === tab.id
+                      ? 'bg-[#16263F] text-[#E88B2A] border-b-2 border-[#E88B2A]'
+                      : 'text-[#A8A299] hover:text-[#F4EFE6]'
+                  }`}
+                >
+                  <span>{tab.label}</span>
+                  {typeof tab.count === 'number' && (
+                    <span className={`px-1.5 py-0.2 rounded-full text-[10px] font-mono ${
+                      detailTab === tab.id ? 'bg-[#E88B2A]/20 text-[#E88B2A]' : 'bg-[#0F1D33] text-[#A8A299]'
+                    }`}>
+                      {tab.count}
+                    </span>
+                  )}
+                </button>
+              ))}
             </div>
 
-            <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
-                <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-                  <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><Ship className="w-4 h-4 text-[#E88B2A]" /> Linked Shipments ({linkedShipments.length})</span>
-                </div>
-                {linkedShipments.length === 0 ? (
-                  <p className="text-[#A8A299] py-4 text-center">No active shipments linked to this account.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {linkedShipments.map(s => (
-                      <button
-                        key={s.id}
-                        onClick={() => {
-                          setViewParam(s.id);
-                          setActiveView('shipments');
-                        }}
-                        className="w-full text-left p-2.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] flex items-center justify-between"
-                      >
-                        <div>
-                          <span className="font-mono font-bold text-[#E88B2A]">{s.id}</span>
-                          <span className="block text-[11px] text-[#A8A299]">{s.polCode} → {s.podCode} • {s.vesselName}</span>
-                        </div>
-                        <ExternalLink className="w-3.5 h-3.5 text-[#A8A299]" />
-                      </button>
-                    ))}
+            {detailTab === 'profile' && (
+              <>
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                  <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Tax &amp; Regulatory Profile</span>
+                    <div className="space-y-1 font-mono">
+                      <div className="flex justify-between"><span className="font-sans text-[#A8A299]">GSTIN:</span><span className="text-[#F4EFE6] font-bold">{detailParty.gstin || '—'}</span></div>
+                      <div className="flex justify-between"><span className="font-sans text-[#A8A299]">PAN:</span><span className="text-[#F4EFE6]">{detailParty.pan || '—'}</span></div>
+                      <div className="flex justify-between"><span className="font-sans text-[#A8A299]">IEC:</span><span className="text-[#F4EFE6]">{detailParty.iec || '—'}</span></div>
+                      <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Credit Limit:</span><span className="text-emerald-400 font-bold">{formatINR(detailParty.creditLimitINR)} ({detailParty.creditTermsDays}d)</span></div>
+                    </div>
                   </div>
-                )}
-              </div>
 
-              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
-                <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-                  <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><Receipt className="w-4 h-4 text-emerald-400" /> Invoices &amp; Credit History ({linkedInvoices.length})</span>
+                  <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Primary Contact &amp; Address</span>
+                    <p className="font-semibold text-[#F4EFE6]">{detailParty.primaryContactName || 'Trade Desk'}</p>
+                    <p className="text-[#A8A299] flex items-center gap-1.5"><Mail className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.email || '—'}</p>
+                    <p className="text-[#A8A299] flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.phone || '—'}</p>
+                    <p className="text-[#A8A299] pt-1 border-t border-[#1C2D4A]">{detailParty.address || `${detailParty.city}, ${detailParty.country}`}</p>
+                  </div>
+
+                  <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
+                    <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Account Ledger Snapshot</span>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(Math.round(totalBilledINR))}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{detailParty.rating}.0 / 5.0</span></div>
+                  </div>
                 </div>
-                {linkedInvoices.length === 0 ? (
-                  <p className="text-[#A8A299] py-4 text-center">No invoices recorded for this trade party.</p>
-                ) : (
-                  <div className="space-y-2">
-                    {linkedInvoices.map(inv => (
-                      <div key={inv.id} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex items-center justify-between gap-2">
-                        <div>
-                          <span className="font-mono font-bold text-[#F4EFE6]">{inv.invoiceNumber}</span>
-                          <span className="block text-[11px] text-[#A8A299]">{formatINR(Math.round(inv.grandTotal))} • {inv.status}</span>
-                        </div>
-                        <button
-                          onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
-                          className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-[11px]"
-                        >
-                          View PDF
-                        </button>
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+                      <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><Ship className="w-4 h-4 text-[#E88B2A]" /> Linked Shipments ({linkedShipments.length})</span>
+                    </div>
+                    {linkedShipments.length === 0 ? (
+                      <p className="text-[#A8A299] py-4 text-center">No active shipments linked to this account.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {linkedShipments.map(s => (
+                          <button
+                            key={s.id}
+                            onClick={() => {
+                              setViewParam(s.id);
+                              setActiveView('shipments');
+                            }}
+                            className="w-full text-left p-2.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] flex items-center justify-between"
+                          >
+                            <div>
+                              <span className="font-mono font-bold text-[#E88B2A]">{s.id}</span>
+                              <span className="block text-[11px] text-[#A8A299]">{s.polCode} → {s.podCode} • {s.vesselName}</span>
+                            </div>
+                            <ExternalLink className="w-3.5 h-3.5 text-[#A8A299]" />
+                          </button>
+                        ))}
                       </div>
-                    ))}
+                    )}
+                  </div>
+
+                  <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
+                    <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+                      <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><Receipt className="w-4 h-4 text-emerald-400" /> Invoices &amp; Credit History ({linkedInvoices.length})</span>
+                    </div>
+                    {linkedInvoices.length === 0 ? (
+                      <p className="text-[#A8A299] py-4 text-center">No invoices recorded for this trade party.</p>
+                    ) : (
+                      <div className="space-y-2">
+                        {linkedInvoices.map(inv => (
+                          <div key={inv.id} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex items-center justify-between gap-2">
+                            <div>
+                              <span className="font-mono font-bold text-[#F4EFE6]">{inv.invoiceNumber}</span>
+                              <span className="block text-[11px] text-[#A8A299]">{formatINR(Math.round(inv.grandTotal))} • {inv.status}</span>
+                            </div>
+                            <button
+                              onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
+                              className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-[11px]"
+                            >
+                              View PDF
+                            </button>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                </div>
+              </>
+            )}
+
+            {detailTab === 'credit_terms' && (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
+                  <div className="flex items-center justify-between">
+                    <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A]">Credit Facility &amp; Exposure</span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                      creditUtilizationPct >= 85 ? 'bg-rose-950 text-rose-300' : 'bg-emerald-950 text-emerald-300'
+                    }`}>
+                      {creditUtilizationPct}% Utilized
+                    </span>
+                  </div>
+                  <div className="w-full h-2.5 rounded-full bg-[#16263F] overflow-hidden border border-[#26395A]">
+                    <div
+                      className={`h-full transition-all ${creditUtilizationPct >= 85 ? 'bg-rose-500' : 'bg-emerald-500'}`}
+                      style={{ width: `${creditUtilizationPct}%` }}
+                    />
+                  </div>
+                  <div className="space-y-1.5 font-mono text-xs pt-1">
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Approved Credit Limit:</span><span className="text-[#F4EFE6] font-bold">{formatINR(detailParty.creditLimitINR)}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Current Exposure:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Available Headroom:</span><span className="text-emerald-400 font-bold">{formatINR(Math.max(0, Math.round(detailParty.creditLimitINR - outstandingINR)))}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Credit Terms Window:</span><span className="text-sky-400 font-bold">{detailParty.creditTermsDays} Days Net</span></div>
+                  </div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
+                  <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">5-Bucket Aging Summary</span>
+                  <div className="space-y-1.5 font-mono text-xs">
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]">
+                      <span className="font-sans text-emerald-300">Current Not Due ({agingBuckets.current.length})</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets.current)))}</span>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]">
+                      <span className="font-sans text-sky-300">0-30 Days Overdue ({agingBuckets['0_30'].length})</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['0_30'])))}</span>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]">
+                      <span className="font-sans text-amber-300">31-60 Days Overdue ({agingBuckets['31_60'].length})</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['31_60'])))}</span>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]">
+                      <span className="font-sans text-orange-300">61-90 Days Overdue ({agingBuckets['61_90'].length})</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['61_90'])))}</span>
+                    </div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]">
+                      <span className="font-sans text-rose-300">90+ Days Overdue ({agingBuckets['90_plus'].length})</span>
+                      <span className="font-bold text-[#F4EFE6]">{formatINR(Math.round(sumBalance(agingBuckets['90_plus'])))}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {(detailTab === 'current' || detailTab === '0_30' || detailTab === '31_60' || detailTab === '61_90' || detailTab === '90_plus') && (
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+                  <div>
+                    <span className="font-bold text-sm text-[#F4EFE6]">
+                      {detailTabs.find(t => t.id === detailTab)?.label} Receivables ({activeBucketInvoices.length})
+                    </span>
+                    <p className="text-[11px] text-[#A8A299]">
+                      Total Balance in Bucket: <strong className="text-[#E88B2A] font-mono">{formatINR(Math.round(sumBalance(activeBucketInvoices)))}</strong>
+                    </p>
+                  </div>
+                </div>
+
+                {activeBucketInvoices.length === 0 ? (
+                  <p className="text-[#A8A299] py-6 text-center">No outstanding invoices in this aging bucket.</p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-left font-mono text-xs">
+                      <thead className="bg-[#16263F] text-[#A8A299] font-sans text-[10px] uppercase">
+                        <tr>
+                          <th className="p-2.5">Invoice #</th>
+                          <th className="p-2.5">Invoice Date</th>
+                          <th className="p-2.5">Due Date</th>
+                          <th className="p-2.5">Overdue</th>
+                          <th className="p-2.5 text-right">Billed Total</th>
+                          <th className="p-2.5 text-right">Balance Due</th>
+                          <th className="p-2.5 text-right">Action</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1C2D4A]">
+                        {activeBucketInvoices.map(inv => {
+                          const overdue = Math.max(0, getDaysOverdue(inv.dueDate));
+                          return (
+                            <tr key={inv.id} className="hover:bg-[#16263F]/40">
+                              <td className="p-2.5 font-bold text-[#F4EFE6]">{inv.invoiceNumber}</td>
+                              <td className="p-2.5 text-[#A8A299]">{inv.invoiceDate}</td>
+                              <td className="p-2.5 text-[#A8A299]">{inv.dueDate}</td>
+                              <td className="p-2.5">
+                                <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
+                                  overdue > 60 ? 'bg-rose-950 text-rose-300' : overdue > 0 ? 'bg-amber-950 text-amber-300' : 'bg-emerald-950 text-emerald-300'
+                                }`}>
+                                  {overdue > 0 ? `${overdue}d overdue` : 'Not due'}
+                                </span>
+                              </td>
+                              <td className="p-2.5 text-right text-[#A8A299]">{formatINR(Math.round(inv.grandTotal))}</td>
+                              <td className="p-2.5 text-right font-bold text-[#E88B2A]">{formatINR(Math.round(inv.balanceDue))}</td>
+                              <td className="p-2.5 text-right">
+                                <button
+                                  onClick={() => setActivePrintDoc({ type: 'INVOICE', data: inv })}
+                                  className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-[11px]"
+                                >
+                                  View PDF
+                                </button>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
                   </div>
                 )}
               </div>
-            </div>
+            )}
           </>
         );
       })() : (
@@ -353,6 +549,7 @@ export const PartyMasterPage: React.FC = () => {
                 key={party.id}
                 onClick={() => {
                   setSelectedParty(party);
+                  setDetailTab('profile');
                   setViewParam(party.id || party.code);
                 }}
                 className="p-4 rounded-xl bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/60 cursor-pointer transition-all flex flex-col justify-between group shadow-sm"

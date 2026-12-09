@@ -3889,7 +3889,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     id: 'doc-4',
     shipmentId: 'MAPS-240345',
     title: 'Dangerous Goods Declaration (IMO DGD)',
-    category: 'Agreement',
+    category: 'DG Compliance',
     fileName: 'IMO-DGD-UN1823-Class8.pdf',
     fileSize: '890 KB',
     uploadedAt: '14 Oct 2026 10:10',
@@ -3913,6 +3913,18 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     uploadedBy: 'Mundra Desk',
     status: 'Verified',
     expiryDate: '14 Jan 2027'
+  },
+  {
+    id: 'doc-6',
+    shipmentId: 'MAPS-240345',
+    title: 'MSDS & UN Packaging Compliance Sheet (Scan #2)',
+    category: 'DG Compliance',
+    fileName: 'MSDS-UN1823-SCAN-RAW.pdf',
+    fileSize: '2.1 MB',
+    uploadedAt: '14 Oct 2026 16:05',
+    uploadedBy: 'Mundra Desk',
+    status: 'OCR Failed',
+    ocrError: 'Skewed PDF scan prevented automatic UN/HS block extraction. Retry OCR enhancement.'
   }
 ];
 
