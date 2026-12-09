@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { DocumentItem } from '../../types';
-import { Archive, Plus, Upload, Search, FileText, CheckCircle2, Eye, Download, ArrowRight } from 'lucide-react';
+import { Archive, Upload, Search, FileText, Eye, ArrowRight, RotateCcw, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
 
 interface DocumentVaultProps {
@@ -9,7 +9,7 @@ interface DocumentVaultProps {
 }
 
 export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipment }) => {
-  const { documents, addDocument, showToast } = useApp();
+  const { documents, addDocument, updateDocument, addAuditLog, showToast } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -23,6 +23,40 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
     const matchCat = categoryFilter === 'all' || doc.category.toLowerCase() === categoryFilter.toLowerCase();
     return matchSearch && matchCat;
   });
+
+  const handleRetryOcr = (doc: DocumentItem) => {
+    const recoveredFields: Record<string, string | number> =
+      doc.category === 'DG Compliance'
+        ? {
+            unNumber: 'UN 1823',
+            properShippingName: 'SODIUM HYDROXIDE, SOLID',
+            imdgClass: 'Class 8',
+            packingGroup: 'II',
+            shipmentRef: doc.shipmentId || 'MAPS-240345',
+          }
+        : {
+            documentCategory: doc.category,
+            fileName: doc.fileName,
+            shipmentRef: doc.shipmentId || 'MAPS-240342',
+            confidenceScore: '96.4%',
+          };
+
+    updateDocument(doc.id, {
+      status: 'Verified',
+      ocrError: undefined,
+      ocrExtracted: doc.ocrExtracted || recoveredFields,
+    });
+    if (ocrModalDoc?.id === doc.id) {
+      setOcrModalDoc({
+        ...doc,
+        status: 'Verified',
+        ocrError: undefined,
+        ocrExtracted: doc.ocrExtracted || recoveredFields,
+      });
+    }
+    addAuditLog('Retried AI OCR', 'Vault', doc.title, `Re-processed OCR extraction for ${doc.fileName}`);
+    showToast('success', 'OCR Extraction Succeeded', `Extracted structured metadata for ${doc.fileName}.`);
+  };
 
   const handleSimulateUpload = () => {
     const nextSeq = Math.floor(100 + Math.random() * 900);
@@ -115,6 +149,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
             <option value="packing list">Packing List</option>
             <option value="hbl">House Bill of Lading</option>
             <option value="phytosanitary">Phytosanitary Cert</option>
+            <option value="dg compliance">DG Compliance</option>
           </select>
         </div>
       </div>
@@ -127,16 +162,41 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
             className="p-4 rounded-xl bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A]/50 transition-all flex flex-col justify-between group"
           >
             <div>
-              <div className="flex items-center justify-between">
+              <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold text-[#E88B2A] uppercase tracking-wider">
                   {doc.category}
                 </span>
-                <span className="text-[10px] font-mono text-[#6E6A64]">{doc.fileSize}</span>
+                <div className="flex items-center gap-2">
+                  <span
+                    className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase flex items-center gap-1 ${
+                      doc.status === 'OCR Failed'
+                        ? 'bg-rose-950/70 text-rose-300 border border-rose-800/60'
+                        : 'bg-emerald-950/60 text-emerald-300 border border-emerald-800/40'
+                    }`}
+                  >
+                    {doc.status === 'OCR Failed' ? (
+                      <AlertTriangle className="w-2.5 h-2.5" />
+                    ) : (
+                      <CheckCircle2 className="w-2.5 h-2.5" />
+                    )}
+                    {doc.status}
+                  </span>
+                  <span className="text-[10px] font-mono text-[#6E6A64]">{doc.fileSize}</span>
+                </div>
               </div>
               <h3 className="font-bold text-sm text-[#F4EFE6] mt-1 group-hover:text-[#E88B2A] transition-colors">
                 {doc.title}
               </h3>
               <p className="font-mono text-[10px] text-zinc-400 mt-0.5">{doc.fileName}</p>
+
+              {doc.status === 'OCR Failed' && (
+                <div className="mt-3 p-2.5 bg-rose-950/30 rounded border border-rose-800/40 text-[10px] text-rose-200 space-y-1.5">
+                  <div className="font-bold text-rose-300 uppercase text-[9px]">AI OCR Parsing Failed</div>
+                  <p className="text-rose-200/90 leading-relaxed">
+                    {doc.ocrError || 'Automatic text recognition did not complete. Retry AI OCR pass.'}
+                  </p>
+                </div>
+              )}
               
               {doc.ocrExtracted && (
                 <div className="mt-3 p-2 bg-[#16263F] rounded border border-[#1C2D4A] space-y-1 font-mono text-[10px]">
@@ -155,7 +215,15 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
 
             <div className="mt-3 pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
               <span>Uploaded: {doc.uploadedAt}</span>
-              <div className="flex items-center gap-2">
+              <div className="flex items-center gap-2.5">
+                {(doc.status === 'OCR Failed' || !doc.ocrExtracted) && (
+                  <button
+                    onClick={() => handleRetryOcr(doc)}
+                    className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-semibold flex items-center gap-1 transition-colors"
+                  >
+                    <RotateCcw className="w-3 h-3" /> Retry OCR
+                  </button>
+                )}
                 <button
                   onClick={() => setOcrModalDoc(doc)}
                   className="text-sky-400 hover:underline flex items-center gap-1"
@@ -206,6 +274,14 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
             )}
 
             <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
+              {(ocrModalDoc.status === 'OCR Failed' || !ocrModalDoc.ocrExtracted) && (
+                <button
+                  onClick={() => handleRetryOcr(ocrModalDoc)}
+                  className="px-3.5 py-1.5 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center gap-1.5"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" /> Retry OCR
+                </button>
+              )}
               <button
                 onClick={() => setOcrModalDoc(null)}
                 className="px-4 py-1.5 rounded bg-[#16263F] text-[#F4EFE6]"

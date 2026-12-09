@@ -98,6 +98,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const totalTeu = shipments.reduce((acc, s) => {
     return acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0);
   }, 0);
+  const fclTeu = shipments
+    .filter(s => s.serviceType !== 'LCL')
+    .reduce((acc, s) => acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0), 0);
+  const lclTeu = Math.max(0, totalTeu - fclTeu);
 
   // Filtered live feed
   const filteredFeed = shipments.filter(s => {
@@ -541,7 +545,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               +22% MoM
             </span>
           </div>
-          <p className="text-[9.5px] text-[#6E6A64] mt-1">42 FCL / 14 LCL</p>
+          <p className="text-[9.5px] text-[#6E6A64] mt-1">{fclTeu} FCL / {lclTeu} LCL</p>
         </div>
       </div>
 
