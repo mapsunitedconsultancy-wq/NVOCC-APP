@@ -28,6 +28,7 @@ import {
   FileCheck
 } from 'lucide-react';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import jsPDF from 'jspdf';
 
 interface ShipmentDetailProps {
   shipmentId: string;
@@ -48,7 +49,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     setViewParam,
     sendMessage,
     showToast,
-    currentUser
+    currentUser,
+    auditLogs
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -72,6 +74,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [showWhatsAppBox, setShowWhatsAppBox] = useState(false);
   const [waMessage, setWaMessage] = useState('');
   const [leoAlert, setLeoAlert] = useState<string | null>(null);
+
+  // Audit Trail filters (L15 / L26)
+  const [auditSearch, setAuditSearch] = useState('');
+  const [auditActionFilter, setAuditActionFilter] = useState('ALL');
+  const [auditUserFilter, setAuditUserFilter] = useState('ALL');
 
   if (!shipment) {
     return (
@@ -1193,27 +1200,168 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       )}
 
-      {/* TAB 8: AUDIT LOG */}
-      {activeTab === 'audit' && (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs">
-          <span className="font-bold text-sm text-[#F4EFE6]">Immutable Change History</span>
-          <div className="space-y-2">
-            {[
-              { d: '15 Oct 10:15', u: 'Port Verification Desk', act: 'Container seal KL789412 verified with port gate' },
-              { d: '14 Oct 16:40', u: 'Accounts Desk', act: 'Recorded payment of ₹2,75,317 against linked invoice' },
-              { d: '12 Oct 08:20', u: 'Company Owner', act: 'HBL MAPS-HBL-240342-01 issued and digitally signed' }
-            ].map((aud, i) => (
-              <div key={i} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex justify-between">
-                <div>
-                  <p className="font-semibold text-[#F4EFE6]">{aud.act}</p>
-                  <p className="text-[10px] text-[#A8A299]">By {aud.u}</p>
-                </div>
-                <span className="font-mono text-[10px] text-[#6E6A64]">{aud.d}</span>
+      {/* TAB 8: AUDIT LOG (L15 & L26: Full feed + filter + PDF/CSV export) */}
+      {activeTab === 'audit' && (() => {
+        const mergedAuditEntries = [
+          ...auditLogs
+            .filter(log =>
+              log.entityId === shipment.id ||
+              log.entityId === shipment.hblNo ||
+              log.entityId === shipment.mblNo ||
+              log.details.includes(shipment.id)
+            )
+            .map(log => ({
+              id: log.id,
+              timestamp: log.timestamp,
+              user: log.user,
+              actionType: log.action || log.module || 'System',
+              details: `${log.action}: ${log.details}`,
+            })),
+          ...(shipment.events || []).map(ev => ({
+            id: `ev-aud-${ev.id}`,
+            timestamp: ev.timestamp,
+            user: ev.user || 'Operations Desk',
+            actionType: ev.category ? ev.category.toUpperCase() : 'MILESTONE',
+            details: `${ev.title} — ${ev.description} (${ev.source || 'MANUAL'})`,
+          })),
+          {
+            id: 'base-aud-1',
+            timestamp: shipment.createdDate || '15 Oct 2026 10:15',
+            user: shipment.assignedTo || 'Operations Head',
+            actionType: 'BOOKING',
+            details: `Created shipment ${shipment.id} (${shipment.polCode} → ${shipment.podCode}) · Seal verified`,
+          },
+        ];
+
+        const uniqueUsers = Array.from(new Set(mergedAuditEntries.map(e => e.user))).filter(Boolean);
+        const uniqueActions = Array.from(new Set(mergedAuditEntries.map(e => e.actionType))).filter(Boolean);
+
+        const filteredAudit = mergedAuditEntries.filter(entry => {
+          const matchUser = auditUserFilter === 'ALL' || entry.user === auditUserFilter;
+          const matchAction = auditActionFilter === 'ALL' || entry.actionType === auditActionFilter;
+          const q = auditSearch.trim().toLowerCase();
+          const matchQuery = !q || entry.details.toLowerCase().includes(q) || entry.user.toLowerCase().includes(q) || entry.actionType.toLowerCase().includes(q);
+          return matchUser && matchAction && matchQuery;
+        });
+
+        const handleExportAuditCsv = () => {
+          const headers = 'Timestamp,User,Action Type,Details\n';
+          const rows = filteredAudit
+            .map(e => `"${e.timestamp}","${e.user.replace(/"/g, '""')}","${e.actionType}","${e.details.replace(/"/g, '""')}"`)
+            .join('\n');
+          const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
+          const url = URL.createObjectURL(blob);
+          const a = document.createElement('a');
+          a.href = url;
+          a.download = `Audit_Trail_${shipment.id}.csv`;
+          a.click();
+          URL.revokeObjectURL(url);
+          showToast('success', 'Audit Trail Exported (CSV)', `Downloaded ${filteredAudit.length} immutable audit records.`);
+        };
+
+        const handleExportAuditPdf = () => {
+          const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+          doc.setFontSize(14);
+          doc.setFont('helvetica', 'bold');
+          doc.text(`Immutable Shipment Audit Trail — ${shipment.id}`, 14, 18);
+          doc.setFontSize(9.5);
+          doc.setFont('helvetica', 'normal');
+          doc.text(`Vessel: ${shipment.vesselName} ${shipment.voyageNumber} | Route: ${shipment.polCode} -> ${shipment.podCode} | Total Entries: ${filteredAudit.length}`, 14, 25);
+          doc.line(14, 28, 196, 28);
+
+          let y = 36;
+          filteredAudit.forEach((entry, idx) => {
+            if (y > 272) {
+              doc.addPage();
+              y = 20;
+            }
+            doc.setFont('helvetica', 'bold');
+            doc.setFontSize(9);
+            doc.text(`${idx + 1}. [${entry.actionType}] ${entry.timestamp} — ${entry.user}`, 14, y);
+            y += 4.5;
+            doc.setFont('helvetica', 'normal');
+            const wrapped = doc.splitTextToSize(entry.details, 180);
+            doc.text(wrapped, 18, y);
+            y += wrapped.length * 4.5 + 3;
+          });
+          doc.save(`Audit_Trail_${shipment.id}.pdf`);
+          showToast('success', 'Audit Trail Exported (PDF)', `Generated official PDF audit log for ${shipment.id}.`);
+        };
+
+        return (
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs">
+            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+              <div>
+                <span className="font-bold text-sm text-[#F4EFE6]">Immutable Change History ({filteredAudit.length})</span>
+                <p className="text-[11px] text-[#A8A299]">Full operational, milestone &amp; billing audit trail for {shipment.id}</p>
               </div>
-            ))}
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleExportAuditCsv}
+                  className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5 text-[#E88B2A]" /> Export CSV
+                </button>
+                <button
+                  type="button"
+                  onClick={handleExportAuditPdf}
+                  className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center gap-1.5"
+                >
+                  <Printer className="w-3.5 h-3.5" /> Export PDF
+                </button>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+              <input
+                type="text"
+                value={auditSearch}
+                onChange={e => setAuditSearch(e.target.value)}
+                placeholder="Search action, field, reference..."
+                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
+              />
+              <select
+                value={auditActionFilter}
+                onChange={e => setAuditActionFilter(e.target.value)}
+                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
+              >
+                <option value="ALL">All Action Types</option>
+                {uniqueActions.map(a => (
+                  <option key={a} value={a}>{a}</option>
+                ))}
+              </select>
+              <select
+                value={auditUserFilter}
+                onChange={e => setAuditUserFilter(e.target.value)}
+                className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
+              >
+                <option value="ALL">All Users</option>
+                {uniqueUsers.map(u => (
+                  <option key={u} value={u}>{u}</option>
+                ))}
+              </select>
+            </div>
+
+            <div className="space-y-2 max-h-[380px] overflow-y-auto pr-1">
+              {filteredAudit.map(aud => (
+                <div key={aud.id} className="p-2.5 rounded-lg bg-[#16263F] border border-[#1C2D4A] flex items-start justify-between gap-3">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <span className="px-1.5 py-0.5 rounded bg-[#0A1628] text-[#E88B2A] font-mono text-[9px] font-bold uppercase">
+                        {aud.actionType}
+                      </span>
+                      <p className="font-semibold text-[#F4EFE6]">{aud.details}</p>
+                    </div>
+                    <p className="text-[10px] text-[#A8A299] mt-0.5">Recorded by {aud.user}</p>
+                  </div>
+                  <span className="font-mono text-[10px] text-[#6E6A64] shrink-0">{aud.timestamp}</span>
+                </div>
+              ))}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

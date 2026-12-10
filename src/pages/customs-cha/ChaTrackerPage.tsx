@@ -40,14 +40,25 @@ export const ChaTrackerPage: React.FC = () => {
   const [shippingBillDate, setShippingBillDate] = useState(() => formatDateDMY());
   const [scheme, setScheme] = useState<ChaJob['scheme']>('RoDTEP');
   const [schemeReference, setSchemeReference] = useState('RODTEP-MORBI-8840');
+  const [boeType, setBoeType] = useState<NonNullable<ChaJob['boeType']>>('Home Consumption (Sec 46)');
+  const [boeNumber, setBoeNumber] = useState('');
+  const [bondNumber, setBondNumber] = useState('');
+  const [boeFilter, setBoeFilter] = useState<'ALL' | 'FORM13' | 'FORM6' | 'HOME'>('ALL');
 
   const filteredJobs = chaJobs.filter(j => {
     const matchStage = filterStage === 'ALL' || j.currentStage === filterStage;
+    const jobBoe = j.boeType || 'Home Consumption (Sec 46)';
+    const matchBoe =
+      boeFilter === 'ALL' ||
+      (boeFilter === 'FORM13' && (jobBoe.includes('Form 13') || jobBoe.includes('Ex-Bond'))) ||
+      (boeFilter === 'FORM6' && jobBoe.includes('Form 6')) ||
+      (boeFilter === 'HOME' && jobBoe.includes('Home Consumption'));
     const matchQuery = j.shippingBillNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
       j.chaName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       j.hblNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (j.boeNumber || '').toLowerCase().includes(searchQuery.toLowerCase()) ||
       j.shipmentId.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchStage && matchQuery;
+    return matchStage && matchBoe && matchQuery;
   });
 
   const handleIcegateCheck = (job: ChaJob) => {
@@ -82,7 +93,14 @@ export const ChaTrackerPage: React.FC = () => {
       currentStage: 'SB Filed',
       scheme,
       schemeReference,
-      icegateStatus: 'SB Filed & Queued for Examination',
+      boeType,
+      boeNumber: boeNumber.trim() || undefined,
+      bondNumber: bondNumber.trim() || undefined,
+      icegateStatus: boeType.includes('Form 13')
+        ? 'Into-Bond Warehouse BoE Filed (Sec 46)'
+        : boeType.includes('Form 6')
+        ? 'Prior-Entry Advance BoE Filed (Sec 46(3))'
+        : 'SB Filed & Queued for Examination',
       lastCheckedIcegateAt: 'Just now',
       documents: []
     };
@@ -271,6 +289,28 @@ export const ChaTrackerPage: React.FC = () => {
               ))}
             </div>
 
+            <div className="flex flex-wrap items-center gap-1.5">
+              {[
+                { id: 'ALL', label: 'All Filings' },
+                { id: 'HOME', label: 'Home Consumption BoE' },
+                { id: 'FORM13', label: 'Form 13 Into-Bond / Ex-Bond' },
+                { id: 'FORM6', label: 'Form 6 Prior-Entry (Sec 46(3))' },
+              ].map(f => (
+                <button
+                  key={f.id}
+                  type="button"
+                  onClick={() => setBoeFilter(f.id as any)}
+                  className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold border transition-colors ${
+                    boeFilter === f.id
+                      ? 'bg-[#E88B2A]/20 text-[#E88B2A] border-[#E88B2A]/40'
+                      : 'bg-[#16263F] text-[#A8A299] border-[#26395A] hover:text-[#F4EFE6]'
+                  }`}
+                >
+                  {f.label}
+                </button>
+              ))}
+            </div>
+
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#A8A299]" />
               <input
@@ -331,8 +371,12 @@ export const ChaTrackerPage: React.FC = () => {
                       </td>
 
                       <td className="p-3.5">
-                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-950 text-purple-300 border border-purple-800">
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-950 text-purple-300 border border-purple-800 block w-fit">
                           {job.scheme}
+                        </span>
+                        <span className="text-[10px] text-sky-300 font-mono block mt-1">
+                          {job.boeType || 'Home Consumption (Sec 46)'}
+                          {job.bondNumber ? ` · Bond ${job.bondNumber}` : ''}
                         </span>
                       </td>
 
@@ -454,6 +498,38 @@ export const ChaTrackerPage: React.FC = () => {
                     type="text"
                     value={shippingBillDate}
                     onChange={e => setShippingBillDate(e.target.value)}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[#A8A299] block mb-1">BoE / Customs Filing Sub-Type (L27):</label>
+                  <select
+                    value={boeType}
+                    onChange={e => setBoeType(e.target.value as any)}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                  >
+                    <option value="Home Consumption (Sec 46)">Home Consumption BoE (Standard)</option>
+                    <option value="Form 13 — Into-Bond (Sec 46)">Form 13 — Into-Bond Warehouse BoE (Sec 46)</option>
+                    <option value="Form 6 — Prior-Entry (Sec 46(3))">Form 6 — Prior-Entry Advance BoE (Sec 46(3))</option>
+                    <option value="Ex-Bond Clearance (Sec 68)">Ex-Bond Warehouse Clearance (Sec 68)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[#A8A299] block mb-1">Warehouse Bond / BoE Reference:</label>
+                  <input
+                    type="text"
+                    value={boeType.includes('Form 13') || boeType.includes('Ex-Bond') ? bondNumber : boeNumber}
+                    onChange={e => {
+                      if (boeType.includes('Form 13') || boeType.includes('Ex-Bond')) {
+                        setBondNumber(e.target.value.toUpperCase());
+                      } else {
+                        setBoeNumber(e.target.value.toUpperCase());
+                      }
+                    }}
+                    placeholder={boeType.includes('Form 13') ? 'e.g. WH-BOND-MUN-204' : 'e.g. BOE-7712041'}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                   />
                 </div>

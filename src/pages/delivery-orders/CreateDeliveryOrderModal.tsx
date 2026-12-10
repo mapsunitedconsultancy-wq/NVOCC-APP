@@ -4,6 +4,7 @@ import { Modal } from '../../components/common/Modal';
 import { DeliveryOrderItem } from '../../types';
 import { FileCheck, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, Ship, MapPin, Building2, Calendar, AlertCircle } from 'lucide-react';
 import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
+import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
 
 interface CreateDeliveryOrderModalProps {
   isOpen: boolean;
@@ -70,9 +71,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [blDate, setBlDate] = useState(() => formatDateDMY(addDays(getSystemDate(), -43)));
   const [vesselVoyage, setVesselVoyage] = useState(`${initialShipment?.vesselName || 'EUPHORIA'} / '${initialShipment?.voyageNumber || 'E603WMUN'}`);
   const [arrivalDate, setArrivalDate] = useState(defaultArrivalDate);
-  const [loadPort, setLoadPort] = useState(initialShipment?.polName?.split(' ')[0] || 'SOHAR');
-  const [dischargePort, setDischargePort] = useState(initialShipment?.podName?.split(' ')[0] || 'MUNDRA');
-  const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState('MUNDRA');
+  const [loadPort, setLoadPort] = useState(getFullPortLabel(initialShipment?.polName, initialShipment?.polCode || 'SOHAR').toUpperCase());
+  const [dischargePort, setDischargePort] = useState(getFullPortLabel(initialShipment?.podName, initialShipment?.podCode || 'MUNDRA').toUpperCase());
+  const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState(getFullPortLabel(initialShipment?.placeOfDelivery || initialShipment?.podName, 'MUNDRA').toUpperCase());
   const [destuffingType, setDestuffingType] = useState<'FACTORY DE-STUFF' | 'CFS DE-STUFF' | 'DOCK DE-STUFF'>('FACTORY DE-STUFF');
 
   // CFS / Terminal
@@ -133,9 +134,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
 
     setBlNumber(s.hblNo || s.mblNo || `LC${s.polCode || 'MUN'}${s.podCode || 'HAM'}2600${Math.floor(100 + Math.random()*900)}`);
     setVesselVoyage(`${s.vesselName} / '${s.voyageNumber}`);
-    setLoadPort(s.polName.split(' ')[0].toUpperCase());
-    setDischargePort(s.podName.split(' ')[0].toUpperCase());
-    setFinalPlaceOfDelivery(s.placeOfDelivery.split(' ')[0].toUpperCase() || 'MUNDRA');
+    setLoadPort(getFullPortLabel(s.polName, s.polCode).toUpperCase());
+    setDischargePort(getFullPortLabel(s.podName, s.podCode).toUpperCase());
+    setFinalPlaceOfDelivery(getFullPortLabel(s.placeOfDelivery || s.podName, s.podCode || 'MUNDRA').toUpperCase());
     setConsigneeName(s.consigneeName.toUpperCase());
     setConsigneeAddress(s.consigneeAddress);
     setDeliverToParty(`UNIQUE SPEDITORER PVT LTD or bearer ${s.consigneeName.toUpperCase()}`);
@@ -417,7 +418,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               >
                 {shipments.map(s => (
                   <option key={s.id} value={s.id}>
-                    {s.id} — {s.consigneeName} ({s.podName.split(' ')[0]})
+                    {s.id} — {s.consigneeName} ({getPortDisplayName(s.podName, s.podCode)})
                   </option>
                 ))}
               </select>

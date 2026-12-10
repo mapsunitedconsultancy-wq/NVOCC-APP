@@ -438,8 +438,8 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         </span>
                         <span className="text-[10px] text-[#A8A299] font-mono">{s.podCode}</span>
                       </div>
-                      <p className="font-semibold text-xs text-[#F4EFE6] mt-1 line-clamp-1">{s.shipperName}</p>
-                      <p className="text-[10px] text-[#A8A299] mt-0.5 line-clamp-1">To: {s.consigneeName}</p>
+                      <p title={s.shipperName} className="font-semibold text-xs text-[#F4EFE6] mt-1 line-clamp-1">{s.shipperName}</p>
+                      <p title={`To: ${s.consigneeName} (${s.podName})`} className="text-[10px] text-[#A8A299] mt-0.5 line-clamp-1">To: {s.consigneeName}</p>
                       
                       <div className="mt-2 pt-1.5 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
                         <span>{s.containers[0]?.equipmentType || "40'HC"}</span>

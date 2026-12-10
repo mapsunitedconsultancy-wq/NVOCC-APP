@@ -1,6 +1,7 @@
 import React from 'react';
 import { Search, ChevronRight, Download, Clock, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { EgmFiling } from '../types';
+import { getPortDisplayName } from '../../utils/portUtils';
 
 interface EgmManifestListProps {
   filings: EgmFiling[];
@@ -105,8 +106,8 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
                   </td>
 
                   <td className="p-3.5">
-                    <span className="text-[#F4EFE6]">{filing.pol.split(' ')[0]}</span> &rarr;{' '}
-                    <span className="text-sky-400 font-semibold">{filing.pod.split(' ')[0]}</span>
+                    <span className="text-[#F4EFE6]">{getPortDisplayName(filing.pol)}</span> &rarr;{' '}
+                    <span className="text-sky-400 font-semibold">{getPortDisplayName(filing.pod)}</span>
                   </td>
 
                   <td className="p-3.5 font-mono text-[#A8A299]">

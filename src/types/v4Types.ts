@@ -148,6 +148,15 @@ export interface SalesQuotation {
   bookingCreatedId?: string;
   createdAt: string;
   paymentTerms: string;
+  incoterm?: string;
+  cargoWeightKg?: number;
+  volumeCbm?: number;
+  isHazardous?: boolean;
+  dgClass?: string;
+  unNumber?: string;
+  originChargesINR?: number;
+  destinationChargesINR?: number;
+  termsConditions?: string;
 }
 
 // A5. CHA & Shipping Bill Tracker
@@ -160,6 +169,9 @@ export interface ChaJob {
   chaContact: string;
   shippingBillNumber: string;
   shippingBillDate: string;
+  boeType?: 'Home Consumption (Sec 46)' | 'Form 13 — Into-Bond (Sec 46)' | 'Form 6 — Prior-Entry (Sec 46(3))' | 'Ex-Bond Clearance (Sec 68)';
+  boeNumber?: string;
+  bondNumber?: string;
   leoDate?: string;
   examinationDate?: string;
   dutyStatus: 'Exempted' | 'Paid' | 'Pending Assessment' | 'Under Query';

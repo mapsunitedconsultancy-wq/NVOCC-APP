@@ -145,6 +145,9 @@ export function getPathForView(view: string, param?: string): string {
   if (view === 'cha_tracker' && param && !param.startsWith('filter:')) {
     return `/customs/${encodeURIComponent(param)}`;
   }
+  if (view === 'quotation_pipeline' && param && !param.startsWith('filter:')) {
+    return `/quotes/${encodeURIComponent(param)}`;
+  }
   if (view === 'public_tracking' && param) {
     return `/tracking/${encodeURIComponent(param)}`;
   }
@@ -201,6 +204,12 @@ export function getViewForPath(pathname: string): RouteInfo {
   const customsMatch = cleanPath.match(/^\/(?:customs|cha-tracker|cha_tracker)\/(.+)$/i);
   if (customsMatch) {
     return { view: 'cha_tracker', param: decodeURIComponent(customsMatch[1]) };
+  }
+
+  // Check sub-routes: /quotes/:id or /quotations/:id
+  const quoteMatch = cleanPath.match(/^\/(?:quotes|quotations|pipeline)\/(.+)$/i);
+  if (quoteMatch) {
+    return { view: 'quotation_pipeline', param: decodeURIComponent(quoteMatch[1]) };
   }
 
   // Check sub-routes: /track/:id or /tracking/:id

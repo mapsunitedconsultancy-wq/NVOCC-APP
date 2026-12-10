@@ -28,6 +28,7 @@ import {
   Eye
 } from 'lucide-react';
 import { formatUSD } from '../../utils/formatters';
+import { getPortDisplayName } from '../../utils/portUtils';
 import { RecordMblModal } from './RecordMblModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
@@ -440,7 +441,7 @@ export const MblPage: React.FC = () => {
                   <div className="flex justify-between items-baseline">
                     <span className="text-[#A8A299]">Ocean Route:</span>
                     <span className="font-semibold text-sky-400 text-right">
-                      {mbl.pol.split(' ')[0]} &rarr; {mbl.pod.split(' ')[0]}
+                      {getPortDisplayName(mbl.pol)} &rarr; {getPortDisplayName(mbl.pod)}
                     </span>
                   </div>
 
@@ -615,8 +616,8 @@ export const MblPage: React.FC = () => {
                     </td>
 
                     <td className="p-3 font-sans">
-                      <span className="text-[#F4EFE6]">{mbl.pol.split(' ')[0]}</span> &rarr;{' '}
-                      <span className="text-sky-400 font-bold">{mbl.pod.split(' ')[0]}</span>
+                      <span className="text-[#F4EFE6]">{getPortDisplayName(mbl.pol)}</span> &rarr;{' '}
+                      <span className="text-sky-400 font-bold">{getPortDisplayName(mbl.pod)}</span>
                     </td>
 
                     <td className="p-3">
