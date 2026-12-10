@@ -209,15 +209,32 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                  {(exactInvoiceMatch.lineItems || []).map((li: any, idx: number) => (
-                    <tr key={idx} className="hover:bg-[#16263F]/40">
-                      <td className="p-2.5 font-sans text-[#F4EFE6]">{li.description}</td>
-                      <td className="p-2.5 text-[#A8A299]">{li.sacCode || '996521'}</td>
-                      <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(Math.round(li.taxableAmountINR || li.amountINR || 0))}</td>
-                      <td className="p-2.5 text-right text-amber-300">{li.gstRate ?? 18}%</td>
-                      <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(Math.round(li.totalINR || li.taxableAmountINR || 0))}</td>
-                    </tr>
-                  ))}
+                  {(exactInvoiceMatch.lineItems || []).map((li: any, idx: number) => {
+                    const fxRate = Number(exactInvoiceMatch.exchangeRate || 84.25);
+                    const ccy = String(li.currency || 'INR').toUpperCase();
+                    const qty = Number(li.quantity ?? 1);
+                    const rate = Number(li.rate ?? 0);
+                    const rawAmount = Number(li.amount ?? (qty * rate));
+                    const derivedInrBase =
+                      li.taxableAmountINR ??
+                      li.amountINR ??
+                      (ccy === 'USD' ? Math.round(rawAmount * fxRate) : rawAmount);
+                    const gstPct = Number(li.gstRate ?? (exactInvoiceMatch.isExport ? 0 : 18));
+                    const derivedGst = Number(li.gstAmount ?? Math.round((derivedInrBase * gstPct) / 100));
+                    const derivedTotal =
+                      li.totalINR ??
+                      li.totalAmount ??
+                      (ccy === 'USD' ? Math.round(derivedInrBase + derivedGst) : (derivedInrBase + derivedGst));
+                    return (
+                      <tr key={li.id || idx} className="hover:bg-[#16263F]/40">
+                        <td className="p-2.5 font-sans text-[#F4EFE6]">{li.description}</td>
+                        <td className="p-2.5 text-[#A8A299]">{li.sacCode || li.hsnSacCode || '996521'}</td>
+                        <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(Math.round(Number(derivedInrBase) || 0))}</td>
+                        <td className="p-2.5 text-right text-amber-300">{gstPct}%</td>
+                        <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(Math.round(Number(derivedTotal) || 0))}</td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>

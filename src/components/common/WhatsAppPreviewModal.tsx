@@ -8,9 +8,36 @@ import {
   Check,
   Smartphone,
   ShieldCheck,
-  Tag
+  Tag,
+  Globe,
+  Clock,
+  Ban,
+  Users
 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+
+type WaLang = 'en' | 'hinglish' | 'gujarati';
+
+const WA_TEMPLATE_LIBRARY: Array<{
+  id: string;
+  label: string;
+  en: string;
+  hinglish: string;
+  gujarati: string;
+}> = [
+  { id: 'booked', label: 'Booked — Confirmation', en: 'Dear {{party}}, booking {{ref}} confirmed. Container & gate-in schedule shortly.', hinglish: 'Namaste {{party}}, aapki booking {{ref}} confirm ho gayi hai. Jaldi gate-in details share karenge.', gujarati: 'નમસ્તે {{party}}, આપની બુકિંગ {{ref}} કન્ફર્મ થઈ ગઈ છે.' },
+  { id: 'stuffed', label: 'Factory Stuffed', en: 'Dear {{party}}, container stuffed at factory for {{ref}}. Moving towards CFS.', hinglish: 'Namaste {{party}}, {{ref}} ka container factory se stuff hokar CFS ke liye nikal gaya hai.', gujarati: 'નમસ્તે {{party}}, {{ref}} માટે કન્ટેનર સ્ટફિંગ પૂર્ણ થયું છે.' },
+  { id: 'gate_in', label: 'CFS / Port Gate-In', en: 'Dear {{party}}, {{ref}} gated-in at Mundra terminal within CY cutoff.', hinglish: 'Namaste {{party}}, {{ref}} Mundra port gate ke andar time pe gate-in ho gaya hai.', gujarati: 'નમસ્તે {{party}}, {{ref}} મુન્દ્રા પોર્ટ ગેટ-ઈન થઈ ગયું છે.' },
+  { id: 'vgm_ok', label: 'SOLAS VGM Verified', en: 'VGM SR1 filed & VERMAS accepted by carrier for {{ref}}.', hinglish: '{{ref}} ka VGM SR1 weighment verified hokar line ko submit ho gaya hai.', gujarati: '{{ref}} માટે VGM SR1 સફળતાપૂર્વક સબમિટ થયું છે.' },
+  { id: 'sb_filed', label: 'Shipping Bill Filed', en: 'ICEGATE Shipping Bill filed for {{ref}}. Queued for customs examination.', hinglish: '{{ref}} ka Shipping Bill ICEGATE pe file ho gaya hai.', gujarati: '{{ref}} માટે ICEGATE શિપિંગ બિલ ફાઈલ થયું છે.' },
+  { id: 'leo', label: 'LEO Granted', en: 'Customs Let Export Order (LEO) granted for {{ref}}. Cleared for vessel loading.', hinglish: '{{ref}} ko Customs LEO mil gaya hai! Vessel loading ke liye clear hai.', gujarati: '{{ref}} માટે કસ્ટમ્સ LEO મંજૂર થયું છે.' },
+  { id: 'sailed', label: 'Vessel Sailed', en: 'Dear {{party}}, shipment {{ref}} has sailed onboard vessel. Tracking link attached.', hinglish: 'Namaste {{party}}, {{ref}} ka vessel sail ho gaya hai. Live link attach kiya hai.', gujarati: 'નમસ્તે {{party}}, {{ref}} નું જહાજ રવાના થયું છે.' },
+  { id: 'eta_reminder', label: 'ETA 72h Arrival Advisory', en: 'Arrival advisory for {{ref}}: vessel ETA in 72 hours. Keep DO docs ready.', hinglish: '{{ref}} ka vessel 72 ghante me pahunchega. DO documents ready rakhein.', gujarati: '{{ref}} નું જહાજ 72 કલાકમાં આવશે. કૃપા કરી DO દસ્તાવેજો તૈયાર રાખો.' },
+  { id: 'do_ready', label: 'Delivery Order Ready', en: 'Delivery Order issued & ready for {{ref}}. Check empty return yard instructions.', hinglish: '{{ref}} ka DO release ho gaya hai. PDF check karein.', gujarati: '{{ref}} માટે ડિલિવરી ઓર્ડર (DO) તૈયાર છે.' },
+  { id: 'invoice_due', label: 'Invoice Payment Due', en: 'Reminder: Tax Invoice for {{ref}} is due. Pay via UPI: mapsfreight@hdfcbank', hinglish: 'Gentle reminder {{party}}: {{ref}} ka invoice due hai. UPI se pay karein.', gujarati: 'નમસ્તે {{party}}, {{ref}} નું ઇન્વોઇસ પેમેન્ટ બાકી છે.' },
+  { id: 'overdue', label: 'Overdue D&D / Balance Alert', en: 'URGENT for {{party}}: {{ref}} requires immediate attention to avoid demurrage.', hinglish: 'URGENT {{party}}: {{ref}} par demurrage lag sakta hai, turant action lein.', gujarati: 'તાકીદનું: {{ref}} પર ડેમરેજ ટાળવા માટે તુરંત પગલાં લો.' },
+  { id: 'delivered', label: 'Cargo Delivered (POD)', en: 'Shipment {{ref}} safely delivered & empty returned. Signed POD uploaded to Portal.', hinglish: '{{ref}} safely deliver ho gaya hai aur empty container return ho gaya.', gujarati: '{{ref}} માલ સફળતાપૂર્વક ડિલિવર થયો છે.' },
+];
 
 interface WhatsAppPreviewModalProps {
   isOpen: boolean;
@@ -35,6 +62,40 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
   const [messageText, setMessageText] = useState(defaultMessage);
   const [copied, setCopied] = useState(false);
   const [phone, setPhone] = useState(phoneNumber);
+  const [language, setLanguage] = useState<WaLang>('en');
+  const [selectedTemplateId, setSelectedTemplateId] = useState<string>('custom');
+  const [dispatchMode, setDispatchMode] = useState<'now' | 'schedule' | 'bulk'>('now');
+  const [scheduleAt, setScheduleAt] = useState<string>('Tomorrow 09:00 AM');
+  const [optOutList, setOptOutList] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_wa_optouts');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+
+  const isRecipientOptedOut = optOutList.includes(phone.trim());
+
+  const toggleRecipientOptOut = () => {
+    const clean = phone.trim();
+    setOptOutList(prev => {
+      const next = prev.includes(clean) ? prev.filter(p => p !== clean) : [...prev, clean];
+      try { localStorage.setItem('maps_wa_optouts', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
+
+  const applyLocalizedTemplate = (tplId: string, lang: WaLang) => {
+    setSelectedTemplateId(tplId);
+    setLanguage(lang);
+    const found = WA_TEMPLATE_LIBRARY.find(t => t.id === tplId);
+    if (!found) return;
+    const raw = found[lang]
+      .replace(/\{\{party\}\}/g, recipientName)
+      .replace(/\{\{ref\}\}/g, shipmentId || 'MAPS-240342');
+    setMessageText(raw);
+  };
 
   // Sync if defaultMessage changes
   React.useEffect(() => {
@@ -51,16 +112,30 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
   };
 
   const handleSendApi = () => {
+    if (isRecipientOptedOut) {
+      showToast('error', 'Dispatch Blocked (STOP Opt-Out)', `${phone} has opted out of WhatsApp alerts.`);
+      return;
+    }
+    const modeLabel =
+      dispatchMode === 'schedule'
+        ? `[SCHEDULED ${scheduleAt}] `
+        : dispatchMode === 'bulk'
+        ? '[BULK CAMPAIGN] '
+        : '';
     sendMessage({
       shipmentId,
       partyName: recipientName,
       channel: 'WhatsApp',
       direction: 'Outbound',
       recipient: `${recipientName} (${phone})`,
-      body: messageText,
+      body: `${modeLabel}${messageText}`,
       status: 'Sent'
     });
-    showToast('success', 'WhatsApp Dispatched', `Delivered via AiSensy Gateway to ${phone}`);
+    showToast(
+      'success',
+      dispatchMode === 'schedule' ? 'WhatsApp Scheduled' : dispatchMode === 'bulk' ? 'Bulk WhatsApp Queued' : 'WhatsApp Dispatched',
+      dispatchMode === 'schedule' ? `Queued for ${scheduleAt} (${phone})` : `Delivered via AiSensy Gateway (${language.toUpperCase()}) to ${phone}`
+    );
     onClose();
   };
 
@@ -123,17 +198,87 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
           </button>
         </div>
 
-        {/* Info Banner */}
-        <div className="bg-[#10233F] border-b border-[#1C2D4A] px-4 py-2 flex items-center justify-between text-xs text-[#A8A299]">
-          <span className="flex items-center gap-1.5">
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
-            AiSensy Official WhatsApp Business API Gateway
-          </span>
-          {shipmentId && (
-            <span className="font-mono text-[#E88B2A] font-bold">
-              {shipmentId}
+        {/* Info Banner & Template / Language / Schedule Controls (L31) */}
+        <div className="bg-[#10233F] border-b border-[#1C2D4A] px-4 py-2 space-y-2 text-xs text-[#A8A299]">
+          <div className="flex items-center justify-between gap-2">
+            <span className="flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
+              AiSensy Official WhatsApp Business API Gateway
             </span>
-          )}
+            <button
+              type="button"
+              onClick={toggleRecipientOptOut}
+              className={`px-2 py-0.5 rounded text-[10px] font-bold flex items-center gap-1 border ${
+                isRecipientOptedOut
+                  ? 'bg-rose-950 text-rose-300 border-rose-700'
+                  : 'bg-[#16263F] text-[#A8A299] border-[#26395A] hover:text-[#F4EFE6]'
+              }`}
+              title="Toggle WhatsApp STOP Opt-Out status"
+            >
+              <Ban className="w-3 h-3" />
+              {isRecipientOptedOut ? 'Opted Out (STOP)' : 'Active (Opted In)'}
+            </button>
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-1.5">
+            <select
+              value={selectedTemplateId}
+              onChange={e => applyLocalizedTemplate(e.target.value, language)}
+              className="sm:col-span-2 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
+            >
+              <option value="custom">Custom / Pre-Filled Context Message</option>
+              {WA_TEMPLATE_LIBRARY.map(t => (
+                <option key={t.id} value={t.id}>{t.label}</option>
+              ))}
+            </select>
+
+            <div className="flex items-center gap-1 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px]">
+              <Globe className="w-3 h-3 text-[#E88B2A] shrink-0" />
+              <select
+                value={language}
+                onChange={e => applyLocalizedTemplate(selectedTemplateId === 'custom' ? 'sailed' : selectedTemplateId, e.target.value as WaLang)}
+                className="bg-transparent text-[#F4EFE6] w-full focus:outline-none"
+              >
+                <option value="en" className="bg-[#0F1D33]">English</option>
+                <option value="hinglish" className="bg-[#0F1D33]">Hinglish</option>
+                <option value="gujarati" className="bg-[#0F1D33]">ગુજરાતી (Gujarati)</option>
+              </select>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center justify-between gap-2 text-[10px]">
+            <div className="flex items-center gap-1">
+              <button
+                type="button"
+                onClick={() => setDispatchMode('now')}
+                className={`px-2 py-0.5 rounded font-semibold ${dispatchMode === 'now' ? 'bg-emerald-600 text-slate-950' : 'bg-[#16263F] text-[#A8A299]'}`}
+              >
+                Send Now
+              </button>
+              <button
+                type="button"
+                onClick={() => setDispatchMode('schedule')}
+                className={`px-2 py-0.5 rounded font-semibold flex items-center gap-1 ${dispatchMode === 'schedule' ? 'bg-amber-500 text-slate-950' : 'bg-[#16263F] text-[#A8A299]'}`}
+              >
+                <Clock className="w-2.5 h-2.5" /> Schedule
+              </button>
+              <button
+                type="button"
+                onClick={() => setDispatchMode('bulk')}
+                className={`px-2 py-0.5 rounded font-semibold flex items-center gap-1 ${dispatchMode === 'bulk' ? 'bg-sky-500 text-slate-950' : 'bg-[#16263F] text-[#A8A299]'}`}
+              >
+                <Users className="w-2.5 h-2.5" /> Bulk Sailing
+              </button>
+            </div>
+            {dispatchMode === 'schedule' && (
+              <input
+                type="text"
+                value={scheduleAt}
+                onChange={e => setScheduleAt(e.target.value)}
+                className="bg-[#16263F] border border-[#26395A] rounded px-2 py-0.5 text-[10px] text-[#F4EFE6] font-mono w-36"
+              />
+            )}
+          </div>
         </div>
 
         {/* WhatsApp Chat Simulated Screen */}

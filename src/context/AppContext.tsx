@@ -133,6 +133,7 @@ import {
 import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
 import { getViewForPath, getPathForView } from '../utils/router';
 import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
+import { backfillInvoicesList, normalizeInvoiceRecord } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
   writeFirmIdentityBackup,
@@ -557,7 +558,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         !canAccessModule(currentUserRoleRef.current, requestedView)
           ? getDefaultViewForRole(currentUserRoleRef.current)
           : requestedView;
-      const detailViews = ['shipments', 'public_tracking', 'ccontrol_public', 'hbl', 'delivery_orders', 'mbl', 'invoicing', 'crm', 'cha_tracker'];
+      const detailViews = ['shipments', 'public_tracking', 'ccontrol_public', 'hbl', 'delivery_orders', 'mbl', 'invoicing', 'crm', 'cha_tracker', 'quotation_pipeline'];
       if (nextView !== prev && !detailViews.includes(nextView)) {
         setViewParamState(undefined);
       }
@@ -1287,16 +1288,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       try {
         const parsed = JSON.parse(local);
         const seen = new Set<string>();
-        return parsed.filter((item: Invoice) => {
+        const deduped = parsed.filter((item: Invoice) => {
           if (seen.has(item.id)) return false;
           seen.add(item.id);
           return true;
         });
+        return backfillInvoicesList(deduped);
       } catch {
-        return MOCK_INVOICES;
+        return backfillInvoicesList(MOCK_INVOICES);
       }
     }
-    return MOCK_INVOICES;
+    return backfillInvoicesList(MOCK_INVOICES);
   });
 
   const [parties, setParties] = useState<Party[]>(() => {
@@ -1711,9 +1713,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addInvoice = (invoice: Invoice) => {
-    setInvoices(prev => [invoice, ...prev]);
-    addAuditLog('Generated Invoice', 'Invoicing', invoice.invoiceNumber, `Billed to ${invoice.billToPartyName} for ₹${invoice.grandTotal.toLocaleString('en-IN')}`);
-    showToast('success', `Invoice ${invoice.invoiceNumber} Generated`, `GST Tax invoice created for ₹${invoice.grandTotal.toLocaleString('en-IN')}`);
+    const normalized = normalizeInvoiceRecord(invoice);
+    setInvoices(prev => [normalized, ...prev]);
+    addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
+    showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
 
   const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string) => {

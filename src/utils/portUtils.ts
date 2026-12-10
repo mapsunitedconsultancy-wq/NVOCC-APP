@@ -1,0 +1,64 @@
+/**
+ * Canonical UN/LOCODE lookup & port name formatter so multi-word port names
+ * (e.g. "Port of Hamburg", "Jebel Ali", "Nhava Sheva") are never truncated.
+ */
+export const PORT_LOCODE_MAP: Record<string, string> = {
+  mundra: 'INMUN',
+  hamburg: 'DEHAM',
+  'jebel ali': 'AEJEA',
+  jebel: 'AEJEA',
+  rotterdam: 'NLRTM',
+  'los angeles': 'USLAX',
+  'long beach': 'USLGB',
+  kandla: 'INIXY',
+  'nhava sheva': 'INNSA',
+  jnpt: 'INNSA',
+  dubai: 'AEDXB',
+  sohar: 'OMSOH',
+  'khor fakkan': 'AEKLF',
+  jeddah: 'SAJED',
+  singapore: 'SGSIN',
+  antwerp: 'BEANR',
+  felixstowe: 'GBFXT',
+  durban: 'ZADUR',
+  shanghai: 'CNSHA',
+  ningbo: 'CNNGB',
+  busan: 'KRPUS',
+  tokyo: 'JPTYO',
+  yokohama: 'JPYOK',
+};
+
+/**
+ * Resolves a human-readable port display string with optional UN/LOCODE,
+ * preserving full multi-word port names (never calling .split(' ')[0]).
+ */
+export function getPortDisplayName(portName?: string, portCode?: string): string {
+  const cleanName = (portName || '').trim();
+  const cleanCode = (portCode || '').trim().toUpperCase();
+
+  if (!cleanName) {
+    return cleanCode ? cleanCode : '—';
+  }
+
+  // Already contains a parenthesized 5-letter LOCODE like "Port of Hamburg (DEHAM)"
+  if (/\([A-Z]{5}\)/.test(cleanName)) {
+    return cleanName;
+  }
+
+  if (/^[A-Z]{5}$/.test(cleanCode)) {
+    return `${cleanName} (${cleanCode})`;
+  }
+
+  const lower = cleanName.toLowerCase();
+  const matched = Object.entries(PORT_LOCODE_MAP).find(([key]) => lower.includes(key));
+  return matched ? `${cleanName} (${matched[1]})` : cleanName;
+}
+
+/**
+ * Strips any parenthesized/country suffix cleanly without breaking multi-word port names
+ * like "Port of Hamburg" or "Jebel Ali" (used in compact Delivery Order fields).
+ */
+export function getFullPortLabel(portName?: string, fallbackCode?: string): string {
+  const withoutParens = (portName || '').replace(/\s*\([^)]*\)/g, '').split(',')[0].trim();
+  return withoutParens || (fallbackCode || '').trim() || '—';
+}

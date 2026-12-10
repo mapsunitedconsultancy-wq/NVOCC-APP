@@ -49,6 +49,7 @@ import { isRegistrationComplete } from './services/authService';
 // V4 Global Modals
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
+import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { canAccessModule, getDefaultViewForRole } from './utils/rbac';
 
 const AppContent: React.FC = () => {
@@ -62,7 +63,8 @@ const AppContent: React.FC = () => {
     isSessionHydrated,
     firmDetails,
     isPasswordRecovery,
-    logout
+    logout,
+    setActivePrintDoc
   } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -273,10 +275,15 @@ const AppContent: React.FC = () => {
           {/* Module 2: Shipments (List vs Detail) */}
           {effectiveView === 'shipments' && (
             viewParam && !viewParam.startsWith('filter:') ? (
-              <ShipmentDetailPage
-                shipmentId={viewParam}
-                onBack={() => setViewParam(undefined)}
-              />
+              <ErrorBoundary
+                fallbackTitle="Shipment Detail failed to render"
+                onReset={() => setViewParam(undefined)}
+              >
+                <ShipmentDetailPage
+                  shipmentId={viewParam}
+                  onBack={() => setViewParam(undefined)}
+                />
+              </ErrorBoundary>
             ) : (
               <ShipmentsPage
                 onOpenNewShipment={() => setShowNewShipmentModal(true)}
@@ -418,7 +425,12 @@ const AppContent: React.FC = () => {
       />
 
       <MobileBottomNav onOpenMenu={() => setMobileMenuOpen(true)} />
-      <PrintModal />
+      <ErrorBoundary
+        fallbackTitle="Document Preview failed to render"
+        onReset={() => setActivePrintDoc(null)}
+      >
+        <PrintModal />
+      </ErrorBoundary>
       <ToastContainer />
     </div>
   );

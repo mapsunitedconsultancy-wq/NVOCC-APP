@@ -21,6 +21,7 @@ import {
 import { formatUSD } from '../../utils/formatters';
 import { getSystemDateISO } from '../../utils/systemClock';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import jsPDF from 'jspdf';
 
 interface HblPageProps {
   onOpenNewHbl: () => void;
@@ -32,6 +33,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
   const [selectedHblForWa, setSelectedHblForWa] = useState<HBL | null>(null);
+  const [selectedHblIds, setSelectedHblIds] = useState<string[]>([]);
   const [viewParticularsHbl, setViewParticularsHbl] = useState<HBL | null>(null);
   const [expandedHblId, setExpandedHblId] = useState<string | null>(null);
 
@@ -59,6 +61,56 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   const originalsReleasedCount = hbls.filter(h => h.status === 'Original Released' || h.status === 'Telex Released').length;
   const totalFreightUSD = hbls.reduce((sum, h) => sum + (h.totalFreightUSD || 0), 0);
   const surrenderedCount = hbls.filter(h => h.status === 'Surrendered' || h.status === 'Telex Released').length;
+
+  const toggleHblSelection = (id: string) => {
+    setSelectedHblIds(prev => (prev.includes(id) ? prev.filter(x => x !== id) : [...prev, id]));
+  };
+
+  const toggleSelectAllHbls = () => {
+    if (selectedHblIds.length === filteredHbls.length && filteredHbls.length > 0) {
+      setSelectedHblIds([]);
+    } else {
+      setSelectedHblIds(filteredHbls.map(h => h.id));
+    }
+  };
+
+  const handleBulkDownloadHblPdf = () => {
+    const selectedList = filteredHbls.filter(h => selectedHblIds.includes(h.id));
+    if (selectedList.length === 0) return;
+
+    const doc = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    selectedList.forEach((h, idx) => {
+      if (idx > 0) doc.addPage();
+      doc.setFontSize(14);
+      doc.setFont('helvetica', 'bold');
+      doc.text(firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC App', 15, 18);
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'normal');
+      doc.text('COMBINED TRANSPORT HOUSE BILL OF LADING (SUMMARY SHEET)', 15, 25);
+      doc.line(15, 28, 195, 28);
+
+      let y = 36;
+      const lines = [
+        `HBL Number: ${h.hblNumber}`,
+        `Parent MBL: ${h.mblNumber || '—'}   |   Status: ${h.status}`,
+        `Shipper: ${h.shipperName}`,
+        `Consignee: ${(h.consigneeText || '').replace(/\n/g, ', ')}`,
+        `Vessel / Voyage: ${h.oceanVessel} / ${h.voyageNo}`,
+        `Route: ${h.portOfLoading} -> ${h.portOfDischarge} (Delivery: ${h.placeOfDelivery})`,
+        `Packages: ${h.packageCountAndType}   |   Gross Wt: ${h.grossWeightKg} KG   |   Volume: ${h.measurementCbm} CBM`,
+        `Containers & Seals: ${(h.containerAndSeals || '').replace(/\n/g, '; ')}`,
+        `Freight Term: ${h.freightTerm} (${formatUSD(h.totalFreightUSD || 0)})`,
+      ];
+      lines.forEach(line => {
+        const wrapped = doc.splitTextToSize(line, 180);
+        doc.text(wrapped, 15, y);
+        y += wrapped.length * 6.5;
+      });
+    });
+
+    doc.save(`Bulk_HBL_Print_${selectedList.length}_Bills_${getSystemDateISO()}.pdf`);
+    showToast('success', 'Bulk HBL PDF Downloaded', `Compiled ${selectedList.length} selected House Bills of Lading into A4 PDF.`);
+  };
 
   const handleStatusChange = (hblId: string, newStatus: HBL['status']) => {
     updateHBL(hblId, { status: newStatus });
@@ -356,7 +408,26 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           />
         </div>
 
-        <div className="flex items-center gap-2 w-full sm:w-auto">
+        <div className="flex items-center gap-2 w-full sm:w-auto flex-wrap">
+          <button
+            type="button"
+            onClick={toggleSelectAllHbls}
+            className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-xs font-semibold text-[#F4EFE6]"
+          >
+            {selectedHblIds.length === filteredHbls.length && filteredHbls.length > 0 ? 'Unselect All' : `Select All (${filteredHbls.length})`}
+          </button>
+
+          {selectedHblIds.length > 0 && (
+            <button
+              type="button"
+              onClick={handleBulkDownloadHblPdf}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] text-xs font-bold shadow-sm"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Bulk Print / Download ({selectedHblIds.length})
+            </button>
+          )}
+
           <select
             value={statusFilter}
             onChange={e => setStatusFilter(e.target.value)}
@@ -394,6 +465,14 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     {/* Col A: HBL Number & Parent MBL & Status */}
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
+                        <input
+                          type="checkbox"
+                          checked={selectedHblIds.includes(hbl.id)}
+                          onClick={e => e.stopPropagation()}
+                          onChange={() => toggleHblSelection(hbl.id)}
+                          title="Select HBL for bulk print/download"
+                          className="rounded bg-[#16263F] border-[#26395A] text-[#E88B2A] focus:ring-[#E88B2A] cursor-pointer"
+                        />
                         <span className="font-mono font-bold text-sm text-[#E88B2A] break-all">
                           {hbl.hblNumber}
                         </span>

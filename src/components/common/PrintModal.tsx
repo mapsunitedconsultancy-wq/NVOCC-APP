@@ -976,7 +976,11 @@ export const PrintModal: React.FC = () => {
         </div>
 
         {/* Printable Paper / PDF Area */}
-        <div className="preview-viewport relative flex-1 min-h-[560px] max-h-[calc(96vh-140px)] overflow-hidden bg-[#131b26] flex justify-center items-center">
+        <div
+          className={`preview-viewport relative flex-1 h-[calc(92vh-165px)] min-h-[540px] max-h-[calc(96vh-140px)] bg-[#131b26] flex justify-center ${
+            previewMode === 'pdf' ? 'items-center overflow-hidden' : 'items-stretch overflow-y-auto overflow-x-auto'
+          }`}
+        >
           {/* 1. PDF Preview View (Embedded Native Chrome PDF Viewer) */}
           {previewMode === 'pdf' && (
             <div className="w-full h-full p-2 sm:p-4 flex flex-col items-center justify-center no-print">
@@ -1002,8 +1006,8 @@ export const PrintModal: React.FC = () => {
 
           {/* 2. Document Sheet View (and always mounted for capture) */}
           <div
-            className={`print-area-wrapper w-full h-full overflow-y-auto p-4 sm:p-8 flex justify-center ${
-              previewMode === 'pdf' ? 'absolute -left-[99999px] -top-[99999px] pointer-events-none opacity-0' : ''
+            className={`print-area-wrapper w-full p-4 sm:p-8 flex justify-center items-start ${
+              previewMode === 'pdf' ? 'absolute -left-[99999px] -top-[99999px] pointer-events-none opacity-0' : 'min-h-full'
             }`}
           >
             <div
@@ -1013,7 +1017,7 @@ export const PrintModal: React.FC = () => {
               <div
                 id="printable-document"
                 ref={printDocRef}
-                className={`printable-area w-full bg-white text-zinc-900 shadow-2xl rounded-sm border border-zinc-300 text-xs leading-relaxed font-sans relative overflow-hidden ${
+                className={`printable-area w-full bg-white text-zinc-900 shadow-2xl rounded-sm border border-zinc-300 text-xs leading-relaxed font-sans relative overflow-visible ${
                   (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
                 }`}
               >
@@ -2640,12 +2644,14 @@ CONTAINER IN LINER CUSTODY.`;
                   <div>
                     <span className="text-[9px] font-bold text-zinc-500 uppercase">Customer:</span>
                     <p className="font-bold text-zinc-900">{data.customerName}</p>
-                    <p className="text-zinc-600">{data.customerEmail} | {data.customerPhone}</p>
+                    <p className="text-zinc-600">{data.customerEmail || 'exports@client.in'} | {data.customerPhone || '+91 98250 88214'}</p>
+                    {data.incoterm && <p className="text-zinc-700 font-semibold mt-0.5">Incoterm: {data.incoterm}</p>}
                   </div>
                   <div>
                     <span className="text-[9px] font-bold text-zinc-500 uppercase">Routing & Equipment:</span>
                     <p className="font-bold text-zinc-900">{data.polName} &rarr; {data.podName}</p>
-                    <p className="text-zinc-600">Equipment: {data.equipmentType} | Preferred Carrier: {data.carrierName}</p>
+                    <p className="text-zinc-600">Equipment: {data.equipmentType} | Carrier: {data.carrierName}</p>
+                    {data.commodity && <p className="text-zinc-700 mt-0.5">Cargo: {data.commodity}{data.isHazardous ? ` (HAZMAT ${data.unNumber || 'IMDG'})` : ''}</p>}
                   </div>
                 </div>
 
@@ -2655,24 +2661,43 @@ CONTAINER IN LINER CUSTODY.`;
                     <span className="font-bold text-zinc-900">{formatUSD(data.baseFreightUSD)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="font-sans font-medium text-zinc-700">Surcharges (BAF/CAF/GRI):</span>
+                    <span className="font-sans font-medium text-zinc-700">Surcharges (BAF/CAF/ISPS):</span>
                     <span className="font-bold text-zinc-900">{formatUSD(data.surchargesUSD)}</span>
                   </div>
                   <div className="flex justify-between">
-                    <span className="font-sans font-medium text-zinc-700">Origin Local Charges (THC & DOC):</span>
-                    <span className="font-bold text-zinc-900">{formatINR(data.localChargesINR)}</span>
+                    <span className="font-sans font-medium text-zinc-700">Origin Local Charges (THC, DOC, Seal, VGM):</span>
+                    <span className="font-bold text-zinc-900">{formatINR(data.localChargesINR || 0)}</span>
                   </div>
+                  {Number(data.destinationChargesINR || 0) > 0 && (
+                    <div className="flex justify-between">
+                      <span className="font-sans font-medium text-zinc-700">Destination Delivery / THC (Estimated):</span>
+                      <span className="font-bold text-zinc-900">{formatINR(data.destinationChargesINR)}</span>
+                    </div>
+                  )}
                   <div className="flex justify-between border-t border-zinc-300 pt-2 font-sans text-sm font-bold text-zinc-950">
-                    <span>Total Estimated Cost:</span>
+                    <span>Total Estimated Quote Value (INR Eqv.):</span>
                     <span className="font-mono text-base text-amber-700">{formatINR(data.totalPriceINR)}</span>
                   </div>
                 </div>
 
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-4 items-center p-3 rounded border border-zinc-300 bg-white text-[10px]">
+                  <div className="sm:col-span-2 space-y-1 text-zinc-700">
+                    <p className="font-bold text-zinc-900 uppercase text-[9.5px]">Remittance &amp; Advance Booking UPI</p>
+                    <p><strong>Beneficiary:</strong> {firmDetails.legalName}</p>
+                    <p><strong>Bank:</strong> {firmDetails.bankAccounts?.[0]?.bankName || 'HDFC Bank Ltd'} · A/C {firmDetails.bankAccounts?.[0]?.accountNumber || '50200012345678'}</p>
+                    <p><strong>IFSC / UPI ID:</strong> {firmDetails.bankAccounts?.[0]?.ifsc || 'HDFC0001234'} · <span className="font-mono font-bold text-zinc-900">{firmDetails.bankAccounts?.[0]?.upiId || 'mapsfreight@hdfcbank'}</span></p>
+                  </div>
+                  <div className="flex flex-col items-center justify-center border-l border-zinc-200 pl-3 text-center">
+                    <QrCode className="w-12 h-12 text-zinc-900" />
+                    <span className="text-[8.5px] font-mono font-bold text-zinc-600 mt-1">SCAN FOR BOOKING ADVANCE</span>
+                  </div>
+                </div>
+
                 <div className="text-[10px] text-zinc-600 space-y-1">
-                  <p className="font-bold text-zinc-800">Terms of Offer:</p>
-                  <p>&bull; Rate subject to carrier space & equipment availability at Mundra.</p>
-                  <p>&bull; Standard free time at POD: 14 calendar days from discharge.</p>
-                  <p>&bull; Payment Terms: {data.paymentTerms}</p>
+                  <p className="font-bold text-zinc-800">Terms &amp; Conditions of Offer:</p>
+                  <p>&bull; {data.termsConditions || 'Rate subject to carrier space & equipment availability at Port of Loading.'}</p>
+                  <p>&bull; Standard free time at POD: 14 calendar days from vessel discharge unless specified.</p>
+                  <p>&bull; Payment Terms: {data.paymentTerms || 'Credit 30 Days'}</p>
                 </div>
               </div>
             )}
@@ -2685,7 +2710,9 @@ CONTAINER IN LINER CUSTODY.`;
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 text-center">
                   <h1 className="font-black text-base uppercase tracking-wider">{firmDetails.legalName}</h1>
                   <h2 className="text-lg font-serif font-black uppercase text-zinc-900">CONSOLIDATED CARGO MANIFEST</h2>
-                  <p className="text-[10px] text-zinc-600 font-mono">Port of Loading: Mundra (INMUN) | Terminal: MICT</p>
+                  <p className="text-[10px] text-zinc-600 font-mono">
+                    Port of Loading: {data.portOfLoading || 'Mundra (INMUN)'} | Port of Discharge: {data.portOfDischarge || 'Hamburg (DEHAM)'}
+                  </p>
                 </div>
                 <div className="border border-zinc-300 rounded p-3 mb-3 text-[11px] grid grid-cols-3 gap-2 bg-zinc-50 font-mono">
                   <div><strong>Container No:</strong> {data.containerNumber || 'MSKU2345671'}</div>
@@ -2702,23 +2729,41 @@ CONTAINER IN LINER CUSTODY.`;
                       <tr>
                         <th className="p-1.5">HBL Number</th>
                         <th className="p-1.5">Shipper</th>
-                        <th className="p-1.5">Consignee</th>
+                        <th className="p-1.5">Consignee / Dest</th>
                         <th className="p-1.5">Packages</th>
                         <th className="p-1.5 text-right">Weight (KG)</th>
                         <th className="p-1.5 text-right">CBM</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-zinc-200">
-                      {(data.hbls || []).map((h: any, i: number) => (
-                        <tr key={i}>
-                          <td className="p-1.5 font-mono font-bold">{h.hblNumber || h}</td>
-                          <td className="p-1.5">Krishna Ceramics</td>
-                          <td className="p-1.5">Mueller GmbH</td>
-                          <td className="p-1.5">450 Bags</td>
-                          <td className="p-1.5 text-right font-mono">11,200</td>
-                          <td className="p-1.5 text-right font-mono">28.5</td>
-                        </tr>
-                      ))}
+                      {(Array.isArray(data.hbls) ? data.hbls : []).map((h: any, i: number) => {
+                        const isObj = Boolean(h && typeof h === 'object');
+                        const hblLabel = isObj ? String(h.hblNumber || h.hbl || '—') : String(h || '—');
+                        const shipperLabel = isObj ? String(h.shipper || '—') : 'Krishna Ceramics';
+                        const destLabel = isObj ? String(h.consignee || h.dest || '—') : 'Mueller GmbH';
+                        const pkgsLabel = isObj ? String(h.pkgs || '—') : '450 Bags';
+                        const weightVal = isObj && h.weight !== undefined ? Number(h.weight).toLocaleString('en-IN') : '11,200';
+                        const cbmVal = isObj && h.cbm !== undefined ? Number(h.cbm).toFixed(1) : '28.5';
+                        return (
+                          <tr key={i}>
+                            <td className="p-1.5 font-mono font-bold">
+                              <div>{hblLabel}</div>
+                              {isObj && (h.sbNo || h.leoDate) && (
+                                <div className="text-[8.5px] font-normal text-zinc-500">
+                                  {h.sbNo ? `SB: ${h.sbNo}` : ''}
+                                  {h.sbNo && h.leoDate ? ' · ' : ''}
+                                  {h.leoDate ? `LEO: ${h.leoDate}` : ''}
+                                </div>
+                              )}
+                            </td>
+                            <td className="p-1.5">{shipperLabel}</td>
+                            <td className="p-1.5">{destLabel}</td>
+                            <td className="p-1.5">{pkgsLabel}</td>
+                            <td className="p-1.5 text-right font-mono">{weightVal}</td>
+                            <td className="p-1.5 text-right font-mono">{cbmVal}</td>
+                          </tr>
+                        );
+                      })}
                     </tbody>
                   </table>
                 </div>

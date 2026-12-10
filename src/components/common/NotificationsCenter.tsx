@@ -142,6 +142,30 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
   const { setActiveView, setViewParam, showToast } = useApp();
   const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
   const [filterType, setFilterType] = useState<string>('all');
+  const [showPrefs, setShowPrefs] = useState(false);
+  const [mutedCategories, setMutedCategories] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_muted_notif_cats');
+      return saved ? JSON.parse(saved) : [];
+    } catch {
+      return [];
+    }
+  });
+  const [dailyDigestEnabled, setDailyDigestEnabled] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem('maps_notif_digest') !== 'false';
+    } catch {
+      return true;
+    }
+  });
+
+  const toggleMuteCategory = (cat: string) => {
+    setMutedCategories(prev => {
+      const next = prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat];
+      try { localStorage.setItem('maps_muted_notif_cats', JSON.stringify(next)); } catch {}
+      return next;
+    });
+  };
 
   const unreadCount = notifications.filter(n => !n.read && !n.snoozed).length;
 
@@ -179,6 +203,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
 
   const filtered = notifications.filter(n => {
     if (n.snoozed) return false;
+    if (mutedCategories.includes(n.type)) return false;
     if (filterType === 'all') return true;
     return n.type === filterType;
   });
@@ -339,20 +364,59 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
         )}
       </div>
 
+      {/* Footer Preferences & Scaling Routing (L24) */}
+      {showPrefs && (
+        <div className="p-3 bg-[#0C182C] border-t border-[#1C2D4A] space-y-2 text-[11px]">
+          <div className="flex items-center justify-between">
+            <span className="font-bold text-[#F4EFE6]">Mute Categories &amp; Routing Digest</span>
+            <label className="flex items-center gap-1.5 text-[#A8A299] cursor-pointer">
+              <input
+                type="checkbox"
+                checked={dailyDigestEnabled}
+                onChange={e => {
+                  setDailyDigestEnabled(e.target.checked);
+                  try { localStorage.setItem('maps_notif_digest', String(e.target.checked)); } catch {}
+                }}
+                className="rounded bg-[#16263F] border-[#26395A] text-[#E88B2A]"
+              />
+              <span>Daily Digest</span>
+            </label>
+          </div>
+          <div className="flex flex-wrap gap-1.5">
+            {(['shipment', 'invoice', 'payment', 'agent', 'document'] as const).map(cat => {
+              const isMuted = mutedCategories.includes(cat);
+              return (
+                <button
+                  key={cat}
+                  type="button"
+                  onClick={() => toggleMuteCategory(cat)}
+                  className={`px-2 py-0.5 rounded border text-[10px] font-semibold capitalize flex items-center gap-1 ${
+                    isMuted
+                      ? 'bg-rose-950/60 text-rose-300 border-rose-800/60'
+                      : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                  }`}
+                >
+                  {isMuted && <VolumeX className="w-2.5 h-2.5" />}
+                  {cat} {isMuted ? '(Muted)' : '(Active)'}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
       {/* Footer Link to Settings */}
       <div className="p-2.5 bg-[#0A1628] border-t border-[#1C2D4A] flex items-center justify-between text-xs">
         <button
-          onClick={() => {
-            setActiveView('settings');
-            onClose();
-          }}
+          type="button"
+          onClick={() => setShowPrefs(prev => !prev)}
           className="text-[#A8A299] hover:text-[#F4EFE6] flex items-center gap-1.5 text-[11px] font-medium"
         >
           <Settings className="w-3.5 h-3.5" />
-          Notification Preferences
+          Notification Preferences {mutedCategories.length > 0 ? `(${mutedCategories.length} muted)` : ''}
         </button>
         <span className="text-[10px] text-[#6E6A64] font-mono">
-          Auto-synced
+          {dailyDigestEnabled ? 'Digest: 09:00 IST' : 'Real-time'}
         </span>
       </div>
     </div>
