@@ -207,10 +207,10 @@ export const ContainerInvoiceModal: React.FC<ContainerInvoiceModalProps> = ({
                 <div className="mt-4 pt-2 border-t border-zinc-300 text-[10px] space-y-0.5">
                   <span className="font-bold text-zinc-900 block text-[9px] uppercase">Bank Remittance Particulars:</span>
                   <p className="font-mono text-zinc-800">
-                    Bank: <strong>HDFC Bank Ltd</strong>, Gandhidham Branch<br />
-                    Account Name: <strong>MAPS FREIGHT SOLUTIONS PVT LTD</strong><br />
-                    Account No: <strong>50200012345678</strong> • IFSC: <strong>HDFC0001234</strong><br />
-                    UPI ID: <strong>mapsfreight@hdfcbank</strong>
+                    Bank: <strong>{firmDetails.bankAccounts?.[0]?.bankName || '—'}</strong>{firmDetails.bankAccounts?.[0]?.branch ? `, ${firmDetails.bankAccounts[0].branch}` : ''}<br />
+                    Account Name: <strong>{firmDetails.bankAccounts?.[0]?.accountName || firmDetails.legalName || '—'}</strong><br />
+                    Account No: <strong>{firmDetails.bankAccounts?.[0]?.accountNumber || '—'}</strong> • IFSC: <strong>{firmDetails.bankAccounts?.[0]?.ifsc || '—'}</strong><br />
+                    UPI ID: <strong>{firmDetails.bankAccounts?.[0]?.upiId || '—'}</strong>
                   </p>
                 </div>
               </div>

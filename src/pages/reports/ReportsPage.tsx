@@ -1,13 +1,91 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck } from 'lucide-react';
+import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { computeUnifiedShipmentPnL } from '../../utils/invoiceUtils';
+import { getSystemDateISO } from '../../utils/systemClock';
+import { validateGSTIN } from '../../utils/validators';
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, showToast } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast } = useApp();
 
+  const currentPeriod = getSystemDateISO().slice(0, 7);
   const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell'>('dsr');
+  const [selectedPeriod, setSelectedPeriod] = useState<string>('ALL');
+
+  const pnlRows = shipments.map(shp => {
+    const res = computeUnifiedShipmentPnL(shp, vendorBills);
+    return {
+      shipment: shp,
+      revenueINR: res.totalRevenueINR,
+      costINR: res.effectiveCostINR,
+      marginINR: res.marginINR,
+      marginPct: res.marginPercent,
+      costSource: res.actualBilledCostINR > 0 ? ('vendor_bills' as const) : ('estimate' as const)
+    };
+  });
+  const totalPnlRevenue = pnlRows.reduce((s, r) => s + r.revenueINR, 0);
+  const totalPnlCost = pnlRows.reduce((s, r) => s + r.costINR, 0);
+  const totalPnlMargin = totalPnlRevenue - totalPnlCost;
+  const totalPnlMarginPct = totalPnlRevenue > 0 ? ((totalPnlMargin / totalPnlRevenue) * 100).toFixed(2) : '0.00';
+
+  const activeGstrInvoices = invoices.filter(inv => {
+    if (inv.status === 'Cancelled') return false;
+    if (selectedPeriod === 'ALL') return true;
+    const rawDate = String(inv.invoiceDate || '');
+    return rawDate.startsWith(selectedPeriod) || rawDate.includes(selectedPeriod);
+  });
+  const table4aB2B = activeGstrInvoices.filter(i => i.invoiceType !== 'Credit Note' && !i.isExport);
+  const table6aExports = activeGstrInvoices.filter(i => i.invoiceType !== 'Credit Note' && i.isExport);
+  const table9bCreditNotes = activeGstrInvoices.filter(i => i.invoiceType === 'Credit Note');
+
+  const handleExportGstr1Json = () => {
+    const gstinCheck = validateGSTIN(firmDetails?.gstin || '');
+    if (!gstinCheck.isValid) {
+      showToast('error', 'Firm GSTIN Missing or Invalid', 'Configure a valid 15-char GSTIN in Tenant Settings before exporting GSTR-1 JSON.');
+      return;
+    }
+    const payload = {
+      gstin: firmDetails?.gstin,
+      legalName: firmDetails?.legalName,
+      fp: selectedPeriod === 'ALL' ? currentPeriod.replace('-', '') : selectedPeriod.replace('-', ''),
+      b2b: table4aB2B.map(inv => ({
+        ctin: inv.billToGstin || '',
+        invNo: inv.invoiceNumber,
+        invDt: inv.invoiceDate,
+        val: inv.grandTotal,
+        pos: (inv.placeOfSupply || '').slice(0, 2) || firmDetails?.gstin?.slice(0, 2) || '24',
+        taxable: inv.subtotal,
+        cgst: inv.cgstAmount || 0,
+        sgst: inv.sgstAmount || 0,
+        igst: inv.igstAmount || 0
+      })),
+      exp: table6aExports.map(inv => ({
+        exp_typ: 'WOPAY',
+        invNo: inv.invoiceNumber,
+        invDt: inv.invoiceDate,
+        val: inv.grandTotal,
+        lutArn: inv.lutArn || firmDetails?.lutNumber || ''
+      })),
+      cdnr: table9bCreditNotes.map(inv => ({
+        ntNo: inv.invoiceNumber,
+        ntDt: inv.invoiceDate,
+        againstInv: inv.creditNoteForInvoiceId || '',
+        val: inv.grandTotal
+      }))
+    };
+    const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', `GSTR1_${firmDetails?.gstin}_${selectedPeriod}.json`);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+    showToast('success', 'GSTR-1 JSON Downloaded', `Exported ${activeGstrInvoices.length} record(s) across Tables 4A, 6A, and 9B.`);
+  };
 
   const handleExportReportCSV = () => {
     let headers: string[] = [];
@@ -28,13 +106,18 @@ export const ReportsPage: React.FC = () => {
         s.eta
       ]);
     } else if (activeReport === 'gst') {
-      headers = ['Invoice Number', 'Invoice Date', 'Recipient GSTIN', 'Recipient Name', 'Place of Supply', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Grand Total'];
-      rows = invoices.map(i => [
+      if (!validateGSTIN(firmDetails?.gstin || '').isValid) {
+        showToast('error', 'Firm GSTIN Missing or Invalid', 'Configure a valid 15-char GSTIN in Tenant Settings before exporting GSTR-1.');
+        return;
+      }
+      headers = ['Section', 'Invoice Number', 'Invoice Date', 'Recipient GSTIN', 'Recipient Name', 'Place of Supply', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Grand Total'];
+      rows = activeGstrInvoices.map(i => [
+        i.invoiceType === 'Credit Note' ? '9B-CDNR' : i.isExport ? '6A-EXP' : '4A-B2B',
         i.invoiceNumber,
         i.invoiceDate,
-        i.billToGstin,
+        i.billToGstin || '',
         i.billToPartyName,
-        i.placeOfSupply || '24-Gujarat',
+        i.placeOfSupply || firmDetails?.state || '24-Gujarat',
         i.subtotal,
         i.cgstAmount || 0,
         i.sgstAmount || 0,
@@ -49,13 +132,17 @@ export const ReportsPage: React.FC = () => {
         ['US West Coast (Los Angeles, Long Beach)', 24, '21%', 2280000]
       ];
     } else if (activeReport === 'profitability') {
-      headers = ['Category', 'Amount INR'];
-      rows = [
-        ['Total Billed Revenue', 5840000],
-        ['Total Carrier Expenses', 4860000],
-        ['Net Operating Margin', 980000],
-        ['Margin Percentage', '16.78%']
-      ];
+      headers = ['Job ID', 'Shipper', 'POD', 'Revenue INR', 'Cost INR', 'Margin INR', 'Margin Pct', 'Cost Source'];
+      rows = pnlRows.map(r => [
+        r.shipment.id,
+        r.shipment.shipperName,
+        getPortDisplayName(r.shipment.podName, r.shipment.podCode),
+        r.revenueINR,
+        r.costINR,
+        r.marginINR,
+        `${r.marginPct.toFixed(2)}%`,
+        r.costSource === 'vendor_bills' ? 'Booked Vendor Bills' : 'Rate Card Estimate'
+      ]);
     } else {
       headers = ['Terminal / Facility', 'Dwell Time', 'Benchmark Target'];
       rows = [
@@ -203,55 +290,168 @@ export const ReportsPage: React.FC = () => {
         </div>
       )}
 
-      {/* REPORT 3: PROFITABILITY */}
+      {/* REPORT 3: PROFITABILITY (R1: Live Shipment P&L Engine) */}
       {activeReport === 'profitability' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
-          <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-            Shipment Commercial P&L Analysis (October 2026)
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <span className="font-bold text-sm text-[#F4EFE6]">
+              Live Job Profitability &amp; Operating Margin ({shipments.length} Shipments)
+            </span>
+            <span className="text-[11px] text-[#A8A299]">
+              Unified Revenue vs Booked Vendor Bills / Estimated Cost
+            </span>
+          </div>
 
-          <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] flex justify-between items-center font-mono text-sm">
-            <div>
-              <span className="text-[#A8A299] font-sans">Total Billed Revenue: </span>
-              <strong className="text-[#F4EFE6]">₹58,40,000</strong>
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Revenue</span>
+              <strong className="text-[#F4EFE6] text-base">{formatINR(totalPnlRevenue)}</strong>
             </div>
-            <div>
-              <span className="text-[#A8A299] font-sans">Net Operating Margin: </span>
-              <strong className="text-emerald-400 text-lg">₹9,80,000 (16.78%)</strong>
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Cost (Booked / Est.)</span>
+              <strong className="text-amber-300 text-base">{formatINR(totalPnlCost)}</strong>
             </div>
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Net Operating Margin</span>
+              <strong className={`text-base ${totalPnlMargin >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                {formatINR(totalPnlMargin)} ({totalPnlMarginPct}%)
+              </strong>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-[#26395A] rounded-lg">
+            <table className="w-full text-left font-mono">
+              <thead className="bg-[#16263F] text-[#A8A299] font-sans text-[10px] uppercase">
+                <tr>
+                  <th className="p-2.5">Job ID</th>
+                  <th className="p-2.5">Shipper</th>
+                  <th className="p-2.5">POD</th>
+                  <th className="p-2.5 text-right">Revenue (₹)</th>
+                  <th className="p-2.5 text-right">Cost (₹)</th>
+                  <th className="p-2.5 text-right">Margin (₹)</th>
+                  <th className="p-2.5 text-right">Margin %</th>
+                  <th className="p-2.5">Cost Source</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A]">
+                {pnlRows.map(row => (
+                  <tr key={row.shipment.id} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-bold text-[#E88B2A]">{row.shipment.id}</td>
+                    <td className="p-2.5 font-sans text-[#F4EFE6]">{row.shipment.shipperName}</td>
+                    <td className="p-2.5 font-sans text-[#A8A299]">{getPortDisplayName(row.shipment.podName, row.shipment.podCode)}</td>
+                    <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(row.revenueINR)}</td>
+                    <td className="p-2.5 text-right text-amber-300">{formatINR(row.costINR)}</td>
+                    <td className={`p-2.5 text-right font-bold ${row.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                      {formatINR(row.marginINR)}
+                    </td>
+                    <td className="p-2.5 text-right text-zinc-300">{row.marginPct.toFixed(1)}%</td>
+                    <td className="p-2.5 font-sans text-[10px]">
+                      <span className={`px-2 py-0.5 rounded font-bold ${
+                        row.costSource === 'vendor_bills'
+                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                          : 'bg-[#16263F] text-[#A8A299] border border-[#26395A]'
+                      }`}>
+                        {row.costSource === 'vendor_bills' ? 'Vendor Bills' : 'Estimate'}
+                      </span>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
 
-      {/* REPORT 4: GSTR-1 */}
+      {/* REPORT 4: GSTR-1 (R2: Period Filter, Tables 4A / 6A / 9B & JSON Export) */}
       {activeReport === 'gst' && (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
-          <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-            GSTR-1 Outward Supplies Return Preview (Tax Period: October 2026)
-          </span>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#1C2D4A]">
+            <div>
+              <span className="font-bold text-sm text-[#F4EFE6] block">
+                GSTR-1 Outward Supplies Return (4A B2B · 6A Exports · 9B Credit Notes)
+              </span>
+              <span className="text-[10px] text-[#A8A299]">
+                Issuer GSTIN: {firmDetails?.gstin || 'Not Configured'} · {activeGstrInvoices.length} active record(s)
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <select
+                value={selectedPeriod}
+                onChange={e => setSelectedPeriod(e.target.value)}
+                className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
+              >
+                <option value="ALL">All Periods ({invoices.filter(i => i.status !== 'Cancelled').length})</option>
+                <option value={currentPeriod}>Current Month ({currentPeriod})</option>
+                <option value="2026-11">Nov 2026 (2026-11)</option>
+                <option value="2026-10">Oct 2026 (2026-10)</option>
+              </select>
+              <button
+                type="button"
+                onClick={handleExportGstr1Json}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-emerald-300 font-semibold text-xs"
+              >
+                <FileJson className="w-3.5 h-3.5" />
+                Download GSTR-1 JSON
+              </button>
+            </div>
+          </div>
 
-          <div className="overflow-x-auto">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <span className="text-[10px] font-sans text-[#A8A299] block">Table 4A — B2B Domestic/Local</span>
+              <strong className="text-[#F4EFE6] text-base">{table4aB2B.length} invoices</strong>
+              <span className="block text-[10px] text-amber-300">{formatINR(table4aB2B.reduce((s, i) => s + (i.grandTotal || 0), 0))}</span>
+            </div>
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <span className="text-[10px] font-sans text-[#A8A299] block">Table 6A — Zero-Rated Export (LUT)</span>
+              <strong className="text-emerald-400 text-base">{table6aExports.length} invoices</strong>
+              <span className="block text-[10px] text-emerald-300">{formatINR(table6aExports.reduce((s, i) => s + (i.grandTotal || 0), 0))}</span>
+            </div>
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <span className="text-[10px] font-sans text-[#A8A299] block">Table 9B — Credit / Debit Notes</span>
+              <strong className="text-purple-300 text-base">{table9bCreditNotes.length} notes</strong>
+              <span className="block text-[10px] text-purple-300">{formatINR(table9bCreditNotes.reduce((s, i) => s + (i.grandTotal || 0), 0))}</span>
+            </div>
+          </div>
+
+          <div className="overflow-x-auto border border-[#26395A] rounded-lg">
             <table className="w-full text-left font-mono">
               <thead className="bg-[#16263F] text-[#A8A299] font-sans text-[10px] uppercase">
                 <tr>
+                  <th className="p-2.5">Table</th>
                   <th className="p-2.5">Invoice #</th>
                   <th className="p-2.5">Recipient GSTIN</th>
                   <th className="p-2.5">Recipient Name</th>
+                  <th className="p-2.5">POS</th>
                   <th className="p-2.5 text-right">Taxable Value</th>
-                  <th className="p-2.5 text-right">CGST (2.5%)</th>
-                  <th className="p-2.5 text-right">SGST (2.5%)</th>
+                  <th className="p-2.5 text-right">CGST</th>
+                  <th className="p-2.5 text-right">SGST</th>
+                  <th className="p-2.5 text-right">IGST</th>
                   <th className="p-2.5 text-right">Invoice Value</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
-                {invoices.slice(0, 8).map((inv, idx) => (
-                  <tr key={`${inv.id}-${idx}`}>
+                {activeGstrInvoices.map((inv, idx) => (
+                  <tr key={`${inv.id}-${idx}`} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-sans text-[10px] font-bold">
+                      <span className={`px-1.5 py-0.5 rounded ${
+                        inv.invoiceType === 'Credit Note'
+                          ? 'bg-purple-950 text-purple-300'
+                          : inv.isExport
+                          ? 'bg-emerald-950 text-emerald-300'
+                          : 'bg-sky-950 text-sky-300'
+                      }`}>
+                        {inv.invoiceType === 'Credit Note' ? '9B-CN' : inv.isExport ? '6A-EXP' : '4A-B2B'}
+                      </span>
+                    </td>
                     <td className="p-2.5 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
-                    <td className="p-2.5 text-zinc-300">{inv.billToGstin}</td>
+                    <td className="p-2.5 text-zinc-300">{inv.billToGstin || '—'}</td>
                     <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{inv.billToPartyName}</td>
-                    <td className="p-2.5 text-right">₹{inv.subtotal?.toLocaleString('en-IN')}</td>
-                    <td className="p-2.5 text-right text-zinc-400">₹{inv.cgstAmount?.toLocaleString('en-IN')}</td>
-                    <td className="p-2.5 text-right text-zinc-400">₹{inv.sgstAmount?.toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 text-zinc-400">{inv.placeOfSupply || '—'}</td>
+                    <td className="p-2.5 text-right">₹{(inv.subtotal || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 text-right text-zinc-400">₹{(inv.cgstAmount || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 text-right text-zinc-400">₹{(inv.sgstAmount || 0).toLocaleString('en-IN')}</td>
+                    <td className="p-2.5 text-right text-zinc-400">₹{(inv.igstAmount || 0).toLocaleString('en-IN')}</td>
                     <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(inv.grandTotal)}</td>
                   </tr>
                 ))}

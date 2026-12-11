@@ -4,10 +4,10 @@ import { addDays, addDaysFormatted, formatDateStandard, getSystemDate, getSystem
 const sysDate = getSystemDate();
 
 export const DEFAULT_ARRIVAL_NOTICE_CLAUSES: string[] = [
-  'This is to inform you that your consignment is expected to arrive on as per details mentioned above.',
-  'Kindly arrange to present Original Bills of Lading / Sea Way / Surrendered / Telex Release duly discharged and obtain Delivery Order to clear the goods from the Port / CFS / ICD premises on payment of all relative charges as applicable with in normal / granted free days from time of Landing of container / Cargo at Port / CFS / ICD or else detention charges will be applicable as per prevailing tariff.',
-  'If after 30 calendar days from the date of arrival of the goods have not been collected,{TENANT_LEGAL_NAME}. may notify you of your Uncleared and Abandoned Cargo Notice.',
-  'You are also requested to note that if you fail to take the delivery of cargo within 60 days of landing at Port / CFS / ICD then your cargo may be auctioned / de-stuffed under section 61 & 62 of Major Port Trust Act, 1963 or TAMP or Section-48 of the Customs Act, 1962.'
+  'This is to inform you that your consignment is expected to arrive on {ETA_DATE} as per details mentioned above.',
+  'Kindly arrange to present Original Bills of Lading / Sea Way / Surrendered / Telex Release duly discharged and obtain Delivery Order to clear the goods from the Port / CFS / ICD premises on payment of all relative charges as applicable within normal / granted free days from time of landing of container / cargo at Port / CFS / ICD or else detention charges will be applicable as per prevailing tariff.',
+  'If after 30 calendar days from the date of arrival the goods have not been collected, {TENANT_LEGAL_NAME} may notify you of your Uncleared and Abandoned Cargo Notice.',
+  'You are also requested to note that if you fail to take delivery of cargo within 60 days of landing at Port / CFS / ICD then your cargo may be auctioned / de-stuffed under the Major Port Authorities Act, 2021 or TAMP or Section 48 of the Customs Act, 1962.'
 ];
 
 export const PHASE3_SAILING_HBLS: HBL[] = [
@@ -299,7 +299,7 @@ export const MOCK_ARRIVAL_NOTICES: ArrivalNoticeRecord[] = [
       { description: 'CFS De-stuffing / Examination Facilitation', amountINR: 12000, gstRate: 18, gstAmountINR: 2160, totalINR: 14160 }
     ],
     totalPayableINR: 33040,
-    upiPaymentLink: 'upi://pay?pa=mapsfreight@hdfcbank&pn=Import%20Desk&am=33040&cu=INR',
+    upiPaymentLink: '',
     status: 'DRAFT',
     dispatchLogs: []
   },
@@ -345,7 +345,7 @@ export const MOCK_ARRIVAL_NOTICES: ArrivalNoticeRecord[] = [
       { description: 'Mundra CFS Container Handling', amountINR: 14500, gstRate: 18, gstAmountINR: 2610, totalINR: 17110 }
     ],
     totalPayableINR: 35990,
-    upiPaymentLink: 'upi://pay?pa=mapsfreight@hdfcbank&pn=Import%20Desk&am=35990&cu=INR',
+    upiPaymentLink: '',
     status: 'SENT',
     dispatchLogs: [
       {

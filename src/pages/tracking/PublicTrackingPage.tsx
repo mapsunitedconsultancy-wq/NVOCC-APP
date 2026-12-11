@@ -165,18 +165,20 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
             <span className="text-[#A8A299]">Carrier: {shipment.carrierName}</span>
           </div>
 
-          {/* Milestone Event Journey */}
+          {/* Milestone Event Journey — Customer-safe milestones only (T2) */}
           <div className="space-y-3">
             <h3 className="font-bold text-sm text-[#F4EFE6] uppercase tracking-wider">Milestone Event Journey</h3>
             <div className="relative border-l-2 border-[#1C2D4A] ml-3 pl-4 space-y-4 pt-1">
-              {shipment.events.map(ev => (
+              {shipment.events
+                .filter(ev => !/quote|margin|buy cost|internal|profit/i.test(`${ev.title} ${ev.description}`))
+                .map(ev => (
                 <div key={ev.id} className="relative">
                   <div className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#E88B2A] ring-4 ring-[#0F1D33]"></div>
                   <div className="flex items-baseline justify-between gap-2">
                     <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
                     <span className="text-[10px] font-mono text-[#A8A299] shrink-0">{ev.timestamp}</span>
                   </div>
-                  <p className="text-zinc-300 text-xs mt-0.5">{ev.description}</p>
+                  <p className="text-zinc-300 text-xs mt-0.5">{ev.description.replace(/won sales quote\s+[\w/-]+/gi, 'confirmed booking')}</p>
                   <span className="text-[10px] text-[#6E6A64] font-mono mt-1 block">Location: {ev.location}</span>
                 </div>
               ))}

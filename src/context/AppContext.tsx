@@ -2,6 +2,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import {
   User,
   UserRole,
+  ChargeMasterItem,
   Shipment,
   HBL,
   MBL,
@@ -133,7 +134,7 @@ import {
 import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
 import { getViewForPath, getPathForView } from '../utils/router';
 import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
-import { backfillInvoicesList, normalizeInvoiceRecord } from '../utils/invoiceUtils';
+import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
   writeFirmIdentityBackup,
@@ -154,7 +155,15 @@ interface AppContextType {
   currentUser: User;
   updateCurrentUser: (updates: Partial<User>) => void;
   switchUserRole: (role: UserRole) => void;
+  canSwitchRoles: boolean;
   users: User[];
+  addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
+  updateUser: (id: string, updates: Partial<User>) => void;
+  chargeMaster: ChargeMasterItem[];
+  addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
+  updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => void;
+  deleteChargeMasterItem: (id: string) => void;
+  wipeDemoSeedData: () => void;
   companySeal: string | null;
   setCompanySeal: (seal: string | null) => void;
 
@@ -205,7 +214,9 @@ interface AppContextType {
 
   invoices: Invoice[];
   addInvoice: (invoice: Invoice) => void;
-  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string) => void;
+  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => void;
+  cancelInvoice: (invoiceId: string, reason: string) => void;
+  createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string) => Invoice | null;
 
   parties: Party[];
   addParty: (party: Party) => void;
@@ -242,6 +253,9 @@ interface AppContextType {
   // Print & Modal state
   activePrintDoc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null;
   setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null) => void;
+  quoteToBookingDraft: SalesQuotation | null;
+  setQuoteToBookingDraft: (quote: SalesQuotation | null) => void;
+  openBookingFromQuote: (quote: SalesQuotation) => void;
 
   // Delivery Orders, SRRs, Manifests
   deliveryOrders: DeliveryOrderItem[];
@@ -276,6 +290,7 @@ interface AppContextType {
 
   shippingInstructions: ShippingInstruction[];
   addShippingInstruction: (si: ShippingInstruction) => void;
+  updateShippingInstruction: (id: string, updates: Partial<ShippingInstruction>) => void;
   convertSiToHblDraft: (siId: string) => string | null;
 
   salesQuotations: SalesQuotation[];
@@ -390,11 +405,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Print Document Modal State
   const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null>(null);
+  const [quoteToBookingDraft, setQuoteToBookingDraft] = useState<SalesQuotation | null>(null);
+  const openBookingFromQuote = useCallback((quote: SalesQuotation) => {
+    setQuoteToBookingDraft(quote);
+  }, []);
 
   // ══════════════════════════════════════════════════════════════════════════
   // USER & RBAC STATE
   // ══════════════════════════════════════════════════════════════════════════
-  const [users] = useState<User[]>(MOCK_USERS);
+  const [users, setUsers] = useState<User[]>(() => {
+    try {
+      const savedUsers = localStorage.getItem('maps_users_v1');
+      if (savedUsers) return JSON.parse(savedUsers);
+    } catch {}
+    return MOCK_USERS;
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('maps_users_v1', JSON.stringify(users)); } catch {}
+  }, [users]);
+
+  const [chargeMaster, setChargeMaster] = useState<ChargeMasterItem[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_charge_master_v1');
+      if (saved) return JSON.parse(saved);
+    } catch {}
+    return DEFAULT_CHARGE_MASTER;
+  });
+
+  useEffect(() => {
+    try { localStorage.setItem('maps_charge_master_v1', JSON.stringify(chargeMaster)); } catch {}
+  }, [chargeMaster]);
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const savedUser = localStorage.getItem('maps_current_user');
     if (savedUser) {
@@ -460,21 +501,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Declared early so all business transactions can record audit trails safely
   // ══════════════════════════════════════════════════════════════════════════
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(() => {
-    const local = localStorage.getItem('maps_audit');
-    return local ? JSON.parse(local) : MOCK_AUDIT_LOGS;
+    try {
+      const local = localStorage.getItem('maps_audit');
+      return local ? JSON.parse(local) : MOCK_AUDIT_LOGS;
+    } catch {
+      return MOCK_AUDIT_LOGS;
+    }
   });
 
-  const addAuditLog = useCallback((action: string, module: string, entityId: string, details: string) => {
-    const now = new Date();
-    const formatted = `${now.getDate()} ${now.toLocaleString('default', { month: 'short' })} ${now.getFullYear()} ${String(now.getHours()).padStart(2, '0')}:${String(now.getMinutes()).padStart(2, '0')}`;
+  useEffect(() => {
+    try { localStorage.setItem('maps_audit', JSON.stringify(auditLogs)); } catch {}
+  }, [auditLogs]);
+
+  const addAuditLog = useCallback((action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string) => {
+    const formatted = formatSystemTimestamp();
     const item: AuditLogItem = {
-      id: 'aud-' + Date.now(),
+      id: 'aud-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
       timestamp: formatted,
       user: currentUser?.name || 'System User',
       action,
       module,
       entityId,
-      details
+      details,
+      oldValue,
+      newValue,
     };
     setAuditLogs(prev => [item, ...prev]);
   }, [currentUser?.name]);
@@ -694,8 +744,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   }, [users]);
 
+  const authenticatedRoleRef = useRef<UserRole>((() => {
+    try {
+      const savedAuthRole = localStorage.getItem('maps_authenticated_role') as UserRole;
+      if (savedAuthRole) return savedAuthRole;
+    } catch {}
+    return 'super_admin';
+  })());
+
+  const canSwitchRoles = authenticatedRoleRef.current === 'super_admin';
+
   const switchUserRole = (role: UserRole) => {
+    if (!canSwitchRoles && role === 'super_admin') {
+      addAuditLog('Blocked Role Escalation', 'RBAC', currentUser.id, `Blocked attempt by ${currentUser.role} to switch to super_admin`);
+      showToast('error', 'Permission Denied', 'Only authenticated Super Admin accounts may switch into Super Admin.');
+      return;
+    }
     const match = users.find(u => u.role === role) || users[0];
+    const prevRole = currentUser.role;
     currentUserRoleRef.current = role;
     setCurrentUser(prev => {
       const updated = buildUserForRole(prev, role);
@@ -709,14 +775,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return updated;
     });
 
-    // Redirect immediately if current view is not permitted for the newly selected role
     const bypassViews = ['login', 'register', 'public_tracking', 'ccontrol_public'];
     if (!bypassViews.includes(activeView) && !canAccessModule(role, activeView)) {
       setActiveViewState(getDefaultViewForRole(role));
       setViewParamState(undefined);
     }
 
+    addAuditLog('Switched Active Role', 'RBAC', currentUser.id, `Workspace role switched: ${prevRole} -> ${role}`, prevRole, role);
     showToast('info', `Switched Role to ${match.title}`, `Active workspace role: ${role.replace('_', ' ').toUpperCase()}`);
+  };
+
+  const addUser = (userInput: Omit<User, 'id' | 'lastLogin'>) => {
+    const newUser: User = {
+      ...userInput,
+      id: `user-${Date.now()}`,
+      lastLogin: 'Invited (Pending)',
+      onboardingCompleted: true,
+    };
+    setUsers(prev => [newUser, ...prev]);
+    addAuditLog('Added Staff User', 'Tenant Settings', newUser.email, `Invited ${newUser.name} as ${newUser.role} (${newUser.branch || 'Mundra HQ'})`);
+    showToast('success', 'Team Member Added', `${newUser.name} (${newUser.role}) can now be assigned.`);
+  };
+
+  const updateUser = (id: string, updates: Partial<User>) => {
+    setUsers(prev => prev.map(u => u.id === id ? { ...u, ...updates } : u));
+    addAuditLog('Updated Staff User', 'Tenant Settings', id, `Updated user fields: ${Object.keys(updates).join(', ')}`);
+    showToast('info', 'User Permissions Updated', 'Role / branch permissions saved.');
+  };
+
+  const addChargeMasterItem = (item: Omit<ChargeMasterItem, 'id'>) => {
+    const next: ChargeMasterItem = { ...item, id: `cm-${Date.now()}` };
+    setChargeMaster(prev => [...prev, next]);
+    addAuditLog('Added Charge Code', 'Charge Master', next.code, `${next.name} (SAC ${next.sacCode}, GST ${next.gstRate}%)`);
+    showToast('success', 'Charge Head Added', `${next.code} (${next.sacCode}) ready for Shipments & Invoicing.`);
+  };
+
+  const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>) => {
+    setChargeMaster(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    showToast('info', 'Charge Master Updated', 'Saved SAC / GST rate update.');
+  };
+
+  const deleteChargeMasterItem = (id: string) => {
+    setChargeMaster(prev => prev.filter(c => c.id !== id));
+    showToast('warning', 'Charge Head Removed', 'Deleted from Charge Master.');
   };
 
   // Company Seal state (persisted in localStorage and linked to user/firm)
@@ -996,9 +1097,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       persistAuthSession(session);
       if (authUser) {
         const formatted = formatSupabaseUser(authUser);
+        authenticatedRoleRef.current = formatted.role;
         currentUserRoleRef.current = formatted.role;
         setCurrentUser(formatted);
         try {
+          localStorage.setItem('maps_authenticated_role', formatted.role);
           localStorage.setItem('maps_user_role', formatted.role);
           localStorage.setItem('maps_current_user', JSON.stringify(formatted));
           if ((formatted as any).onboardingCompleted) {
@@ -1596,56 +1699,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Invoice Marked Paid', `Container Control Invoice ${invoiceId} marked as settled.`);
   };
 
-  // Sync back to local storage
-  useEffect(() => {
-    try { localStorage.setItem('maps_shipments', JSON.stringify(shipments)); } catch {}
-  }, [shipments]);
+  // Persist all modules across browser reloads (NP1, TS5, CHA3, DG7, DV1, SI3)
+  useEffect(() => { try { localStorage.setItem('maps_shipments', JSON.stringify(shipments)); } catch {} }, [shipments]);
+  useEffect(() => { try { localStorage.setItem('maps_hbls', JSON.stringify(hbls)); } catch {} }, [hbls]);
+  useEffect(() => { try { localStorage.setItem('maps_invoices_v3', JSON.stringify(invoices)); } catch {} }, [invoices]);
+  useEffect(() => { try { localStorage.setItem('maps_mbls', JSON.stringify(mbls)); } catch {} }, [mbls]);
+  useEffect(() => { try { localStorage.setItem('maps_rates', JSON.stringify(carrierRates)); } catch {} }, [carrierRates]);
+  useEffect(() => { try { localStorage.setItem('maps_quotes', JSON.stringify(quotations)); } catch {} }, [quotations]);
+  useEffect(() => { try { localStorage.setItem('maps_agent_tx', JSON.stringify(agentTransactions)); } catch {} }, [agentTransactions]);
+  useEffect(() => { try { localStorage.setItem('maps_docs', JSON.stringify(documents)); } catch {} }, [documents]);
+  useEffect(() => { try { localStorage.setItem('maps_comms', JSON.stringify(communications)); } catch {} }, [communications]);
 
-  useEffect(() => {
-    try { localStorage.setItem('maps_hbls', JSON.stringify(hbls)); } catch {}
-  }, [hbls]);
-
-  useEffect(() => {
-    try { localStorage.setItem('maps_invoices_v3', JSON.stringify(invoices)); } catch {}
-  }, [invoices]);
-
-  useEffect(() => {
-    try { localStorage.setItem('maps_mbls', JSON.stringify(mbls)); } catch {}
-  }, [mbls]);
+  const wipeDemoSeedData = () => {
+    setShipments([]);
+    setHbls([]);
+    setMbls([]);
+    setInvoices([]);
+    setVendorBills([]);
+    setSalesQuotations([]);
+    setQuotations([]);
+    setManagedContainers([]);
+    setDeliveryOrders([]);
+    setIgmRecords([]);
+    setShippingInstructions([]);
+    setChaJobs([]);
+    setTruckingTrips([]);
+    setDgShipments([]);
+    setVgmDeclarations([]);
+    setArrivalNotices([]);
+    setDocuments([]);
+    setCommunications([]);
+    setApprovalRequests([]);
+    addAuditLog('Wiped Demo Seed Data', 'Platform', 'TENANT', 'Cleared sample/demo records for clean production launch');
+    showToast('success', 'Production Tenant Cleaned', 'All demo seed shipments, invoices, containers, and mock docs cleared.');
+  };
 
   const [automationHistory, setAutomationHistory] = useState<AutomationResult[]>([]);
 
   // Actions
+  // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
   const addShipment = (shipment: Shipment) => {
-    // Execute Chain 1: Shipment Creation Chain
-    const chainResult = executeShipmentCreationChain(shipment, parties, currentUser.name);
+    const cleanPnl = computeUnifiedShipmentPnL(shipment, vendorBills);
     const enrichedShipment: Shipment = {
       ...shipment,
-      ...(chainResult.updatedShipment || {})
+      totalRevenueINR: cleanPnl.totalRevenueINR,
+      totalCostINR: cleanPnl.effectiveCostINR,
+      marginINR: cleanPnl.marginINR,
+      marginPercent: cleanPnl.marginPercent,
     };
-
     setShipments(prev => [enrichedShipment, ...prev]);
-
-    if (chainResult.createdHbl) {
-      setHbls(prev => [chainResult.createdHbl!, ...prev]);
-    }
-    if (chainResult.createdInvoice) {
-      setInvoices(prev => [chainResult.createdInvoice!, ...prev]);
-    }
-    if (chainResult.createdDocuments) {
-      setDocuments(prev => [...chainResult.createdDocuments!, ...prev]);
-    }
-    if (chainResult.createdCommunications) {
-      setCommunications(prev => [...chainResult.createdCommunications!, ...prev]);
-    }
-    setAuditLogs(prev => [chainResult.auditLog, ...prev]);
-    setAutomationHistory(prev => [chainResult, ...prev]);
-
-    showToast(
-      'success',
-      `Shipment ${shipment.id} Created`,
-      `Auto-Chained: Draft HBL, Tax Invoice, Vault Docs, and Port Tracking active.`
-    );
+    addAuditLog('Created Booking', 'Shipments', shipment.id, `${shipment.shipperName} · ${shipment.polCode} → ${shipment.podCode} (${shipment.containers.length} ctr)`);
+    showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved without invented customs/vault records or auto-invoicing.');
   };
 
   const updateShipment = (id: string, updates: Partial<Shipment>) => {
@@ -1719,20 +1823,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
 
-  const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string) => {
+  const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => {
     const targetInvoice = invoices.find(inv => inv.id === invoiceId);
     if (targetInvoice) {
       const result = executePaymentReceivedChain(targetInvoice, amount, mode, ref, currentUser.name);
-      setInvoices(prev => prev.map(inv => inv.id === invoiceId ? { ...inv, ...result.updatedInvoice } : inv));
+      setInvoices(prev => prev.map(inv => inv.id === invoiceId ? {
+        ...inv,
+        ...result.updatedInvoice,
+        receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
+        receiptUtr: meta?.receiptUtr || ref,
+        receiptBank: meta?.receiptBank || 'HDFC Bank',
+        receiptMode: mode,
+        tdsDeductedINR: meta?.tdsDeductedINR || 0,
+      } : inv));
       setCommunications(prev => [result.thankYouMessage, ...prev]);
       setAuditLogs(prev => [result.auditLog, ...prev]);
-      setAutomationHistory(prev => [{
-        chainName: 'Payment Received Chain',
-        triggeredAt: result.auditLog.timestamp,
-        actionsExecuted: result.actions,
-        auditLog: result.auditLog
-      }, ...prev]);
-      showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}. Auto-receipt & WhatsApp dispatched.`);
+      showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}.`);
     } else {
       setInvoices(prev => prev.map(inv => {
         if (inv.id === invoiceId) {
@@ -1743,14 +1849,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             ...inv,
             amountPaid: newPaid,
             balanceDue: newBal,
-            status: newStatus
+            status: newStatus,
+            receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
+            receiptUtr: meta?.receiptUtr || ref,
+            receiptBank: meta?.receiptBank || 'HDFC Bank',
+            receiptMode: mode,
+            tdsDeductedINR: meta?.tdsDeductedINR || 0,
           };
         }
         return inv;
       }));
-      addAuditLog('Payment Recorded', 'Invoicing', invoiceId, `Payment of ₹${amount.toLocaleString('en-IN')} received via ${mode} (Ref: ${ref})`);
+      addAuditLog('Payment Recorded', 'Invoicing', invoiceId, `Payment of ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref})`);
       showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}`);
     }
+  };
+
+  const cancelInvoice = (invoiceId: string, reason: string) => {
+    const target = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
+    if (!target || !reason.trim()) return;
+    setInvoices(prev => prev.map(inv => (inv.id === target.id ? {
+      ...inv,
+      status: 'Cancelled',
+      cancellationReason: reason.trim(),
+      cancelledAt: formatSystemTimestamp(),
+      balanceDue: 0,
+    } : inv)));
+    addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Reason: ${reason.trim()}`, target.status, 'Cancelled');
+    showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
+  };
+
+  const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string): Invoice | null => {
+    const orig = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
+    if (!orig || creditAmountINR <= 0) return null;
+    const cnNumber = allocateNextDocNumber('INVOICE').replace('/INV/', '/CN/');
+    const cn: Invoice = {
+      ...orig,
+      id: cnNumber,
+      invoiceNumber: cnNumber,
+      invoiceType: 'Credit Note',
+      invoiceDate: formatDateStandard(getSystemDate()),
+      dueDate: formatDateStandard(getSystemDate()),
+      creditNoteForInvoiceId: orig.invoiceNumber,
+      lineItems: [{
+        id: `cn-li-${Date.now()}`,
+        hsnSacCode: orig.lineItems?.[0]?.hsnSacCode || '996799',
+        description: `Credit Adjustment against ${orig.invoiceNumber}: ${reason}`,
+        quantity: 1,
+        unit: 'JOB',
+        rate: creditAmountINR,
+        currency: 'INR',
+        amount: creditAmountINR,
+        gstRate: 0,
+        gstAmount: 0,
+        totalAmount: creditAmountINR,
+      }],
+      subtotal: creditAmountINR,
+      cgstAmount: 0,
+      sgstAmount: 0,
+      igstAmount: 0,
+      totalTax: 0,
+      roundOff: 0,
+      grandTotal: creditAmountINR,
+      amountPaid: 0,
+      balanceDue: 0,
+      status: 'Issued',
+      notes: reason,
+    };
+    setInvoices(prev => [cn, ...prev.map(inv => {
+      if (inv.id !== orig.id) return inv;
+      const updatedBal = Math.max(0, inv.balanceDue - creditAmountINR);
+      return { ...inv, balanceDue: updatedBal, status: updatedBal === 0 ? 'Paid' : inv.status };
+    })]);
+    addAuditLog('Issued Credit Note', 'Invoicing', cnNumber, `Credit ₹${creditAmountINR.toLocaleString('en-IN')} against ${orig.invoiceNumber}: ${reason}`);
+    showToast('success', `Credit Note ${cnNumber} Issued`, `Reduced receivable on ${orig.invoiceNumber} by ₹${creditAmountINR.toLocaleString('en-IN')}.`);
+    return cn;
   };
 
   const createInvoiceFromShipment = (shipmentId: string): Invoice | null => {
@@ -1991,12 +2163,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addDocument = (doc: DocumentItem) => {
     setDocuments(prev => [doc, ...prev]);
-    addAuditLog('Uploaded Document', 'Vault', doc.title, `Uploaded ${doc.fileName} (${doc.category})`);
-    showToast('success', `Document Uploaded & Verified`, `${doc.title} scanned by OCR.`);
+    addAuditLog('Uploaded Document', 'Vault', doc.title, `Uploaded ${doc.fileName} (${doc.category}) [${doc.status}]`);
+    showToast('success', `Document Uploaded (${doc.status})`, `${doc.title} stored against ${doc.shipmentId || 'Vault'}.`);
   };
 
   const updateDocument = (id: string, updates: Partial<DocumentItem>) => {
     setDocuments(prev => prev.map(d => (d.id === id ? { ...d, ...updates } : d)));
+    addAuditLog('Updated Document', 'Vault', id, `Updated document fields: ${Object.keys(updates).join(', ')}`);
   };
 
   const sendMessage = (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => {
@@ -2111,58 +2284,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Shipping Instruction Received', `Logged via ${si.channel} from ${si.senderName}`);
   };
 
+  const updateShippingInstruction = (id: string, updates: Partial<ShippingInstruction>) => {
+    setShippingInstructions(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
+    addAuditLog('Updated Shipping Instruction', 'SI', id, `Updated SI fields: ${Object.keys(updates).join(', ')}`);
+  };
+
   const convertSiToHblDraft = (siId: string): string | null => {
     const si = shippingInstructions.find(s => s.id === siId);
     if (!si) return null;
-    const hblNo = `LCMUN${(si.parsedData.pod || 'JEA').slice(0, 3).toUpperCase()}2600${Math.floor(100 + Math.random() * 900)}`;
+    if (si.status === 'Converted to HBL Draft' && si.matchedHblNumber) {
+      showToast('warning', 'SI Already Converted', `${si.siNumber} was already converted to ${si.matchedHblNumber}.`);
+      return null;
+    }
+    const podCode = (si.parsedData.pod || 'AEJEA').replace(/[^A-Z]/gi, '').slice(0, 3).toUpperCase() || 'JEA';
+    const hblNo = allocateNextDocNumber('HBL', { polCode: 'INMUN', fpodCode: podCode });
 
     const newHbl: HBL = {
       id: hblNo,
       hblNumber: hblNo,
-      shipmentId: si.matchedShipmentId || 'MAPS-EXP-' + Math.floor(1000 + Math.random() * 9000),
-      mblNumber: 'MSKUMUN2600' + Math.floor(100 + Math.random() * 900),
+      shipmentId: si.matchedShipmentId || '',
+      mblNumber: '',
       shipperName: si.parsedData.shipperName || si.senderName,
-      shipperAddress: si.parsedData.shipperAddress || 'Gujarat, India',
+      shipperAddress: si.parsedData.shipperAddress || '',
       consigneeText: si.parsedData.consigneeName || 'TO ORDER',
       notifyPartyText: si.parsedData.notifyParty || 'SAME AS CONSIGNEE',
-      deliveryContact: 'MAPS FREIGHT DESTINATION AGENT',
-      preCarriageBy: 'Road Logistics',
-      placeOfReceipt: 'Mundra',
-      oceanVessel: 'DP WORLD CHENNAI',
-      voyageNo: '014',
-      portOfLoading: si.parsedData.pol || 'Mundra, India',
-      portOfDischarge: si.parsedData.pod || 'Jebel Ali, UAE',
-      placeOfDelivery: si.parsedData.pod || 'Jebel Ali, UAE',
-      marksAndNumbers: 'MAPS / 2026\nMUNDRA-EXP',
-      containerAndSeals: si.parsedData.containers?.map(c => `${c.containerNumber} / Seal: ${c.sealNumber}`).join('\n') || 'FCIU4419201 / Seal: KC-2601',
-      packageCountAndType: si.parsedData.packageCount || '1 LOT',
-      cargoDescription: si.parsedData.cargoDescription || 'SAID TO CONTAIN EXPORT MERCHANDISE',
-      grossWeightKg: si.parsedData.grossWeightKg || 25000,
-      measurementCbm: si.parsedData.volumeCbm || 35.0,
-      freightPayableAt: 'Mundra, India',
+      deliveryContact: '',
+      preCarriageBy: '',
+      placeOfReceipt: si.parsedData.pol || '',
+      oceanVessel: '',
+      voyageNo: '',
+      portOfLoading: si.parsedData.pol || '',
+      portOfDischarge: si.parsedData.pod || '',
+      placeOfDelivery: si.parsedData.pod || '',
+      marksAndNumbers: '',
+      containerAndSeals: si.parsedData.containers?.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n') || '',
+      packageCountAndType: si.parsedData.packageCount || '',
+      cargoDescription: si.parsedData.cargoDescription || '',
+      grossWeightKg: si.parsedData.grossWeightKg || 0,
+      measurementCbm: si.parsedData.volumeCbm || 0,
+      freightPayableAt: si.parsedData.pol || 'Mundra, India',
       freightTerm: 'Prepaid',
-      freightCharges: [
-        { description: 'Ocean Freight', basis: 'Per Container', rate: '850.00', currency: 'USD', amount: 850, prepaidOrCollect: 'Prepaid' }
-      ],
-      totalFreightUSD: 850,
+      freightCharges: [],
+      totalFreightUSD: 0,
       numberOfOriginals: 3,
       placeOfIssue: 'Gandhidham, Gujarat',
-      dateOfIssue: '19-OCT-2026',
+      dateOfIssue: formatDateStandard(getSystemDate()),
       status: 'Draft',
       shippersLoadCountSeal: true,
       saidToContain: true,
-      carrierName: firmDetails.legalName || 'MAPS NVOCC App',
-      asAgentsCarrier: firmDetails.tradeName || firmDetails.legalName || 'MAPS NVOCC App',
-      signatoryName: firmDetails.legalName || 'MAPS NVOCC App',
+      carrierName: firmDetails.legalName || 'MAPS NVOCC',
+      asAgentsCarrier: firmDetails.tradeName || firmDetails.legalName || 'MAPS NVOCC',
+      signatoryName: '',
       containers: si.parsedData.containers?.map(c => ({
         containerNumber: c.containerNumber,
-        containerType: c.sizeType || '20GP',
-        sealNumber: c.sealNumber,
-        packageCount: '900',
-        packageDescription: 'BOXES',
-        grossWeightKg: 25000,
-        netWeightKg: 24000,
-        volumeCbm: 30
+        containerType: c.sizeType || "20'GP",
+        sealNumber: c.sealNumber || '',
+        packageCount: '',
+        packageDescription: '',
+        grossWeightKg: 0,
+        netWeightKg: 0,
+        volumeCbm: 0
       })) || []
     };
 
@@ -2173,8 +2354,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       matchedHblNumber: hblNo
     } : s));
 
-    addAuditLog('Created HBL Draft from SI', 'House B/L', hblNo, `Auto-parsed and generated draft from ${si.siNumber}`);
-    showToast('success', 'HBL Draft Generated', `Converted ${si.siNumber} into ${hblNo}.`);
+    addAuditLog('Created HBL Draft from SI', 'House B/L', hblNo, `Converted ${si.siNumber} into editable HBL draft`);
+    showToast('success', 'HBL Draft Generated', `Created ${hblNo} from verified SI fields.`);
     return hblNo;
   };
 
@@ -2300,6 +2481,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const local = localStorage.getItem('maps_approval_requests');
     return local ? JSON.parse(local) : MOCK_APPROVAL_REQUESTS;
   });
+
+  useEffect(() => { try { localStorage.setItem('maps_igm_records', JSON.stringify(igmRecords)); } catch {} }, [igmRecords]);
+  useEffect(() => { try { localStorage.setItem('maps_shipping_instructions', JSON.stringify(shippingInstructions)); } catch {} }, [shippingInstructions]);
+  useEffect(() => { try { localStorage.setItem('maps_sales_quotations', JSON.stringify(salesQuotations)); } catch {} }, [salesQuotations]);
+  useEffect(() => { try { localStorage.setItem('maps_cha_jobs', JSON.stringify(chaJobs)); } catch {} }, [chaJobs]);
+  useEffect(() => { try { localStorage.setItem('maps_trucking_trips', JSON.stringify(truckingTrips)); } catch {} }, [truckingTrips]);
+  useEffect(() => { try { localStorage.setItem('maps_dg_shipments', JSON.stringify(dgShipments)); } catch {} }, [dgShipments]);
+  useEffect(() => { try { localStorage.setItem('maps_approval_requests', JSON.stringify(approvalRequests)); } catch {} }, [approvalRequests]);
 
   const [approvalRules] = useState<ApprovalRule[]>(MOCK_APPROVAL_RULES);
 
@@ -2459,19 +2648,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [vendorBills]);
 
   const syncShipmentMarginFromBills = (shipmentId: string, billsList: VendorBill[]) => {
-    const jobBills = billsList.filter(b => b.shipmentId === shipmentId && b.status !== 'Disputed');
-    const bookedCostINR = jobBills.reduce((sum, b) => sum + (b.totalAmountINR || 0), 0);
     setShipments(prev => prev.map(s => {
       if (s.id !== shipmentId) return s;
-      const rev = s.totalRevenueINR || 0;
-      const cost = bookedCostINR > 0 ? bookedCostINR : (s.totalCostINR || 0);
-      const margin = rev - cost;
-      const pct = rev > 0 ? Number(((margin / rev) * 100).toFixed(2)) : 0;
+      const pnl = computeUnifiedShipmentPnL(s, billsList);
       return {
         ...s,
-        totalCostINR: cost,
-        marginINR: margin,
-        marginPercent: pct
+        totalRevenueINR: pnl.totalRevenueINR,
+        totalCostINR: pnl.effectiveCostINR,
+        marginINR: pnl.marginINR,
+        marginPercent: pnl.marginPercent
       };
     }));
   };
@@ -2676,7 +2861,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentUser,
         updateCurrentUser,
         switchUserRole,
+        canSwitchRoles,
         users,
+        addUser,
+        updateUser,
+        chargeMaster,
+        addChargeMasterItem,
+        updateChargeMasterItem,
+        deleteChargeMasterItem,
+        wipeDemoSeedData,
         companySeal,
         setCompanySeal,
         isAuthenticated,
@@ -2709,6 +2902,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         invoices,
         addInvoice,
         recordPayment,
+        cancelInvoice,
+        createCreditNote,
         parties,
         addParty,
         updateParty,
@@ -2735,6 +2930,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeToast,
         activePrintDoc,
         setActivePrintDoc,
+        quoteToBookingDraft,
+        setQuoteToBookingDraft,
+        openBookingFromQuote,
         createInvoiceFromShipment,
         issueHbl,
         reportVesselDelay,
@@ -2767,6 +2965,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sendIgmArrivalNotices,
         shippingInstructions,
         addShippingInstruction,
+        updateShippingInstruction,
         convertSiToHblDraft,
         salesQuotations,
         addSalesQuotation,

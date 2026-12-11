@@ -9,6 +9,7 @@ export interface User {
   avatar?: string;
   title: string;
   department: string;
+  branch?: string;
   status: 'active' | 'inactive';
   lastLogin: string;
   companySeal?: string;
@@ -141,10 +142,24 @@ export interface VendorBill {
   tdsSection?: '194C' | '194J' | '194I' | 'None';
   tdsAmountINR?: number;
   netPayableINR: number;
-  status: 'Draft' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed';
+  status: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed';
   paidAmountINR: number;
+  amountINR?: number;
   paymentRef?: string;
   notes?: string;
+}
+
+export interface BankAccount {
+  id: string;
+  bankName: string;
+  accountName: string;
+  accountNumber: string;
+  accountType: string;
+  ifsc: string;
+  branch: string;
+  swift: string;
+  upiId: string;
+  isPrimary?: boolean;
 }
 
 export interface DocumentNumberingConfig {
@@ -170,7 +185,7 @@ export interface ContainerItem {
   cargoWeight: number; // in KG
   grossWeight: number; // in KG
   vgmWeight: number; // in KG
-  vgmMethod: 'Method 1' | 'Method 2' | 'SM1' | 'SM2';
+  vgmMethod: 'Method 1' | 'Method 2' | 'SM1' | 'SM2' | 'Pending';
   vgmCertifier: string;
   vgmDate: string;
   currentLocation: string;
@@ -205,6 +220,9 @@ export interface ChargeItem {
   status: 'pending' | 'invoiced' | 'paid';
   invoiceId?: string;
   isCost?: boolean; // false = revenue, true = our cost
+  sellRate?: number;
+  sellCurrency?: 'INR' | 'USD' | 'EUR' | 'AED';
+  unit?: string;
 }
 
 export interface Shipment {
@@ -334,6 +352,14 @@ export interface Shipment {
   isPinned?: boolean;
   notes?: string;
   specialInstructions?: string;
+  overseasAgentId?: string;
+  overseasAgentName?: string;
+  preCarriageBy?: string;
+  modeOfTransport?: string;
+  exchangeRate?: number;
+  direction?: 'EXPORT' | 'IMPORT';
+  cargoMode?: 'FCL' | 'LCL';
+  containerCount?: number;
 }
 
 export interface HBL {
@@ -437,6 +463,20 @@ export interface MBL {
   placeOfIssue?: string;
   cargoDescription?: string;
   packageCount?: string;
+  uploadedCopyName?: string;
+  uploadedCopyUrl?: string;
+}
+
+export interface ChargeMasterItem {
+  id: string;
+  code: string;
+  name: string;
+  category: ChargeItem['category'];
+  sacCode: string;
+  gstRate: 0 | 5 | 12 | 18;
+  defaultCurrency: 'USD' | 'INR';
+  defaultRate: number;
+  exportZeroRatedUnderLut: boolean;
 }
 
 export interface InvoiceLineItem {
@@ -527,6 +567,14 @@ export interface Invoice {
   amountPaid: number;
   balanceDue: number;
   status: 'Draft' | 'Issued' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Cancelled';
+  cancellationReason?: string;
+  cancelledAt?: string;
+  creditNoteForInvoiceId?: string;
+  receiptDate?: string;
+  receiptUtr?: string;
+  receiptBank?: string;
+  receiptMode?: string;
+  tdsDeductedINR?: number;
   paymentTerms: string;
   upiPaymentLink?: string;
   notes?: string;
@@ -644,9 +692,12 @@ export interface DocumentItem {
     | 'Customs LEO'
     | 'Delivery Order'
     | 'DG Compliance'
-    | 'Agreement';
+    | 'Agreement'
+    | 'Other';
   fileName: string;
   fileSize: string;
+  fileDataUrl?: string;
+  mimeType?: string;
   uploadedAt: string;
   uploadedBy: string;
   ocrExtracted?: Record<string, string | number>;
@@ -663,6 +714,8 @@ export interface AuditLogItem {
   module: string;
   entityId: string;
   details: string;
+  oldValue?: string;
+  newValue?: string;
 }
 
 export interface CommunicationMessage {

@@ -71,7 +71,7 @@ export interface IgmRecord {
   lineIgmNumber: string;
   lineIgmDate: string;
   itemNumber: string;
-  status: 'Pending' | 'Partial' | 'Full' | 'Reconciled';
+  status: 'Pending' | 'Partial' | 'Full' | 'Reconciled' | 'Pending Review';
   matchPercentage: number;
   consignments: IgmConsignment[];
   discrepanciesCount: number;
@@ -87,7 +87,8 @@ export interface ShippingInstruction {
   receivedAt: string;
   matchedShipmentId?: string;
   matchedHblNumber?: string;
-  status: 'Unparsed' | 'Parsed' | 'Converted to HBL Draft' | 'Rejected';
+  status: 'New' | 'Unparsed' | 'Parsed' | 'Converted to HBL Draft' | 'Rejected';
+  convertedHblNo?: string;
   rawContent: string;
   parsedData: {
     shipperName?: string;
@@ -124,16 +125,67 @@ export interface CarrierOption {
   frequency: string;
 }
 
+export type QuotationCurrency = 'INR' | 'USD' | 'EUR' | 'AED';
+export type QuotationChargeBasis = 'Per Container' | 'Per BL' | 'Per CBM' | 'Per Lot';
+export type QuotationServiceType = 'FCL' | 'LCL' | 'Air' | 'Multimodal';
+export type QuotationServiceScope = 'Door-to-CY' | 'Door-to-Door' | 'CY-to-CY' | 'CFS-to-CFS';
+
+export interface QuotationChargeLine {
+  id: string;
+  code: string; // e.g. 'OFT', 'BAF', 'CAF', 'ISPS', 'LSS', 'THC-O', 'THC-D', 'DOC', 'SEAL', 'VGM', 'TRP'
+  description: string;
+  basis: QuotationChargeBasis;
+  qty: number;
+  currency: QuotationCurrency;
+  buyRate: number; // Internal cost unit rate (never shown on customer PDF)
+  rate: number;    // Customer sell unit rate
+  amount: number;  // Computed qty * rate
+  paymentTerm?: 'Prepaid' | 'Collect';
+}
+
+export interface QuotationEquipmentRow {
+  id: string;
+  containerType: string;
+  qty: number;
+}
+
+export interface QuotationShipperContact {
+  name: string;
+  role: string;
+  email: string;
+  phone: string;
+}
+
 export interface SalesQuotation {
   id: string;
   quoteNumber: string;
+  issueDate?: string; // YYYY-MM-DD
   customerId: string;
   customerName: string;
+  shipperAddress?: string;
+  shipperGstin?: string;
+  shipperIec?: string;
+  shipperContact?: QuotationShipperContact;
+  consigneeId?: string;
+  consigneeName?: string; // Or "TO ORDER OF BANK XYZ"
+  consigneeAddress?: string;
+  consigneeVatEori?: string;
+  notifyParty?: string; // Defaults to "Same as Consignee"
+  placeOfReceipt?: string;
   pol: string;
+  polCode?: string;
   pod: string;
+  podCode?: string;
+  fpod?: string;
+  fpodCode?: string;
+  serviceType?: QuotationServiceType;
+  serviceScope?: QuotationServiceScope;
   containerType: string;
   containerCount: number;
+  equipmentRows?: QuotationEquipmentRow[];
   commodity: string;
+  hsCode?: string;
+  packagesText?: string; // e.g. "1,180 Bags on Pallets"
   targetRateUSD?: number;
   offeredRateUSD: number;
   marginINR: number;
@@ -145,15 +197,31 @@ export interface SalesQuotation {
   ageDays: number;
   carrierOptions: CarrierOption[];
   selectedCarrier?: string;
+  vesselName?: string;
+  voyageNo?: string;
+  etd?: string;
+  eta?: string;
+  transitDays?: number;
+  freeDaysPod?: number;
+  fxRates?: Record<QuotationCurrency, number>;
+  chargeLines?: QuotationChargeLine[];
+  laneTemplateName?: string;
   bookingCreatedId?: string;
   createdAt: string;
   paymentTerms: string;
+  termsTemplate?: string;
+  signatoryName?: string;
+  signatoryRole?: string;
+  upiId?: string;
   incoterm?: string;
   cargoWeightKg?: number;
   volumeCbm?: number;
   isHazardous?: boolean;
   dgClass?: string;
   unNumber?: string;
+  packingGroup?: 'I' | 'II' | 'III';
+  flashPoint?: string;
+  properShippingName?: string;
   originChargesINR?: number;
   destinationChargesINR?: number;
   termsConditions?: string;

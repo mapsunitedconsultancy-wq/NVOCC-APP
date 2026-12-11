@@ -52,6 +52,7 @@ export const Header: React.FC<HeaderProps> = ({
   const {
     currentUser,
     switchUserRole,
+    canSwitchRoles,
     theme,
     toggleTheme,
     density,
@@ -203,18 +204,19 @@ export const Header: React.FC<HeaderProps> = ({
         </div>
         )}
 
-        {/* Live System Clock Pill */}
+        {/* Live System Clock Pill (Asia/Kolkata IST) */}
         <div
           className="hidden xl:flex items-center gap-1.5 px-2.5 py-1 text-[11px] font-mono font-semibold rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] shrink-0 whitespace-nowrap"
-          title="Live Local System Date & Time"
+          title="Live System Date & Time (IST / Asia-Kolkata)"
         >
           <Clock className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
           <span>{formatDateStandard(liveNow)}</span>
           <span className="text-[#6E6A64]">•</span>
-          <span className="text-emerald-400 tabular-nums">{formatSystemTime(liveNow, true)}</span>
+          <span className="text-emerald-400 tabular-nums">{formatSystemTime(liveNow, true)} IST</span>
         </div>
 
-        {/* Role Switcher Pill */}
+        {/* Role Switcher Pill (Locked to authenticated Super Admin only — RB1) */}
+        {canSwitchRoles && (
         <div ref={roleRef} className="relative">
           <button
             onClick={() => setShowRoleMenu(!showRoleMenu)}
@@ -264,6 +266,7 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
         </div>
+        )}
 
         {/* Unified Approvals Queue Gatekeeper (Super Admin / Operations / Finance only) */}
         {onOpenApprovals && (currentUser.role === 'super_admin' || currentUser.role === 'operations' || currentUser.role === 'finance') && (

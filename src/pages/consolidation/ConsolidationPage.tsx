@@ -1,26 +1,85 @@
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Boxes, Plus, Trash2, Printer, Check, AlertCircle, ArrowRight, X } from 'lucide-react';
 import { formatUSD, formatINR } from '../../utils/formatters';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
+import { validateISO6346 } from '../../utils/validators';
+
+interface LclBoxItem {
+  id: string;
+  hbl: string;
+  shipper: string;
+  cbm: number;
+  weight: number;
+  pkgs: string;
+  dest: string;
+}
+
+interface LclConsolidationBox {
+  id: string;
+  containerNumber: string;
+  equipmentType: "20'GP" | "40'HC";
+  portOfLoading: string;
+  portOfDischarge: string;
+  sealNumber: string;
+  mblNumber: string;
+  items: LclBoxItem[];
+}
+
+const DEFAULT_LCL_BOXES: LclConsolidationBox[] = [
+  {
+    id: 'lcl-box-1',
+    containerNumber: 'GESU5522039',
+    equipmentType: "40'HC",
+    portOfLoading: 'Mundra (INMUN)',
+    portOfDischarge: 'Jebel Ali',
+    sealNumber: 'KL889102',
+    mblNumber: 'MSCU-LCL-JEA-2026',
+    items: [
+      { id: '1', hbl: 'MAPS-HBL-240315-01', shipper: 'Krishna Ceramics', cbm: 24.5, weight: 9800, pkgs: '450 Bags Tiles', dest: 'Jebel Ali' },
+      { id: '2', hbl: 'MAPS-HBL-240316-01', shipper: 'Pragati Ceramics', cbm: 22.0, weight: 8900, pkgs: '380 Cartons Wall Tiles', dest: 'Jebel Ali' },
+      { id: '3', hbl: 'MAPS-HBL-240318-01', shipper: 'Saurashtra Minerals', cbm: 18.0, weight: 7400, pkgs: '12 Jumbo Bags Clay', dest: 'Jebel Ali' }
+    ]
+  }
+];
 
 export const ConsolidationPage: React.FC = () => {
-  const { hbls, setActivePrintDoc, showToast } = useApp();
+  const { hbls, shipments, setActivePrintDoc, showToast } = useApp();
 
-  // Container configuration - Point 07 Golden LCL Consolidation (Mundra -> Jebel Ali)
-  const [containerNumber, setContainerNumber] = useState('GESU5522039');
-  const [equipmentType, setEquipmentType] = useState<"20'GP" | "40'HC">("40'HC");
+  // Multiple LCL consolidation boxes persisted in localStorage (LCL5, NP1)
+  const [boxes, setBoxes] = useState<LclConsolidationBox[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_nvocc_lcl_boxes_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch { /* ignore */ }
+    return DEFAULT_LCL_BOXES;
+  });
+  const [activeBoxId, setActiveBoxId] = useState<string>(() => boxes[0]?.id || 'lcl-box-1');
+
+  useEffect(() => {
+    try {
+      localStorage.setItem('maps_nvocc_lcl_boxes_v1', JSON.stringify(boxes));
+    } catch { /* ignore */ }
+  }, [boxes]);
+
+  const activeBox = boxes.find(b => b.id === activeBoxId) || boxes[0];
+  const containerNumber = activeBox.containerNumber;
+  const equipmentType = activeBox.equipmentType;
+  const items = activeBox.items;
+
+  const updateActiveBox = (updater: (box: LclConsolidationBox) => LclConsolidationBox) => {
+    setBoxes(prev => prev.map(b => (b.id === activeBox.id ? updater(b) : b)));
+  };
+  const setContainerNumber = (val: string) => updateActiveBox(b => ({ ...b, containerNumber: val }));
+  const setEquipmentType = (val: "20'GP" | "40'HC") => updateActiveBox(b => ({ ...b, equipmentType: val }));
+
   const eqSpec = getEquipmentSpec(equipmentType);
   const maxWeightKg = eqSpec.maxPayloadKg;
   const maxCbm = eqSpec.nominalCbm;
-
-  // LCL items in this consolidation - Exactly 3 Morbi shippers
-  const [items, setItems] = useState([
-    { id: '1', hbl: 'MAPS-HBL-240315-01', shipper: 'Krishna Ceramics', cbm: 24.5, weight: 9800, pkgs: '450 Bags Tiles', dest: 'Jebel Ali' },
-    { id: '2', hbl: 'MAPS-HBL-240316-01', shipper: 'Pragati Ceramics', cbm: 22.0, weight: 8900, pkgs: '380 Cartons Wall Tiles', dest: 'Jebel Ali' },
-    { id: '3', hbl: 'MAPS-HBL-240318-01', shipper: 'Saurashtra Minerals', cbm: 18.0, weight: 7400, pkgs: '12 Jumbo Bags Clay', dest: 'Jebel Ali' }
-  ]);
 
   // Modal for adding consignment
   const [showAddModal, setShowAddModal] = useState(false);
@@ -29,7 +88,7 @@ export const ConsolidationPage: React.FC = () => {
   const [newPkgs, setNewPkgs] = useState('');
   const [newCbm, setNewCbm] = useState(12.5);
   const [newWeight, setNewWeight] = useState(5200);
-  const [newDest, setNewDest] = useState('Jebel Ali');
+  const [newDest, setNewDest] = useState(activeBox.portOfDischarge || 'Jebel Ali');
 
   // Allocation Method
   const [allocationMethod, setAllocationMethod] = useState<'weight' | 'volume' | 'equal'>('volume');
@@ -46,54 +105,125 @@ export const ConsolidationPage: React.FC = () => {
 
   const isOverWeight = totalWeight > maxWeightKg;
   const isOverCbm = totalCbm > maxCbm;
+  const hasPortMismatch = items.some(
+    it => !it.dest.toLowerCase().includes(activeBox.portOfDischarge.toLowerCase().slice(0, 5)) &&
+          !activeBox.portOfDischarge.toLowerCase().includes(it.dest.toLowerCase().slice(0, 5))
+  );
 
   const handlePrintManifest = () => {
+    if (!validateISO6346(containerNumber).isValid) {
+      showToast('error', 'Invalid Container ISO 6346', `Container ${containerNumber} fails ISO 6346 check digit.`);
+      return;
+    }
+    if (isOverWeight || isOverCbm) {
+      showToast(
+        'error',
+        'Over-Capacity Manifest Blocked',
+        `Box ${containerNumber} exceeds ISO capacity (${totalWeight}/${maxWeightKg} KG, ${totalCbm.toFixed(1)}/${maxCbm} CBM). Reallocate cargo before issuing manifest.`
+      );
+      return;
+    }
+    if (hasPortMismatch) {
+      showToast(
+        'error',
+        'Destination Port Mismatch',
+        `One or more HBLs have a destination different from box POD (${activeBox.portOfDischarge}).`
+      );
+      return;
+    }
     setActivePrintDoc({
       type: 'MANIFEST',
       data: {
         containerNumber,
         vessel: 'MSC JADE 437W',
         voyage: '437W',
-        portOfLoading: 'Mundra (INMUN)',
-        portOfDischarge: 'Jebel Ali (AEJEA)',
-        seal: 'KL889102',
+        portOfLoading: activeBox.portOfLoading,
+        portOfDischarge: activeBox.portOfDischarge,
+        seal: activeBox.sealNumber,
         utilization: `${rawCbmPct}% (Volume) / ${rawWeightPct}% (Weight)`,
         totalWeight: `${totalWeight.toLocaleString()} KG`,
         totalCbm: `${totalCbm.toFixed(1)} CBM`,
-        mblNumber: 'MSCU-LCL-JEA-2026',
+        mblNumber: activeBox.mblNumber,
         hbls: items
       }
     });
-    showToast('success', 'LCL Manifest Issued', `Master B/L MSCU-LCL-JEA-2026 linked with 3 HBLs in container ${containerNumber}`);
+    showToast('success', 'LCL Manifest Issued', `MBL ${activeBox.mblNumber} linked with ${items.length} HBLs in container ${containerNumber}`);
   };
 
   const handleRemoveItem = (id: string) => {
-    setItems(prev => prev.filter(i => i.id !== id));
+    updateActiveBox(b => ({ ...b, items: b.items.filter(i => i.id !== id) }));
     showToast('info', 'Consignment Removed', 'Container utilization recalculated.');
+  };
+
+  const handleCreateNewBox = () => {
+    const newBox: LclConsolidationBox = {
+      id: `lcl-box-${Date.now()}`,
+      containerNumber: '',
+      equipmentType: "40'HC",
+      portOfLoading: 'Mundra (INMUN)',
+      portOfDischarge: 'Jebel Ali',
+      sealNumber: '',
+      mblNumber: `LCL-${Date.now().toString().slice(-6)}`,
+      items: []
+    };
+    setBoxes(prev => [...prev, newBox]);
+    setActiveBoxId(newBox.id);
+    showToast('success', 'New LCL Box Added', 'Enter ISO container number, destination port, and stuff LCL consignments.');
   };
 
   const handleAddConsignment = (e: React.FormEvent) => {
     e.preventDefault();
-    const hblCode = newHblNumber || `MAPS-HBL-240${Math.floor(320 + Math.random() * 50)}-01`;
-    const shipperName = newShipper || 'Western Agro Exports';
-    const pkgDesc = newPkgs || '200 Cartons General Goods';
+    const hblCode = newHblNumber.trim();
+    if (!hblCode || !newShipper.trim()) {
+      showToast('error', 'Missing Fields', 'HBL Number and Shipper Name are required.');
+      return;
+    }
+    // LCL1: Reject FCL HBLs
+    const linkedHbl = hbls.find(h => h.hblNumber.toUpperCase() === hblCode.toUpperCase());
+    const linkedShipment = linkedHbl
+      ? shipments.find(s => s.id === linkedHbl.shipmentId || s.hblNo === linkedHbl.hblNumber)
+      : undefined;
+    if (linkedShipment && (linkedShipment.cargoMode === 'FCL' || linkedShipment.serviceType === 'FCL')) {
+      showToast('error', 'FCL Job Blocked in LCL Consolidation', `HBL ${hblCode} belongs to an FCL shipment (${linkedShipment.id}). Only LCL jobs may be stuffed.`);
+      return;
+    }
+    // LCL1: Destination POD guard
+    const boxPodNorm = activeBox.portOfDischarge.toLowerCase();
+    const itemDestNorm = newDest.trim().toLowerCase();
+    if (!itemDestNorm.includes(boxPodNorm.slice(0, 5)) && !boxPodNorm.includes(itemDestNorm.slice(0, 5))) {
+      showToast('error', 'Port Mismatch Blocked', `Consignment destination (${newDest}) does not match container POD (${activeBox.portOfDischarge}).`);
+      return;
+    }
+    // LCL1: Weight & CBM capacity enforcement
+    const addedWeight = Number(newWeight) || 0;
+    const addedCbm = Number(newCbm) || 0;
+    if (totalWeight + addedWeight > maxWeightKg) {
+      showToast('error', 'Container Max Weight Exceeded', `Adding ${addedWeight} KG brings total to ${totalWeight + addedWeight} KG > ${maxWeightKg} KG max payload.`);
+      return;
+    }
+    if (totalCbm + addedCbm > maxCbm) {
+      showToast('error', 'Container CBM Capacity Exceeded', `Adding ${addedCbm} CBM brings total to ${(totalCbm + addedCbm).toFixed(1)} CBM > ${maxCbm} CBM capacity.`);
+      return;
+    }
 
-    setItems(prev => [
-      ...prev,
-      {
-        id: `lcl-${Date.now()}`,
-        hbl: hblCode,
-        shipper: shipperName,
-        cbm: Number(newCbm) || 10,
-        weight: Number(newWeight) || 3000,
-        pkgs: pkgDesc,
-        dest: newDest
-      }
-    ]);
+    updateActiveBox(b => ({
+      ...b,
+      items: [
+        ...b.items,
+        {
+          id: `lcl-${Date.now()}`,
+          hbl: hblCode,
+          shipper: newShipper.trim(),
+          cbm: addedCbm,
+          weight: addedWeight,
+          pkgs: newPkgs.trim() || 'CARTONS',
+          dest: newDest.trim()
+        }
+      ]
+    }));
 
     setShowAddModal(false);
     showToast('success', 'Consignment Added', `Linked ${hblCode} to container ${containerNumber}.`);
-    // Reset form
     setNewHblNumber('');
     setNewShipper('');
     setNewPkgs('');
@@ -130,6 +260,34 @@ export const ConsolidationPage: React.FC = () => {
             Generate Cargo Manifest PDF
           </button>
         </div>
+      </div>
+
+      {/* Consolidation Box Selector Bar (LCL5) */}
+      <div className="flex flex-wrap items-center gap-2">
+        {boxes.map(box => (
+          <button
+            key={box.id}
+            type="button"
+            onClick={() => {
+              setActiveBoxId(box.id);
+              setNewDest(box.portOfDischarge);
+            }}
+            className={`px-3 py-1.5 rounded-lg border text-xs font-mono font-semibold transition-colors ${
+              box.id === activeBox.id
+                ? 'bg-[#E88B2A]/20 border-[#E88B2A] text-[#E88B2A]'
+                : 'bg-[#0F1D33] border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6]'
+            }`}
+          >
+            {box.containerNumber || 'NEW BOX'} · {box.portOfDischarge} ({box.items.length} HBL)
+          </button>
+        ))}
+        <button
+          type="button"
+          onClick={handleCreateNewBox}
+          className="px-3 py-1.5 rounded-lg border border-dashed border-[#26395A] hover:border-[#E88B2A] text-xs font-semibold text-sky-400 flex items-center gap-1"
+        >
+          <Plus className="w-3.5 h-3.5" /> New Consolidation Box
+        </button>
       </div>
 
       {/* Over-Capacity Warning Banner */}
@@ -185,8 +343,14 @@ export const ConsolidationPage: React.FC = () => {
           </div>
         </div>
 
-        <div className="text-[11px] text-[#A8A299]">
-          Port of Destination: <span className="font-bold text-[#F4EFE6]">Jebel Ali, UAE (AEJEA)</span> • Hub: <span className="text-[#E88B2A]">Mundra Gateway CFS</span>
+        <div className="text-[11px] text-[#A8A299] flex items-center gap-2">
+          <span>POD:</span>
+          <input
+            type="text"
+            value={activeBox.portOfDischarge}
+            onChange={e => updateActiveBox(b => ({ ...b, portOfDischarge: e.target.value }))}
+            className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-semibold w-36"
+          />
         </div>
       </div>
 

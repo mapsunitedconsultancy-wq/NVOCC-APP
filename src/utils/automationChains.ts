@@ -159,8 +159,7 @@ export function executeShipmentCreationChain(
     balanceDue: gstResult.grandTotal,
     status: 'Issued',
     paymentTerms: '15 Days Credit from Sailing Date',
-    upiPaymentLink: 'upi://pay?pa=mapsfreight@hdfcbank&pn=MAPS%20Freight&am=' + gstResult.grandTotal + '&cu=INR',
-    notes: 'Payment to be deposited into HDFC Bank Gandhidham Branch. Thank you for shipping with MAPS NVOCC.'
+    notes: 'Payment terms per invoice bank details.'
   };
   actions.push(`3. Draft GST Tax Invoice ${invoiceNumber} created for ₹${gstResult.grandTotal.toLocaleString('en-IN')}`);
 
@@ -364,8 +363,7 @@ export function executeInvoiceCreationFromShipment(
     amountPaid: 0,
     balanceDue: gst.grandTotal,
     status: 'Issued',
-    paymentTerms: '15 Days Net Credit',
-    upiPaymentLink: `upi://pay?pa=mapsfreight@hdfcbank&pn=MAPS%20Freight&am=${gst.grandTotal}&cu=INR`
+    paymentTerms: '15 Days Net Credit'
   };
 
   const actions = [

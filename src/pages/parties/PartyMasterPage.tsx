@@ -22,18 +22,47 @@ export const PartyMasterPage: React.FC = () => {
     : selectedParty;
 
   const [showAddParty, setShowAddParty] = useState(false);
-  const [newName, setNewName] = useState('Krishna Ceramics');
-  const [newType, setNewType] = useState<any>('Shipper');
-  const [newCity, setNewCity] = useState('Morbi');
-  const [newGstin, setNewGstin] = useState('24AAKCK4521P1Z7');
-  const [newPan, setNewPan] = useState('AAKCK4521P');
-  const [newIec, setNewIec] = useState('AAKCK4521P');
-  const [newEmail, setNewEmail] = useState('export@krishnaceramics.in');
-  const [newPhone, setNewPhone] = useState('+919825012345');
-  const [formError, setFormError] = useState<string | null>(null);
+  const [newName, setNewName] = useState('');
+  const [newType, setNewType] = useState<Party['type']>('Shipper');
+  const [newCountry, setNewCountry] = useState('India');
+  const [newCity, setNewCity] = useState('');
+  const [newState, setNewState] = useState('Gujarat');
+  const [newAddress, setNewAddress] = useState('');
+  const [newPincode, setNewPincode] = useState('');
+  const [newGstin, setNewGstin] = useState('');
+  const [newPan, setNewPan] = useState('');
+  const [newIec, setNewIec] = useState('');
+  const [newVatTaxId, setNewVatTaxId] = useState('');
+  const [newContactName, setNewContactName] = useState('');
+  const [newEmail, setNewEmail] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newCreditLimit, setNewCreditLimit] = useState<number>(0);
+  const [newCreditDays, setNewCreditDays] = useState<number>(30);
+  const [fieldErrors, setFieldErrors] = useState<Record<string, string>>({});
 
-  const gstinCheck = validateGSTIN(newGstin);
-  const panCheck = validatePAN(newPan);
+  const resetAddPartyForm = () => {
+    setNewName('');
+    setNewType('Shipper');
+    setNewCountry('India');
+    setNewCity('');
+    setNewState('Gujarat');
+    setNewAddress('');
+    setNewPincode('');
+    setNewGstin('');
+    setNewPan('');
+    setNewIec('');
+    setNewVatTaxId('');
+    setNewContactName('');
+    setNewEmail('');
+    setNewPhone('');
+    setNewCreditLimit(0);
+    setNewCreditDays(30);
+    setFieldErrors({});
+  };
+
+  const gstinCheck = newGstin.trim() ? validateGSTIN(newGstin) : { isValid: true, message: '' };
+  const panCheck = newPan.trim() ? validatePAN(newPan) : { isValid: true, message: '', entityType: '' };
+  const iecCheck = newIec.trim() ? validateIEC(newIec) : { isValid: true, message: '' };
 
   const activePartiesCount = parties.filter(p => !p.deleted_at).length;
   const archivedPartiesCount = parties.filter(p => Boolean(p.deleted_at)).length;
@@ -56,52 +85,84 @@ export const PartyMasterPage: React.FC = () => {
   const pendingDeleteLinkedShipments = partyToDelete ? getLinkedShipmentsForParty(partyToDelete) : [];
 
   const handleCreateParty = () => {
+    const errors: Record<string, string> = {};
     if (!newName.trim()) {
-      setFormError('Please enter party name.');
-      return;
+      errors.name = 'Legal / Trade company name is required.';
+    }
+    if (!newCity.trim()) {
+      errors.city = 'City is required.';
+    }
+    if (!newAddress.trim()) {
+      errors.address = 'Registered address is required.';
     }
 
     const isDomestic = newType !== 'Consignee' && newType !== 'Overseas Agent';
-    if (isDomestic && newGstin) {
+    if (isDomestic && newGstin.trim()) {
       if (!gstinCheck.isValid) {
-        setFormError(gstinCheck.message || 'Invalid GSTIN check digit.');
-        showToast('error', 'GSTIN Validation Failed', gstinCheck.message || 'Invalid GSTIN check digit');
-        return;
+        errors.gstin = gstinCheck.message || 'Invalid GSTIN checksum.';
+      } else {
+        const duplicate = parties.find(
+          p => !p.deleted_at && (p.gstin || '').trim().toUpperCase() === newGstin.trim().toUpperCase()
+        );
+        if (duplicate) {
+          errors.gstin = `Duplicate GSTIN: already registered under ${duplicate.name} (${duplicate.code}).`;
+        }
       }
     }
 
-    if (newPan && !panCheck.isValid) {
-      setFormError(panCheck.message || 'Invalid PAN format.');
-      showToast('error', 'PAN Validation Failed', panCheck.message || 'Invalid PAN format');
+    if (newPan.trim() && !panCheck.isValid) {
+      errors.pan = panCheck.message || 'Invalid 10-character PAN format.';
+    }
+
+    if (newIec.trim() && !iecCheck.isValid) {
+      errors.iec = iecCheck.message || 'Invalid 10-character DGFT IEC format.';
+    }
+
+    if (newEmail.trim() && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(newEmail.trim())) {
+      errors.email = 'Enter a valid email address.';
+    }
+
+    if (newCreditLimit < 0) {
+      errors.creditLimit = 'Credit limit cannot be negative.';
+    }
+    if (newCreditDays < 0 || newCreditDays > 365) {
+      errors.creditDays = 'Credit days must be between 0 and 365.';
+    }
+
+    if (Object.keys(errors).length > 0) {
+      setFieldErrors(errors);
+      showToast('error', 'Validation Failed', Object.values(errors)[0]);
       return;
     }
 
     const newP: Party = {
       id: 'party-' + Date.now(),
-      name: newName,
-      code: newName.substring(0, 4).toUpperCase() + '-' + newCity.toUpperCase(),
+      name: newName.trim(),
+      code: `${newName.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || 'PRTY'}-${newCity.trim().substring(0, 3).toUpperCase()}`,
       type: newType,
-      country: isDomestic ? 'India' : 'Germany',
-      city: newCity,
-      state: 'Gujarat',
-      address: `${newName} Industrial Complex, ${newCity}, Gujarat`,
-      gstin: newGstin,
-      pan: newPan || (newGstin ? newGstin.substring(2, 12) : undefined),
-      iec: newIec,
-      primaryContactName: 'Authorized Representative',
-      email: newEmail,
-      phone: newPhone,
-      creditTermsDays: 30,
-      creditLimitINR: 5000000,
+      country: newCountry.trim() || (isDomestic ? 'India' : 'Germany'),
+      city: newCity.trim(),
+      state: isDomestic ? newState.trim() : undefined,
+      address: newAddress.trim(),
+      pincode: newPincode.trim() || undefined,
+      gstin: newGstin.trim().toUpperCase() || undefined,
+      pan: (newPan.trim() || (newGstin.trim().length >= 12 ? newGstin.trim().substring(2, 12) : '')).toUpperCase() || undefined,
+      iec: newIec.trim().toUpperCase() || undefined,
+      vatTaxId: !isDomestic ? newVatTaxId.trim().toUpperCase() || undefined : undefined,
+      primaryContactName: newContactName.trim() || 'Authorized Representative',
+      email: newEmail.trim(),
+      phone: newPhone.trim(),
+      creditTermsDays: Number(newCreditDays) || 0,
+      creditLimitINR: Number(newCreditLimit) || 0,
       outstandingBalanceINR: 0,
       rating: 5,
-      lastTransactionDate: '15 Oct 2026',
-      shipmentCount: 1
+      lastTransactionDate: '—',
+      shipmentCount: 0,
     };
     addParty(newP);
+    resetAddPartyForm();
     setShowAddParty(false);
-    setFormError(null);
-    showToast('success', 'Party Registered', `${newName} added to Party Master CRM.`);
+    showToast('success', 'Party Registered', `${newP.name} added to Party Master CRM.`);
   };
 
   return (
@@ -734,21 +795,31 @@ export const PartyMasterPage: React.FC = () => {
         >
           <div className="space-y-3 text-xs">
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Legal Company Name</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Legal Company Name *</label>
               <input
                 type="text"
                 value={newName}
-                onChange={e => setNewName(e.target.value)}
+                onChange={e => { setNewName(e.target.value); setFieldErrors(prev => ({ ...prev, name: '' })); }}
                 placeholder="e.g. Royal Vitrified Pvt Ltd"
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] ${fieldErrors.name ? 'border-rose-500' : 'border-[#26395A]'}`}
               />
+              {fieldErrors.name && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.name}</p>}
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
-                <label className="block text-[#A8A299] mb-1 font-semibold">Entity Type</label>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Entity Type *</label>
                 <select
                   value={newType}
-                  onChange={e => setNewType(e.target.value as any)}
+                  onChange={e => {
+                    const nextType = e.target.value as Party['type'];
+                    setNewType(nextType);
+                    if (nextType === 'Consignee' || nextType === 'Overseas Agent') {
+                      if (newCountry === 'India') setNewCountry('');
+                    } else if (!newCountry) {
+                      setNewCountry('India');
+                    }
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   <option value="Shipper">Shipper (Indian Exporter)</option>
@@ -758,34 +829,66 @@ export const PartyMasterPage: React.FC = () => {
                   <option value="CHA">Customs Broker (CHA)</option>
                   <option value="Transporter">Transporter / Drayage Fleet</option>
                   <option value="CFS Operator">CFS Operator / Terminal</option>
+                  <option value="Slot Operator">Slot Operator</option>
+                  <option value="Co-Loader">Co-Loader</option>
                 </select>
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-semibold">City</label>
+                <label className="block text-[#A8A299] mb-1 font-semibold">City *</label>
                 <input
                   type="text"
                   value={newCity}
-                  onChange={e => setNewCity(e.target.value)}
+                  onChange={e => { setNewCity(e.target.value); setFieldErrors(prev => ({ ...prev, city: '' })); }}
+                  placeholder="e.g. Morbi"
+                  className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] ${fieldErrors.city ? 'border-rose-500' : 'border-[#26395A]'}`}
+                />
+                {fieldErrors.city && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.city}</p>}
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Country</label>
+                <input
+                  type="text"
+                  value={newCountry}
+                  onChange={e => setNewCountry(e.target.value)}
+                  placeholder="e.g. India / Germany"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
             </div>
-            {/* Form Error Banner */}
-            {formError && (
-              <div className="p-2.5 bg-rose-950/80 border border-rose-500 rounded-lg text-rose-200 text-xs flex items-center justify-between gap-2">
-                <div className="flex items-center gap-1.5">
-                  <ShieldAlert className="w-4 h-4 text-rose-400 shrink-0" />
-                  <span className="font-semibold">{formError}</span>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => setFormError(null)}
-                  className="text-xs text-rose-300 hover:text-[#F4EFE6] underline"
-                >
-                  Dismiss
-                </button>
+
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
+              <div className="sm:col-span-2">
+                <label className="block text-[#A8A299] mb-1 font-semibold">Registered Address *</label>
+                <input
+                  type="text"
+                  value={newAddress}
+                  onChange={e => { setNewAddress(e.target.value); setFieldErrors(prev => ({ ...prev, address: '' })); }}
+                  placeholder="Plot / Survey No, Street, Industrial Zone"
+                  className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] ${fieldErrors.address ? 'border-rose-500' : 'border-[#26395A]'}`}
+                />
+                {fieldErrors.address && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.address}</p>}
               </div>
-            )}
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">State / Province</label>
+                <input
+                  type="text"
+                  value={newState}
+                  onChange={e => setNewState(e.target.value)}
+                  placeholder="Gujarat"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">PIN / Postal Code</label>
+                <input
+                  type="text"
+                  value={newPincode}
+                  onChange={e => setNewPincode(e.target.value)}
+                  placeholder="370201"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+            </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <div>
@@ -799,93 +902,81 @@ export const PartyMasterPage: React.FC = () => {
                     if (val.length >= 12) {
                       setNewPan(val.substring(2, 12));
                     }
-                    setFormError(null);
+                    setFieldErrors(prev => ({ ...prev, gstin: '' }));
                   }}
+                  placeholder="24ABCDE1234F1Z6"
                   className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] font-mono ${
-                    gstinCheck.isValid ? 'border-emerald-500/80' : 'border-rose-500'
+                    fieldErrors.gstin || (newGstin && !gstinCheck.isValid) ? 'border-rose-500' : newGstin && gstinCheck.isValid ? 'border-emerald-500/80' : 'border-[#26395A]'
                   }`}
                 />
-                <div className="mt-1 flex flex-col gap-1 text-[10px]">
-                  {gstinCheck.isValid ? (
-                    <span className="text-emerald-400 flex items-center gap-1 font-semibold">
-                      <Check className="w-3 h-3" /> Valid GSTIN (State: {gstinCheck.stateCode || '24'}, Check: {gstinCheck.expectedCheckDigit || 'OK'})
-                    </span>
-                  ) : (
-                    <span className="text-rose-400 flex items-center gap-1 font-semibold bg-rose-950/60 p-1 rounded border border-rose-800">
-                      <ShieldAlert className="w-3 h-3 shrink-0" />
-                      {gstinCheck.message}
-                    </span>
-                  )}
-
-                  {/* Testing Pack Quick Loaders */}
-                  <div className="flex items-center gap-1.5 pt-0.5">
-                    <span className="text-[9px] text-[#A8A299]">Test:</span>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewGstin('24AAKCK4521P1Z7');
-                        setNewPan('AAKCK4521P');
-                        setNewIec('AAKCK4521P');
-                        setNewName('Krishna Ceramics');
-                        setFormError(null);
-                      }}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-700 hover:bg-emerald-900"
-                    >
-                      Valid (24AAKCK4521P1Z7)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setNewGstin('24AAKCK4521P1Z8');
-                        setFormError(null);
-                      }}
-                      className="text-[9px] px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 hover:bg-rose-900"
-                    >
-                      Bad Checksum (...1Z8)
-                    </button>
-                  </div>
-                </div>
+                {fieldErrors.gstin && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.gstin}</p>}
+                {!fieldErrors.gstin && newGstin && (
+                  <p className={`text-[10px] mt-1 ${gstinCheck.isValid ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {gstinCheck.isValid ? `Valid GSTIN (State ${gstinCheck.stateCode})` : gstinCheck.message}
+                  </p>
+                )}
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-semibold">Income Tax PAN</label>
                 <input
                   type="text"
                   value={newPan}
-                  onChange={e => {
-                    setNewPan(e.target.value.toUpperCase());
-                    setFormError(null);
-                  }}
-                  placeholder="e.g. AAKCK4521P"
+                  onChange={e => { setNewPan(e.target.value.toUpperCase()); setFieldErrors(prev => ({ ...prev, pan: '' })); }}
+                  placeholder="e.g. ABCDE1234F"
                   className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] font-mono uppercase ${
-                    panCheck.isValid ? 'border-[#26395A]' : 'border-rose-500'
+                    fieldErrors.pan || (newPan && !panCheck.isValid) ? 'border-rose-500' : 'border-[#26395A]'
                   }`}
                 />
-                <div className="mt-1 text-[10px]">
-                  {panCheck.isValid && panCheck.entityType && (
-                    <span className="text-emerald-400 font-semibold">{panCheck.entityType} Entity</span>
-                  )}
-                </div>
+                {fieldErrors.pan && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.pan}</p>}
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-semibold">DGFT IEC Code</label>
-                <input
-                  type="text"
-                  value={newIec}
-                  onChange={e => setNewIec(e.target.value.toUpperCase())}
-                  placeholder="10-digit PAN/IEC"
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                />
+                <label className="block text-[#A8A299] mb-1 font-semibold">
+                  {newType === 'Consignee' || newType === 'Overseas Agent' ? 'Overseas VAT / EORI' : 'DGFT IEC Code'}
+                </label>
+                {newType === 'Consignee' || newType === 'Overseas Agent' ? (
+                  <input
+                    type="text"
+                    value={newVatTaxId}
+                    onChange={e => setNewVatTaxId(e.target.value.toUpperCase())}
+                    placeholder="e.g. DE298451209"
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                  />
+                ) : (
+                  <>
+                    <input
+                      type="text"
+                      value={newIec}
+                      onChange={e => { setNewIec(e.target.value.toUpperCase()); setFieldErrors(prev => ({ ...prev, iec: '' })); }}
+                      placeholder="10-digit PAN/IEC"
+                      className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] font-mono ${fieldErrors.iec ? 'border-rose-500' : 'border-[#26395A]'}`}
+                    />
+                    {fieldErrors.iec && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.iec}</p>}
+                  </>
+                )}
               </div>
             </div>
-            <div className="grid grid-cols-2 gap-3">
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Primary Contact Person</label>
+                <input
+                  type="text"
+                  value={newContactName}
+                  onChange={e => setNewContactName(e.target.value)}
+                  placeholder="Contact Name"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-semibold">Email</label>
                 <input
                   type="email"
                   value={newEmail}
-                  onChange={e => setNewEmail(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                  onChange={e => { setNewEmail(e.target.value); setFieldErrors(prev => ({ ...prev, email: '' })); }}
+                  placeholder="exports@company.in"
+                  className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] ${fieldErrors.email ? 'border-rose-500' : 'border-[#26395A]'}`}
                 />
+                {fieldErrors.email && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.email}</p>}
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-semibold">Phone</label>
@@ -893,18 +984,48 @@ export const PartyMasterPage: React.FC = () => {
                   type="text"
                   value={newPhone}
                   onChange={e => setNewPhone(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                  placeholder="+91 98250 00000"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
               </div>
             </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Approved Credit Limit (INR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={newCreditLimit}
+                  onChange={e => { setNewCreditLimit(Number(e.target.value)); setFieldErrors(prev => ({ ...prev, creditLimit: '' })); }}
+                  className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] font-mono ${fieldErrors.creditLimit ? 'border-rose-500' : 'border-[#26395A]'}`}
+                />
+                {fieldErrors.creditLimit && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.creditLimit}</p>}
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Credit Terms (Days)</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={newCreditDays}
+                  onChange={e => { setNewCreditDays(Number(e.target.value)); setFieldErrors(prev => ({ ...prev, creditDays: '' })); }}
+                  className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] font-mono ${fieldErrors.creditDays ? 'border-rose-500' : 'border-[#26395A]'}`}
+                />
+                {fieldErrors.creditDays && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.creditDays}</p>}
+              </div>
+            </div>
+
             <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
               <button
-                onClick={() => setShowAddParty(false)}
+                type="button"
+                onClick={() => { resetAddPartyForm(); setShowAddParty(false); }}
                 className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]"
               >
                 Cancel
               </button>
               <button
+                type="button"
                 onClick={handleCreateParty}
                 className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"
               >

@@ -24,6 +24,7 @@ export const PayablesPage: React.FC = () => {
     recordVendorPayment,
     deleteVendorBill,
     shipments,
+    parties,
     setActiveView,
     setViewParam,
     showToast
@@ -38,18 +39,27 @@ export const PayablesPage: React.FC = () => {
   const [payBill, setPayBill] = useState<VendorBill | null>(null);
   const [payRef, setPayRef] = useState('HDFC-NEFT-' + Math.floor(100000 + Math.random() * 899999));
 
-  // New Vendor Bill state
-  const [billNumber, setBillNumber] = useState(`VB/${new Date().getFullYear()}/${Math.floor(1000 + Math.random() * 8999)}`);
-  const [vendorName, setVendorName] = useState('MSC Agency India Pvt Ltd');
-  const [vendorGstin, setVendorGstin] = useState('24AAACM8122R1Z2');
+  // New Vendor Bill state (G6, A1: clean form + CRM vendor selection + Pending Approval default)
+  const [billNumber, setBillNumber] = useState('');
+  const [selectedVendorId, setSelectedVendorId] = useState('');
+  const [vendorName, setVendorName] = useState('');
+  const [vendorGstin, setVendorGstin] = useState('');
   const [costCategory, setCostCategory] = useState<VendorBill['costCategory']>('Ocean Freight');
-  const [shipmentId, setShipmentId] = useState(shipments[0]?.id || '');
-  const [containerNumber, setContainerNumber] = useState(shipments[0]?.containers?.[0]?.containerNumber || '');
+  const [shipmentId, setShipmentId] = useState('');
+  const [containerNumber, setContainerNumber] = useState('');
   const [currency, setCurrency] = useState<VendorBill['currency']>('INR');
-  const [amount, setAmount] = useState<number>(18500);
+  const [amount, setAmount] = useState<number>(0);
   const [fxRate, setFxRate] = useState<number>(1);
   const [gstRate, setGstRate] = useState<number>(18);
   const [tdsSection, setTdsSection] = useState<VendorBill['tdsSection']>('194C');
+
+  const handleSelectVendor = (partyId: string) => {
+    setSelectedVendorId(partyId);
+    const vendor = parties.find(p => p.id === partyId);
+    if (!vendor) return;
+    setVendorName(vendor.name);
+    setVendorGstin(vendor.gstin || '');
+  };
 
   const baseInr = Math.round((Number(amount) || 0) * (currency === 'INR' ? 1 : Number(fxRate) || 84.5));
   const gstAmountINR = Math.round(baseInr * ((Number(gstRate) || 0) / 100));
@@ -60,16 +70,29 @@ export const PayablesPage: React.FC = () => {
 
   const handleCurrencyChange = (curr: VendorBill['currency']) => {
     setCurrency(curr);
-    if (curr === 'INR') setFxRate(1);
-    else if (curr === 'USD') setFxRate(84.5);
-    else if (curr === 'EUR') setFxRate(91.2);
-    else if (curr === 'AED') setFxRate(23.0);
+    if (curr === 'INR') {
+      setFxRate(1);
+      setGstRate(costCategory === 'Ocean Freight' ? 5 : 18);
+    } else if (curr === 'USD') {
+      setFxRate(84.5);
+      setGstRate(0);
+    } else if (curr === 'EUR') {
+      setFxRate(91.2);
+      setGstRate(0);
+    } else if (curr === 'AED') {
+      setFxRate(23.0);
+      setGstRate(0);
+    }
   };
 
   const handleCreateBill = (e: React.FormEvent) => {
     e.preventDefault();
     if (!billNumber.trim() || !vendorName.trim() || !shipmentId) {
-      showToast('error', 'Validation Error', 'Bill number, vendor name, and shipment are required.');
+      showToast('error', 'Validation Error', 'Vendor Invoice No, vendor from Party Master, and shipment job are required.');
+      return;
+    }
+    if ((Number(amount) || 0) <= 0) {
+      showToast('error', 'Invalid Amount', 'Vendor payable base amount must be greater than zero.');
       return;
     }
 
@@ -96,13 +119,17 @@ export const PayablesPage: React.FC = () => {
       tdsSection,
       tdsAmountINR,
       netPayableINR,
-      status: 'Approved',
+      status: 'Pending Approval',
       paidAmountINR: 0
     };
 
     addVendorBill(newBill);
     setShowAddModal(false);
-    setBillNumber(`VB/${new Date().getFullYear()}/${Math.floor(1000 + Math.random() * 8999)}`);
+    setBillNumber('');
+    setSelectedVendorId('');
+    setVendorName('');
+    setVendorGstin('');
+    setAmount(0);
   };
 
   const totalPayablesBooked = vendorBills.reduce((s, b) => s + b.totalAmountINR, 0);
@@ -393,16 +420,28 @@ export const PayablesPage: React.FC = () => {
               <input
                 type="text"
                 required
+                placeholder="e.g. MSC/26-27/00891"
                 value={billNumber}
                 onChange={e => setBillNumber(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono font-bold text-[#E88B2A]"
               />
             </div>
             <div>
-              <label className="block text-[#A8A299] font-semibold mb-1">Vendor Name *</label>
+              <label className="block text-[#A8A299] font-semibold mb-1">Vendor (Party Master) *</label>
+              <select
+                value={selectedVendorId}
+                onChange={e => handleSelectVendor(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] mb-1.5"
+              >
+                <option value="">-- Select Vendor / Shipping Line / CFS --</option>
+                {parties.map(p => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
+                ))}
+              </select>
               <input
                 type="text"
                 required
+                placeholder="Vendor Legal Name"
                 value={vendorName}
                 onChange={e => setVendorName(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
@@ -434,6 +473,7 @@ export const PayablesPage: React.FC = () => {
                 }}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
+                <option value="">-- Select Shipment Job --</option>
                 {shipments.map(s => (
                   <option key={s.id} value={s.id}>{s.id} — {s.shipperName}</option>
                 ))}

@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
-import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar } from 'lucide-react';
-import { addDays, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar, Upload } from 'lucide-react';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { validateISO6346 } from '../../utils/validators';
 
 interface RecordMblModalProps {
   isOpen: boolean;
@@ -10,7 +11,7 @@ interface RecordMblModalProps {
 }
 
 export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose }) => {
-  const { addMBL, hbls, shipments, showToast } = useApp();
+  const { addMBL, mbls, hbls, firmDetails, showToast } = useApp();
 
   const carriers = [
     { name: 'Mediterranean Shipping Company (MSC)', scac: 'MSCU', prefix: 'MEDU' },
@@ -20,70 +21,137 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     { name: 'Ocean Network Express (ONE)', scac: 'ONEY', prefix: 'ONEU' }
   ];
 
+  // Start clean/empty (MBL1)
   const [selectedCarrier, setSelectedCarrier] = useState(carriers[0]);
-  const [mblNumber, setMblNumber] = useState(`MEDUMUN${Math.floor(100000 + Math.random() * 900000)}`);
-  const [bookingRef, setBookingRef] = useState(`BKG-MUN-${Math.floor(1000 + Math.random() * 9000)}`);
-  const [vesselVoyage, setVesselVoyage] = useState('MSC JADE / 437W');
-  const [pol, setPol] = useState('Mundra Port (INMUN)');
-  const [pod, setPod] = useState('Hamburg (DEHAM)');
-  const [etd, setEtd] = useState(() => formatDateStandard(addDays(getSystemDate(), 3)).replace(/-/g, ' '));
-  const [eta, setEta] = useState(() => formatDateStandard(addDays(getSystemDate(), 28)).replace(/-/g, ' '));
-  const [containerInput, setContainerInput] = useState('MSKU2345671, MSCU4492104');
-  const [totalTeu, setTotalTeu] = useState(2);
-  const [totalWeightKg, setTotalWeightKg] = useState(26400);
-  const [freightAmountUSD, setFreightAmountUSD] = useState(2450);
+  const [mblNumber, setMblNumber] = useState('');
+  const [bookingRef, setBookingRef] = useState('');
+  const [vesselVoyage, setVesselVoyage] = useState('');
+  const [pol, setPol] = useState('');
+  const [pod, setPod] = useState('');
+  const [etd, setEtd] = useState('');
+  const [eta, setEta] = useState('');
+  const [containerInput, setContainerInput] = useState('');
+  const [totalTeu, setTotalTeu] = useState(0);
+  const [totalWeightKg, setTotalWeightKg] = useState(0);
+  const [freightAmountUSD, setFreightAmountUSD] = useState(0);
   const [paymentStatus, setPaymentStatus] = useState<'Paid' | 'Collect'>('Paid');
-  const [status, setStatus] = useState<MBL['status']>('Issued');
-  const [selectedHbls, setSelectedHbls] = useState<string[]>(
-    hbls.slice(0, 2).map(h => h.hblNumber)
-  );
+  const [status, setStatus] = useState<MBL['status']>('Carrier Draft');
+  const [selectedHbls, setSelectedHbls] = useState<string[]>([]);
+  const [uploadedCopyName, setUploadedCopyName] = useState('');
+  const [uploadedCopyUrl, setUploadedCopyUrl] = useState('');
 
   if (!isOpen) return null;
 
   const handleCarrierChange = (carrierName: string) => {
     const c = carriers.find(item => item.name === carrierName) || carriers[0];
     setSelectedCarrier(c);
-    setMblNumber(`${c.prefix}MUN${Math.floor(100000 + Math.random() * 900000)}`);
   };
 
   const toggleHbl = (hblNo: string) => {
-    setSelectedHbls(prev =>
-      prev.includes(hblNo) ? prev.filter(h => h !== hblNo) : [...prev, hblNo]
-    );
+    const next = selectedHbls.includes(hblNo)
+      ? selectedHbls.filter(h => h !== hblNo)
+      : [...selectedHbls, hblNo];
+    setSelectedHbls(next);
+
+    // Sync empty particulars from first selected HBL
+    const matchedList = hbls.filter(h => next.includes(h.hblNumber));
+    if (matchedList.length > 0) {
+      const first = matchedList[0];
+      if (!vesselVoyage) setVesselVoyage(`${first.oceanVessel} / ${first.voyageNo}`);
+      if (!pol) setPol(first.portOfLoading);
+      if (!pod) setPod(first.portOfDischarge);
+      const cnts = Array.from(new Set(matchedList.flatMap(h => (h.containers || []).map(c => c.containerNumber))));
+      if (cnts.length > 0) setContainerInput(cnts.join(', '));
+      const wt = matchedList.reduce((s, h) => s + (h.grossWeightKg || 0), 0);
+      if (wt > 0) setTotalWeightKg(wt);
+      setTotalTeu(Math.max(1, cnts.length));
+    }
+  };
+
+  const handleUploadCarrierPdf = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setUploadedCopyName(file.name);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') setUploadedCopyUrl(reader.result);
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+
+    if (!mblNumber.trim() || !vesselVoyage.trim() || !pol.trim() || !pod.trim()) {
+      showToast('error', 'Missing MBL Details', 'MBL Number, Vessel/Voyage, POL, and POD are required.');
+      return;
+    }
 
     const containers = containerInput
       .split(',')
       .map(s => s.trim().toUpperCase())
       .filter(Boolean);
 
+    if (containers.length === 0) {
+      showToast('error', 'No Containers Entered', 'Enter at least one ISO-6346 container number.');
+      return;
+    }
+
+    // MBL2: ISO 6346 check digit validation
+    const invalidCntrs = containers.filter(c => !validateISO6346(c).isValid);
+    if (invalidCntrs.length > 0) {
+      showToast('error', 'Invalid Container ISO 6346', `Invalid check digit(s): ${invalidCntrs.join(', ')}`);
+      return;
+    }
+
+    // MBL2: Block duplicate containers across active open MBLs
+    const duplicateCntrs = containers.filter(c =>
+      mbls.some(existing => existing.mblNumber !== mblNumber.trim().toUpperCase() && existing.containerNumbers.includes(c))
+    );
+    if (duplicateCntrs.length > 0) {
+      showToast('error', 'Duplicate Container Across MBLs', `Container(s) already linked to another Master B/L: ${duplicateCntrs.join(', ')}`);
+      return;
+    }
+
+    // MBL2: Route validation against linked HBLs (POL & POD mismatch guard)
+    const linkedObjs = hbls.filter(h => selectedHbls.includes(h.hblNumber));
+    for (const h of linkedObjs) {
+      const polCode = (h.polCode || '').toUpperCase();
+      const hPolNorm = h.portOfLoading.toUpperCase();
+      const mPolNorm = pol.toUpperCase();
+      const polMatches = mPolNorm.includes(polCode || hPolNorm.slice(0, 5)) || hPolNorm.includes(mPolNorm.slice(0, 5));
+      if (!polMatches) {
+        showToast('error', 'Port Mismatch with HBL', `MBL POL (${pol}) does not match linked HBL ${h.hblNumber} POL (${h.portOfLoading}).`);
+        return;
+      }
+    }
+
     const newMbl: MBL = {
       id: `mbl-${Date.now()}`,
       mblNumber: mblNumber.trim().toUpperCase(),
       carrierName: selectedCarrier.name,
       carrierScac: selectedCarrier.scac,
-      carrierBookingRef: bookingRef.trim().toUpperCase(),
+      carrierBookingRef: bookingRef.trim().toUpperCase() || `BKG-${mblNumber.trim().toUpperCase().slice(-6)}`,
       vesselVoyage: vesselVoyage.trim(),
-      pol,
-      pod,
-      etd,
-      eta,
+      pol: pol.trim(),
+      pod: pod.trim(),
+      etd: etd.trim() || formatDateStandard(getSystemDate()),
+      eta: eta.trim() || formatDateStandard(getSystemDate()),
       status,
-      containerNumbers: containers.length > 0 ? containers : ['MSKU2345671'],
-      totalContainers: containers.length || 1,
-      totalTeu: Number(totalTeu) || 1,
-      totalWeightKg: Number(totalWeightKg) || 24000,
+      containerNumbers: containers,
+      totalContainers: containers.length,
+      totalTeu: Number(totalTeu) || containers.length,
+      totalWeightKg: Number(totalWeightKg) || 0,
       linkedHbls: selectedHbls,
       freightAmountUSD: Number(freightAmountUSD) || 0,
       paymentStatus,
-      reconciled: true,
-      shipperName: 'MAPS FREIGHT SOLUTIONS PVT LTD (FORWARDER)',
+      reconciled: uploadedCopyName.length > 0,
+      uploadedCopyName: uploadedCopyName || undefined,
+      uploadedCopyUrl: uploadedCopyUrl || undefined,
+      shipperName: (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase(),
       consigneeName: 'TO ORDER OF DESTINATION AGENT',
       dateOfIssue: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
-      placeOfIssue: 'Mundra Port Office'
+      placeOfIssue: firmDetails?.city || pol.trim()
     };
 
     addMBL(newMbl);
@@ -317,6 +385,21 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
                 );
               })}
             </div>
+          </div>
+
+          {/* Upload Carrier MBL Copy (MBL3) */}
+          <div className="bg-[#16263F] p-3 rounded-xl border border-[#26395A] flex items-center justify-between gap-3">
+            <div>
+              <span className="block text-[#F4EFE6] font-semibold">Attach Official Carrier MBL PDF / Scan (Optional)</span>
+              <span className="text-[10px] text-[#A8A299]">
+                {uploadedCopyName ? `Attached: ${uploadedCopyName}` : 'Attach original shipping line PDF for reconciliation'}
+              </span>
+            </div>
+            <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A] text-[#E88B2A] font-semibold cursor-pointer">
+              <Upload className="w-3.5 h-3.5" />
+              <span>{uploadedCopyName ? 'Change File' : 'Upload Copy'}</span>
+              <input type="file" accept=".pdf,image/*" onChange={handleUploadCarrierPdf} className="hidden" />
+            </label>
           </div>
 
           {/* Footer Actions */}

@@ -65,6 +65,7 @@ export const ArrivalNoticePage: React.FC = () => {
     arrivalNoticeClauses,
     updateArrivalNoticeClauses,
     igmRecords,
+    firmDetails,
     setActivePrintDoc,
     showToast
   } = useApp();
@@ -138,12 +139,12 @@ export const ArrivalNoticePage: React.FC = () => {
           consigneeName: c.consignee,
           consigneeAddress: 'Registered Importer Premises, Mundra / Gujarat, India',
           consigneeIec: c.consigneeIec,
-          consigneeEmail: 'imports@importer-desk.in',
-          consigneePhone: '+91-9825001122',
+          consigneeEmail: '',
+          consigneePhone: '',
           notifyPartyName: 'SAME AS CONSIGNEE',
           goodsDescription: c.cargoDescription,
           hsCodes: ['382499'],
-          cfsName: 'MUNDRA CFS, MUNDRA PORT',
+          cfsName: c.cfsName || 'MUNDRA CFS, MUNDRA PORT',
           grantedFreeDays: 14,
           freeDaysExpiryDate: addDaysFormatted(igm.eta, 14),
           containers: [
@@ -161,7 +162,9 @@ export const ArrivalNoticePage: React.FC = () => {
             { description: 'CFS De-stuffing / Terminal Pass-thru', amountINR: 16500, gstRate: 18, gstAmountINR: 2970, totalINR: 19470 }
           ],
           totalPayableINR: c.chargesEstimateINR || 41890,
-          upiPaymentLink: `upi://pay?pa=seawave@icici&pn=SeawaveGlobal&am=${c.chargesEstimateINR || 41890}&tn=${c.hblNumber}`,
+          upiPaymentLink: firmDetails?.bankAccounts?.[0]?.upiId
+            ? `upi://pay?pa=${encodeURIComponent(firmDetails.bankAccounts[0].upiId)}&pn=${encodeURIComponent(firmDetails.tradeName || firmDetails.legalName)}&am=${c.chargesEstimateINR || 41890}&tn=${c.hblNumber}`
+            : '',
           status: 'DRAFT',
           dispatchLogs: []
         };
@@ -229,7 +232,7 @@ export const ArrivalNoticePage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
               <Bell className="w-6 h-6 text-[#E88B2A]" />
-              Import Arrival Notice Desk (Seafox 9-Block)
+              Import Arrival Notice Desk (9-Block Standard)
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-sky-950 text-sky-400 font-mono text-[10px] font-bold border border-sky-800">
               PART E • ETA -72H ALERTS
@@ -576,7 +579,7 @@ export const ArrivalNoticePage: React.FC = () => {
               className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] font-semibold"
             >
               <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Seafox Defaults</span>
+              <span>Reset Standard Defaults</span>
             </button>
 
             <div className="flex gap-2">

@@ -1,32 +1,63 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { SalesQuotation } from '../../types/v4Types';
-import { getPortDisplayName } from '../../utils/portUtils';
-import { Shipment } from '../../types';
-import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 import {
-  TrendingUp,
-  Plus,
-  Search,
-  Filter,
-  DollarSign,
-  Clock,
-  CheckCircle2,
-  XCircle,
-  FileText,
-  User,
-  ArrowRight,
-  Send,
-  MessageSquare,
-  BarChart2,
-  Calendar,
-  Layers,
-  ChevronRight,
-  Ship,
-  Printer,
+  QuotationEquipmentRow,
+  QuotationServiceScope,
+  QuotationServiceType,
+  SalesQuotation,
+} from '../../types/v4Types';
+import { Party } from '../../types';
+import { MOCK_HS_CODES } from '../../data/mockData';
+import { getPortDisplayName } from '../../utils/portUtils';
+import {
+  addDays,
+  formatDateStandard,
+  getSystemDate,
+} from '../../utils/systemClock';
+import {
+  computeChargeFinancials,
+  DEFAULT_FX_RATES,
+  formatEquipmentSummary,
+  getCarrierDefaultFreeDays,
+  hydrateQuoteChargeLines,
+  ICC_2020_INCOTERMS,
+  isQuoteExpired,
+  PLACE_OF_RECEIPT_SUGGESTIONS,
+  QUOTATION_EQUIPMENT_TYPES,
+  SEARCHABLE_UN_PORTS,
+  TERMS_TEMPLATES,
+  validateCbmAgainstContainers,
+} from '../../utils/quotationHelpers';
+import { QuoteRateBuilder } from './QuoteRateBuilder';
+import { QuickTradePartyModal } from './QuickTradePartyModal';
+import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { Modal } from '../../components/common/Modal';
+import {
+  AlertCircle,
   ArrowLeft,
+  BarChart2,
+  Building2,
+  Calendar,
+  CheckCircle2,
+  Clock,
+  DollarSign,
+  ExternalLink,
+  FileText,
+  Layers,
+  Lock,
+  Mail,
+  MessageSquare,
+  Plus,
+  Printer,
+  Search,
+  Send,
   ShieldAlert,
-  ExternalLink
+  Ship,
+  SlidersHorizontal,
+  Trash2,
+  TrendingUp,
+  User,
+  UserPlus,
 } from 'lucide-react';
 
 const STAGES: Array<SalesQuotation['stage']> = [
@@ -35,254 +66,533 @@ const STAGES: Array<SalesQuotation['stage']> = [
   'Sent to Customer',
   'Negotiating',
   'Won',
-  'Lost'
+  'Lost',
 ];
 
 export const QuotationPipelinePage: React.FC = () => {
-  const { salesQuotations, addSalesQuotation, updateSalesQuotation, addShipment, setActiveView, setViewParam, viewParam, setActivePrintDoc, sendMessage, carrierRates, parties, showToast, currentUser } = useApp();
+  const {
+    salesQuotations,
+    addSalesQuotation,
+    updateSalesQuotation,
+    setActiveView,
+    setViewParam,
+    viewParam,
+    setActivePrintDoc,
+    sendMessage,
+    parties,
+    addParty,
+    sailings,
+    users,
+    firmDetails,
+    allocateNextDocNumber,
+    addDgShipment,
+    openBookingFromQuote,
+    showToast,
+    currentUser,
+  } = useApp();
 
   const [activeTab, setActiveTab] = useState<'funnel' | 'analytics' | 'intake'>('funnel');
   const [filterSalesPerson, setFilterSalesPerson] = useState<string>('ALL');
+  const [mobileStageFilter, setMobileStageFilter] = useState<'ALL' | SalesQuotation['stage']>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedQuote, setSelectedQuote] = useState<SalesQuotation | null>(null);
+  const [showRateBuilder, setShowRateBuilder] = useState<boolean>(true);
 
-  const detailQuote = viewParam && !viewParam.startsWith('filter:')
-    ? (salesQuotations.find(q => q.id === viewParam || q.quoteNumber === viewParam) || selectedQuote)
-    : selectedQuote;
+  // WhatsApp & Email Dispatch Modals (Step 12)
+  const [waModalQuote, setWaModalQuote] = useState<SalesQuotation | null>(null);
+  const [emailModalQuote, setEmailModalQuote] = useState<SalesQuotation | null>(null);
+  const [emailTo, setEmailTo] = useState('');
+  const [emailSubject, setEmailSubject] = useState('');
+  const [emailBody, setEmailBody] = useState('');
 
+  // Inline + Add Trade Party Modal (Section 2)
+  const [partyModalOpen, setPartyModalOpen] = useState(false);
+  const [partyModalRole, setPartyModalRole] = useState<'Shipper' | 'Consignee'>('Shipper');
+
+  const todayIso = formatDateStandard(getSystemDate());
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const canViewMargin = currentUser?.role !== 'customer';
+
+  const detailQuote =
+    viewParam && !viewParam.startsWith('filter:')
+      ? salesQuotations.find(q => q.id === viewParam || q.quoteNumber === viewParam) || selectedQuote
+      : selectedQuote;
+
+  const activeParties = useMemo(
+    () => parties.filter(p => !p.deleted_at),
+    [parties]
+  );
+  const shipperParties = useMemo(
+    () => activeParties.filter(p => p.type === 'Shipper' || p.type === 'Co-Loader'),
+    [activeParties]
+  );
+  const consigneeParties = useMemo(
+    () => activeParties.filter(p => p.type === 'Consignee' || p.type === 'Overseas Agent'),
+    [activeParties]
+  );
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // STEP 11: GENERATE QUOTE PDF (via PrintModal 'QUOTE' — zero internal margin)
+  // ══════════════════════════════════════════════════════════════════════════
   const handleOpenQuotePdf = (quote: SalesQuotation) => {
-    const matchedParty = parties.find(p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase());
+    const matchedParty = parties.find(
+      p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
+    );
+    const hydratedLines = hydrateQuoteChargeLines(quote);
+    const fx = quote.fxRates || DEFAULT_FX_RATES;
+    const fin = computeChargeFinancials(hydratedLines, fx);
     const preferredCarrier = quote.carrierOptions?.[0];
-    const baseUsd = preferredCarrier?.baseFreightUSD ?? Math.round(quote.offeredRateUSD * 0.88);
-    const surchargesUsd = preferredCarrier?.surchargesUSD ?? Math.max(0, quote.offeredRateUSD - baseUsd);
-    const originInr = quote.originChargesINR ?? 18500;
-    const destInr = quote.destinationChargesINR ?? 0;
-    const totalPriceInr = Math.round(quote.offeredRateUSD * quote.containerCount * 84.2) + originInr + destInr;
 
     setActivePrintDoc({
       type: 'QUOTE',
       data: {
         quoteNumber: quote.quoteNumber,
+        issueDate: quote.issueDate || todayIso,
         validUntil: quote.validTill,
         customerName: quote.customerName,
-        customerEmail: matchedParty?.email || 'exports@client.in',
-        customerPhone: matchedParty?.phone || '+91 98250 88214',
-        polName: getPortDisplayName(quote.pol),
-        podName: getPortDisplayName(quote.pod),
-        equipmentType: `${quote.containerCount}x${quote.containerType}`,
-        carrierName: quote.selectedCarrier || preferredCarrier?.carrier || 'MSC / Maersk Line',
-        baseFreightUSD: baseUsd * quote.containerCount,
-        surchargesUSD: surchargesUsd * quote.containerCount,
-        localChargesINR: originInr,
-        destinationChargesINR: destInr,
-        totalPriceINR: totalPriceInr,
-        paymentTerms: quote.paymentTerms || 'Credit 30 Days',
+        shipperAddress: quote.shipperAddress || matchedParty?.address || '',
+        shipperGstin: quote.shipperGstin || matchedParty?.gstin || '',
+        shipperIec: quote.shipperIec || matchedParty?.iec || '',
+        customerEmail: quote.shipperContact?.email || matchedParty?.email || 'exports@client.in',
+        customerPhone: quote.shipperContact?.phone || matchedParty?.phone || '+91 98250 88214',
+        shipperContactName: quote.shipperContact?.name || matchedParty?.primaryContactName || '',
+        shipperContactRole: quote.shipperContact?.role || 'Export Coordinator',
+        consigneeName: quote.consigneeName || 'TO ORDER',
+        consigneeAddress: quote.consigneeAddress || '',
+        consigneeVatEori: quote.consigneeVatEori || '',
+        notifyParty: quote.notifyParty || 'Same as Consignee',
+        placeOfReceipt: quote.placeOfReceipt || 'Mundra CFS',
+        polName: getPortDisplayName(quote.pol, quote.polCode),
+        podName: getPortDisplayName(quote.pod, quote.podCode),
+        fpodName: quote.fpod ? getPortDisplayName(quote.fpod, quote.fpodCode) : getPortDisplayName(quote.pod, quote.podCode),
+        serviceType: quote.serviceType || 'FCL',
+        serviceScope: quote.serviceScope || 'CY-to-CY',
         incoterm: quote.incoterm || 'CIF',
+        equipmentType: formatEquipmentSummary(quote),
+        equipmentRows: quote.equipmentRows,
         commodity: quote.commodity,
+        hsCode: quote.hsCode || '',
+        cargoWeightKg: quote.cargoWeightKg || 24000,
+        volumeCbm: quote.volumeCbm || 58,
+        packagesText: quote.packagesText || '',
         isHazardous: quote.isHazardous,
         unNumber: quote.unNumber,
+        dgClass: quote.dgClass,
+        packingGroup: quote.packingGroup,
+        flashPoint: quote.flashPoint,
+        properShippingName: quote.properShippingName,
+        carrierName: quote.selectedCarrier || preferredCarrier?.carrier || 'Maersk',
+        vesselName: quote.vesselName || '',
+        voyageNo: quote.voyageNo || '',
+        etd: quote.etd || '',
+        eta: quote.eta || '',
+        transitDays: quote.transitDays || preferredCarrier?.transitDays || 21,
+        freeDaysPod: quote.freeDaysPod ?? getCarrierDefaultFreeDays(quote.selectedCarrier || preferredCarrier?.carrier),
+        chargeLines: hydratedLines.map(({ buyRate: _omitBuy, ...customerLine }) => customerLine),
+        fxRates: fx,
+        currencyTotals: fin.currencyTotals,
+        baseFreightUSD: (preferredCarrier?.baseFreightUSD ?? Math.round(quote.offeredRateUSD * 0.88)) * quote.containerCount,
+        surchargesUSD: (preferredCarrier?.surchargesUSD ?? Math.round(quote.offeredRateUSD * 0.12)) * quote.containerCount,
+        localChargesINR: quote.originChargesINR ?? 18500,
+        destinationChargesINR: quote.destinationChargesINR ?? 0,
+        totalPriceINR: fin.sellTotalINR,
+        paymentTerms: quote.paymentTerms || 'Credit 15 Days from B/L Date',
         termsConditions: quote.termsConditions,
+        signatoryName: quote.signatoryName || users[0]?.name || currentUser.name,
+        signatoryRole: quote.signatoryRole || users[0]?.title || currentUser.title,
+        upiId: (quote.upiId && quote.upiId !== 'mapsfreight@hdfcbank' ? quote.upiId : '') || firmDetails.bankAccounts?.[0]?.upiId || '',
       },
     });
   };
 
-  // Convert Won Quote to Live Ocean Booking
-  const handleConvertToBooking = (quote: SalesQuotation) => {
-    const nextSeq = Math.floor(1000 + Math.random() * 9000);
-    const newShipmentId = `MAPS-24${nextSeq}`;
-    const newShipment: Shipment = {
-      id: newShipmentId,
-      referenceNo: quote.quoteNumber,
-      bookingNo: `BKG-Q-${nextSeq}`,
-      mblNo: `MSKU${nextSeq}00`,
-      hblNo: `MAPS-HBL-24${nextSeq}-01`,
-      jobType: 'Export',
-      mode: 'Ocean',
-      serviceType: 'FCL',
-      incoterm: 'CIF',
-      status: 'booked',
-      statusLabel: 'Booked from Won Quote',
-      createdDate: '15 Oct 2026',
-      assignedTo: quote.salesPerson,
-      shipperId: 'p-krishna',
-      shipperName: quote.customerName,
-      shipperAddress: 'Plot 48, GIDC Phase II, Morbi, Gujarat 363641',
-      shipperGstin: '24AABCK1234D1Z5',
-      consigneeId: 'p-consignee',
-      consigneeName: 'Global Importers AG',
-      consigneeAddress: 'Port Free Zone, ' + quote.pod,
-      consigneeCountry: 'Destination Country',
-      agentId: 'agent-1',
-      agentName: 'Hamburg Shipping Services GmbH',
-      placeOfReceipt: 'Morbi, Gujarat',
-      polCode: quote.pol.includes('INMUN') ? 'INMUN' : 'INIXY',
-      polName: quote.pol,
-      podCode: quote.pod.slice(0, 5),
-      podName: quote.pod,
-      placeOfDelivery: quote.pod,
-      carrierId: 'c-msc',
-      carrierName: quote.carrierOptions?.[0]?.carrier || 'MSC',
-      carrierScac: 'MSCU',
-      vesselName: 'MSC JADE',
-      voyageNumber: '437W',
-      etd: '24 Oct 2026',
-      eta: '25 Nov 2026',
-      transitDays: 32,
-      cyCutoff: '22 Oct 2026 18:00',
-      siCutoff: '21 Oct 2026 12:00',
-      vgmCutoff: '22 Oct 2026 10:00',
-      docCutoff: '21 Oct 2026 17:00',
-      cargoDescription: quote.commodity,
-      hsCode: '69072100',
-      packagesCount: quote.containerCount * 450,
-      packageType: 'Bags on Pallets',
-      grossWeight: quote.containerCount * 24000,
-      netWeight: quote.containerCount * 23500,
-      volumeCbm: quote.containerCount * 58.0,
-      marksAndNumbers: `MAPS / ${quote.pod.slice(0, 5)} / ${newShipmentId}`,
-      isHazardous: false,
-      isTempControlled: quote.containerType.includes('RF'),
-      containers: [
-        {
-          id: 'cntr-' + Date.now(),
-          containerNumber: 'MSKU' + Math.floor(2000000 + Math.random() * 8000000),
-          equipmentType: quote.containerType.includes('40') ? "40'HC" : "20'GP",
-          sealNumber: 'KL' + Math.floor(100000 + Math.random() * 900000),
-          tareWeight: 3880,
-          cargoWeight: 24000,
-          grossWeight: 27880,
-          vgmWeight: 27880,
-          vgmMethod: 'SM1',
-          vgmCertifier: 'Port Weighbridge',
-          vgmDate: '15 Oct 2026',
-          currentLocation: 'Morbi CFS Depot',
-          status: 'Booking Created',
-          freeTimeDays: 14,
-          freeTimeExpiry: '08 Dec 2026',
-          demurragePerDay: 4800
-        }
-      ],
-      charges: [
-        {
-          id: 'chg-1',
-          chargeCode: 'BAS',
-          chargeName: 'Ocean Freight (Won Quote Rate)',
-          category: 'Ocean Freight',
-          currency: 'USD',
-          amount: quote.offeredRateUSD * quote.containerCount,
-          rate: 84.0,
-          amountInINR: Math.round(quote.offeredRateUSD * quote.containerCount * 84.0),
-          billedTo: 'shipper',
-          paymentTerm: 'Prepaid',
-          status: 'pending'
-        }
-      ],
-      totalRevenueINR: Math.round(quote.offeredRateUSD * quote.containerCount * 84.0) + 15500,
-      totalCostINR: Math.round(quote.offeredRateUSD * quote.containerCount * 84.0 * 0.85),
-      marginINR: quote.marginINR || 35000,
-      marginPercent: 18.0,
-      events: [
-        {
-          id: 'ev-1',
-          timestamp: '15 Oct 2026 14:00',
-          title: 'Booking Converted from Won Quote',
-          location: 'Gandhidham HQ Sales Desk',
-          description: `Successfully converted won sales quote ${quote.quoteNumber} for ${quote.customerName} into live ocean job.`,
-          category: 'booking',
-          source: 'MANUAL',
-          user: quote.salesPerson
-        }
-      ]
-    };
-
-    addShipment(newShipment);
-    showToast('success', 'Quote Converted to Live Booking!', `Created ocean shipment ${newShipmentId} with contracted freight rates.`);
-    setActiveView('shipments');
-    setViewParam(newShipmentId);
+  // ══════════════════════════════════════════════════════════════════════════
+  // STEP 12: SEND VIA WHATSAPP & EMAIL DISPATCH
+  // ══════════════════════════════════════════════════════════════════════════
+  const openWhatsAppDispatch = (quote: SalesQuotation) => {
+    setWaModalQuote(quote);
+    if (quote.stage === 'Quote Drafted') {
+      updateSalesQuotation(quote.id, { stage: 'Sent to Customer' });
+    }
   };
 
-  // New RFQ State
-  const [customerName, setCustomerName] = useState('Krishna Ceramics');
-  const [pol, setPol] = useState('Mundra (INMUN)');
-  const [pod, setPod] = useState('Jebel Ali (AEJEA)');
-  const [containerType, setContainerType] = useState('20GP');
-  const [containerCount, setContainerCount] = useState(5);
-  const [commodity, setCommodity] = useState('Ceramic Vitrified Tiles');
-  const [targetRateUSD, setTargetRateUSD] = useState('750');
-  const [offeredRateUSD, setOfferedRateUSD] = useState('820');
-  const [marginINR, setMarginINR] = useState('35000');
-  const [requiredByDate, setRequiredByDate] = useState(() => formatDateDMY(addDays(getSystemDate(), 10)));
-  const [validDays, setValidDays] = useState<number>(15);
+  const openEmailDispatch = (quote: SalesQuotation) => {
+    const matchedParty = parties.find(
+      p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
+    );
+    const fin = computeChargeFinancials(hydrateQuoteChargeLines(quote), quote.fxRates || DEFAULT_FX_RATES);
+    setEmailTo(quote.shipperContact?.email || matchedParty?.email || 'exports@client.in');
+    setEmailSubject(`Freight Quotation ${quote.quoteNumber} — ${getPortDisplayName(quote.pol)} to ${getPortDisplayName(quote.pod)}`);
+    setEmailBody(
+      `Dear ${quote.shipperContact?.name || quote.customerName},\n\n` +
+      `Please find our commercial offer ${quote.quoteNumber} (${quote.incoterm || 'CIF'} · ${quote.serviceType || 'FCL'}):\n` +
+      `• Equipment: ${formatEquipmentSummary(quote)} | Commodity: ${quote.commodity}${quote.hsCode ? ` (HS ${quote.hsCode})` : ''}\n` +
+      `• Carrier / Schedule: ${quote.selectedCarrier || 'Maersk'} ${quote.vesselName ? `(${quote.vesselName} ${quote.voyageNo || ''})` : ''} · Free Days POD: ${quote.freeDaysPod ?? 14}\n` +
+      `• Total Quote Value (INR Eqv.): ₹${fin.sellTotalINR.toLocaleString('en-IN')}\n` +
+      `• Payment Terms: ${quote.paymentTerms}\n` +
+      `• Valid Until: ${quote.validTill}\n\n` +
+      `${firmDetails.bankAccounts?.[0]?.upiId ? `UPI Advance Remittance ID: ${firmDetails.bankAccounts[0].upiId}\n\n` : ''}` +
+      `Regards,\n${quote.signatoryName || currentUser.name}\n${firmDetails.legalName}`
+    );
+    setEmailModalQuote(quote);
+  };
+
+  const handleConfirmEmailSend = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailModalQuote) return;
+    sendMessage({
+      partyName: emailModalQuote.customerName,
+      channel: 'Email',
+      recipient: `${emailModalQuote.customerName} (${emailTo})`,
+      shipmentId: emailModalQuote.quoteNumber,
+      direction: 'Outbound',
+      status: 'Delivered',
+      body: `[${emailSubject}] ${emailBody}`,
+    });
+    if (emailModalQuote.stage === 'Quote Drafted') {
+      updateSalesQuotation(emailModalQuote.id, { stage: 'Sent to Customer' });
+    }
+    showToast('success', 'Quotation Emailed', `Dispatched ${emailModalQuote.quoteNumber} PDF summary to ${emailTo}.`);
+    setEmailModalQuote(null);
+  };
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // STEP 13: + CONVERT TO BOOKING (Launches 7-Step CreateShipmentModal pre-filled)
+  // ══════════════════════════════════════════════════════════════════════════
+  const handleConvertToBooking = (quote: SalesQuotation) => {
+    if (isQuoteExpired(quote.validTill, todayIso)) {
+      showToast('error', 'Quote Expired', `Quote ${quote.quoteNumber} expired on ${quote.validTill}. Renew validity before converting to a booking.`);
+      return;
+    }
+    openBookingFromQuote(quote);
+    showToast('info', 'Booking Wizard Pre-Filled', `Loaded ${quote.quoteNumber} into 7-step Booking Wizard.`);
+  };
+
+  // ══════════════════════════════════════════════════════════════════════════
+  // SECTIONS 1–4 RFQ INTAKE STATE
+  // ══════════════════════════════════════════════════════════════════════════
+  const defaultShipper = shipperParties[0];
+  const defaultConsignee = consigneeParties[0];
+
+  // Section 1: Identity
+  const [issueDate, setIssueDate] = useState<string>(todayIso);
+  const [validUntil, setValidUntil] = useState<string>(() =>
+    formatDateStandard(addDays(getSystemDate(), 14))
+  );
+  const [validUntilEdited, setValidUntilEdited] = useState(false);
+
+  // Section 2: Trade Parties
+  const [shipperSearch, setShipperSearch] = useState('');
+  const [selectedShipperId, setSelectedShipperId] = useState<string>(defaultShipper?.id || '');
+  const [customerName, setCustomerName] = useState<string>(defaultShipper?.name || 'Krishna Ceramics Pvt Ltd');
+  const [shipperAddress, setShipperAddress] = useState<string>(defaultShipper?.address || '');
+  const [shipperGstin, setShipperGstin] = useState<string>(defaultShipper?.gstin || '');
+  const [shipperIec, setShipperIec] = useState<string>(defaultShipper?.iec || '');
+  const [contactName, setContactName] = useState<string>(defaultShipper?.primaryContactName || 'Ramesh Patel');
+  const [contactRole, setContactRole] = useState<string>('Export Manager');
+  const [contactEmail, setContactEmail] = useState<string>(defaultShipper?.email || 'exports@krishnaceramics.in');
+  const [contactPhone, setContactPhone] = useState<string>(defaultShipper?.phone || '+91 98250 88214');
+
+  const [consigneeMode, setConsigneeMode] = useState<'CRM' | 'FREE_TEXT'>('CRM');
+  const [selectedConsigneeId, setSelectedConsigneeId] = useState<string>(defaultConsignee?.id || '');
+  const [consigneeName, setConsigneeName] = useState<string>(defaultConsignee?.name || 'EuroTile GmbH');
+  const [consigneeAddress, setConsigneeAddress] = useState<string>(defaultConsignee?.address || 'Speicherstadt, Hamburg');
+  const [consigneeVatEori, setConsigneeVatEori] = useState<string>(defaultConsignee?.vatTaxId || 'DE298451209');
+  const [notifySameAsConsignee, setNotifySameAsConsignee] = useState<boolean>(true);
+  const [notifyPartyCustom, setNotifyPartyCustom] = useState<string>('');
+
+  // Section 3: Routing, Service & Incoterm
+  const [placeOfReceipt, setPlaceOfReceipt] = useState<string>('Morbi, Gujarat');
+  const [portFilter, setPortFilter] = useState<string>('');
+  const [polCode, setPolCode] = useState<string>('INMUN');
+  const [podCode, setPodCode] = useState<string>('DEHAM');
+  const [fpodSameAsPod, setFpodSameAsPod] = useState<boolean>(true);
+  const [fpodCode, setFpodCode] = useState<string>('DEHAM');
+  const [serviceType, setServiceType] = useState<QuotationServiceType>('FCL');
+  const [serviceScope, setServiceScope] = useState<QuotationServiceScope>('Door-to-CY');
   const [rfqIncoterm, setRfqIncoterm] = useState<string>('CIF');
-  const [cargoWeightKg, setCargoWeightKg] = useState<number>(24000);
-  const [cargoVolumeCbm, setCargoVolumeCbm] = useState<number>(58);
+
+  // Section 4: Equipment & Cargo
+  const [equipmentRows, setEquipmentRows] = useState<QuotationEquipmentRow[]>([
+    { id: 'eq-1', containerType: "40'HC", qty: 2 },
+  ]);
+  const [commodity, setCommodity] = useState<string>('Vitrified Ceramic Floor Tiles');
+  const [hsSearch, setHsSearch] = useState<string>('');
+  const [hsCode, setHsCode] = useState<string>('69089090');
+  const [cargoWeightKg, setCargoWeightKg] = useState<number>(25480);
+  const [cargoVolumeCbm, setCargoVolumeCbm] = useState<number>(76);
+  const [packagesText, setPackagesText] = useState<string>('1,180 Bags on Pallets');
   const [rfqHazardous, setRfqHazardous] = useState<boolean>(false);
   const [rfqDgClass, setRfqDgClass] = useState<string>('Class 8');
   const [rfqUnNumber, setRfqUnNumber] = useState<string>('UN 1823');
+  const [rfqPackingGroup, setRfqPackingGroup] = useState<'I' | 'II' | 'III'>('II');
+  const [rfqFlashPoint, setRfqFlashPoint] = useState<string>('N/A (Non-Flammable Solid)');
+  const [rfqProperShippingName, setRfqProperShippingName] = useState<string>('SODIUM HYDROXIDE, SOLID');
+  const [intakeValidationError, setIntakeValidationError] = useState<string | null>(null);
+
+  // Commercial / Rate quick baseline on Intake
+  const [targetRateUSD, setTargetRateUSD] = useState('2200');
+  const [offeredRateUSD, setOfferedRateUSD] = useState('2550');
+  const [marginINR, setMarginINR] = useState('42000');
   const [originChargesINR, setOriginChargesINR] = useState<number>(18500);
-  const [destinationChargesINR, setDestinationChargesINR] = useState<number>(12000);
-  const [paymentTerms, setPaymentTerms] = useState<string>('Credit 30 Days');
-  const [termsConditions, setTermsConditions] = useState<string>('14 days free time at POD. BAF/CAF locked until quote expiry date.');
+  const [destinationChargesINR, setDestinationChargesINR] = useState<number>(0);
+  const [paymentTerms, setPaymentTerms] = useState<string>(TERMS_TEMPLATES[0].paymentTerms);
+  const [termsConditions, setTermsConditions] = useState<string>(TERMS_TEMPLATES[0].body);
   const [salesPerson, setSalesPerson] = useState<string>('Commercial Desk');
 
-  // Filtered quotes
+  const filteredShipperOptions = useMemo(() => {
+    const q = shipperSearch.trim().toLowerCase();
+    if (!q) return shipperParties;
+    return shipperParties.filter(
+      p => p.name.toLowerCase().includes(q) || (p.city || '').toLowerCase().includes(q) || (p.gstin || '').toLowerCase().includes(q)
+    );
+  }, [shipperParties, shipperSearch]);
+
+  const filteredPorts = useMemo(() => {
+    const q = portFilter.trim().toLowerCase();
+    if (!q) return SEARCHABLE_UN_PORTS;
+    return SEARCHABLE_UN_PORTS.filter(
+      p => p.code.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || p.country.toLowerCase().includes(q)
+    );
+  }, [portFilter]);
+
+  const filteredHsCodes = useMemo(() => {
+    const q = hsSearch.trim().toLowerCase();
+    if (!q) return MOCK_HS_CODES;
+    return MOCK_HS_CODES.filter(
+      h => h.code.includes(q) || h.desc.toLowerCase().includes(q)
+    );
+  }, [hsSearch]);
+
+  const handleSelectShipperParty = (party: Party) => {
+    setSelectedShipperId(party.id);
+    setCustomerName(party.name);
+    setShipperAddress(party.address || '');
+    setShipperGstin(party.gstin || '');
+    setShipperIec(party.iec || '');
+    setContactName(party.primaryContactName || '');
+    setContactEmail(party.email || '');
+    setContactPhone(party.phone || '');
+  };
+
+  const handleSelectConsigneeParty = (party: Party) => {
+    setSelectedConsigneeId(party.id);
+    setConsigneeName(party.name);
+    setConsigneeAddress(party.address || '');
+    setConsigneeVatEori(party.vatTaxId || '');
+  };
+
+  const handleIssueDateChange = (nextDate: string) => {
+    setIssueDate(nextDate);
+    if (!validUntilEdited && nextDate) {
+      const parsed = new Date(`${nextDate}T00:00:00`);
+      if (!Number.isNaN(parsed.getTime())) {
+        setValidUntil(formatDateStandard(addDays(parsed, 14)));
+      }
+    }
+  };
+
+  const handleCommodityChange = (val: string) => {
+    setCommodity(val);
+    const lower = val.trim().toLowerCase();
+    if (lower.length >= 3) {
+      const matched = MOCK_HS_CODES.find(h =>
+        h.desc.toLowerCase().includes(lower) ||
+        (lower.includes('tile') && h.code === '69089090') ||
+        (lower.includes('ceramic') && h.code === '69089090')
+      );
+      if (matched) {
+        setHsCode(matched.code);
+      }
+    }
+  };
+
+  const resolvePortLabel = (code: string) => {
+    const p = SEARCHABLE_UN_PORTS.find(pt => pt.code === code);
+    return p ? `${p.name} (${p.code})` : code;
+  };
+
+  // Filtered pipeline cards
   const filteredQuotes = salesQuotations.filter(q => {
     const matchSales = filterSalesPerson === 'ALL' || q.salesPerson === filterSalesPerson;
-    const matchQuery = q.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+    const matchQuery =
+      q.customerName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       q.quoteNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      q.pod.toLowerCase().includes(searchQuery.toLowerCase());
+      q.pod.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      (q.hsCode || '').includes(searchQuery);
     return matchSales && matchQuery;
   });
 
-  // Calculate Pipeline Analytics
+  // Pipeline Analytics
   const totalQuotes = salesQuotations.length;
   const wonQuotes = salesQuotations.filter(q => q.stage === 'Won').length;
   const lostQuotes = salesQuotations.filter(q => q.stage === 'Lost').length;
   const winRate = totalQuotes > 0 ? Math.round((wonQuotes / (wonQuotes + lostQuotes || 1)) * 100) : 0;
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
-    .reduce((acc, q) => acc + (q.offeredRateUSD * q.containerCount), 0);
+    .reduce((acc, q) => acc + q.offeredRateUSD * q.containerCount, 0);
 
   const handleCreateRfq = (e: React.FormEvent) => {
     e.preventDefault();
-    const offeredNum = Number(offeredRateUSD) || 820;
-    const matchedParty = parties.find(p => p.name.toLowerCase() === customerName.toLowerCase());
+    const cbmErr = validateCbmAgainstContainers(equipmentRows, Number(cargoVolumeCbm));
+    if (cbmErr) {
+      setIntakeValidationError(cbmErr);
+      showToast('error', 'Cargo Volume Required', cbmErr);
+      return;
+    }
+    setIntakeValidationError(null);
+
+    const totalContainers = Math.max(
+      1,
+      equipmentRows.reduce((sum, r) => sum + (Number(r.qty) || 0), 0)
+    );
+    const primaryEq = equipmentRows[0]?.containerType || "40'HC";
+    const allocatedQuoteNumber = allocateNextDocNumber('QUOTE');
+    const polDisplay = resolvePortLabel(polCode);
+    const podDisplay = resolvePortLabel(podCode);
+    const effectiveFpodCode = fpodSameAsPod ? podCode : fpodCode;
+    const fpodDisplay = resolvePortLabel(effectiveFpodCode);
+    const offeredNum = Number(offeredRateUSD) || 2550;
+
+    const initialLines = [
+      {
+        id: `ql-${Date.now()}-1`,
+        code: 'OFT',
+        description: `Ocean Freight (${polCode} → ${podCode})`,
+        basis: 'Per Container' as const,
+        qty: totalContainers,
+        currency: 'USD' as const,
+        buyRate: Math.round(offeredNum * 0.85),
+        rate: offeredNum,
+        amount: totalContainers * offeredNum,
+        paymentTerm: 'Prepaid' as const,
+      },
+      {
+        id: `ql-${Date.now()}-2`,
+        code: 'THC-O',
+        description: 'Origin Terminal Handling (Indian Port)',
+        basis: 'Per Container' as const,
+        qty: totalContainers,
+        currency: 'INR' as const,
+        buyRate: Math.round((originChargesINR / totalContainers) * 0.82),
+        rate: Math.round(originChargesINR / totalContainers),
+        amount: originChargesINR,
+        paymentTerm: 'Prepaid' as const,
+      },
+      {
+        id: `ql-${Date.now()}-3`,
+        code: 'DOC',
+        description: 'Documentation & B/L Issuance Fee',
+        basis: 'Per BL' as const,
+        qty: 1,
+        currency: 'INR' as const,
+        buyRate: 1200,
+        rate: 4500,
+        amount: 4500,
+        paymentTerm: 'Prepaid' as const,
+      },
+    ];
+    const fin = computeChargeFinancials(initialLines, DEFAULT_FX_RATES);
+
     const newQ: SalesQuotation = {
-      id: 'quote-pipe-' + Date.now(),
-      quoteNumber: `Q-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-      customerId: matchedParty?.id || ('p-' + Date.now()),
+      id: `quote-pipe-${Date.now()}`,
+      quoteNumber: allocatedQuoteNumber,
+      issueDate,
+      customerId: selectedShipperId || `p-${Date.now()}`,
       customerName,
-      pol,
-      pod,
-      containerType,
-      containerCount: Number(containerCount),
+      shipperAddress,
+      shipperGstin,
+      shipperIec,
+      shipperContact: {
+        name: contactName,
+        role: contactRole,
+        email: contactEmail,
+        phone: contactPhone,
+      },
+      consigneeId: consigneeMode === 'CRM' ? selectedConsigneeId : undefined,
+      consigneeName: consigneeName || 'TO ORDER',
+      consigneeAddress,
+      consigneeVatEori,
+      notifyParty: notifySameAsConsignee ? 'Same as Consignee' : notifyPartyCustom || 'Same as Consignee',
+      placeOfReceipt,
+      pol: polDisplay,
+      polCode,
+      pod: podDisplay,
+      podCode,
+      fpod: fpodDisplay,
+      fpodCode: effectiveFpodCode,
+      serviceType,
+      serviceScope,
+      containerType: primaryEq,
+      containerCount: totalContainers,
+      equipmentRows,
       commodity,
+      hsCode,
+      packagesText,
       targetRateUSD: targetRateUSD ? Number(targetRateUSD) : undefined,
       offeredRateUSD: offeredNum,
-      marginINR: Number(marginINR) || 25000,
-      validTill: formatDateDMY(addDays(getSystemDate(), Math.max(1, validDays))),
-      requiredByDate,
+      marginINR: Number(marginINR) || fin.marginINR,
+      validTill: validUntil,
+      requiredByDate: formatDateStandard(addDays(getSystemDate(), 10)),
       salesPerson,
       stage: 'RFQ Received',
       ageDays: 0,
-      createdAt: 'Today',
+      createdAt: issueDate,
       paymentTerms,
+      termsTemplate: TERMS_TEMPLATES[0].label,
+      signatoryName: currentUser.name,
+      signatoryRole: currentUser.title,
+      upiId: firmDetails.bankAccounts?.[0]?.upiId || '',
       incoterm: rfqIncoterm,
       cargoWeightKg,
       volumeCbm: cargoVolumeCbm,
       isHazardous: rfqHazardous,
       dgClass: rfqHazardous ? rfqDgClass : undefined,
       unNumber: rfqHazardous ? rfqUnNumber : undefined,
+      packingGroup: rfqHazardous ? rfqPackingGroup : undefined,
+      flashPoint: rfqHazardous ? rfqFlashPoint : undefined,
+      properShippingName: rfqHazardous ? rfqProperShippingName : undefined,
       originChargesINR,
       destinationChargesINR,
       termsConditions,
+      fxRates: DEFAULT_FX_RATES,
+      chargeLines: initialLines,
+      selectedCarrier: 'Maersk',
+      freeDaysPod: getCarrierDefaultFreeDays('Maersk'),
       carrierOptions: [
-        { carrier: 'Maersk Line', transitDays: 21, baseFreightUSD: Math.round(offeredNum * 0.82), surchargesUSD: Math.round(offeredNum * 0.08), totalUSD: Math.round(offeredNum * 0.90), validTill: formatDateDMY(addDays(getSystemDate(), validDays)), frequency: 'Weekly (ME2)' },
-        { carrier: 'MSC', transitDays: 23, baseFreightUSD: Math.round(offeredNum * 0.80), surchargesUSD: Math.round(offeredNum * 0.07), totalUSD: Math.round(offeredNum * 0.87), validTill: formatDateDMY(addDays(getSystemDate(), validDays)), frequency: '2 sailings/week' },
-        { carrier: 'CMA CGM', transitDays: 24, baseFreightUSD: Math.round(offeredNum * 0.84), surchargesUSD: Math.round(offeredNum * 0.09), totalUSD: Math.round(offeredNum * 0.93), validTill: formatDateDMY(addDays(getSystemDate(), validDays)), frequency: 'Weekly (EPIC)' },
-      ]
+        { carrier: 'Maersk', transitDays: 21, baseFreightUSD: Math.round(offeredNum * 0.82), surchargesUSD: Math.round(offeredNum * 0.08), totalUSD: Math.round(offeredNum * 0.9), validTill: validUntil, frequency: 'Weekly (ME2)' },
+        { carrier: 'MSC', transitDays: 23, baseFreightUSD: Math.round(offeredNum * 0.8), surchargesUSD: Math.round(offeredNum * 0.07), totalUSD: Math.round(offeredNum * 0.87), validTill: validUntil, frequency: '2 sailings/week' },
+        { carrier: 'CMA CGM', transitDays: 24, baseFreightUSD: Math.round(offeredNum * 0.84), surchargesUSD: Math.round(offeredNum * 0.09), totalUSD: Math.round(offeredNum * 0.93), validTill: validUntil, frequency: 'Weekly (EPIC)' },
+      ],
     };
+
     addSalesQuotation(newQ);
+
+    // Section 4: Auto-create DG shipment stub when Hazardous cargo is flagged
+    if (rfqHazardous) {
+      addDgShipment({
+        id: `dg-q-${Date.now()}`,
+        shipmentId: allocatedQuoteNumber,
+        hblNumber: `RFQ-${allocatedQuoteNumber}`,
+        unNumber: rfqUnNumber || 'UN 1823',
+        properShippingName: rfqProperShippingName || commodity.toUpperCase(),
+        imdgClass: rfqDgClass || 'Class 8',
+        packingGroup: rfqPackingGroup,
+        flashPoint: rfqFlashPoint || 'N/A',
+        marinePollutant: false,
+        segregationGroup: 'SG35 (Acids / Alkalis check)',
+        emsNumber: 'F-A, S-B',
+        status: 'DGD Drafted',
+        netQuantityKg: Math.round(cargoWeightKg * 0.92),
+        grossWeightKg: cargoWeightKg,
+        packageType: packagesText || 'UN Certified Drums / Pallets',
+        emergencyContact: contactPhone || firmDetails.phone || '+91 2836 123456',
+        consigneeNotice: consigneeName || 'Consignee DG Handling Advisory Pending',
+      });
+      showToast('warning', 'IMDG Stub Auto-Created', `Drafted Dangerous Goods check for ${rfqUnNumber} (${allocatedQuoteNumber}).`);
+    }
+
+    setSelectedQuote(newQ);
+    setViewParam(newQ.id);
     setActiveTab('funnel');
   };
 
@@ -294,50 +604,46 @@ export const QuotationPipelinePage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-5 shadow-sm">
-        <div>
-          <div className="flex items-center gap-2">
-            <span className="p-2 rounded-xl bg-[#E88B2A]/20 text-[#E88B2A]">
-              <TrendingUp className="w-5 h-5" />
-            </span>
-            <div>
-              <h1 className="text-xl font-display font-black text-[#F4EFE6] tracking-tight">
-                Quotation Pipeline &amp; Sales CRM
-              </h1>
-              <p className="text-xs text-[#A8A299]">
-                Live Quotation Kanban Funnel &bull; Carrier Rate Multi-Option Builder &bull; Commercial Desk Analytics
-              </p>
-            </div>
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 bg-gradient-to-r from-[#0F1D33] to-[#13233E] border border-[#26395A] rounded-2xl p-4 sm:p-5 shadow-lg shadow-black/20">
+        <div className="flex items-center gap-3 min-w-0">
+          <span className="p-2.5 rounded-xl bg-[#E88B2A]/20 border border-[#E88B2A]/30 text-[#E88B2A] shrink-0">
+            <TrendingUp className="w-5 h-5" />
+          </span>
+          <div className="min-w-0">
+            <h1 className="text-lg sm:text-xl font-display font-black text-[#F4EFE6] tracking-tight truncate">
+              Quotation Pipeline &amp; Commercial Rate Builder
+            </h1>
+            <p className="text-[11px] sm:text-xs text-[#A8A299] truncate">
+              Kanban Funnel &bull; Multi-Currency Charge Studio &bull; One-Click Won Quote → Booking Wizard
+            </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex flex-wrap items-center gap-1 p-1 bg-[#16263F] rounded-lg">
-            <button
-              onClick={() => setActiveTab('funnel')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-                activeTab === 'funnel' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
-              }`}
-            >
-              Kanban Funnel
-            </button>
-            <button
-              onClick={() => setActiveTab('analytics')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-                activeTab === 'analytics' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
-              }`}
-            >
-              Pipeline Analytics
-            </button>
-            <button
-              onClick={() => setActiveTab('intake')}
-              className={`px-3 py-1.5 text-xs font-bold rounded-md transition-colors ${
-                activeTab === 'intake' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
-              }`}
-            >
-              + Create RFQ
-            </button>
-          </div>
+        <div className="grid grid-cols-3 sm:flex items-center gap-1 p-1 bg-[#16263F] border border-[#26395A] rounded-xl w-full md:w-auto shrink-0">
+          <button
+            onClick={() => { setSelectedQuote(null); setViewParam(undefined); setActiveTab('funnel'); }}
+            className={`px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap text-center ${
+              activeTab === 'funnel' && !detailQuote ? 'bg-[#E88B2A] text-[#0A1628] shadow-sm' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+            }`}
+          >
+            Kanban Funnel
+          </button>
+          <button
+            onClick={() => { setSelectedQuote(null); setViewParam(undefined); setActiveTab('analytics'); }}
+            className={`px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap text-center ${
+              activeTab === 'analytics' && !detailQuote ? 'bg-[#E88B2A] text-[#0A1628] shadow-sm' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+            }`}
+          >
+            Analytics
+          </button>
+          <button
+            onClick={() => { setSelectedQuote(null); setViewParam(undefined); setActiveTab('intake'); }}
+            className={`px-2.5 sm:px-3.5 py-2 text-[11px] sm:text-xs font-bold rounded-lg transition-all whitespace-nowrap text-center ${
+              activeTab === 'intake' ? 'bg-[#E88B2A] text-[#0A1628] shadow-sm' : 'text-[#A8A299] hover:text-[#F4EFE6]'
+            }`}
+          >
+            + Create RFQ
+          </button>
         </div>
       </div>
 
@@ -390,36 +696,41 @@ export const QuotationPipelinePage: React.FC = () => {
         </div>
       </div>
 
-      {/* Screen 0: Quote Detail View (/quotes/:id - L22 & L30) */}
+      {/* ══════════════════════════════════════════════════════════════════════
+          QUOTE DETAIL VIEW & COMMERCIAL RATE BUILDER
+         ══════════════════════════════════════════════════════════════════════ */}
       {detailQuote ? (() => {
-        const pastShipperQuotes = salesQuotations.filter(
-          q => q.id !== detailQuote.id && q.customerName.toLowerCase() === detailQuote.customerName.toLowerCase()
-        ).slice(0, 5);
+        const pastShipperQuotes = salesQuotations
+          .filter(q => q.id !== detailQuote.id && q.customerName.toLowerCase() === detailQuote.customerName.toLowerCase())
+          .slice(0, 5);
         const linkedParty = parties.find(
           p => p.id === detailQuote.customerId || p.name.toLowerCase() === detailQuote.customerName.toLowerCase()
         );
+        const expired = isQuoteExpired(detailQuote.validTill, todayIso);
+        const displayStage = expired && detailQuote.stage !== 'Won' && detailQuote.stage !== 'Lost' ? 'Expired' : detailQuote.stage;
+
         return (
           <div className="space-y-4">
-            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4">
+            {/* Quote Header + Actions */}
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4">
               <div>
                 <button
                   type="button"
-                  onClick={() => {
-                    setSelectedQuote(null);
-                    setViewParam(undefined);
-                  }}
+                  onClick={() => { setSelectedQuote(null); setViewParam(undefined); }}
                   className="flex items-center gap-1.5 text-xs text-[#A8A299] hover:text-[#F4EFE6] mb-1.5"
                 >
                   <ArrowLeft className="w-3.5 h-3.5" /> Back to Quotation Pipeline
                 </button>
-                <div className="flex flex-wrap items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2">
                   <h2 className="text-xl font-black font-mono text-[#E88B2A]">{detailQuote.quoteNumber}</h2>
-                  <span className="px-2 py-0.5 rounded bg-[#16263F] border border-[#26395A] text-xs font-bold text-[#F4EFE6]">
-                    {detailQuote.stage}
+                  <span className={`px-2 py-0.5 rounded border text-xs font-bold ${
+                    expired ? 'bg-rose-950 border-rose-700 text-rose-300' : 'bg-[#16263F] border-[#26395A] text-[#F4EFE6]'
+                  }`}>
+                    {displayStage}
                   </span>
                   {detailQuote.incoterm && (
                     <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 text-[10px] font-mono font-bold">
-                      {detailQuote.incoterm}
+                      {detailQuote.incoterm} · {detailQuote.serviceType || 'FCL'} ({detailQuote.serviceScope || 'CY-to-CY'})
                     </span>
                   )}
                   {detailQuote.isHazardous && (
@@ -429,97 +740,145 @@ export const QuotationPipelinePage: React.FC = () => {
                   )}
                 </div>
                 <p className="text-xs text-[#A8A299] mt-0.5">
-                  {detailQuote.customerName} • {getPortDisplayName(detailQuote.pol)} &rarr; {getPortDisplayName(detailQuote.pod)}
+                  {detailQuote.customerName} &bull; {getPortDisplayName(detailQuote.pol, detailQuote.polCode)} &rarr; {getPortDisplayName(detailQuote.pod, detailQuote.podCode)}
+                  {detailQuote.fpod && detailQuote.fpod !== detailQuote.pod ? ` (FPOD: ${getPortDisplayName(detailQuote.fpod, detailQuote.fpodCode)})` : ''}
                 </p>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2">
+              <div className="grid grid-cols-2 sm:flex sm:flex-wrap items-center gap-2">
                 {linkedParty && (
                   <button
                     type="button"
-                    onClick={() => {
-                      setViewParam(linkedParty.id);
-                      setActiveView('crm');
-                    }}
-                    className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-xs font-semibold text-sky-300 flex items-center gap-1"
+                    onClick={() => { setViewParam(linkedParty.id); setActiveView('crm'); }}
+                    className="justify-center px-3 py-2 rounded-xl bg-[#16263F] hover:bg-[#1E3860] border border-[#26395A] text-xs font-semibold text-sky-300 flex items-center gap-1.5 transition-colors"
                   >
-                    <ExternalLink className="w-3.5 h-3.5" /> Open in CRM
+                    <ExternalLink className="w-3.5 h-3.5 shrink-0" /> <span>Open in CRM</span>
                   </button>
                 )}
                 <button
                   type="button"
-                  onClick={() => {
-                    sendMessage({
-                      partyName: detailQuote.customerName,
-                      channel: 'WhatsApp',
-                      recipient: `${detailQuote.customerName} (${linkedParty?.phone || '+91 98250 88214'})`,
-                      shipmentId: detailQuote.quoteNumber,
-                      direction: 'Outbound',
-                      status: 'Delivered',
-                      body: `Gentle follow-up on Quote ${detailQuote.quoteNumber} (${getPortDisplayName(detailQuote.pol)} -> ${getPortDisplayName(detailQuote.pod)}) at $${detailQuote.offeredRateUSD}/${detailQuote.containerType}. Valid till ${detailQuote.validTill}.`,
-                    });
-                  }}
-                  className="px-3 py-1.5 rounded-lg bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700 text-emerald-300 text-xs font-semibold flex items-center gap-1"
+                  onClick={() => setShowRateBuilder(prev => !prev)}
+                  className={`justify-center px-3 py-2 rounded-xl border text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                    showRateBuilder
+                      ? 'bg-[#E88B2A]/20 border-[#E88B2A] text-[#E88B2A]'
+                      : 'bg-[#16263F] border-[#26395A] text-[#F4EFE6]'
+                  }`}
                 >
-                  <MessageSquare className="w-3.5 h-3.5" /> Send Follow-Up
+                  <SlidersHorizontal className="w-3.5 h-3.5 shrink-0" /> <span>{showRateBuilder ? 'Hide Rate Builder' : 'Open Rate Builder'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openWhatsAppDispatch(detailQuote)}
+                  className="justify-center px-3 py-2 rounded-xl bg-emerald-950/70 hover:bg-emerald-900 border border-emerald-700 text-emerald-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <MessageSquare className="w-3.5 h-3.5 shrink-0" /> <span>WhatsApp</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => openEmailDispatch(detailQuote)}
+                  className="justify-center px-3 py-2 rounded-xl bg-sky-950/70 hover:bg-sky-900 border border-sky-700 text-sky-300 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+                >
+                  <Mail className="w-3.5 h-3.5 shrink-0" /> <span>Email PDF</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => handleOpenQuotePdf(detailQuote)}
-                  className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs flex items-center gap-1.5"
+                  className="col-span-2 sm:col-span-1 justify-center px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs flex items-center gap-1.5 shadow-md shadow-[#E88B2A]/20 transition-all"
                 >
-                  <Printer className="w-3.5 h-3.5" /> Generate Quote PDF
+                  <Printer className="w-3.5 h-3.5 shrink-0" /> <span>Generate Quote PDF</span>
                 </button>
                 {detailQuote.stage === 'Won' && (
                   <button
                     type="button"
+                    disabled={expired}
                     onClick={() => handleConvertToBooking(detailQuote)}
-                    className="px-3.5 py-1.5 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold text-xs flex items-center gap-1.5"
+                    className="col-span-2 sm:col-span-1 justify-center px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 disabled:opacity-40 text-slate-950 font-bold text-xs flex items-center gap-1.5 shadow-md shadow-emerald-500/20 transition-all"
                   >
-                    <Ship className="w-3.5 h-3.5" /> Convert to Booking
+                    <Ship className="w-3.5 h-3.5 shrink-0" /> <span>+ Convert to Booking</span>
                   </button>
                 )}
               </div>
             </div>
 
+            {/* Stage Controls Strip */}
+            <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1D33] border border-[#26395A] rounded-xl px-4 py-2.5 text-xs">
+              <div className="flex flex-wrap items-center gap-2 text-[#A8A299]">
+                <span>Issue: <strong className="font-mono text-[#F4EFE6]">{detailQuote.issueDate || todayIso}</strong></span>
+                <span>&bull;</span>
+                <span>Valid Until: <strong className={`font-mono ${expired ? 'text-rose-400' : 'text-emerald-400'}`}>{detailQuote.validTill}</strong></span>
+                {detailQuote.bookingCreatedId && (
+                  <>
+                    <span>&bull;</span>
+                    <span className="text-emerald-400 font-mono font-bold">Booked: {detailQuote.bookingCreatedId}</span>
+                  </>
+                )}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {(['Quote Drafted', 'Sent to Customer', 'Negotiating', 'Won', 'Lost'] as SalesQuotation['stage'][]).map(st => (
+                  <button
+                    key={st}
+                    type="button"
+                    onClick={() => handleMoveStage(detailQuote.id, st)}
+                    className={`px-2.5 py-1 rounded-md text-[11px] font-bold border transition-colors ${
+                      detailQuote.stage === st
+                        ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]'
+                        : 'bg-[#16263F] text-[#A8A299] border-[#26395A] hover:text-[#F4EFE6]'
+                    }`}
+                  >
+                    {st}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            {/* Sections 2, 3, 4 Structured Snapshot + Past Quotes */}
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
               <div className="lg:col-span-2 space-y-4">
-                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
+                <div className="bg-gradient-to-br from-[#0F1D33] to-[#0C182B] border border-[#26395A] rounded-2xl p-4 sm:p-5 grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3.5 text-xs shadow-lg shadow-black/20">
                   <div>
                     <span className="text-[#A8A299] block text-[10px] uppercase">Equipment</span>
-                    <strong className="font-mono text-[#F4EFE6]">{detailQuote.containerCount} x {detailQuote.containerType}</strong>
+                    <strong className="font-mono text-[#F4EFE6]">{formatEquipmentSummary(detailQuote)}</strong>
                   </div>
                   <div>
                     <span className="text-[#A8A299] block text-[10px] uppercase">Offered Sell Rate</span>
                     <strong className="font-mono text-emerald-400">${detailQuote.offeredRateUSD.toLocaleString()} / unit</strong>
                   </div>
+                  {canViewMargin && (
+                    <div>
+                      <span className="text-[#A8A299] block text-[10px] uppercase">Est. Gross Margin</span>
+                      <strong className="font-mono text-[#E88B2A]">₹{(detailQuote.marginINR || 0).toLocaleString('en-IN')}</strong>
+                    </div>
+                  )}
                   <div>
-                    <span className="text-[#A8A299] block text-[10px] uppercase">Est. Gross Margin</span>
-                    <strong className="font-mono text-[#E88B2A]">₹{(detailQuote.marginINR || 0).toLocaleString('en-IN')}</strong>
+                    <span className="text-[#A8A299] block text-[10px] uppercase">Commodity / HS Code</span>
+                    <strong className="text-[#F4EFE6] block">{detailQuote.commodity}</strong>
+                    {detailQuote.hsCode && <span className="font-mono text-[10px] text-sky-400">HS {detailQuote.hsCode}</span>}
                   </div>
                   <div>
-                    <span className="text-[#A8A299] block text-[10px] uppercase">Valid Until</span>
-                    <strong className="font-mono text-[#F4EFE6]">{detailQuote.validTill}</strong>
+                    <span className="text-[#A8A299] block text-[10px] uppercase">Gross Wt &amp; Volume</span>
+                    <strong className="font-mono text-[#F4EFE6]">
+                      {(detailQuote.cargoWeightKg || 24000).toLocaleString()} KG · {detailQuote.volumeCbm || 58} CBM
+                    </strong>
+                    {detailQuote.packagesText && <span className="block text-[10px] text-[#A8A299]">{detailQuote.packagesText}</span>}
                   </div>
                   <div>
-                    <span className="text-[#A8A299] block text-[10px] uppercase">Commodity / Wt</span>
-                    <strong className="text-[#F4EFE6]">{detailQuote.commodity} ({(detailQuote.cargoWeightKg || 24000).toLocaleString()} KG)</strong>
+                    <span className="text-[#A8A299] block text-[10px] uppercase">Shipper Contact</span>
+                    <strong className="text-[#F4EFE6] block">{detailQuote.shipperContact?.name || linkedParty?.primaryContactName || 'Export Desk'}</strong>
+                    <span className="text-[10px] text-[#A8A299]">{detailQuote.shipperContact?.email || linkedParty?.email || 'exports@client.in'}</span>
                   </div>
                   <div>
-                    <span className="text-[#A8A299] block text-[10px] uppercase">Origin Charges</span>
-                    <strong className="font-mono text-[#F4EFE6]">₹{(detailQuote.originChargesINR ?? 18500).toLocaleString('en-IN')}</strong>
+                    <span className="text-[#A8A299] block text-[10px] uppercase">Consignee &amp; VAT/EORI</span>
+                    <strong className="text-[#F4EFE6] block">{detailQuote.consigneeName || 'TO ORDER'}</strong>
+                    {detailQuote.consigneeVatEori && <span className="font-mono text-[10px] text-[#A8A299]">{detailQuote.consigneeVatEori}</span>}
                   </div>
                   <div>
-                    <span className="text-[#A8A299] block text-[10px] uppercase">Dest. Charges</span>
-                    <strong className="font-mono text-[#F4EFE6]">₹{(detailQuote.destinationChargesINR ?? 0).toLocaleString('en-IN')}</strong>
-                  </div>
-                  <div>
-                    <span className="text-[#A8A299] block text-[10px] uppercase">Payment Terms</span>
-                    <strong className="text-[#F4EFE6]">{detailQuote.paymentTerms}</strong>
+                    <span className="text-[#A8A299] block text-[10px] uppercase">POR &amp; Notify Party</span>
+                    <strong className="text-[#F4EFE6] block">{detailQuote.placeOfReceipt || 'Mundra CFS'}</strong>
+                    <span className="text-[10px] text-[#A8A299]">Notify: {detailQuote.notifyParty || 'Same as Consignee'}</span>
                   </div>
                 </div>
 
-                {/* Multi-Carrier Rate Comparison Matrix (L23) */}
+                {/* Multi-Carrier Rate Comparison Matrix */}
                 <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
                   <span className="text-xs font-bold uppercase tracking-wider text-[#E88B2A] block">
                     Multi-Carrier Buy vs Sell Rate Comparison
@@ -531,9 +890,9 @@ export const QuotationPipelinePage: React.FC = () => {
                           <th className="p-2.5">Carrier Line</th>
                           <th className="p-2.5">Transit</th>
                           <th className="p-2.5">Frequency</th>
-                          <th className="p-2.5 text-right">Buy Total (USD)</th>
+                          {canViewMargin && <th className="p-2.5 text-right">Buy Total (USD)</th>}
                           <th className="p-2.5 text-right">Sell Rate (USD)</th>
-                          <th className="p-2.5 text-right">Est. Margin/Ctr</th>
+                          {canViewMargin && <th className="p-2.5 text-right">Est. Margin/Ctr</th>}
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-[#1C2D4A]">
@@ -544,11 +903,13 @@ export const QuotationPipelinePage: React.FC = () => {
                               <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{opt.carrier}</td>
                               <td className="p-2.5 text-[#A8A299]">{opt.transitDays} days</td>
                               <td className="p-2.5 font-sans text-[#A8A299]">{opt.frequency}</td>
-                              <td className="p-2.5 text-right text-amber-300">${opt.totalUSD}</td>
+                              {canViewMargin && <td className="p-2.5 text-right text-amber-300">${opt.totalUSD}</td>}
                               <td className="p-2.5 text-right text-sky-300 font-bold">${detailQuote.offeredRateUSD}</td>
-                              <td className={`p-2.5 text-right font-bold ${unitMarginUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd} (₹{Math.round(unitMarginUsd * 84.2).toLocaleString('en-IN')})
-                              </td>
+                              {canViewMargin && (
+                                <td className={`p-2.5 text-right font-bold ${unitMarginUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd} (₹{Math.round(unitMarginUsd * 84.25).toLocaleString('en-IN')})
+                                </td>
+                              )}
                             </tr>
                           );
                         })}
@@ -558,7 +919,7 @@ export const QuotationPipelinePage: React.FC = () => {
                 </div>
               </div>
 
-              {/* Shipper Past Quotes Sidebar */}
+              {/* Past Quotes Sidebar */}
               <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
                 <span className="text-xs font-bold uppercase tracking-wider text-[#E88B2A] block">
                   Past Quotes to {detailQuote.customerName}
@@ -570,15 +931,12 @@ export const QuotationPipelinePage: React.FC = () => {
                     {pastShipperQuotes.map(pq => (
                       <div
                         key={pq.id}
-                        onClick={() => {
-                          setSelectedQuote(pq);
-                          setViewParam(pq.id || pq.quoteNumber);
-                        }}
+                        onClick={() => { setSelectedQuote(pq); setViewParam(pq.id || pq.quoteNumber); }}
                         className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/60 cursor-pointer flex justify-between items-center text-xs"
                       >
                         <div>
                           <span className="font-mono font-bold text-[#E88B2A] block">{pq.quoteNumber}</span>
-                          <span className="text-[10px] text-[#A8A299]">{getPortDisplayName(pq.pod)} · {pq.containerCount}x{pq.containerType}</span>
+                          <span className="text-[10px] text-[#A8A299]">{getPortDisplayName(pq.pod)} · {formatEquipmentSummary(pq)}</span>
                         </div>
                         <div className="text-right">
                           <span className="font-mono font-bold text-[#F4EFE6] block">${pq.offeredRateUSD}</span>
@@ -590,632 +948,1133 @@ export const QuotationPipelinePage: React.FC = () => {
                 )}
               </div>
             </div>
+
+            {/* Interactive Sections 5, 6, 7 Commercial Rate Builder */}
+            {showRateBuilder && (
+              <QuoteRateBuilder
+                quote={detailQuote}
+                sailings={sailings}
+                users={users}
+                currentUser={currentUser}
+                firmDetails={firmDetails}
+                onSave={updates => updateSalesQuotation(detailQuote.id, updates)}
+                onShowToast={showToast}
+              />
+            )}
           </div>
         );
       })() : (
-      <>
-      {/* Screen 1: Kanban Funnel */}
-      {activeTab === 'funnel' && (
-        <div className="space-y-4">
-          {/* Filter Bar */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
-            <div className="flex items-center gap-2">
-              <span className="text-xs text-[#A8A299] font-semibold">Filter Desk:</span>
-              <select
-                value={filterSalesPerson}
-                onChange={e => setFilterSalesPerson(e.target.value)}
-                className="bg-[#16263F] border border-[#26395A] text-xs text-[#F4EFE6] rounded-lg px-2.5 py-1"
-              >
-                <option value="ALL">All Desks</option>
-                <option value="Commercial Desk">Commercial Desk</option>
-                <option value="Mundra Export Desk">Mundra Export Desk</option>
-                <option value="Company Owner">Company Owner</option>
-              </select>
-            </div>
+        <>
+          {/* ══════════════════════════════════════════════════════════════════════
+              SCREEN 1: KANBAN FUNNEL
+             ══════════════════════════════════════════════════════════════════════ */}
+          {activeTab === 'funnel' && (
+            <div className="space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
+                <div className="flex items-center gap-2">
+                  <span className="text-xs text-[#A8A299] font-semibold">Filter Desk:</span>
+                  <select
+                    value={filterSalesPerson}
+                    onChange={e => setFilterSalesPerson(e.target.value)}
+                    className="bg-[#16263F] border border-[#26395A] text-xs text-[#F4EFE6] rounded-lg px-2.5 py-1"
+                  >
+                    <option value="ALL">All Desks</option>
+                    <option value="Commercial Desk">Commercial Desk</option>
+                    <option value="Mundra Export Desk">Mundra Export Desk</option>
+                    <option value="Kandla Trade Desk">Kandla Trade Desk</option>
+                    <option value="Company Owner">Company Owner</option>
+                  </select>
+                </div>
 
-            <div className="relative">
-              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#A8A299]" />
-              <input
-                type="text"
-                placeholder="Search quotes, customer, POD..."
-                value={searchQuery}
-                onChange={e => setSearchQuery(e.target.value)}
-                className="w-full sm:w-64 pl-9 pr-3 py-1.5 text-xs bg-[#16263F] border border-[#26395A] rounded-lg text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none focus:border-[#E88B2A]"
-              />
-            </div>
-          </div>
+                <div className="relative">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#A8A299]" />
+                  <input
+                    type="text"
+                    placeholder="Search quote #, customer, POD, HS..."
+                    value={searchQuery}
+                    onChange={e => setSearchQuery(e.target.value)}
+                    className="w-full sm:w-72 pl-9 pr-3 py-1.5 text-xs bg-[#16263F] border border-[#26395A] rounded-lg text-[#F4EFE6] placeholder-[#6E6A64] focus:outline-none focus:border-[#E88B2A]"
+                  />
+                </div>
+              </div>
 
-          {/* Kanban Columns */}
-          <div className="grid grid-cols-1 md:grid-cols-3 xl:grid-cols-6 gap-3 overflow-x-auto pb-4">
-            {STAGES.map(stage => {
-              const stageQuotes = filteredQuotes.filter(q => q.stage === stage);
-              return (
-                <div key={stage} className="bg-[#0F1D33] border border-[#26395A] rounded-xl flex flex-col min-w-[210px]">
-                  <div className="p-3 border-b border-[#1C2D4A] flex justify-between items-center bg-[#16263F]/50">
-                    <h3 className="text-xs font-bold text-[#F4EFE6] tracking-tight">{stage}</h3>
-                    <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[#0A1628] text-amber-300 border border-[#26395A]">
-                      {stageQuotes.length}
-                    </span>
+              {/* Mobile / Tablet Stage Filter Pills */}
+              <div className="flex xl:hidden items-center gap-1.5 overflow-x-auto pb-1">
+                <button
+                  type="button"
+                  onClick={() => setMobileStageFilter('ALL')}
+                  className={`px-3 py-1.5 rounded-full text-[11px] font-bold border shrink-0 transition-colors ${
+                    mobileStageFilter === 'ALL'
+                      ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]'
+                      : 'bg-[#0F1D33] text-[#A8A299] border-[#26395A]'
+                  }`}
+                >
+                  All ({filteredQuotes.length})
+                </button>
+                {STAGES.map(st => {
+                  const cnt = filteredQuotes.filter(q => q.stage === st).length;
+                  return (
+                    <button
+                      key={`pill-${st}`}
+                      type="button"
+                      onClick={() => setMobileStageFilter(st)}
+                      className={`px-3 py-1.5 rounded-full text-[11px] font-bold border shrink-0 transition-colors ${
+                        mobileStageFilter === st
+                          ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]'
+                          : 'bg-[#0F1D33] text-[#A8A299] border-[#26395A]'
+                      }`}
+                    >
+                      {st} ({cnt})
+                    </button>
+                  );
+                })}
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6 gap-3 pb-4">
+                {STAGES.filter(st => mobileStageFilter === 'ALL' || mobileStageFilter === st).map(stage => {
+                  const stageQuotes = filteredQuotes.filter(q => q.stage === stage);
+                  return (
+                    <div key={stage} className="bg-[#0F1D33] border border-[#26395A] rounded-2xl flex flex-col min-w-0 shadow-sm">
+                      <div className="p-3 border-b border-[#1C2D4A] flex justify-between items-center bg-[#16263F]/50">
+                        <h3 className="text-xs font-bold text-[#F4EFE6] tracking-tight">{stage}</h3>
+                        <span className="px-1.5 py-0.2 rounded text-[10px] font-mono font-bold bg-[#0A1628] text-amber-300 border border-[#26395A]">
+                          {stageQuotes.length}
+                        </span>
+                      </div>
+
+                      <div className="p-2 space-y-2 flex-1 overflow-y-auto max-h-[600px]">
+                        {stageQuotes.map(quote => {
+                          const cardExpired = isQuoteExpired(quote.validTill, todayIso) && stage !== 'Won' && stage !== 'Lost';
+                          return (
+                            <div
+                              key={quote.id}
+                              onClick={() => { setSelectedQuote(quote); setViewParam(quote.id || quote.quoteNumber); }}
+                              className="bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg p-3 text-xs space-y-2 transition-all shadow-sm group cursor-pointer"
+                            >
+                              <div className="flex justify-between items-start gap-1">
+                                <span className="font-mono font-bold text-[#E88B2A] text-[11px] group-hover:underline truncate">
+                                  {quote.quoteNumber}
+                                </span>
+                                <div className="flex items-center gap-1 shrink-0">
+                                  <button
+                                    type="button"
+                                    onClick={e => { e.stopPropagation(); handleOpenQuotePdf(quote); }}
+                                    className="p-1 rounded bg-[#0A1628] text-[#A8A299] hover:text-[#E88B2A]"
+                                    title="Generate Quote PDF"
+                                  >
+                                    <Printer className="w-3 h-3" />
+                                  </button>
+                                  {cardExpired ? (
+                                    <span className="px-1 py-0.5 rounded bg-rose-950 text-rose-300 text-[9px] font-bold">EXP</span>
+                                  ) : (
+                                    <span className="text-[10px] text-[#A8A299] font-mono">{quote.ageDays}d</span>
+                                  )}
+                                </div>
+                              </div>
+
+                              <div>
+                                <p title={quote.customerName} className="font-bold text-[#F4EFE6] text-xs leading-snug truncate">
+                                  {quote.customerName}
+                                </p>
+                                <p className="text-[11px] text-[#A8A299] truncate">
+                                  {getPortDisplayName(quote.pol)} &rarr; <span className="text-sky-400 font-semibold">{getPortDisplayName(quote.pod)}</span>
+                                </p>
+                              </div>
+
+                              <div className="pt-2 border-t border-[#26395A] flex justify-between items-center text-[11px]">
+                                <span className="font-mono text-[#F4EFE6] font-bold truncate max-w-[110px]">
+                                  {formatEquipmentSummary(quote)}
+                                </span>
+                                <span className="font-mono font-bold text-emerald-400">
+                                  ${(quote.offeredRateUSD * quote.containerCount).toLocaleString()}
+                                </span>
+                              </div>
+
+                              <div onClick={e => e.stopPropagation()} className="pt-1 flex items-center justify-between text-[10px] text-[#A8A299]">
+                                <span className="truncate">{quote.salesPerson.split(' ')[0]}</span>
+                                <div className="flex gap-1">
+                                  {stage === 'RFQ Received' && (
+                                    <button
+                                      onClick={() => handleMoveStage(quote.id, 'Quote Drafted')}
+                                      className="px-1.5 py-0.5 rounded bg-[#0A1628] text-[#E88B2A] hover:bg-[#E88B2A] hover:text-[#0A1628] font-bold"
+                                    >
+                                      Draft &rarr;
+                                    </button>
+                                  )}
+                                  {stage === 'Quote Drafted' && (
+                                    <button
+                                      onClick={() => handleMoveStage(quote.id, 'Sent to Customer')}
+                                      className="px-1.5 py-0.5 rounded bg-[#0A1628] text-sky-400 hover:bg-sky-600 hover:text-white font-bold"
+                                    >
+                                      Send &rarr;
+                                    </button>
+                                  )}
+                                  {stage === 'Sent to Customer' && (
+                                    <button
+                                      onClick={() => handleMoveStage(quote.id, 'Negotiating')}
+                                      className="px-1.5 py-0.5 rounded bg-[#0A1628] text-amber-400 hover:bg-amber-600 hover:text-white font-bold"
+                                    >
+                                      Neg &rarr;
+                                    </button>
+                                  )}
+                                  {stage === 'Negotiating' && (
+                                    <div className="flex gap-1">
+                                      <button
+                                        onClick={() => handleMoveStage(quote.id, 'Won')}
+                                        className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 hover:bg-emerald-600 hover:text-white font-bold"
+                                      >
+                                        Won
+                                      </button>
+                                      <button
+                                        onClick={() => handleMoveStage(quote.id, 'Lost')}
+                                        className="px-1.5 py-0.5 rounded bg-rose-950 text-rose-400 hover:bg-rose-600 hover:text-white font-bold"
+                                      >
+                                        Lost
+                                      </button>
+                                    </div>
+                                  )}
+                                  {stage === 'Won' && (
+                                    <button
+                                      onClick={() => handleConvertToBooking(quote)}
+                                      className="py-1 px-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-[10px] flex items-center gap-1 shadow-sm"
+                                      title="Launch 7-Step Booking Wizard pre-filled with quote details"
+                                    >
+                                      <Ship className="w-3 h-3" />
+                                      <span>+ Book</span>
+                                    </button>
+                                  )}
+                                </div>
+                              </div>
+                            </div>
+                          );
+                        })}
+                        {stageQuotes.length === 0 && (
+                          <div className="p-4 text-center text-[#6E6A64] text-[11px] italic">No quotes</div>
+                        )}
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════════════
+              SCREEN 2: FULL SECTIONS 1–4 RFQ INTAKE FORM
+             ══════════════════════════════════════════════════════════════════════ */}
+          {activeTab === 'intake' && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
+              <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-5 sm:p-6 space-y-5">
+                <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
+                  <h2 className="text-base font-bold text-[#F4EFE6] flex items-center gap-2">
+                    <Plus className="w-4 h-4 text-[#E88B2A]" />
+                    <span>Intake New Freight RFQ · Complete Field Guide Intake</span>
+                  </h2>
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('funnel')}
+                    className="px-3 py-1 text-xs text-[#A8A299] bg-[#16263F] rounded-lg"
+                  >
+                    Back to Funnel
+                  </button>
+                </div>
+
+                <form onSubmit={handleCreateRfq} className="space-y-5 text-xs">
+                  {/* SECTION 1: QUOTE IDENTITY / HEADER BLOCK */}
+                  <div className="p-4 rounded-xl bg-[#16263F]/60 border border-[#26395A] space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
+                        Section 1 · Quote Identity &amp; Firm Letterhead
+                      </span>
+                      <span className="flex items-center gap-1 text-[10px] text-amber-300 font-mono">
+                        <Lock className="w-3 h-3" /> Auto-Numbered (FY Auto-Reset)
+                      </span>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Quote Number (Auto-Allocated)</label>
+                        <input
+                          type="text"
+                          readOnly
+                          value="Auto-issued from Settings Series"
+                          className="w-full bg-[#0A1628] border border-[#26395A] rounded-lg p-2 text-[#E88B2A] font-mono opacity-80 cursor-not-allowed"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] flex items-center justify-between mb-1">
+                          <span>Issue Date</span>
+                          {!isSuperAdmin && <span className="text-[9px] text-amber-400">Super Admin for back-date</span>}
+                        </label>
+                        <input
+                          type="date"
+                          value={issueDate}
+                          disabled={!isSuperAdmin}
+                          onChange={e => handleIssueDateChange(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] disabled:opacity-60 rounded-lg p-2 text-[#F4EFE6] font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Valid Until (Default +14 Days)</label>
+                        <input
+                          type="date"
+                          required
+                          value={validUntil}
+                          onChange={e => { setValidUntil(e.target.value); setValidUntilEdited(true); }}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Locked Firm Letterhead Preview */}
+                    <div className="p-2.5 rounded-lg bg-[#0A1628] border border-[#26395A] flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-[11px]">
+                      <div>
+                        <strong className="text-[#F4EFE6] uppercase">{firmDetails.legalName}</strong>
+                        <p className="text-[#A8A299] text-[10px]">{firmDetails.registeredAddress}</p>
+                        <p className="text-[#A8A299] font-mono text-[10px]">
+                          GSTIN: {firmDetails.gstin} &bull; IEC: {firmDetails.iec} &bull; {firmDetails.phone}
+                        </p>
+                      </div>
+                      <span className="px-2 py-0.5 rounded bg-[#16263F] border border-[#26395A] text-[10px] font-mono text-emerald-400 shrink-0">
+                        UPI: {firmDetails.bankAccounts?.[0]?.upiId || 'Not Configured'}
+                      </span>
+                    </div>
                   </div>
 
-                  <div className="p-2 space-y-2 flex-1 overflow-y-auto max-h-[600px]">
-                    {stageQuotes.map(quote => (
-                      <div
-                        key={quote.id}
-                        onClick={() => {
-                          setSelectedQuote(quote);
-                          setViewParam(quote.id || quote.quoteNumber);
-                        }}
-                        className="bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/50 rounded-lg p-3 text-xs space-y-2 transition-all shadow-sm group cursor-pointer"
+                  {/* SECTION 2: TRADE PARTIES */}
+                  <div className="p-4 rounded-xl bg-[#16263F]/60 border border-[#26395A] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
+                        Section 2 · Trade Parties
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => { setPartyModalRole('Shipper'); setPartyModalOpen(true); }}
+                        className="px-2.5 py-1 rounded-lg bg-[#E88B2A]/20 hover:bg-[#E88B2A] text-[#E88B2A] hover:text-[#0A1628] border border-[#E88B2A]/40 font-bold text-[11px] flex items-center gap-1 transition-colors"
                       >
-                        <div className="flex justify-between items-start gap-1">
-                          <span className="font-mono font-bold text-[#E88B2A] text-[11px] group-hover:underline">{quote.quoteNumber}</span>
-                          <div className="flex items-center gap-1.5">
-                            <button
-                              type="button"
-                              onClick={e => {
-                                e.stopPropagation();
-                                handleOpenQuotePdf(quote);
-                              }}
-                              className="p-1 rounded bg-[#0A1628] text-[#A8A299] hover:text-[#E88B2A]"
-                              title="Generate Quote PDF"
-                            >
-                              <Printer className="w-3 h-3" />
-                            </button>
-                            <span className="text-[10px] text-[#A8A299] font-mono">{quote.ageDays}d old</span>
-                          </div>
-                        </div>
+                        <UserPlus className="w-3.5 h-3.5" /> + Add Trade Party
+                      </button>
+                    </div>
 
-                        <div>
-                          <p title={quote.customerName} className="font-bold text-[#F4EFE6] text-xs leading-snug truncate">{quote.customerName}</p>
-                          <p title={`${getPortDisplayName(quote.pol)} -> ${getPortDisplayName(quote.pod)}`} className="text-[11px] text-[#A8A299] truncate">
-                            {getPortDisplayName(quote.pol)} &rarr; <span className="text-sky-400 font-semibold">{getPortDisplayName(quote.pod)}</span>
-                          </p>
-                        </div>
-
-                        <div className="pt-2 border-t border-[#26395A] flex justify-between items-center text-[11px]">
-                          <span className="font-mono text-[#F4EFE6] font-bold">
-                            {quote.containerCount}x{quote.containerType}
-                          </span>
-                          <span className="font-mono font-bold text-emerald-400">
-                            ${(quote.offeredRateUSD * quote.containerCount).toLocaleString()}
-                          </span>
-                        </div>
-
-                        {/* Move stage controls */}
-                        <div onClick={e => e.stopPropagation()} className="pt-1 flex items-center justify-between text-[10px] text-[#A8A299]">
-                          <span title={quote.salesPerson} className="truncate">{quote.salesPerson.split(' ')[0]}</span>
-                          <div className="flex gap-1">
-                            {stage === 'RFQ Received' && (
-                              <button
-                                onClick={() => handleMoveStage(quote.id, 'Quote Drafted')}
-                                className="px-1.5 py-0.5 rounded bg-[#0A1628] text-[#E88B2A] hover:bg-[#E88B2A] hover:text-[#0A1628] font-bold"
-                              >
-                                Draft &rarr;
-                              </button>
-                            )}
-                            {stage === 'Quote Drafted' && (
-                              <button
-                                onClick={() => handleMoveStage(quote.id, 'Sent to Customer')}
-                                className="px-1.5 py-0.5 rounded bg-[#0A1628] text-sky-400 hover:bg-sky-600 hover:text-white font-bold"
-                              >
-                                Send &rarr;
-                              </button>
-                            )}
-                            {stage === 'Sent to Customer' && (
-                              <button
-                                onClick={() => handleMoveStage(quote.id, 'Negotiating')}
-                                className="px-1.5 py-0.5 rounded bg-[#0A1628] text-amber-400 hover:bg-amber-600 hover:text-white font-bold"
-                              >
-                                Neg &rarr;
-                              </button>
-                            )}
-                            {stage === 'Negotiating' && (
-                              <div className="flex gap-1">
-                                <button
-                                  onClick={() => handleMoveStage(quote.id, 'Won')}
-                                  className="px-1.5 py-0.5 rounded bg-emerald-950 text-emerald-400 hover:bg-emerald-600 hover:text-white font-bold"
-                                >
-                                  Won
-                                </button>
-                                <button
-                                  onClick={() => handleMoveStage(quote.id, 'Lost')}
-                                  className="px-1.5 py-0.5 rounded bg-rose-950 text-rose-400 hover:bg-rose-600 hover:text-white font-bold"
-                                >
-                                  Lost
-                                </button>
-                              </div>
-                            )}
-                            {stage === 'Won' && (
-                              <button
-                                onClick={() => handleConvertToBooking(quote)}
-                                className="w-full mt-2 py-1 px-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-[10px] flex items-center justify-center gap-1 shadow-sm transition-colors cursor-pointer"
-                                title="Create live ocean shipment from this won quote with contracted rates"
-                              >
-                                <Ship className="w-3 h-3" />
-                                <span>+ Convert to Booking</span>
-                              </button>
-                            )}
-                          </div>
-                        </div>
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Filter CRM Shipper</label>
+                        <input
+                          type="text"
+                          value={shipperSearch}
+                          onChange={e => setShipperSearch(e.target.value)}
+                          placeholder="Search name, city, GSTIN..."
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
                       </div>
-                    ))}
-                    {stageQuotes.length === 0 && (
-                      <div className="p-4 text-center text-[#6E6A64] text-[11px] italic">
-                        No quotes
+                      <div className="sm:col-span-2">
+                        <label className="text-[#A8A299] block mb-1">Customer / Shipper (CRM Party Master) *</label>
+                        <select
+                          value={selectedShipperId}
+                          onChange={e => {
+                            const found = activeParties.find(p => p.id === e.target.value);
+                            if (found) handleSelectShipperParty(found);
+                          }}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          <option value="">-- Custom / Manual Shipper --</option>
+                          {filteredShipperOptions.map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({p.city}{p.gstin ? ` · ${p.gstin}` : ''})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    {/* Shipper Contact */}
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-1">Contact Name *</label>
+                        <input
+                          type="text"
+                          required
+                          value={contactName}
+                          onChange={e => setContactName(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-1">Role</label>
+                        <input
+                          type="text"
+                          value={contactRole}
+                          onChange={e => setContactRole(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-1">Email</label>
+                        <input
+                          type="email"
+                          value={contactEmail}
+                          onChange={e => setContactEmail(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[10px] text-[#A8A299] block mb-1">Phone / WhatsApp</label>
+                        <input
+                          type="text"
+                          value={contactPhone}
+                          onChange={e => setContactPhone(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                        />
+                      </div>
+                    </div>
+
+                    {/* Consignee & Notify Party */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 pt-1">
+                      <div>
+                        <label className="text-[#A8A299] flex items-center justify-between mb-1">
+                          <span>Consignee</span>
+                          <button
+                            type="button"
+                            onClick={() => setConsigneeMode(prev => (prev === 'CRM' ? 'FREE_TEXT' : 'CRM'))}
+                            className="text-[10px] text-sky-400 underline"
+                          >
+                            {consigneeMode === 'CRM' ? 'Type TO ORDER / Free-text' : 'Pick from CRM'}
+                          </button>
+                        </label>
+                        {consigneeMode === 'CRM' ? (
+                          <select
+                            value={selectedConsigneeId}
+                            onChange={e => {
+                              const found = consigneeParties.find(p => p.id === e.target.value);
+                              if (found) handleSelectConsigneeParty(found);
+                            }}
+                            className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                          >
+                            <option value="">-- Select Consignee --</option>
+                            {consigneeParties.map(p => (
+                              <option key={p.id} value={p.id}>{p.name} ({p.country})</option>
+                            ))}
+                          </select>
+                        ) : (
+                          <input
+                            type="text"
+                            value={consigneeName}
+                            onChange={e => setConsigneeName(e.target.value)}
+                            placeholder="TO ORDER OF BANK XYZ"
+                            className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                          />
+                        )}
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Overseas VAT / EORI</label>
+                        <input
+                          type="text"
+                          value={consigneeVatEori}
+                          onChange={e => setConsigneeVatEori(e.target.value.toUpperCase())}
+                          placeholder="DE298451209"
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] flex items-center justify-between mb-1">
+                          <span>Notify Party</span>
+                          <label className="flex items-center gap-1 text-[10px] text-emerald-400 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={notifySameAsConsignee}
+                              onChange={e => setNotifySameAsConsignee(e.target.checked)}
+                            />
+                            Same as Consignee
+                          </label>
+                        </label>
+                        <input
+                          type="text"
+                          disabled={notifySameAsConsignee}
+                          value={notifySameAsConsignee ? 'Same as Consignee' : notifyPartyCustom}
+                          onChange={e => setNotifyPartyCustom(e.target.value)}
+                          placeholder="Custom Notify Party..."
+                          className="w-full bg-[#0F1D33] border border-[#26395A] disabled:opacity-60 rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* SECTION 3: ROUTING, SERVICE & INCOTERM */}
+                  <div className="p-4 rounded-xl bg-[#16263F]/60 border border-[#26395A] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
+                        Section 3 · Routing, UN/LOCODE, Service &amp; Incoterm
+                      </span>
+                      <input
+                        type="text"
+                        value={portFilter}
+                        onChange={e => setPortFilter(e.target.value)}
+                        placeholder="Filter UN/LOCODE ports..."
+                        className="w-48 bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1 text-[11px] text-[#F4EFE6]"
+                      />
+                    </div>
+
+                    <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Place of Receipt</label>
+                        <input
+                          type="text"
+                          list="por-city-hubs"
+                          value={placeOfReceipt}
+                          onChange={e => setPlaceOfReceipt(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                        <datalist id="por-city-hubs">
+                          {PLACE_OF_RECEIPT_SUGGESTIONS.map(hub => (
+                            <option key={hub} value={hub} />
+                          ))}
+                        </datalist>
+                      </div>
+
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">POL · UN/LOCODE *</label>
+                        <select
+                          value={polCode}
+                          onChange={e => setPolCode(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          {filteredPorts.map(p => (
+                            <option key={`pol-${p.code}`} value={p.code}>
+                              {p.name} ({p.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">POD · UN/LOCODE *</label>
+                        <select
+                          value={podCode}
+                          onChange={e => {
+                            setPodCode(e.target.value);
+                            if (fpodSameAsPod) setFpodCode(e.target.value);
+                          }}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          {filteredPorts.map(p => (
+                            <option key={`pod-${p.code}`} value={p.code}>
+                              {p.name} ({p.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+
+                      <div>
+                        <label className="text-[#A8A299] flex items-center justify-between mb-1">
+                          <span>FPOD</span>
+                          <label className="flex items-center gap-1 text-[10px] text-sky-400 cursor-pointer">
+                            <input
+                              type="checkbox"
+                              checked={fpodSameAsPod}
+                              onChange={e => {
+                                setFpodSameAsPod(e.target.checked);
+                                if (e.target.checked) setFpodCode(podCode);
+                              }}
+                            />
+                            = POD
+                          </label>
+                        </label>
+                        <select
+                          disabled={fpodSameAsPod}
+                          value={fpodSameAsPod ? podCode : fpodCode}
+                          onChange={e => setFpodCode(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] disabled:opacity-60 rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          {SEARCHABLE_UN_PORTS.map(p => (
+                            <option key={`fpod-${p.code}`} value={p.code}>
+                              {p.name} ({p.code})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Service Mode</label>
+                        <select
+                          value={serviceType}
+                          onChange={e => setServiceType(e.target.value as QuotationServiceType)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          <option value="FCL">FCL</option>
+                          <option value="LCL">LCL</option>
+                          <option value="Air">Air Freight</option>
+                          <option value="Multimodal">Multimodal</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Transport Scope</label>
+                        <select
+                          value={serviceScope}
+                          onChange={e => setServiceScope(e.target.value as QuotationServiceScope)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          <option value="Door-to-CY">Door-to-CY</option>
+                          <option value="Door-to-Door">Door-to-Door</option>
+                          <option value="CY-to-CY">CY-to-CY</option>
+                          <option value="CFS-to-CFS">CFS-to-CFS</option>
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Incoterm (ICC 2020)</label>
+                        <select
+                          value={rfqIncoterm}
+                          onChange={e => setRfqIncoterm(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          {ICC_2020_INCOTERMS.map(term => (
+                            <option key={term} value={term}>{term}</option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Assigned Desk</label>
+                        <select
+                          value={salesPerson}
+                          onChange={e => setSalesPerson(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        >
+                          <option value="Commercial Desk">Commercial Desk</option>
+                          <option value="Mundra Export Desk">Mundra Export Desk</option>
+                          <option value="Kandla Trade Desk">Kandla Trade Desk</option>
+                          <option value="Company Owner">Company Owner</option>
+                        </select>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* SECTION 4: EQUIPMENT & CARGO */}
+                  <div className="p-4 rounded-xl bg-[#16263F]/60 border border-[#26395A] space-y-3">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
+                        Section 4 · Equipment Mix, ITC-HS Cargo &amp; DG Safety
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setEquipmentRows(prev => [
+                            ...prev,
+                            { id: `eq-${Date.now()}`, containerType: "20'GP", qty: 1 },
+                          ])
+                        }
+                        className="px-2.5 py-1 rounded-lg bg-[#0F1D33] hover:bg-[#1E3860] border border-[#26395A] text-sky-300 font-semibold text-[11px] flex items-center gap-1"
+                      >
+                        <Plus className="w-3 h-3" /> Add Container Row
+                      </button>
+                    </div>
+
+                    {/* Repeatable Equipment Rows */}
+                    <div className="space-y-2">
+                      {equipmentRows.map((row, idx) => (
+                        <div key={row.id} className="grid grid-cols-12 gap-2 items-center">
+                          <div className="col-span-6 sm:col-span-5">
+                            <select
+                              value={row.containerType}
+                              onChange={e =>
+                                setEquipmentRows(prev =>
+                                  prev.map(r => (r.id === row.id ? { ...r, containerType: e.target.value } : r))
+                                )
+                              }
+                              className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                            >
+                              {QUOTATION_EQUIPMENT_TYPES.map(eq => (
+                                <option key={eq} value={eq}>{eq}</option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="col-span-4 sm:col-span-3">
+                            <input
+                              type="number"
+                              min={1}
+                              value={row.qty}
+                              onChange={e =>
+                                setEquipmentRows(prev =>
+                                  prev.map(r => (r.id === row.id ? { ...r, qty: Number(e.target.value) } : r))
+                                )
+                              }
+                              className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                            />
+                          </div>
+                          <div className="col-span-2 flex justify-end">
+                            {idx > 0 && (
+                              <button
+                                type="button"
+                                onClick={() => setEquipmentRows(prev => prev.filter(r => r.id !== row.id))}
+                                className="p-1.5 rounded text-rose-400 hover:bg-rose-950/50"
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
+                          </div>
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Commodity & Searchable 8-digit HS Code */}
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Commodity (auto-suggests HS) *</label>
+                        <input
+                          type="text"
+                          required
+                          value={commodity}
+                          onChange={e => handleCommodityChange(e.target.value)}
+                          placeholder="e.g. ceramic tile, castor oil"
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Search ITC-HS Database</label>
+                        <input
+                          type="text"
+                          value={hsSearch}
+                          onChange={e => setHsSearch(e.target.value)}
+                          placeholder="Filter 8-digit code or desc..."
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">HS / ITC-HS Code (8-digit)</label>
+                        <select
+                          value={hsCode}
+                          onChange={e => setHsCode(e.target.value)}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                        >
+                          {filteredHsCodes.map(h => (
+                            <option key={h.code} value={h.code}>
+                              {h.code} — {h.desc.slice(0, 34)} ({h.gst} GST)
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Gross Weight (KG)</label>
+                        <input
+                          type="number"
+                          min={1}
+                          value={cargoWeightKg}
+                          onChange={e => setCargoWeightKg(Number(e.target.value))}
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Volume (CBM) *</label>
+                        <input
+                          type="number"
+                          step="0.1"
+                          value={cargoVolumeCbm}
+                          onChange={e => { setCargoVolumeCbm(Number(e.target.value)); setIntakeValidationError(null); }}
+                          className={`w-full bg-[#0F1D33] border rounded-lg p-2 text-[#F4EFE6] font-mono ${
+                            intakeValidationError ? 'border-rose-500' : 'border-[#26395A]'
+                          }`}
+                        />
+                      </div>
+                      <div>
+                        <label className="text-[#A8A299] block mb-1">Packages</label>
+                        <input
+                          type="text"
+                          value={packagesText}
+                          onChange={e => setPackagesText(e.target.value)}
+                          placeholder="e.g. 1,180 Bags on Pallets"
+                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                        />
+                      </div>
+                    </div>
+
+                    {intakeValidationError && (
+                      <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-200 flex items-center gap-2 text-xs font-semibold">
+                        <AlertCircle className="w-4 h-4 shrink-0" />
+                        <span>{intakeValidationError}</span>
                       </div>
                     )}
+
+                    {/* Conditional DG Toggle */}
+                    <div className="p-3 rounded-xl bg-[#0F1D33] border border-[#26395A] space-y-2">
+                      <label className="flex items-center gap-2 cursor-pointer font-semibold text-[#F4EFE6]">
+                        <input
+                          type="checkbox"
+                          checked={rfqHazardous}
+                          onChange={e => setRfqHazardous(e.target.checked)}
+                          className="rounded bg-[#0A1628] border-[#26395A] text-rose-500"
+                        />
+                        <span>Hazardous / IMDG Cargo? (Auto-creates Dangerous Goods check stub on save)</span>
+                      </label>
+                      {rfqHazardous && (
+                        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-2.5 pt-1">
+                          <input
+                            type="text"
+                            value={rfqUnNumber}
+                            onChange={e => setRfqUnNumber(e.target.value.toUpperCase())}
+                            placeholder="UN Number (UN 1823)"
+                            className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6] font-mono"
+                          />
+                          <input
+                            type="text"
+                            value={rfqDgClass}
+                            onChange={e => setRfqDgClass(e.target.value)}
+                            placeholder="IMDG Class (Class 8)"
+                            className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6]"
+                          />
+                          <select
+                            value={rfqPackingGroup}
+                            onChange={e => setRfqPackingGroup(e.target.value as 'I' | 'II' | 'III')}
+                            className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6]"
+                          >
+                            <option value="I">PG I</option>
+                            <option value="II">PG II</option>
+                            <option value="III">PG III</option>
+                          </select>
+                          <input
+                            type="text"
+                            value={rfqFlashPoint}
+                            onChange={e => setRfqFlashPoint(e.target.value)}
+                            placeholder="Flash Point"
+                            className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6]"
+                          />
+                          <input
+                            type="text"
+                            value={rfqProperShippingName}
+                            onChange={e => setRfqProperShippingName(e.target.value.toUpperCase())}
+                            placeholder="Proper Shipping Name"
+                            className="col-span-2 sm:col-span-1 bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6]"
+                          />
+                        </div>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Baseline Pricing & Terms */}
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                    <div>
+                      <label className="text-[#A8A299] block mb-1">Target Rate (USD/ctr)</label>
+                      <input
+                        type="number"
+                        value={targetRateUSD}
+                        onChange={e => setTargetRateUSD(e.target.value)}
+                        className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[#A8A299] block mb-1">Offered Freight (USD/ctr)</label>
+                      <input
+                        type="number"
+                        required
+                        value={offeredRateUSD}
+                        onChange={e => setOfferedRateUSD(e.target.value)}
+                        className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-emerald-400 font-bold font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[#A8A299] block mb-1">Origin Local (INR)</label>
+                      <input
+                        type="number"
+                        value={originChargesINR}
+                        onChange={e => setOriginChargesINR(Number(e.target.value))}
+                        className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                      />
+                    </div>
+                    <div>
+                      <label className="text-[#A8A299] block mb-1">Est. Margin (INR)</label>
+                      <input
+                        type="number"
+                        value={marginINR}
+                        onChange={e => setMarginINR(e.target.value)}
+                        className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-amber-400 font-mono"
+                      />
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('funnel')}
+                      className="px-4 py-2 rounded-xl bg-[#16263F] text-xs font-semibold text-[#A8A299]"
+                    >
+                      Cancel
+                    </button>
+                    <button
+                      type="submit"
+                      className="px-5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-md shadow-[#E88B2A]/20"
+                    >
+                      Create RFQ &amp; Open Rate Builder
+                    </button>
+                  </div>
+                </form>
+              </div>
+
+              {/* Live Multi-Carrier Benchmark Sidebar */}
+              <div className="space-y-4">
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 space-y-2.5 text-xs">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A] block">
+                    Live Multi-Carrier Rate Benchmark
+                  </span>
+                  <p className="text-[11px] text-[#A8A299]">
+                    Comparing Maersk, MSC &amp; CMA CGM buy rates vs offered ${offeredRateUSD || 2550}/{equipmentRows[0]?.containerType || "40'HC"}
+                  </p>
+                  {[
+                    { name: 'MSC', buy: Math.round((Number(offeredRateUSD) || 2550) * 0.87), transit: '23d', rel: '92% on-time' },
+                    { name: 'Maersk', buy: Math.round((Number(offeredRateUSD) || 2550) * 0.9), transit: '21d', rel: '95% on-time' },
+                    { name: 'CMA CGM', buy: Math.round((Number(offeredRateUSD) || 2550) * 0.93), transit: '24d', rel: '89% on-time' },
+                  ].map(c => {
+                    const unitMargin = (Number(offeredRateUSD) || 2550) - c.buy;
+                    return (
+                      <div key={c.name} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center">
+                        <div>
+                          <span className="font-bold text-[#F4EFE6] block">{c.name}</span>
+                          <span className="text-[10px] text-[#A8A299]">{c.transit} · {c.rel}</span>
+                        </div>
+                        <div className="text-right font-mono">
+                          <span className="text-amber-300 block">Buy ${c.buy}</span>
+                          <span className="text-emerald-400 font-bold text-[10px]">+${unitMargin}/box</span>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 space-y-2 text-xs">
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A] block">
+                    Recent Quotes for {customerName || 'Shipper'}
+                  </span>
+                  {salesQuotations
+                    .filter(q => q.customerName.toLowerCase().includes((customerName || '').toLowerCase()))
+                    .slice(0, 5)
+                    .map(q => (
+                      <div key={q.id} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex justify-between">
+                        <span className="font-mono text-[#E88B2A]">{q.quoteNumber}</span>
+                        <span className="font-mono text-[#F4EFE6]">${q.offeredRateUSD} ({q.stage})</span>
+                      </div>
+                    ))}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ══════════════════════════════════════════════════════════════════════
+              SCREEN 3: PIPELINE ANALYTICS (8 CHARTS / DEPTH CARDS)
+             ══════════════════════════════════════════════════════════════════════ */}
+          {activeTab === 'analytics' && (
+            <div className="space-y-4">
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-5 space-y-3">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-2">
+                    <BarChart2 className="w-4 h-4 text-[#E88B2A]" />
+                    <span>Stage Funnel Conversion</span>
+                  </h3>
+                  <div className="space-y-2.5 text-xs">
+                    {STAGES.map(s => {
+                      const count = salesQuotations.filter(q => q.stage === s).length;
+                      const pct = totalQuotes > 0 ? Math.round((count / totalQuotes) * 100) : 0;
+                      return (
+                        <div key={s} className="space-y-1">
+                          <div className="flex justify-between font-semibold">
+                            <span className="text-[#F4EFE6]">{s}</span>
+                            <span className="font-mono text-amber-300">{count} quotes ({pct}%)</span>
+                          </div>
+                          <div className="w-full h-2 rounded-full bg-[#16263F] overflow-hidden">
+                            <div
+                              className={`h-full rounded-full ${s === 'Won' ? 'bg-emerald-500' : s === 'Lost' ? 'bg-rose-500' : 'bg-[#E88B2A]'}`}
+                              style={{ width: `${Math.max(5, pct)}%` }}
+                            />
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })}
-          </div>
-        </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-5 space-y-3">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-2">
+                    <Layers className="w-4 h-4 text-sky-400" />
+                    <span>Corridor Margin &amp; Demand</span>
+                  </h3>
+                  <div className="space-y-2 text-xs">
+                    {[
+                      { lane: 'Mundra (INMUN) → Jebel Ali (AEJEA)', volume: '42 TEU/mo', avgMargin: '₹34,000', color: 'text-emerald-400' },
+                      { lane: 'Mundra (INMUN) → Hamburg (DEHAM)', volume: '28 FEU/mo', avgMargin: '₹58,000', color: 'text-sky-400' },
+                      { lane: 'Mundra (INMUN) → Los Angeles (USLAX)', volume: '18 FEU/mo', avgMargin: '₹72,000', color: 'text-amber-400' },
+                      { lane: 'Kandla (INIXY) → Rotterdam (NLRTM)', volume: '22 TEU/mo', avgMargin: '₹41,000', color: 'text-purple-400' },
+                    ].map(c => (
+                      <div key={c.lane} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center">
+                        <div>
+                          <span className="font-bold text-[#F4EFE6] block">{c.lane}</span>
+                          <span className="text-[10px] text-[#A8A299]">{c.volume}</span>
+                        </div>
+                        <span className={`font-mono font-bold ${c.color}`}>{c.avgMargin} avg</span>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3 flex items-center gap-2">
+                    <User className="w-4 h-4 text-emerald-400" />
+                    <span>Salesperson Win-Rate</span>
+                  </h3>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Commercial Desk</span><span className="text-emerald-400 font-bold">68% (₹4.8L)</span></div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Mundra Export Desk</span><span className="text-sky-400 font-bold">61% (₹3.4L)</span></div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Company Owner</span><span className="text-amber-300 font-bold">75% (₹2.9L)</span></div>
+                  </div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3 flex items-center gap-2">
+                    <Clock className="w-4 h-4 text-purple-400" />
+                    <span>Velocity Per Stage</span>
+                  </h3>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="p-2 bg-[#16263F] rounded-lg flex justify-between"><span className="font-sans text-[#A8A299]">RFQ → Drafted</span><span className="text-[#F4EFE6] font-bold">0.6 Days</span></div>
+                    <div className="p-2 bg-[#16263F] rounded-lg flex justify-between"><span className="font-sans text-[#A8A299]">Sent → Negotiating</span><span className="text-[#F4EFE6] font-bold">1.8 Days</span></div>
+                    <div className="p-2 bg-[#16263F] rounded-lg flex justify-between"><span className="font-sans text-[#A8A299]">Neg → Won</span><span className="text-emerald-400 font-bold">1.8 Days</span></div>
+                  </div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
+                    Lost Reasons Breakdown
+                  </h3>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Rate Too High</span><span className="text-rose-400 font-bold">48%</span></div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Space / Equipment</span><span className="text-amber-300 font-bold">31%</span></div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Transit Time</span><span className="text-sky-300 font-bold">21%</span></div>
+                  </div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
+                    Forecast Close This Month
+                  </h3>
+                  <div className="space-y-1.5 font-mono text-xs">
+                    <span className="text-2xl font-black text-emerald-400 block">
+                      ${Math.round(totalPipelineValueUSD * 0.62).toLocaleString()}
+                    </span>
+                    <p className="font-sans text-[11px] text-[#A8A299]">
+                      Weighted 62% close probability on Negotiating + Sent quotes
+                    </p>
+                  </div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
+                    Carrier Buy-Side Benchmark
+                  </h3>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">MSC Avg Margin</span><span className="text-emerald-400 font-bold">+16.4%</span></div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Maersk Avg Margin</span><span className="text-sky-300 font-bold">+14.1%</span></div>
+                  </div>
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+                  <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
+                    Container Mix Profitability
+                  </h3>
+                  <div className="space-y-2 text-xs font-mono">
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">40'HC Corridor</span><span className="text-[#E88B2A] font-bold">₹42,500 avg</span></div>
+                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">20'GP Heavy</span><span className="text-emerald-400 font-bold">₹24,800 avg</span></div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </>
       )}
 
-      {/* Screen 2: Expanded RFQ Intake Form (L23) */}
-      {activeTab === 'intake' && (
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-start">
-        <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-6 space-y-4">
-          <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
-            <h2 className="text-base font-bold text-[#F4EFE6] flex items-center gap-2">
-              <Plus className="w-4 h-4 text-[#E88B2A]" />
-              <span>Intake New Freight RFQ &amp; Multi-Carrier Quote Builder</span>
-            </h2>
-            <button
-              onClick={() => setActiveTab('funnel')}
-              className="px-3 py-1 text-xs text-[#A8A299] bg-[#16263F] rounded-lg"
-            >
-              Back to Funnel
-            </button>
-          </div>
+      {/* Inline + Add Trade Party Modal */}
+      <QuickTradePartyModal
+        isOpen={partyModalOpen}
+        onClose={() => setPartyModalOpen(false)}
+        defaultType={partyModalRole}
+        addParty={addParty}
+        onPartyCreated={created => {
+          if (created.type === 'Shipper') {
+            handleSelectShipperParty(created);
+          } else {
+            handleSelectConsigneeParty(created);
+          }
+          showToast('success', 'Trade Party Created', `${created.name} added to CRM and selected on quote.`);
+        }}
+      />
 
-          <form onSubmit={handleCreateRfq} className="space-y-4 text-xs">
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-[#A8A299] block mb-1">Customer / Shipper Name:</label>
-                <input
-                  type="text"
-                  required
-                  value={customerName}
-                  onChange={e => setCustomerName(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                />
-              </div>
+      {/* Step 12: WhatsApp Dispatch Modal */}
+      {waModalQuote && (
+        <WhatsAppPreviewModal
+          isOpen={Boolean(waModalQuote)}
+          onClose={() => setWaModalQuote(null)}
+          recipientName={waModalQuote.shipperContact?.name || waModalQuote.customerName}
+          phoneNumber={waModalQuote.shipperContact?.phone || parties.find(p => p.id === waModalQuote.customerId)?.phone || '+91 98250 88214'}
+          shipmentId={waModalQuote.quoteNumber}
+          docTitle={`${waModalQuote.quoteNumber.replace(/\//g, '-')}.pdf`}
+          defaultMessage={
+            `Dear ${waModalQuote.shipperContact?.name || waModalQuote.customerName}, please find Quotation *${waModalQuote.quoteNumber}* ` +
+            `(${getPortDisplayName(waModalQuote.pol)} -> ${getPortDisplayName(waModalQuote.pod)}, ${formatEquipmentSummary(waModalQuote)}). ` +
+            `Offer Value: ₹${computeChargeFinancials(hydrateQuoteChargeLines(waModalQuote), waModalQuote.fxRates || DEFAULT_FX_RATES).sellTotalINR.toLocaleString('en-IN')}. ` +
+            `Valid Until: ${waModalQuote.validTill}.${firmDetails.bankAccounts?.[0]?.upiId ? ` Booking advance UPI: ${firmDetails.bankAccounts[0].upiId}.` : ''}`
+          }
+        />
+      )}
 
-              <div>
-                <label className="text-[#A8A299] block mb-1">Incoterm:</label>
-                <select
-                  value={rfqIncoterm}
-                  onChange={e => setRfqIncoterm(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                >
-                  <option value="EXW">EXW — Ex Works</option>
-                  <option value="FOB">FOB — Free On Board</option>
-                  <option value="CIF">CIF — Cost Insurance Freight</option>
-                  <option value="CFR">CFR — Cost &amp; Freight</option>
-                  <option value="DAP">DAP — Delivered at Place</option>
-                  <option value="DDP">DDP — Delivered Duty Paid</option>
-                  <option value="DPU">DPU — Delivered Place Unloaded</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Assigned Desk:</label>
-                <select
-                  value={salesPerson}
-                  onChange={e => setSalesPerson(e.target.value as any)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                >
-                  <option value="Commercial Desk">Commercial Desk</option>
-                  <option value="Mundra Export Desk">Mundra Export Desk</option>
-                  <option value="Kandla Trade Desk">Kandla Trade Desk</option>
-                  <option value="Company Owner">Company Owner</option>
-                </select>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              <div>
-                <label className="text-[#A8A299] block mb-1">Port of Loading (POL):</label>
-                <input
-                  type="text"
-                  required
-                  value={pol}
-                  onChange={e => setPol(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Port of Discharge (POD):</label>
-                <input
-                  type="text"
-                  required
-                  value={pod}
-                  onChange={e => setPod(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Quote Valid For (Days):</label>
-                <input
-                  type="number"
-                  min={1}
-                  max={90}
-                  value={validDays}
-                  onChange={e => setValidDays(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
-              <div>
-                <label className="text-[#A8A299] block mb-1">Container Type:</label>
-                <select
-                  value={containerType}
-                  onChange={e => setContainerType(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                >
-                  <option value="20GP">20' General Purpose</option>
-                  <option value="40HC">40' High Cube</option>
-                  <option value="40GP">40' General Purpose</option>
-                  <option value="20RF">20' Reefer</option>
-                </select>
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Units (TEU/FEU):</label>
-                <input
-                  type="number"
-                  required
-                  min={1}
-                  value={containerCount}
-                  onChange={e => setContainerCount(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Cargo Weight (KG):</label>
-                <input
-                  type="number"
-                  value={cargoWeightKg}
-                  onChange={e => setCargoWeightKg(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Volume (CBM):</label>
-                <input
-                  type="number"
-                  value={cargoVolumeCbm}
-                  onChange={e => setCargoVolumeCbm(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono"
-                />
-              </div>
-            </div>
-
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <div>
-                <label className="text-[#A8A299] block mb-1">Commodity / Cargo:</label>
-                <input
-                  type="text"
-                  required
-                  value={commodity}
-                  onChange={e => setCommodity(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                />
-              </div>
-              <div>
-                <label className="text-[#A8A299] block mb-1">Payment Terms:</label>
-                <select
-                  value={paymentTerms}
-                  onChange={e => setPaymentTerms(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                >
-                  <option value="Prepaid (100% Advance)">Prepaid (100% Advance)</option>
-                  <option value="Credit 15 Days">Credit 15 Days</option>
-                  <option value="Credit 30 Days">Credit 30 Days</option>
-                  <option value="Credit 45 Days">Credit 45 Days</option>
-                </select>
-              </div>
-            </div>
-
-            {/* DG / IMDG Flag */}
-            <div className="p-3 rounded-xl bg-[#16263F] border border-[#26395A] space-y-2">
-              <label className="flex items-center gap-2 cursor-pointer font-semibold text-[#F4EFE6]">
-                <input
-                  type="checkbox"
-                  checked={rfqHazardous}
-                  onChange={e => setRfqHazardous(e.target.checked)}
-                  className="rounded bg-[#0F1D33] border-[#26395A] text-rose-500"
-                />
-                <span>Hazardous / IMDG Cargo Flag (requires carrier DG approval &amp; surcharge)</span>
-              </label>
-              {rfqHazardous && (
-                <div className="grid grid-cols-2 gap-3 pt-1">
-                  <input
-                    type="text"
-                    value={rfqDgClass}
-                    onChange={e => setRfqDgClass(e.target.value)}
-                    placeholder="IMDG Class (e.g. Class 8)"
-                    className="bg-[#0F1D33] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6]"
-                  />
-                  <input
-                    type="text"
-                    value={rfqUnNumber}
-                    onChange={e => setRfqUnNumber(e.target.value.toUpperCase())}
-                    placeholder="UN Number (e.g. UN 1823)"
-                    className="bg-[#0F1D33] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6] font-mono"
-                  />
-                </div>
-              )}
-            </div>
-
-            <div className="grid grid-cols-2 sm:grid-cols-5 gap-3">
-              <div>
-                <label className="text-[#A8A299] block mb-1">Target Rate (USD):</label>
-                <input
-                  type="number"
-                  value={targetRateUSD}
-                  onChange={e => setTargetRateUSD(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2 text-[#F4EFE6] font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Offered Rate (USD):</label>
-                <input
-                  type="number"
-                  required
-                  value={offeredRateUSD}
-                  onChange={e => setOfferedRateUSD(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2 text-[#F4EFE6] font-mono font-bold text-emerald-400"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Origin Local (INR):</label>
-                <input
-                  type="number"
-                  value={originChargesINR}
-                  onChange={e => setOriginChargesINR(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2 text-[#F4EFE6] font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Dest. Local (INR):</label>
-                <input
-                  type="number"
-                  value={destinationChargesINR}
-                  onChange={e => setDestinationChargesINR(Number(e.target.value))}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2 text-[#F4EFE6] font-mono"
-                />
-              </div>
-
-              <div>
-                <label className="text-[#A8A299] block mb-1">Est. Margin (INR):</label>
-                <input
-                  type="number"
-                  required
-                  value={marginINR}
-                  onChange={e => setMarginINR(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2 text-[#F4EFE6] font-mono text-amber-400"
-                />
-              </div>
-            </div>
-
+      {/* Step 12: Email Dispatch Modal */}
+      {emailModalQuote && (
+        <Modal isOpen={Boolean(emailModalQuote)} onClose={() => setEmailModalQuote(null)} title={`Send Quotation via Email — ${emailModalQuote.quoteNumber}`} maxWidth="lg">
+          <form onSubmit={handleConfirmEmailSend} className="space-y-3 text-xs">
             <div>
-              <label className="text-[#A8A299] block mb-1">Terms &amp; Conditions Clause:</label>
+              <label className="text-[#A8A299] block mb-1">Recipient Email *</label>
               <input
-                type="text"
-                value={termsConditions}
-                onChange={e => setTermsConditions(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2 text-[#F4EFE6]"
+                type="email"
+                required
+                value={emailTo}
+                onChange={e => setEmailTo(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               />
             </div>
-
-            <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">
+            <div>
+              <label className="text-[#A8A299] block mb-1">Subject *</label>
+              <input
+                type="text"
+                required
+                value={emailSubject}
+                onChange={e => setEmailSubject(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div>
+              <label className="text-[#A8A299] block mb-1">Offer Summary &amp; PDF Attachment Note</label>
+              <textarea
+                rows={8}
+                value={emailBody}
+                onChange={e => setEmailBody(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[11px] text-[#F4EFE6]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
               <button
                 type="button"
-                onClick={() => setActiveTab('funnel')}
-                className="px-4 py-2 rounded-xl bg-[#16263F] text-xs font-semibold text-[#A8A299]"
+                onClick={() => setEmailModalQuote(null)}
+                className="px-4 py-2 rounded-lg bg-[#16263F] text-[#A8A299]"
               >
                 Cancel
               </button>
               <button
                 type="submit"
-                className="px-5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-md shadow-[#E88B2A]/20"
+                className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold flex items-center gap-1.5"
               >
-                Create RFQ &amp; Enter Funnel
+                <Send className="w-3.5 h-3.5" /> Dispatch Email &amp; PDF Summary
               </button>
             </div>
           </form>
-        </div>
-
-        {/* Multi-Carrier Rate Comparison & Past Quotes Sidebar (L23) */}
-        <div className="space-y-4">
-          <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 space-y-2.5 text-xs">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A] block">
-              Live Multi-Carrier Rate Benchmark
-            </span>
-            <p className="text-[11px] text-[#A8A299]">
-              Comparing Maersk, MSC &amp; CMA CGM buy rates vs. offered ${offeredRateUSD || 820}/{containerType}
-            </p>
-            {[
-              { name: 'MSC', buy: Math.round((Number(offeredRateUSD) || 820) * 0.87), transit: '23d', rel: '92% on-time' },
-              { name: 'Maersk Line', buy: Math.round((Number(offeredRateUSD) || 820) * 0.90), transit: '21d', rel: '95% on-time' },
-              { name: 'CMA CGM', buy: Math.round((Number(offeredRateUSD) || 820) * 0.93), transit: '24d', rel: '89% on-time' },
-            ].map(c => {
-              const unitMargin = (Number(offeredRateUSD) || 820) - c.buy;
-              return (
-                <div key={c.name} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center">
-                  <div>
-                    <span className="font-bold text-[#F4EFE6] block">{c.name}</span>
-                    <span className="text-[10px] text-[#A8A299]">{c.transit} · {c.rel}</span>
-                  </div>
-                  <div className="text-right font-mono">
-                    <span className="text-amber-300 block">Buy ${c.buy}</span>
-                    <span className="text-emerald-400 font-bold text-[10px]">+${unitMargin}/box</span>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-
-          <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 space-y-2 text-xs">
-            <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A] block">
-              Recent Quotes for {customerName || 'Shipper'}
-            </span>
-            {salesQuotations
-              .filter(q => q.customerName.toLowerCase().includes((customerName || '').toLowerCase()))
-              .slice(0, 5)
-              .map(q => (
-                <div key={q.id} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex justify-between">
-                  <span className="font-mono text-[#E88B2A]">{q.quoteNumber}</span>
-                  <span className="font-mono text-[#F4EFE6]">${q.offeredRateUSD} ({q.stage})</span>
-                </div>
-              ))}
-          </div>
-        </div>
-        </div>
-      )}
-
-      {/* Screen 4: Pipeline Analytics (8 Charts / Depth Cards - L24) */}
-      {activeTab === 'analytics' && (
-        <div className="space-y-4">
-          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-4">
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3 flex items-center gap-2">
-                <BarChart2 className="w-4 h-4 text-emerald-400" />
-                <span>Sales Desk Leaderboard</span>
-              </h3>
-              <div className="space-y-2 text-xs">
-                <div className="p-2.5 bg-[#16263F] rounded-lg flex justify-between items-center">
-                  <div>
-                    <span className="font-bold text-[#F4EFE6] block">Mundra Commercial</span>
-                    <span className="text-[10px] text-[#A8A299]">68% Win • 14 Quotes</span>
-                  </div>
-                  <span className="font-mono font-bold text-emerald-400">₹4.8L</span>
-                </div>
-                <div className="p-2.5 bg-[#16263F] rounded-lg flex justify-between items-center">
-                  <div>
-                    <span className="font-bold text-[#F4EFE6] block">Kandla Export Desk</span>
-                    <span className="text-[10px] text-[#A8A299]">50% Win • 6 Quotes</span>
-                  </div>
-                  <span className="font-mono font-bold text-emerald-400">₹1.95L</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3 flex items-center gap-2">
-                <TrendingUp className="w-4 h-4 text-sky-400" />
-                <span>Win Rate by Trade Lane</span>
-              </h3>
-              <div className="space-y-2 text-xs">
-                <div className="p-2.5 bg-[#16263F] rounded-lg flex justify-between">
-                  <span className="text-[#F4EFE6]">Mundra → Jebel Ali</span>
-                  <span className="font-mono font-bold text-emerald-400">64% ($48.2K)</span>
-                </div>
-                <div className="p-2.5 bg-[#16263F] rounded-lg flex justify-between">
-                  <span className="text-[#F4EFE6]">Mundra → Hamburg</span>
-                  <span className="font-mono font-bold text-sky-400">52% ($34.5K)</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3 flex items-center gap-2">
-                <User className="w-4 h-4 text-amber-400" />
-                <span>Win Rate by Shipper</span>
-              </h3>
-              <div className="space-y-2 text-xs">
-                <div className="p-2.5 bg-[#16263F] rounded-lg flex justify-between">
-                  <span className="text-[#F4EFE6]">Krishna Ceramics</span>
-                  <span className="font-mono font-bold text-emerald-400">74% Win</span>
-                </div>
-                <div className="p-2.5 bg-[#16263F] rounded-lg flex justify-between">
-                  <span className="text-[#F4EFE6]">Morbi Vitrified Hub</span>
-                  <span className="font-mono font-bold text-sky-400">58% Win</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3 flex items-center gap-2">
-                <Clock className="w-4 h-4 text-purple-400" />
-                <span>Velocity Per Stage</span>
-              </h3>
-              <div className="space-y-2 text-xs font-mono">
-                <div className="p-2 bg-[#16263F] rounded-lg flex justify-between">
-                  <span className="font-sans text-[#A8A299]">RFQ → Drafted</span>
-                  <span className="text-[#F4EFE6] font-bold">0.6 Days</span>
-                </div>
-                <div className="p-2 bg-[#16263F] rounded-lg flex justify-between">
-                  <span className="font-sans text-[#A8A299]">Sent → Negotiating</span>
-                  <span className="text-[#F4EFE6] font-bold">1.8 Days</span>
-                </div>
-                <div className="p-2 bg-[#16263F] rounded-lg flex justify-between">
-                  <span className="font-sans text-[#A8A299]">Neg → Won</span>
-                  <span className="text-emerald-400 font-bold">1.8 Days</span>
-                </div>
-              </div>
-            </div>
-
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
-                Lost Reasons Breakdown
-              </h3>
-              <div className="space-y-2 text-xs font-mono">
-                <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Rate Too High</span><span className="text-rose-400 font-bold">48%</span></div>
-                <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Space / Equipment</span><span className="text-amber-300 font-bold">31%</span></div>
-                <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Transit Time</span><span className="text-sky-300 font-bold">21%</span></div>
-              </div>
-            </div>
-
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
-                Forecast Close This Month
-              </h3>
-              <div className="space-y-1.5 font-mono text-xs">
-                <span className="text-2xl font-black text-emerald-400 block">
-                  ${Math.round(totalPipelineValueUSD * 0.62).toLocaleString()}
-                </span>
-                <p className="font-sans text-[11px] text-[#A8A299]">
-                  Weighted 62% close probability on Negotiating + Sent quotes
-                </p>
-              </div>
-            </div>
-
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
-                Carrier Buy-Side Benchmark
-              </h3>
-              <div className="space-y-2 text-xs font-mono">
-                <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">MSC Avg Margin</span><span className="text-emerald-400 font-bold">+16.4%</span></div>
-                <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Maersk Avg Margin</span><span className="text-sky-300 font-bold">+14.1%</span></div>
-              </div>
-            </div>
-
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-3">
-                Container Mix Profitability
-              </h3>
-              <div className="space-y-2 text-xs font-mono">
-                <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">40'HC Corridor</span><span className="text-[#E88B2A] font-bold">₹42,500 avg</span></div>
-                <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">20'GP Heavy</span><span className="text-emerald-400 font-bold">₹24,800 avg</span></div>
-              </div>
-            </div>
-          </div>
-        </div>
-      )}
-      </>
+        </Modal>
       )}
     </div>
   );

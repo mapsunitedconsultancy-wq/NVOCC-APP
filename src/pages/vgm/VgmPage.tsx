@@ -309,7 +309,7 @@ export const VgmPage: React.FC = () => {
                           </button>
                         )}
                         <button
-                          onClick={() => setActivePrintDoc({ type: 'VGM', data: v })}
+                          onClick={() => setActivePrintDoc({ type: 'VGM', data: { ...v, shipperName: shipments.find(s => s.id === v.shipmentId)?.shipperName } })}
                           className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-[11px]"
                         >
                           <Printer className="w-3 h-3" /> VGM Cert

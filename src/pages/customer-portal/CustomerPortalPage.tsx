@@ -27,7 +27,10 @@ export const CustomerPortalPage: React.FC = () => {
   const [uploadFileName, setUploadFileName] = useState('');
   const [upiPayInvoice, setUpiPayInvoice] = useState<Invoice | null>(null);
 
-  const upiId = firmDetails?.bankAccounts?.[0]?.upiId || 'mapsfreight@hdfcbank';
+  const configuredUpi = firmDetails?.bankAccounts?.find(b => b.upiId && b.upiId !== 'mapsfreight@hdfcbank')?.upiId
+    || (firmDetails?.bankAccounts?.[0]?.upiId && firmDetails.bankAccounts[0].upiId !== 'mapsfreight@hdfcbank' ? firmDetails.bankAccounts[0].upiId : '');
+  const hasRealUpi = Boolean(configuredUpi);
+  const upiId = configuredUpi;
 
   const handlePortalDocUpload = (e: React.FormEvent) => {
     e.preventDefault();
@@ -64,7 +67,7 @@ export const CustomerPortalPage: React.FC = () => {
             Krishna Ceramics Export Desk
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Lalpar Ceramic Zone, Morbi, Gujarat • GSTIN: 24AABCK1234D1Z5
+            Lalpar Ceramic Zone, Morbi, Gujarat • GSTIN: 24AAKCK4521P1Z7
           </p>
         </div>
 
@@ -192,7 +195,9 @@ export const CustomerPortalPage: React.FC = () => {
               <Receipt className="w-4 h-4 text-emerald-400" />
               Your Invoices &amp; One-Tap UPI Pay ({customerInvoices.length})
             </span>
-            <span className="text-[10px] font-mono text-[#A8A299]">UPI: {upiId}</span>
+            <span className="text-[10px] font-mono text-[#A8A299]">
+              {hasRealUpi ? `UPI: ${upiId}` : 'UPI Pay Not Configured'}
+            </span>
           </div>
 
           {customerInvoices.length === 0 ? (
@@ -222,7 +227,7 @@ export const CustomerPortalPage: React.FC = () => {
                     >
                       PDF
                     </button>
-                    {inv.balanceDue > 0 && (
+                    {inv.balanceDue > 0 && hasRealUpi && (
                       <button
                         type="button"
                         onClick={() => setUpiPayInvoice(inv)}

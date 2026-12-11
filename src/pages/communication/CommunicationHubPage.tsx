@@ -4,7 +4,9 @@ import { CommunicationMessage } from '../../types';
 import { MessageSquare, Send, Mail, CheckCircle2, Search, Filter, Smartphone, Bot, Globe, Clock, Ban, BarChart3 } from 'lucide-react';
 
 export const CommunicationHubPage: React.FC = () => {
-  const { communications, sendMessage, shipments, invoices, deliveryOrders, showToast } = useApp();
+  const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast } = useApp();
+  const firmUpi = firmDetails?.bankAccounts?.find(b => b.isPrimary)?.upiId || firmDetails?.bankAccounts?.[0]?.upiId || '[Configure UPI in Tenant Settings]';
+  const firmTrackBase = firmDetails?.website ? `https://${firmDetails.website.replace(/^https?:\/\//, '')}/tracking` : `${window.location.origin}/tracking`;
 
   const [activeTab, setActiveTab] = useState<'inbox' | 'templates' | 'triggers' | 'gateway'>('inbox');
   const [searchTerm, setSearchTerm] = useState('');
@@ -28,7 +30,7 @@ export const CommunicationHubPage: React.FC = () => {
 
   // 20+ Alert Templates with dynamic variable insertion
   const alertTemplates = [
-    { id: 't1', title: 'Booking Confirmation', cat: 'Status', text: 'Dear [SHIPPER_NAME], your shipment [SHIPMENT_ID] has been booked with [CARRIER] on vessel [VESSEL]. HBL ready by [DATE]. Track: https://mapsfreight.com/track/[SHIPMENT_ID]' },
+    { id: 't1', title: 'Booking Confirmation', cat: 'Status', text: `Dear [SHIPPER_NAME], your shipment [SHIPMENT_ID] has been booked with [CARRIER] on vessel [VESSEL]. HBL ready by [DATE]. Track: ${firmTrackBase}/[SHIPMENT_ID]` },
     { id: 't2', title: 'Factory Container Pickup', cat: 'Status', text: 'Container [CONTAINER_NO] picked up from factory on [DATE]. In transit to Mundra CFS.' },
     { id: 't3', title: 'CFS Gate-In & Customs', cat: 'Status', text: 'Container [CONTAINER_NO] arrived at [CFS_NAME] on [DATE]. Shipping Bill filed, customs examination in progress.' },
     { id: 't4', title: 'Customs LEO Clearance', cat: 'Status', text: 'Let Export Order (LEO) granted for [SHIPMENT_ID] on [DATE] at [TIME]. Moving to port gate.' },
@@ -39,7 +41,7 @@ export const CommunicationHubPage: React.FC = () => {
     { id: 't9', title: 'Demurrage Warning Alert', cat: 'Risk', text: 'URGENT: Container [CONTAINER_NO] free time expires in [HOURS] hours. Current demurrage tariff: ₹[AMOUNT]/day.' },
     { id: 't10', title: 'Vessel Schedule Delay', cat: 'Risk', text: 'Carrier Notice: Vessel [VESSEL] delayed by [DAYS] days due to port congestion. New ETA: [NEW_ETA].' },
     { id: 't11', title: 'Missing VGM Alert', cat: 'Risk', text: 'CRITICAL: Verified Gross Mass (VGM) missing for [CONTAINER_NO]. Cutoff in [HOURS] hours.' },
-    { id: 't12', title: 'Invoice Due Reminder', cat: 'Billing', text: 'Tax Invoice [INVOICE_NO] of ₹[AMOUNT] is due in [DAYS] days. Pay via UPI: mapsfreight@hdfcbank' },
+    { id: 't12', title: 'Invoice Due Reminder', cat: 'Billing', text: `Tax Invoice [INVOICE_NO] of ₹[AMOUNT] is due in [DAYS] days. Pay via UPI: ${firmUpi}` },
     { id: 't13', title: 'Payment Receipt Thanks', cat: 'Billing', text: 'Payment of ₹[AMOUNT] received for Invoice [INVOICE_NO]. Official receipt credited to ledger.' },
     { id: 't14', title: 'Overdue Notice (30d)', cat: 'Billing', text: 'Overdue Notice: Invoice [INVOICE_NO] of ₹[AMOUNT] is overdue by [DAYS] days. Please clear today.' },
     { id: 't15', title: 'HBL Original Ready', cat: 'Docs', text: '3 Original House Bills of Lading (HBL) issued for [SHIPMENT_ID]. Dispatched via BlueDart AWB [AWB].' },
@@ -109,24 +111,30 @@ export const CommunicationHubPage: React.FC = () => {
       botReply = 'You have been unsubscribed from automated WhatsApp alerts (STOP honored). Reply START anytime to resume.';
     } else if (upper.includes('STATUS')) {
       const target = shipments.find(s => upper.includes(s.id.toUpperCase())) || shipments[0];
-      botReply = `Live Status (${target.id}): ${target.statusLabel} on ${target.vesselName}. ETA ${target.podName}: ${target.eta}. Track: https://mapsfreight.in/track/${target.id}`;
+      botReply = target
+        ? `Live Status (${target.id}): ${target.statusLabel} on ${target.vesselName}. ETA ${target.podName}: ${target.eta}. Track: ${firmTrackBase}/${target.id}`
+        : 'No shipment matched your query.';
     } else if (upper.includes('DO')) {
       const targetDo = deliveryOrders[0];
-      botReply = `Delivery Order ${targetDo?.doNumber || 'LANDOMUN3632026'} (${targetDo?.status || 'Issued'}): Valid till ${targetDo?.validTillDate || '10 days'}. Download PDF via Customer Portal.`;
+      botReply = targetDo
+        ? `Delivery Order ${targetDo.doNumber} (${targetDo.status}): Valid till ${targetDo.validTillDate}. Download PDF via Customer Portal.`
+        : 'No Delivery Orders currently on record.';
     } else if (upper.includes('UTR')) {
       const openInv = invoices.find(i => i.balanceDue > 0) || invoices[0];
-      botReply = `Payment reference logged against Invoice ${openInv?.invoiceNumber || 'INV-001'}. Accounts desk notified for UTR settlement.`;
+      botReply = openInv
+        ? `Payment reference logged against Invoice ${openInv.invoiceNumber}. Accounts desk notified for UTR settlement.`
+        : 'No open invoices found.';
     }
 
     sendMessage({
-      partyName: 'Krishna Ceramics',
+      partyName: 'Keyword Bot Sandbox Simulator',
       channel: 'WhatsApp',
       direction: 'Inbound',
-      recipient: '+91 98250 11223',
-      body: `[INBOUND] ${cmd} -> [BOT AUTO-REPLY] ${botReply}`,
+      recipient: 'LOCAL SIMULATION ONLY',
+      body: `[SIMULATION PREVIEW — NO MESSAGE SENT] Query: "${cmd}" -> Auto-Reply Preview: ${botReply}`,
       status: 'Read',
     });
-    showToast('success', 'Inbound Keyword Bot Responded', botReply.slice(0, 75));
+    showToast('info', 'Simulation Preview Generated', `[SIMULATION] ${botReply.slice(0, 75)}`);
   };
 
   return (
@@ -143,10 +151,10 @@ export const CommunicationHubPage: React.FC = () => {
           </p>
         </div>
 
-        {/* Gateway indicator */}
-        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0F1D33] border border-emerald-800/60 text-emerald-400 font-mono">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
-          <span>AiSensy WhatsApp API: Connected (+91 98765 43210)</span>
+        {/* Gateway indicator (CH2: Honest config status) */}
+        <div className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-[#0F1D33] border border-amber-700/60 text-amber-300 font-mono text-[11px]">
+          <span className="w-2 h-2 rounded-full bg-amber-400"></span>
+          <span>WhatsApp / SMTP Gateway: Local Draft &amp; Simulation Mode (API Key Not Connected)</span>
         </div>
       </div>
 
@@ -299,8 +307,8 @@ export const CommunicationHubPage: React.FC = () => {
               </div>
 
               <div className="pt-2 border-t border-[#1C2D4A] space-y-1.5">
-                <span className="text-[10px] font-bold uppercase text-[#A8A299] flex items-center gap-1">
-                  <Bot className="w-3 h-3 text-emerald-400" /> Inbound Keyword Bot Tester (status? / DO / UTR / STOP)
+                <span className="text-[10px] font-bold uppercase text-amber-300 flex items-center gap-1">
+                  <Bot className="w-3 h-3 text-emerald-400" /> Bot Simulation Preview (Local Dry-Run Only)
                 </span>
                 <div className="flex gap-1.5">
                   <input
@@ -421,19 +429,19 @@ export const CommunicationHubPage: React.FC = () => {
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
-                <span className="text-[#A8A299] block font-semibold text-[10px]">Registered Sender ID</span>
-                <span className="text-sm font-bold text-[#F4EFE6] font-mono">+91 98765 43210</span>
-                <p className="text-[10px] text-emerald-400 mt-1">Meta Green Tick Verified</p>
+                <span className="text-[#A8A299] block font-semibold text-[10px]">WhatsApp API Provider</span>
+                <span className="text-sm font-bold text-amber-300 font-mono">Not Configured</span>
+                <p className="text-[10px] text-[#A8A299] mt-1">Connect AiSensy / Meta WABA token to enable live sends</p>
               </div>
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
-                <span className="text-[#A8A299] block font-semibold text-[10px]">Read ✓✓ Rate (30D)</span>
-                <span className="text-sm font-bold text-sky-400 font-mono flex items-center gap-1"><BarChart3 className="w-3.5 h-3.5" /> 91.4% Open</span>
-                <p className="text-[10px] text-zinc-400 mt-1">Median open: 4.2 mins</p>
+                <span className="text-[#A8A299] block font-semibold text-[10px]">Logged Drafts / Messages</span>
+                <span className="text-sm font-bold text-sky-400 font-mono flex items-center gap-1"><BarChart3 className="w-3.5 h-3.5" /> {communications.length} Logged</span>
+                <p className="text-[10px] text-zinc-400 mt-1">Persisted in communication ledger</p>
               </div>
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
-                <span className="text-[#A8A299] block font-semibold text-[10px]">Delivery Success Rate</span>
-                <span className="text-sm font-bold text-emerald-400 font-mono">99.8%</span>
-                <p className="text-[10px] text-zinc-400 mt-1">1,420 / 10,000 daily quota</p>
+                <span className="text-[#A8A299] block font-semibold text-[10px]">Active SMTP / Email Relay</span>
+                <span className="text-sm font-bold text-amber-300 font-mono">Manual Preview</span>
+                <p className="text-[10px] text-zinc-400 mt-1">Outbound drafts logged internally</p>
               </div>
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
                 <span className="text-[#A8A299] block font-semibold text-[10px]">STOP Opt-Out List</span>

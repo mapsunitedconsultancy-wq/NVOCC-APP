@@ -117,13 +117,17 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     showToast('success', 'Export Generated', `Exported ${filteredShipments.length} shipments to CSV`);
   };
 
-  // Kanban Columns
+  // Kanban Columns covering every master shipment status so 0 jobs ever vanish (BRD1)
   const kanbanColumns: { status: ShipmentStatus; label: string }[] = [
     { status: 'booked', label: 'Booked' },
     { status: 'at_cfs', label: 'At CFS' },
+    { status: 'customs_cleared', label: 'Customs LEO' },
     { status: 'at_port', label: 'Port Gate' },
     { status: 'loaded', label: 'Loaded' },
     { status: 'on_vessel', label: 'On Vessel' },
+    { status: 'sailed', label: 'Sailed' },
+    { status: 'transhipment', label: 'Transhipment' },
+    { status: 'discharged', label: 'Discharged' },
     { status: 'delayed', label: 'Delayed' },
     { status: 'delivered', label: 'Delivered' }
   ];
@@ -252,9 +256,12 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
               <option value="all">All Statuses</option>
               <option value="booked">Booked</option>
               <option value="at_cfs">At CFS</option>
+              <option value="customs_cleared">Customs LEO</option>
               <option value="at_port">At Port</option>
               <option value="loaded">Loaded</option>
               <option value="on_vessel">On Vessel</option>
+              <option value="sailed">Sailed</option>
+              <option value="transhipment">Transhipment</option>
               <option value="discharged">Discharged</option>
               <option value="delivered">Delivered</option>
               <option value="delayed">Delayed</option>
@@ -407,14 +414,14 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 
       {/* 4. VIEW MODE 2: KANBAN BOARD */}
       {viewMode === 'kanban' && (
-        <div className="grid grid-cols-1 md:grid-cols-3 lg:grid-cols-7 gap-3 overflow-x-auto pb-4 text-xs">
+        <div className="flex gap-3 overflow-x-auto pb-4 text-xs">
           {kanbanColumns.map(col => {
             const colShipments = filteredShipments.filter(s => s.status === col.status);
 
             return (
               <div
                 key={col.status}
-                className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col min-w-[220px]"
+                className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col w-[240px] shrink-0"
               >
                 <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A] mb-3">
                   <span className="font-bold text-xs uppercase tracking-wider text-[#F4EFE6]">

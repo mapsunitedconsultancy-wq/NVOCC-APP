@@ -1,6 +1,7 @@
 import { ManagedContainer } from './types';
 import { CFS_TARIFF_MASTER, calculateCFSCharges } from './cfsTariffs';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
+import { evaluateContainerRisk } from '../../utils/systemClock';
 
 const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
   // ══════════════════════════════════════════════════════════════════════════════
@@ -1234,12 +1235,16 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINER
   const spec = getEquipmentSpec(c.equipmentType);
   const cargoMass = c.grossWeightKg || 22000;
   const derivedVgm = Math.min(spec.maxGrossKg, cargoMass + spec.tareKg);
+  const isClosed = c.currentStage === 'DELIVERED' || c.currentStage === 'EMPTY RETURNED';
+  const liveRisk = evaluateContainerRisk(c.freeTimeEnd);
 
   return {
     ...c,
     cfsName: c.cfsName.replace(/Mundhra/g, 'Mundra'),
     cfsChargesAccruedINR: calc.breakdown.total,
     cfsChargesBreakdown: calc.breakdown,
-    vgmWeightKg: derivedVgm
+    vgmWeightKg: derivedVgm,
+    freeTimeHoursRemaining: isClosed ? 0 : liveRisk.remainingHours,
+    riskLevel: isClosed ? 'Safe' : liveRisk.riskLevel,
   };
 });

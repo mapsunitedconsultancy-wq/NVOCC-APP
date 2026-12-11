@@ -22,12 +22,14 @@ import {
 } from 'lucide-react';
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc } = useApp();
+  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, showToast, setActiveView, setViewParam, setActivePrintDoc } = useApp();
 
   const [selectedIgm, setSelectedIgm] = useState<IgmRecord | null>(null);
   const [activeTab, setActiveTab] = useState<'vessels' | 'upload' | 'notices'>('vessels');
   const [searchQuery, setSearchQuery] = useState('');
   const [uploadText, setUploadText] = useState('');
+  const [manualIgmNumber, setManualIgmNumber] = useState('');
+  const [manualIgmDate, setManualIgmDate] = useState('');
   const [isAiParsing, setIsAiParsing] = useState(false);
 
   // Filtered IGM records
@@ -37,49 +39,95 @@ export const ImportManifestPage: React.FC = () => {
     r.lineIgmNumber.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
+  // Dynamic KPIs
+  const avgMatchPct = igmRecords.length > 0
+    ? Number((igmRecords.reduce((s, r) => s + (r.matchPercentage || 0), 0) / igmRecords.length).toFixed(1))
+    : 0;
+  const iecRedFlagCount = igmRecords.reduce(
+    (s, r) => s + (r.consignments || []).filter(c => !c.isIecVerified).length,
+    0
+  );
+  const noticesDispatchedCount = igmRecords.reduce(
+    (s, r) => s + (r.consignments || []).filter(c => c.arrivalNoticeSent).length,
+    0
+  );
+
   const handleSimulateAiParse = () => {
     if (!uploadText.trim()) {
       showToast('error', 'Manifest Content Required', 'Paste agent manifest email body or EDI data.');
       return;
     }
+
+    const igmNum = manualIgmNumber.trim();
+    const igmDt = manualIgmDate.trim();
+    // AN2: Check uniqueness of IGM Number + Date for non-empty values
+    if (igmNum) {
+      const duplicate = igmRecords.find(
+        r => r.lineIgmNumber.toUpperCase() === igmNum.toUpperCase() && (!igmDt || r.lineIgmDate === igmDt)
+      );
+      if (duplicate) {
+        showToast('error', 'Duplicate IGM Number Blocked', `Line IGM #${igmNum} is already filed against vessel ${duplicate.vesselVoyage}.`);
+        return;
+      }
+    }
+
     setIsAiParsing(true);
     setTimeout(() => {
       setIsAiParsing(false);
+      const pick = (re: RegExp) => uploadText.match(re)?.[1]?.trim() || '';
+      const vesselVoy = pick(/(?:vessel\s*\/?\s*voyage|vessel)\s*[:\-]\s*(.+)/i) || 'UNSPECIFIED VESSEL / PENDING';
+      const [vesselNamePart, voyPart] = vesselVoy.split('/').map(s => s.trim());
+      const etaParsed = pick(/eta\s*[:\-]\s*(.+)/i) || 'TBD';
+      const hblParsed = pick(/hbl\s*(?:no|#)?\s*[:\-]\s*([A-Z0-9\-/]+)/i);
+      const mblParsed = pick(/mbl\s*(?:no|#)?\s*[:\-]\s*([A-Z0-9\-/]+)/i);
+      const shipperParsed = pick(/shipper\s*[:\-]\s*(.+)/i) || 'NOT FOUND IN TEXT';
+      const consigneeParsed = pick(/consignee\s*[:\-]\s*(.+)/i) || 'NOT FOUND IN TEXT';
+      const gstinParsed = pick(/gstin\s*[:\-]\s*([0-9A-Z]{15})/i);
+      const iecParsed = pick(/iec\s*[:\-]\s*([0-9A-Z]{10})/i);
+      const cargoParsed = pick(/(?:cargo|commodity)\s*[:\-]\s*(.+)/i) || 'REVIEW REQUIRED';
+      const cntMatch = uploadText.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/);
+
+      // IGM1 & IGM2: Reconcile strictly against real local mbls & hbls (never invent 100% matched or Active IEC!)
+      const matchesMbl = Boolean(mblParsed && mbls.some(m => m.mblNumber.toUpperCase() === mblParsed.toUpperCase()));
+      const matchesHbl = Boolean(hblParsed && hbls.some(h => h.hblNumber.toUpperCase() === hblParsed.toUpperCase()));
+      const lineMatched = matchesMbl || matchesHbl;
+      const matchPct = lineMatched ? 100 : (hblParsed || mblParsed ? 50 : 0);
+
       const newIgm: IgmRecord = {
         id: 'igm-' + Date.now(),
-        vesselVoyage: 'MSC JADE / 439W',
-        vesselName: 'MSC JADE',
-        voyageNumber: '439W',
-        agentOrigin: 'Trans-Oceanic Freight GmbH (Hamburg)',
-        eta: '30-10-2026',
-        hblCount: 4,
-        lineIgmNumber: '249110',
-        lineIgmDate: '24-10-2026',
-        itemNumber: '018',
-        status: 'Full',
-        matchPercentage: 100,
-        discrepanciesCount: 0,
+        vesselVoyage: vesselVoy,
+        vesselName: vesselNamePart || vesselVoy,
+        voyageNumber: voyPart || '',
+        agentOrigin: pick(/agent\s*[:\-]\s*(.+)/i) || 'Overseas Agent (Manual Entry)',
+        eta: etaParsed,
+        hblCount: hblParsed ? 1 : 0,
+        lineIgmNumber: igmNum || 'PENDING-IGM-NO',
+        lineIgmDate: igmDt || '',
+        itemNumber: pick(/item\s*(?:no|#)?\s*[:\-]\s*(\d+)/i) || '001',
+        status: lineMatched ? 'Reconciled' : 'Pending Review',
+        matchPercentage: matchPct,
+        discrepanciesCount: lineMatched ? 0 : 1,
         consignments: [
           {
-            id: 'c-new-01',
-            hblNumber: 'LCMUNHAM2600299',
-            mblNumber: 'MEDUMUN991040',
-            shipper: 'HENKEL AG & CO KGAA',
-            consignee: 'KUTCH CHEMICAL INDUSTRIES LTD',
-            consigneeGstin: '24AAACK1122C1Z4',
-            consigneeIec: '0308001294',
-            isIecVerified: true,
-            containerNumber: 'MSCU7710924',
-            sealNumber: 'MSC88192',
+            id: 'c-new-' + Date.now(),
+            hblNumber: hblParsed || 'UNMATCHED-HBL',
+            mblNumber: mblParsed || 'UNMATCHED-MBL',
+            shipper: shipperParsed,
+            consignee: consigneeParsed,
+            consigneeGstin: gstinParsed || '',
+            consigneeIec: iecParsed || '',
+            isIecVerified: false, // Never auto-mark ICEGATE/DGFT IEC verified from client string
+            containerNumber: cntMatch?.[0] || '',
+            sealNumber: '',
             sizeType: '40HC',
-            cargoDescription: 'INDUSTRIAL ADHESIVES AND SURFACTANTS',
-            grossWeightKg: 24500,
-            packageCount: '80 DRUMS',
-            lineMatched: true,
+            cargoDescription: cargoParsed,
+            grossWeightKg: 0,
+            packageCount: 'REVIEW',
+            lineMatched,
             arrivalNoticeSent: false,
             doStatus: 'Not Requested',
             cfsName: 'MUNDRA CFS, MUNDRA',
-            chargesEstimateINR: 42000
+            chargesEstimateINR: 0
           }
         ]
       };
@@ -87,8 +135,16 @@ export const ImportManifestPage: React.FC = () => {
       setSelectedIgm(newIgm);
       setActiveTab('vessels');
       setUploadText('');
-      showToast('success', 'Gemini AI Manifest Extraction Complete', 'Structured 4 HBLs with automated GSTIN & IEC lookup.');
-    }, 1200);
+      setManualIgmNumber('');
+      setManualIgmDate('');
+      showToast(
+        lineMatched ? 'success' : 'warning',
+        'Manifest Extracted from Source Text',
+        lineMatched
+          ? 'Matched against recorded MBL/HBL master register. Verify IEC & Customs IGM # manually.'
+          : 'No matching MBL/HBL found in local register — flagged for manual review (IEC unverified).'
+      );
+    }, 300);
   };
 
   const handleSendNotices = (igm: IgmRecord) => {
@@ -157,19 +213,19 @@ export const ImportManifestPage: React.FC = () => {
               <CheckCircle2 className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-emerald-400 font-mono">94.8%</span>
-          <span className="text-[11px] text-emerald-300/80 block mt-1">Auto-reconciled with carrier</span>
+          <span className="text-2xl font-black text-emerald-400 font-mono">{avgMatchPct}%</span>
+          <span className="text-[11px] text-emerald-300/80 block mt-1">Matched against MBL/HBL records</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">IEC Red Flags</span>
+            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">IEC Review Needed</span>
             <span className="p-1.5 rounded-lg bg-rose-950/60 text-rose-400">
               <AlertTriangle className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-rose-400 font-mono">1</span>
-          <span className="text-[11px] text-rose-300/80 block mt-1">Unregistered Importer IEC</span>
+          <span className="text-2xl font-black text-rose-400 font-mono">{iecRedFlagCount}</span>
+          <span className="text-[11px] text-rose-300/80 block mt-1">Unverified importer IEC records</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -179,7 +235,7 @@ export const ImportManifestPage: React.FC = () => {
               <Send className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-teal-400 font-mono">28</span>
+          <span className="text-2xl font-black text-teal-400 font-mono">{noticesDispatchedCount}</span>
           <span className="text-[11px] text-[#A8A299] block mt-1">WhatsApp & Email Arrival Alerts</span>
         </div>
       </div>
@@ -205,6 +261,27 @@ export const ImportManifestPage: React.FC = () => {
           </div>
 
           <div className="space-y-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-xs font-semibold text-[#A8A299] block mb-1">Line IGM Number (Customs Filing — Optional)</label>
+                <input
+                  type="text"
+                  value={manualIgmNumber}
+                  onChange={e => setManualIgmNumber(e.target.value)}
+                  placeholder="Enter unique IGM # if allotted by Customs"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-xs font-semibold text-[#A8A299] block mb-1">Line IGM Date (Optional)</label>
+                <input
+                  type="date"
+                  value={manualIgmDate}
+                  onChange={e => setManualIgmDate(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6]"
+                />
+              </div>
+            </div>
             <label className="text-xs font-semibold text-[#A8A299] block">
               Paste Agent Manifest Content or CSV Rows:
             </label>
