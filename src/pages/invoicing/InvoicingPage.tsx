@@ -2,17 +2,18 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Invoice } from '../../types';
 import { formatINR } from '../../utils/formatters';
-import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye } from 'lucide-react';
+import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2 } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
-import { formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
+import { calculateInvoiceAging, formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
+import { validateGSTIN } from '../../utils/validators';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, setActivePrintDoc, showToast, sendMessage, viewParam, setViewParam, setActiveView, firmDetails } = useApp();
+  const { invoices, recordPayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -36,30 +37,50 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     }
   }, [viewParam, exactInvoiceMatch]);
 
-  // Record payment modal
+  // Record payment modal & cancellation modal
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payMode, setPayMode] = useState('RTGS / NEFT');
   const [payRef, setPayRef] = useState('');
+  const [cancelTargetInvoice, setCancelTargetInvoice] = useState<Invoice | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+
+  const getInvAging = (inv: Invoice) =>
+    calculateInvoiceAging(
+      inv.dueDate,
+      inv.status === 'Paid' || inv.status === 'Cancelled' || inv.invoiceType === 'Credit Note'
+    );
 
   const filteredInvoices = invoices.filter(inv => {
     const matchSearch =
       inv.invoiceNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
       inv.billToPartyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (inv.shipmentId && inv.shipmentId.toLowerCase().includes(searchTerm.toLowerCase()));
-    const matchStatus = statusFilter === 'all' || inv.status.toLowerCase() === statusFilter.toLowerCase();
+    const invAging = getInvAging(inv);
+    const derivedOverdue = inv.status === 'Overdue' || (inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && invAging.daysOverdue > 0);
+    const matchStatus =
+      statusFilter === 'all' ||
+      inv.status.toLowerCase() === statusFilter.toLowerCase() ||
+      (statusFilter.toLowerCase() === 'overdue' && derivedOverdue);
     return matchSearch && matchStatus;
   });
 
-  // Aging summary
-  const totalReceivables = invoices.reduce((sum, inv) => sum + inv.balanceDue, 0);
-  const totalCollected = invoices.reduce((sum, inv) => sum + (inv.amountPaid || 0), 0);
-  const overdue30 = invoices.filter(inv => inv.status === 'Overdue').reduce((sum, inv) => sum + inv.balanceDue, 0);
+  // Aging summary (INV1, INV2): exclude Cancelled & Credit Notes from collections and compute dynamic aging buckets
+  const activeNonCnInvoices = invoices.filter(
+    inv => inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note'
+  );
+  const totalReceivables = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.balanceDue || 0), 0);
+  const totalCollected = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.amountPaid || 0), 0);
+  const overdueInvoices = activeNonCnInvoices.filter(
+    inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid' && getInvAging(inv).daysOverdue > 0
+  );
+  const totalOverdueAmount = overdueInvoices.reduce((sum, inv) => sum + Math.max(0, inv.balanceDue || 0), 0);
+  const overdueAccountCount = new Set(overdueInvoices.map(inv => inv.billToPartyName)).size;
 
   const handleOpenPayment = (inv: Invoice) => {
     setSelectedInvoice(inv);
     setPayAmount(inv.balanceDue);
-    setPayRef(`HDFC-${Math.floor(100000 + Math.random() * 900000)}`);
+    setPayRef('');
   };
 
   const handleConfirmPayment = () => {
@@ -68,25 +89,58 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     setSelectedInvoice(null);
   };
 
+  const handleConfirmCancel = () => {
+    if (!cancelTargetInvoice) return;
+    if (!cancelReason.trim()) {
+      showToast('error', 'Reason Required', 'Enter a cancellation reason for the GST audit trail.');
+      return;
+    }
+    cancelInvoice(cancelTargetInvoice.id, cancelReason.trim());
+    setCancelTargetInvoice(null);
+    setCancelReason('');
+  };
+
+  const handleCreateCn = (inv: Invoice) => {
+    createCreditNote(inv.id, inv.grandTotal, `Credit Note against ${inv.invoiceNumber}`);
+  };
+
   const [waReminderInvoice, setWaReminderInvoice] = useState<Invoice | null>(null);
 
   const handleSendReminder = (inv: Invoice) => {
     setWaReminderInvoice(inv);
   };
 
-  // Official Indian GST Portal GSTR-1 B2B Format CSV Exporter
+  // Official Indian GST Portal GSTR-1 B2B Format CSV Exporter (CSV1: Requires valid Firm GSTIN)
   const exportGstr1Csv = () => {
+    const firmGstinCheck = validateGSTIN(firmDetails?.gstin || '');
+    if (!firmGstinCheck.isValid) {
+      showToast(
+        'error',
+        'Firm GSTIN Missing or Invalid',
+        'Configure a valid 15-character GSTIN in Tenant Settings before exporting GSTR-1.'
+      );
+      return;
+    }
+    const exportable = invoices.filter(inv => inv.status !== 'Cancelled');
+    if (exportable.length === 0) {
+      showToast('warning', 'No Active Invoices', 'There are no active invoices to export.');
+      return;
+    }
+
     const headers = 'GSTIN/UIN of Recipient,Receiver Name,Invoice Number,Invoice Date,Invoice Value,Place Of Supply,Reverse Charge,Applicable % of Tax Rate,Invoice Type,E-Commerce GSTIN,Rate,Taxable Value,Cess Amount\n';
-    const rows = invoices.map(inv => {
-      const gstin = inv.billToGstin || '24AABCK1234D1Z5';
+    const rows = exportable.map(inv => {
+      const gstin = (inv.billToGstin || '').trim();
       const receiver = inv.billToPartyName.replace(/"/g, '""');
       const invNo = inv.invoiceNumber;
       const invDate = inv.invoiceDate;
       const invVal = inv.grandTotal;
-      const pos = inv.placeOfSupply ? inv.placeOfSupply.slice(0, 2) : '24';
-      const rate = inv.lineItems && inv.lineItems[0] ? inv.lineItems[0].gstRate : 18;
+      const pos = inv.placeOfSupply ? inv.placeOfSupply.slice(0, 2) : (firmDetails?.gstin?.slice(0, 2) || '24');
+      const rate = inv.lineItems && inv.lineItems.length > 0
+        ? Math.max(...inv.lineItems.map(li => Number(li.gstRate || 0)))
+        : (inv.isExport ? 0 : 18);
       const taxable = inv.subtotal;
-      return `"${gstin}","${receiver}","${invNo}","${invDate}","${invVal}","${pos}","N","","Regular B2B","","${rate}","${taxable}","0"`;
+      const invTypeLabel = inv.invoiceType === 'Credit Note' ? 'Credit/Debit Note' : inv.isExport ? 'Export With/Without Pay (LUT)' : 'Regular B2B';
+      return `"${gstin}","${receiver}","${invNo}","${invDate}","${invVal}","${pos}","${inv.isReverseCharge ? 'Y' : 'N'}","","${invTypeLabel}","","${rate}","${taxable}","0"`;
     }).join('\n');
 
     const blob = new Blob([headers + rows], { type: 'text/csv' });
@@ -95,7 +149,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     a.href = url;
     a.download = `GSTR-1_B2B_Returns_${getSystemDateISO().slice(0, 7)}.csv`;
     a.click();
-    showToast('success', 'GSTR-1 B2B Return Exported', 'Compliant with GST Portal Offline Tool schema.');
+    showToast('success', 'GSTR-1 B2B Return Exported', `${exportable.length} active records exported for GST Portal offline tool.`);
   };
 
   return (
@@ -142,7 +196,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   Open Shipment ({exactInvoiceMatch.shipmentId})
                 </button>
               )}
-              {exactInvoiceMatch.status !== 'Paid' && (
+              {exactInvoiceMatch.status !== 'Paid' && exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Credit Note' && (
                 <>
                   <button
                     onClick={() => handleSendReminder(exactInvoiceMatch)}
@@ -157,7 +211,23 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   >
                     Record Payment
                   </button>
+                  <button
+                    onClick={() => { setCancelTargetInvoice(exactInvoiceMatch); setCancelReason(''); }}
+                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800 font-semibold"
+                  >
+                    <Ban className="w-3.5 h-3.5" />
+                    Cancel
+                  </button>
                 </>
+              )}
+              {exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Credit Note' && (
+                <button
+                  onClick={() => handleCreateCn(exactInvoiceMatch)}
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-950/70 hover:bg-purple-900 text-purple-300 border border-purple-800 font-semibold"
+                >
+                  <FileMinus2 className="w-3.5 h-3.5" />
+                  Issue Credit Note
+                </button>
               )}
               <button
                 onClick={() => setActivePrintDoc({ type: 'INVOICE', data: exactInvoiceMatch })}
@@ -173,7 +243,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Billed To Party</span>
               <p className="font-bold text-sm text-[#F4EFE6]">{exactInvoiceMatch.billToPartyName}</p>
-              <p className="font-mono text-[#A8A299]">GSTIN: {exactInvoiceMatch.billToGstin || '24AABCK1234D1Z5'}</p>
+              <p className="font-mono text-[#A8A299]">GSTIN: {exactInvoiceMatch.billToGstin || '—'}</p>
               <p className="text-[#A8A299]">Place of Supply: {exactInvoiceMatch.placeOfSupply || '24 — Gujarat'}</p>
             </div>
 
@@ -282,15 +352,17 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         </div>
 
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-rose-800/50">
-          <span className="text-[10px] font-bold text-rose-300 uppercase tracking-wider">Overdue (30+ Days Aging)</span>
-          <p className="text-xl font-bold font-mono text-rose-200 mt-1">{formatINR(overdue30)}</p>
-          <p className="text-[10px] text-rose-300/80 mt-0.5">Priority collection list (5 accounts)</p>
+          <span className="text-[10px] font-bold text-rose-300 uppercase tracking-wider">Overdue Receivables (Past Due)</span>
+          <p className="text-xl font-bold font-mono text-rose-200 mt-1">{formatINR(totalOverdueAmount)}</p>
+          <p className="text-[10px] text-rose-300/80 mt-0.5">
+            {overdueInvoices.length} overdue invoice(s) across {overdueAccountCount} account(s)
+          </p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-emerald-800/50">
-          <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider">Total Realized Collections</span>
+          <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider">Total Realized Collections (Excl. CN)</span>
           <p className="text-xl font-bold font-mono text-emerald-300 mt-1">{formatINR(totalCollected)}</p>
-          <p className="text-[10px] text-emerald-400/80 mt-0.5">Reconciled via bank feeds</p>
+          <p className="text-[10px] text-emerald-400/80 mt-0.5">Recorded invoice receipts</p>
         </div>
       </div>
 
@@ -428,9 +500,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 {filteredInvoices
-                  .filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid')
+                  .filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note')
                   .sort((a, b) => (b.balanceDue || 0) - (a.balanceDue || 0))
-                  .map(inv => (
+                  .map(inv => {
+                    const invAging = getInvAging(inv);
+                    return (
                     <tr key={`out-${inv.id}`} className="hover:bg-[#16263F]/40">
                       <td className="p-3 font-sans font-semibold text-[#F4EFE6]">{inv.billToPartyName}</td>
                       <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
@@ -438,9 +512,13 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       <td className="p-3 text-right font-bold text-rose-300">{formatINR(Math.round(inv.balanceDue))}</td>
                       <td className="p-3 font-sans">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                          inv.status === 'Overdue' ? 'bg-rose-950 text-rose-300 border border-rose-800' : 'bg-amber-950 text-amber-300 border border-amber-800'
+                          invAging.daysOverdue > 30
+                            ? 'bg-rose-950 text-rose-300 border border-rose-800'
+                            : invAging.daysOverdue > 0
+                            ? 'bg-amber-950 text-amber-300 border border-amber-700'
+                            : 'bg-sky-950 text-sky-300 border border-sky-800'
                         }`}>
-                          {inv.status === 'Overdue' ? '30+ Days Overdue' : 'Current Open'}
+                          {invAging.daysOverdue > 0 ? `${invAging.agingBucket} Days Overdue (${invAging.daysOverdue}d)` : 'Current Open'}
                         </span>
                       </td>
                       <td className="p-3 text-right font-sans">
@@ -452,7 +530,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                         </button>
                       </td>
                     </tr>
-                  ))}
+                  );})}
               </tbody>
             </table>
           </div>
@@ -547,7 +625,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
-                      {inv.status !== 'Paid' && (
+                      {inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && (
                         <>
                           <button
                             onClick={() => handleSendReminder(inv)}
@@ -562,7 +640,23 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           >
                             Record Pay
                           </button>
+                          <button
+                            onClick={() => { setCancelTargetInvoice(inv); setCancelReason(''); }}
+                            className="p-1.5 rounded bg-rose-950/70 text-rose-300 hover:bg-rose-900 border border-rose-800/70 shrink-0"
+                            title="Cancel Invoice (with Audit Reason)"
+                          >
+                            <Ban className="w-3.5 h-3.5" />
+                          </button>
                         </>
+                      )}
+                      {inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && (
+                        <button
+                          onClick={() => handleCreateCn(inv)}
+                          className="p-1.5 rounded bg-purple-950/70 text-purple-300 hover:bg-purple-900 border border-purple-800/70 shrink-0"
+                          title="Issue GST Credit Note"
+                        >
+                          <FileMinus2 className="w-3.5 h-3.5" />
+                        </button>
                       )}
 
                       <button
@@ -645,14 +739,57 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         </Modal>
       )}
 
+      {/* Cancel Invoice Modal (I7) */}
+      {cancelTargetInvoice && (
+        <Modal
+          isOpen={true}
+          onClose={() => setCancelTargetInvoice(null)}
+          title={`Cancel Invoice ${cancelTargetInvoice.invoiceNumber}`}
+          subtitle={`Party: ${cancelTargetInvoice.billToPartyName} • Total: ${formatINR(cancelTargetInvoice.grandTotal)}`}
+          maxWidth="md"
+        >
+          <div className="space-y-3 text-xs">
+            <p className="text-amber-300 bg-amber-950/40 border border-amber-700/40 rounded-lg p-2.5">
+              Cancelling retains the FY sequential invoice number in the audit ledger with zero open balance (`Cancelled`), or use Credit Note for post-GSTR-1 adjustments.
+            </p>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Cancellation Reason *</label>
+              <textarea
+                rows={3}
+                value={cancelReason}
+                onChange={e => setCancelReason(e.target.value)}
+                placeholder="e.g. Incorrect consignee billing / duplicate draft before GSTR-1 filing"
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button
+                type="button"
+                onClick={() => setCancelTargetInvoice(null)}
+                className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]"
+              >
+                Keep Invoice
+              </button>
+              <button
+                type="button"
+                onClick={handleConfirmCancel}
+                className="px-4 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold"
+              >
+                Confirm Cancellation
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* WhatsApp Payment Reminder Preview Modal */}
       {waReminderInvoice && (
         <WhatsAppPreviewModal
           isOpen={true}
           onClose={() => setWaReminderInvoice(null)}
           recipientName={waReminderInvoice.billToPartyName}
-          phoneNumber="+91 98250 12345"
-          defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}. Pay instantly via UPI: ${firmDetails?.bankAccounts?.[0]?.upiId || 'mapsfreight@hdfcbank'} or ${firmDetails?.bankAccounts?.[0]?.bankName || 'HDFC Bank'} RTGS.\n\n${firmDetails?.legalName || 'MAPS NVOCC App'}, Gandhidham`}
+          phoneNumber=""
+          defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}.${firmDetails?.bankAccounts?.[0]?.upiId ? ` Pay via UPI: ${firmDetails.bankAccounts[0].upiId}` : ''}${firmDetails?.bankAccounts?.[0]?.bankName ? ` or ${firmDetails.bankAccounts[0].bankName} RTGS.` : '.'}\n\n${firmDetails?.legalName || firmDetails?.tradeName || ''}`}
           shipmentId={waReminderInvoice.shipmentId}
           docTitle={`Tax Invoice ${waReminderInvoice.invoiceNumber}`}
         />

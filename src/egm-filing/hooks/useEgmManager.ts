@@ -20,13 +20,31 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
     onFilingsChange
   } = options;
 
-  const [filings, setFilings] = useState<EgmFiling[]>(initialFilings);
+  const [rawFilings, setRawFilings] = useState<EgmFiling[]>(initialFilings);
 
   useEffect(() => {
     if (options.initialFilings) {
-      setFilings(options.initialFilings);
+      setRawFilings(options.initialFilings);
     }
   }, [options.initialFilings]);
+
+  // G1: Always compute EGM filing deadlines & urgency against live server/IST system clock
+  const filings = useMemo(() => {
+    return rawFilings.map(f => {
+      if (f.status !== 'Draft') {
+        return { ...f, hoursRemaining: 0, isDeadlineUrgent: false };
+      }
+      const liveDeadline = calculateDeadlineInfo(f.sailedDate);
+      return {
+        ...f,
+        filingDeadline: liveDeadline.deadlineStr,
+        hoursRemaining: liveDeadline.hoursRemaining,
+        isDeadlineUrgent: liveDeadline.isUrgent,
+      };
+    });
+  }, [rawFilings]);
+
+  const setFilings = setRawFilings;
   const [consignments, setConsignments] = useState<Record<string, EgmConsignmentDetail>>(initialConsignments);
   const [selectedFilingId, setSelectedFilingId] = useState<string | null>(null);
   const [activeTab, setActiveTab] = useState<'pending' | 'filed' | 'amendments'>('pending');

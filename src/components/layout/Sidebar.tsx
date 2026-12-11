@@ -195,7 +195,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           icon: FileSpreadsheet,
           badge: '.xlsx',
           badgeColor: 'emerald',
-          tooltip: 'Terminal Departure Report (Seafox ONBOARD LIST .xlsx)',
+          tooltip: 'Terminal Departure Report (ONBOARD LIST .xlsx)',
           roles: ['super_admin', 'operations']
         },
         {
@@ -706,7 +706,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <div className="flex items-center gap-1.5 min-w-0">
                 <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
                 <span className="truncate font-medium text-[#F4EFE6]">
-                  EDI & Ports Live
+                  Workspace Active (Manual / Ready)
                 </span>
               </div>
               <span className="text-[10px] font-mono text-[#6E6A64]">

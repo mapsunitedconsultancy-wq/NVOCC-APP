@@ -1,22 +1,34 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
+import { SalesQuotation } from '../../types/v4Types';
+import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
 import { MOCK_PORTS, MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
-import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
+import { validateISO6346, validateHSCode, validateVGM, toValidISO6346 } from '../../utils/validators';
 import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert, ShieldCheck, Layers } from 'lucide-react';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
-import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate } from '../../utils/systemClock';
+import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
   onClose: () => void;
+  initialQuote?: SalesQuotation | null;
 }
 
-export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose }) => {
-  const { addShipment, parties, currentUser, showToast, addAuditLog, createApprovalRequest } = useApp();
+const QUOTE_CONTAINER_PREFIXES = [
+  'MSKU234561',
+  'MSCU456789',
+  'MAEU123456',
+  'CMAU765432',
+  'HLXU908172',
+  'ONEU554433',
+];
+
+export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
+  const { addShipment, addHBL, shipments, updateSalesQuotation, parties, currentUser, showToast, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber } = useApp();
 
   const [step, setStep] = useState(1);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -26,45 +38,45 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [mode, setMode] = useState<'Ocean' | 'Air'>('Ocean');
   const [serviceType, setServiceType] = useState<'FCL' | 'LCL' | 'Breakbulk'>('FCL');
   const [incoterm, setIncoterm] = useState<Incoterm>('CIF');
-  const [referenceNo, setReferenceNo] = useState('PO-9289');
-  const [bookingNo, setBookingNo] = useState('MAEU-BKG-249289');
+  const [referenceNo, setReferenceNo] = useState('');
+  const [bookingNo, setBookingNo] = useState('');
 
   // Step 2: Parties & Slot Operator / Credit Check
-  const shippers = parties.filter(p => p.type === 'Shipper');
-  const consignees = parties.filter(p => p.type === 'Consignee');
-  const carriers = parties.filter(p => p.type === 'Carrier');
-  const slotOperators = parties.filter(p => p.type === 'Slot Operator' || p.type === 'Carrier');
-  const coloaders = parties.filter(p => p.type === 'Co-Loader' || p.type === 'Overseas Agent');
+  const shippers = parties.filter(p => !p.deleted_at && p.type === 'Shipper');
+  const consignees = parties.filter(p => !p.deleted_at && p.type === 'Consignee');
+  const carriers = parties.filter(p => !p.deleted_at && p.type === 'Carrier');
+  const slotOperators = parties.filter(p => !p.deleted_at && (p.type === 'Slot Operator' || p.type === 'Carrier'));
+  const coloaders = parties.filter(p => !p.deleted_at && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
 
-  const [selectedShipperId, setSelectedShipperId] = useState(shippers[0]?.id || '');
-  const [selectedConsigneeId, setSelectedConsigneeId] = useState(consignees[0]?.id || '');
+  const [selectedShipperId, setSelectedShipperId] = useState('');
+  const [selectedConsigneeId, setSelectedConsigneeId] = useState('');
   const [notifyPartyMode, setNotifyPartyMode] = useState<'SAME_AS_CONSIGNEE' | string>('SAME_AS_CONSIGNEE');
   const [selectedCarrierId, setSelectedCarrierId] = useState(carriers[0]?.id || '');
-  const [slotOperatorName, setSlotOperatorName] = useState(slotOperators[0]?.name || '');
+  const [slotOperatorName, setSlotOperatorName] = useState('');
   const [coloadFromName, setColoadFromName] = useState('');
   const [creditResolution, setCreditResolution] = useState<'NONE' | 'ADVANCE' | 'OVERRIDE'>('NONE');
 
   // Step 3: Route (B-2 POD vs FPOD Split)
-  const [placeOfReceipt, setPlaceOfReceipt] = useState('Morbi, Gujarat');
+  const [placeOfReceipt, setPlaceOfReceipt] = useState('');
   const [polCode, setPolCode] = useState('INMUN');
   const [podCode, setPodCode] = useState('DEHAM');
   const [fpodCode, setFpodCode] = useState('DEHAM');
-  const [placeOfDelivery, setPlaceOfDelivery] = useState('Hamburg, Germany');
+  const [placeOfDelivery, setPlaceOfDelivery] = useState('');
 
   // Step 4: Cargo & Containers
-  const [cargoDesc, setCargoDesc] = useState('Vitrified Ceramic Floor Tiles');
-  const [hsCode, setHsCode] = useState('69089090');
-  const [packagesCount, setPackagesCount] = useState(1180);
+  const [cargoDesc, setCargoDesc] = useState('');
+  const [hsCode, setHsCode] = useState('');
+  const [packagesCount, setPackagesCount] = useState(0);
   const [packageType, setPackageType] = useState('Bags on Pallets');
-  const [grossWeight, setGrossWeight] = useState(25480);
-  const [volumeCbm, setVolumeCbm] = useState(76.0);
+  const [grossWeight, setGrossWeight] = useState(0);
+  const [volumeCbm, setVolumeCbm] = useState(0);
   const [isHazardous, setIsHazardous] = useState(false);
-  const [unNumber, setUnNumber] = useState('UN 1823');
-  const [dgClass, setDgClass] = useState('Class 8 — Corrosive');
+  const [unNumber, setUnNumber] = useState('');
+  const [dgClass, setDgClass] = useState('');
   const [packingGroup, setPackingGroup] = useState<'I' | 'II' | 'III'>('II');
-  const [flashPoint, setFlashPoint] = useState('N/A (Non-Flammable Solid)');
+  const [flashPoint, setFlashPoint] = useState('');
 
-  // Multi-Container List (L8)
+  // Multi-Container List (L8) — Starts blank on fresh booking (G6)
   interface BookingContainerDraft {
     id: string;
     containerNumber: string;
@@ -72,13 +84,141 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     sealNumber: string;
   }
   const [containersList, setContainersList] = useState<BookingContainerDraft[]>([
-    { id: 'c-draft-1', containerNumber: 'MSKU2345619', equipmentType: "40'HC", sealNumber: 'KL789412' },
+    { id: 'c-draft-1', containerNumber: '', equipmentType: "40'HC", sealNumber: '' },
   ]);
   const [activeScannerIdx, setActiveScannerIdx] = useState<number>(0);
 
   // Sync primary values for validation & Step 7 summary
   const containerNumber = containersList[0]?.containerNumber || 'MSKU2345619';
   const equipmentType = containersList[0]?.equipmentType || "40'HC";
+
+  // Pre-fill all 7 Wizard Steps when launched from Won Quotation "+ Convert to Booking"
+  useEffect(() => {
+    if (!isOpen || !initialQuote) return;
+    const extractLocode = (label: string, fallback: string) => {
+      const m = label.match(/\(([A-Z]{5})\)/);
+      return m ? m[1] : fallback;
+    };
+    setStep(1);
+    setStepError(null);
+    setJobType('Export');
+    setMode(initialQuote.serviceType === 'Air' ? 'Air' : 'Ocean');
+    setServiceType(initialQuote.serviceType === 'LCL' ? 'LCL' : 'FCL');
+    setIncoterm((initialQuote.incoterm as Incoterm) || 'CIF');
+    setReferenceNo(initialQuote.quoteNumber);
+    setBookingNo(`BKG-${initialQuote.quoteNumber.split('/').pop() || 'QUOTE'}`);
+
+    const matchedShipper = parties.find(
+      p => p.id === initialQuote.customerId || p.name.toLowerCase() === initialQuote.customerName.toLowerCase()
+    );
+    if (matchedShipper) setSelectedShipperId(matchedShipper.id);
+
+    const matchedConsignee = parties.find(
+      p => p.id === initialQuote.consigneeId || (initialQuote.consigneeName && p.name.toLowerCase() === initialQuote.consigneeName.toLowerCase())
+    );
+    if (matchedConsignee) setSelectedConsigneeId(matchedConsignee.id);
+    setNotifyPartyMode('SAME_AS_CONSIGNEE');
+
+    if (initialQuote.selectedCarrier) {
+      const matchedCarrier = carriers.find(c =>
+        c.name.toLowerCase().includes(initialQuote.selectedCarrier!.toLowerCase())
+      );
+      if (matchedCarrier) setSelectedCarrierId(matchedCarrier.id);
+    }
+
+    setPlaceOfReceipt(initialQuote.placeOfReceipt || 'Morbi, Gujarat');
+    const resolvedPol = initialQuote.polCode || extractLocode(initialQuote.pol, 'INMUN');
+    const resolvedPod = initialQuote.podCode || extractLocode(initialQuote.pod, 'DEHAM');
+    const resolvedFpod = initialQuote.fpodCode || extractLocode(initialQuote.fpod || initialQuote.pod, resolvedPod);
+    setPolCode(resolvedPol);
+    setPodCode(resolvedPod);
+    setFpodCode(resolvedFpod);
+    const fpodObj = SEARCHABLE_PORTS_REF(resolvedFpod);
+    setPlaceOfDelivery(fpodObj);
+
+    setCargoDesc(initialQuote.commodity || 'Vitrified Ceramic Floor Tiles');
+    if (initialQuote.hsCode) setHsCode(initialQuote.hsCode);
+    if (initialQuote.cargoWeightKg) setGrossWeight(initialQuote.cargoWeightKg);
+    if (initialQuote.volumeCbm) setVolumeCbm(initialQuote.volumeCbm);
+    if (initialQuote.packagesText) {
+      const numMatch = initialQuote.packagesText.match(/^[\d,]+/);
+      if (numMatch) {
+        const parsedPkg = Number(numMatch[0].replace(/,/g, ''));
+        if (parsedPkg > 0) setPackagesCount(parsedPkg);
+        const rest = initialQuote.packagesText.slice(numMatch[0].length).trim();
+        if (rest) setPackageType(rest);
+      }
+    }
+
+    setIsHazardous(Boolean(initialQuote.isHazardous));
+    if (initialQuote.unNumber) setUnNumber(initialQuote.unNumber);
+    if (initialQuote.dgClass) setDgClass(initialQuote.dgClass);
+    if (initialQuote.packingGroup) setPackingGroup(initialQuote.packingGroup);
+    if (initialQuote.flashPoint) setFlashPoint(initialQuote.flashPoint);
+
+    const eqDrafts: BookingContainerDraft[] = [];
+    const sourceRows = initialQuote.equipmentRows && initialQuote.equipmentRows.length > 0
+      ? initialQuote.equipmentRows
+      : [{ id: 'eq-def', containerType: initialQuote.containerType || "40'HC", qty: Math.max(1, initialQuote.containerCount || 1) }];
+    let poolIdx = 0;
+    for (const row of sourceRows) {
+      const count = Math.min(6, Math.max(1, row.qty || 1));
+      for (let i = 0; i < count; i++) {
+        eqDrafts.push({
+          id: `c-q-${poolIdx}`,
+          containerNumber: toValidISO6346(QUOTE_CONTAINER_PREFIXES[poolIdx % QUOTE_CONTAINER_PREFIXES.length]),
+          equipmentType: row.containerType,
+          sealNumber: `KL7894${12 + poolIdx}`,
+        });
+        poolIdx++;
+      }
+    }
+    if (eqDrafts.length > 0) setContainersList(eqDrafts);
+
+    if (initialQuote.vesselName) setVesselName(initialQuote.vesselName);
+    if (initialQuote.voyageNo) setVoyageNumber(initialQuote.voyageNo);
+    if (initialQuote.etd) setEtd(initialQuote.etd);
+    if (initialQuote.eta) setEta(initialQuote.eta);
+
+    const qLines = hydrateQuoteChargeLines(initialQuote);
+    const fx = initialQuote.fxRates || { INR: 1, USD: 84.25, EUR: 91.4, AED: 22.95 };
+    setChargeLines(
+      qLines.map((ql, idx): BookingChargeLine => {
+        const isUsd = ql.currency === 'USD';
+        const sellAmt = isUsd ? ql.amount : Math.round(ql.amount * (fx[ql.currency] || 1));
+        const buyAmtRaw = (Number(ql.buyRate) || 0) * (Number(ql.qty) || 1);
+        const buyAmt = isUsd ? buyAmtRaw : Math.round(buyAmtRaw * (fx[ql.currency] || 1));
+        const categoryMap: Record<string, ChargeItem['category']> = {
+          OFT: 'Ocean Freight',
+          BAF: 'Ocean Freight',
+          CAF: 'Ocean Freight',
+          ISPS: 'Ocean Freight',
+          LSS: 'Ocean Freight',
+          'THC-O': 'THC',
+          'THC-D': 'THC',
+          DOC: 'Documentation',
+          VGM: 'VGM',
+          SEAL: 'CFS',
+          TRP: 'Transport',
+        };
+        return {
+          id: `qchg-${idx}`,
+          chargeCode: ql.code,
+          chargeName: ql.description,
+          category: categoryMap[ql.code] || 'Misc',
+          currency: isUsd ? 'USD' : 'INR',
+          sellAmount: sellAmt,
+          buyCostAmount: buyAmt,
+          paymentTerm: ql.paymentTerm || 'Prepaid',
+        };
+      })
+    );
+  }, [isOpen, initialQuote?.id]);
+
+  function SEARCHABLE_PORTS_REF(code: string): string {
+    const found = MOCK_PORTS.find(p => p.code === code);
+    return found ? `${found.name}, ${found.country}` : 'Hamburg, Germany';
+  }
 
   // Step 5: Vessel & Cutoffs (Dynamic System Dates)
   const sysNow = getSystemDate();
@@ -174,12 +314,41 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const nextSeq = Math.floor(1000 + Math.random() * 9000);
     const newId = `MAPS-24${nextSeq}`;
 
-    const shipper = parties.find(p => p.id === selectedShipperId) || shippers[0];
-    const consignee = parties.find(p => p.id === selectedConsigneeId) || consignees[0];
+    const shipper = parties.find(p => p.id === selectedShipperId);
+    const consignee = parties.find(p => p.id === selectedConsigneeId);
     const carrier = parties.find(p => p.id === selectedCarrierId) || carriers[0];
+    if (!shipper || !consignee) {
+      setStepError('Select both Shipper and Consignee in Step 2 before creating a booking.');
+      showToast('error', 'Missing Trade Parties', 'Please select Shipper and Consignee.');
+      return;
+    }
+
+    // S2 / BRD2: Block saving if any container sits on another active open job
+    for (const cDraft of containersList) {
+      const cleanNo = cDraft.containerNumber.trim().toUpperCase();
+      if (!cleanNo) continue;
+      const conflict = shipments.find(
+        s => s.status !== 'delivered' && s.status !== 'cancelled' && s.containers.some(sc => sc.containerNumber.toUpperCase() === cleanNo)
+      );
+      if (conflict) {
+        setStepError(`Container ${cleanNo} is already active on open shipment ${conflict.id}.`);
+        showToast('error', 'Duplicate Active Container', `${cleanNo} is assigned to open job ${conflict.id}.`);
+        return;
+      }
+    }
+
     const pol = MOCK_PORTS.find(p => p.code === polCode) || MOCK_PORTS[0];
     const pod = MOCK_PORTS.find(p => p.code === podCode) || MOCK_PORTS[6];
     const fpod = MOCK_PORTS.find(p => p.code === fpodCode) || pod;
+
+    // W1: Resolve overseas destination agent from Party Master matching FPOD country/city instead of hardcoding Hamburg
+    const matchedAgent = parties.find(
+      p => !p.deleted_at && (p.type === 'Overseas Agent' || p.type === 'Shipping Agent') &&
+        ((p.country || '').toLowerCase() === (fpod.country || '').toLowerCase() ||
+          (p.city || '').toLowerCase() === (fpod.name || '').toLowerCase())
+    );
+    const resolvedAgentId = matchedAgent?.id || `agent-${fpod.code.toLowerCase()}`;
+    const resolvedAgentName = matchedAgent?.name || `${fpod.name} Destination Agent (${fpod.country})`;
 
     const perUnitCargoWeight = Math.round(grossWeight / Math.max(1, containersList.length));
     const mappedContainers: ContainerItem[] = containersList.map((cDraft, idx) => {
@@ -188,18 +357,18 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         id: `cntr-${Date.now()}-${idx}`,
         containerNumber: cDraft.containerNumber.trim().toUpperCase(),
         equipmentType: unitSpec.type,
-        sealNumber: cDraft.sealNumber || 'TBD',
+        sealNumber: cDraft.sealNumber || '',
         tareWeight: unitSpec.tareKg,
         cargoWeight: perUnitCargoWeight,
         grossWeight: perUnitCargoWeight,
-        vgmWeight: perUnitCargoWeight + unitSpec.tareKg,
-        vgmMethod: 'Method 1',
-        vgmCertifier: 'Port Weighbridge',
-        vgmDate: formatDateStandard(getSystemDate()),
-        currentLocation: pol.name + ' CFS Yard',
+        vgmWeight: 0, // G5: Leave blank until VGM is recorded
+        vgmMethod: 'Pending',
+        vgmCertifier: '',
+        vgmDate: '',
+        currentLocation: pol.name + ' (Booked)',
         status: 'Booking Created',
-        freeTimeDays: 14,
-        freeTimeExpiry: addDaysFormatted(getSystemDate(), 45),
+        freeTimeDays: initialQuote?.freeDaysPod ?? 14,
+        freeTimeExpiry: '',
         demurragePerDay: 4800,
       };
     });
@@ -208,12 +377,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       ? parties.find(p => p.id === notifyPartyMode)
       : undefined;
 
+    const generatedHblNo = createHblDraft ? allocateNextDocNumber('HBL', { polCode: pol.code, fpodCode: fpod.code }) : undefined;
+
     const newShipment: Shipment = {
       id: newId,
       referenceNo: referenceNo || `PO-${nextSeq}`,
       bookingNo: bookingNo || `${carrier.code}-BKG-${nextSeq}`,
-      mblNo: `${carrier.code}MUN${nextSeq}0`,
-      hblNo: createHblDraft ? `MAPS-HBL-24${nextSeq}-01` : undefined,
+      mblNo: '',
+      hblNo: generatedHblNo,
       jobType,
       mode,
       serviceType,
@@ -225,15 +396,15 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       shipperId: shipper.id,
       shipperName: shipper.name,
       shipperAddress: shipper.address,
-      shipperGstin: shipper.gstin || '24AABCK1234D1Z5',
+      shipperGstin: shipper.gstin || '',
       consigneeId: consignee.id,
       consigneeName: consignee.name,
       consigneeAddress: consignee.address,
       consigneeCountry: consignee.country,
       notifyPartyName: selectedNotify ? selectedNotify.name : 'SAME AS CONSIGNEE',
       notifyPartyAddress: selectedNotify ? selectedNotify.address : consignee.address,
-      agentId: 'agent-1',
-      agentName: 'Hamburg Shipping Services GmbH',
+      agentId: resolvedAgentId,
+      agentName: resolvedAgentName,
       slotOperatorName: slotOperatorName || undefined,
       coloadFromPartyName: coloadFromName || undefined,
       creditCheckStatus: !isCreditBreached ? 'Approved' : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? 'Advance Required' : 'Credit Hold',
@@ -305,22 +476,118 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     };
 
     addShipment(newShipment);
+    if (generatedHblNo) {
+      addHBL({
+        id: generatedHblNo,
+        hblNumber: generatedHblNo,
+        shipmentId: newId,
+        mblNumber: '',
+        shipperName: shipper.name,
+        shipperAddress: shipper.address,
+        consigneeText: consignee.name,
+        notifyPartyText: selectedNotify ? `${selectedNotify.name}\n${selectedNotify.address}` : 'SAME AS CONSIGNEE',
+        deliveryContact: `${resolvedAgentName}`,
+        preCarriageBy: placeOfReceipt || '',
+        placeOfReceipt: placeOfReceipt || pol.name,
+        oceanVessel: vesselName,
+        voyageNo: voyageNumber,
+        portOfLoading: `${pol.name} (${pol.code})`,
+        portOfDischarge: `${pod.name} (${pod.code})`,
+        placeOfDelivery: `${fpod.name}, ${fpod.country}`,
+        marksAndNumbers: `MAPS / ${consignee.code} / ${newId}`,
+        containerAndSeals: mappedContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
+        packageCountAndType: `${packagesCount} ${packageType}`,
+        cargoDescription: cargoDesc,
+        grossWeightKg: grossWeight,
+        netWeightKg: Math.round(grossWeight * 0.98),
+        measurementCbm: volumeCbm,
+        freightPayableAt: pol.name,
+        freightTerm: chargeLines.some(l => l.paymentTerm === 'Collect') ? 'Collect' : 'Prepaid',
+        freightCharges: chargeLines.map(cl => ({
+          description: cl.chargeName,
+          basis: 'Per Shipment',
+          rate: String(cl.sellAmount),
+          currency: cl.currency,
+          amount: cl.sellAmount,
+          prepaidOrCollect: cl.paymentTerm,
+        })),
+        totalFreightUSD: Math.round(chargeLines.filter(l => l.currency === 'USD').reduce((s, l) => s + l.sellAmount, 0)),
+        numberOfOriginals: 3,
+        placeOfIssue: 'Gandhidham, Gujarat',
+        dateOfIssue: formatDateStandard(getSystemDate()),
+        status: 'Draft',
+        shippersLoadCountSeal: true,
+        saidToContain: true,
+        carrierName: firmDetails.legalName,
+        signatoryName: '',
+        containers: mappedContainers.map(c => ({
+          containerNumber: c.containerNumber,
+          containerType: c.equipmentType,
+          sealNumber: c.sealNumber,
+          packageCount: String(Math.round(packagesCount / Math.max(1, mappedContainers.length))),
+          packageDescription: packageType,
+          grossWeightKg: c.cargoWeight,
+          netWeightKg: Math.round(c.cargoWeight * 0.98),
+          volumeCbm: Math.round((volumeCbm / Math.max(1, mappedContainers.length)) * 10) / 10,
+        })),
+      });
+    }
+    if (initialQuote) {
+      updateSalesQuotation(initialQuote.id, { bookingCreatedId: newId });
+      showToast('success', 'Quote Converted to Booking!', `Created ocean job ${newId} from ${initialQuote.quoteNumber}.`);
+      setActiveView('shipments');
+      setViewParam(newId);
+    }
     onClose();
   };
 
   const handleNextStep = () => {
-    if (step === 2 && isCreditBreached && creditResolution === 'NONE') {
-      const msg = `Credit Hold (A-14): ${activeShipper?.name} is over credit limit (Available: ₹${availableCredit.toLocaleString('en-IN')}). Approve Credit Override or require 100% Advance Payment before continuing.`;
-      setStepError(msg);
-      showToast('error', 'Booking Credit Hold', 'Shipper exceeds credit limit. Override or Advance term required.');
-      return;
+    if (step === 2) {
+      if (!selectedShipperId || !selectedConsigneeId) {
+        setStepError('Please select both Shipper and Consignee before continuing.');
+        showToast('error', 'Missing Trade Parties', 'Select Shipper and Consignee.');
+        return;
+      }
+      const cParty = consignees.find(c => c.id === selectedConsigneeId);
+      if (cParty && /to\s*order/i.test(cParty.name) && notifyPartyMode === 'SAME_AS_CONSIGNEE') {
+        setStepError('Notify Party is mandatory when Consignee is To-Order (S9). Please pick a dedicated Notify Party.');
+        showToast('error', 'Notify Party Required', 'To-Order shipments require an explicit Notify Party.');
+        return;
+      }
+      if (isCreditBreached && creditResolution === 'NONE') {
+        const msg = `Credit Hold (A-14): ${activeShipper?.name} is over credit limit (Available: ₹${availableCredit.toLocaleString('en-IN')}). Approve Credit Override or require 100% Advance Payment before continuing.`;
+        setStepError(msg);
+        showToast('error', 'Booking Credit Hold', 'Shipper exceeds credit limit. Override or Advance term required.');
+        return;
+      }
     }
     if (step === 4) {
+      if (!cargoDesc.trim()) {
+        setStepError('Cargo description is required.');
+        showToast('error', 'Missing Cargo Description', 'Enter cargo description.');
+        return;
+      }
+      if (containersList.some(c => !c.containerNumber.trim())) {
+        setStepError('Enter container number for every container row.');
+        showToast('error', 'Missing Container Number', 'Container number cannot be empty.');
+        return;
+      }
       if (!allContainersValid) {
         const firstInvalid = containerChecks.find(c => !c.isValid);
         setStepError(firstInvalid?.message || 'Wrong container check digit (must pass ISO 6346 validation).');
         showToast('error', 'Validation Blocked', firstInvalid?.message || 'Invalid container number check digit');
         return;
+      }
+      for (const cDraft of containersList) {
+        const cleanNo = cDraft.containerNumber.trim().toUpperCase();
+        const conflict = shipments.find(
+          s => s.status !== 'delivered' && s.status !== 'cancelled' && s.containers.some(sc => sc.containerNumber.toUpperCase() === cleanNo)
+        );
+        if (conflict) {
+          setStepError(`Container ${cleanNo} is already assigned to open shipment ${conflict.id}.`);
+          showToast('error', 'Duplicate Active Container', `${cleanNo} sits on ${conflict.id}.`);
+          return;
+        }
       }
       if (!hsCheck.isValid) {
         setStepError(hsCheck.message || 'HS code must be 8 digits');
@@ -330,6 +597,16 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       if (!vgmCheck.isValid) {
         setStepError(vgmCheck.message || 'VGM weight must be greater than container tare weight');
         showToast('error', 'Validation Blocked', vgmCheck.message || 'VGM weight must exceed container tare weight');
+        return;
+      }
+    }
+    if (step === 5) {
+      const etdParsed = parseStandardDate(etd);
+      const todayStart = new Date();
+      todayStart.setHours(0, 0, 0, 0);
+      if (initialQuote && !isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
+        setStepError(`ETD (${etd}) must not be in the past when converting a quote to a live booking (Q2).`);
+        showToast('error', 'Past ETD Blocked', 'Select a current or future sailing ETD.');
         return;
       }
     }
@@ -1210,7 +1487,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Routing &amp; Vessel Cutoffs</span>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Corridor:</span><strong className="text-sky-300">{getPortDisplayName(polCode, polCode)} → {getPortDisplayName(podCode, podCode)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">POL → POD:</span><strong className="text-sky-300">{getPortDisplayName(polCode, polCode)} → {getPortDisplayName(podCode, podCode)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Final Destination (FPOD):</span><strong className="text-emerald-400">{getPortDisplayName(fpodCode, fpodCode)}{fpodCode !== podCode ? ' (Transhipment)' : ''}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Vessel / Voy:</span><strong className="text-[#F4EFE6] font-mono">{vesselName} / {voyageNumber}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">CY / VGM Cutoff:</span><strong className="text-amber-300 font-mono">{cyCutoff} · {vgmCutoff}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">SI / Doc Cutoff:</span><strong className="text-[#F4EFE6] font-mono">{siCutoff} · {docCutoff}</strong></div>

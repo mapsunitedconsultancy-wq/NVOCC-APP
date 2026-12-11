@@ -22,7 +22,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { approvalRequests, decideApprovalRequest, currentUser } = useApp();
+  const { approvalRequests, decideApprovalRequest, currentUser, showToast } = useApp();
 
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [filterRole, setFilterRole] = useState<'ALL' | 'MINE'>('MINE');
@@ -37,9 +37,17 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
     return true;
   });
 
-  const handleDecide = (id: string, status: 'Approved' | 'Rejected') => {
-    const notes = decisionNotes[id] || (status === 'Approved' ? 'Authorized per policy' : 'Rejected due to credit/pricing parameters');
-    decideApprovalRequest(id, status, notes);
+  const handleDecide = (req: ApprovalRequest, status: 'Approved' | 'Rejected') => {
+    if (currentUser.role !== 'super_admin' && req.requiredRole !== currentUser.role) {
+      showToast(
+        'error',
+        'Insufficient Approver Privileges',
+        `Request "${req.ruleTitle}" requires role ${req.requiredRole.toUpperCase()} (current role: ${currentUser.role.toUpperCase()}).`
+      );
+      return;
+    }
+    const notes = decisionNotes[req.id] || (status === 'Approved' ? 'Authorized per policy' : 'Rejected due to credit/pricing parameters');
+    decideApprovalRequest(req.id, status, notes);
   };
 
   return (
@@ -154,13 +162,13 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                   />
                   <div className="flex items-center gap-2 self-end sm:self-auto">
                     <button
-                      onClick={() => handleDecide(req.id, 'Rejected')}
+                      onClick={() => handleDecide(req, 'Rejected')}
                       className="px-3.5 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold text-xs transition-colors"
                     >
                       Reject
                     </button>
                     <button
-                      onClick={() => handleDecide(req.id, 'Approved')}
+                      onClick={() => handleDecide(req, 'Approved')}
                       className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-sm"
                     >
                       Approve &amp; Release

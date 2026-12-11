@@ -26,39 +26,87 @@ export function getSystemDate(): Date {
   return new Date();
 }
 
-/**
- * Formats any Date or date string as local YYYY-MM-DD (no UTC timezone drift)
- */
-export function getSystemDateISO(dateInput?: string | Date | null): string {
-  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
-  if (isNaN(d.getTime())) {
-    const now = getSystemDate();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+function getIstDateParts(date: Date): {
+  year: number;
+  monthIndex: number;
+  day: number;
+  hour: number;
+  minute: number;
+  second: number;
+  weekday: number;
+} {
+  try {
+    const parts = new Intl.DateTimeFormat('en-US', {
+      timeZone: 'Asia/Kolkata',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+      hour: '2-digit',
+      minute: '2-digit',
+      second: '2-digit',
+      hour12: false,
+      weekday: 'short',
+    }).formatToParts(date);
+    const map: Record<string, string> = {};
+    for (const p of parts) {
+      if (p.type !== 'literal') map[p.type] = p.value;
+    }
+    const dayMap: Record<string, number> = { Sun: 0, Mon: 1, Tue: 2, Wed: 3, Thu: 4, Fri: 5, Sat: 6 };
+    const hr = parseInt(map.hour || '0', 10);
+    return {
+      year: parseInt(map.year || String(date.getFullYear()), 10),
+      monthIndex: parseInt(map.month || String(date.getMonth() + 1), 10) - 1,
+      day: parseInt(map.day || String(date.getDate()), 10),
+      hour: hr === 24 ? 0 : hr,
+      minute: parseInt(map.minute || '0', 10),
+      second: parseInt(map.second || '0', 10),
+      weekday: dayMap[map.weekday || 'Sun'] ?? date.getDay(),
+    };
+  } catch {
+    return {
+      year: date.getFullYear(),
+      monthIndex: date.getMonth(),
+      day: date.getDate(),
+      hour: date.getHours(),
+      minute: date.getMinutes(),
+      second: date.getSeconds(),
+      weekday: date.getDay(),
+    };
   }
-  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
 /**
- * Formats local time as HH:MM or HH:MM:SS
+ * Formats any Date or date string as IST YYYY-MM-DD
+ */
+export function getSystemDateISO(dateInput?: string | Date | null): string {
+  const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
+  const safe = isNaN(d.getTime()) ? getSystemDate() : d;
+  const ist = getIstDateParts(safe);
+  return `${ist.year}-${String(ist.monthIndex + 1).padStart(2, '0')}-${String(ist.day).padStart(2, '0')}`;
+}
+
+/**
+ * Formats IST time as HH:MM or HH:MM:SS
  */
 export function formatSystemTime(dateInput?: Date | string | null, includeSeconds: boolean = false): string {
   const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
   const safe = isNaN(d.getTime()) ? getSystemDate() : d;
-  const hh = String(safe.getHours()).padStart(2, '0');
-  const mm = String(safe.getMinutes()).padStart(2, '0');
+  const ist = getIstDateParts(safe);
+  const hh = String(ist.hour).padStart(2, '0');
+  const mm = String(ist.minute).padStart(2, '0');
   if (!includeSeconds) return `${hh}:${mm}`;
-  const ss = String(safe.getSeconds()).padStart(2, '0');
+  const ss = String(ist.second).padStart(2, '0');
   return `${hh}:${mm}:${ss}`;
 }
 
 /**
- * Formats local date and time as "DD MMM YYYY HH:MM" (e.g. "01 Dec 2026 22:35")
+ * Formats IST date and time as "DD MMM YYYY HH:MM" (e.g. "12 Dec 2026 00:45 IST")
  */
 export function formatSystemTimestamp(dateInput?: Date | string | null, includeSeconds: boolean = false): string {
   const d = dateInput ? parseStandardDate(dateInput) : getSystemDate();
   const safe = isNaN(d.getTime()) ? getSystemDate() : d;
   const datePart = formatDateStandard(safe).replace(/-/g, ' ');
-  return `${datePart} ${formatSystemTime(safe, includeSeconds)}`;
+  return `${datePart} ${formatSystemTime(safe, includeSeconds)} IST`;
 }
 
 /**
@@ -93,13 +141,18 @@ export function getCurrentMonthName(dateInput?: Date | string | null): string {
  */
 export function formatDateStandard(dateInput?: string | Date | null): string {
   if (!dateInput) return '';
+  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput.trim())) {
+    const [y, m, d] = dateInput.trim().split('-').map(Number);
+    return `${String(d).padStart(2, '0')}-${MONTH_NAMES[m - 1]}-${y}`;
+  }
   const d = typeof dateInput === 'string' ? parseStandardDate(dateInput) : dateInput;
   if (isNaN(d.getTime())) {
     return String(dateInput);
   }
-  const day = String(d.getDate()).padStart(2, '0');
-  const month = MONTH_NAMES[d.getMonth()];
-  const year = d.getFullYear();
+  const ist = getIstDateParts(d);
+  const day = String(ist.day).padStart(2, '0');
+  const month = MONTH_NAMES[ist.monthIndex];
+  const year = ist.year;
   return `${day}-${month}-${year}`;
 }
 
@@ -109,10 +162,11 @@ export function formatDateStandard(dateInput?: string | Date | null): string {
 export function formatFullDate(dateInput?: string | Date | null): string {
   const d = dateInput ? (typeof dateInput === 'string' ? parseStandardDate(dateInput) : dateInput) : getSystemDate();
   if (isNaN(d.getTime())) return '';
-  const dayName = DAY_NAMES[d.getDay()];
-  const day = d.getDate();
-  const monthName = FULL_MONTH_NAMES[d.getMonth()];
-  const year = d.getFullYear();
+  const ist = getIstDateParts(d);
+  const dayName = DAY_NAMES[ist.weekday];
+  const day = ist.day;
+  const monthName = FULL_MONTH_NAMES[ist.monthIndex];
+  const year = ist.year;
   return `${dayName}, ${day} ${monthName} ${year}`;
 }
 
@@ -162,10 +216,10 @@ export function parseStandardDate(input: string | Date): Date {
 }
 
 /**
- * Returns dynamic day greeting based on local hour
+ * Returns dynamic day greeting based on IST hour (Asia/Kolkata)
  */
 export function getTimeOfDayGreeting(): string {
-  const hour = getSystemDate().getHours();
+  const hour = getIstDateParts(getSystemDate()).hour;
   if (hour < 12) return 'Good morning';
   if (hour < 17) return 'Good afternoon';
   return 'Good evening';
@@ -347,7 +401,7 @@ export function calculateJourneyProgress(
 export function calculateInvoiceAging(dueDateInput: string | Date, isPaid: boolean = false): {
   isOverdue: boolean;
   daysOverdue: number;
-  agingBucket: 'Current' | '1-15' | '16-30' | '31-60' | '60+';
+  agingBucket: 'Current' | '0-30' | '31-60' | '61-90' | '90+';
   computedStatus: 'Paid' | 'Overdue' | 'Issued';
 } {
   if (isPaid) {
@@ -383,11 +437,11 @@ export function calculateInvoiceAging(dueDateInput: string | Date, isPaid: boole
     };
   }
 
-  let agingBucket: '1-15' | '16-30' | '31-60' | '60+';
-  if (daysOverdue <= 15) agingBucket = '1-15';
-  else if (daysOverdue <= 30) agingBucket = '16-30';
+  let agingBucket: '0-30' | '31-60' | '61-90' | '90+';
+  if (daysOverdue <= 30) agingBucket = '0-30';
   else if (daysOverdue <= 60) agingBucket = '31-60';
-  else agingBucket = '60+';
+  else if (daysOverdue <= 90) agingBucket = '61-90';
+  else agingBucket = '90+';
 
   return {
     isOverdue: true,

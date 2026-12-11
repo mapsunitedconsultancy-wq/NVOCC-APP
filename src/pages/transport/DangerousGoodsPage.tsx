@@ -19,12 +19,14 @@ import {
 } from 'lucide-react';
 
 export const DangerousGoodsPage: React.FC = () => {
-  const { dgShipments, addDgShipment, updateDgShipment, showToast, setActivePrintDoc } = useApp();
+  const { dgShipments, addDgShipment, updateDgShipment, currentUser, addAuditLog, showToast, setActivePrintDoc } = useApp();
 
   const [activeTab, setActiveTab] = useState<'shipments' | 'un_lookup' | 'segregation' | 'dgd_builder'>('shipments');
   const [searchQuery, setSearchQuery] = useState('');
   const [unSearch, setUnSearch] = useState('');
   const [selectedDg, setSelectedDg] = useState<DangerousGoodsItem | null>(null);
+  const [approvalTarget, setApprovalTarget] = useState<DangerousGoodsItem | null>(null);
+  const [approvalRefInput, setApprovalRefInput] = useState('');
 
   // Segregation checker inputs
   const [itemA, setItemA] = useState('UN1789'); // Hydrochloric Acid (Class 8 Acid)
@@ -323,20 +325,21 @@ export const DangerousGoodsPage: React.FC = () => {
                       {!item.carrierApprovalRef && (
                         <button
                           onClick={() => {
-                            updateDgShipment(item.id, {
-                              carrierApprovalRef: 'MAEU-DG-MUN-2026-99124',
-                              status: 'Carrier Approved'
-                            });
-                            showToast(
-                              'success',
-                              'Carrier Approval Recorded',
-                              'Approval Ref MAEU-DG-MUN-2026-99124 attached. Loading gate now UNLOCKED.'
-                            );
+                            if (!['super_admin', 'operations'].includes(currentUser.role)) {
+                              showToast(
+                                'error',
+                                'Hazmat Role Required',
+                                `Role "${currentUser.role}" cannot authorize DG carrier approvals. Assign to Operations / Hazmat Officer.`
+                              );
+                              return;
+                            }
+                            setApprovalTarget(item);
+                            setApprovalRefInput('');
                           }}
                           className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-400 border border-[#26395A]"
-                          title="Authorize carrier approval"
+                          title="Record shipping line DG approval reference"
                         >
-                          + Authorize
+                          + Record Line Approval
                         </button>
                       )}
 
@@ -613,14 +616,82 @@ export const DangerousGoodsPage: React.FC = () => {
               >
                 Cancel
               </button>
-              <button
-                type="submit"
-                className="px-5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
-              >
-                Generate DGD &amp; Submit to Carrier
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
+                >
+                  Generate DGD &amp; Submit to Carrier
+                </button>
+              </div>
+            </form>
+          </div>
+        )}
+
+      {/* Carrier DG Approval Reference Modal (DG1) */}
+      {approvalTarget && (
+        <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl w-full max-w-md p-5 space-y-4 shadow-2xl text-xs">
+            <div className="flex justify-between items-center pb-2 border-b border-[#1C2D4A]">
+              <h3 className="font-bold text-sm text-[#F4EFE6]">Record Carrier Hazmat Approval</h3>
+              <button type="button" onClick={() => setApprovalTarget(null)} className="text-[#A8A299] hover:text-[#F4EFE6]">
+                <X className="w-4 h-4" />
               </button>
             </div>
-          </form>
+            <p className="text-[#A8A299]">
+              HBL: <strong className="text-[#E88B2A] font-mono">{approvalTarget.hblNumber}</strong> • {approvalTarget.unNumber} ({approvalTarget.properShippingName})
+            </p>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Unique Carrier Approval Reference *</label>
+              <input
+                type="text"
+                value={approvalRefInput}
+                onChange={e => setApprovalRefInput(e.target.value.toUpperCase())}
+                placeholder="e.g. MSC-DG-2026-88412"
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 font-mono font-bold text-[#F4EFE6]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button
+                type="button"
+                onClick={() => setApprovalTarget(null)}
+                className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const refClean = approvalRefInput.trim().toUpperCase();
+                  if (!refClean) {
+                    showToast('error', 'Approval Ref Required', 'Enter the exact written approval reference from the ocean carrier.');
+                    return;
+                  }
+                  const duplicate = dgShipments.some(
+                    d => d.id !== approvalTarget.id && (d.carrierApprovalRef || '').toUpperCase() === refClean
+                  );
+                  if (duplicate) {
+                    showToast('error', 'Duplicate Approval Ref', `Reference ${refClean} is already assigned to another DG shipment.`);
+                    return;
+                  }
+                  updateDgShipment(approvalTarget.id, {
+                    carrierApprovalRef: refClean,
+                    status: 'Carrier Approved'
+                  });
+                  addAuditLog(
+                    'Recorded DG Carrier Approval',
+                    'Dangerous Goods',
+                    approvalTarget.hblNumber,
+                    `Carrier Ref ${refClean} logged by ${currentUser.name} (${currentUser.role})`
+                  );
+                  showToast('success', 'Carrier Approval Recorded', `Ref ${refClean} linked to ${approvalTarget.hblNumber}.`);
+                  setApprovalTarget(null);
+                }}
+                className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold"
+              >
+                Save Line Approval
+              </button>
+            </div>
+          </div>
         </div>
       )}
     </div>

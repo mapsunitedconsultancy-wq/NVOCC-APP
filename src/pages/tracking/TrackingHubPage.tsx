@@ -73,7 +73,7 @@ export const TrackingHubPage: React.FC = () => {
           onChange={e => setStatusFilter(e.target.value)}
           className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
         >
-          <option value="all">All Live Milestones</option>
+          <option value="all">All Recorded Milestones</option>
           <option value="booked">Booked</option>
           <option value="loaded">Loaded</option>
           <option value="on_vessel">On Vessel</option>

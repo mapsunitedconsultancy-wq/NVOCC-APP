@@ -22,6 +22,7 @@ export const ShippingInstructionsPage: React.FC = () => {
   const {
     shippingInstructions,
     addShippingInstruction,
+    updateShippingInstruction,
     convertSiToHblDraft,
     showToast,
     setActiveView
@@ -45,30 +46,105 @@ export const ShippingInstructionsPage: React.FC = () => {
     return matchChannel && matchQuery;
   });
 
-  const handleSimulateGeminiParse = (si: ShippingInstruction) => {
-    showToast('info', 'Gemini AI Extracting SI', 'Running multimodal entity parsing on shipping document...');
-    setTimeout(() => {
-      setSelectedSi({
-        ...si,
-        status: 'Parsed',
-        parsingConfidence: 96,
-        parsedData: {
-          shipperName: si.parsedData.shipperName || 'KRISHNA CERAMICS MORBI',
-          consigneeName: si.parsedData.consigneeName || 'TO ORDER OF EMIRATES NBD BANK DUBAI',
-          pol: si.parsedData.pol || 'MUNDRA, INDIA',
-          pod: si.parsedData.pod || 'JEBEL ALI, UAE',
-          cargoDescription: si.parsedData.cargoDescription || 'INDIAN VITRIFIED TILES 600X600',
-          hsCode: si.parsedData.hsCode || '69072100',
-          packageCount: si.parsedData.packageCount || '1800 BOXES',
-          grossWeightKg: si.parsedData.grossWeightKg || 54200
-        }
-      });
-      showToast('success', 'SI Extracted', 'Entities parsed with 96% confidence score.');
-    }, 700);
+  // Deterministic source-only parser (SI1: never invents entities absent from rawContent)
+  const parseRawSiContent = (raw: string, existing?: ShippingInstruction['parsedData']): NonNullable<ShippingInstruction['parsedData']> => {
+    const pick = (re: RegExp) => {
+      const m = raw.match(re);
+      return m?.[1]?.trim() || '';
+    };
+    const shipper = pick(/(?:shipper|exporter)\s*[:\-]\s*(.+)/i) || existing?.shipperName || '';
+    const consignee = pick(/(?:consignee|buyer)\s*[:\-]\s*(.+)/i) || existing?.consigneeName || '';
+    const pol = pick(/(?:pol|port\s*of\s*loading|loading\s*port)\s*[:\-]\s*(.+)/i) || existing?.pol || '';
+    const pod = pick(/(?:pod|port\s*of\s*discharge|discharge\s*port|destination)\s*[:\-]\s*(.+)/i) || existing?.pod || '';
+    const cargo = pick(/(?:cargo|commodity|goods|description)\s*[:\-]\s*(.+)/i) || existing?.cargoDescription || '';
+    const hs = pick(/(?:hs\s*code|hsn|itc\s*hs)\s*[:\-]?\s*(\d{4,8})/i) || existing?.hsCode || '';
+    const pkgs = pick(/(?:packages|pkgs|packing|boxes|cartons)\s*[:\-]\s*(.+)/i) || existing?.packageCount || '';
+    const wtMatch = raw.match(/(?:gross\s*(?:wt|weight)|weight)\s*[:\-]?\s*([\d,\.]+)\s*(?:kg|kgs|mt)?/i);
+    const parsedWt = wtMatch ? Math.round(Number(wtMatch[1].replace(/,/g, ''))) : (existing?.grossWeightKg || 0);
+    const cntMatches = Array.from(new Set(raw.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/g) || []));
+    const parsedCnts = cntMatches.length > 0
+      ? cntMatches.map(c => ({ containerNumber: c, sizeType: "40'HC", sealNumber: '' }))
+      : (existing?.containers || []);
+
+    return {
+      shipperName: shipper || undefined,
+      consigneeName: consignee || undefined,
+      pol: pol || undefined,
+      pod: pod || undefined,
+      cargoDescription: cargo || undefined,
+      hsCode: hs || undefined,
+      packageCount: pkgs || undefined,
+      grossWeightKg: parsedWt > 0 ? parsedWt : undefined,
+      containers: parsedCnts.length > 0 ? parsedCnts : undefined,
+    };
   };
 
-  const handleCreateDraft = (siId: string) => {
-    const hblNo = convertSiToHblDraft(siId);
+  const handleSimulateGeminiParse = (si: ShippingInstruction) => {
+    const extracted = parseRawSiContent(si.rawContent || '', si.parsedData);
+    const populatedFields = [
+      extracted.shipperName,
+      extracted.consigneeName,
+      extracted.pol,
+      extracted.pod,
+      extracted.cargoDescription,
+      extracted.grossWeightKg
+    ].filter(Boolean).length;
+    const confidence = Math.round((populatedFields / 6) * 100);
+    const nextSi: ShippingInstruction = {
+      ...si,
+      status: populatedFields >= 4 ? 'Parsed' : si.status,
+      parsingConfidence: confidence,
+      parsedData: extracted
+    };
+    updateShippingInstruction(si.id, nextSi);
+    setSelectedSi(nextSi);
+    showToast(
+      populatedFields < 6 ? 'warning' : 'success',
+      `Source Text Parsed (${confidence}% Fields Matched)`,
+      populatedFields < 6
+        ? 'Fields not present in source SI were left blank for manual operator review.'
+        : 'All core SI fields matched from source text.'
+    );
+  };
+
+  const handleUpdateSelectedSiField = (field: keyof NonNullable<ShippingInstruction['parsedData']>, value: any) => {
+    if (!selectedSi) return;
+    const nextParsed = { ...selectedSi.parsedData, [field]: value };
+    const populatedFields = [
+      nextParsed.shipperName,
+      nextParsed.consigneeName,
+      nextParsed.pol,
+      nextParsed.pod,
+      nextParsed.cargoDescription,
+      nextParsed.grossWeightKg
+    ].filter(Boolean).length;
+    const nextSi: ShippingInstruction = {
+      ...selectedSi,
+      parsingConfidence: Math.round((populatedFields / 6) * 100),
+      parsedData: nextParsed
+    };
+    setSelectedSi(nextSi);
+    updateShippingInstruction(selectedSi.id, { parsedData: nextParsed, parsingConfidence: nextSi.parsingConfidence });
+  };
+
+  const handleCreateDraft = (si: ShippingInstruction) => {
+    if (si.status === 'Converted to HBL Draft') {
+      showToast('warning', 'Already Converted', `This SI already generated Draft HBL ${si.convertedHblNo || ''}.`);
+      return;
+    }
+    const missing: string[] = [];
+    if (!si.parsedData.shipperName?.trim()) missing.push('Shipper');
+    if (!si.parsedData.consigneeName?.trim()) missing.push('Consignee');
+    if (!si.parsedData.pol?.trim()) missing.push('POL');
+    if (!si.parsedData.pod?.trim()) missing.push('POD');
+    if (!si.parsedData.cargoDescription?.trim()) missing.push('Cargo Description');
+    if (!si.parsedData.grossWeightKg || si.parsedData.grossWeightKg <= 0) missing.push('Gross Weight (KG)');
+    if (missing.length > 0) {
+      showToast('error', 'Complete Mandatory SI Fields First', `Missing: ${missing.join(', ')}. Review & fill blank fields before generating Draft HBL.`);
+      return;
+    }
+    updateShippingInstruction(si.id, { parsedData: si.parsedData, status: 'Parsed' });
+    const hblNo = convertSiToHblDraft(si.id);
     if (hblNo) {
       setSelectedSi(null);
       setActiveView('hbl');
@@ -80,30 +156,33 @@ export const ShippingInstructionsPage: React.FC = () => {
       showToast('error', 'Missing Information', 'Please provide sender name and SI content.');
       return;
     }
+    const extracted = parseRawSiContent(newRawText);
+    const populatedFields = [
+      extracted.shipperName,
+      extracted.consigneeName,
+      extracted.pol,
+      extracted.pod,
+      extracted.cargoDescription,
+      extracted.grossWeightKg
+    ].filter(Boolean).length;
     const newSi: ShippingInstruction = {
       id: 'si-' + Date.now(),
-      siNumber: `SI-${newChannel.toUpperCase().slice(0, 2)}-2026-${Math.floor(100 + Math.random() * 900)}`,
+      siNumber: `SI-${newChannel.toUpperCase().slice(0, 2)}-${new Date().getFullYear()}-${String(shippingInstructions.length + 1).padStart(3, '0')}`,
       channel: newChannel,
       senderName: newSenderName,
-      senderContact: newSenderContact || '+91 98250 00000',
-      receivedAt: 'Today ' + new Date().toLocaleTimeString().slice(0, 5),
-      status: 'Parsed',
+      senderContact: newSenderContact || '',
+      receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      status: populatedFields >= 4 ? 'Parsed' : 'New',
       rawContent: newRawText,
-      parsingConfidence: 94,
-      parsedData: {
-        shipperName: newSenderName.toUpperCase(),
-        cargoDescription: 'EXPORT CONSIGNMENT (AUTO EXTRACTED)',
-        pol: 'Mundra',
-        pod: 'Jebel Ali',
-        grossWeightKg: 25000,
-        packageCount: '1 LOT'
-      }
+      parsingConfidence: Math.round((populatedFields / 6) * 100),
+      parsedData: extracted
     };
     addShippingInstruction(newSi);
     setShowNewSiModal(false);
     setNewSenderName('');
     setNewSenderContact('');
     setNewRawText('');
+    setSelectedSi(newSi);
   };
 
   return (
@@ -225,11 +304,12 @@ export const ShippingInstructionsPage: React.FC = () => {
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => handleCreateDraft(selectedSi.id)}
-                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-md shadow-emerald-600/20"
+                onClick={() => handleCreateDraft(selectedSi)}
+                disabled={selectedSi.status === 'Converted to HBL Draft'}
+                className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs shadow-md shadow-emerald-600/20"
               >
                 <CheckCircle2 className="w-4 h-4" />
-                <span>Confirm &amp; Auto-Generate Draft HBL</span>
+                <span>{selectedSi.status === 'Converted to HBL Draft' ? `Converted (${selectedSi.convertedHblNo})` : 'Confirm & Create Draft HBL'}</span>
               </button>
             </div>
           </div>
@@ -281,42 +361,93 @@ export const ShippingInstructionsPage: React.FC = () => {
                 <div className="space-y-2.5 text-xs">
                   <div className="grid grid-cols-2 gap-2">
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
-                      <span className="text-[10px] text-[#A8A299] block uppercase font-bold">Shipper / Exporter:</span>
-                      <span className="font-semibold text-[#F4EFE6] block mt-0.5">{selectedSi.parsedData.shipperName || selectedSi.senderName}</span>
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Shipper / Exporter *</label>
+                      <input
+                        type="text"
+                        value={selectedSi.parsedData.shipperName || ''}
+                        onChange={e => handleUpdateSelectedSiField('shipperName', e.target.value)}
+                        placeholder="Not found in SI — enter shipper"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-semibold text-[#F4EFE6]"
+                      />
                     </div>
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
-                      <span className="text-[10px] text-[#A8A299] block uppercase font-bold">Consignee:</span>
-                      <span className="font-semibold text-[#F4EFE6] block mt-0.5">{selectedSi.parsedData.consigneeName || 'TO ORDER'}</span>
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Consignee *</label>
+                      <input
+                        type="text"
+                        value={selectedSi.parsedData.consigneeName || ''}
+                        onChange={e => handleUpdateSelectedSiField('consigneeName', e.target.value)}
+                        placeholder="Not found in SI — enter consignee"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-semibold text-[#F4EFE6]"
+                      />
                     </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
-                      <span className="text-[10px] text-[#A8A299] block uppercase font-bold">Port of Loading:</span>
-                      <span className="font-semibold text-[#F4EFE6] block mt-0.5">{selectedSi.parsedData.pol || 'Mundra (INMUN)'}</span>
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Port of Loading *</label>
+                      <input
+                        type="text"
+                        value={selectedSi.parsedData.pol || ''}
+                        onChange={e => handleUpdateSelectedSiField('pol', e.target.value)}
+                        placeholder="Not found in SI — enter POL"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-semibold text-[#F4EFE6]"
+                      />
                     </div>
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
-                      <span className="text-[10px] text-[#A8A299] block uppercase font-bold">Port of Discharge:</span>
-                      <span className="font-semibold text-sky-400 block mt-0.5">{selectedSi.parsedData.pod || 'Jebel Ali (AEJEA)'}</span>
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Port of Discharge *</label>
+                      <input
+                        type="text"
+                        value={selectedSi.parsedData.pod || ''}
+                        onChange={e => handleUpdateSelectedSiField('pod', e.target.value)}
+                        placeholder="Not found in SI — enter POD"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-semibold text-sky-400"
+                      />
                     </div>
                   </div>
 
-                  <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
-                    <span className="text-[10px] text-[#A8A299] block uppercase font-bold">Cargo Description:</span>
-                    <span className="font-semibold text-[#F4EFE6] block mt-0.5">{selectedSi.parsedData.cargoDescription || 'VITRIFIED TILES'}</span>
-                    <span className="text-[10px] text-[#A8A299] font-mono block mt-1">HS Code: {selectedSi.parsedData.hsCode || '69072100'}</span>
+                  <div className="grid grid-cols-3 gap-2">
+                    <div className="col-span-2 bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Cargo Description *</label>
+                      <input
+                        type="text"
+                        value={selectedSi.parsedData.cargoDescription || ''}
+                        onChange={e => handleUpdateSelectedSiField('cargoDescription', e.target.value)}
+                        placeholder="Not found in SI — enter cargo description"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-semibold text-[#F4EFE6]"
+                      />
+                    </div>
+                    <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">HS Code</label>
+                      <input
+                        type="text"
+                        value={selectedSi.parsedData.hsCode || ''}
+                        onChange={e => handleUpdateSelectedSiField('hsCode', e.target.value)}
+                        placeholder="e.g. 69072100"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-mono text-[#F4EFE6]"
+                      />
+                    </div>
                   </div>
 
                   <div className="grid grid-cols-2 gap-2">
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
-                      <span className="text-[10px] text-[#A8A299] block uppercase font-bold">Gross Weight:</span>
-                      <span className="font-mono font-bold text-[#F4EFE6] block mt-0.5">
-                        {(selectedSi.parsedData.grossWeightKg || 25000).toLocaleString()} KG
-                      </span>
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Gross Weight (KG) *</label>
+                      <input
+                        type="number"
+                        value={selectedSi.parsedData.grossWeightKg || ''}
+                        onChange={e => handleUpdateSelectedSiField('grossWeightKg', Number(e.target.value))}
+                        placeholder="Missing weight"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-mono font-bold text-[#F4EFE6]"
+                      />
                     </div>
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
-                      <span className="text-[10px] text-[#A8A299] block uppercase font-bold">Packages:</span>
-                      <span className="font-semibold text-[#F4EFE6] block mt-0.5">{selectedSi.parsedData.packageCount || '1800 BOXES'}</span>
+                      <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Packages</label>
+                      <input
+                        type="text"
+                        value={selectedSi.parsedData.packageCount || ''}
+                        onChange={e => handleUpdateSelectedSiField('packageCount', e.target.value)}
+                        placeholder="Not found in SI"
+                        className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-semibold text-[#F4EFE6]"
+                      />
                     </div>
                   </div>
 
@@ -326,7 +457,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                       <div className="flex flex-wrap gap-1.5 font-mono text-[11px]">
                         {selectedSi.parsedData.containers.map((c, idx) => (
                           <span key={idx} className="px-2 py-0.5 rounded bg-[#0A1628] border border-[#26395A] text-amber-300">
-                            {c.containerNumber} ({c.sizeType}) / {c.sealNumber}
+                            {c.containerNumber} ({c.sizeType}) {c.sealNumber ? `/ ${c.sealNumber}` : ''}
                           </span>
                         ))}
                       </div>
@@ -337,10 +468,11 @@ export const ShippingInstructionsPage: React.FC = () => {
 
               <div className="mt-4 pt-3 border-t border-[#1C2D4A] flex justify-end">
                 <button
-                  onClick={() => handleCreateDraft(selectedSi.id)}
-                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+                  onClick={() => handleCreateDraft(selectedSi)}
+                  disabled={selectedSi.status === 'Converted to HBL Draft'}
+                  className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs"
                 >
-                  <span>Auto-Create HBL Draft</span>
+                  <span>{selectedSi.status === 'Converted to HBL Draft' ? `Converted (${selectedSi.convertedHblNo})` : 'Review & Create HBL Draft'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>

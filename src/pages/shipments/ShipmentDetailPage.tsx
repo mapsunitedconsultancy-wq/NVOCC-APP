@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '../../utils/formatters';
+import { computeUnifiedShipmentPnL } from '../../utils/invoiceUtils';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import {
   ArrowLeft,
@@ -44,6 +45,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     igmRecords,
     vgmDeclarations,
     vendorBills,
+    documents,
+    addDocument,
+    communications,
     setActivePrintDoc,
     setActiveView,
     setViewParam,
@@ -64,11 +68,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
   
-  // Charge add state
+  // Charge add state & ROE
   const [newChargeDesc, setNewChargeDesc] = useState('');
   const [newChargeAmount, setNewChargeAmount] = useState<number>(0);
   const [newChargeCurrency, setNewChargeCurrency] = useState<'INR' | 'USD'>('USD');
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
+  const [jobRoe, setJobRoe] = useState<number>(84.25);
+  const [manualSbNo, setManualSbNo] = useState('');
+  const [manualLeoDate, setManualLeoDate] = useState(() => getSystemDate().toISOString().slice(0, 10));
+  const [docCategoryUpload, setDocCategoryUpload] = useState<'Commercial Invoice' | 'Packing List' | 'Shipping Bill' | 'VGM Certificate' | 'HBL' | 'Customs LEO'>('Commercial Invoice');
+  const [previewDocModal, setPreviewDocModal] = useState<{ title: string; fileName: string; fileDataUrl?: string; notes?: string } | null>(null);
 
   // WhatsApp quick trigger
   const [showWhatsAppBox, setShowWhatsAppBox] = useState(false);
@@ -109,89 +118,19 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const polLabel = shortPortLabel(shipment.polName, shipment.polCode);
   const podLabel = shortPortLabel(shipment.podName, shipment.podCode);
 
-  const shipmentDocuments = isImport
-    ? [
-        {
-          title: 'Import General Manifest (IGM)',
-          category: 'IGM Filing',
-          file: `${linkedIgm?.lineIgmNumber || 'IGM-INMUN-2026-8841'}.pdf`,
-          size: '740 KB',
-          ocr: `${linkedIgm?.status || 'Filed with Customs'} • MBL ${shipment.mblNo || '—'}`
-        },
-        {
-          title: 'Customs Bill of Entry (BoE)',
-          category: 'Bill of Entry',
-          file: `ICEGATE-BOE-${shipment.referenceNo || shipment.id}.pdf`,
-          size: '1.1 MB',
-          ocr: `Out of Charge (OOC) • ${shipment.podCode || 'INMUN'}`
-        },
-        {
-          title: 'Customs Duty Assessment & TR-6 Challan',
-          category: 'Duty Assessment',
-          file: `DUTY-ASSESS-${shipment.referenceNo || shipment.id}.pdf`,
-          size: '540 KB',
-          ocr: `IGST + BCD Assessed • Verified`
-        },
-        {
-          title: 'Delivery Order (CFS / Yard Release)',
-          category: 'Delivery Order',
-          file: `${linkedDo?.doNumber || 'DO-INMUN-3632026'}.pdf`,
-          size: '610 KB',
-          ocr: linkedDo ? `${linkedDo.status} • Valid till ${linkedDo.validTillDate}` : 'Ready for Importer Release'
-        },
-        {
-          title: 'Master Bill of Lading (Carrier Copy)',
-          category: 'MBL',
-          file: `${shipment.mblNo || 'CARRIER-MBL'}.pdf`,
-          size: '890 KB',
-          ocr: `${shipment.vesselName} • ${shipment.containers.length} Box(es)`
-        }
-      ]
-    : [
-        {
-          title: 'Commercial Invoice (Shipper)',
-          category: 'Commercial Invoice',
-          file: `INV-${shipment.referenceNo || shipment.id}.pdf`,
-          size: '1.4 MB',
-          ocr: `USD 38,400 • ${shipment.grossWeight.toLocaleString('en-IN')} KG`
-        },
-        {
-          title: 'Verified Gross Mass (VGM)',
-          category: 'VGM Certificate',
-          file: `VGM-CERT-${shipment.containers[0]?.containerNumber || 'CONTAINER'}.pdf`,
-          size: '480 KB',
-          ocr: `${(shipment.containers[0]?.vgmWeight || shipment.grossWeight).toLocaleString('en-IN')} KG (Method SM1)`
-        },
-        {
-          title: 'Customs Let Export Order (LEO)',
-          category: 'Customs LEO',
-          file: `ICEGATE-LEO-${shipment.shippingBillNo || '7891234'}.pdf`,
-          size: '620 KB',
-          ocr: `SB #${shipment.shippingBillNo || '7891234'} • ${shipment.leoDate ? `Granted ${shipment.leoDate}` : 'Pending'}`
-        },
-        {
-          title: 'House Bill of Lading (Original)',
-          category: 'HBL',
-          file: `${shipment.hblNo || 'MAPS-HBL-240342-01'}.pdf`,
-          size: '890 KB',
-          ocr: '3 Originals Issued'
-        },
-        {
-          title: 'Packing List & Net Tare Sheet',
-          category: 'Packing List',
-          file: `PL-${shipment.referenceNo || shipment.id}.pdf`,
-          size: '320 KB',
-          ocr: `${shipment.packagesCount} ${shipment.packageType}`
-        }
-      ];
+  const shipmentDocuments = documents.filter(d => d.shipmentId === shipment.id);
+  const shipmentComms = communications.filter(c => c.shipmentId === shipment.id || (shipment.hblNo && c.shipmentId === shipment.hblNo));
+  const unifiedPnl = computeUnifiedShipmentPnL(shipment, vendorBills);
 
-  // Status progress pipeline
+  // Unified status progress pipeline (S3: covers sailed & transhipment consistently)
   const stages = [
     { key: 'booked', label: 'Booked' },
     { key: 'at_cfs', label: 'At CFS' },
     { key: 'at_port', label: 'Port Gate' },
     { key: 'loaded', label: 'Loaded' },
     { key: 'on_vessel', label: 'On Vessel' },
+    { key: 'sailed', label: 'Sailed' },
+    { key: 'transhipment', label: 'Transhipment' },
     { key: 'discharged', label: 'Discharged' },
     { key: 'delivered', label: 'Delivered' }
   ];
@@ -247,21 +186,41 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     showToast('success', 'Stage Advanced', `Shipment status updated to ${newStatus.toUpperCase()}`);
   };
 
-  const handleRecordLeo = (leoDateVal: string = '2026-10-19') => {
+  const handleRecordLeo = (leoDateVal: string, sbNumVal: string) => {
+    if (!sbNumVal.trim() || !leoDateVal.trim()) {
+      showToast('error', 'Missing Customs Data', 'Enter both 7-digit Shipping Bill number and LEO date.');
+      return;
+    }
     updateShipment(shipment.id, {
-      leoDate: leoDateVal,
-      shippingBillNo: shipment.shippingBillNo || '7891234',
-      shippingBillDate: shipment.shippingBillDate || '2026-10-18'
+      leoDate: leoDateVal.trim(),
+      shippingBillNo: sbNumVal.trim(),
+      shippingBillDate: shipment.shippingBillDate || leoDateVal.trim()
     });
     setLeoAlert(null);
-    showToast('success', 'LEO Date Recorded', `Let Export Order dated ${leoDateVal} linked to Shipping Bill 7891234.`);
+    showToast('success', 'LEO Recorded', `Let Export Order (${leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
   };
 
-  const handleClearLeo = () => {
-    updateShipment(shipment.id, {
-      leoDate: undefined
-    });
-    showToast('warning', 'LEO Date Cleared', 'Status gate reset for testing.');
+  const handleJobFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const reader = new FileReader();
+    reader.onload = () => {
+      addDocument({
+        id: `doc-job-${Date.now()}`,
+        shipmentId: shipment.id,
+        title: `${docCategoryUpload} (${shipment.id})`,
+        category: docCategoryUpload,
+        fileName: file.name,
+        fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
+        fileDataUrl: typeof reader.result === 'string' ? reader.result : undefined,
+        mimeType: file.type,
+        uploadedAt: formatSystemTimestamp(),
+        uploadedBy: currentUser.name,
+        status: 'Pending',
+      });
+    };
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   const handleGenerateEgmManifest = () => {
@@ -319,30 +278,35 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   };
 
   const handleAddCharge = () => {
-    if (!newChargeDesc || !newChargeAmount) return;
+    if (!newChargeDesc.trim() || !newChargeAmount || newChargeAmount <= 0) {
+      showToast('error', 'Missing Charge Details', 'Enter charge description and a positive amount before adding.');
+      return;
+    }
     const isUSD = newChargeCurrency === 'USD';
-    const amountInINR = isUSD ? Math.round(newChargeAmount * 84.2) : newChargeAmount;
+    const roe = isUSD ? (jobRoe || 84.25) : 1;
+    const amountInINR = Math.round(newChargeAmount * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
       chargeCode: 'GEN',
-      chargeName: newChargeDesc,
+      chargeName: newChargeDesc.trim(),
       category: newChargeCategory,
       currency: newChargeCurrency,
       amount: newChargeAmount,
-      rate: 84.2,
+      rate: roe,
       amountInINR,
       billedTo: 'shipper',
       paymentTerm: 'Prepaid',
       status: 'pending'
     };
+    const nextRev = shipment.totalRevenueINR + amountInINR;
     updateShipment(shipment.id, {
       charges: [...shipment.charges, newChg],
-      totalRevenueINR: shipment.totalRevenueINR + amountInINR,
-      marginINR: shipment.marginINR + amountInINR
+      totalRevenueINR: nextRev,
+      marginINR: nextRev - unifiedPnl.effectiveCostINR,
     });
     setNewChargeDesc('');
     setNewChargeAmount(0);
-    showToast('success', 'Charge Added', `${newChargeDesc} - ${newChargeCurrency} ${newChargeAmount}`);
+    showToast('success', 'Charge Added', `${newChargeDesc} - ${newChargeCurrency} ${newChargeAmount} (@ ROE ${roe})`);
   };
 
   const handleSendWhatsApp = () => {
@@ -474,37 +438,51 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </div>
         </div>
       ) : (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2">
-            <span className="font-bold text-[#A8A299]">Point 05 LEO Gate:</span>
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="font-bold text-[#A8A299]">Export LEO Gate:</span>
             {shipment.leoDate ? (
               <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                LEO Recorded ({shipment.leoDate}) • SB #{shipment.shippingBillNo || '7891234'}
+                LEO Recorded ({shipment.leoDate}) {shipment.shippingBillNo ? `• SB #${shipment.shippingBillNo}` : ''}
+              </span>
+            ) : (shipment.status === 'loaded' || shipment.status === 'on_vessel' || shipment.status === 'sailed' || shipment.status === 'transhipment' || shipment.status === 'discharged' || shipment.status === 'delivered') ? (
+              <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
+                <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
+                Cleared / Sailed (LEO Date Not Backfilled)
               </span>
             ) : (
               <span className="px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 font-mono font-semibold flex items-center gap-1">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-400" />
-                LEO Pending • Vessel Loading Blocked
+                LEO Pending • Enter Customs LEO Below to Load Vessel
               </span>
             )}
           </div>
 
-          <div className="flex items-center gap-2">
-            {shipment.leoDate ? (
-              <button
-                onClick={handleClearLeo}
-                className="text-[10px] px-2 py-1 rounded bg-rose-950/80 hover:bg-rose-900 text-rose-300 border border-rose-800"
-              >
-                Clear LEO (Test Gate Block)
-              </button>
-            ) : (
-              <button
-                onClick={() => handleRecordLeo('2026-10-19')}
-                className="text-[10px] px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold transition-all shadow-sm"
-              >
-                Record LEO Date (2026-10-19)
-              </button>
+          <div className="flex flex-wrap items-center gap-2">
+            {!shipment.leoDate && (
+              <div className="flex flex-wrap items-center gap-1.5">
+                <input
+                  type="text"
+                  value={manualSbNo}
+                  onChange={e => setManualSbNo(e.target.value)}
+                  placeholder="7-digit SB #"
+                  className="w-28 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] font-mono text-[#F4EFE6]"
+                />
+                <input
+                  type="date"
+                  value={manualLeoDate}
+                  onChange={e => setManualLeoDate(e.target.value)}
+                  className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] font-mono text-[#F4EFE6]"
+                />
+                <button
+                  type="button"
+                  onClick={() => handleRecordLeo(manualLeoDate, manualSbNo)}
+                  className="text-[11px] px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold"
+                >
+                  Save LEO
+                </button>
+              </div>
             )}
 
             <button
@@ -525,7 +503,6 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
             <span>{leoAlert}</span>
           </div>
-          {/* Gate Actions */}
           <div className="flex flex-wrap items-center gap-2">
             {leoAlert.includes('VGM') && (
               <button
@@ -533,14 +510,6 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
               >
                 Open SOLAS VGM Module
-              </button>
-            )}
-            {leoAlert.includes('LEO') && (
-              <button
-                onClick={() => handleRecordLeo('2026-10-19')}
-                className="px-2.5 py-1 rounded bg-emerald-600 text-slate-950 font-bold text-xs"
-              >
-                Grant LEO Clearance Now
               </button>
             )}
             <button
@@ -643,6 +612,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <p className="font-bold text-[#F4EFE6]">{shipment.consigneeName}</p>
               <p className="text-[#A8A299] text-[11px]">{shipment.consigneeAddress}</p>
               <p className="text-[10px] text-zinc-400">Destination: {shipment.consigneeCountry}</p>
+            </div>
+            <div className="pt-2 border-t border-[#1C2D4A]">
+              <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Notify Party (S9):</span>
+              <p className="font-semibold text-sky-300">{shipment.notifyPartyName || 'SAME AS CONSIGNEE'}</p>
+              {shipment.notifyPartyAddress && <p className="text-[#A8A299] text-[10px]">{shipment.notifyPartyAddress}</p>}
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Overseas Agent:</span>
@@ -751,15 +725,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="space-y-1.5 font-mono">
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">Billed Revenue:</span>
-                <span className="text-[#F4EFE6] font-bold">{formatINR(shipment.totalRevenueINR)}</span>
+                <span className="text-[#F4EFE6] font-bold">{formatINR(unifiedPnl.totalRevenueINR)}</span>
               </div>
               <div className="flex justify-between">
-                <span className="text-[#A8A299] font-sans">Direct Cost:</span>
-                <span className="text-zinc-400">{formatINR(shipment.totalCostINR)}</span>
+                <span className="text-[#A8A299] font-sans">Direct / Planned Cost:</span>
+                <span className="text-zinc-400">{formatINR(unifiedPnl.effectiveCostINR)}</span>
               </div>
               <div className="flex justify-between pt-1 border-t border-[#1C2D4A]">
                 <span className="text-[#A8A299] font-sans">Gross Margin:</span>
-                <span className="text-emerald-400 font-bold">{formatINR(shipment.marginINR)} ({shipment.marginPercent}%)</span>
+                <span className="text-emerald-400 font-bold">{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)</span>
               </div>
             </div>
           </div>
@@ -932,41 +906,88 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       )}
 
-      {/* TAB 3: DOCUMENTS */}
+      {/* TAB 3: DOCUMENTS (Real File Picker, Preview & Download — S8) */}
       {activeTab === 'documents' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4 text-xs">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6]">
-              Document Vault & Automated OCR Extractions
+              Shipment Document Vault ({shipmentDocuments.length})
             </span>
-            <span className="text-[11px] px-2 py-0.5 rounded bg-purple-950 text-purple-300 border border-purple-800/40">
-              AI OCR Active
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <select
+                value={docCategoryUpload}
+                onChange={e => setDocCategoryUpload(e.target.value as any)}
+                className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1 text-[11px] text-[#F4EFE6]"
+              >
+                <option value="Commercial Invoice">Commercial Invoice</option>
+                <option value="Packing List">Packing List</option>
+                <option value="Shipping Bill">Shipping Bill</option>
+                <option value="VGM Certificate">VGM Certificate</option>
+                <option value="HBL">HBL</option>
+                <option value="Customs LEO">Customs LEO</option>
+              </select>
+              <label className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold cursor-pointer">
+                + Upload File
+                <input type="file" onChange={handleJobFileUpload} className="hidden" />
+              </label>
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
-            {shipmentDocuments.map((doc, idx) => (
-              <div key={idx} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col justify-between space-y-2">
-                <div>
-                  <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-[#E88B2A] uppercase">{doc.category}</span>
-                    <span className="text-[10px] text-[#6E6A64]">{doc.size}</span>
+          {shipmentDocuments.length === 0 ? (
+            <p className="text-center text-[#A8A299] py-6">No files uploaded for {shipment.id} yet. Upload Commercial Invoice, Packing List, SB or LEO above.</p>
+          ) : (
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {shipmentDocuments.map(doc => (
+                <div key={doc.id} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col justify-between space-y-2">
+                  <div>
+                    <div className="flex items-center justify-between">
+                      <span className="text-[10px] font-bold text-[#E88B2A] uppercase">{doc.category}</span>
+                      <span className="text-[10px] text-[#6E6A64]">{doc.fileSize}</span>
+                    </div>
+                    <h4 className="font-semibold text-sm text-[#F4EFE6] mt-1">{doc.title}</h4>
+                    <p className="font-mono text-[10px] text-zinc-400 mt-0.5 truncate">{doc.fileName}</p>
                   </div>
-                  <h4 className="font-semibold text-sm text-[#F4EFE6] mt-1">{doc.title}</h4>
-                  <p className="font-mono text-[10px] text-zinc-400 mt-0.5">{doc.file}</p>
+                  <div className="pt-2 border-t border-[#1C2D4A] flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-amber-300 font-mono">{doc.status}</span>
+                    <div className="flex items-center gap-1">
+                      <button
+                        type="button"
+                        onClick={() => setPreviewDocModal({ title: doc.title, fileName: doc.fileName, fileDataUrl: doc.fileDataUrl })}
+                        className="p-1.5 rounded bg-[#0F1D33] text-[#A8A299] hover:text-[#F4EFE6]"
+                        title="Preview Document"
+                      >
+                        <Eye className="w-3.5 h-3.5" />
+                      </button>
+                      {doc.fileDataUrl && (
+                        <a
+                          href={doc.fileDataUrl}
+                          download={doc.fileName}
+                          className="p-1.5 rounded bg-[#0F1D33] text-emerald-400 hover:text-emerald-300"
+                          title="Download File"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </a>
+                      )}
+                    </div>
+                  </div>
                 </div>
-                <div className="pt-2 border-t border-[#1C2D4A] flex items-center justify-between">
-                  <span className="text-[10px] text-emerald-400 font-mono">OCR: {doc.ocr}</span>
-                  <button
-                    onClick={() => showToast('info', 'Viewing Document', doc.title)}
-                    className="p-1 rounded bg-[#0F1D33] text-[#A8A299] hover:text-[#F4EFE6]"
-                  >
-                    <Eye className="w-3.5 h-3.5" />
-                  </button>
-                </div>
+              ))}
+            </div>
+          )}
+
+          {previewDocModal && (
+            <div className="p-4 rounded-xl bg-[#0A1628] border border-[#26395A] space-y-2">
+              <div className="flex justify-between items-center">
+                <strong className="text-[#E88B2A]">{previewDocModal.title} ({previewDocModal.fileName})</strong>
+                <button type="button" onClick={() => setPreviewDocModal(null)} className="text-xs text-[#A8A299] underline">Close</button>
               </div>
-            ))}
-          </div>
+              {previewDocModal.fileDataUrl ? (
+                <iframe src={previewDocModal.fileDataUrl} title={previewDocModal.fileName} className="w-full h-72 rounded bg-white" />
+              ) : (
+                <p className="text-[#A8A299] text-[11px]">Metadata record stored; upload the PDF/image file using "+ Upload File" to preview binary contents inline.</p>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -1031,27 +1052,33 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       )}
 
-      {/* TAB 5: CHARGES & PROFITABILITY */}
+      {/* TAB 5: CHARGES & PROFITABILITY (Unified P&L + Editable ROE — S4, S5, S7) */}
       {activeTab === 'charges' && (() => {
         const jobBills = vendorBills.filter(b => b.shipmentId === shipment.id);
-        const totalBookedCostINR = jobBills.reduce((sum, b) => sum + (b.totalAmountINR || 0), 0);
-        const liveCostINR = totalBookedCostINR > 0 ? totalBookedCostINR : shipment.totalCostINR;
-        const liveMarginINR = (shipment.totalRevenueINR || 0) - liveCostINR;
-        const liveMarginPct = shipment.totalRevenueINR > 0 ? Number(((liveMarginINR / shipment.totalRevenueINR) * 100).toFixed(1)) : 0;
         return (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
-                Shipment Revenue, Booked Vendor Costs &amp; True Margin (A-13)
+                Shipment Revenue, Booked Vendor Costs &amp; True Margin
               </span>
               <span className="text-[10px] text-[#A8A299]">
-                Revenue: {formatINR(shipment.totalRevenueINR)} • Vendor Bills Cost ({jobBills.length}): {formatINR(liveCostINR)}
+                Revenue: {formatINR(unifiedPnl.totalRevenueINR)} • Effective Cost (Planned/Actual): {formatINR(unifiedPnl.effectiveCostINR)} ({jobBills.length} bills: {formatINR(unifiedPnl.actualBilledCostINR)})
               </span>
             </div>
-            <div className="flex items-center gap-2">
-              <span className={`font-mono font-bold text-sm ${liveMarginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                True Margin: {formatINR(liveMarginINR)} ({liveMarginPct}%)
+            <div className="flex flex-wrap items-center gap-2">
+              <label className="flex items-center gap-1 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] font-mono">
+                <span className="text-[#A8A299]">USD ROE ₹</span>
+                <input
+                  type="number"
+                  step="0.05"
+                  value={jobRoe}
+                  onChange={e => setJobRoe(Number(e.target.value) || 84.25)}
+                  className="w-16 bg-transparent text-[#F4EFE6] text-right focus:outline-none"
+                />
+              </label>
+              <span className={`font-mono font-bold text-sm ${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                True Margin: {formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)
               </span>
               <button
                 type="button"
@@ -1166,21 +1193,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </div>
 
           <div className="space-y-3">
-            {[
-              { ch: 'WhatsApp', to: shipment.shipperName, date: '13 Oct 07:15', dir: 'Outbound', text: `Container loaded on vessel ${shipment.vesselName}. Sailed on 13 Oct. ETA ${shipment.podName} on ${shipment.eta}.` },
-              { ch: 'Email', to: 'export@krishnaceramics.com', date: '13 Oct 08:30', dir: 'Outbound', text: `House Bill of Lading (MAPS-HBL-240342-01) and Tax Invoice dispatched. 3 Originals sent via courier.` },
-              { ch: 'Email', to: 'agency@hamburgshipping.de', date: '12 Oct 16:00', dir: 'Outbound', text: `Pre-alert: Vessel ${shipment.vesselName} ETA Hamburg 15 Nov. Manifest and non-negotiable BL attached.` }
-            ].map((msg, i) => (
-              <div key={i} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1">
-                <div className="flex items-center justify-between">
-                  <span className={`font-bold ${msg.ch === 'WhatsApp' ? 'text-emerald-400' : 'text-sky-400'}`}>
-                    [{msg.ch}] {msg.dir} → {msg.to}
-                  </span>
-                  <span className="text-[10px] font-mono text-[#A8A299]">{msg.date}</span>
+            {shipmentComms.length === 0 ? (
+              <p className="text-center text-[#A8A299] py-6">No customer communications dispatched for {shipment.id} yet.</p>
+            ) : (
+              shipmentComms.map(msg => (
+                <div key={msg.id} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1">
+                  <div className="flex items-center justify-between">
+                    <span className={`font-bold ${msg.channel === 'WhatsApp' ? 'text-emerald-400' : 'text-sky-400'}`}>
+                      [{msg.channel}] {msg.direction} → {msg.recipient}
+                    </span>
+                    <span className="text-[10px] font-mono text-[#A8A299]">{msg.timestamp}</span>
+                  </div>
+                  <p className="text-zinc-200">{msg.body}</p>
                 </div>
-                <p className="text-zinc-200">{msg.text}</p>
-              </div>
-            ))}
+              ))
+            )}
           </div>
         </div>
       )}

@@ -1,0 +1,216 @@
+import React, { useState } from 'react';
+import { Party } from '../../types';
+import { Modal } from '../../components/common/Modal';
+import { Building2, Plus } from 'lucide-react';
+
+interface QuickTradePartyModalProps {
+  isOpen: boolean;
+  onClose: () => void;
+  defaultType?: 'Shipper' | 'Consignee';
+  onPartyCreated: (party: Party) => void;
+  addParty: (party: Party) => void;
+}
+
+export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
+  isOpen,
+  onClose,
+  defaultType = 'Shipper',
+  onPartyCreated,
+  addParty,
+}) => {
+  const [name, setName] = useState('');
+  const [type, setType] = useState<'Shipper' | 'Consignee'>(defaultType);
+  const [country, setCountry] = useState(defaultType === 'Shipper' ? 'India' : 'Germany');
+  const [city, setCity] = useState(defaultType === 'Shipper' ? 'Morbi' : 'Hamburg');
+  const [address, setAddress] = useState('');
+  const [gstin, setGstin] = useState('');
+  const [iec, setIec] = useState('');
+  const [vatTaxId, setVatTaxId] = useState('');
+  const [contactName, setContactName] = useState('');
+  const [email, setEmail] = useState('');
+  const [phone, setPhone] = useState('');
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!name.trim()) return;
+    const prefix = type === 'Shipper' ? 'SHP' : 'CNG';
+    const newParty: Party = {
+      id: `party-${Date.now()}`,
+      name: name.trim(),
+      code: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
+      type,
+      country: country.trim() || 'India',
+      city: city.trim() || 'Mundra',
+      address: address.trim() || `${city.trim() || 'Industrial Area'}, ${country.trim() || 'India'}`,
+      gstin: gstin.trim() || undefined,
+      iec: iec.trim() || undefined,
+      vatTaxId: vatTaxId.trim() || undefined,
+      primaryContactName: contactName.trim() || 'Export Desk',
+      email: email.trim() || 'exports@tradeclient.com',
+      phone: phone.trim() || '+91 98250 00000',
+      creditTermsDays: 15,
+      creditLimitINR: 1500000,
+      outstandingBalanceINR: 0,
+      rating: 5,
+      lastTransactionDate: new Date().toISOString().slice(0, 10),
+      shipmentCount: 0,
+    };
+    addParty(newParty);
+    onPartyCreated(newParty);
+    setName('');
+    setAddress('');
+    setGstin('');
+    setIec('');
+    setVatTaxId('');
+    setContactName('');
+    setEmail('');
+    setPhone('');
+    onClose();
+  };
+
+  return (
+    <Modal isOpen={isOpen} onClose={onClose} title={`Add Trade Party (${type})`} maxWidth="lg">
+      <form onSubmit={handleSubmit} className="space-y-3 text-xs">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+          <div className="sm:col-span-2">
+            <label className="text-[#A8A299] block mb-1">Company Legal / Trade Name *</label>
+            <input
+              type="text"
+              required
+              value={name}
+              onChange={e => setName(e.target.value)}
+              placeholder="e.g. Sunora Vitrified Exports Pvt Ltd"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+            />
+          </div>
+          <div>
+            <label className="text-[#A8A299] block mb-1">Party Role *</label>
+            <select
+              value={type}
+              onChange={e => setType(e.target.value as 'Shipper' | 'Consignee')}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+            >
+              <option value="Shipper">Shipper / Exporter</option>
+              <option value="Consignee">Consignee / Buyer</option>
+            </select>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <div>
+            <label className="text-[#A8A299] block mb-1">City</label>
+            <input
+              type="text"
+              value={city}
+              onChange={e => setCity(e.target.value)}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+            />
+          </div>
+          <div>
+            <label className="text-[#A8A299] block mb-1">Country</label>
+            <input
+              type="text"
+              value={country}
+              onChange={e => setCountry(e.target.value)}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+            />
+          </div>
+        </div>
+
+        <div>
+          <label className="text-[#A8A299] block mb-1">Registered Address</label>
+          <input
+            type="text"
+            value={address}
+            onChange={e => setAddress(e.target.value)}
+            placeholder="Plot / Survey No, Industrial Estate, Pincode"
+            className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+          />
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="text-[#A8A299] block mb-1">GSTIN</label>
+            <input
+              type="text"
+              value={gstin}
+              onChange={e => setGstin(e.target.value.toUpperCase())}
+              placeholder="24AABCS1234A1Z5"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
+            />
+          </div>
+          <div>
+            <label className="text-[#A8A299] block mb-1">IEC Code</label>
+            <input
+              type="text"
+              value={iec}
+              onChange={e => setIec(e.target.value.toUpperCase())}
+              placeholder="AABCS1234A"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
+            />
+          </div>
+          <div>
+            <label className="text-[#A8A299] block mb-1">Overseas VAT / EORI</label>
+            <input
+              type="text"
+              value={vatTaxId}
+              onChange={e => setVatTaxId(e.target.value.toUpperCase())}
+              placeholder="DE298451209"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
+            />
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div>
+            <label className="text-[#A8A299] block mb-1">Primary Contact Name</label>
+            <input
+              type="text"
+              value={contactName}
+              onChange={e => setContactName(e.target.value)}
+              placeholder="Rajesh Patel"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+            />
+          </div>
+          <div>
+            <label className="text-[#A8A299] block mb-1">Email</label>
+            <input
+              type="email"
+              value={email}
+              onChange={e => setEmail(e.target.value)}
+              placeholder="exports@company.in"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+            />
+          </div>
+          <div>
+            <label className="text-[#A8A299] block mb-1">Phone / WhatsApp</label>
+            <input
+              type="text"
+              value={phone}
+              onChange={e => setPhone(e.target.value)}
+              placeholder="+91 98250 11223"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+            />
+          </div>
+        </div>
+
+        <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+          >
+            Cancel
+          </button>
+          <button
+            type="submit"
+            className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center gap-1.5"
+          >
+            <Building2 className="w-3.5 h-3.5" />
+            <Plus className="w-3 h-3 -ml-1" /> Save &amp; Select Party
+          </button>
+        </div>
+      </form>
+    </Modal>
+  );
+};

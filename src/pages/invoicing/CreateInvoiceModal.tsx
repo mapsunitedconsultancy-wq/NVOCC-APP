@@ -3,8 +3,9 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { numberToWordsINR, formatINR } from '../../utils/formatters';
+import { resolveChargeGstRate } from '../../utils/invoiceUtils';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
-import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw } from 'lucide-react';
+import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
   isOpen: boolean;
@@ -29,13 +30,13 @@ const QUICK_CHARGE_PRESETS: Array<{
   gstRate: number;
   unit: string;
 }> = [
-  { label: '+ Ocean Freight (USD)', hsnSacCode: '996521', description: 'Ocean Freight', subDescription: "FCL 40'HC · Prepaid", currency: 'USD', rate: 2850, gstRate: 18, unit: 'CNTR' },
-  { label: '+ BAF Surcharge (USD)', hsnSacCode: '996521', description: 'Bunker Adjustment Factor (BAF)', subDescription: 'As per carrier surcharge', currency: 'USD', rate: 185, gstRate: 18, unit: 'CNTR' },
-  { label: '+ Origin THC (INR)', hsnSacCode: '996719', description: 'Terminal Handling Charge — Origin', subDescription: 'Mundra Terminal', currency: 'INR', rate: 14500, gstRate: 18, unit: 'CNTR' },
-  { label: '+ Doc / BL Fee (INR)', hsnSacCode: '996719', description: 'Documentation Charges', subDescription: 'House BL issuance, manifest filing, LEO coordination', currency: 'INR', rate: 3500, gstRate: 18, unit: 'BL' },
-  { label: '+ Seal Charges (INR)', hsnSacCode: '996719', description: 'Seal Charges', subDescription: 'Line seal + bolt seal, tamper-evident', currency: 'INR', rate: 450, gstRate: 18, unit: 'SET' },
-  { label: '+ Inland Transport (INR)', hsnSacCode: '996791', description: 'Container Transportation', subDescription: 'Factory to Port CFS trailer movement', currency: 'INR', rate: 18200, gstRate: 18, unit: 'TRIP' },
-  { label: '+ CFS Handling (INR)', hsnSacCode: '996713', description: 'CFS Handling & Stuffing', subDescription: 'CFS tariff handling charges', currency: 'INR', rate: 6800, gstRate: 18, unit: 'CNTR' }
+  { label: '+ Ocean Freight (USD · 0% Export LUT)', hsnSacCode: '996511', description: 'Ocean Freight', subDescription: "FCL · Prepaid", currency: 'USD', rate: 0, gstRate: 0, unit: 'CNTR' },
+  { label: '+ BAF Surcharge (USD)', hsnSacCode: '996511', description: 'Bunker Adjustment Factor (BAF)', subDescription: 'Carrier surcharge', currency: 'USD', rate: 0, gstRate: 0, unit: 'CNTR' },
+  { label: '+ Origin THC (INR · 18%)', hsnSacCode: '996719', description: 'Terminal Handling Charge — Origin', subDescription: 'Port Terminal', currency: 'INR', rate: 0, gstRate: 18, unit: 'CNTR' },
+  { label: '+ Doc / BL Fee (INR · 18%)', hsnSacCode: '996719', description: 'Documentation Charges', subDescription: 'House BL issuance, manifest filing, LEO coordination', currency: 'INR', rate: 0, gstRate: 18, unit: 'BL' },
+  { label: '+ Seal Charges (INR · 18%)', hsnSacCode: '996719', description: 'Seal Charges', subDescription: 'Line seal + bolt seal', currency: 'INR', rate: 0, gstRate: 18, unit: 'SET' },
+  { label: '+ Inland Transport (INR · 18%)', hsnSacCode: '996791', description: 'Container Transportation', subDescription: 'Factory to Port CFS trailer movement', currency: 'INR', rate: 0, gstRate: 18, unit: 'TRIP' },
+  { label: '+ CFS Handling (INR · 18%)', hsnSacCode: '996713', description: 'CFS Handling & Stuffing', subDescription: 'CFS tariff handling charges', currency: 'INR', rate: 0, gstRate: 18, unit: 'CNTR' }
 ];
 
 const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem => {
@@ -61,17 +62,16 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
-  const { addInvoice, parties, shipments, hbls, numberingConfig, allocateNextDocNumber, setActivePrintDoc, firmDetails, showToast } = useApp();
-
-  const shippers = parties.filter(p => p.type === 'Shipper');
-  const consignees = parties.filter(p => p.type === 'Consignee');
+  const { addInvoice, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, setActivePrintDoc, firmDetails, showToast } = useApp();
 
   const today = getSystemDate();
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
   const dueDisplay = addDaysFormatted(today, 14).replace(/-/g, ' ');
 
   const previewPrefix = (numberingConfig.invoicePrefix || 'MAPS').replace(/\/+$/, '');
-  const previewNumber = `${previewPrefix}/${today.getFullYear()}/${String(numberingConfig.invoiceNextSeq).padStart(6, '0')}`;
+  const previewFy = getCurrentFinancialYear(today);
+  const previewNumber = `${previewPrefix}/${previewFy}/${String(numberingConfig.invoiceNextSeq).padStart(4, '0')}`;
+  const firmStateCode = firmDetails?.gstin?.slice(0, 2) || '24';
 
   // 1. Invoice Metadata (Editable)
   const [invoiceType, setInvoiceType] = useState<Invoice['invoiceType']>('Tax Invoice');
@@ -79,131 +79,90 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
   const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
   const [dueDate, setDueDate] = useState(dueDisplay);
-  const [placeOfSupply, setPlaceOfSupply] = useState('24 — Gujarat');
+  const [placeOfSupply, setPlaceOfSupply] = useState(`${firmStateCode} — ${firmDetails?.state || 'Gujarat'}`);
   const [isReverseCharge, setIsReverseCharge] = useState(false);
-  const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('INTRA');
-  const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('UNIFORM_18');
+  const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('EXPORT_LUT');
+  const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('PER_LINE');
   const [exchangeRate, setExchangeRate] = useState<number>(84.25);
   const [exchangeRateRefDate, setExchangeRateRefDate] = useState(todayDisplay);
   const [autoRoundOff, setAutoRoundOff] = useState(true);
   const [paymentTermsLabel, setPaymentTermsLabel] = useState('14 Days Credit');
-  const [lutArn, setLutArn] = useState(firmDetails?.lutNumber || 'AD240324001928K');
+  const [lutArn, setLutArn] = useState(firmDetails?.lutNumber || '');
 
-  // 2. Bill To (Prefill + All Fields Editable)
-  const defaultBillParty = shippers[0] || parties[0];
-  const [selectedPartyId, setSelectedPartyId] = useState(defaultBillParty?.id || '');
-  const [billToPartyName, setBillToPartyName] = useState(defaultBillParty?.name || 'Krishna Ceramics Pvt Ltd');
-  const [billToAddress, setBillToAddress] = useState(defaultBillParty?.address || 'Survey No. 245/2, Lakhdhirpur Road, Morbi — 363 642, Gujarat, India');
-  const [billToAttn, setBillToAttn] = useState(defaultBillParty?.primaryContactName ? `${defaultBillParty.primaryContactName} · Accounts` : 'Accounts Department');
-  const [billToGstin, setBillToGstin] = useState(defaultBillParty?.gstin || '24AABCK1234L1Z5');
-  const [billToStateCode, setBillToStateCode] = useState(defaultBillParty?.gstin?.slice(0, 2) || '24');
-  const [billToState, setBillToState] = useState(defaultBillParty?.state || 'Gujarat');
-  const [billToPan, setBillToPan] = useState(defaultBillParty?.pan || (defaultBillParty?.gstin ? defaultBillParty.gstin.slice(2, 12) : 'AABCK1234L'));
+  // 2. Bill To (Clean Empty Default — Select Party or Shipment Job)
+  const [selectedPartyId, setSelectedPartyId] = useState('');
+  const [billToPartyName, setBillToPartyName] = useState('');
+  const [billToAddress, setBillToAddress] = useState('');
+  const [billToAttn, setBillToAttn] = useState('');
+  const [billToGstin, setBillToGstin] = useState('');
+  const [billToStateCode, setBillToStateCode] = useState(firmStateCode);
+  const [billToState, setBillToState] = useState(firmDetails?.state || 'Gujarat');
+  const [billToPan, setBillToPan] = useState('');
 
-  // 3. Ship To / Consignee (Prefill + All Fields Editable)
-  const defaultShipTo = consignees[0];
-  const [selectedShipToId, setSelectedShipToId] = useState(defaultShipTo?.id || '');
-  const [shipToPartyName, setShipToPartyName] = useState(defaultShipTo?.name || 'Mueller GmbH');
-  const [shipToAddress, setShipToAddress] = useState(defaultShipTo?.address || 'Große Elbstraße 68,\n22767 Hamburg, Germany');
-  const [shipToAttn, setShipToAttn] = useState(defaultShipTo?.primaryContactName ? `${defaultShipTo.primaryContactName} · Imports` : 'Imports Desk');
-  const [shipToVatId, setShipToVatId] = useState(defaultShipTo?.vatTaxId || 'DE 272 847 192');
-  const [shipToCountry, setShipToCountry] = useState(defaultShipTo?.country ? `${defaultShipTo.country === 'Germany' ? 'DE — Germany' : defaultShipTo.country}` : 'DE — Germany');
-  const [shipToEori, setShipToEori] = useState('DE272847192000');
+  // 3. Ship To / Consignee (Clean Empty Default)
+  const [selectedShipToId, setSelectedShipToId] = useState('');
+  const [shipToPartyName, setShipToPartyName] = useState('');
+  const [shipToAddress, setShipToAddress] = useState('');
+  const [shipToAttn, setShipToAttn] = useState('');
+  const [shipToVatId, setShipToVatId] = useState('');
+  const [shipToCountry, setShipToCountry] = useState('');
+  const [shipToEori, setShipToEori] = useState('');
 
-  // 4. Shipment & Voyage Particulars (Prefill + All 12 Fields Editable)
-  const initialShipment = shipments[0];
-  const [selectedShipmentId, setSelectedShipmentId] = useState(initialShipment?.id || '');
-  const [shipmentJobNo, setShipmentJobNo] = useState(initialShipment?.id || 'MAPS-240342');
-  const [houseBlNo, setHouseBlNo] = useState(initialShipment?.hblNo || 'MAPS-HBL-240342-01');
-  const [masterBlNo, setMasterBlNo] = useState(initialShipment?.mblNo || 'MEDUH9348172');
-  const [containerInfo, setContainerInfo] = useState(
-    initialShipment?.containers?.[0]
-      ? `${initialShipment.containers[0].containerNumber} / ${initialShipment.containers[0].equipmentType}`
-      : "MSKU 2345678 / 40'HC"
-  );
-  const [vesselVoyage, setVesselVoyage] = useState(
-    initialShipment ? `${initialShipment.vesselName} / ${initialShipment.voyageNumber}` : 'MSC JADE / 437W'
-  );
-  const [etdDate, setEtdDate] = useState(initialShipment?.etd || todayDisplay);
-  const [polName, setPolName] = useState(
-    initialShipment ? `${initialShipment.polCode || 'INMUN'} · ${initialShipment.polName.split(' ')[0]}` : 'INMUN · Mundra'
-  );
-  const [podName, setPodName] = useState(
-    initialShipment ? `${initialShipment.podCode || 'DEHAM'} · ${initialShipment.podName.split(' ')[0]}` : 'DEHAM · Hamburg'
-  );
-  const [etaDate, setEtaDate] = useState(initialShipment?.eta || addDaysFormatted(today, 24).replace(/-/g, ' '));
-  const [cargoDescription, setCargoDescription] = useState(initialShipment?.cargoDescription || 'Vitrified Tiles');
-  const [grossWeight, setGrossWeight] = useState(
-    initialShipment?.grossWeight ? `${initialShipment.grossWeight.toLocaleString('en-IN')} KG` : '25,480 KG'
-  );
-  const [referenceNo, setReferenceNo] = useState(initialShipment?.referenceNo || 'KC/EXP/26-27/178');
+  // 4. Shipment & Voyage Particulars (Clean Empty Default)
+  const [selectedShipmentId, setSelectedShipmentId] = useState('');
+  const [shipmentJobNo, setShipmentJobNo] = useState('');
+  const [houseBlNo, setHouseBlNo] = useState('');
+  const [masterBlNo, setMasterBlNo] = useState('');
+  const [containerInfo, setContainerInfo] = useState('');
+  const [vesselVoyage, setVesselVoyage] = useState('');
+  const [etdDate, setEtdDate] = useState('');
+  const [polName, setPolName] = useState('');
+  const [podName, setPodName] = useState('');
+  const [etaDate, setEtaDate] = useState('');
+  const [cargoDescription, setCargoDescription] = useState('');
+  const [grossWeight, setGrossWeight] = useState('');
+  const [referenceNo, setReferenceNo] = useState('');
+  const [confirmDuplicate, setConfirmDuplicate] = useState(false);
 
-  // 5. Line Items (100% Editable & Add/Delete Rows)
+  // 5. Line Items (100% Editable — Start with one clean row)
   const [lineItems, setLineItems] = useState<InvoiceLineItem[]>([
     buildInitialLine({
-      id: 'li-1',
-      hsnSacCode: '996521',
-      description: 'Ocean Freight · Mundra to Hamburg',
-      subDescription: "FCL 40'HC · Prepaid · Via MSC JADE V.437W",
-      quantity: 1,
-      unit: "40'HC",
-      rate: 2850,
-      currency: 'USD',
-      gstRate: 18
-    }),
-    buildInitialLine({
-      id: 'li-2',
-      hsnSacCode: '996521',
-      description: 'Bunker Adjustment Factor (BAF)',
-      subDescription: 'As per carrier surcharge',
+      hsnSacCode: '996719',
+      description: '',
+      subDescription: '',
       quantity: 1,
       unit: 'CNTR',
-      rate: 185,
-      currency: 'USD',
-      gstRate: 18
-    }),
-    buildInitialLine({
-      id: 'li-3',
-      hsnSacCode: '996719',
-      description: 'Terminal Handling Charge — Origin',
-      subDescription: 'Mundra Terminal',
-      quantity: 1,
-      unit: 'CNTR',
-      rate: 14500,
-      currency: 'INR',
-      gstRate: 18
-    }),
-    buildInitialLine({
-      id: 'li-4',
-      hsnSacCode: '996719',
-      description: 'Documentation Charges',
-      subDescription: 'House BL issuance, manifest filing, LEO coordination',
-      quantity: 1,
-      unit: 'BL',
-      rate: 3500,
+      rate: 0,
       currency: 'INR',
       gstRate: 18
     })
   ]);
 
-  // 6. Bank Details & Payment Terms & IRN (Editable)
-  const primaryBank = firmDetails?.bankAccounts?.[0];
-  const [bankAccountName, setBankAccountName] = useState(firmDetails?.legalName || 'MAPS NVOCC App');
-  const [bankAccountNumber, setBankAccountNumber] = useState(primaryBank?.accountNumber || '50200012345678');
-  const [bankName, setBankName] = useState(primaryBank ? `${primaryBank.bankName}, Gandhidham` : 'HDFC Bank Ltd, Gandhidham');
-  const [bankIfsc, setBankIfsc] = useState(primaryBank?.ifsc || 'HDFC0001234');
-  const [bankSwift, setBankSwift] = useState(primaryBank?.swift || 'HDFCINBB');
-  const [bankUpi, setBankUpi] = useState(primaryBank?.upiId || 'mapsfreight@hdfcbank');
-  const [termsText, setTermsText] = useState(DEFAULT_TERMS.join('\n'));
-  const [irnNumber, setIrnNumber] = useState('a7f3c21e9b4d6f58e82910ac4419...');
-  const [ackNumber, setAckNumber] = useState(`1125${today.getFullYear().toString().slice(-2)}${String(numberingConfig.invoiceNextSeq).padStart(6, '0')}`);
+  // 6. Bank Details & Payment Terms & IRN (Editable — Derived strictly from Firm Settings)
+  const primaryBank = firmDetails?.bankAccounts?.find(b => b.isPrimary) || firmDetails?.bankAccounts?.[0];
+  const [bankAccountName, setBankAccountName] = useState(firmDetails?.legalName || firmDetails?.tradeName || '');
+  const [bankAccountNumber, setBankAccountNumber] = useState(primaryBank?.accountNumber || '');
+  const [bankName, setBankName] = useState(primaryBank ? `${primaryBank.bankName}${primaryBank.branch ? `, ${primaryBank.branch}` : ''}` : '');
+  const [bankIfsc, setBankIfsc] = useState(primaryBank?.ifsc || '');
+  const [bankSwift, setBankSwift] = useState(primaryBank?.swift || '');
+  const [bankUpi, setBankUpi] = useState(primaryBank?.upiId || '');
+  const [termsText, setTermsText] = useState(DEFAULT_TERMS.filter(t => !t.includes('E-invoice IRN')).join('\n'));
+  const [irnNumber, setIrnNumber] = useState('');
+  const [ackNumber, setAckNumber] = useState('');
 
   useEffect(() => {
     if (isOpen) {
       setInvoiceNumber(previewNumber);
-      setBankAccountName(firmDetails?.legalName || firmDetails?.tradeName || 'MAPS NVOCC App');
+      setBankAccountName(firmDetails?.legalName || firmDetails?.tradeName || '');
+      setBankAccountNumber(primaryBank?.accountNumber || '');
+      setBankName(primaryBank ? `${primaryBank.bankName}${primaryBank.branch ? `, ${primaryBank.branch}` : ''}` : '');
+      setBankIfsc(primaryBank?.ifsc || '');
+      setBankSwift(primaryBank?.swift || '');
+      setBankUpi(primaryBank?.upiId || '');
+      setLutArn(firmDetails?.lutNumber || '');
+      setConfirmDuplicate(false);
     }
-  }, [isOpen, previewNumber, firmDetails?.legalName, firmDetails?.tradeName]);
+  }, [isOpen, previewNumber, firmDetails?.legalName, firmDetails?.tradeName, firmDetails?.lutNumber, primaryBank?.accountNumber]);
 
   const applyCustomerParty = (partyId: string) => {
     setSelectedPartyId(partyId);
@@ -236,6 +195,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   const applyShipmentDetails = (shipmentId: string) => {
     setSelectedShipmentId(shipmentId);
+    setConfirmDuplicate(false);
     const found = shipments.find(s => s.id === shipmentId);
     if (!found) return;
     setShipmentJobNo(found.id);
@@ -255,8 +215,43 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setCargoDescription(found.cargoDescription || '');
     setGrossWeight(found.grossWeight ? `${found.grossWeight.toLocaleString('en-IN')} KG` : '');
     setReferenceNo(found.referenceNo || found.id);
+    if (found.exchangeRate) setExchangeRate(Number(found.exchangeRate));
+
+    const isExportJob = found.direction !== 'IMPORT' && (found.polCode || '').toUpperCase().startsWith('IN') && !(found.podCode || '').toUpperCase().startsWith('IN');
     if (found.shipperId) applyCustomerParty(found.shipperId);
     if (found.consigneeId) applyShipToParty(found.consigneeId);
+    if (isExportJob) {
+      setTaxRegime('EXPORT_LUT');
+      setTaxCalculationBasis('PER_LINE');
+    }
+
+    // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
+    const sellCharges = (found.charges || []).filter(c => !c.isCost && (c.sellRate ?? c.amount ?? 0) > 0);
+    if (sellCharges.length > 0) {
+      const fx = Number(found.exchangeRate || exchangeRate || 84.25);
+      const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
+        const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
+        const ccy: 'USD' | 'INR' = (ch.sellCurrency ?? ch.currency) === 'USD' ? 'USD' : 'INR';
+        const chUnit = ch.unit || 'Job';
+        const chAmt = Number(ch.sellRate ?? ch.amount ?? 0);
+        const qty = chUnit.toUpperCase().includes('CNTR') || chUnit.toUpperCase().includes('CONTAINER')
+          ? Math.max(1, found.containerCount || found.containers?.length || 1)
+          : 1;
+        const unitRate = qty > 1 ? Number((chAmt / qty).toFixed(2)) : chAmt;
+        return buildInitialLine({
+          id: `shp-li-${idx}-${Date.now()}`,
+          hsnSacCode: resolved.sacCode,
+          description: ch.chargeName,
+          subDescription: `${found.polCode || ''} → ${found.podCode || ''} · Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
+          quantity: qty,
+          unit: chUnit,
+          rate: unitRate,
+          currency: ccy,
+          gstRate: resolved.gstRate
+        });
+      });
+      setLineItems(pulledLines);
+    }
   };
 
   const updateLineItem = (idx: number, field: keyof InvoiceLineItem, value: any) => {
@@ -265,7 +260,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       const item = { ...copy[idx], [field]: value };
       const qty = Math.max(0, Number(item.quantity) || 0);
       const rate = Math.max(0, Number(item.rate) || 0);
-      const gstRate = taxRegime === 'EXPORT_LUT' ? 0 : Math.max(0, Number(item.gstRate) || 0);
+      const gstRate = taxCalculationBasis === 'UNIFORM_18'
+        ? (taxRegime === 'EXPORT_LUT' ? 0 : 18)
+        : Math.max(0, Number(item.gstRate) || 0);
       const amount = Number((qty * rate).toFixed(2));
       const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
       copy[idx] = {
@@ -292,7 +289,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               subDescription: preset.subDescription,
               currency: preset.currency,
               rate: preset.rate,
-              gstRate: taxRegime === 'EXPORT_LUT' ? 0 : preset.gstRate,
+              gstRate: resolveChargeGstRate(preset.description, chargeMaster, taxRegime === 'EXPORT_LUT').gstRate,
               unit: preset.unit
             }
           : {
@@ -301,7 +298,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               subDescription: '',
               currency: 'INR',
               rate: 0,
-              gstRate: taxRegime === 'EXPORT_LUT' ? 0 : 18,
+              gstRate: 18,
               unit: 'Job'
             }
       )
@@ -316,7 +313,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setLineItems(prev => prev.filter((_, i) => i !== idx));
   };
 
-  // Live financial summary matching PDF calculations
+  // Live financial summary matching PDF calculations — line-by-line GST for Export LUT + Domestic (I2, INV3)
   const totals = useMemo(() => {
     const safeFx = Math.max(1, Number(exchangeRate) || 84.25);
     const usdSubtotal = Number(
@@ -329,10 +326,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     const taxableValueINR = Number((usdInInrSubtotal + inrSubtotal).toFixed(2));
 
     let totalTaxINR = 0;
-    if (taxRegime === 'EXPORT_LUT') {
-      totalTaxINR = 0;
-    } else if (taxCalculationBasis === 'UNIFORM_18') {
-      totalTaxINR = Number((taxableValueINR * 0.18).toFixed(2));
+    if (taxCalculationBasis === 'UNIFORM_18') {
+      totalTaxINR = taxRegime === 'EXPORT_LUT' ? 0 : Number((taxableValueINR * 0.18).toFixed(2));
     } else {
       totalTaxINR = Number(
         lineItems
@@ -344,9 +339,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       );
     }
 
-    const cgstAmount = taxRegime === 'INTRA' ? Number((totalTaxINR / 2).toFixed(2)) : 0;
-    const sgstAmount = taxRegime === 'INTRA' ? Number((totalTaxINR - cgstAmount).toFixed(2)) : 0;
-    const igstAmount = taxRegime === 'INTER' ? Number(totalTaxINR.toFixed(2)) : 0;
+    const isInterStateSupply = taxRegime === 'INTER' || (taxRegime === 'EXPORT_LUT' && billToStateCode && billToStateCode !== firmStateCode);
+    const cgstAmount = !isInterStateSupply ? Number((totalTaxINR / 2).toFixed(2)) : 0;
+    const sgstAmount = !isInterStateSupply ? Number((totalTaxINR - cgstAmount).toFixed(2)) : 0;
+    const igstAmount = isInterStateSupply ? Number(totalTaxINR.toFixed(2)) : 0;
     const effectiveTax = cgstAmount + sgstAmount + igstAmount;
 
     const rawTotal = taxableValueINR + effectiveTax;
@@ -376,6 +372,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     return 'INR';
   }, [lineItems]);
 
+  const existingActiveInvoicesForJob = useMemo(() => {
+    if (!shipmentJobNo.trim()) return [];
+    return invoices.filter(
+      inv => inv.shipmentId === shipmentJobNo.trim() && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note'
+    );
+  }, [invoices, shipmentJobNo]);
+
+  const linkedJobForCap = useMemo(
+    () => shipments.find(s => s.id === shipmentJobNo.trim()),
+    [shipments, shipmentJobNo]
+  );
+
   const handleSaveInvoice = (shouldPrint = true) => {
     if (!billToPartyName.trim()) {
       showToast('error', 'Missing Customer Name', 'Please enter Bill To party name.');
@@ -383,6 +391,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
     if (lineItems.some(li => !li.description.trim())) {
       showToast('error', 'Blank Description', 'Please enter a description for every line item.');
+      return;
+    }
+    if (totals.taxableValueINR <= 0) {
+      showToast('error', 'Zero Invoice Amount', 'Please enter valid charge amounts greater than zero.');
+      return;
+    }
+    if (existingActiveInvoicesForJob.length > 0 && !confirmDuplicate) {
+      showToast(
+        'warning',
+        'Duplicate Job Invoice Warning',
+        `${existingActiveInvoicesForJob.length} active invoice(s) already exist for ${shipmentJobNo} (${existingActiveInvoicesForJob.map(i => i.invoiceNumber).join(', ')}). Tick "Confirm Supplementary / Additional Invoice" to proceed.`
+      );
       return;
     }
 
@@ -935,8 +955,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   <div>
                     <label className="block text-[9px] text-[#A8A299] mb-0.5">GST %</label>
                     <select
-                      value={taxRegime === 'EXPORT_LUT' ? 0 : item.gstRate}
-                      disabled={taxRegime === 'EXPORT_LUT' || taxCalculationBasis === 'UNIFORM_18'}
+                      value={taxCalculationBasis === 'UNIFORM_18' ? (taxRegime === 'EXPORT_LUT' ? 0 : 18) : item.gstRate}
+                      disabled={taxCalculationBasis === 'UNIFORM_18'}
                       onChange={e => updateLineItem(idx, 'gstRate', Number(e.target.value))}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-1 font-mono text-[#F4EFE6] disabled:opacity-50"
                     >
@@ -1144,6 +1164,39 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             </div>
           </div>
         </div>
+
+        {/* Duplicate / Over-billing safeguard banner (I4) */}
+        {(existingActiveInvoicesForJob.length > 0 || (linkedJobForCap && linkedJobForCap.totalRevenueINR > 0 && totals.taxableValueINR > linkedJobForCap.totalRevenueINR * 1.05)) && (
+          <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="flex items-start gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
+              <div className="text-[11px]">
+                {existingActiveInvoicesForJob.length > 0 && (
+                  <p>
+                    <strong>Existing Active Invoice on {shipmentJobNo}:</strong>{' '}
+                    {existingActiveInvoicesForJob.map(i => `${i.invoiceNumber} (${formatINR(i.grandTotal)})`).join(', ')}.
+                  </p>
+                )}
+                {linkedJobForCap && linkedJobForCap.totalRevenueINR > 0 && totals.taxableValueINR > linkedJobForCap.totalRevenueINR * 1.05 && (
+                  <p className="text-rose-300 mt-0.5">
+                    Billed taxable value ({formatINR(totals.taxableValueINR)}) exceeds Shipment agreed revenue ({formatINR(linkedJobForCap.totalRevenueINR)}).
+                  </p>
+                )}
+              </div>
+            </div>
+            {existingActiveInvoicesForJob.length > 0 && (
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-white cursor-pointer shrink-0">
+                <input
+                  type="checkbox"
+                  checked={confirmDuplicate}
+                  onChange={e => setConfirmDuplicate(e.target.checked)}
+                  className="rounded accent-amber-500"
+                />
+                Confirm Supplementary / Additional Invoice
+              </label>
+            )}
+          </div>
+        )}
 
         {/* Actions */}
         <div className="pt-3 border-t border-[#1C2D4A] flex flex-wrap justify-end gap-2">

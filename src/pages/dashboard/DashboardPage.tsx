@@ -61,12 +61,15 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     firmDetails,
     shipments,
     invoices,
+    managedContainers,
     auditLogs,
     setActiveView,
     setViewParam,
     togglePinShipment,
     showToast
   } = useApp();
+
+  const canViewFinance = currentUser.role === 'super_admin' || currentUser.role === 'finance';
 
   const [feedFilter, setFeedFilter] = useState<'all' | 'port' | 'transit' | 'delayed' | 'attention'>('all');
   const [showAllFeed, setShowAllFeed] = useState(false);
@@ -460,8 +463,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-baseline justify-between gap-1">
-            <span className="text-lg xl:text-base 2xl:text-xl font-bold font-mono text-[#F4EFE6]">30 Active</span>
-            <span className="text-[10px] font-bold text-rose-400">5 Critical</span>
+            <span className="text-lg xl:text-base 2xl:text-xl font-bold font-mono text-[#F4EFE6]">{managedContainers.length} Active</span>
+            <span className="text-[10px] font-bold text-rose-400">Live Fleet</span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono">
             <span className="text-amber-400 font-semibold">₹2,45,000 D&D</span>
@@ -492,7 +495,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           <p className="text-[9.5px] text-rose-300/70 mt-0.5">Click for Critical risk</p>
         </div>
 
-        {/* KPI 4 */}
+        {/* KPI 4 (Finance / Admin only — RB2) */}
+        {canViewFinance && (
         <div
           onClick={() => { if (canAccessModule(currentUser.role, 'reports')) { setActiveView('reports'); setViewParam('tab:revenue'); } }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
@@ -509,10 +513,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           <div className="mt-1 w-full bg-[#16263F] h-1.5 rounded-full overflow-hidden">
             <div className="bg-emerald-500 h-full w-[78%] rounded-full"></div>
           </div>
-          <p className="text-[9.5px] text-[#6E6A64] mt-0.5">78% of monthly target</p>
+          <p className="text-[9.5px] text-[#6E6A64] mt-0.5">Live active bookings revenue</p>
         </div>
+        )}
 
-        {/* KPI 5 */}
+        {/* KPI 5 (Finance / Admin only — RB2) */}
+        {canViewFinance && (
         <div
           onClick={() => { if (canAccessModule(currentUser.role, 'invoicing')) { setActiveView('invoicing'); setViewParam('filter:pending'); } }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 hover:border-[#E88B2A]/60 transition-all cursor-pointer group shadow-sm min-w-0"
@@ -527,8 +533,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               {formatINR(pendingInvoicesTotal)}
             </span>
           </div>
-          <p className="text-[9.5px] text-[#6E6A64] mt-1">5 overdue &gt; 30 days</p>
+          <p className="text-[9.5px] text-[#6E6A64] mt-1">Issued &amp; overdue receivables</p>
         </div>
+        )}
 
         {/* KPI 6 */}
         <div
@@ -669,7 +676,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                     </div>
 
                     {/* Scores, Margin & Doc Completeness */}
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-2 text-[10px]">
+                    <div className={`grid grid-cols-1 ${canViewFinance ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2 text-[10px]`}>
+                      {canViewFinance && (
                       <div className={`p-2 rounded-lg border ${profitBadge.badgeClass} flex flex-col justify-between gap-0.5 min-w-0`}>
                         <span className="text-[9px] uppercase tracking-wider font-semibold opacity-90">Gross Margin</span>
                         <span className="font-mono font-bold flex items-center gap-1 break-words">
@@ -677,6 +685,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           <span>{profitBadge.label}</span>
                         </span>
                       </div>
+                      )}
 
                       <div className="p-2 rounded-lg bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between gap-0.5 min-w-0">
                         <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Reliability</span>
@@ -1038,7 +1047,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
         </div>
 
-        {/* Chart 2: Monthly Revenue Trend */}
+        {/* Chart 2: Monthly Revenue Trend (Finance / Admin only — RB2) */}
+        {canViewFinance && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between min-w-0">
           <div className="pb-2 border-b border-[#1C2D4A]">
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
@@ -1066,6 +1076,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             ))}
           </div>
         </div>
+        )}
 
         {/* Chart 3: Top 5 Shippers by Revenue */}
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between">

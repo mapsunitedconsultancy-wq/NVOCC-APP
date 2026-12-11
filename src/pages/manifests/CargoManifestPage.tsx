@@ -27,6 +27,7 @@ export const CargoManifestPage: React.FC = () => {
     selectedSailingId,
     setSelectedSailingId,
     hbls,
+    dgShipments,
     firmDetails,
     addAuditLog,
     showToast
@@ -58,8 +59,8 @@ export const CargoManifestPage: React.FC = () => {
   }, [activeSailing, hbls]);
 
   const rows = useMemo(
-    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides) : []),
-    [activeSailing, linkedHbls, overrides]
+    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides, dgShipments) : []),
+    [activeSailing, linkedHbls, overrides, dgShipments]
   );
 
   // Build ordered key index matching buildCargoManifestRows order so every row maps to `${hblNumber}::${containerNo}`
@@ -96,10 +97,15 @@ export const CargoManifestPage: React.FC = () => {
     if (!activeSailing || !validation.isValid) return;
     const headers = [
       'VSL/VOY',
+      'B/L No',
       'POL',
       'POD',
       'FPOD',
       'Container No',
+      'Size',
+      'Seal No',
+      'Packages',
+      'Gross Wt (KG)',
       'HS Code',
       'Cargo Description',
       'Uses Of Product',
@@ -115,10 +121,15 @@ export const CargoManifestPage: React.FC = () => {
       ...rows.map(r =>
         [
           r.vslVoy,
+          r.blNumber,
           r.polLocode,
           r.podName,
           r.fpodName,
           r.containerNo,
+          r.containerSize,
+          r.sealNumber,
+          r.packageCountAndType,
+          String(r.grossWeightKg),
           r.hsCode,
           r.cargoDescriptionBlock,
           r.usesOfProduct,
@@ -159,7 +170,7 @@ export const CargoManifestPage: React.FC = () => {
       doc.rect(12, y - 4, 273, 30);
       doc.setFont('helvetica', 'bold');
       doc.setFontSize(8);
-      doc.text(`#${idx + 1}  ${r.containerNo}  |  ${r.polLocode} -> ${r.podName} (FPOD: ${r.fpodName})  |  HS: ${r.hsCode}`, 14, y);
+      doc.text(`#${idx + 1}  B/L: ${r.blNumber}  |  ${r.containerNo} (${r.containerSize}) Seal:${r.sealNumber}  |  ${r.packageCountAndType}  |  ${r.grossWeightKg} KG  |  HS:${r.hsCode}`, 14, y);
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7);
       const descLines = doc.splitTextToSize(r.cargoDescriptionBlock.replace(/\n/g, ' | '), 125);
@@ -184,10 +195,10 @@ export const CargoManifestPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
               <Anchor className="w-6 h-6 text-[#E88B2A]" />
-              Cargo Manifest Generator (Seafox Spec)
+              Cargo Manifest Generator (Slot Operator Spec)
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-indigo-950 text-indigo-300 font-mono text-[10px] font-bold border border-indigo-800">
-              12 COLS B..M • 9-PART CARGO BLOCK
+              17 COLS B..R • 9-PART CARGO BLOCK
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
@@ -266,7 +277,7 @@ export const CargoManifestPage: React.FC = () => {
         </div>
       )}
 
-      {/* Spreadsheet Preview Matrix matching Seafox Sheet */}
+      {/* Spreadsheet Preview Matrix */}
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
         <div className="p-3 bg-[#16263F] border-b border-[#26395A] flex flex-wrap items-center justify-between gap-2">
           <div>
@@ -284,10 +295,15 @@ export const CargoManifestPage: React.FC = () => {
             <thead className="bg-[#0A1628] text-[#A8A299] border-b border-[#1C2D4A] font-bold">
               <tr>
                 <th className="p-2.5 whitespace-nowrap">VSL/VOY</th>
+                <th className="p-2.5 whitespace-nowrap">B/L No</th>
                 <th className="p-2.5 whitespace-nowrap">POL</th>
                 <th className="p-2.5 whitespace-nowrap">POD</th>
                 <th className="p-2.5 whitespace-nowrap">FPOD</th>
                 <th className="p-2.5 whitespace-nowrap">Container No</th>
+                <th className="p-2.5 whitespace-nowrap">Size</th>
+                <th className="p-2.5 whitespace-nowrap">Seal No</th>
+                <th className="p-2.5 whitespace-nowrap">Packages</th>
+                <th className="p-2.5 text-right whitespace-nowrap">Wt (KG)</th>
                 <th className="p-2.5 whitespace-nowrap">HS Code</th>
                 <th className="p-2.5 min-w-[290px]">Cargo Description (9-Section Block)</th>
                 <th className="p-2.5 whitespace-nowrap">Uses Of Product</th>
@@ -304,10 +320,15 @@ export const CargoManifestPage: React.FC = () => {
                 return (
                   <tr key={idx} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.vslVoy}</td>
+                    <td className="p-2.5 font-mono font-bold text-[#F4EFE6] whitespace-nowrap">{r.blNumber}</td>
                     <td className="p-2.5 font-mono font-bold text-sky-400">{r.polLocode}</td>
                     <td className="p-2.5 font-mono">{r.podName}</td>
                     <td className="p-2.5 font-mono text-amber-300">{r.fpodName}</td>
                     <td className="p-2.5 font-mono font-bold text-[#E88B2A] whitespace-nowrap">{r.containerNo}</td>
+                    <td className="p-2.5 font-mono whitespace-nowrap">{r.containerSize}</td>
+                    <td className="p-2.5 font-mono whitespace-nowrap">{r.sealNumber}</td>
+                    <td className="p-2.5 font-sans whitespace-nowrap">{r.packageCountAndType}</td>
+                    <td className="p-2.5 font-mono text-right whitespace-nowrap">{r.grossWeightKg}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.hsCode}</td>
                     <td className="p-2.5">
                       <div className="space-y-1.5">
@@ -345,7 +366,7 @@ export const CargoManifestPage: React.FC = () => {
 
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={12} className="p-8 text-center text-[#A8A299]">
+                  <td colSpan={17} className="p-8 text-center text-[#A8A299]">
                     No container rows linked to this sailing. Link HBLs in Sailing Hub first.
                   </td>
                 </tr>

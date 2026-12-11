@@ -64,7 +64,9 @@ const AppContent: React.FC = () => {
     firmDetails,
     isPasswordRecovery,
     logout,
-    setActivePrintDoc
+    setActivePrintDoc,
+    quoteToBookingDraft,
+    setQuoteToBookingDraft
   } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -80,6 +82,13 @@ const AppContent: React.FC = () => {
 
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+
+  // Open 7-step Booking Wizard automatically when "+ Convert to Booking" launches from a Won Quote
+  useEffect(() => {
+    if (quoteToBookingDraft) {
+      setShowNewShipmentModal(true);
+    }
+  }, [quoteToBookingDraft]);
 
   // Global Keyboard Shortcuts
   useEffect(() => {
@@ -384,7 +393,11 @@ const AppContent: React.FC = () => {
       {/* Global Modals & Notifications */}
       <CreateShipmentModal
         isOpen={showNewShipmentModal}
-        onClose={() => setShowNewShipmentModal(false)}
+        initialQuote={quoteToBookingDraft}
+        onClose={() => {
+          setShowNewShipmentModal(false);
+          setQuoteToBookingDraft(null);
+        }}
       />
 
       <CreateHblModal

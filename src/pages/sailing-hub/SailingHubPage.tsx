@@ -97,9 +97,9 @@ export const SailingHubPage: React.FC = () => {
 
   const handleGenerateSailingPack = (sailing: Sailing) => {
     const linked = getLinkedHbls(sailing);
-    const val = validateTdrExport(sailing, linked);
+    const val = validateTdrExport(sailing, linked, { requireVgm: true, requireCustomsClearance: true });
     if (!val.isValid) {
-      showToast('error', 'Sailing Pack Validation Failed', val.errors[0]);
+      showToast('error', 'Sailing Pack Readiness Failed', val.errors[0]);
       return;
     }
 
@@ -107,8 +107,8 @@ export const SailingHubPage: React.FC = () => {
     const fname = `SAILING_PACK_${sailing.vesselName.replace(/\s+/g, '_')}_${sailing.voyageNo}.zip`;
     triggerFileDownload(zipBlob, fname);
 
-    updateSailing(sailing.id, { status: 'MANIFESTED' });
-    addAuditLog('Generated Sailing Pack', 'Sailing Hub', sailing.id, `Exported TDR + Cargo Manifest + EGM + Pre-Alert ZIP (${linked.length} B/Ls)`);
+    // SH1: Exporting Pre-Alert / Sailing Pack ZIP is strictly read-only — never regresses or mutates sailing status
+    addAuditLog('Generated Sailing Pack', 'Sailing Hub', sailing.id, `Read-only export of TDR + Cargo Manifest + EGM + Pre-Alert ZIP (${linked.length} B/Ls)`);
     showToast('success', 'Sailing Pack Downloaded (.zip)', `Generated EGM + TDR + Cargo Manifest + Pre-Alert Pack for ${sailing.vesselName} / ${sailing.voyageNo}`);
   };
 
@@ -154,7 +154,7 @@ export const SailingHubPage: React.FC = () => {
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Single vessel-voyage source generating ICEGATE EGM, Seafox TDR Onboard List, Slot Cargo Manifest, and Agent Pre-Alert Pack in one click.
+            Single vessel-voyage source generating ICEGATE EGM, TDR Onboard List, Slot Cargo Manifest, and Agent Pre-Alert Pack in one click.
           </p>
         </div>
 
@@ -185,7 +185,7 @@ export const SailingHubPage: React.FC = () => {
         {filteredSailings.map(s => {
           const linked = getLinkedHbls(s);
           const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked);
-          const val = validateTdrExport(s, linked);
+          const val = validateTdrExport(s, linked, { requireVgm: true, requireCustomsClearance: true });
           const isSelected = activeSailing?.id === s.id;
 
           return (

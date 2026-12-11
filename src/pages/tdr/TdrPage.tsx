@@ -18,6 +18,7 @@ export const TdrPage: React.FC = () => {
     selectedSailingId,
     setSelectedSailingId,
     hbls,
+    dgShipments,
     firmDetails,
     sendMessage,
     addAuditLog,
@@ -40,11 +41,11 @@ export const TdrPage: React.FC = () => {
     : [];
 
   const { rows, totalTeu, totalGrossKg } = activeSailing
-    ? buildTdrRows(activeSailing, linkedHbls)
+    ? buildTdrRows(activeSailing, linkedHbls, { sanitizeForAgent: true, dgItems: dgShipments })
     : { rows: [], totalTeu: 0, totalGrossKg: 0 };
 
   const validation = activeSailing
-    ? validateTdrExport(activeSailing, linkedHbls)
+    ? validateTdrExport(activeSailing, linkedHbls, { requireVgm: true })
     : { isValid: false, errors: ['No active sailing selected.'] };
 
   const handleExportXlsx = () => {
@@ -52,7 +53,7 @@ export const TdrPage: React.FC = () => {
       showToast('error', 'TDR Export Blocked', 'Fix all validation offenders before exporting TDR.');
       return;
     }
-    const spec = buildTdrXlsxSpec(activeSailing, linkedHbls, firmDetails.legalName);
+    const spec = buildTdrXlsxSpec(activeSailing, linkedHbls, firmDetails.legalName, { sanitizeForAgent: true, dgItems: dgShipments });
     const filename = `TDR - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`;
     downloadXlsx(spec, filename);
     addAuditLog('Exported TDR (.xlsx)', 'TDR Onboard List', activeSailing.id, `Exported ONBOARD LIST (${rows.length} containers, ${totalTeu} TEU)`);
@@ -87,7 +88,7 @@ export const TdrPage: React.FC = () => {
           <div className="flex items-center gap-2">
             <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
               <FileSpreadsheet className="w-6 h-6 text-[#E88B2A]" />
-              TDR / Onboard List Generator (Seafox Spec)
+              TDR / Onboard List Generator (Standard Carrier Spec)
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800">
               SHEET: ONBOARD LIST

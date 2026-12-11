@@ -31,28 +31,29 @@ export const ChaTrackerPage: React.FC = () => {
     ? (chaJobs.find(j => j.id === viewParam || j.shippingBillNumber === viewParam) || selectedJob)
     : selectedJob;
 
-  // New Job state
-  const [shipmentId, setShipmentId] = useState('MAPS-240345');
-  const [hblNumber, setHblNumber] = useState('MAPS-HBL-240345-01');
-  const [chaName, setChaName] = useState('Om Shanti Logistics CHA');
-  const [chaContact, setChaContact] = useState('+91 94262 99120');
-  const [shippingBillNumber, setShippingBillNumber] = useState('7619024');
+  // New Job state (G6, CHA2: clean empty form + Export Shipping Bill categories)
+  const [shipmentId, setShipmentId] = useState('');
+  const [hblNumber, setHblNumber] = useState('');
+  const [chaName, setChaName] = useState('');
+  const [chaContact, setChaContact] = useState('');
+  const [shippingBillNumber, setShippingBillNumber] = useState('');
   const [shippingBillDate, setShippingBillDate] = useState(() => formatDateDMY());
   const [scheme, setScheme] = useState<ChaJob['scheme']>('RoDTEP');
-  const [schemeReference, setSchemeReference] = useState('RODTEP-MORBI-8840');
-  const [boeType, setBoeType] = useState<NonNullable<ChaJob['boeType']>>('Home Consumption (Sec 46)');
+  const [schemeReference, setSchemeReference] = useState('');
+  const [boeType, setBoeType] = useState<string>('Export Shipping Bill — RoDTEP / DBK');
   const [boeNumber, setBoeNumber] = useState('');
   const [bondNumber, setBondNumber] = useState('');
-  const [boeFilter, setBoeFilter] = useState<'ALL' | 'FORM13' | 'FORM6' | 'HOME'>('ALL');
+  const [boeFilter, setBoeFilter] = useState<'ALL' | 'RODTEP' | 'ADV_EPCG' | 'FREE'>('ALL');
+  const [manualIcegateNote, setManualIcegateNote] = useState('');
+  const [manualStage, setManualStage] = useState<ChaJob['currentStage']>('LEO');
 
   const filteredJobs = chaJobs.filter(j => {
     const matchStage = filterStage === 'ALL' || j.currentStage === filterStage;
-    const jobBoe = j.boeType || 'Home Consumption (Sec 46)';
     const matchBoe =
       boeFilter === 'ALL' ||
-      (boeFilter === 'FORM13' && (jobBoe.includes('Form 13') || jobBoe.includes('Ex-Bond'))) ||
-      (boeFilter === 'FORM6' && jobBoe.includes('Form 6')) ||
-      (boeFilter === 'HOME' && jobBoe.includes('Home Consumption'));
+      (boeFilter === 'RODTEP' && (j.scheme === 'RoDTEP' || j.scheme === 'Duty Drawback (DBK)')) ||
+      (boeFilter === 'ADV_EPCG' && (j.scheme === 'Advance Authorization' || j.scheme === 'EPCG' || j.scheme === 'SEZ Zero Rated')) ||
+      (boeFilter === 'FREE' && j.scheme === 'None');
     const matchQuery = j.shippingBillNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
       j.chaName.toLowerCase().includes(searchQuery.toLowerCase()) ||
       j.hblNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -61,51 +62,59 @@ export const ChaTrackerPage: React.FC = () => {
     return matchStage && matchBoe && matchQuery;
   });
 
-  const handleIcegateCheck = (job: ChaJob) => {
-    showToast('info', 'Querying ICEGATE Portal', `Checking Shipping Bill ${job.shippingBillNumber} status...`);
-    setTimeout(() => {
-      const timeStr = formatSystemTimestamp();
-      updateChaJob(job.id, {
-        icegateStatus: 'LEO Granted / Loaded on Vessel',
-        currentStage: 'Loaded',
-        lastCheckedIcegateAt: timeStr
-      });
-      if (selectedJob && selectedJob.id === job.id) {
-        setSelectedJob(prev => prev ? { ...prev, currentStage: 'Loaded', lastCheckedIcegateAt: timeStr, icegateStatus: 'LEO Granted / Loaded on Vessel' } : null);
-      }
-      showToast('success', 'ICEGATE Verified', `SB ${job.shippingBillNumber} confirmed LEO Granted (Let Export Order)`);
-    }, 800);
+  // CHA1: Honest manual customs milestone recording (no fake ICEGATE API simulation)
+  const handleManualCustomsUpdate = (job: ChaJob) => {
+    const timeStr = formatSystemTimestamp();
+    const nextStatus = manualIcegateNote.trim() || (manualStage === 'LEO' ? 'LEO Granted (Operator Logged from ICEGATE Receipt)' : manualStage === 'Loaded' ? 'Sailed / EGM Filed (Operator Logged)' : `${manualStage} (Operator Logged)`);
+    updateChaJob(job.id, {
+      icegateStatus: nextStatus,
+      currentStage: manualStage,
+      lastCheckedIcegateAt: timeStr
+    });
+    if (selectedJob && selectedJob.id === job.id) {
+      setSelectedJob(prev => prev ? { ...prev, currentStage: manualStage, lastCheckedIcegateAt: timeStr, icegateStatus: nextStatus } : null);
+    }
+    setManualIcegateNote('');
+    showToast('success', 'CHA Milestone Logged', `SB ${job.shippingBillNumber} updated to ${manualStage} manually at ${timeStr}.`);
   };
 
   const handleCreateJob = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!shippingBillNumber.trim() || !chaName.trim() || !hblNumber.trim()) {
+      showToast('error', 'Missing CHA Fields', 'Shipping Bill No, CHA Agency, and HBL Number are required.');
+      return;
+    }
     const newJob: ChaJob = {
       id: 'chajob-' + Date.now(),
-      shipmentId,
-      hblNumber,
+      shipmentId: shipmentId.trim(),
+      hblNumber: hblNumber.trim().toUpperCase(),
       chaId: 'cha-' + Date.now(),
-      chaName,
-      chaContact,
-      shippingBillNumber,
+      chaName: chaName.trim(),
+      chaContact: chaContact.trim(),
+      shippingBillNumber: shippingBillNumber.trim().toUpperCase(),
       shippingBillDate,
       dutyStatus: 'Exempted',
       dutyPaidAmountINR: 0,
       currentStage: 'SB Filed',
       scheme,
-      schemeReference,
-      boeType,
+      schemeReference: schemeReference.trim(),
+      boeType: boeType as any,
       boeNumber: boeNumber.trim() || undefined,
       bondNumber: bondNumber.trim() || undefined,
-      icegateStatus: boeType.includes('Form 13')
-        ? 'Into-Bond Warehouse BoE Filed (Sec 46)'
-        : boeType.includes('Form 6')
-        ? 'Prior-Entry Advance BoE Filed (Sec 46(3))'
-        : 'SB Filed & Queued for Examination',
-      lastCheckedIcegateAt: 'Just now',
+      icegateStatus: 'SB Filed — Awaiting Appraisement / LEO',
+      lastCheckedIcegateAt: formatSystemTimestamp(),
       documents: []
     };
     addChaJob(newJob);
     setShowNewJobModal(false);
+    setShipmentId('');
+    setHblNumber('');
+    setChaName('');
+    setChaContact('');
+    setShippingBillNumber('');
+    setSchemeReference('');
+    setBoeNumber('');
+    setBondNumber('');
   };
 
   return (
@@ -241,14 +250,25 @@ export const ChaTrackerPage: React.FC = () => {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1D3251] border border-[#26395A] text-emerald-400 font-semibold text-xs"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
-                <span>ICEGATE Portal</span>
+                <span>Open ICEGATE SB Track</span>
               </a>
+              <select
+                value={manualStage}
+                onChange={e => setManualStage(e.target.value as any)}
+                className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-xs text-[#F4EFE6]"
+              >
+                <option value="SB Filed">SB Filed</option>
+                <option value="Examined">Examined</option>
+                <option value="LEO">LEO Granted</option>
+                <option value="Loaded">Loaded on Vessel</option>
+              </select>
               <button
-                onClick={() => handleIcegateCheck(activeDetailJob)}
+                type="button"
+                onClick={() => handleManualCustomsUpdate(activeDetailJob)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
               >
                 <RefreshCw className="w-3.5 h-3.5" />
-                <span>Check Live on ICEGATE</span>
+                <span>Log Customs Status</span>
               </button>
             </div>
           </div>
@@ -291,10 +311,10 @@ export const ChaTrackerPage: React.FC = () => {
 
             <div className="flex flex-wrap items-center gap-1.5">
               {[
-                { id: 'ALL', label: 'All Filings' },
-                { id: 'HOME', label: 'Home Consumption BoE' },
-                { id: 'FORM13', label: 'Form 13 Into-Bond / Ex-Bond' },
-                { id: 'FORM6', label: 'Form 6 Prior-Entry (Sec 46(3))' },
+                { id: 'ALL', label: 'All Export Filings' },
+                { id: 'RODTEP', label: 'RoDTEP / DBK' },
+                { id: 'ADV_EPCG', label: 'Advance Auth / EPCG / SEZ' },
+                { id: 'FREE', label: 'Free Shipping Bill' },
               ].map(f => (
                 <button
                   key={f.id}
@@ -395,12 +415,15 @@ export const ChaTrackerPage: React.FC = () => {
                       <td onClick={e => e.stopPropagation()} className="p-3.5 text-right">
                         <div className="flex items-center justify-end gap-1.5">
                           <button
-                            onClick={() => handleIcegateCheck(job)}
+                            onClick={() => {
+                              setSelectedJob(job);
+                              setViewParam(job.id || job.shippingBillNumber);
+                            }}
                             className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-sky-400 font-semibold text-xs flex items-center gap-1"
-                            title="Check live on ICEGATE"
+                            title="Log customs milestone status manually"
                           >
                             <RefreshCw className="w-3 h-3" />
-                            <span>Check</span>
+                            <span>Log Status</span>
                           </button>
                           <button
                             onClick={() => {
@@ -505,31 +528,25 @@ export const ChaTrackerPage: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[#A8A299] block mb-1">BoE / Customs Filing Sub-Type (L27):</label>
+                  <label className="text-[#A8A299] block mb-1">Export Shipping Bill Category (CHA2):</label>
                   <select
                     value={boeType}
-                    onChange={e => setBoeType(e.target.value as any)}
+                    onChange={e => setBoeType(e.target.value)}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                   >
-                    <option value="Home Consumption (Sec 46)">Home Consumption BoE (Standard)</option>
-                    <option value="Form 13 — Into-Bond (Sec 46)">Form 13 — Into-Bond Warehouse BoE (Sec 46)</option>
-                    <option value="Form 6 — Prior-Entry (Sec 46(3))">Form 6 — Prior-Entry Advance BoE (Sec 46(3))</option>
-                    <option value="Ex-Bond Clearance (Sec 68)">Ex-Bond Warehouse Clearance (Sec 68)</option>
+                    <option value="Export Shipping Bill — RoDTEP / DBK">Export SB — RoDTEP / Duty Drawback</option>
+                    <option value="Free Export Shipping Bill">Free Export Shipping Bill (No Incentive)</option>
+                    <option value="Advance Auth / EPCG Shipping Bill">Export SB — Advance Auth / EPCG</option>
+                    <option value="EOU / SEZ Export Shipping Bill">EOU / SEZ Export Shipping Bill</option>
                   </select>
                 </div>
                 <div>
-                  <label className="text-[#A8A299] block mb-1">Warehouse Bond / BoE Reference:</label>
+                  <label className="text-[#A8A299] block mb-1">Customs Port Code / LEO Ref:</label>
                   <input
                     type="text"
-                    value={boeType.includes('Form 13') || boeType.includes('Ex-Bond') ? bondNumber : boeNumber}
-                    onChange={e => {
-                      if (boeType.includes('Form 13') || boeType.includes('Ex-Bond')) {
-                        setBondNumber(e.target.value.toUpperCase());
-                      } else {
-                        setBoeNumber(e.target.value.toUpperCase());
-                      }
-                    }}
-                    placeholder={boeType.includes('Form 13') ? 'e.g. WH-BOND-MUN-204' : 'e.g. BOE-7712041'}
+                    value={boeNumber}
+                    onChange={e => setBoeNumber(e.target.value.toUpperCase())}
+                    placeholder="e.g. INMUN1 / LEO-98120"
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                   />
                 </div>

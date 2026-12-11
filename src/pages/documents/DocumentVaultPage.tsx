@@ -1,7 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import { DocumentItem } from '../../types';
-import { Archive, Upload, Search, FileText, Eye, ArrowRight, RotateCcw, AlertTriangle, CheckCircle2 } from 'lucide-react';
+import { formatSystemTimestamp } from '../../utils/systemClock';
+import { Archive, Upload, Search, FileText, Eye, ArrowRight, RotateCcw, AlertTriangle, CheckCircle2, Download } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
 
 interface DocumentVaultProps {
@@ -9,7 +10,8 @@ interface DocumentVaultProps {
 }
 
 export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipment }) => {
-  const { documents, addDocument, updateDocument, addAuditLog, showToast } = useApp();
+  const { documents, addDocument, updateDocument, currentUser, addAuditLog, showToast } = useApp();
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
@@ -25,59 +27,65 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
   });
 
   const handleRetryOcr = (doc: DocumentItem) => {
-    const recoveredFields: Record<string, string | number> =
-      doc.category === 'DG Compliance'
-        ? {
-            unNumber: 'UN 1823',
-            properShippingName: 'SODIUM HYDROXIDE, SOLID',
-            imdgClass: 'Class 8',
-            packingGroup: 'II',
-            shipmentRef: doc.shipmentId || 'MAPS-240345',
-          }
-        : {
-            documentCategory: doc.category,
-            fileName: doc.fileName,
-            shipmentRef: doc.shipmentId || 'MAPS-240342',
-            confidenceScore: '96.4%',
-          };
+    // DV2: Extract only basic file metadata and require human verification instead of synthetic verified UN codes
+    const parsedMeta: Record<string, string | number> = {
+      fileName: doc.fileName,
+      documentCategory: doc.category,
+      shipmentRef: doc.shipmentId || 'Unlinked',
+      extractionNote: 'Requires human verification against attached document'
+    };
 
     updateDocument(doc.id, {
-      status: 'Verified',
+      status: 'Pending',
       ocrError: undefined,
-      ocrExtracted: doc.ocrExtracted || recoveredFields,
+      ocrExtracted: doc.ocrExtracted || parsedMeta,
     });
-    if (ocrModalDoc?.id === doc.id) {
-      setOcrModalDoc({
-        ...doc,
-        status: 'Verified',
-        ocrError: undefined,
-        ocrExtracted: doc.ocrExtracted || recoveredFields,
-      });
-    }
-    addAuditLog('Retried AI OCR', 'Vault', doc.title, `Re-processed OCR extraction for ${doc.fileName}`);
-    showToast('success', 'OCR Extraction Succeeded', `Extracted structured metadata for ${doc.fileName}.`);
+    const nextDoc: DocumentItem = {
+      ...doc,
+      status: 'Pending',
+      ocrError: undefined,
+      ocrExtracted: doc.ocrExtracted || parsedMeta,
+    };
+    setOcrModalDoc(nextDoc);
+    addAuditLog('Retried Document Metadata Scan', 'Vault', doc.title, `Prepared ${doc.fileName} for manual verification`);
+    showToast('info', 'Ready for Human Review', `Inspect ${doc.fileName} and click "Confirm Human Verified" to verify.`);
   };
 
-  const handleSimulateUpload = () => {
-    const nextSeq = Math.floor(100 + Math.random() * 900);
-    const newDoc: DocumentItem = {
-      id: 'doc-' + Date.now(),
-      shipmentId: 'MAPS-240342',
-      title: `Export Packing Slip & Weight Cert #${nextSeq}`,
-      category: 'Packing List',
-      fileName: `EXP-PACKING-${nextSeq}.pdf`,
-      fileSize: '740 KB',
-      uploadedAt: '15 Oct 2026 12:10',
-      uploadedBy: 'Company Owner',
-      status: 'Verified',
-      ocrExtracted: {
-        totalPackages: '1,100 Cartons',
-        tareWeight: '3,880 KG',
-        netCargo: '25,480 KG',
-        container: 'MSKU2345671'
-      }
+  const handleMarkHumanVerified = (doc: DocumentItem) => {
+    updateDocument(doc.id, { status: 'Verified', ocrError: undefined });
+    setOcrModalDoc(prev => (prev && prev.id === doc.id ? { ...prev, status: 'Verified', ocrError: undefined } : prev));
+    addAuditLog('Human Verified Document', 'Vault', doc.title, `Manually verified ${doc.fileName} by ${currentUser.name}`);
+    showToast('success', 'Document Verified', `${doc.fileName} marked Verified after operator review.`);
+  };
+
+  // DV1: Real file picker upload persisted in vault with initial 'Pending' status
+  const handleRealFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    const sizeKb = Math.max(1, Math.round(file.size / 1024));
+    const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(2)} MB` : `${sizeKb} KB`;
+
+    const reader = new FileReader();
+    reader.onload = () => {
+      const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
+      const newDoc: DocumentItem = {
+        id: 'doc-' + Date.now(),
+        title: file.name.replace(/\.[^.]+$/, ''),
+        category: (categoryFilter === 'all' ? 'Other' : categoryFilter) as DocumentItem['category'],
+        fileName: file.name,
+        fileSize: sizeLabel,
+        mimeType: file.type || 'application/octet-stream',
+        fileDataUrl: dataUrl,
+        uploadedAt: formatSystemTimestamp(),
+        uploadedBy: currentUser.name,
+        status: 'Pending'
+      };
+      addDocument(newDoc);
+      addAuditLog('Uploaded Vault Document', 'Vault', newDoc.title, `${file.name} (${sizeLabel}) uploaded by ${currentUser.name}`);
+      showToast('success', 'Document Stored in Vault', `${file.name} uploaded with status "Pending" verification.`);
     };
-    addDocument(newDoc);
+    reader.readAsDataURL(file);
+    e.target.value = '';
   };
 
   return (
@@ -94,12 +102,20 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
           </p>
         </div>
 
+        <input
+          ref={fileInputRef}
+          type="file"
+          accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.xlsx,.txt"
+          onChange={handleRealFileUpload}
+          className="hidden"
+        />
         <button
-          onClick={handleSimulateUpload}
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
           className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
         >
           <Upload className="w-4 h-4" />
-          Upload Document (AI Scan)
+          Upload File to Vault
         </button>
       </div>
 
@@ -273,13 +289,31 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
               </div>
             )}
 
-            <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
+            <div className="pt-3 border-t border-[#1C2D4A] flex flex-wrap justify-end gap-2">
+              {ocrModalDoc.fileDataUrl && (
+                <a
+                  href={ocrModalDoc.fileDataUrl}
+                  download={ocrModalDoc.fileName}
+                  className="px-3.5 py-1.5 rounded bg-sky-950 hover:bg-sky-900 text-sky-300 border border-sky-800 font-bold flex items-center gap-1.5"
+                >
+                  <Download className="w-3.5 h-3.5" /> Download Attached File
+                </a>
+              )}
+              {ocrModalDoc.status !== 'Verified' && (
+                <button
+                  type="button"
+                  onClick={() => handleMarkHumanVerified(ocrModalDoc)}
+                  className="px-3.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold flex items-center gap-1.5"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Confirm Human Verified
+                </button>
+              )}
               {(ocrModalDoc.status === 'OCR Failed' || !ocrModalDoc.ocrExtracted) && (
                 <button
                   onClick={() => handleRetryOcr(ocrModalDoc)}
                   className="px-3.5 py-1.5 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center gap-1.5"
                 >
-                  <RotateCcw className="w-3.5 h-3.5" /> Retry OCR
+                  <RotateCcw className="w-3.5 h-3.5" /> Scan Metadata
                 </button>
               )}
               <button

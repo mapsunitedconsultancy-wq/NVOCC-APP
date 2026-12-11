@@ -158,11 +158,22 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
   const [batchSpec, setBatchSpec] = useState<HblBatchSpec>({ batchNo: '', mfgDate: '', expiryDate: '', packingSpec: '' });
 
-  // Free Days Structured (B-5) & Freight
+  // Free Days Structured (B-5) & Freight synced from Shipment (H2)
+  const deriveShipmentFreightUSD = (shp?: typeof shipment) => {
+    if (!shp?.charges?.length) return 0;
+    const fx = Number(shp.exchangeRate) || 84.25;
+    return Math.round(
+      shp.charges.filter(c => !c.isCost).reduce((sum, c) => {
+        const amt = c.sellRate ?? c.amount ?? 0;
+        const ccy = c.sellCurrency ?? c.currency;
+        return sum + (ccy === 'USD' ? amt : amt / fx);
+      }, 0)
+    );
+  };
   const [freeDaysQty, setFreeDaysQty] = useState<number>(shipment?.freeDaysQty ?? 14);
   const [freeDaysType, setFreeDaysType] = useState<FreeDaysType>(shipment?.freeDaysType || 'DETENTION_AT_DESTINATION');
   const [freightTerm, setFreightTerm] = useState<'Prepaid' | 'Collect'>('Prepaid');
-  const [freightAmountUSD, setFreightAmountUSD] = useState(2850);
+  const [freightAmountUSD, setFreightAmountUSD] = useState<number>(() => deriveShipmentFreightUSD(shipment));
 
   const generatedFreeDaysText = `${String(freeDaysQty).padStart(2, '0')} DAYS FREE ${
     freeDaysType === 'LINE_DETENTION_AT_DESTINATION'
@@ -195,6 +206,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setCargoDescription(selected.cargoDescription || 'GENERAL MERCHANDISE');
       setHsCodesInput(selected.hsCodes?.join(', ') || selected.hsCode || '69089090');
       setMarksAndNumbers(selected.marksAndNumbers || 'AS PER INVOICE');
+      setFreightAmountUSD(deriveShipmentFreightUSD(selected));
+      setFreeDaysQty(selected.freeDaysQty ?? 14);
+      setFreeDaysType(selected.freeDaysType || 'DETENTION_AT_DESTINATION');
       setHblNumber(
         generateIndustryHblNumber({
           prefix: numberingConfig.hblPrefix,
@@ -308,6 +322,27 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       return;
     }
 
+    // Per-container ISO equipment payload & volume limit enforcement (H1)
+    for (const c of hblContainers) {
+      const spec = getEquipmentSpec(c.containerType);
+      if (spec.maxPayloadKg > 0 && (Number(c.grossWeightKg) || 0) > spec.maxPayloadKg) {
+        showToast(
+          'error',
+          'Container Max Payload Exceeded',
+          `${c.containerNumber || c.containerType}: ${(Number(c.grossWeightKg) || 0).toLocaleString()} KG exceeds ${spec.type} max payload (${spec.maxPayloadKg.toLocaleString()} KG).`
+        );
+        return;
+      }
+      if (spec.nominalCbm > 0 && (Number(c.volumeCbm) || 0) > spec.nominalCbm) {
+        showToast(
+          'error',
+          'Container Volume Capacity Exceeded',
+          `${c.containerNumber || c.containerType}: ${c.volumeCbm} CBM exceeds ${spec.type} capacity (${spec.nominalCbm} CBM).`
+        );
+        return;
+      }
+    }
+
     // Consume sequence number from configurable numbering engine
     const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
     if (hblNumber === generateIndustryHblNumber({
@@ -333,7 +368,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       shipperAddress,
       consigneeText: consigneeText || 'TO ORDER OF SHIPPER',
       notifyPartyText: notifyParty || 'SAME AS CONSIGNEE',
-      preCarriageBy: 'Road Transport / Inland CFS',
+      preCarriageBy: shipment?.preCarriageBy || (shipment?.modeOfTransport?.includes('Rail') ? 'Rail Transport / ICD' : 'Road Transport / Factory Stuffing'),
       placeOfReceipt,
       oceanVessel: vesselName.toUpperCase(),
       voyageNo: voyageNumber.toUpperCase(),
@@ -368,33 +403,26 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       coloadFromPartyName: coloadFromName || undefined,
       freightPayableAt: freightTerm === 'Prepaid' ? `Origin (${placeOfIssue})` : fpodName,
       freightTerm,
-      freightCharges: [
-        {
-          description: `Ocean Freight (${hblContainers.length} Box)`,
-          basis: `Per Container`,
-          rate: freightAmountUSD.toFixed(2),
-          currency: 'USD',
-          amount: freightAmountUSD,
-          prepaidOrCollect: freightTerm
-        },
-        {
-          description: 'Terminal Handling Origin (THC)',
-          basis: 'Per Container',
-          rate: '185.00',
-          currency: 'USD',
-          amount: 185 * hblContainers.length,
-          prepaidOrCollect: 'Prepaid'
-        },
-        {
-          description: 'Documentation & BL Issuance',
-          basis: 'Per B/L',
-          rate: '50.00',
-          currency: 'USD',
-          amount: 50,
-          prepaidOrCollect: 'Prepaid'
-        }
-      ],
-      totalFreightUSD: freightAmountUSD + (185 * hblContainers.length) + 50,
+      freightCharges: shipment?.charges?.length
+        ? shipment.charges.filter(c => !c.isCost && (c.sellRate ?? c.amount ?? 0) > 0).map(c => ({
+            description: c.chargeName,
+            basis: c.unit || 'Per Job',
+            rate: String(c.sellRate ?? c.amount ?? 0),
+            currency: c.sellCurrency ?? c.currency ?? 'USD',
+            amount: Number(c.sellRate ?? c.amount ?? 0),
+            prepaidOrCollect: freightTerm
+          }))
+        : [
+            {
+              description: `Ocean Freight (${hblContainers.length} Box)`,
+              basis: 'Per Container',
+              rate: freightAmountUSD.toFixed(2),
+              currency: 'USD',
+              amount: freightAmountUSD,
+              prepaidOrCollect: freightTerm
+            }
+          ],
+      totalFreightUSD: Number(freightAmountUSD) || 0,
       numberOfOriginals: 3,
       placeOfIssue,
       dateOfIssue: formatDateStandard(getSystemDate()),

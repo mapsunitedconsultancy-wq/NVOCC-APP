@@ -1,9 +1,11 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2 } from 'lucide-react';
+import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
 import { getCurrentFinancialYear } from '../../utils/systemClock';
+import { validateGSTIN, validatePAN } from '../../utils/validators';
+import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import {
   uploadBrandingAsset,
   removeBrandingAsset,
@@ -29,9 +31,16 @@ export const SettingsPage: React.FC = () => {
     invoices,
     deliveryOrders,
     setActivePrintDoc,
+    chargeMaster,
+    addChargeMasterItem,
+    updateChargeMasterItem,
+    users,
+    addUser,
+    updateUser,
+    wipeDemoSeedData,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
   const [numForm, setNumForm] = useState(numberingConfig);
   const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
   const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
@@ -41,6 +50,36 @@ export const SettingsPage: React.FC = () => {
   const [isSavingFirm, setIsSavingFirm] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
   const [selectedAuditModule, setSelectedAuditModule] = useState('ALL');
+
+  // TS2: Bank account editor state
+  const [showBankForm, setShowBankForm] = useState(false);
+  const [editingBankId, setEditingBankId] = useState<string | null>(null);
+  const [bBankName, setBBankName] = useState('');
+  const [bAccountName, setBAccountName] = useState(firmDetails.legalName || '');
+  const [bAccountNumber, setBAccountNumber] = useState('');
+  const [bIfsc, setBIfsc] = useState('');
+  const [bSwift, setBSwift] = useState('');
+  const [bBranch, setBBranch] = useState('');
+  const [bUpiId, setBUpiId] = useState('');
+  const [bAccountType, setBAccountType] = useState('Current Account');
+  const [bIsPrimary, setBIsPrimary] = useState(false);
+
+  // X1: Charge Master add form state
+  const [cCode, setCCode] = useState('');
+  const [cName, setCName] = useState('');
+  const [cSac, setCSac] = useState('996719');
+  const [cCcy, setCCcy] = useState<'USD' | 'INR'>('INR');
+  const [cRate, setCRate] = useState(0);
+  const [cDomGst, setCDomGst] = useState<0 | 5 | 12 | 18>(18);
+  const [cExportZeroRated, setCExportZeroRated] = useState(false);
+  const [cCategory, setCCategory] = useState<ChargeMasterItem['category']>('THC');
+
+  // TS10: User management state
+  const [uName, setUName] = useState('');
+  const [uEmail, setUEmail] = useState('');
+  const [uRole, setURole] = useState<AppUser['role']>('operations');
+  const [uBranch, setUBranch] = useState('Gandhidham HO');
+  const [uTitle, setUTitle] = useState('');
 
   // Keep Settings previews synced with AppContext / Supabase hydration
   useEffect(() => {
@@ -117,11 +156,11 @@ export const SettingsPage: React.FC = () => {
     }
   };
 
-  // Firm Editable State
-  const [legalName, setLegalName] = useState(firmDetails.legalName);
-  const [tradeName, setTradeName] = useState(firmDetails.tradeName);
-  const [gstin, setGstin] = useState(firmDetails.gstin || '24AARCM6698J1ZK');
-  const [pan, setPan] = useState(firmDetails.pan || 'AARCM6698J');
+  // Firm Editable State (TS1: no silent placeholder GSTIN/PAN overrides)
+  const [legalName, setLegalName] = useState(firmDetails.legalName || '');
+  const [tradeName, setTradeName] = useState(firmDetails.tradeName || '');
+  const [gstin, setGstin] = useState(firmDetails.gstin || '');
+  const [pan, setPan] = useState(firmDetails.pan || '');
   const [cin, setCin] = useState((firmDetails as any).cin || '');
   const [iec, setIec] = useState(firmDetails.iec);
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
@@ -183,10 +222,12 @@ export const SettingsPage: React.FC = () => {
         {[
           { id: 'firm', label: 'Firm Identity & Tax' },
           { id: 'branding', label: 'Firm Branding & Letterhead' },
-          { id: 'audit', label: `Audit Log (${auditLogs.length})` },
           { id: 'bank', label: 'Bank Accounts & UPI' },
+          { id: 'charges', label: `Charge Master (${chargeMaster.length})` },
+          { id: 'users', label: `Users & Roles (${users.length})` },
+          { id: 'audit', label: `Audit Log (${auditLogs.length})` },
           { id: 'numbering', label: 'Document Numbering Series' },
-          { id: 'integrations', label: 'Integrations & Port APIs' },
+          { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: 'Branch Management (4)' },
           { id: 'approvals', label: 'Approval Chains Config' },
           { id: 'subscription', label: 'Subscription Plan (Growth)' }
@@ -210,15 +251,35 @@ export const SettingsPage: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
-            const cleanLegal = (legalName || '').trim().slice(0, 100) || firmDetails.legalName;
+            const cleanLegal = (legalName || '').trim().slice(0, 100);
             const cleanTrade = (tradeName || '').trim().slice(0, 100) || cleanLegal;
+            if (!cleanLegal) {
+              showToast('error', 'Legal Name Required', 'Registered Legal Entity Name cannot be blank.');
+              return;
+            }
+            const cleanGstin = (gstin || '').trim().toUpperCase();
+            if (cleanGstin) {
+              const gstinRes = validateGSTIN(cleanGstin);
+              if (!gstinRes.isValid) {
+                showToast('error', 'Invalid Firm GSTIN', gstinRes.message);
+                return;
+              }
+            }
+            const cleanPan = (pan || '').trim().toUpperCase();
+            if (cleanPan) {
+              const panRes = validatePAN(cleanPan);
+              if (!panRes.isValid) {
+                showToast('error', 'Invalid Firm PAN', panRes.message);
+                return;
+              }
+            }
             const payload = {
               legalName: cleanLegal,
               tradeName: cleanTrade,
-              gstin: (gstin || '').trim(),
-              pan: (pan || '').trim(),
-              cin: (cin || '').trim(),
-              iec: (iec || '').trim(),
+              gstin: cleanGstin,
+              pan: cleanPan,
+              cin: (cin || '').trim().toUpperCase(),
+              iec: (iec || '').trim().toUpperCase(),
               registeredAddress: (registeredAddress || '').trim(),
               phone: (phone || '').trim(),
               email: (email || '').trim(),
@@ -490,7 +551,13 @@ export const SettingsPage: React.FC = () => {
                 {hbls[0] && (
                   <button
                     type="button"
-                    onClick={() => setActivePrintDoc({ type: 'HBL', data: hbls[0] })}
+                    onClick={() => {
+                      if (!firmDetails.legalName?.trim() || !validateGSTIN(firmDetails.gstin || '').isValid) {
+                        showToast('error', 'Incomplete Firm Tax Identity', 'Save a valid Legal Name and 15-char GSTIN under Firm Identity before generating live statutory documents.');
+                        return;
+                      }
+                      setActivePrintDoc({ type: 'HBL', data: hbls[0] });
+                    }}
                     className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[10px] flex items-center gap-1"
                   >
                     <Eye className="w-3 h-3 text-[#E88B2A]" />
@@ -500,7 +567,13 @@ export const SettingsPage: React.FC = () => {
                 {invoices[0] && (
                   <button
                     type="button"
-                    onClick={() => setActivePrintDoc({ type: 'INVOICE', data: invoices[0] })}
+                    onClick={() => {
+                      if (!firmDetails.legalName?.trim() || !validateGSTIN(firmDetails.gstin || '').isValid) {
+                        showToast('error', 'Incomplete Firm Tax Identity', 'Save a valid Legal Name and 15-char GSTIN under Firm Identity before generating GST Tax Invoices.');
+                        return;
+                      }
+                      setActivePrintDoc({ type: 'INVOICE', data: invoices[0] });
+                    }}
                     className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[10px] flex items-center gap-1"
                   >
                     <Eye className="w-3 h-3 text-[#E88B2A]" />
@@ -824,7 +897,14 @@ export const SettingsPage: React.FC = () => {
                     </td>
                     <td className="p-3 font-sans font-medium text-[#F4EFE6]">{log.action}</td>
                     <td className="p-3 text-[#E88B2A] font-bold">{log.entityId}</td>
-                    <td className="p-3 font-sans text-[#A8A299] max-w-xs truncate">{log.details}</td>
+                    <td className="p-3 font-sans text-[#A8A299] max-w-xs">
+                      <span className="block truncate">{log.details}</span>
+                      {(log.oldValue || log.newValue) && (
+                        <span className="block text-[10px] font-mono text-amber-300 mt-0.5">
+                          {log.oldValue || '—'} → {log.newValue || '—'}
+                        </span>
+                      )}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -833,31 +913,407 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 4: BANK */}
+      {/* TAB 4: BANK (TS2: Editable CRUD & Single Primary Bank Toggle) */}
       {activeTab === 'bank' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
-          <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-            Designated Freight Remittance Bank Accounts
-          </span>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <div>
+              <span className="font-bold text-sm text-[#F4EFE6] block">
+                Designated Freight Remittance Bank Accounts
+              </span>
+              <span className="text-[11px] text-[#A8A299]">
+                Single Primary account prints on Tax Invoices, DOs, and Customer Payment QRs
+              </span>
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                setEditingBankId(null);
+                setBBankName('');
+                setBAccountName(firmDetails.legalName || '');
+                setBAccountNumber('');
+                setBIfsc('');
+                setBSwift('');
+                setBBranch('');
+                setBUpiId('');
+                setBAccountType('Current Account');
+                setBIsPrimary(firmDetails.bankAccounts.length === 0);
+                setShowBankForm(true);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
+            >
+              <Plus className="w-3.5 h-3.5" /> Add Bank Account
+            </button>
+          </div>
+
+          {showBankForm && (
+            <form
+              onSubmit={e => {
+                e.preventDefault();
+                if (!bBankName.trim() || !bAccountNumber.trim() || !bIfsc.trim()) {
+                  showToast('error', 'Missing Bank Fields', 'Bank Name, Account Number, and IFSC are required.');
+                  return;
+                }
+                const entry: BankAccount = {
+                  id: editingBankId || `bank-${Date.now()}`,
+                  bankName: bBankName.trim(),
+                  accountName: bAccountName.trim() || firmDetails.legalName,
+                  accountNumber: bAccountNumber.trim(),
+                  accountType: bAccountType,
+                  ifsc: bIfsc.trim().toUpperCase(),
+                  swift: bSwift.trim().toUpperCase(),
+                  branch: bBranch.trim(),
+                  upiId: bUpiId.trim(),
+                  isPrimary: bIsPrimary
+                };
+                const baseList = editingBankId
+                  ? firmDetails.bankAccounts.map(b => (b.id === editingBankId ? entry : b))
+                  : [...firmDetails.bankAccounts, entry];
+                const normalized = bIsPrimary
+                  ? [entry, ...baseList.filter(b => b.id !== entry.id).map(b => ({ ...b, isPrimary: false }))]
+                  : baseList;
+                updateFirmDetails({ bankAccounts: normalized });
+                setShowBankForm(false);
+                showToast('success', 'Bank Account Saved', `${entry.bankName} (${entry.accountNumber}) updated.`);
+              }}
+              className="p-3.5 rounded-xl bg-[#16263F] border border-[#E88B2A]/40 space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <input type="text" required placeholder="Bank Name (e.g. HDFC Bank Ltd)" value={bBankName} onChange={e => setBBankName(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+                <input type="text" required placeholder="Account Holder Name" value={bAccountName} onChange={e => setBAccountName(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+                <input type="text" required placeholder="Account Number" value={bAccountNumber} onChange={e => setBAccountNumber(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]" />
+                <input type="text" required placeholder="IFSC Code" value={bIfsc} onChange={e => setBIfsc(e.target.value.toUpperCase())} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]" />
+                <input type="text" placeholder="SWIFT / BIC" value={bSwift} onChange={e => setBSwift(e.target.value.toUpperCase())} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]" />
+                <input type="text" placeholder="Branch Name" value={bBranch} onChange={e => setBBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+                <input type="text" placeholder="UPI VPA ID (optional)" value={bUpiId} onChange={e => setBUpiId(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]" />
+                <select value={bAccountType} onChange={e => setBAccountType(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
+                  <option value="Current Account">Current Account</option>
+                  <option value="EEFC Multi-Currency Account">EEFC Multi-Currency Account</option>
+                </select>
+                <label className="flex items-center gap-2 text-[#F4EFE6] cursor-pointer px-2">
+                  <input type="checkbox" checked={bIsPrimary} onChange={e => setBIsPrimary(e.target.checked)} className="rounded accent-[#E88B2A]" />
+                  <span>Set as Primary Bank</span>
+                </label>
+              </div>
+              <div className="flex justify-end gap-2">
+                <button type="button" onClick={() => setShowBankForm(false)} className="px-3 py-1 rounded bg-[#0F1D33] text-[#A8A299]">Cancel</button>
+                <button type="submit" className="px-4 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold">Save Bank Account</button>
+              </div>
+            </form>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {firmDetails.bankAccounts.map(b => (
-              <div key={b.id} className="p-4 rounded-xl bg-[#16263F] border border-[#26395A] space-y-2 font-mono">
-                <div className="flex items-center justify-between font-sans">
-                  <h3 className="font-bold text-sm text-[#F4EFE6]">{b.bankName}</h3>
-                  <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 font-bold">
-                    Primary
-                  </span>
+            {firmDetails.bankAccounts.map((b, idx) => {
+              const isPrim = b.isPrimary ?? idx === 0;
+              return (
+                <div key={b.id} className={`p-4 rounded-xl bg-[#16263F] border space-y-2 font-mono ${isPrim ? 'border-emerald-600/60' : 'border-[#26395A]'}`}>
+                  <div className="flex items-center justify-between font-sans">
+                    <h3 className="font-bold text-sm text-[#F4EFE6]">{b.bankName}</h3>
+                    <div className="flex items-center gap-1.5">
+                      {isPrim ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] bg-emerald-950 text-emerald-300 font-bold border border-emerald-700">
+                          Primary
+                        </span>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const updated = [
+                              { ...b, isPrimary: true },
+                              ...firmDetails.bankAccounts.filter(x => x.id !== b.id).map(x => ({ ...x, isPrimary: false }))
+                            ];
+                            updateFirmDetails({ bankAccounts: updated });
+                            showToast('success', 'Primary Bank Changed', `${b.bankName} (${b.accountNumber}) is now the Primary account.`);
+                          }}
+                          className="px-2 py-0.5 rounded text-[10px] bg-[#0F1D33] text-[#A8A299] hover:text-[#E88B2A] border border-[#26395A] font-semibold"
+                        >
+                          Make Primary
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setEditingBankId(b.id);
+                          setBBankName(b.bankName);
+                          setBAccountName(b.accountName);
+                          setBAccountNumber(b.accountNumber);
+                          setBIfsc(b.ifsc);
+                          setBSwift(b.swift || '');
+                          setBBranch(b.branch || '');
+                          setBUpiId(b.upiId || '');
+                          setBAccountType(b.accountType || 'Current Account');
+                          setBIsPrimary(Boolean(isPrim));
+                          setShowBankForm(true);
+                        }}
+                        className="px-2 py-0.5 rounded text-[10px] bg-[#0F1D33] text-sky-400 border border-[#26395A]"
+                      >
+                        Edit
+                      </button>
+                      {firmDetails.bankAccounts.length > 1 && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const remaining = firmDetails.bankAccounts.filter(x => x.id !== b.id);
+                            if (isPrim && remaining[0]) remaining[0] = { ...remaining[0], isPrimary: true };
+                            updateFirmDetails({ bankAccounts: remaining });
+                          }}
+                          className="px-2 py-0.5 rounded text-[10px] bg-rose-950 text-rose-300 border border-rose-800"
+                        >
+                          Del
+                        </button>
+                      )}
+                    </div>
+                  </div>
+                  <p className="text-[11px] font-sans text-zinc-300">{b.accountName}</p>
+                  <div className="pt-2 border-t border-[#1C2D4A] space-y-1 text-xs">
+                    <div><span className="font-sans text-[#6E6A64]">A/c Number:</span> <strong>{b.accountNumber}</strong></div>
+                    <div><span className="font-sans text-[#6E6A64]">IFSC:</span> {b.ifsc} {b.swift ? `• SWIFT: ${b.swift}` : ''}</div>
+                    {b.branch && <div><span className="font-sans text-[#6E6A64]">Branch:</span> {b.branch}</div>}
+                    <div><span className="font-sans text-[#6E6A64]">UPI ID:</span> <span className="text-[#E88B2A]">{b.upiId || '—'}</span></div>
+                  </div>
                 </div>
-                <p className="text-[11px] font-sans text-zinc-300">{b.accountName}</p>
-                <div className="pt-2 border-t border-[#1C2D4A] space-y-1 text-xs">
-                  <div><span className="font-sans text-[#6E6A64]">A/c Number:</span> <strong>{b.accountNumber}</strong></div>
-                  <div><span className="font-sans text-[#6E6A64]">IFSC:</span> {b.ifsc}</div>
-                  <div><span className="font-sans text-[#6E6A64]">SWIFT:</span> {b.swift}</div>
-                  <div><span className="font-sans text-[#6E6A64]">UPI ID:</span> <span className="text-[#E88B2A]">{b.upiId}</span></div>
-                </div>
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      {/* TAB: CHARGE MASTER & SAC TAX CONFIG (X1) */}
+      {activeTab === 'charges' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <div>
+              <span className="font-bold text-sm text-[#F4EFE6] block">Configurable Charge Master, SAC Codes &amp; GST Rules</span>
+              <span className="text-[11px] text-[#A8A299]">Export Ocean Freight (996511) defaults to 0% LUT while Local Charges (THC/DOC/VGM) default to 18% GST</span>
+            </div>
+          </div>
+
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              if (!cCode.trim() || !cName.trim() || !cSac.trim()) {
+                showToast('error', 'Missing Charge Fields', 'Code, Charge Name, and SAC Code are required.');
+                return;
+              }
+              addChargeMasterItem({
+                code: cCode.trim().toUpperCase(),
+                name: cName.trim(),
+                sacCode: cSac.trim(),
+                defaultCurrency: cCcy,
+                defaultRate: Number(cRate) || 0,
+                gstRate: cDomGst,
+                exportZeroRatedUnderLut: cExportZeroRated,
+                category: cCategory
+              });
+              setCCode('');
+              setCName('');
+              setCRate(0);
+            }}
+            className="grid grid-cols-2 sm:grid-cols-8 gap-2 p-3 rounded-xl bg-[#16263F] border border-[#26395A] items-end"
+          >
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-1">Code</label>
+              <input type="text" value={cCode} onChange={e => setCCode(e.target.value.toUpperCase())} placeholder="THC" className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
+            </div>
+            <div className="col-span-2">
+              <label className="block text-[10px] text-[#A8A299] mb-1">Charge Head Name</label>
+              <input type="text" value={cName} onChange={e => setCName(e.target.value)} placeholder="Origin Terminal Handling" className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-1">SAC</label>
+              <input type="text" value={cSac} onChange={e => setCSac(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-1">CCY / Rate</label>
+              <div className="flex gap-1">
+                <select value={cCcy} onChange={e => setCCcy(e.target.value as any)} className="bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                  <option value="INR">INR</option>
+                  <option value="USD">USD</option>
+                </select>
+                <input type="number" value={cRate} onChange={e => setCRate(Number(e.target.value))} className="w-16 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
               </div>
-            ))}
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-1">GST % &amp; Export LUT</label>
+              <div className="flex items-center gap-1.5">
+                <select value={cDomGst} onChange={e => setCDomGst(Number(e.target.value) as any)} className="bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" title="Standard GST %">
+                  <option value={0}>0%</option>
+                  <option value={5}>5%</option>
+                  <option value={12}>12%</option>
+                  <option value={18}>18%</option>
+                </select>
+                <label className="flex items-center gap-1 text-[10px] text-emerald-300 cursor-pointer">
+                  <input type="checkbox" checked={cExportZeroRated} onChange={e => setCExportZeroRated(e.target.checked)} />
+                  <span>LUT 0%</span>
+                </label>
+              </div>
+            </div>
+            <div>
+              <label className="block text-[10px] text-[#A8A299] mb-1">Category</label>
+              <select value={cCategory} onChange={e => setCCategory(e.target.value as any)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                <option value="Ocean Freight">Ocean Freight</option>
+                <option value="THC">THC</option>
+                <option value="Documentation">Documentation</option>
+                <option value="VGM">VGM</option>
+                <option value="Customs">Customs</option>
+                <option value="CFS">CFS</option>
+                <option value="Transport">Transport</option>
+                <option value="Misc">Misc</option>
+              </select>
+            </div>
+            <button type="submit" className="px-3 py-1.5 rounded bg-[#E88B2A] text-[#0A1628] font-bold">+ Add Charge</button>
+          </form>
+
+          <div className="border border-[#26395A] rounded-xl overflow-x-auto">
+            <table className="w-full text-left font-mono text-xs">
+              <thead className="bg-[#16263F] text-[#A8A299] font-sans text-[10px] uppercase">
+                <tr>
+                  <th className="p-2.5">Code</th>
+                  <th className="p-2.5">Charge Head</th>
+                  <th className="p-2.5">SAC</th>
+                  <th className="p-2.5">Category</th>
+                  <th className="p-2.5 text-right">Default Rate</th>
+                  <th className="p-2.5 text-right">Domestic GST</th>
+                  <th className="p-2.5 text-right">Export LUT GST</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A]">
+                {chargeMaster.map(cm => (
+                  <tr key={cm.id} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-bold text-[#E88B2A]">{cm.code}</td>
+                    <td className="p-2.5 font-sans text-[#F4EFE6]">{cm.name}</td>
+                    <td className="p-2.5 text-zinc-300">{cm.sacCode}</td>
+                    <td className="p-2.5 font-sans text-[#A8A299]">{cm.category}</td>
+                    <td className="p-2.5 text-right">{cm.defaultCurrency} {cm.defaultRate.toLocaleString()}</td>
+                    <td className="p-2.5 text-right">
+                      <select
+                        value={cm.gstRate}
+                        onChange={e => updateChargeMasterItem(cm.id, { gstRate: Number(e.target.value) as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]"
+                      >
+                        <option value={0}>0%</option>
+                        <option value={5}>5%</option>
+                        <option value={12}>12%</option>
+                        <option value={18}>18%</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5 text-right">
+                      <select
+                        value={cm.exportZeroRatedUnderLut ? 0 : cm.gstRate}
+                        onChange={e => updateChargeMasterItem(cm.id, { exportZeroRatedUnderLut: Number(e.target.value) === 0 })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-emerald-400"
+                      >
+                        <option value={0}>0% (LUT Exempt)</option>
+                        <option value={18}>{cm.gstRate}% (Taxable)</option>
+                      </select>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      )}
+
+      {/* TAB: USERS & ROLES MANAGEMENT (TS10) */}
+      {activeTab === 'users' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
+          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+            <div>
+              <span className="font-bold text-sm text-[#F4EFE6] block">Operator Users &amp; RBAC Role Assignments</span>
+              <span className="text-[11px] text-[#A8A299]">Only Super Admin can invite operators or modify RBAC access roles</span>
+            </div>
+          </div>
+
+          <form
+            onSubmit={e => {
+              e.preventDefault();
+              if (!uName.trim() || !uEmail.trim()) {
+                showToast('error', 'Missing User Details', 'Name and email are required.');
+                return;
+              }
+              addUser({
+                name: uName.trim(),
+                email: uEmail.trim().toLowerCase(),
+                phone: '',
+                role: uRole,
+                department: uRole.toUpperCase(),
+                branch: uBranch.trim(),
+                title: uTitle.trim() || uRole.replace('_', ' ').toUpperCase(),
+                status: 'active'
+              });
+              setUName('');
+              setUEmail('');
+              setUTitle('');
+            }}
+            className="grid grid-cols-1 sm:grid-cols-6 gap-2 p-3 rounded-xl bg-[#16263F] border border-[#26395A] items-end"
+          >
+            <input type="text" required placeholder="Full Name" value={uName} onChange={e => setUName(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            <input type="email" required placeholder="Work Email" value={uEmail} onChange={e => setUEmail(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            <select value={uRole} onChange={e => setURole(e.target.value as any)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
+              <option value="operations">Operations</option>
+              <option value="documentation">Documentation</option>
+              <option value="finance">Finance</option>
+              <option value="accounts">Accounts</option>
+              <option value="sales">Sales</option>
+              <option value="super_admin">Super Admin</option>
+            </select>
+            <input type="text" placeholder="Branch (e.g. Mundra OPS)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            <input type="text" placeholder="Title" value={uTitle} onChange={e => setUTitle(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            <button type="submit" className="px-3 py-2 rounded bg-[#E88B2A] text-[#0A1628] font-bold">+ Add User</button>
+          </form>
+
+          <div className="border border-[#26395A] rounded-xl overflow-x-auto">
+            <table className="w-full text-left text-xs">
+              <thead className="bg-[#16263F] text-[#A8A299] text-[10px] uppercase">
+                <tr>
+                  <th className="p-2.5">Name</th>
+                  <th className="p-2.5">Email</th>
+                  <th className="p-2.5">Assigned Role</th>
+                  <th className="p-2.5">Branch</th>
+                  <th className="p-2.5 text-right">Status</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A]">
+                {users.map(u => (
+                  <tr key={u.id} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-semibold text-[#F4EFE6]">{u.name}</td>
+                    <td className="p-2.5 font-mono text-[#A8A299]">{u.email}</td>
+                    <td className="p-2.5">
+                      <select
+                        value={u.role}
+                        disabled={currentUser.role !== 'super_admin'}
+                        onChange={e => updateUser(u.id, { role: e.target.value as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-[#E88B2A] disabled:opacity-60"
+                      >
+                        <option value="super_admin">super_admin</option>
+                        <option value="operations">operations</option>
+                        <option value="documentation">documentation</option>
+                        <option value="finance">finance</option>
+                        <option value="accounts">accounts</option>
+                        <option value="sales">sales</option>
+                        <option value="customer">customer</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5 text-[#A8A299]">{u.branch || 'Head Office'}</td>
+                    <td className="p-2.5 text-right">
+                      <button
+                        type="button"
+                        disabled={currentUser.role !== 'super_admin' || u.id === currentUser.id}
+                        onClick={() => updateUser(u.id, { status: u.status === 'active' ? 'inactive' : 'active' })}
+                        className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                          u.status === 'active'
+                            ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                            : 'bg-rose-950 text-rose-300 border-rose-800'
+                        } disabled:opacity-60`}
+                      >
+                        {u.status === 'active' ? 'Active' : 'Suspended'}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
           </div>
         </div>
       )}
@@ -1031,12 +1487,10 @@ export const SettingsPage: React.FC = () => {
 
           <div className="space-y-2">
             {[
-              { name: 'Tally Prime (XML/ODBC Sync)', desc: 'Real-time voucher sync for sales & ledger debits', status: 'Connected', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-              { name: 'AiSensy WhatsApp Business API', desc: 'Port cutoff alerts and automated shipment tracking', status: 'Connected', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-              { name: 'ICEGATE Customs EDI Portal', desc: 'Shipping bill verification and Let Export Order (LEO)', status: 'Connected', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-              { name: 'Razorpay UPI Gateway', desc: 'Instant customer payments with automated ledger credit', status: 'Active', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-              { name: 'Container Control & Liner EDI', desc: 'Real-time container movement tracking with Maersk/MSC', status: 'Synced', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-              { name: 'PCS 1x National Port Community System', desc: 'Mundra & Kandla Port gate-in automation', status: 'Ready Q1 2027', badge: 'bg-sky-950 text-sky-300 border-sky-800' }
+              { name: 'Tally Prime (XML/ODBC Sync)', desc: 'Voucher export ready via GST CSV / Journal Export', status: 'Manual Export', badge: 'bg-sky-950 text-sky-300 border-sky-800' },
+              { name: 'AiSensy WhatsApp Business API', desc: 'Configure API Key to enable live WhatsApp dispatch', status: 'Not Connected', badge: 'bg-amber-950 text-amber-300 border-amber-800' },
+              { name: 'ICEGATE Customs EDI Portal', desc: 'Manual SB / EGM CSV download ready for ICEGATE upload', status: 'Manual Portal', badge: 'bg-sky-950 text-sky-300 border-sky-800' },
+              { name: 'UPI QR Remittance Link', desc: 'Generates upi:// QR from Primary Bank Account VPA', status: firmDetails.bankAccounts?.[0]?.upiId ? 'Configured' : 'Set UPI in Bank Tab', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
             ].map((conn, idx) => (
               <div key={idx} className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg flex items-center justify-between">
                 <div>
@@ -1049,6 +1503,22 @@ export const SettingsPage: React.FC = () => {
               </div>
             ))}
           </div>
+
+          {currentUser.role === 'super_admin' && (
+            <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-700/50 flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>
+                <p className="text-[10px] text-rose-300/80">Clears sample Shipments, HBLs, MBLs, Invoices, Vendor Bills, and Vault demo records while preserving your Tenant Identity &amp; Bank Settings.</p>
+              </div>
+              <button
+                type="button"
+                onClick={wipeDemoSeedData}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+              >
+                Wipe Sample Demo Data
+              </button>
+            </div>
+          )}
         </div>
       )}
 
@@ -1120,10 +1590,10 @@ export const SettingsPage: React.FC = () => {
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {[
-              { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Financial HQ', address: 'Plot 45-48, Sector 9, Gandhidham, Kutch, Gujarat - 370201', ops: 'Executive Head Office', gstin: '24AABCM9012E1Z8' },
-              { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: '24AABCM9012E1Z8' },
-              { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: '24AABCM9012E1Z8' },
-              { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '27AABCM9012E1Z5' }
+              { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Financial HQ', address: firmDetails.registeredAddress || 'Plot 45-48, Sector 9, Gandhidham, Gujarat - 370201', ops: 'Head Office', gstin: firmDetails.gstin || '—' },
+              { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: firmDetails.gstin || '—' },
+              { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: firmDetails.gstin || '—' },
+              { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: firmDetails.gstin || '—' }
             ].map(b => (
               <div key={b.code} className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2">
                 <div className="flex items-center justify-between">
