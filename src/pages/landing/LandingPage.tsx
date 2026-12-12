@@ -391,20 +391,19 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp }) => {
               <span className="font-bold text-base text-[#F4EFE6]">MAPS NVOCC PRO</span>
             </div>
             <p className="text-[#A8A299] mt-1 max-w-sm">
-              2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201
+              Cloud NVOCC, Freight Forwarding &amp; Customs Operations Suite
             </p>
-            <p className="text-[#6E6A64] mt-1">A product of MAPS Tech & AI (mapsai.in)</p>
+            <p className="text-[#6E6A64] mt-1">MAPS NVOCC Pro</p>
           </div>
 
           <div className="space-y-1 text-right">
-            <p className="text-[#F4EFE6] font-semibold">Support Desk: +91 2836 123456</p>
-            <p className="text-[#A8A299]">Direct Mobile: +91 98765 43210</p>
-            <p className="text-emerald-400">Email: ops@mapsfreight.com</p>
+            <p className="text-[#F4EFE6] font-semibold">Tenant Onboarding &amp; Enterprise Desk</p>
+            <p className="text-[#A8A299]">Configured per Registered NVOCC Tenant</p>
           </div>
         </div>
 
         <div className="max-w-6xl mx-auto pt-6 flex flex-col sm:flex-row items-center justify-between gap-2 text-[10px] text-[#6E6A64]">
-          <p>© 2026 MAPS Freight Solutions Pvt Ltd. All rights reserved.</p>
+          <p>© 2026 MAPS NVOCC Pro. All rights reserved.</p>
           <div className="flex gap-4">
             <span className="hover:text-white cursor-pointer">Privacy Policy</span>
             <span className="hover:text-white cursor-pointer">Terms of Service</span>

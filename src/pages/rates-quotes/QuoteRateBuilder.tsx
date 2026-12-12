@@ -19,6 +19,7 @@ import {
   TERMS_TEMPLATES,
 } from '../../utils/quotationHelpers';
 import { addDays, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { canViewFinancialMetrics } from '../../utils/rbac';
 import {
   BookmarkPlus,
   Calculator,
@@ -64,7 +65,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
   onSave,
   onShowToast,
 }) => {
-  const canViewMargin = currentUser.role !== 'customer';
+  const canViewMargin = canViewFinancialMetrics(currentUser.role);
   const primaryBank = firmDetails.bankAccounts?.[0];
 
   const [savedTemplates, setSavedTemplates] = useState<LaneChargeTemplate[]>(() => {

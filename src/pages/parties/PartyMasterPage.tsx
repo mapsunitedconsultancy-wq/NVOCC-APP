@@ -1,14 +1,14 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
-import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship } from 'lucide-react';
+import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { getSystemDate, parseStandardDate } from '../../utils/systemClock';
 import { validateGSTIN, validatePAN, validateIEC } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, setActivePrintDoc } = useApp();
+  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, setActivePrintDoc } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -16,6 +16,15 @@ export const PartyMasterPage: React.FC = () => {
   const [selectedParty, setSelectedParty] = useState<Party | null>(null);
   const [detailTab, setDetailTab] = useState<'profile' | 'credit_terms' | 'current' | '0_30' | '31_60' | '61_90' | '90_plus'>('profile');
   const [partyToDelete, setPartyToDelete] = useState<Party | null>(null);
+  const [editingParty, setEditingParty] = useState<Party | null>(null);
+  const [editForm, setEditForm] = useState<Partial<Party>>({});
+  const [editError, setEditError] = useState<string>('');
+  const [showMergeModal, setShowMergeModal] = useState(false);
+  const [mergeSurvivorId, setMergeSurvivorId] = useState('');
+  const [mergeDuplicateId, setMergeDuplicateId] = useState('');
+  const [showImportModal, setShowImportModal] = useState(false);
+  const [csvImportText, setCsvImportText] = useState('Name,Type,City,Country,Address,GSTIN,Email,Phone\n');
+  const [importErrors, setImportErrors] = useState<string[]>([]);
 
   const detailParty = viewParam && !viewParam.startsWith('filter:')
     ? parties.find(p => p.id === viewParam || p.code === viewParam)
@@ -97,7 +106,7 @@ export const PartyMasterPage: React.FC = () => {
     }
 
     const isDomestic = newType !== 'Consignee' && newType !== 'Overseas Agent';
-    if (isDomestic && newGstin.trim()) {
+    if (newGstin.trim()) {
       if (!gstinCheck.isValid) {
         errors.gstin = gstinCheck.message || 'Invalid GSTIN checksum.';
       } else {
@@ -258,6 +267,18 @@ export const PartyMasterPage: React.FC = () => {
               </div>
 
               <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditingParty(detailParty);
+                    setEditForm({ ...detailParty });
+                    setEditError('');
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#E88B2A] border border-[#26395A] font-semibold flex items-center gap-1.5"
+                >
+                  <Edit3 className="w-3.5 h-3.5" />
+                  Edit Party
+                </button>
                 {detailParty.deleted_at ? (
                   <button
                     onClick={() => restoreParty(detailParty.id)}
@@ -328,7 +349,7 @@ export const PartyMasterPage: React.FC = () => {
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(Math.round(totalBilledINR))}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
-                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{detailParty.rating}.0 / 5.0</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{Number(detailParty.rating || 0).toFixed(1).replace(/\.0$/, '')} / 5</span></div>
                   </div>
                 </div>
 
@@ -522,13 +543,39 @@ export const PartyMasterPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowAddParty(true)}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
-        >
-          <Plus className="w-4 h-4 stroke-[3]" />
-          + Add Trade Party
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => {
+              const activeList = parties.filter(p => !p.deleted_at && !p.isSelf);
+              setMergeSurvivorId(activeList[0]?.id || '');
+              setMergeDuplicateId(activeList[1]?.id || '');
+              setShowMergeModal(true);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-sky-300"
+          >
+            <GitMerge className="w-3.5 h-3.5" />
+            Merge Parties
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setImportErrors([]);
+              setShowImportModal(true);
+            }}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-emerald-300"
+          >
+            <Upload className="w-3.5 h-3.5" />
+            Import CSV
+          </button>
+          <button
+            onClick={() => setShowAddParty(true)}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+          >
+            <Plus className="w-4 h-4 stroke-[3]" />
+            + Add Trade Party
+          </button>
+        </div>
       </div>
 
       {/* Controls */}
@@ -618,10 +665,15 @@ export const PartyMasterPage: React.FC = () => {
                 <div>
                   <div className="flex items-start justify-between gap-2">
                     <div>
-                      <div className="flex items-center gap-1.5">
+                      <div className="flex items-center gap-1.5 flex-wrap">
                         <span className="text-[10px] font-bold text-[#E88B2A] uppercase tracking-wider">
                           {party.type}
                         </span>
+                        {party.isSelf && (
+                          <span className="px-1.5 py-0.5 rounded bg-sky-950/90 border border-sky-700 text-[9px] font-mono text-sky-300">
+                            SELF ENTITY
+                          </span>
+                        )}
                         {party.deleted_at && (
                           <span className="px-1.5 py-0.5 rounded bg-rose-950/80 border border-rose-800 text-[9px] font-mono text-rose-300">
                             ARCHIVED
@@ -639,7 +691,7 @@ export const PartyMasterPage: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <div className="flex items-center gap-0.5 text-amber-400">
                         <Star className="w-3.5 h-3.5 fill-current" />
-                        <span className="text-[11px] font-bold">{party.rating}.0</span>
+                        <span className="text-[11px] font-bold">{Number(party.rating || 0).toFixed(1).replace(/\.0$/, '')}</span>
                       </div>
 
                       {!party.deleted_at ? (
@@ -698,7 +750,7 @@ export const PartyMasterPage: React.FC = () => {
                 </div>
 
                 <div className="mt-3 pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
-                  <span>{linkedShipments.length > 0 ? `${linkedShipments.length} Active Linked Jobs` : `${party.shipmentCount} Shipments`}</span>
+                  <span>{linkedShipments.length} Job{linkedShipments.length === 1 ? '' : 's'}</span>
                   <span>Last: {party.lastTransactionDate}</span>
                 </div>
               </div>
@@ -1030,6 +1082,240 @@ export const PartyMasterPage: React.FC = () => {
                 className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"
               >
                 Save Party
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Edit Party Modal (GSTIN Checksum & Uniqueness Enforced) */}
+      {editingParty && (
+        <Modal
+          isOpen={true}
+          onClose={() => setEditingParty(null)}
+          title={`Edit Party — ${editingParty.name}`}
+          subtitle="Validates mod-36 GSTIN checksum and prevents duplicate GSTINs across active tenant records"
+          maxWidth="lg"
+        >
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Legal / Trade Name *</label>
+                <input
+                  type="text"
+                  value={editForm.name || ''}
+                  onChange={e => setEditForm(prev => ({ ...prev, name: e.target.value }))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">GSTIN (15-char Mod-36 Checksum)</label>
+                <input
+                  type="text"
+                  maxLength={15}
+                  value={editForm.gstin || ''}
+                  onChange={e => { setEditForm(prev => ({ ...prev, gstin: e.target.value.toUpperCase() })); setEditError(''); }}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">City</label>
+                <input
+                  type="text"
+                  value={editForm.city || ''}
+                  onChange={e => setEditForm(prev => ({ ...prev, city: e.target.value }))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Registered Address</label>
+                <input
+                  type="text"
+                  value={editForm.address || ''}
+                  onChange={e => setEditForm(prev => ({ ...prev, address: e.target.value }))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+            {editError && (
+              <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-300 font-semibold">
+                {editError}
+              </div>
+            )}
+            <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
+              <button type="button" onClick={() => setEditingParty(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const cleanName = (editForm.name || '').trim();
+                  if (!cleanName) {
+                    setEditError('Party name is required.');
+                    return;
+                  }
+                  const cleanGstin = (editForm.gstin || '').trim().toUpperCase();
+                  if (cleanGstin) {
+                    const chk = validateGSTIN(cleanGstin);
+                    if (!chk.isValid) {
+                      setEditError(chk.message);
+                      return;
+                    }
+                    const dup = parties.find(p => p.id !== editingParty.id && !p.deleted_at && (p.gstin || '').trim().toUpperCase() === cleanGstin);
+                    if (dup) {
+                      setEditError(`Duplicate GSTIN: already registered under ${dup.name} (${dup.code}).`);
+                      return;
+                    }
+                  }
+                  updateParty(editingParty.id, {
+                    name: cleanName,
+                    gstin: cleanGstin || undefined,
+                    pan: cleanGstin ? cleanGstin.slice(2, 12) : editForm.pan,
+                    city: (editForm.city || '').trim() || editingParty.city,
+                    address: (editForm.address || '').trim() || editingParty.address,
+                  });
+                  setSelectedParty(prev => prev && prev.id === editingParty.id ? { ...prev, name: cleanName, gstin: cleanGstin || undefined, city: (editForm.city || '').trim() || prev.city, address: (editForm.address || '').trim() || prev.address } : prev);
+                  setEditingParty(null);
+                }}
+                className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"
+              >
+                Save Changes
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Merge Duplicate Parties Modal */}
+      {showMergeModal && (
+        <Modal
+          isOpen={true}
+          onClose={() => setShowMergeModal(false)}
+          title="Merge Duplicate Parties"
+          subtitle="Move all linked Shipments, Invoices, HBLs & Quotations from Duplicate to Survivor and archive Duplicate"
+          maxWidth="md"
+        >
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Survivor Party (Keep Active) *</label>
+              <select
+                value={mergeSurvivorId}
+                onChange={e => setMergeSurvivorId(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              >
+                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.gstin || p.vatTaxId || p.code})</option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Duplicate Party (Merge &amp; Archive) *</label>
+              <select
+                value={mergeDuplicateId}
+                onChange={e => setMergeDuplicateId(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              >
+                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
+                  <option key={p.id} value={p.id}>{p.name} ({p.gstin || p.vatTaxId || p.code})</option>
+                ))}
+              </select>
+            </div>
+            <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
+              <button type="button" onClick={() => setShowMergeModal(false)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  if (!mergeSurvivorId || !mergeDuplicateId || mergeSurvivorId === mergeDuplicateId) {
+                    showToast('error', 'Select Two Different Parties', 'Survivor and Duplicate must be distinct active parties.');
+                    return;
+                  }
+                  mergeParties(mergeSurvivorId, mergeDuplicateId);
+                  setShowMergeModal(false);
+                }}
+                className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"
+              >
+                Merge &amp; Archive Duplicate
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Bulk CSV Import Modal with Mod-36 GSTIN & Uniqueness Enforcement */}
+      {showImportModal && (
+        <Modal
+          isOpen={true}
+          onClose={() => setShowImportModal(false)}
+          title="Import Trade Parties (CSV)"
+          subtitle="Validates mod-36 GSTIN checksum and blocks duplicate GSTINs row-by-row"
+          maxWidth="lg"
+        >
+          <div className="space-y-3 text-xs">
+            <textarea
+              rows={6}
+              value={csvImportText}
+              onChange={e => setCsvImportText(e.target.value)}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 font-mono text-[11px] text-[#F4EFE6]"
+            />
+            {importErrors.length > 0 && (
+              <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-200 max-h-32 overflow-y-auto space-y-1 font-mono text-[11px]">
+                {importErrors.map((err, i) => <div key={i}>{err}</div>)}
+              </div>
+            )}
+            <div className="pt-2 border-t border-[#1C2D4A] flex justify-end gap-2">
+              <button type="button" onClick={() => setShowImportModal(false)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">
+                Close
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const lines = csvImportText.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+                  const errs: string[] = [];
+                  const seenGstins = new Set(parties.filter(p => !p.deleted_at && p.gstin).map(p => p.gstin!.toUpperCase()));
+                  let imported = 0;
+                  lines.forEach((line, idx) => {
+                    if (idx === 0 && /^name,/i.test(line)) return;
+                    const cols = line.split(',').map(c => c.trim());
+                    const [name, pType, city, country, address, gstinVal, email, phone] = cols;
+                    if (!name) { errs.push(`Row ${idx + 1}: Missing Name`); return; }
+                    const cleanG = (gstinVal || '').toUpperCase();
+                    if (cleanG) {
+                      const chk = validateGSTIN(cleanG);
+                      if (!chk.isValid) { errs.push(`Row ${idx + 1} (${name}): ${chk.message}`); return; }
+                      if (seenGstins.has(cleanG)) { errs.push(`Row ${idx + 1} (${name}): Duplicate GSTIN ${cleanG}`); return; }
+                      seenGstins.add(cleanG);
+                    }
+                    addParty({
+                      id: `party-csv-${Date.now()}-${idx}`,
+                      name,
+                      code: `${name.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'IMP'}-${idx}`,
+                      type: (pType as Party['type']) || 'Shipper',
+                      city: city || 'Mundra',
+                      country: country || 'India',
+                      address: address || city || 'Industrial Estate',
+                      gstin: cleanG || undefined,
+                      pan: cleanG ? cleanG.slice(2, 12) : undefined,
+                      primaryContactName: 'Authorized Representative',
+                      email: email || '',
+                      phone: phone || '',
+                      creditTermsDays: 30,
+                      creditLimitINR: 0,
+                      outstandingBalanceINR: 0,
+                      rating: 5,
+                      lastTransactionDate: '—',
+                      shipmentCount: 0,
+                    });
+                    imported++;
+                  });
+                  setImportErrors(errs);
+                  if (imported > 0) showToast('success', `Imported ${imported} Part${imported === 1 ? 'y' : 'ies'}`, `${errs.length} row(s) rejected.`);
+                  if (errs.length === 0 && imported > 0) setShowImportModal(false);
+                }}
+                className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"
+              >
+                Validate &amp; Import
               </button>
             </div>
           </div>

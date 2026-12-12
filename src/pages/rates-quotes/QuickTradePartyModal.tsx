@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { Party } from '../../types';
+import { useApp } from '../../context/AppContext';
+import { validateGSTIN } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 import { Building2, Plus } from 'lucide-react';
 
@@ -18,12 +20,14 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
   onPartyCreated,
   addParty,
 }) => {
+  const { parties, showToast } = useApp();
   const [name, setName] = useState('');
   const [type, setType] = useState<'Shipper' | 'Consignee'>(defaultType);
   const [country, setCountry] = useState(defaultType === 'Shipper' ? 'India' : 'Germany');
   const [city, setCity] = useState(defaultType === 'Shipper' ? 'Morbi' : 'Hamburg');
   const [address, setAddress] = useState('');
   const [gstin, setGstin] = useState('');
+  const [gstinError, setGstinError] = useState('');
   const [iec, setIec] = useState('');
   const [vatTaxId, setVatTaxId] = useState('');
   const [contactName, setContactName] = useState('');
@@ -33,6 +37,23 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
     if (!name.trim()) return;
+    const cleanGstin = gstin.trim().toUpperCase();
+    if (cleanGstin) {
+      const check = validateGSTIN(cleanGstin);
+      if (!check.isValid) {
+        setGstinError(check.message);
+        showToast('error', 'Invalid GSTIN Checksum', check.message);
+        return;
+      }
+      const dup = parties.find(p => !p.deleted_at && (p.gstin || '').trim().toUpperCase() === cleanGstin);
+      if (dup) {
+        const msg = `Duplicate GSTIN: already registered under ${dup.name} (${dup.code}).`;
+        setGstinError(msg);
+        showToast('error', 'Duplicate GSTIN', msg);
+        return;
+      }
+    }
+    setGstinError('');
     const prefix = type === 'Shipper' ? 'SHP' : 'CNG';
     const newParty: Party = {
       id: `party-${Date.now()}`,
@@ -42,7 +63,7 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
       country: country.trim() || 'India',
       city: city.trim() || 'Mundra',
       address: address.trim() || `${city.trim() || 'Industrial Area'}, ${country.trim() || 'India'}`,
-      gstin: gstin.trim() || undefined,
+      gstin: cleanGstin || undefined,
       iec: iec.trim() || undefined,
       vatTaxId: vatTaxId.trim() || undefined,
       primaryContactName: contactName.trim() || 'Export Desk',
@@ -134,10 +155,11 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
             <input
               type="text"
               value={gstin}
-              onChange={e => setGstin(e.target.value.toUpperCase())}
-              placeholder="24AABCS1234A1Z5"
-              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
+              onChange={e => { setGstin(e.target.value.toUpperCase()); setGstinError(''); }}
+              placeholder="24AAKCK4521P1Z7"
+              className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-none ${gstinError ? 'border-rose-500' : 'border-[#26395A] focus:border-[#E88B2A]'}`}
             />
+            {gstinError && <p className="text-[10px] text-rose-400 mt-1">{gstinError}</p>}
           </div>
           <div>
             <label className="text-[#A8A299] block mb-1">IEC Code</label>

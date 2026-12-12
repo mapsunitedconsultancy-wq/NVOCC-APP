@@ -2,9 +2,11 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Sailing } from '../../types';
 import { Modal } from '../../components/common/Modal';
-import { buildTdrRows, buildSailingPackZip, validateTdrExport } from '../../utils/sailingGenerators';
+import { buildTdrRows, buildSailingPackZip } from '../../utils/sailingGenerators';
+import { checkVoyage, getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
-import { addDaysFormatted, getSystemDate } from '../../utils/systemClock';
+import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
+import { daysBetween, getToday } from '../../lib/time';
 import {
   Ship,
   PackageCheck,
@@ -25,6 +27,12 @@ export const SailingHubPage: React.FC = () => {
     updateSailing,
     reportVesselDelay,
     hbls,
+    mbls,
+    shipments,
+    vgmDeclarations,
+    dgShipments,
+    chaJobs,
+    approvalRequests,
     firmDetails,
     parties,
     selectedSailingId,
@@ -85,30 +93,48 @@ export const SailingHubPage: React.FC = () => {
     setEditingScheduleSailing(null);
   };
 
-  const getLinkedHbls = (s: Sailing) => {
-    const byId = hbls.filter(h => s.hblIds.includes(h.id) || s.hblIds.includes(h.hblNumber));
-    if (byId.length > 0) return byId;
-    return hbls.filter(
-      h =>
-        h.oceanVessel.toUpperCase() === s.vesselName.toUpperCase() &&
-        h.voyageNo.toUpperCase() === s.voyageNo.toUpperCase()
+  const getLinkedHbls = (s: Sailing) =>
+    getVoyageLinkedHbls(s, { hbls, mbls, shipments });
+
+  const handleMarkAsSailed = (sailing: Sailing) => {
+    if (sailing.status === 'SAILED' || sailing.status === 'CLOSED') {
+      return;
+    }
+    const todayIso = getSystemDateISO();
+    const recordedAtd = sailing.atd || todayIso;
+    updateSailing(sailing.id, {
+      status: 'SAILED',
+      atd: recordedAtd,
+    });
+    addAuditLog(
+      'MARK_AS_SAILED',
+      'Sailing Hub',
+      sailing.id,
+      `Voyage ${sailing.vesselName}/${sailing.voyageNo} marked SAILED (ATD ${recordedAtd}) by ${sailing.carrierName}`
     );
+    showToast('success', 'Voyage Marked as Sailed', `${sailing.vesselName} / ${sailing.voyageNo} transitioned to SAILED (ATD ${recordedAtd}).`);
   };
 
   const handleGenerateSailingPack = (sailing: Sailing) => {
-    const linked = getLinkedHbls(sailing);
-    const val = validateTdrExport(sailing, linked, { requireVgm: true, requireCustomsClearance: true });
+    const val = checkVoyage(
+      sailing,
+      { hbls, mbls, shipments, vgmDeclarations, dgShipments, chaJobs, approvalRequests, parties },
+      { requireVgm: true, requireCustomsClearance: true, requireSeal: true, requireCleanGoods: true }
+    );
     if (!val.isValid) {
       showToast('error', 'Sailing Pack Readiness Failed', val.errors[0]);
       return;
     }
 
-    const zipBlob = buildSailingPackZip(sailing, linked, firmDetails.legalName);
+    const zipBlob = buildSailingPackZip(sailing, val.linkedHbls, firmDetails.legalName, {
+      dgItems: dgShipments,
+      parties,
+    });
     const fname = `SAILING_PACK_${sailing.vesselName.replace(/\s+/g, '_')}_${sailing.voyageNo}.zip`;
     triggerFileDownload(zipBlob, fname);
 
     // SH1: Exporting Pre-Alert / Sailing Pack ZIP is strictly read-only — never regresses or mutates sailing status
-    addAuditLog('Generated Sailing Pack', 'Sailing Hub', sailing.id, `Read-only export of TDR + Cargo Manifest + EGM + Pre-Alert ZIP (${linked.length} B/Ls)`);
+    addAuditLog('Generated Sailing Pack', 'Sailing Hub', sailing.id, `Read-only export of TDR + Cargo Manifest + EGM + Pre-Alert ZIP (${val.linkedHbls.length} B/Ls)`);
     showToast('success', 'Sailing Pack Downloaded (.zip)', `Generated EGM + TDR + Cargo Manifest + Pre-Alert Pack for ${sailing.vesselName} / ${sailing.voyageNo}`);
   };
 
@@ -183,9 +209,13 @@ export const SailingHubPage: React.FC = () => {
       {/* Sailings Cards */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {filteredSailings.map(s => {
-          const linked = getLinkedHbls(s);
-          const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked);
-          const val = validateTdrExport(s, linked, { requireVgm: true, requireCustomsClearance: true });
+          const val = checkVoyage(
+            s,
+            { hbls, mbls, shipments, vgmDeclarations, dgShipments, chaJobs, approvalRequests, parties },
+            { requireVgm: true, requireCustomsClearance: true, requireSeal: true, requireCleanGoods: true }
+          );
+          const linked = val.linkedHbls;
+          const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked, { sanitizeForAgent: true, dgItems: dgShipments });
           const isSelected = activeSailing?.id === s.id;
 
           return (
@@ -211,20 +241,42 @@ export const SailingHubPage: React.FC = () => {
                     }`}>
                       {s.status}
                     </span>
+                    {(() => {
+                      const depDate = s.atd || s.etd;
+                      const depPassed = Boolean(depDate && !isNaN(parseStandardDate(depDate).getTime()) && daysBetween(getToday(), depDate) <= 0);
+                      const isPreSail = s.status !== 'SAILED' && s.status !== 'CLOSED';
+                      return depPassed && isPreSail ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-700">
+                          ATD passed — mark as sailed
+                        </span>
+                      ) : null;
+                    })()}
                   </div>
                   <p className="text-[11px] text-[#A8A299] mt-0.5 break-words">
                     Slot Operator: <strong className="text-[#E88B2A]">{s.slotOperatorName}</strong> • {s.polName} &rarr; {s.podName}
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={e => { e.stopPropagation(); handleGenerateSailingPack(s); }}
-                  className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px] shadow-md max-w-full"
-                >
-                  <PackageCheck className="w-3.5 h-3.5 shrink-0" />
-                  <span>Generate Sailing Pack (.zip)</span>
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {s.status !== 'SAILED' && s.status !== 'CLOSED' && (
+                    <button
+                      type="button"
+                      onClick={e => { e.stopPropagation(); handleMarkAsSailed(s); }}
+                      className="flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-lg bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px] shadow-sm"
+                    >
+                      <Ship className="w-3.5 h-3.5 shrink-0" />
+                      <span>Mark as Sailed</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={e => { e.stopPropagation(); handleGenerateSailingPack(s); }}
+                    className="flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px] shadow-md max-w-full"
+                  >
+                    <PackageCheck className="w-3.5 h-3.5 shrink-0" />
+                    <span>Generate Sailing Pack (.zip)</span>
+                  </button>
+                </div>
               </div>
 
               {/* Cutoffs & ETA Tracking */}
@@ -261,8 +313,11 @@ export const SailingHubPage: React.FC = () => {
                     <CheckCircle2 className="w-3.5 h-3.5" /> Ready for All 4 Outputs
                   </span>
                 ) : (
-                  <span className="text-amber-400 font-sans flex items-center gap-1 text-[10px] font-bold">
-                    <AlertTriangle className="w-3.5 h-3.5" /> {val.errors.length} Check(s)
+                  <span
+                    title={val.errors.join(' | ')}
+                    className="text-amber-400 font-sans flex items-center gap-1 text-[10px] font-bold"
+                  >
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" /> {val.errors.length} Check(s): {val.errors[0]}
                   </span>
                 )}
               </div>

@@ -9,11 +9,15 @@ import {
 import { Party } from '../../types';
 import { MOCK_HS_CODES } from '../../data/mockData';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { canViewFinancialMetrics } from '../../utils/rbac';
 import {
   addDays,
   formatDateStandard,
   getSystemDate,
+  getSystemDateISO,
+  parseStandardDate,
 } from '../../utils/systemClock';
+import { daysBetween } from '../../lib/time';
 import {
   computeChargeFinancials,
   DEFAULT_FX_RATES,
@@ -87,6 +91,8 @@ export const QuotationPipelinePage: React.FC = () => {
     allocateNextDocNumber,
     addDgShipment,
     openBookingFromQuote,
+    approvalRequests,
+    createApprovalRequest,
     showToast,
     currentUser,
   } = useApp();
@@ -111,7 +117,7 @@ export const QuotationPipelinePage: React.FC = () => {
 
   const todayIso = formatDateStandard(getSystemDate());
   const isSuperAdmin = currentUser?.role === 'super_admin';
-  const canViewMargin = currentUser?.role !== 'customer';
+  const canViewMargin = canViewFinancialMetrics(currentUser?.role);
 
   const detailQuote =
     viewParam && !viewParam.startsWith('filter:')
@@ -119,7 +125,7 @@ export const QuotationPipelinePage: React.FC = () => {
       : selectedQuote;
 
   const activeParties = useMemo(
-    () => parties.filter(p => !p.deleted_at),
+    () => parties.filter(p => !p.deleted_at && !p.isSelf),
     [parties]
   );
   const shipperParties = useMemo(
@@ -274,66 +280,67 @@ export const QuotationPipelinePage: React.FC = () => {
   const defaultConsignee = consigneeParties[0];
 
   // Section 1: Identity
-  const [issueDate, setIssueDate] = useState<string>(todayIso);
+  const defaultValidityDays = Math.max(1, Number((firmDetails as any)?.quoteValidityDays) || 14);
+  const [issueDate, setIssueDate] = useState<string>(() => getSystemDateISO());
   const [validUntil, setValidUntil] = useState<string>(() =>
-    formatDateStandard(addDays(getSystemDate(), 14))
+    getSystemDateISO(addDays(getSystemDate(), defaultValidityDays))
   );
   const [validUntilEdited, setValidUntilEdited] = useState(false);
 
-  // Section 2: Trade Parties
+  // Section 2: Trade Parties (G6: Create RFQ form opens completely empty — no prefilled mock party/cargo/margin)
   const [shipperSearch, setShipperSearch] = useState('');
-  const [selectedShipperId, setSelectedShipperId] = useState<string>(defaultShipper?.id || '');
-  const [customerName, setCustomerName] = useState<string>(defaultShipper?.name || 'Krishna Ceramics Pvt Ltd');
-  const [shipperAddress, setShipperAddress] = useState<string>(defaultShipper?.address || '');
-  const [shipperGstin, setShipperGstin] = useState<string>(defaultShipper?.gstin || '');
-  const [shipperIec, setShipperIec] = useState<string>(defaultShipper?.iec || '');
-  const [contactName, setContactName] = useState<string>(defaultShipper?.primaryContactName || 'Ramesh Patel');
-  const [contactRole, setContactRole] = useState<string>('Export Manager');
-  const [contactEmail, setContactEmail] = useState<string>(defaultShipper?.email || 'exports@krishnaceramics.in');
-  const [contactPhone, setContactPhone] = useState<string>(defaultShipper?.phone || '+91 98250 88214');
+  const [selectedShipperId, setSelectedShipperId] = useState<string>('');
+  const [customerName, setCustomerName] = useState<string>('');
+  const [shipperAddress, setShipperAddress] = useState<string>('');
+  const [shipperGstin, setShipperGstin] = useState<string>('');
+  const [shipperIec, setShipperIec] = useState<string>('');
+  const [contactName, setContactName] = useState<string>('');
+  const [contactRole, setContactRole] = useState<string>('');
+  const [contactEmail, setContactEmail] = useState<string>('');
+  const [contactPhone, setContactPhone] = useState<string>('');
 
   const [consigneeMode, setConsigneeMode] = useState<'CRM' | 'FREE_TEXT'>('CRM');
-  const [selectedConsigneeId, setSelectedConsigneeId] = useState<string>(defaultConsignee?.id || '');
-  const [consigneeName, setConsigneeName] = useState<string>(defaultConsignee?.name || 'EuroTile GmbH');
-  const [consigneeAddress, setConsigneeAddress] = useState<string>(defaultConsignee?.address || 'Speicherstadt, Hamburg');
-  const [consigneeVatEori, setConsigneeVatEori] = useState<string>(defaultConsignee?.vatTaxId || 'DE298451209');
+  const [selectedConsigneeId, setSelectedConsigneeId] = useState<string>('');
+  const [consigneeName, setConsigneeName] = useState<string>('');
+  const [consigneeAddress, setConsigneeAddress] = useState<string>('');
+  const [consigneeVatEori, setConsigneeVatEori] = useState<string>('');
   const [notifySameAsConsignee, setNotifySameAsConsignee] = useState<boolean>(true);
   const [notifyPartyCustom, setNotifyPartyCustom] = useState<string>('');
 
   // Section 3: Routing, Service & Incoterm
-  const [placeOfReceipt, setPlaceOfReceipt] = useState<string>('Morbi, Gujarat');
+  const [placeOfReceipt, setPlaceOfReceipt] = useState<string>('');
   const [portFilter, setPortFilter] = useState<string>('');
-  const [polCode, setPolCode] = useState<string>('INMUN');
-  const [podCode, setPodCode] = useState<string>('DEHAM');
+  const [polCode, setPolCode] = useState<string>('');
+  const [podCode, setPodCode] = useState<string>('');
   const [fpodSameAsPod, setFpodSameAsPod] = useState<boolean>(true);
-  const [fpodCode, setFpodCode] = useState<string>('DEHAM');
+  const [fpodCode, setFpodCode] = useState<string>('');
   const [serviceType, setServiceType] = useState<QuotationServiceType>('FCL');
   const [serviceScope, setServiceScope] = useState<QuotationServiceScope>('Door-to-CY');
   const [rfqIncoterm, setRfqIncoterm] = useState<string>('CIF');
 
   // Section 4: Equipment & Cargo
   const [equipmentRows, setEquipmentRows] = useState<QuotationEquipmentRow[]>([
-    { id: 'eq-1', containerType: "40'HC", qty: 2 },
+    { id: 'eq-1', containerType: "40'HC", qty: 1 },
   ]);
-  const [commodity, setCommodity] = useState<string>('Vitrified Ceramic Floor Tiles');
+  const [commodity, setCommodity] = useState<string>('');
   const [hsSearch, setHsSearch] = useState<string>('');
-  const [hsCode, setHsCode] = useState<string>('69089090');
-  const [cargoWeightKg, setCargoWeightKg] = useState<number>(25480);
-  const [cargoVolumeCbm, setCargoVolumeCbm] = useState<number>(76);
-  const [packagesText, setPackagesText] = useState<string>('1,180 Bags on Pallets');
+  const [hsCode, setHsCode] = useState<string>('');
+  const [cargoWeightKg, setCargoWeightKg] = useState<number>(0);
+  const [cargoVolumeCbm, setCargoVolumeCbm] = useState<number>(0);
+  const [packagesText, setPackagesText] = useState<string>('');
   const [rfqHazardous, setRfqHazardous] = useState<boolean>(false);
-  const [rfqDgClass, setRfqDgClass] = useState<string>('Class 8');
-  const [rfqUnNumber, setRfqUnNumber] = useState<string>('UN 1823');
+  const [rfqDgClass, setRfqDgClass] = useState<string>('');
+  const [rfqUnNumber, setRfqUnNumber] = useState<string>('');
   const [rfqPackingGroup, setRfqPackingGroup] = useState<'I' | 'II' | 'III'>('II');
-  const [rfqFlashPoint, setRfqFlashPoint] = useState<string>('N/A (Non-Flammable Solid)');
-  const [rfqProperShippingName, setRfqProperShippingName] = useState<string>('SODIUM HYDROXIDE, SOLID');
+  const [rfqFlashPoint, setRfqFlashPoint] = useState<string>('');
+  const [rfqProperShippingName, setRfqProperShippingName] = useState<string>('');
   const [intakeValidationError, setIntakeValidationError] = useState<string | null>(null);
 
-  // Commercial / Rate quick baseline on Intake
-  const [targetRateUSD, setTargetRateUSD] = useState('2200');
-  const [offeredRateUSD, setOfferedRateUSD] = useState('2550');
-  const [marginINR, setMarginINR] = useState('42000');
-  const [originChargesINR, setOriginChargesINR] = useState<number>(18500);
+  // Commercial / Rate quick baseline on Intake (empty until user enters rates)
+  const [targetRateUSD, setTargetRateUSD] = useState('');
+  const [offeredRateUSD, setOfferedRateUSD] = useState('');
+  const [marginINR, setMarginINR] = useState('');
+  const [originChargesINR, setOriginChargesINR] = useState<number>(0);
   const [destinationChargesINR, setDestinationChargesINR] = useState<number>(0);
   const [paymentTerms, setPaymentTerms] = useState<string>(TERMS_TEMPLATES[0].paymentTerms);
   const [termsConditions, setTermsConditions] = useState<string>(TERMS_TEMPLATES[0].body);
@@ -384,9 +391,9 @@ export const QuotationPipelinePage: React.FC = () => {
   const handleIssueDateChange = (nextDate: string) => {
     setIssueDate(nextDate);
     if (!validUntilEdited && nextDate) {
-      const parsed = new Date(`${nextDate}T00:00:00`);
+      const parsed = parseStandardDate(nextDate);
       if (!Number.isNaN(parsed.getTime())) {
-        setValidUntil(formatDateStandard(addDays(parsed, 14)));
+        setValidUntil(getSystemDateISO(addDays(parsed, defaultValidityDays)));
       }
     }
   };
@@ -433,6 +440,24 @@ export const QuotationPipelinePage: React.FC = () => {
 
   const handleCreateRfq = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!customerName.trim() || !polCode.trim() || !podCode.trim() || !commodity.trim()) {
+      const err = 'Shipper Name, POL, POD, and Commodity are required to create an RFQ.';
+      setIntakeValidationError(err);
+      showToast('error', 'Missing Required Fields', err);
+      return;
+    }
+    if (!Number(offeredRateUSD) || Number(offeredRateUSD) <= 0) {
+      const err = 'Offered Freight (USD) must be greater than 0.';
+      setIntakeValidationError(err);
+      showToast('error', 'Invalid Offered Rate', err);
+      return;
+    }
+    if (!issueDate || !validUntil || daysBetween(issueDate, validUntil) < 0) {
+      const err = `Valid Until (${validUntil || 'blank'}) must be on or after the Quote Issue Date (${issueDate}).`;
+      setIntakeValidationError(err);
+      showToast('error', 'Invalid Quote Validity Date', err);
+      return;
+    }
     const cbmErr = validateCbmAgainstContainers(equipmentRows, Number(cargoVolumeCbm));
     if (cbmErr) {
       setIntakeValidationError(cbmErr);
@@ -451,7 +476,7 @@ export const QuotationPipelinePage: React.FC = () => {
     const podDisplay = resolvePortLabel(podCode);
     const effectiveFpodCode = fpodSameAsPod ? podCode : fpodCode;
     const fpodDisplay = resolvePortLabel(effectiveFpodCode);
-    const offeredNum = Number(offeredRateUSD) || 2550;
+    const offeredNum = Number(offeredRateUSD) || 0;
 
     const initialLines = [
       {
@@ -496,7 +521,7 @@ export const QuotationPipelinePage: React.FC = () => {
     const newQ: SalesQuotation = {
       id: `quote-pipe-${Date.now()}`,
       quoteNumber: allocatedQuoteNumber,
-      issueDate,
+      issueDate: formatDateStandard(issueDate),
       customerId: selectedShipperId || `p-${Date.now()}`,
       customerName,
       shipperAddress,
@@ -531,12 +556,12 @@ export const QuotationPipelinePage: React.FC = () => {
       targetRateUSD: targetRateUSD ? Number(targetRateUSD) : undefined,
       offeredRateUSD: offeredNum,
       marginINR: Number(marginINR) || fin.marginINR,
-      validTill: validUntil,
+      validTill: formatDateStandard(validUntil),
       requiredByDate: formatDateStandard(addDays(getSystemDate(), 10)),
       salesPerson,
       stage: 'RFQ Received',
       ageDays: 0,
-      createdAt: issueDate,
+      createdAt: formatDateStandard(issueDate),
       paymentTerms,
       termsTemplate: TERMS_TEMPLATES[0].label,
       signatoryName: currentUser.name,
@@ -596,7 +621,41 @@ export const QuotationPipelinePage: React.FC = () => {
     setActiveTab('funnel');
   };
 
+  const isQuoteDiscountBlocked = (quote: SalesQuotation): boolean => {
+    if (isSuperAdmin || currentUser?.role === 'finance') return false;
+    const target = Number(quote.targetRateUSD || 0);
+    const offered = Number(quote.offeredRateUSD || 0);
+    const discountPct = target > 0 && offered < target ? ((target - offered) / target) * 100 : 0;
+    if (discountPct <= 10 && (quote.marginINR ?? 0) >= 0) return false;
+    const isApproved = approvalRequests.some(
+      r => r.entityType === 'QUOTE_DISCOUNT' && (r.entityId === quote.id || r.entityId === quote.quoteNumber) && r.status === 'Approved'
+    );
+    if (isApproved) return false;
+    const alreadyPending = approvalRequests.some(
+      r => r.entityType === 'QUOTE_DISCOUNT' && (r.entityId === quote.id || r.entityId === quote.quoteNumber) && r.status === 'Pending'
+    );
+    if (!alreadyPending) {
+      createApprovalRequest({
+        ruleId: 'rule-01',
+        ruleTitle: 'Quote Discount > 10% (or Sub-Cost Rate)',
+        entityType: 'QUOTE_DISCOUNT',
+        entityId: quote.quoteNumber,
+        entityReference: `Quote ${quote.quoteNumber} (${quote.customerName})`,
+        requestedBy: `${currentUser.name} (${currentUser.role})`,
+        requiredRole: 'finance',
+        amountOrPercent: Math.round(discountPct * 10) / 10,
+        reason: `Offered $${offered} vs Target $${target} (${discountPct.toFixed(1)}% discount). Sending blocked pending Finance approval.`,
+      });
+    }
+    return true;
+  };
+
   const handleMoveStage = (id: string, newStage: SalesQuotation['stage']) => {
+    const q = salesQuotations.find(item => item.id === id);
+    if (q && (newStage === 'Sent to Customer' || newStage === 'Won') && isQuoteDiscountBlocked(q)) {
+      showToast('error', 'Approval Required (Quote Discount > 10%)', `Sending ${q.quoteNumber} is blocked until Finance/Super Admin approves in Approvals.`);
+      return;
+    }
     updateSalesQuotation(id, { stage: newStage });
     showToast('info', 'Stage Updated', `Moved to ${newStage}`);
   };
@@ -648,7 +707,8 @@ export const QuotationPipelinePage: React.FC = () => {
       </div>
 
       {/* KPI Cards */}
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+      <div className={`grid grid-cols-2 ${canViewMargin ? 'lg:grid-cols-4' : 'lg:grid-cols-3'} gap-3 sm:gap-4`}>
+        {canViewMargin && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Active Pipeline</span>
@@ -661,6 +721,7 @@ export const QuotationPipelinePage: React.FC = () => {
           </span>
           <span className="text-[11px] text-[#A8A299] block mt-1">Total active deal volume</span>
         </div>
+        )}
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
@@ -692,7 +753,9 @@ export const QuotationPipelinePage: React.FC = () => {
             </span>
           </div>
           <span className="text-base font-bold text-[#F4EFE6] truncate block">Commercial Desk</span>
-          <span className="text-[11px] text-purple-300/80 block mt-1">₹4.8L gross margin booked</span>
+          <span className="text-[11px] text-purple-300/80 block mt-1">
+            {totalQuotes} active RFQ / quote threads
+          </span>
         </div>
       </div>
 
@@ -1782,6 +1845,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                       />
                     </div>
+                    {canViewMargin && (
                     <div>
                       <label className="text-[#A8A299] block mb-1">Est. Margin (INR)</label>
                       <input
@@ -1791,6 +1855,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-amber-400 font-mono"
                       />
                     </div>
+                    )}
                   </div>
 
                   <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">
@@ -1814,28 +1879,30 @@ export const QuotationPipelinePage: React.FC = () => {
               {/* Live Multi-Carrier Benchmark Sidebar */}
               <div className="space-y-4">
                 <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 space-y-2.5 text-xs">
-                  <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A] block">
-                    Live Multi-Carrier Rate Benchmark
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300 block">
+                    Sample Multi-Carrier Rate Benchmark (Illustrative Only)
                   </span>
                   <p className="text-[11px] text-[#A8A299]">
-                    Comparing Maersk, MSC &amp; CMA CGM buy rates vs offered ${offeredRateUSD || 2550}/{equipmentRows[0]?.containerType || "40'HC"}
+                    Illustrative baseline vs offered ${offeredRateUSD || 0}/{equipmentRows[0]?.containerType || "40'HC"} (no live carrier API connected)
                   </p>
                   {[
-                    { name: 'MSC', buy: Math.round((Number(offeredRateUSD) || 2550) * 0.87), transit: '23d', rel: '92% on-time' },
-                    { name: 'Maersk', buy: Math.round((Number(offeredRateUSD) || 2550) * 0.9), transit: '21d', rel: '95% on-time' },
-                    { name: 'CMA CGM', buy: Math.round((Number(offeredRateUSD) || 2550) * 0.93), transit: '24d', rel: '89% on-time' },
+                    { name: 'MSC', buy: Math.round((Number(offeredRateUSD) || 0) * 0.87), transit: '23d', rel: 'Sample est.' },
+                    { name: 'Maersk', buy: Math.round((Number(offeredRateUSD) || 0) * 0.9), transit: '21d', rel: 'Sample est.' },
+                    { name: 'CMA CGM', buy: Math.round((Number(offeredRateUSD) || 0) * 0.93), transit: '24d', rel: 'Sample est.' },
                   ].map(c => {
-                    const unitMargin = (Number(offeredRateUSD) || 2550) - c.buy;
+                    const unitMargin = (Number(offeredRateUSD) || 0) - c.buy;
                     return (
                       <div key={c.name} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center">
                         <div>
                           <span className="font-bold text-[#F4EFE6] block">{c.name}</span>
                           <span className="text-[10px] text-[#A8A299]">{c.transit} · {c.rel}</span>
                         </div>
+                        {canViewMargin && (
                         <div className="text-right font-mono">
-                          <span className="text-amber-300 block">Buy ${c.buy}</span>
+                          <span className="text-amber-300 block">Sample Buy ${c.buy}</span>
                           <span className="text-emerald-400 font-bold text-[10px]">+${unitMargin}/box</span>
                         </div>
+                        )}
                       </div>
                     );
                   })}

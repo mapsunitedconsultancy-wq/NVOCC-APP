@@ -1,7 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
-import { canAccessModule } from '../../utils/rbac';
 import {
   Ship,
   TrendingUp,
@@ -31,6 +30,8 @@ import {
   ArrowRight
 } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
+import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
+import { computeJobPnl, isActiveShipment } from '../../lib/jobPnl';
 import {
   getTimeOfDayGreeting,
   formatFullDate,
@@ -61,6 +62,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     firmDetails,
     shipments,
     invoices,
+    vendorBills,
     managedContainers,
     auditLogs,
     setActiveView,
@@ -69,7 +71,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     showToast
   } = useApp();
 
-  const canViewFinance = currentUser.role === 'super_admin' || currentUser.role === 'finance';
+  const canViewFinance = canViewFinancialMetrics(currentUser.role);
 
   const [feedFilter, setFeedFilter] = useState<'all' | 'port' | 'transit' | 'delayed' | 'attention'>('all');
   const [showAllFeed, setShowAllFeed] = useState(false);
@@ -92,9 +94,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     return () => clearInterval(aiTimer);
   }, []);
 
-  // Live KPI calculations
-  const activeShipmentsCount = shipments.filter(s => s.status !== 'delivered' && s.status !== 'cancelled').length;
-  const totalRevenue = shipments.reduce((sum, s) => sum + (s.totalRevenueINR || 0), 0);
+  // Live KPI calculations via unified predicates (G2 + Group 2)
+  const activeShipmentsList = shipments.filter(isActiveShipment);
+  const activeShipmentsCount = activeShipmentsList.length;
+  const activeShipmentIds = new Set(activeShipmentsList.map(s => s.id));
+  const activeBoxesCount = activeShipmentsList.reduce((acc, s) => acc + (s.containers?.length || 0), 0);
+  const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   const atRiskCount = shipments.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   const pendingInvoices = invoices.filter(i => i.status === 'Issued' || i.status === 'Overdue');
   const pendingInvoicesTotal = pendingInvoices.reduce((sum, i) => sum + i.balanceDue, 0);
@@ -228,7 +233,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     {
       category: 'Detention Risk Prevention',
       badge: 'FREE-TIME RISK',
-      title: 'Container MRKU8891234 free time expires in 18h at Hamburg',
+      title: 'Container MRKU8891235 free time expires in 18h at Hamburg',
       text: 'Consignee Mueller GmbH has not submitted customs release PIN. Auto-dispatch reminder to consignee accounts team to avert ₹8,500/day detention penalty.',
       impact: 'Avert ₹8,500/day Penal D&D',
       action: 'Send Consignee WhatsApp Alert',
@@ -463,13 +468,20 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </span>
           </div>
           <div className="mt-2 flex flex-wrap items-baseline justify-between gap-1">
-            <span className="text-lg xl:text-base 2xl:text-xl font-bold font-mono text-[#F4EFE6]">{managedContainers.length} Active</span>
-            <span className="text-[10px] font-bold text-rose-400">Live Fleet</span>
+            <span className="text-lg xl:text-base 2xl:text-xl font-bold font-mono text-[#F4EFE6]">
+              {activeBoxesCount} Boxes
+            </span>
+            <span className="text-[10px] font-bold text-teal-300">
+              {activeShipmentIds.size} Active Jobs
+            </span>
           </div>
-          <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono">
-            <span className="text-amber-400 font-semibold">₹2,45,000 D&D</span>
-            <span className="text-emerald-400 font-semibold">₹1,15,000 CFS</span>
-          </div>
+          {canViewFinance && (
+            <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono">
+              <span className="text-amber-400 font-semibold">
+                {managedContainers.filter(c => c.riskLevel === 'Overdue' || c.riskLevel === 'Critical').length} Critical/Overdue
+              </span>
+            </div>
+          )}
           <p className="text-[9.5px] text-teal-300/70 mt-0.5">Click for Fleet & CFS</p>
         </div>
 
@@ -596,7 +608,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               const shipperHealth = getShipperHealth(shipment.shipperName);
               const carrierRel = getCarrierReliability(shipment.carrierName);
               const docComp = getDocCompleteness(shipment.id);
-              const profitBadge = getProfitabilityBadge(shipment.marginINR, shipment.marginPercent);
+              const jobPnl = computeJobPnl(shipment, invoices, vendorBills);
+              const profitBadge = getProfitabilityBadge(jobPnl.marginINR, jobPnl.marginPercent);
 
               // Shipment age simulator (Day 4/18, etc.)
               const ageDay = 3 + (index % 12);

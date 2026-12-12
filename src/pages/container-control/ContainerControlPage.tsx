@@ -52,6 +52,8 @@ import {
   X
 } from 'lucide-react';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
+import { evaluateContainerRisk, formatDateStandard } from '../../utils/systemClock';
+import { getToday } from '../../lib/time';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
@@ -98,6 +100,8 @@ export const ContainerControlPage: React.FC = () => {
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [selectedContainerForLifecycle, setSelectedContainerForLifecycle] = useState<ManagedContainer | null>(null);
+  const [vgmGateStagePending, setVgmGateStagePending] = useState<string>('');
+  const [vgmOverrideReason, setVgmOverrideReason] = useState<string>('');
   const [selectedContainerForPublic, setSelectedContainerForPublic] = useState<string | null>(null);
   const [selectedContainerForWa, setSelectedContainerForWa] = useState<ManagedContainer | null>(null);
   const [selectedInvoiceForView, setSelectedInvoiceForView] = useState<any | null>(null);
@@ -706,36 +710,50 @@ export const ContainerControlPage: React.FC = () => {
                             </span>
                           </td>
 
-                          {/* Free Time Clock */}
-                          <td className="p-3 font-sans">
-                            {c.riskLevel === 'Overdue' ? (
-                              <span className="font-mono text-rose-400 font-bold text-xs block">
-                                EXPIRED ({Math.abs(c.freeTimeHoursRemaining)}h ago)
-                              </span>
-                            ) : (
-                              <span className="font-mono text-[#F4EFE6] font-semibold text-xs block">
-                                {Math.floor(c.freeTimeHoursRemaining / 24)}d {c.freeTimeHoursRemaining % 24}h remaining
-                              </span>
-                            )}
-                            <span className="text-[10px] text-[#A8A299] block font-mono">
-                              Expires: {c.freeTimeEnd.slice(0, 10)}
-                            </span>
-                          </td>
+                          {/* Free Time Clock (Live IST Clock via systemClock) */}
+                          {(() => {
+                            const isClosed = c.currentStage === 'DELIVERED' || c.currentStage === 'EMPTY RETURNED';
+                            const liveRisk = evaluateContainerRisk(c.freeTimeEnd);
+                            const effectiveRisk = isClosed ? 'Safe' : liveRisk.riskLevel;
+                            const badgeText = isClosed ? '🟢 CLOSED' : liveRisk.badgeText;
+                            return (
+                              <>
+                                <td className="p-3 font-sans">
+                                  {isClosed ? (
+                                    <span className="font-mono text-emerald-400 font-semibold text-xs block">
+                                      Completed / Returned
+                                    </span>
+                                  ) : effectiveRisk === 'Overdue' ? (
+                                    <span className="font-mono text-rose-400 font-bold text-xs block">
+                                      {liveRisk.displayText}
+                                    </span>
+                                  ) : (
+                                    <span className="font-mono text-[#F4EFE6] font-semibold text-xs block">
+                                      {liveRisk.displayText}
+                                    </span>
+                                  )}
+                                  <span className="text-[10px] text-[#A8A299] block font-mono">
+                                    Expires: {c.freeTimeEnd.slice(0, 10)}
+                                  </span>
+                                </td>
 
-                          {/* Risk Status */}
-                          <td className="p-3 font-sans">
-                            <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
-                              c.riskLevel === 'Safe'
-                                ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
-                                : c.riskLevel === 'Watch'
-                                ? 'bg-amber-950 text-amber-300 border-amber-800'
-                                : c.riskLevel === 'Critical'
-                                ? 'bg-rose-950 text-rose-300 border-rose-800 animate-pulse'
-                                : 'bg-zinc-900 text-rose-400 border-rose-900 font-black'
-                            }`}>
-                              {c.riskLevel === 'Overdue' ? '⚫ OVERDUE' : c.riskLevel === 'Critical' ? '🔴 CRITICAL' : c.riskLevel === 'Watch' ? '🟡 WATCH' : '🟢 SAFE'}
-                            </span>
-                          </td>
+                                {/* Risk Status */}
+                                <td className="p-3 font-sans">
+                                  <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-extrabold uppercase tracking-wider border ${
+                                    effectiveRisk === 'Safe'
+                                      ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                                      : effectiveRisk === 'Watch'
+                                      ? 'bg-amber-950 text-amber-300 border-amber-800'
+                                      : effectiveRisk === 'Critical'
+                                      ? 'bg-rose-950 text-rose-300 border-rose-800 animate-pulse'
+                                      : 'bg-zinc-900 text-rose-400 border-rose-900 font-black'
+                                  }`}>
+                                    {badgeText}
+                                  </span>
+                                </td>
+                              </>
+                            );
+                          })()}
 
                           {/* CFS Accrued */}
                           <td className="p-3 text-right font-mono font-bold text-emerald-400">
@@ -1545,14 +1563,15 @@ export const ContainerControlPage: React.FC = () => {
                     SHIPPER_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.shipperName || 'Krishna Ceramics Pvt Ltd',
                     'CONTAINER#': simulatedContainerNo,
                     CFS_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.cfsName || 'Allcargo CFS Mundra',
-                    EXPIRY_DATE: '20 Oct 2026, 18:00 IST',
+                    EXPIRY_DATE: formatDateStandard(getToday()).replace(/-/g, ' ') + ', 18:00 IST',
                     CURRENT_CFS_COST: '14,396',
                     DEMURRAGE_RATE: '7,500',
                     DAILY_RATE: '7,500',
                     DAYS_OVERDUE: '3',
                     TOTAL_ACCRUED: '22,500',
-                    TRACKING_LINK: `https://mapsnvocc.in/ccontrol/${simulatedContainerNo}`,
-                    CONTACT_PHONE: '+91 98250 11492'
+                    TRACKING_LINK: `${window.location.origin}/ccontrol/${simulatedContainerNo}`,
+                    CONTACT_PHONE: '+91 98250 11492',
+                    FIRM_NAME: 'Operations Desk',
                   })}
                 </div>
 
@@ -1913,9 +1932,17 @@ export const ContainerControlPage: React.FC = () => {
                 <span className="text-xs text-[#F4EFE6] font-semibold">Advance to:</span>
                 <select
                   onChange={e => {
-                    if (e.target.value) {
-                      updateContainerStage(selectedContainerForLifecycle.id, e.target.value as any);
-                      setSelectedContainerForLifecycle(prev => prev ? { ...prev, currentStage: e.target.value as any } : null);
+                    const nextStage = e.target.value;
+                    if (nextStage) {
+                      const ok = updateContainerStage(selectedContainerForLifecycle.id, nextStage as any);
+                      if (ok) {
+                        setVgmGateStagePending('');
+                        setVgmOverrideReason('');
+                        setSelectedContainerForLifecycle(prev => prev ? { ...prev, currentStage: nextStage as any } : null);
+                      } else {
+                        setVgmGateStagePending(nextStage);
+                        e.target.value = '';
+                      }
                     }
                   }}
                   className="bg-[#0F1D33] border border-[#E88B2A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] font-bold"
@@ -1947,6 +1974,55 @@ export const ContainerControlPage: React.FC = () => {
                 </select>
               </div>
             </div>
+
+            {vgmGateStagePending && (
+              <div className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-2 text-xs">
+                <p className="text-rose-200 font-bold">
+                  SOLAS Gate-In Blocked ({selectedContainerForLifecycle.containerNumber} has no Acknowledged VGM).
+                </p>
+                <p className="text-[11px] text-rose-100/80">
+                  File &amp; acknowledge SOLAS VGM in the VGM module first, OR provide a mandatory compliance override reason to log under audit:
+                </p>
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="text"
+                    value={vgmOverrideReason}
+                    onChange={e => setVgmOverrideReason(e.target.value)}
+                    placeholder="Reason (e.g., Weighbridge slip WB-991 verified manually; carrier ACK pending)"
+                    className="flex-1 bg-[#0A1628] border border-rose-700/60 rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!vgmOverrideReason.trim()) {
+                        showToast('error', 'Override Reason Required', 'Enter a reason before forcing Gate-In without acknowledged VGM.');
+                        return;
+                      }
+                      const ok = updateContainerStage(
+                        selectedContainerForLifecycle.id,
+                        vgmGateStagePending as any,
+                        `[VGM OVERRIDE: ${vgmOverrideReason.trim()}]`
+                      );
+                      if (ok) {
+                        setSelectedContainerForLifecycle(prev => prev ? { ...prev, currentStage: vgmGateStagePending as any } : null);
+                        setVgmGateStagePending('');
+                        setVgmOverrideReason('');
+                      }
+                    }}
+                    className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold whitespace-nowrap"
+                  >
+                    Log Override &amp; Advance
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setVgmGateStagePending(''); setVgmOverrideReason(''); }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+                  >
+                    Cancel
+                  </button>
+                </div>
+              </div>
+            )}
 
             {/* Audit History Log */}
             <div className="space-y-2">
@@ -2025,7 +2101,7 @@ export const ContainerControlPage: React.FC = () => {
           onClose={() => setSelectedContainerForWa(null)}
           recipientName={selectedContainerForWa.shipperName}
           phoneNumber="+91 98250 11492"
-          defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${Math.floor(selectedContainerForWa.freeTimeHoursRemaining / 24)}d ${selectedContainerForWa.freeTimeHoursRemaining % 24}h* of free time remaining.\n\nFree time expires: ${selectedContainerForWa.freeTimeEnd}\nDaily demurrage if delayed: ₹${selectedContainerForWa.demurragePerDayINR}/day\n\nTrack live status & documents here:\nhttps://mapsnvocc.in/ccontrol/${selectedContainerForWa.containerNumber}\n\nMAPS Freight Solutions`}
+          defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${Math.floor(selectedContainerForWa.freeTimeHoursRemaining / 24)}d ${selectedContainerForWa.freeTimeHoursRemaining % 24}h* of free time remaining.\n\nFree time expires: ${selectedContainerForWa.freeTimeEnd}\nDaily demurrage if delayed: ₹${selectedContainerForWa.demurragePerDayINR}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
           docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
         />
       )}

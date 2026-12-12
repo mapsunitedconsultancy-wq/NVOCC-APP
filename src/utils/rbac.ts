@@ -115,3 +115,7 @@ export function canAccessModule(role: UserRole | string | undefined, moduleId: s
 export function getDefaultViewForRole(role: UserRole | string | undefined): string {
   return role === 'customer' ? 'customer_portal' : 'dashboard';
 }
+
+export function canViewFinancialMetrics(role?: UserRole | string): boolean {
+  return role === 'super_admin' || role === 'finance';
+}

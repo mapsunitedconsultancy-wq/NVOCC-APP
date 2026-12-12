@@ -34,7 +34,7 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
   {
     id: 'notif-1',
     type: 'shipment',
-    title: 'Demurrage Warning: Container MRKU8891234',
+    title: 'Demurrage Warning: Container MRKU8891235',
     description: 'Free time expires in 18 hours at Eurogate Hamburg. Accruing ₹8,500/day penalty.',
     timestamp: '10 mins ago',
     read: false,
@@ -75,7 +75,7 @@ const INITIAL_NOTIFICATIONS: NotificationItem[] = [
     id: 'notif-5',
     type: 'agent',
     title: 'Agent Message: Al-Futtaim Logistics Dubai',
-    description: 'Delivery order released to consignee for container TGHU7712398.',
+    description: 'Delivery order released to consignee for container TGHU7712391.',
     timestamp: '3 hours ago',
     read: true,
     priority: 'normal',

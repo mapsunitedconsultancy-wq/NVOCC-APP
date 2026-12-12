@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
+import { daysBetween, getToday } from '../../lib/time';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -119,17 +120,30 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
         </div>
       )}
 
-      {shipment && (
+      {shipment && (() => {
+        const customerEvents = (shipment.events || []).filter(
+          ev => !/quote|margin|buy cost|internal|profit/i.test(`${ev.title} ${ev.description}`)
+        );
+        const hasDeliveredEvent = customerEvents.some(e => /deliver/i.test(e.title));
+        const hasDischargedEvent = customerEvents.some(e => /discharg|arrived/i.test(e.title));
+        const hasSailedEvent = Boolean(shipment.atd) || customerEvents.some(e => /sailed|vessel departed|onboard|loaded on/i.test(e.title));
+        const derivedStatus =
+          shipment.status === 'delivered' || hasDeliveredEvent ? 'delivered' :
+          shipment.status === 'discharged' || hasDischargedEvent ? 'discharged' :
+          hasSailedEvent && ['booked', 'at_cfs', 'customs_cleared', 'at_port'].includes(shipment.status) ? 'sailed' :
+          shipment.status;
+
+        return (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-5 space-y-6 shadow-xl">
           {/* Header Info */}
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-[#1C2D4A]">
             <div>
               <div className="flex items-center gap-3">
                 <span className="font-mono text-xl font-bold text-[#E88B2A]">{shipment.id}</span>
-                <StatusPill status={shipment.status} size="sm" pulse={shipment.status === 'on_vessel'} />
+                <StatusPill status={derivedStatus} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />
               </div>
               <p className="text-xs text-[#A8A299] mt-1 font-mono">
-                Container: <strong className="text-[#F4EFE6]">{shipment.containers[0]?.containerNumber || 'MSKU2345671'}</strong> ({shipment.containers[0]?.equipmentType || "40'HC"})
+                Container: <strong className="text-[#F4EFE6]">{shipment.containers?.[0]?.containerNumber || 'Not yet assigned'}</strong> ({shipment.containers?.[0]?.equipmentType || "40'HC"})
               </p>
             </div>
 
@@ -147,12 +161,26 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
             <div>
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Loading</span>
               <p className="text-base font-bold text-[#F4EFE6] mt-0.5">{shipment.polName}</p>
-              <p className="text-xs text-[#A8A299]">Sailed on: {shipment.etd}</p>
+              <p className="text-xs text-[#A8A299]">
+                {shipment.atd ? `Sailed (ATD): ${shipment.atd}` : `Scheduled ETD: ${shipment.etd || '—'}`}
+              </p>
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Discharge</span>
               <p className="text-base font-bold text-sky-400 mt-0.5">{shipment.podName}</p>
-              <p className="text-xs text-emerald-400 font-semibold">Estimated Arrival: {shipment.eta}</p>
+              {(() => {
+                const etaPassed = Boolean(shipment.eta && daysBetween(getToday(), shipment.eta) < 0);
+                const arrived = derivedStatus === 'discharged' || derivedStatus === 'delivered';
+                return etaPassed && !arrived ? (
+                  <p className="text-xs text-amber-400 font-semibold">
+                    ETA ({shipment.eta}) passed — awaiting arrival update
+                  </p>
+                ) : (
+                  <p className="text-xs text-emerald-400 font-semibold">
+                    {arrived ? 'Arrived / Discharged:' : 'Expected:'} {shipment.eta || '—'}
+                  </p>
+                );
+              })()}
             </div>
           </div>
 
@@ -165,27 +193,32 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
             <span className="text-[#A8A299]">Carrier: {shipment.carrierName}</span>
           </div>
 
-          {/* Milestone Event Journey — Customer-safe milestones only (T2) */}
+          {/* Milestone Event Journey — Real Recorded Events Only (T2) */}
           <div className="space-y-3">
             <h3 className="font-bold text-sm text-[#F4EFE6] uppercase tracking-wider">Milestone Event Journey</h3>
-            <div className="relative border-l-2 border-[#1C2D4A] ml-3 pl-4 space-y-4 pt-1">
-              {shipment.events
-                .filter(ev => !/quote|margin|buy cost|internal|profit/i.test(`${ev.title} ${ev.description}`))
-                .map(ev => (
-                <div key={ev.id} className="relative">
-                  <div className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#E88B2A] ring-4 ring-[#0F1D33]"></div>
-                  <div className="flex items-baseline justify-between gap-2">
-                    <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
-                    <span className="text-[10px] font-mono text-[#A8A299] shrink-0">{ev.timestamp}</span>
+            {customerEvents.length === 0 ? (
+              <p className="text-xs text-[#A8A299] italic p-3 bg-[#16263F]/40 rounded-lg border border-[#1C2D4A]">
+                No carrier/port milestones recorded yet.
+              </p>
+            ) : (
+              <div className="relative border-l-2 border-[#1C2D4A] ml-3 pl-4 space-y-4 pt-1">
+                {customerEvents.map(ev => (
+                  <div key={ev.id} className="relative">
+                    <div className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#E88B2A] ring-4 ring-[#0F1D33]"></div>
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
+                      <span className="text-[10px] font-mono text-[#A8A299] shrink-0">{ev.timestamp}</span>
+                    </div>
+                    <p className="text-zinc-300 text-xs mt-0.5">{ev.description.replace(/won sales quote\s+[\w/-]+/gi, 'confirmed booking')}</p>
+                    <span className="text-[10px] text-[#6E6A64] font-mono mt-1 block">Location: {ev.location}</span>
                   </div>
-                  <p className="text-zinc-300 text-xs mt-0.5">{ev.description.replace(/won sales quote\s+[\w/-]+/gi, 'confirmed booking')}</p>
-                  <span className="text-[10px] text-[#6E6A64] font-mono mt-1 block">Location: {ev.location}</span>
-                </div>
-              ))}
-            </div>
+                ))}
+              </div>
+            )}
           </div>
         </div>
-      )}
+        );
+      })()}
     </div>
   );
 };

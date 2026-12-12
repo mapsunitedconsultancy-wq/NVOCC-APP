@@ -103,6 +103,8 @@ export interface ShippingInstruction {
     packageCount?: string;
     grossWeightKg?: number;
     volumeCbm?: number;
+    equipmentSummary?: string;
+    vesselVoyage?: string;
     containers?: Array<{
       containerNumber: string;
       sealNumber: string;
@@ -230,6 +232,7 @@ export interface SalesQuotation {
 // A5. CHA & Shipping Bill Tracker
 export interface ChaJob {
   id: string;
+  direction?: 'Export' | 'Import';
   shipmentId: string;
   hblNumber: string;
   chaId: string;
@@ -237,7 +240,7 @@ export interface ChaJob {
   chaContact: string;
   shippingBillNumber: string;
   shippingBillDate: string;
-  boeType?: 'Home Consumption (Sec 46)' | 'Form 13 — Into-Bond (Sec 46)' | 'Form 6 — Prior-Entry (Sec 46(3))' | 'Ex-Bond Clearance (Sec 68)';
+  boeType?: string;
   boeNumber?: string;
   bondNumber?: string;
   leoDate?: string;
@@ -311,6 +314,10 @@ export interface DangerousGoodsItem {
   emsNumber: string;
   status: 'DGD Drafted' | 'DGD Submitted' | 'Carrier Approved' | 'Loaded' | 'Rejected';
   carrierApprovalRef?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  containerNumber?: string;
+  containerType?: string;
   netQuantityKg: number;
   grossWeightKg: number;
   packageType: string;
@@ -344,7 +351,7 @@ export interface ApprovalRequest {
   id: string;
   ruleId: string;
   ruleTitle: string;
-  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'BOOKING_CREDIT_HOLD' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE';
+  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'BOOKING_CREDIT_HOLD' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE' | 'MANIFEST_OVERRIDE' | 'DG_RELEASE';
   entityId: string;
   entityReference: string;
   requestedBy: string;

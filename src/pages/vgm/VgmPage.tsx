@@ -24,6 +24,7 @@ export const VgmPage: React.FC = () => {
     addVgmDeclaration,
     updateVgmDeclaration,
     shipments,
+    parties,
     currentUser,
     setActivePrintDoc,
     showToast
@@ -45,11 +46,14 @@ export const VgmPage: React.FC = () => {
   const [weighbridgeName, setWeighbridgeName] = useState('APSEZ Container Terminal Weighbridge #04, Mundra');
   const [weighbridgeSlipNo, setWeighbridgeSlipNo] = useState(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`);
 
+  const activeShipperParty = activeShipment
+    ? parties.find(p => p.id === activeShipment.shipperId || p.name.toLowerCase() === (activeShipment.shipperName || '').toLowerCase())
+    : undefined;
   const [cargoWeightKg, setCargoWeightKg] = useState<number>(activeShipment?.grossWeight || 24900);
   const [packingWeightKg, setPackingWeightKg] = useState<number>(580);
   const [dunnageWeightKg, setDunnageWeightKg] = useState<number>(0);
-  const [signatoryName, setSignatoryName] = useState(currentUser.name);
-  const [signatoryDesignation, setSignatoryDesignation] = useState(currentUser.title || 'Authorized Weighing Officer');
+  const [signatoryName, setSignatoryName] = useState(activeShipperParty?.primaryContactName || '');
+  const [signatoryDesignation, setSignatoryDesignation] = useState('Authorized Weighing Signatory');
 
   const eqSpec = getEquipmentSpec(equipmentType);
   const tareWeightKg = eqSpec.tareKg;
@@ -77,6 +81,8 @@ export const VgmPage: React.FC = () => {
       setEquipmentType(spec.type);
       setCargoWeightKg(shp.netWeight || shp.grossWeight || 22000);
       setWeighbridgeReadingKg((shp.grossWeight || 22000) + spec.tareKg);
+      const sp = parties.find(p => p.id === shp.shipperId || p.name.toLowerCase() === (shp.shipperName || '').toLowerCase());
+      if (sp?.primaryContactName) setSignatoryName(sp.primaryContactName);
     }
   };
 
@@ -309,7 +315,18 @@ export const VgmPage: React.FC = () => {
                           </button>
                         )}
                         <button
-                          onClick={() => setActivePrintDoc({ type: 'VGM', data: { ...v, shipperName: shipments.find(s => s.id === v.shipmentId)?.shipperName } })}
+                          onClick={() => {
+                            const shp = shipments.find(s => s.id === v.shipmentId);
+                            const sp = shp ? parties.find(p => p.id === shp.shipperId || p.name.toLowerCase() === (shp.shipperName || '').toLowerCase()) : undefined;
+                            setActivePrintDoc({
+                              type: 'VGM',
+                              data: {
+                                ...v,
+                                shipperName: shp?.shipperName || '',
+                                shipperAuthorizedPerson: sp?.primaryContactName || v.signatoryName || '',
+                              }
+                            });
+                          }}
                           className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-[11px]"
                         >
                           <Printer className="w-3 h-3" /> VGM Cert
@@ -354,6 +371,11 @@ export const VgmPage: React.FC = () => {
                 onChange={e => setContainerNumber(e.target.value.toUpperCase())}
                 className={`w-full bg-[#16263F] border rounded-lg p-2 font-mono font-bold text-[#F4EFE6] ${containerCheck.isValid ? 'border-emerald-700' : 'border-rose-500'}`}
               />
+              {containerNumber.trim() && (
+                <p className={`text-[10px] mt-1 font-semibold ${containerCheck.isValid ? 'text-emerald-400' : 'text-rose-400'}`}>
+                  {containerCheck.message}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">Equipment Type (ISO Tare)</label>

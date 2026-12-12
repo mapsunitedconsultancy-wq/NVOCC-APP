@@ -2,16 +2,23 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CommunicationMessage } from '../../types';
 import { MessageSquare, Send, Mail, CheckCircle2, Search, Filter, Smartphone, Bot, Globe, Clock, Ban, BarChart3 } from 'lucide-react';
+import { buildTrackingUrl, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 
 export const CommunicationHubPage: React.FC = () => {
   const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast } = useApp();
-  const firmUpi = firmDetails?.bankAccounts?.find(b => b.isPrimary)?.upiId || firmDetails?.bankAccounts?.[0]?.upiId || '[Configure UPI in Tenant Settings]';
-  const firmTrackBase = firmDetails?.website ? `https://${firmDetails.website.replace(/^https?:\/\//, '')}/tracking` : `${window.location.origin}/tracking`;
+  const primaryBank = getPrimaryBankAccount(firmDetails);
+  const rawUpi = (primaryBank?.upiId || '').trim();
+  const firmUpi = rawUpi && !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(rawUpi) ? rawUpi : '{{firm.upi}}';
+  const firmAddress = firmDetails?.registeredAddress?.trim() || '{{firm.address}}';
+  const firmTrackBase = buildTrackingUrl(firmDetails, '').replace(/\/$/, '');
+  const isWhatsappProviderConnected = Boolean((firmDetails as any)?.whatsappProviderConnected);
 
   const [activeTab, setActiveTab] = useState<'inbox' | 'templates' | 'triggers' | 'gateway'>('inbox');
   const [searchTerm, setSearchTerm] = useState('');
   const [templateLang, setTemplateLang] = useState<'en' | 'hinglish' | 'gujarati'>('en');
-  const [botInput, setBotInput] = useState('status? MAPS-240342');
+  const [botInput, setBotInput] = useState('status?');
+  const [lastSimulationResult, setLastSimulationResult] = useState<{ query: string; reply: string } | null>(null);
   const [scheduleLabel, setScheduleLabel] = useState('');
   const [optOutNumbers, setOptOutNumbers] = useState<string[]>(() => {
     try {
@@ -28,52 +35,62 @@ export const CommunicationHubPage: React.FC = () => {
   const [channel, setChannel] = useState<'WhatsApp' | 'Email'>('WhatsApp');
   const [messageText, setMessageText] = useState('');
 
-  // 20+ Alert Templates with dynamic variable insertion
+  // 20+ Alert Templates using dynamic variables ({{firm.upi}}, {{firm.address}}, {{firm.tracking_url}})
   const alertTemplates = [
-    { id: 't1', title: 'Booking Confirmation', cat: 'Status', text: `Dear [SHIPPER_NAME], your shipment [SHIPMENT_ID] has been booked with [CARRIER] on vessel [VESSEL]. HBL ready by [DATE]. Track: ${firmTrackBase}/[SHIPMENT_ID]` },
-    { id: 't2', title: 'Factory Container Pickup', cat: 'Status', text: 'Container [CONTAINER_NO] picked up from factory on [DATE]. In transit to Mundra CFS.' },
+    { id: 't1', title: 'Booking Confirmation', cat: 'Status', text: 'Dear [SHIPPER_NAME], your shipment [SHIPMENT_ID] has been booked with [CARRIER] on vessel [VESSEL]. HBL ready by [DATE]. Track: {{firm.tracking_url}}/[SHIPMENT_ID]' },
+    { id: 't2', title: 'Factory Container Pickup', cat: 'Status', text: 'Container [CONTAINER_NO] picked up from factory on [DATE]. In transit to CFS.' },
     { id: 't3', title: 'CFS Gate-In & Customs', cat: 'Status', text: 'Container [CONTAINER_NO] arrived at [CFS_NAME] on [DATE]. Shipping Bill filed, customs examination in progress.' },
     { id: 't4', title: 'Customs LEO Clearance', cat: 'Status', text: 'Let Export Order (LEO) granted for [SHIPMENT_ID] on [DATE] at [TIME]. Moving to port gate.' },
-    { id: 't5', title: 'Port Gate-In (MICT)', cat: 'Status', text: 'Container [CONTAINER_NO] entered Mundra Port Gate on [DATE] within CY cutoff.' },
-    { id: 't6', title: 'Vessel Sailing Alert', cat: 'Status', text: 'Vessel [VESSEL] with container [CONTAINER_NO] has sailed from Mundra on [DATE]. ETA [POD] on [ETA_DATE].' },
+    { id: 't5', title: 'Port Gate-In (MICT)', cat: 'Status', text: 'Container [CONTAINER_NO] entered Port Gate on [DATE] within CY cutoff.' },
+    { id: 't6', title: 'Vessel Sailing Alert', cat: 'Status', text: 'Vessel [VESSEL] with container [CONTAINER_NO] has sailed from [POL] on [DATE]. ETA [POD] on [ETA_DATE].' },
     { id: 't7', title: 'Destination Port Discharge', cat: 'Status', text: 'Container [CONTAINER_NO] discharged at [POD] on [DATE]. Free time clock initiated.' },
     { id: 't8', title: 'Cargo Delivered Proof', cat: 'Status', text: 'Container [CONTAINER_NO] successfully delivered to [CONSIGNEE] on [DATE]. Signed POD in vault.' },
     { id: 't9', title: 'Demurrage Warning Alert', cat: 'Risk', text: 'URGENT: Container [CONTAINER_NO] free time expires in [HOURS] hours. Current demurrage tariff: ₹[AMOUNT]/day.' },
     { id: 't10', title: 'Vessel Schedule Delay', cat: 'Risk', text: 'Carrier Notice: Vessel [VESSEL] delayed by [DAYS] days due to port congestion. New ETA: [NEW_ETA].' },
     { id: 't11', title: 'Missing VGM Alert', cat: 'Risk', text: 'CRITICAL: Verified Gross Mass (VGM) missing for [CONTAINER_NO]. Cutoff in [HOURS] hours.' },
-    { id: 't12', title: 'Invoice Due Reminder', cat: 'Billing', text: `Tax Invoice [INVOICE_NO] of ₹[AMOUNT] is due in [DAYS] days. Pay via UPI: ${firmUpi}` },
-    { id: 't13', title: 'Payment Receipt Thanks', cat: 'Billing', text: 'Payment of ₹[AMOUNT] received for Invoice [INVOICE_NO]. Official receipt credited to ledger.' },
-    { id: 't14', title: 'Overdue Notice (30d)', cat: 'Billing', text: 'Overdue Notice: Invoice [INVOICE_NO] of ₹[AMOUNT] is overdue by [DAYS] days. Please clear today.' },
-    { id: 't15', title: 'HBL Original Ready', cat: 'Docs', text: '3 Original House Bills of Lading (HBL) issued for [SHIPMENT_ID]. Dispatched via BlueDart AWB [AWB].' },
-    { id: 't16', title: 'Quotation Shared', cat: 'Sales', text: 'Dear [NAME], your freight quotation [QUOTE_NO] for Mundra to [POD] is ready. View & accept: [LINK]' },
-    { id: 't17', title: 'DO Ready & Empty Return', cat: 'Docs', text: 'Delivery Order ready for [SHIPMENT_ID]. Empty return depot & validity instructions attached.' },
-    { id: 't18', title: 'ETA 72h Pre-Arrival Alert', cat: 'Status', text: 'Pre-Arrival Advisory: [VESSEL] reaches [POD] in 72h. Settle DO fees via UPI to prevent demurrage.' },
-    { id: 't19', title: 'Hinglish Sailing Status', cat: 'Status', text: 'Namaste [SHIPPER_NAME], aapka container [CONTAINER_NO] [VESSEL] par load hokar sail ho gaya hai. Live tracking link attach hai.' },
+    { id: 't12', title: 'Invoice Due Reminder', cat: 'Billing', text: 'Tax Invoice {{invoice.no}} of ₹[AMOUNT] is due in [DAYS] days. Pay via UPI: {{firm.upi}} | Office: {{firm.address}}' },
+    { id: 't13', title: 'Payment Receipt Thanks', cat: 'Billing', text: 'Payment of ₹[AMOUNT] received for Invoice {{invoice.no}}. Official receipt credited to ledger.' },
+    { id: 't14', title: 'Overdue Notice (30d)', cat: 'Billing', text: 'Overdue Notice: Invoice {{invoice.no}} of ₹[AMOUNT] is overdue by [DAYS] days. Pay via UPI: {{firm.upi}}' },
+    { id: 't15', title: 'HBL Original Ready', cat: 'Docs', text: '3 Original House Bills of Lading (HBL) issued for [SHIPMENT_ID]. Office: {{firm.address}}.' },
+    { id: 't16', title: 'Quotation Shared', cat: 'Sales', text: 'Dear [NAME], your freight quotation [QUOTE_NO] for [POL] to [POD] is ready. Track / accept: {{firm.tracking_url}}/[QUOTE_NO]' },
+    { id: 't17', title: 'DO Ready & Empty Return', cat: 'Docs', text: 'Delivery Order ready for [SHIPMENT_ID]. Office: {{firm.address}}. Empty return depot instructions attached.' },
+    { id: 't18', title: 'ETA 72h Pre-Arrival Alert', cat: 'Status', text: 'Pre-Arrival Advisory: [VESSEL] reaches [POD] in 72h. Settle DO fees via UPI ({{firm.upi}}) to prevent demurrage.' },
+    { id: 't19', title: 'Hinglish Sailing Status', cat: 'Status', text: 'Namaste [SHIPPER_NAME], aapka container [CONTAINER_NO] [VESSEL] par load hokar sail ho gaya hai. Track: {{firm.tracking_url}}/[SHIPMENT_ID]' },
     { id: 't20', title: 'Gujarati Delivery Update', cat: 'Status', text: 'નમસ્તે [SHIPPER_NAME], આપનું કન્ટેનર [CONTAINER_NO] સુરક્ષિત રીતે ડિલિવર થઈ ગયું છે.' },
   ];
 
+  const resolveFirmVars = (raw: string) =>
+    raw
+      .replace(/\{\{firm\.upi\}\}/g, firmUpi)
+      .replace(/\{\{firm\.address\}\}/g, firmAddress)
+      .replace(/\{\{firm\.tracking_url\}\}/g, firmTrackBase);
+
   const getLocalizedText = (tmpl: typeof alertTemplates[0]) => {
     if (templateLang === 'hinglish') {
-      return `[Hinglish] ${tmpl.title}: Namaste [SHIPPER_NAME], [SHIPMENT_ID] ([CONTAINER_NO]) par update ready hai. Live status dekhein.`;
+      return resolveFirmVars(`[Hinglish] ${tmpl.title}: Namaste [SHIPPER_NAME], [SHIPMENT_ID] ([CONTAINER_NO]) par update ready hai. Track: {{firm.tracking_url}}/[SHIPMENT_ID]`);
     }
     if (templateLang === 'gujarati') {
-      return `[ગુજરાતી] ${tmpl.title}: નમસ્તે [SHIPPER_NAME], આપના શિપમેન્ટ [SHIPMENT_ID] ([CONTAINER_NO]) ની તાજી માહિતી.`;
+      return resolveFirmVars(`[ગુજરાતી] ${tmpl.title}: નમસ્તે [SHIPPER_NAME], આપના શિપમેન્ટ [SHIPMENT_ID] ([CONTAINER_NO]) ની તાજી માહિતી.`);
     }
-    return tmpl.text;
+    return resolveFirmVars(tmpl.text);
   };
 
   const handleApplyTemplate = (tmpl: any) => {
     const baseText = getLocalizedText(tmpl);
+    const activeInv = invoices[0];
+    const activeJob = shipments[0];
     setMessageText(
       baseText
-        .replace('[SHIPPER_NAME]', 'Krishna Ceramics')
-        .replace('[SHIPMENT_ID]', 'MAPS-240342')
-        .replace('[CARRIER]', 'MSC')
-        .replace('[VESSEL]', 'MSC JADE 437W')
-        .replace('[CONTAINER_NO]', 'MSKU2345671')
-        .replace('[DATE]', '15 Oct 2026')
-        .replace('[POD]', 'Hamburg')
-        .replace('[ETA_DATE]', '15 Nov 2026')
+        .replace(/\[SHIPPER_NAME\]/g, activeJob?.shipperName || '[SHIPPER_NAME]')
+        .replace(/\[SHIPMENT_ID\]/g, activeJob?.id || '[SHIPMENT_ID]')
+        .replace(/\[CARRIER\]/g, activeJob?.carrierName || '[CARRIER]')
+        .replace(/\[VESSEL\]/g, activeJob ? `${activeJob.vesselName} ${activeJob.voyageNumber}` : '[VESSEL]')
+        .replace(/\[CONTAINER_NO\]/g, activeJob?.containers?.[0]?.containerNumber || '[CONTAINER_NO]')
+        .replace(/\[DATE\]/g, formatDateStandard(getSystemDate()))
+        .replace(/\[POL\]/g, activeJob?.polName || '[POL]')
+        .replace(/\[POD\]/g, activeJob?.podName || '[POD]')
+        .replace(/\[ETA_DATE\]/g, activeJob?.eta || '[ETA_DATE]')
+        .replace(/\{\{invoice\.no\}\}/g, activeInv?.invoiceNumber || '[INVOICE_NO]')
     );
     showToast('info', 'Template Applied', `${tmpl.title} (${templateLang.toUpperCase()})`);
   };
@@ -126,15 +143,9 @@ export const CommunicationHubPage: React.FC = () => {
         : 'No open invoices found.';
     }
 
-    sendMessage({
-      partyName: 'Keyword Bot Sandbox Simulator',
-      channel: 'WhatsApp',
-      direction: 'Inbound',
-      recipient: 'LOCAL SIMULATION ONLY',
-      body: `[SIMULATION PREVIEW — NO MESSAGE SENT] Query: "${cmd}" -> Auto-Reply Preview: ${botReply}`,
-      status: 'Read',
-    });
-    showToast('info', 'Simulation Preview Generated', `[SIMULATION] ${botReply.slice(0, 75)}`);
+    // CH1: Simulation result is strictly inline dry-run preview — NEVER writes to live communication stream or shows green Sent toast
+    setLastSimulationResult({ query: cmd, reply: botReply });
+    showToast('info', 'Simulation only — nothing sent', `Preview: ${botReply.slice(0, 75)}`);
   };
 
   return (
@@ -325,6 +336,13 @@ export const CommunicationHubPage: React.FC = () => {
                     Simulate
                   </button>
                 </div>
+                {lastSimulationResult && (
+                  <div className="p-2 rounded-lg bg-[#0A1628] border border-amber-700/50 text-[11px] space-y-1">
+                    <div className="font-mono font-bold text-amber-300">[SIMULATION PREVIEW — NOT ADDED TO LIVE STREAM]</div>
+                    <div className="text-[#A8A299]">Query: <span className="font-mono text-[#F4EFE6]">{lastSimulationResult.query}</span></div>
+                    <div className="text-emerald-300 whitespace-pre-wrap">{lastSimulationResult.reply}</div>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -365,8 +383,10 @@ export const CommunicationHubPage: React.FC = () => {
               >
                 <div>
                   <div className="flex items-center justify-between">
-                    <span className="text-[10px] font-bold text-[#E88B2A] uppercase tracking-wider">{tmpl.cat}</span>
-                    <span className="text-[10px] text-emerald-400 font-semibold">Pre-Approved ({templateLang.toUpperCase()})</span>
+                    <span className="text-[10px] text-[#E88B2A] uppercase tracking-wider">{tmpl.cat}</span>
+                    <span className={`text-[10px] font-semibold ${isWhatsappProviderConnected ? 'text-emerald-400' : 'text-amber-300'}`}>
+                      {isWhatsappProviderConnected ? `Pre-Approved (${templateLang.toUpperCase()})` : `Local Draft (${templateLang.toUpperCase()})`}
+                    </span>
                   </div>
                   <h4 className="font-bold text-sm text-[#F4EFE6] mt-1">{tmpl.title}</h4>
                   <p className="text-zinc-300 text-xs mt-1.5 leading-relaxed bg-[#16263F] p-2 rounded border border-[#1C2D4A] font-sans">

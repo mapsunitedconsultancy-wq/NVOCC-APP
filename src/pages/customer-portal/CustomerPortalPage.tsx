@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
+import { daysBetween, getToday } from '../../lib/time';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { formatINR } from '../../utils/formatters';
 import { formatSystemTimestamp } from '../../utils/systemClock';
 import { DocumentItem, Invoice } from '../../types';
@@ -27,10 +29,16 @@ export const CustomerPortalPage: React.FC = () => {
   const [uploadFileName, setUploadFileName] = useState('');
   const [upiPayInvoice, setUpiPayInvoice] = useState<Invoice | null>(null);
 
-  const configuredUpi = firmDetails?.bankAccounts?.find(b => b.upiId && b.upiId !== 'mapsfreight@hdfcbank')?.upiId
-    || (firmDetails?.bankAccounts?.[0]?.upiId && firmDetails.bankAccounts[0].upiId !== 'mapsfreight@hdfcbank' ? firmDetails.bankAccounts[0].upiId : '');
-  const hasRealUpi = Boolean(configuredUpi);
-  const upiId = configuredUpi;
+  const primaryBank = getPrimaryBankAccount(firmDetails);
+  const rawUpi = (primaryBank?.upiId || '').trim();
+  const isPlaceholderUpi = /^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(rawUpi);
+  const upiId = rawUpi && !isPlaceholderUpi ? rawUpi : '';
+  const hasRealUpi = Boolean(upiId);
+  const rawWaDigits = String((firmDetails as any)?.whatsappNumber || firmDetails?.mobile || '').replace(/\D/g, '');
+  const hasRealWhatsapp = rawWaDigits.length >= 10 && rawWaDigits !== '919876543210' && rawWaDigits !== '9876543210';
+  const waHref = hasRealWhatsapp
+    ? `https://wa.me/${rawWaDigits.length === 10 ? `91${rawWaDigits}` : rawWaDigits}?text=${encodeURIComponent(`Hi ${firmDetails?.tradeName || firmDetails?.legalName || 'Operations'}, need assistance with our shipment.`)}`
+    : '';
 
   const handlePortalDocUpload = (e: React.FormEvent) => {
     e.preventDefault();
@@ -82,15 +90,17 @@ export const CustomerPortalPage: React.FC = () => {
             <FileText className="w-4 h-4 stroke-[2.5]" />
             Submit SI
           </button>
-          <a
-            href="https://wa.me/919876543210?text=Hi%20MAPS%20Ops,%20need%20assistance%20with%20our%20Mundra%20export%20containers"
-            target="_blank"
-            rel="noopener noreferrer"
-            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold transition-all shadow-md shadow-emerald-500/20"
-          >
-            <MessageSquare className="w-4 h-4" />
-            WhatsApp Dedicated Ops
-          </a>
+          {hasRealWhatsapp && (
+            <a
+              href={waHref}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold transition-all shadow-md shadow-emerald-500/20"
+            >
+              <MessageSquare className="w-4 h-4" />
+              WhatsApp Dedicated Ops
+            </a>
+          )}
         </div>
       </div>
 
@@ -178,7 +188,14 @@ export const CustomerPortalPage: React.FC = () => {
                   <div><span className="font-sans text-[#6E6A64]">Container:</span> <strong className="text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</strong></div>
                   <div><span className="font-sans text-[#6E6A64]">Vessel:</span> {s.vesselName} ({s.voyageNumber})</div>
                   <div><span className="font-sans text-[#6E6A64]">Cargo:</span> {s.grossWeight.toLocaleString('en-IN')} KG Tiles</div>
-                  <div><span className="font-sans text-[#6E6A64]">ETA:</span> <strong className="text-emerald-400">{s.eta}</strong></div>
+                  <div>
+                    <span className="font-sans text-[#6E6A64]">ETA:</span>{' '}
+                    {s.eta && daysBetween(getToday(), s.eta) < 0 && s.status !== 'discharged' && s.status !== 'delivered' ? (
+                      <strong className="text-amber-400">{s.eta} — ETA passed — awaiting arrival update</strong>
+                    ) : (
+                      <strong className="text-emerald-400">Expected {s.eta}</strong>
+                    )}
+                  </div>
                 </div>
               </div>
             );

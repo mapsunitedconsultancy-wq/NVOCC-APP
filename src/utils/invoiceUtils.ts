@@ -1,4 +1,5 @@
 import { ChargeMasterItem, Invoice, InvoiceLineItem, Shipment, VendorBill } from '../types';
+import { computeJobPnl, JobPnlResult } from '../lib/jobPnl';
 
 export const DEFAULT_CHARGE_MASTER: ChargeMasterItem[] = [
   { id: 'cm-ofr', code: 'OFT', name: 'Ocean Freight (Export/Import Corridor)', category: 'Ocean Freight', sacCode: '996511', gstRate: 0, defaultCurrency: 'USD', defaultRate: 2150, exportZeroRatedUnderLut: true },
@@ -50,60 +51,10 @@ export function resolveChargeGstRate(
  */
 export function computeUnifiedShipmentPnL(
   shipment: Shipment,
-  vendorBills: VendorBill[] = []
-): {
-  totalRevenueINR: number;
-  plannedCostINR: number;
-  actualBilledCostINR: number;
-  effectiveCostINR: number;
-  marginINR: number;
-  marginPercent: number;
-} {
-  const totalRevenueINR = Math.round(
-    shipment.charges && shipment.charges.length > 0
-      ? shipment.charges.reduce((sum, ch) => sum + (Number(ch.amountInINR) || 0), 0)
-      : Number(shipment.totalRevenueINR || 0)
-  );
-
-  const plannedCostINR = Math.round(Number(shipment.totalCostINR || 0));
-  const linkedBills = vendorBills.filter(
-    b => b.shipmentId === shipment.id && b.status !== 'Disputed'
-  );
-  const actualBilledCostINR = Math.round(
-    linkedBills.reduce((sum, b) => sum + (Number(b.amountINR) || 0), 0)
-  );
-
-  if (linkedBills.length === 0) {
-    const marginINR = totalRevenueINR - plannedCostINR;
-    const marginPercent = totalRevenueINR > 0 ? Math.round((marginINR / totalRevenueINR) * 1000) / 10 : 0;
-    return { totalRevenueINR, plannedCostINR, actualBilledCostINR: 0, effectiveCostINR: plannedCostINR, marginINR, marginPercent };
-  }
-
-  // Category-weighted planned cost vs billed actuals so booking one ₹21k CFS bill doesn't erase ₹1.8L ocean cost
-  const unbilledPlannedBaseline = plannedCostINR > actualBilledCostINR
-    ? Math.max(0, plannedCostINR - actualBilledCostINR)
-    : 0;
-  // Estimate unbilled heads cleanly: only reduce planned by proportional billed categories when ocean bill hasn't arrived yet
-  const hasOceanBill = linkedBills.some(b => b.costCategory === 'Ocean Freight');
-  const plannedOceanReserve = !hasOceanBill && plannedCostINR > actualBilledCostINR
-    ? Math.round(plannedCostINR * 0.72)
-    : 0;
-  const effectiveCostINR = Math.max(
-    actualBilledCostINR + plannedOceanReserve,
-    Math.min(plannedCostINR, actualBilledCostINR + Math.round(unbilledPlannedBaseline * 0.75))
-  );
-
-  const marginINR = totalRevenueINR - effectiveCostINR;
-  const marginPercent = totalRevenueINR > 0 ? Math.round((marginINR / totalRevenueINR) * 1000) / 10 : 0;
-
-  return {
-    totalRevenueINR,
-    plannedCostINR,
-    actualBilledCostINR,
-    effectiveCostINR,
-    marginINR,
-    marginPercent,
-  };
+  vendorBills: VendorBill[] = [],
+  invoices: Invoice[] = []
+): JobPnlResult {
+  return computeJobPnl(shipment, invoices, vendorBills);
 }
 
 /**

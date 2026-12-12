@@ -15,7 +15,7 @@ export const WHATSAPP_ALERT_TEMPLATES: WhatsAppTemplate[] = [
     name: '72 Hours Before Free Time Expiry',
     thresholdHours: 72,
     triggerEvent: 'Free Time <= 72h',
-    variables: ['SHIPPER_NAME', 'CONTAINER#', 'CFS_NAME', 'EXPIRY_DATE', 'CURRENT_CFS_COST', 'DEMURRAGE_RATE', 'TRACKING_LINK'],
+    variables: ['SHIPPER_NAME', 'CONTAINER#', 'CFS_NAME', 'EXPIRY_DATE', 'CURRENT_CFS_COST', 'DEMURRAGE_RATE', 'TRACKING_LINK', 'FIRM_NAME'],
     templateBody: `Dear {{SHIPPER_NAME}},
 
 Your container {{CONTAINER#}} at {{CFS_NAME}} has 72 hours of free time remaining.
@@ -27,14 +27,14 @@ Demurrage if delayed: ₹{{DEMURRAGE_RATE}}/day
 
 Track live: {{TRACKING_LINK}}
 
-MAPS Freight Solutions`
+{{FIRM_NAME}}`
   },
   {
     id: 'tpl-48h-urgent',
     name: '48 Hours Before (Urgent)',
     thresholdHours: 48,
     triggerEvent: 'Free Time <= 48h',
-    variables: ['CONTAINER#', 'CFS_NAME', 'EXPIRY_DATE', 'DEMURRAGE_RATE', 'TRACKING_LINK'],
+    variables: ['CONTAINER#', 'CFS_NAME', 'EXPIRY_DATE', 'DEMURRAGE_RATE', 'TRACKING_LINK', 'FIRM_NAME'],
     templateBody: `🟡 URGENT: Container {{CONTAINER#}}
 
 Only 48 hours left before demurrage starts.
@@ -47,14 +47,14 @@ Please take action immediately.
 
 Track: {{TRACKING_LINK}}
 
-MAPS Freight Solutions`
+{{FIRM_NAME}}`
   },
   {
     id: 'tpl-24h-final',
     name: '24 Hours Before (Final Reminder)',
     thresholdHours: 24,
     triggerEvent: 'Free Time <= 24h',
-    variables: ['CONTAINER#', 'CFS_NAME', 'DEMURRAGE_RATE', 'CONTACT_PHONE'],
+    variables: ['CONTAINER#', 'CFS_NAME', 'DEMURRAGE_RATE', 'CONTACT_PHONE', 'FIRM_NAME'],
     templateBody: `🔴 FINAL REMINDER: Container {{CONTAINER#}}
 
 24 hours until demurrage starts.
@@ -65,14 +65,14 @@ Daily cost if not cleared: ₹{{DEMURRAGE_RATE}}
 Contact us immediately to arrange delivery:
 WhatsApp: {{CONTACT_PHONE}}
 
-MAPS Team`
+{{FIRM_NAME}}`
   },
   {
     id: 'tpl-overdue-demurrage',
     name: 'Overdue (Demurrage Active)',
     thresholdHours: 0,
     triggerEvent: 'Demurrage Accruing Daily',
-    variables: ['CONTAINER#', 'DAILY_RATE', 'DAYS_OVERDUE', 'TOTAL_ACCRUED', 'CONTACT_PHONE'],
+    variables: ['CONTAINER#', 'DAILY_RATE', 'DAYS_OVERDUE', 'TOTAL_ACCRUED', 'CONTACT_PHONE', 'FIRM_NAME'],
     templateBody: `⚫ DEMURRAGE ACTIVE: Container {{CONTAINER#}}
 
 Free time has expired. Demurrage is accruing.
@@ -84,7 +84,7 @@ Total accrued: ₹{{TOTAL_ACCRUED}}
 Immediate action required.
 Call: {{CONTACT_PHONE}}
 
-MAPS Freight Solutions`
+{{FIRM_NAME}}`
   }
 ];
 
@@ -106,7 +106,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-17 09:15',
     recipient: '+91 98250 11492 (Krishna Ceramics)',
     recipientRole: 'Shipper',
-    messagePreview: 'DEMURRAGE ACTIVE: Container MSKU9921045 — 3 days overdue, ₹22,500 accrued',
+    messagePreview: 'DEMURRAGE ACTIVE: Container MSKU9921043 — 3 days overdue, ₹22,500 accrued',
     status: 'replied'
   },
   {
@@ -115,7 +115,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-17 08:30',
     recipient: '+91 94262 88120 (Balaji Exim)',
     recipientRole: 'Shipper',
-    messagePreview: 'FINAL REMINDER: Container CSNU8812095 — 12 hours left before demurrage starts',
+    messagePreview: 'FINAL REMINDER: Container CSNU8812090 — 12 hours left before demurrage starts',
     status: 'action_taken'
   },
   {
@@ -124,7 +124,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-16 16:40',
     recipient: '+91 98791 23450 (Apex Polyplast)',
     recipientRole: 'Shipper',
-    messagePreview: 'URGENT: Container HLXU4409123 — 36 hours left at Transworld Terminals',
+    messagePreview: 'URGENT: Container HLXU4409128 — 36 hours left at Transworld Terminals',
     status: 'read'
   },
   {
@@ -133,7 +133,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-16 11:20',
     recipient: '+91 98251 90812 (Maruti Minerals)',
     recipientRole: 'Shipper',
-    messagePreview: 'Container CMAU5521904 at PSA Ameya has 72 hours of free time remaining',
+    messagePreview: 'Container CMAU5521900 at PSA Ameya has 72 hours of free time remaining',
     status: 'read'
   },
   {
@@ -151,7 +151,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-15 17:15',
     recipient: '+91 94262 88120 (Balaji Exim)',
     recipientRole: 'CHA',
-    messagePreview: 'Gate Out completed: Container MEDU6612093 dispatched on Trailer GJ-12-AZ-4412',
+    messagePreview: 'Gate Out completed: Container MEDU6612095 dispatched on Trailer GJ-12-AZ-4412',
     status: 'action_taken'
   },
   {
@@ -160,7 +160,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-15 14:10',
     recipient: '+91 98980 54120 (Sun Agro Corp)',
     recipientRole: 'Shipper',
-    messagePreview: 'Container MRKU3198021 at Saurashtra Freight — 72 hours free time reminder',
+    messagePreview: 'Container MRKU3198022 at Saurashtra Freight — 72 hours free time reminder',
     status: 'delivered'
   },
   {
@@ -178,7 +178,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-14 18:00',
     recipient: '+91 98250 11492 (Krishna Ceramics)',
     recipientRole: 'Shipper',
-    messagePreview: 'DEMURRAGE ACTIVE: Container MSKU9921045 — Day 2 overdue notification',
+    messagePreview: 'DEMURRAGE ACTIVE: Container MSKU9921043 — Day 2 overdue notification',
     status: 'read'
   },
   {
@@ -187,7 +187,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     timestamp: '2026-10-14 11:45',
     recipient: '+91 94262 88120 (Balaji Exim)',
     recipientRole: 'Shipper',
-    messagePreview: 'URGENT: Container CSNU8812095 at Hind Terminals 1 — 48 hours remaining',
+    messagePreview: 'URGENT: Container CSNU8812090 at Hind Terminals 1 — 48 hours remaining',
     status: 'read'
   },
   // Additional batch representing realistic distribution:

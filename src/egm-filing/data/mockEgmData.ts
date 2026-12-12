@@ -51,7 +51,7 @@ export const MOCK_EGM_CONSIGNMENTS: Record<string, EgmConsignmentDetail> = {
     consigneeName: 'GULF HEALTHCARE INTERNATIONAL',
     consigneeAddress: 'Deira, Dubai UAE',
     containers: [
-      { containerNumber: 'MSKU9012384', sealNumber: 'IN884129', sizeType: '20GP', grossWeightKg: 18200 }
+      { containerNumber: 'MSKU9012380', sealNumber: 'IN884129', sizeType: '20GP', grossWeightKg: 18200 }
     ],
     packageCountAndType: '640 BOXES',
     grossWeightKg: 18200,
@@ -70,8 +70,8 @@ export const MOCK_EGM_CONSIGNMENTS: Record<string, EgmConsignmentDetail> = {
     consigneeName: 'ARABIAN PLASTICS POLYMERS LLC',
     consigneeAddress: 'Jebel Ali Free Zone, Dubai UAE',
     containers: [
-      { containerNumber: 'CMAU7718291', sealNumber: '882190', sizeType: '40HC', grossWeightKg: 28100 },
-      { containerNumber: 'CMAU7718292', sealNumber: '882191', sizeType: '40HC', grossWeightKg: 27900 }
+      { containerNumber: 'CMAU7718294', sealNumber: '882190', sizeType: '40HC', grossWeightKg: 28100 },
+      { containerNumber: 'CMAU7718289', sealNumber: '882191', sizeType: '40HC', grossWeightKg: 27900 }
     ],
     packageCountAndType: '1,800 BAGS',
     grossWeightKg: 56000,
@@ -90,7 +90,7 @@ export const MOCK_EGM_CONSIGNMENTS: Record<string, EgmConsignmentDetail> = {
     consigneeName: 'AL ROSTAMANI VEHICLES & SPARES',
     consigneeAddress: 'Port Rashid Industrial Area, Dubai UAE',
     containers: [
-      { containerNumber: 'TGHU1190248', sealNumber: '334910', sizeType: '40HC', grossWeightKg: 22800 }
+      { containerNumber: 'TGHU1190242', sealNumber: '334910', sizeType: '40HC', grossWeightKg: 22800 }
     ],
     packageCountAndType: '450 WOODEN CRATES',
     grossWeightKg: 22800,
@@ -109,7 +109,7 @@ export const MOCK_EGM_CONSIGNMENTS: Record<string, EgmConsignmentDetail> = {
     consigneeName: 'DAIMLER TRUCK AG',
     consigneeAddress: 'Stuttgart, Germany',
     containers: [
-      { containerNumber: 'MEDU8821904', sealNumber: 'MSC9910', sizeType: '20GP', grossWeightKg: 21500 }
+      { containerNumber: 'MEDU8821900', sealNumber: 'MSC9910', sizeType: '20GP', grossWeightKg: 21500 }
     ],
     packageCountAndType: '32 STEEL STILLAGES',
     grossWeightKg: 21500,
@@ -147,7 +147,7 @@ export const MOCK_EGM_CONSIGNMENTS: Record<string, EgmConsignmentDetail> = {
     consigneeName: 'THYSSENKRUPP INDUSTRIAL SOLUTIONS',
     consigneeAddress: 'Essen, Germany',
     containers: [
-      { containerNumber: 'MSCU1198273', sealNumber: 'MSC8819', sizeType: '40GP', grossWeightKg: 25400 }
+      { containerNumber: 'MSCU1198279', sealNumber: 'MSC8819', sizeType: '40GP', grossWeightKg: 25400 }
     ],
     packageCountAndType: '40 BUNDLES',
     grossWeightKg: 25400,
@@ -185,7 +185,7 @@ export const MOCK_EGM_CONSIGNMENTS: Record<string, EgmConsignmentDetail> = {
     consigneeName: 'SINGAPORE DAIRY DISTRIBUTORS PTE',
     consigneeAddress: 'Woodlands Terrace, Singapore',
     containers: [
-      { containerNumber: 'MSKU3456789', sealNumber: 'MSK99182', sizeType: '40RF', grossWeightKg: 24500 }
+      { containerNumber: 'MSKU3456788', sealNumber: 'MSK99182', sizeType: '40RF', grossWeightKg: 24500 }
     ],
     packageCountAndType: '1,500 TINS',
     grossWeightKg: 24500,

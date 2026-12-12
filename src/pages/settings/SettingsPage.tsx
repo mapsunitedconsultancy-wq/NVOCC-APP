@@ -4,7 +4,7 @@ import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image
 import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
 import { getCurrentFinancialYear } from '../../utils/systemClock';
-import { validateGSTIN, validatePAN } from '../../utils/validators';
+import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbox } from '../../utils/validators';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import {
   uploadBrandingAsset,
@@ -165,8 +165,17 @@ export const SettingsPage: React.FC = () => {
   const [iec, setIec] = useState(firmDetails.iec);
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
   const [phone, setPhone] = useState(firmDetails.phone || '');
+  const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
   const [email, setEmail] = useState(firmDetails.email || '');
   const [website, setWebsite] = useState(firmDetails.website || '');
+  const [trackingBaseUrl, setTrackingBaseUrl] = useState((firmDetails as any).trackingBaseUrl || '');
+  const [quoteValidityDays, setQuoteValidityDays] = useState<number>(Number((firmDetails as any).quoteValidityDays) || 14);
+  const [imdgAmendment, setImdgAmendment] = useState<string>((firmDetails as any).imdgAmendment || '42-24');
+  const [lawJurisdiction, setLawJurisdiction] = useState<string>(
+    (firmDetails as any).lawJurisdiction ||
+    'The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts in Gujarat, India.'
+  );
+  const [firmErrors, setFirmErrors] = useState<Record<string, string>>({});
 
   useEffect(() => {
     setLegalName(firmDetails.legalName || '');
@@ -177,9 +186,14 @@ export const SettingsPage: React.FC = () => {
     setIec(firmDetails.iec || '');
     setRegisteredAddress(firmDetails.registeredAddress || '');
     setPhone(firmDetails.phone || '');
+    setWhatsappNumber((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
     setEmail(firmDetails.email || '');
     setWebsite(firmDetails.website || '');
-  }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, firmDetails.email, firmDetails.website]);
+    setTrackingBaseUrl((firmDetails as any).trackingBaseUrl || '');
+    setQuoteValidityDays(Number((firmDetails as any).quoteValidityDays) || 14);
+    setImdgAmendment((firmDetails as any).imdgAmendment || '42-24');
+    if ((firmDetails as any).lawJurisdiction) setLawJurisdiction((firmDetails as any).lawJurisdiction);
+  }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
 
   const filteredLogs = auditLogs.filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
@@ -251,27 +265,24 @@ export const SettingsPage: React.FC = () => {
         <form
           onSubmit={async (e) => {
             e.preventDefault();
+            const errs: Record<string, string> = {};
             const cleanLegal = (legalName || '').trim().slice(0, 100);
             const cleanTrade = (tradeName || '').trim().slice(0, 100) || cleanLegal;
-            if (!cleanLegal) {
-              showToast('error', 'Legal Name Required', 'Registered Legal Entity Name cannot be blank.');
-              return;
-            }
+            if (!cleanLegal) errs.legalName = 'Registered Legal Entity Name cannot be blank.';
             const cleanGstin = (gstin || '').trim().toUpperCase();
             if (cleanGstin) {
               const gstinRes = validateGSTIN(cleanGstin);
-              if (!gstinRes.isValid) {
-                showToast('error', 'Invalid Firm GSTIN', gstinRes.message);
-                return;
-              }
+              if (!gstinRes.isValid) errs.gstin = gstinRes.message;
             }
             const cleanPan = (pan || '').trim().toUpperCase();
             if (cleanPan) {
               const panRes = validatePAN(cleanPan);
-              if (!panRes.isValid) {
-                showToast('error', 'Invalid Firm PAN', panRes.message);
-                return;
-              }
+              if (!panRes.isValid) errs.pan = panRes.message;
+            }
+            setFirmErrors(errs);
+            if (Object.keys(errs).length > 0) {
+              showToast('error', 'Validation Failed', Object.values(errs)[0]);
+              return;
             }
             const payload = {
               legalName: cleanLegal,
@@ -282,8 +293,14 @@ export const SettingsPage: React.FC = () => {
               iec: (iec || '').trim().toUpperCase(),
               registeredAddress: (registeredAddress || '').trim(),
               phone: (phone || '').trim(),
+              whatsappNumber: (whatsappNumber || '').trim(),
+              mobile: (whatsappNumber || '').trim(),
               email: (email || '').trim(),
               website: (website || '').trim(),
+              trackingBaseUrl: (trackingBaseUrl || '').trim(),
+              quoteValidityDays: Math.max(1, Number(quoteValidityDays) || 14),
+              imdgAmendment: (imdgAmendment || '42-24').trim(),
+              lawJurisdiction: lawJurisdiction.trim(),
               firmUpdatedAt: new Date().toISOString(),
             };
             setLegalName(cleanLegal);
@@ -343,11 +360,13 @@ export const SettingsPage: React.FC = () => {
                   const val = e.target.value.toUpperCase();
                   setGstin(val);
                   if (val.length >= 12) setPan(val.substring(2, 12));
+                  if (firmErrors.gstin) setFirmErrors(prev => ({ ...prev, gstin: '' }));
                 }}
                 maxLength={15}
-                placeholder="24AARCM6698J1ZK"
+                placeholder="15-character GSTIN (e.g. 24XXXXX1234X1Z5)"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold uppercase focus:outline-hidden"
               />
+              {firmErrors.gstin && <p className="text-[10px] text-rose-400 mt-0.5">{firmErrors.gstin}</p>}
             </div>
 
             <div>
@@ -355,11 +374,15 @@ export const SettingsPage: React.FC = () => {
               <input
                 type="text"
                 value={pan}
-                onChange={e => setPan(e.target.value.toUpperCase())}
+                onChange={e => {
+                  setPan(e.target.value.toUpperCase());
+                  if (firmErrors.pan) setFirmErrors(prev => ({ ...prev, pan: '' }));
+                }}
                 maxLength={10}
-                placeholder="AARCM6698J"
+                placeholder="10-character PAN (e.g. XXXXX1234X)"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
               />
+              {firmErrors.pan && <p className="text-[10px] text-rose-400 mt-0.5">{firmErrors.pan}</p>}
             </div>
 
             <div>
@@ -368,7 +391,7 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={cin}
                 onChange={e => setCin(e.target.value.toUpperCase())}
-                placeholder="U63090GJ2024PTC145890"
+                placeholder="CIN issued by MCA (optional)"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
               />
             </div>
@@ -379,6 +402,7 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={iec}
                 onChange={e => setIec(e.target.value.toUpperCase())}
+                placeholder="10-char DGFT IEC"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
               />
             </div>
@@ -389,30 +413,91 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={phone}
                 onChange={e => setPhone(e.target.value)}
-                placeholder="+91 2836 123456"
+                placeholder="+91 2836 ..."
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
             </div>
 
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Official Invoicing Email</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">WhatsApp Business Number</label>
+              <input
+                type="text"
+                value={whatsappNumber}
+                onChange={e => setWhatsappNumber(e.target.value)}
+                placeholder="+91 ... (leave blank to hide Customer Portal WA button)"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Official Invoicing Email (Company Mailbox)</label>
               <input
                 type="email"
                 value={email}
                 onChange={e => setEmail(e.target.value)}
-                placeholder="accounts@mapsfreight.com"
+                placeholder="accounts@yourcompany.com"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
+              {email && isPersonalMailbox(email) && (
+                <p className="text-[10px] text-amber-400 mt-0.5">
+                  Warning: Personal mailbox detected ({email.split('@')[1]}). Use a company domain email for official tax invoices.
+                </p>
+              )}
             </div>
 
-            <div className="sm:col-span-2">
+            <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Company Website / Domain</label>
               <input
                 type="text"
                 value={website}
                 onChange={e => setWebsite(e.target.value)}
-                placeholder="mapsfreight.com"
+                placeholder="e.g. yourcompany.com"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Tracking Base URL</label>
+              <input
+                type="text"
+                value={trackingBaseUrl}
+                onChange={e => setTrackingBaseUrl(e.target.value)}
+                placeholder="e.g. https://track.yourcompany.com"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-hidden"
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Quote Default Validity (Days)</label>
+                <input
+                  type="number"
+                  min={1}
+                  max={180}
+                  value={quoteValidityDays}
+                  onChange={e => setQuoteValidityDays(Math.max(1, Number(e.target.value) || 14))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">IMDG Code Amendment</label>
+                <input
+                  type="text"
+                  value={imdgAmendment}
+                  onChange={e => setImdgAmendment(e.target.value)}
+                  placeholder="42-24"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="sm:col-span-2">
+              <label className="block text-[#A8A299] mb-1 font-semibold">B/L Governing Law &amp; Jurisdiction Clause</label>
+              <textarea
+                value={lawJurisdiction}
+                onChange={e => setLawJurisdiction(e.target.value)}
+                rows={2}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] text-[11px]"
               />
             </div>
           </div>
@@ -668,11 +753,17 @@ export const SettingsPage: React.FC = () => {
                 </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center shadow-inner overflow-hidden">
-                  <img
-                    src={companySeal || DEFAULT_CARRIER_SEAL_SVG}
-                    alt="Company Seal on HBL"
-                    className="max-h-16 max-w-full object-contain"
-                  />
+                  {companySeal ? (
+                    <img
+                      src={companySeal}
+                      alt="Company Seal on HBL"
+                      className="max-h-16 max-w-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[10px] text-slate-500 px-3">
+                      No company seal uploaded yet. Released B/Ls will not print a stamp until uploaded.
+                    </span>
+                  )}
                 </div>
               </div>
 
@@ -700,7 +791,7 @@ export const SettingsPage: React.FC = () => {
                     className="w-full flex items-center justify-center gap-1 text-[10px] text-rose-300 hover:text-rose-200 py-0.5 transition-colors"
                   >
                     <Trash2 className="w-3 h-3" />
-                    Reset to Default Seal
+                    Remove Custom Seal
                   </button>
                 )}
               </div>
@@ -775,14 +866,9 @@ export const SettingsPage: React.FC = () => {
                   {signaturePreview ? (
                     <img src={signaturePreview} alt="Signature Preview" className="max-h-16 object-contain" crossOrigin="anonymous" />
                   ) : (
-                    <div className="space-y-1">
-                      <div className="font-serif italic text-base text-slate-800 font-bold border-b border-slate-400 pb-0.5">
-                        {firmDetails.legalName}
-                      </div>
-                      <div className="text-[8px] font-mono text-[#C2640A] border border-[#E88B2A]/40 px-1 rounded inline-block">
-                        AUTHORISED SIGNATORY
-                      </div>
-                    </div>
+                    <span className="text-[10px] text-slate-500">
+                      No digital signature uploaded. Upload signatory image to print on released originals.
+                    </span>
                   )}
                 </div>
               </div>
@@ -952,6 +1038,16 @@ export const SettingsPage: React.FC = () => {
                 e.preventDefault();
                 if (!bBankName.trim() || !bAccountNumber.trim() || !bIfsc.trim()) {
                   showToast('error', 'Missing Bank Fields', 'Bank Name, Account Number, and IFSC are required.');
+                  return;
+                }
+                const ifscRes = validateIFSC(bIfsc);
+                if (!ifscRes.isValid) {
+                  showToast('error', 'Invalid IFSC Code', ifscRes.message);
+                  return;
+                }
+                const upiRes = validateUPI(bUpiId);
+                if (!upiRes.isValid) {
+                  showToast('error', 'Invalid UPI ID', upiRes.message);
                   return;
                 }
                 const entry: BankAccount = {

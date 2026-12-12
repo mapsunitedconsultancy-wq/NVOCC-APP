@@ -38,6 +38,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     firmDetails,
     numberingConfig,
     allocateNextDocNumber,
+    addAuditLog,
     setActivePrintDoc,
     showToast
   } = useApp();
@@ -47,8 +48,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
 
   const shipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
-  const slotOperators = parties.filter(p => p.type === 'Slot Operator' || p.type === 'Carrier');
-  const coloaders = parties.filter(p => p.type === 'Co-Loader' || p.type === 'Overseas Agent');
+  const slotOperators = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Slot Operator' || p.type === 'Carrier'));
+  const coloaders = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
 
   // Step 1: Routing (B-2 POD vs FPOD), Parties & Slot Operator / Co-Loader (B-8)
   const [parentMblNumber, setParentMblNumber] = useState(shipment?.mblNo || 'MEDUMUN991024');
@@ -79,6 +80,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
   const [slotOperatorName, setSlotOperatorName] = useState(shipment?.slotOperatorName || slotOperators[0]?.name || 'Diamond Maritime FZC');
   const [coloadFromName, setColoadFromName] = useState(shipment?.coloadFromPartyName || '');
+  const destAgents = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Overseas Agent' || p.type === 'Shipping Agent'));
+  const [selectedDestAgentId, setSelectedDestAgentId] = useState<string>(shipment?.agentId || '');
 
   // Industry B/L Numbering Preview (B-7)
   const [hblNumber, setHblNumber] = useState(() =>
@@ -252,17 +255,17 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       ...prev,
       {
         id: `cntr-row-${Date.now()}`,
-        containerNumber: 'TCKU2418310',
+        containerNumber: '',
         isoSizeType: spec.isoCode,
         containerType: spec.type,
-        sealNumber: `SL${Math.floor(100000 + Math.random() * 899999)}`,
+        sealNumber: '',
         tareKg: spec.tareKg,
-        packageCount: 300,
+        packageCount: 0,
         packageDescription: 'CARTONS',
-        grossWeightKg: 21000,
-        netWeightKg: 20200,
-        volumeCbm: 60.0,
-        vgmKg: 21000 + spec.tareKg,
+        grossWeightKg: 0,
+        netWeightKg: 0,
+        volumeCbm: 0,
+        vgmKg: spec.tareKg,
         vgmMethod: 'Method 1'
       }
     ]);
@@ -311,9 +314,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const totalNetKg = hblContainers.reduce((s, c) => s + (Number(c.netWeightKg) || 0), 0);
   const totalCbm = Number(hblContainers.reduce((s, c) => s + (Number(c.volumeCbm) || 0), 0).toFixed(2));
 
-  const handleIssue = (shouldPrint = false) => {
+  const handleIssue = (shouldPrint = false, asDraft = false) => {
     if (invalidContainers.length > 0) {
-      showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber).join(', ')}`);
+      showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber || '(blank)').join(', ')}`);
       return;
     }
 
@@ -322,8 +325,16 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       return;
     }
 
-    // Per-container ISO equipment payload & volume limit enforcement (H1)
+    // H3: Net weight <= gross weight per container + capacity check (H1)
     for (const c of hblContainers) {
+      if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
+        showToast(
+          'error',
+          'Net Weight Exceeds Gross Weight (H3)',
+          `${c.containerNumber || c.containerType}: Net Wt (${c.netWeightKg} KG) cannot exceed Gross Wt (${c.grossWeightKg} KG).`
+        );
+        return;
+      }
       const spec = getEquipmentSpec(c.containerType);
       if (spec.maxPayloadKg > 0 && (Number(c.grossWeightKg) || 0) > spec.maxPayloadKg) {
         showToast(
@@ -343,6 +354,12 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       }
     }
 
+    const chosenDestAgent = destAgents.find(a => a.id === selectedDestAgentId);
+    if (!asDraft && !chosenDestAgent && !shipment?.agentName) {
+      showToast('error', 'Destination Agent Required (H3)', 'Select a Delivery / Destination Agent from Party Master before issuing an Original HBL.');
+      return;
+    }
+
     // Consume sequence number from configurable numbering engine
     const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
     if (hblNumber === generateIndustryHblNumber({
@@ -357,7 +374,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     }
 
     const hsList = hsCodesInput.split(',').map(s => s.trim()).filter(Boolean);
-    const carrierUpper = (firmDetails?.legalName || 'MAPS FREIGHT SOLUTIONS PVT LTD').toUpperCase();
+    const carrierUpper = (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase();
+    const resolvedDeliveryPlace = fpodName || podName || placeOfDelivery;
+    const deliveryAgentText = chosenDestAgent
+      ? `${chosenDestAgent.name.toUpperCase()} (DESTINATION AGENT)\n${(chosenDestAgent.address || '').toUpperCase()}${chosenDestAgent.email ? `\nEMAIL: ${chosenDestAgent.email.toUpperCase()}` : ''}${chosenDestAgent.phone ? `\nTEL: ${chosenDestAgent.phone}` : ''}`
+      : undefined;
 
     const newHbl: HBL = {
       id: finalHblNo,
@@ -368,6 +389,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       shipperAddress,
       consigneeText: consigneeText || 'TO ORDER OF SHIPPER',
       notifyPartyText: notifyParty || 'SAME AS CONSIGNEE',
+      deliveryContact: deliveryAgentText,
       preCarriageBy: shipment?.preCarriageBy || (shipment?.modeOfTransport?.includes('Rail') ? 'Rail Transport / ICD' : 'Road Transport / Factory Stuffing'),
       placeOfReceipt,
       oceanVessel: vesselName.toUpperCase(),
@@ -378,7 +400,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       portOfDischarge: podName,
       fpodCode: fpodCode.toUpperCase(),
       fpodName,
-      placeOfDelivery,
+      placeOfDelivery: resolvedDeliveryPlace,
       marksAndNumbers: marksAndNumbers || 'AS PER INVOICE',
       containerAndSeals: hblContainers
         .map(c => `${c.containerNumber} (${c.containerType}) / Seal: ${c.sealNumber} | VGM: ${(c.vgmKg || 0).toLocaleString()} KG`)
@@ -426,21 +448,30 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       numberOfOriginals: 3,
       placeOfIssue,
       dateOfIssue: formatDateStandard(getSystemDate()),
-      status: 'Issued',
+      status: asDraft ? 'Draft' : 'Issued',
       shippersLoadCountSeal: true,
       saidToContain: true,
       carrierName: carrierUpper,
-      signatoryName: `${firmDetails?.legalName || 'MAPS NVOCC App'} (Authorized Signatory)`
+      asAgentsCarrier: carrierUpper ? `${carrierUpper} as Carrier` : '',
+      signatoryName: asDraft ? '' : currentUser.name
     };
 
     addHBL(newHbl);
-    showToast('success', 'HBL Created & Issued', `Multi-container B/L ${finalHblNo} (${hblContainers.length} containers) issued.`);
+    if (shipment) {
+      const diffs: string[] = [];
+      if (shipperName.toUpperCase() !== shipment.shipperName.toUpperCase()) diffs.push(`shipper: ${shipment.shipperName} -> ${shipperName}`);
+      if (vesselName.toUpperCase() !== shipment.vesselName.toUpperCase()) diffs.push(`vessel: ${shipment.vesselName} -> ${vesselName}`);
+      if (grossWeightKgChange(totalGrossKg, shipment.grossWeight)) diffs.push(`grossKg: ${shipment.grossWeight} -> ${totalGrossKg}`);
+      addAuditLog('Saved HBL', 'HBL', finalHblNo, `Linked to ${shipment.id} (${newHbl.status})${diffs.length ? ` · Diffs: ${diffs.join('; ')}` : ''}`);
+    }
+    showToast('success', asDraft ? 'Draft HBL Saved' : 'HBL Created & Issued', `${newHbl.status} HBL ${finalHblNo} (${hblContainers.length} containers).`);
     onClose();
 
     if (shouldPrint) {
       setActivePrintDoc({ type: 'HBL', data: newHbl });
     }
   };
+  const grossWeightKgChange = (a: number, b: number) => Math.abs(a - (b || 0)) > 1;
 
   return (
     <Modal
@@ -626,6 +657,13 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                   <select value={coloadFromName} onChange={e => setColoadFromName(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
                     <option value="">None (Own Console / FCL)</option>
                     {coloaders.map(c => <option key={c.id} value={c.name}>{c.name}</option>)}
+                  </select>
+                </div>
+                <div className="col-span-2">
+                  <label className="block text-emerald-400 font-semibold mb-1">Destination Delivery Agent (Party Master — Required to Issue Original HBL)</label>
+                  <select value={selectedDestAgentId} onChange={e => setSelectedDestAgentId(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                    <option value="">-- Select Overseas Destination Agent --</option>
+                    {destAgents.map(a => <option key={a.id} value={a.id}>{a.name} ({a.city}, {a.country})</option>)}
                   </select>
                 </div>
               </div>
@@ -1031,14 +1069,21 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
             <div className="flex gap-2">
               <button
                 type="button"
-                onClick={() => handleIssue(false)}
+                onClick={() => handleIssue(false, true)}
+                className="px-3.5 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#A8A299] border border-[#26395A] font-semibold transition-colors"
+              >
+                Save as Draft
+              </button>
+              <button
+                type="button"
+                onClick={() => handleIssue(false, false)}
                 className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold transition-colors"
               >
                 Save as Issued
               </button>
               <button
                 type="button"
-                onClick={() => handleIssue(true)}
+                onClick={() => handleIssue(true, false)}
                 className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-600/20 transition-all"
               >
                 <Printer className="w-4 h-4" />

@@ -37,7 +37,7 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
@@ -109,6 +109,30 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleManagerOverride = (doItem: DeliveryOrderItem) => {
+    const isApprover = currentUser.role === 'super_admin' || currentUser.role === 'finance';
+    const approvedReq = approvalRequests.some(
+      r => r.entityType === 'DO_RELEASE_UNPAID' && (r.entityId === doItem.doNumber || r.entityId === doItem.id) && r.status === 'Approved'
+    );
+    if (!isApprover && !approvedReq) {
+      const pending = approvalRequests.some(
+        r => r.entityType === 'DO_RELEASE_UNPAID' && (r.entityId === doItem.doNumber || r.entityId === doItem.id) && r.status === 'Pending'
+      );
+      if (!pending) {
+        createApprovalRequest({
+          ruleId: 'rule-03',
+          ruleTitle: 'DO Release with Unpaid Invoice',
+          entityType: 'DO_RELEASE_UNPAID',
+          entityId: doItem.doNumber,
+          entityReference: `DO ${doItem.doNumber} (${doItem.consigneeName})`,
+          requestedBy: `${currentUser.name} (${currentUser.role})`,
+          requiredRole: 'finance',
+          amountOrPercent: doItem.securityDepositINR || 0,
+          reason: `Requested DO override for ${doItem.blNumber} with unpaid charges.`,
+        });
+      }
+      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until Finance or Super Admin approves.`);
+      return;
+    }
     updateDeliveryOrder(doItem.id, {
       status: 'Issued',
       paymentCleared: true

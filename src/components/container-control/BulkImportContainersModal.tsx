@@ -12,7 +12,7 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
   isOpen,
   onClose
 }) => {
-  const { addContainer, showToast } = useApp();
+  const { addContainer, managedContainers, showToast } = useApp();
   const [isProcessing, setIsProcessing] = useState(false);
   const [importCompleted, setImportCompleted] = useState(false);
   const [importedCount, setImportedCount] = useState(0);
@@ -21,23 +21,27 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
 
   // 50 realistic bulk container records
   const sampleBulkContainers = [
-    { containerNo: 'MSKU8829104', type: "40'HC", shipper: 'Krishna Ceramics Pvt Ltd', cfs: 'Allcargo Logistics CFS, Mundra', freeDays: 7 },
-    { containerNo: 'MEDU7718290', type: "20'GP", shipper: 'Balaji Exim Solutions', cfs: 'Transworld Terminals, Mundra', freeDays: 7 },
-    { containerNo: 'CMAU9912048', type: "40'HC", shipper: 'Apex Polyplast Ltd', cfs: 'PSA Ameya, Mundra', freeDays: 10 },
-    { containerNo: 'HLXU3341902', type: "20'GP", shipper: 'Maruti Minerals & Chemicals', cfs: 'Mundhra CFS, Mundra', freeDays: 7 },
-    { containerNo: 'ONEY5512049', type: "40'HC", shipper: 'Sun Agro Exports', cfs: 'Saurashtra Freight, Mundra', freeDays: 7 },
+    { containerNo: 'MSKU8829101', type: "40'HC", shipper: 'Krishna Ceramics Pvt Ltd', cfs: 'Allcargo Logistics CFS, Mundra', freeDays: 7 },
+    { containerNo: 'MEDU7718292', type: "20'GP", shipper: 'Balaji Exim Solutions', cfs: 'Transworld Terminals, Mundra', freeDays: 7 },
+    { containerNo: 'CMAU9912040', type: "40'HC", shipper: 'Apex Polyplast Ltd', cfs: 'PSA Ameya, Mundra', freeDays: 10 },
+    { containerNo: 'HLXU3341907', type: "20'GP", shipper: 'Maruti Minerals & Chemicals', cfs: 'Mundhra CFS, Mundra', freeDays: 7 },
+    { containerNo: 'ONEY5512044', type: "40'HC", shipper: 'Sun Agro Exports', cfs: 'Saurashtra Freight, Mundra', freeDays: 7 },
     { containerNo: 'COSU6612093', type: "20'GP", shipper: 'Dev Salt & Marine Chemicals', cfs: 'Fairdeal Supply Chain, Kandla', freeDays: 14 },
-    { containerNo: 'MSKU1124902', type: "40'HC", shipper: 'Royal Pipes & Fittings', cfs: 'Hind Terminals 1, Mundra', freeDays: 7 },
-    { containerNo: 'MEDU4491204', type: "20'GP", shipper: 'Kutch Timber Traders', cfs: 'Hind Terminals 2, Kandla', freeDays: 7 },
-    { containerNo: 'CMAU2210492', type: "40'HC", shipper: 'Krishna Ceramics Pvt Ltd', cfs: 'Landmark / APM Terminals CFS, Mundra', freeDays: 10 },
-    { containerNo: 'HLXU8812049', type: "20'GP", shipper: 'Balaji Exim Solutions', cfs: 'Ashutosh Logistics, Mundra', freeDays: 7 }
+    { containerNo: 'MSKU1124906', type: "40'HC", shipper: 'Royal Pipes & Fittings', cfs: 'Hind Terminals 1, Mundra', freeDays: 7 },
+    { containerNo: 'MEDU4491203', type: "20'GP", shipper: 'Kutch Timber Traders', cfs: 'Hind Terminals 2, Kandla', freeDays: 7 },
+    { containerNo: 'CMAU2210490', type: "40'HC", shipper: 'Krishna Ceramics Pvt Ltd', cfs: 'Landmark / APM Terminals CFS, Mundra', freeDays: 10 },
+    { containerNo: 'HLXU8812044', type: "20'GP", shipper: 'Balaji Exim Solutions', cfs: 'Ashutosh Logistics, Mundra', freeDays: 7 }
   ];
 
   const handleSimulateImport = () => {
     setIsProcessing(true);
     setTimeout(() => {
-      // Import containers
+      let imported = 0;
+      const existingSet = new Set(managedContainers.map(c => c.containerNumber.toUpperCase()));
       sampleBulkContainers.forEach((item, idx) => {
+        if (!validateISO6346(item.containerNo).isValid || existingSet.has(item.containerNo.toUpperCase())) return;
+        existingSet.add(item.containerNo.toUpperCase());
+        imported++;
         addContainer({
           containerNumber: item.containerNo,
           shipmentId: `MAPS-2404${(10 + idx)}`,
@@ -60,8 +64,8 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
 
       setIsProcessing(false);
       setImportCompleted(true);
-      setImportedCount(sampleBulkContainers.length);
-      showToast('success', 'Bulk Import Succeeded', `${sampleBulkContainers.length} containers verified and added to live fleet.`);
+      setImportedCount(imported);
+      showToast('success', 'Bulk Import Succeeded', `${imported} ISO-6346 verified containers added to live fleet.`);
     }, 1200);
   };
 

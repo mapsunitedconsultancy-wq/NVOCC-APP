@@ -123,26 +123,36 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
                     <span className={filing.status === 'Draft' ? 'text-amber-300 font-bold' : 'text-[#A8A299]'}>
                       {filing.filingDeadline}
                     </span>
-                    {filing.status === 'Draft' && (
-                      <div className="mt-1 flex flex-col gap-0.5">
-                        <span className="text-[10px] text-zinc-400 font-semibold font-mono">
-                          ⏱ {filing.hoursRemaining}h remaining
-                        </span>
-                        {filing.hoursRemaining <= 24 ? (
-                          <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-950 text-rose-300 border border-rose-700 animate-pulse w-fit font-sans">
-                            1d CRITICAL ALERT: Filing Overdue Soon
+                    {filing.status === 'Draft' && (() => {
+                      const isOverdue = filing.hoursRemaining <= 0;
+                      const overdueDays = Math.max(1, Math.ceil(Math.abs(filing.hoursRemaining) / 24));
+                      return (
+                        <div className="mt-1 flex flex-col gap-0.5">
+                          <span className={`text-[10px] font-semibold font-mono ${isOverdue ? 'text-rose-400 font-bold' : 'text-zinc-400'}`}>
+                            {isOverdue
+                              ? `⏱ Overdue by ${overdueDays} day${overdueDays === 1 ? '' : 's'}`
+                              : `⏱ ${filing.hoursRemaining}h remaining`}
                           </span>
-                        ) : filing.hoursRemaining <= 72 ? (
-                          <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-950 text-amber-300 border border-amber-700 w-fit font-sans">
-                            3d WARNING: ICEGATE Lodging Due
-                          </span>
-                        ) : (
-                          <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-950 text-sky-300 border border-sky-800 w-fit font-sans">
-                            5d ALERT: On Track (Day 2 of 7)
-                          </span>
-                        )}
-                      </div>
-                    )}
+                          {isOverdue ? (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-950 text-rose-300 border border-rose-700 animate-pulse w-fit font-sans">
+                              OVERDUE BY {overdueDays}D: Statutory Penalty Risk
+                            </span>
+                          ) : filing.hoursRemaining <= 24 ? (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-rose-950 text-rose-300 border border-rose-700 animate-pulse w-fit font-sans">
+                              1d CRITICAL ALERT: Filing Due &lt;24h
+                            </span>
+                          ) : filing.hoursRemaining <= 72 ? (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-amber-950 text-amber-300 border border-amber-700 w-fit font-sans">
+                              3d WARNING: ICEGATE Lodging Due
+                            </span>
+                          ) : (
+                            <span className="px-1.5 py-0.2 rounded text-[9px] font-bold bg-sky-950 text-sky-300 border border-sky-800 w-fit font-sans">
+                              On Track (Within 7-Day Statutory Window)
+                            </span>
+                          )}
+                        </div>
+                      );
+                    })()}
                   </td>
 
                   <td className="p-3.5 text-center">

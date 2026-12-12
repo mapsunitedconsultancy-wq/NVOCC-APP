@@ -521,19 +521,20 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         phone: payload.phone,
         email: payload.email,
         website: payload.website,
-        bankAccounts: [
+        bankAccounts: bankName && accountNumber && ifsc ? [
           {
             id: 'bank-user-primary',
-            bankName: bankName || 'Primary Commercial Bank',
+            bankName: bankName.trim(),
             accountName: payload.legalName,
-            accountNumber: accountNumber || '50200012345678',
+            accountNumber: accountNumber.trim(),
             accountType: 'Current Account',
-            ifsc: ifsc || 'HDFC0001234',
+            ifsc: ifsc.trim().toUpperCase(),
             branch: `${city} Commercial Branch`,
-            swift: 'HDFCINBBGND',
-            upiId: `${payload.tradeName.toLowerCase().replace(/\s+/g, '')}@hdfcbank`
+            swift: '',
+            upiId: '',
+            isPrimary: true,
           }
-        ]
+        ] : []
       });
 
       // Update AppContext user

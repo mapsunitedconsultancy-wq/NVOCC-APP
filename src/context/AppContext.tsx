@@ -45,7 +45,8 @@ import {
   formatLocalDateTimeISO,
   getSystemDateISO,
   addDays,
-  getSystemDate
+  getSystemDate,
+  evaluateContainerRisk
 } from '../utils/systemClock';
 import {
   EgmFiling,
@@ -64,6 +65,7 @@ import {
   ContainerRepositioningJob,
   EirRecord
 } from '../types/v4Types';
+import { validateGSTIN } from '../utils/validators';
 import {
   MOCK_EGM_FILINGS,
   MOCK_IGM_RECORDS,
@@ -221,6 +223,7 @@ interface AppContextType {
   parties: Party[];
   addParty: (party: Party) => void;
   updateParty: (id: string, updates: Partial<Party>) => void;
+  mergeParties: (survivorId: string, duplicateId: string) => void;
   getLinkedShipmentsForParty: (partyOrId: Party | string) => Shipment[];
   softDeleteParty: (id: string) => { success: boolean; linkedShipments: Shipment[] };
   restoreParty: (id: string) => void;
@@ -269,7 +272,7 @@ interface AppContextType {
 
   // Container Control & D&D Engine (Module 16)
   managedContainers: ManagedContainer[];
-  updateContainerStage: (containerId: string, newStage: LifecycleStage, notes?: string) => void;
+  updateContainerStage: (containerId: string, newStage: LifecycleStage, notes?: string) => boolean;
   addContainer: (container: Partial<ManagedContainer>) => void;
   sendContainerWhatsAppAlert: (containerId: string, templateId: string, recipientOverride?: string) => void;
   saveCfsChargeToShipment: (shipmentId: string, chargeData: any) => void;
@@ -291,7 +294,30 @@ interface AppContextType {
   shippingInstructions: ShippingInstruction[];
   addShippingInstruction: (si: ShippingInstruction) => void;
   updateShippingInstruction: (id: string, updates: Partial<ShippingInstruction>) => void;
-  convertSiToHblDraft: (siId: string) => string | null;
+  convertSiToHblDraft: (siId: string, overrides?: {
+    shipmentId?: string;
+    mblNumber?: string;
+    shipperName?: string;
+    shipperAddress?: string;
+    consigneeText?: string;
+    notifyPartyText?: string;
+    pol?: string;
+    pod?: string;
+    fpodName?: string;
+    oceanVessel?: string;
+    voyageNo?: string;
+    cargoDescription?: string;
+    hsCodes?: string[];
+    packageCountAndType?: string;
+    grossWeightKg?: number;
+    equipmentSummary?: string;
+    containers?: Array<{
+      containerNumber: string;
+      sealNumber?: string;
+      containerType?: string;
+      grossWeightKg?: number;
+    }>;
+  }) => string | null;
 
   salesQuotations: SalesQuotation[];
   addSalesQuotation: (q: SalesQuotation) => void;
@@ -351,7 +377,7 @@ interface AppContextType {
 
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
-  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
   sailings: Sailing[];
@@ -500,13 +526,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // AUDIT LOGGING ENGINE
   // Declared early so all business transactions can record audit trails safely
   // ══════════════════════════════════════════════════════════════════════════
+  // AUDIT LOGGING ENGINE (TS5: strictly append-only live ledger, never canned Oct-2026 mock rows)
   const [auditLogs, setAuditLogs] = useState<AuditLogItem[]>(() => {
     try {
       const local = localStorage.getItem('maps_audit');
-      return local ? JSON.parse(local) : MOCK_AUDIT_LOGS;
-    } catch {
-      return MOCK_AUDIT_LOGS;
-    }
+      if (local) {
+        const parsed: AuditLogItem[] = JSON.parse(local);
+        const isDemoMode = localStorage.getItem('maps_demo_mode') === 'true';
+        return isDemoMode ? parsed : parsed.filter(l => !/^aud-[1-5]$/.test(l.id));
+      }
+    } catch {}
+    return typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true'
+      ? MOCK_AUDIT_LOGS
+      : [];
   });
 
   useEffect(() => {
@@ -752,7 +784,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return 'super_admin';
   })());
 
-  const canSwitchRoles = authenticatedRoleRef.current === 'super_admin';
+  const isDemoWorkspace =
+    typeof window !== 'undefined' &&
+    (localStorage.getItem('maps_demo_mode') === 'true' || !isSupabaseConfigured);
+  const canSwitchRoles = isDemoWorkspace && authenticatedRoleRef.current === 'super_admin';
 
   const switchUserRole = (role: UserRole) => {
     if (!canSwitchRoles && role === 'super_admin') {
@@ -876,8 +911,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       merged.tradeName = String(merged.tradeName).trim().slice(0, 100);
     }
 
-    if (hadLegacyLegal || !merged.registeredAddress || (!isExplicitUserSave && /utsav/i.test(merged.registeredAddress))) {
+    if (hadLegacyLegal || !merged.registeredAddress || (!isExplicitUserSave && (/utsav/i.test(merged.registeredAddress) || /gurukul city center/i.test(merged.registeredAddress)))) {
       merged.registeredAddress = FIRM_DETAILS.registeredAddress;
+    }
+    if (!isExplicitUserSave) {
+      if (merged.gstin === '24AARCM6698J1ZK') merged.gstin = '';
+      if (merged.pan === 'AARCM6698J') merged.pan = '';
+      if (merged.email && /@mapsfreight\.com$/i.test(merged.email)) merged.email = '';
+      if (merged.website && /mapsfreight\.com/i.test(merged.website)) merged.website = '';
+      if (Array.isArray(merged.bankAccounts)) {
+        merged.bankAccounts = merged.bankAccounts.filter(
+          (b: any) =>
+            !['50200012345678', '025805009876'].includes(String(b?.accountNumber || '').trim()) &&
+            !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(String(b?.upiId || '').trim())
+        );
+      }
     }
     return merged;
   };
@@ -1437,10 +1485,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return local ? JSON.parse(local) : MOCK_COMMUNICATIONS;
   });
 
-  // Container Control State (Module 16)
+  // Container Control State (Module 16) — always re-evaluate live clock & migrate stale Oct-2026 seed expiries
   const [managedContainers, setManagedContainers] = useState<ManagedContainer[]>(() => {
-    const local = localStorage.getItem('maps_managed_containers_v2');
-    return local ? JSON.parse(local) : MOCK_MANAGED_CONTAINERS;
+    try {
+      const local = localStorage.getItem('maps_managed_containers_v2');
+      if (local) {
+        const parsed: ManagedContainer[] = JSON.parse(local);
+        return parsed.map(c => {
+          if (/^2026-(09|10)-/.test(c.freeTimeEnd || '')) {
+            const freshSeed = MOCK_MANAGED_CONTAINERS.find(m => m.id === c.id || m.containerNumber === c.containerNumber);
+            if (freshSeed) return freshSeed;
+          }
+          const isClosed = c.currentStage === 'DELIVERED' || c.currentStage === 'EMPTY RETURNED';
+          const liveRisk = evaluateContainerRisk(c.freeTimeEnd);
+          return {
+            ...c,
+            freeTimeHoursRemaining: isClosed ? 0 : liveRisk.remainingHours,
+            riskLevel: isClosed ? 'Safe' : liveRisk.riskLevel,
+          };
+        });
+      }
+    } catch {}
+    return MOCK_MANAGED_CONTAINERS;
   });
 
   const [containerControlInvoices, setContainerControlInvoices] = useState<ContainerControlInvoice[]>(() => {
@@ -1531,7 +1597,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `Manifest ${manifest.manifestNumber} Generated`, 'Ready for APSEZ/Customs lodging.');
   };
 
-  const updateContainerStage = (containerId: string, newStage: LifecycleStage, notes?: string) => {
+  const updateContainerStage = (containerId: string, newStage: LifecycleStage, notes?: string): boolean => {
+    const target = managedContainers.find(c => c.id === containerId || c.containerNumber === containerId);
+    if (target && target.direction !== 'Import' && (newStage === 'GATE-IN' || newStage === 'LEO/LOADED')) {
+      const hasOverride = /\[VGM OVERRIDE:\s*\S+/i.test(notes || '');
+      const hasAckVgm = vgmDeclarations.some(v => {
+        if (v.status !== 'Acknowledged') return false;
+        const cntrMatch = v.containerNumber.trim().toUpperCase() === target.containerNumber.trim().toUpperCase();
+        const shipMatch = !target.shipmentId || v.shipmentId === target.shipmentId;
+        return cntrMatch && shipMatch;
+      });
+      if (!hasAckVgm && !hasOverride) {
+        addAuditLog(
+          'BLOCKED_GATE_IN_NO_VGM',
+          'Container Control',
+          target.containerNumber,
+          `Blocked progression to ${newStage} — missing Acknowledged SOLAS VGM declaration (VGM1)`
+        );
+        showToast(
+          'error',
+          'SOLAS VGM Gate-In Block',
+          `Container ${target.containerNumber} has no Acknowledged SOLAS VGM. File & acknowledge VGM first or enter an explicit override reason.`
+        );
+        return false;
+      }
+      if (!hasAckVgm && hasOverride) {
+        addAuditLog(
+          'GATE_IN_VGM_OVERRIDE',
+          'Container Control',
+          target.containerNumber,
+          `Progressed to ${newStage} with compliance override by ${currentUser.name}: ${notes}`
+        );
+      }
+    }
+
     setManagedContainers(prev =>
       prev.map(c => {
         if (c.id === containerId || c.containerNumber === containerId) {
@@ -1565,6 +1664,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     addAuditLog('UPDATE_STAGE', 'Container Control', containerId, `Stage updated to ${newStage} by ${currentUser.name}`);
     showToast('success', 'Stage Updated', `Container status progressed to ${newStage}.`);
+    return true;
   };
 
   const addContainer = (containerData: Partial<ManagedContainer>) => {
@@ -1575,7 +1675,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const freeEndLocalStr = formatLocalDateTimeISO(addDays(nowDate, freeDays)).replace('T', ' ');
     const newCntr: ManagedContainer = {
       id: newId,
-      containerNumber: containerData.containerNumber || 'MSKU9999999',
+      containerNumber: containerData.containerNumber || 'MSKU9999993',
       shipmentId: containerData.shipmentId || 'MAPS-MANUAL',
       shipperName: containerData.shipperName || 'Direct Shipper',
       consigneeName: containerData.consigneeName || 'Direct Consignee',
@@ -1610,7 +1710,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cfsChargesAccruedINR: 11200,
       cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
       publicTrackingToken: `cct-${containerData.containerNumber}-${Date.now()}`,
-      qrCodeUrl: `https://mapsnvocc.in/ccontrol/${containerData.containerNumber}`,
+      qrCodeUrl: `/ccontrol/${containerData.containerNumber}`,
       alertsSent: [],
       grossWeightKg: containerData.grossWeightKg || 25000,
       vgmWeightKg: containerData.vgmWeightKg || 25000,
@@ -1637,8 +1737,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       DAILY_RATE: c.demurragePerDayINR.toLocaleString('en-IN'),
       DAYS_OVERDUE: '3',
       TOTAL_ACCRUED: c.totalDemurrageAccruedINR.toLocaleString('en-IN'),
-      TRACKING_LINK: `https://mapsnvocc.in/ccontrol/${c.containerNumber}`,
-      CONTACT_PHONE: '+91 98250 11492'
+      TRACKING_LINK: `${typeof window !== 'undefined' ? window.location.origin : ''}/ccontrol/${c.containerNumber}`,
+      CONTACT_PHONE: (firmDetails as any)?.whatsappNumber || firmDetails?.phone || '',
+      FIRM_NAME: firmDetails?.tradeName || firmDetails?.legalName || 'Operations Desk'
     });
 
     const newAlert: any = {
@@ -1730,8 +1831,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDocuments([]);
     setCommunications([]);
     setApprovalRequests([]);
-    addAuditLog('Wiped Demo Seed Data', 'Platform', 'TENANT', 'Cleared sample/demo records for clean production launch');
-    showToast('success', 'Production Tenant Cleaned', 'All demo seed shipments, invoices, containers, and mock docs cleared.');
+    setParties(prev => prev.filter(p => !p.id?.startsWith('party-') && !p.isSelf && p.gstin !== '24AARCM6698J1ZK'));
+    setUsers(prev => prev.filter(u => !/@mapsfreight\.com$/i.test(u.email)));
+    setAuditLogs(prev => prev.filter(l => !/^aud-[1-5]$/.test(l.id)));
+    setNumberingConfig(prev => ({
+      ...prev,
+      hblNextSeq: 1,
+      invoiceNextSeq: 1,
+      cnNextSeq: 1,
+      quoteNextSeq: 1,
+    }));
+    addAuditLog('Wiped Demo Seed Data', 'Platform', 'TENANT', 'Cleared sample/demo records, mock parties, demo users & October mock logs for clean production launch');
+    showToast('success', 'Production Tenant Cleaned', 'All demo seed shipments, invoices, parties, demo users, and mock logs cleared.');
   };
 
   const [automationHistory, setAutomationHistory] = useState<AutomationResult[]>([]);
@@ -1739,7 +1850,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Actions
   // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
   const addShipment = (shipment: Shipment) => {
-    const cleanPnl = computeUnifiedShipmentPnL(shipment, vendorBills);
+    const cleanPnl = computeUnifiedShipmentPnL(shipment, vendorBills, invoices);
     const enrichedShipment: Shipment = {
       ...shipment,
       totalRevenueINR: cleanPnl.totalRevenueINR,
@@ -1881,7 +1992,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string): Invoice | null => {
     const orig = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!orig || creditAmountINR <= 0) return null;
-    const cnNumber = allocateNextDocNumber('INVOICE').replace('/INV/', '/CN/');
+    // AP1: Invoice write-off / credit note > ₹25,000 requires Super Admin / Finance approval unless already approved
+    if (creditAmountINR > 25000 && currentUser.role !== 'super_admin') {
+      const approved = approvalRequests.some(
+        r => r.entityType === 'INVOICE_WRITEOFF' && (r.entityId === orig.id || r.entityId === orig.invoiceNumber) && r.status === 'Approved'
+      );
+      if (!approved) {
+        const alreadyPending = approvalRequests.some(
+          r => r.entityType === 'INVOICE_WRITEOFF' && (r.entityId === orig.id || r.entityId === orig.invoiceNumber) && r.status === 'Pending'
+        );
+        if (!alreadyPending) {
+          createApprovalRequest({
+            ruleId: 'rule-05',
+            ruleTitle: 'Invoice Write-Off / Credit Note > ₹25,000',
+            entityType: 'INVOICE_WRITEOFF',
+            entityId: orig.invoiceNumber,
+            entityReference: `Credit Note against ${orig.invoiceNumber} (${orig.billToPartyName})`,
+            requestedBy: `${currentUser.name} (${currentUser.role})`,
+            requiredRole: 'super_admin',
+            amountOrPercent: creditAmountINR,
+            reason: reason.trim() || 'High-value credit adjustment requires authorization.',
+          });
+        }
+        showToast('error', 'Approval Required (Write-Off > ₹25,000)', `Credit Note blocked until Super Admin approves ${orig.invoiceNumber} in Approvals.`);
+        return null;
+      }
+    }
+    const cnNumber = allocateNextDocNumber('CN');
     const cn: Invoice = {
       ...orig,
       id: cnNumber,
@@ -2041,14 +2178,135 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addParty = (party: Party) => {
-    setParties(prev => [party, ...prev]);
+    const cleanGstin = (party.gstin || '').trim().toUpperCase();
+    if (cleanGstin) {
+      const check = validateGSTIN(cleanGstin);
+      if (!check.isValid) {
+        showToast('error', 'Invalid GSTIN Checksum', check.message);
+        return;
+      }
+      const dup = parties.find(p => !p.deleted_at && (p.gstin || '').trim().toUpperCase() === cleanGstin);
+      if (dup) {
+        showToast('error', 'Duplicate GSTIN Blocked', `GSTIN ${cleanGstin} is already registered to ${dup.name} (${dup.code}).`);
+        return;
+      }
+    }
+    setParties(prev => [{ ...party, gstin: cleanGstin || undefined }, ...prev]);
     addAuditLog('Created Party', 'CRM', party.code, `Added ${party.name} (${party.type})`);
     showToast('success', `Party Added`, `${party.name} saved to directory.`);
   };
 
   const updateParty = (id: string, updates: Partial<Party>) => {
+    if (updates.gstin !== undefined) {
+      const cleanGstin = updates.gstin.trim().toUpperCase();
+      if (cleanGstin) {
+        const check = validateGSTIN(cleanGstin);
+        if (!check.isValid) {
+          showToast('error', 'Invalid GSTIN Checksum', check.message);
+          return;
+        }
+        const dup = parties.find(p => p.id !== id && !p.deleted_at && (p.gstin || '').trim().toUpperCase() === cleanGstin);
+        if (dup) {
+          showToast('error', 'Duplicate GSTIN Blocked', `GSTIN ${cleanGstin} belongs to ${dup.name} (${dup.code}).`);
+          return;
+        }
+      }
+      updates = { ...updates, gstin: cleanGstin || undefined };
+    }
     setParties(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
+    addAuditLog('Updated Party', 'CRM', id, `Updated fields: ${Object.keys(updates).join(', ')}`);
     showToast('info', `Party Updated`, 'Record updated successfully.');
+  };
+
+  const mergeParties = (survivorId: string, duplicateId: string) => {
+    if (survivorId === duplicateId) {
+      showToast('error', 'Invalid Merge', 'Select two distinct parties to merge.');
+      return;
+    }
+    const survivor = parties.find(p => p.id === survivorId);
+    const duplicate = parties.find(p => p.id === duplicateId);
+    if (!survivor || !duplicate) {
+      showToast('error', 'Party Not Found', 'Both survivor and duplicate parties must exist.');
+      return;
+    }
+
+    const dupNameLower = duplicate.name.trim().toLowerCase();
+    setShipments(prev =>
+      prev.map(s => {
+        const upd: Partial<Shipment> = {};
+        if (s.shipperId === duplicate.id || s.shipperName.trim().toLowerCase() === dupNameLower) {
+          upd.shipperId = survivor.id;
+          upd.shipperName = survivor.name;
+          if (survivor.address) upd.shipperAddress = survivor.address;
+          if (survivor.gstin) upd.shipperGstin = survivor.gstin;
+        }
+        if (s.consigneeId === duplicate.id || s.consigneeName.trim().toLowerCase() === dupNameLower) {
+          upd.consigneeId = survivor.id;
+          upd.consigneeName = survivor.name;
+          if (survivor.address) upd.consigneeAddress = survivor.address;
+        }
+        if (s.agentId === duplicate.id || (s.agentName || '').trim().toLowerCase() === dupNameLower) {
+          upd.agentId = survivor.id;
+          upd.agentName = survivor.name;
+        }
+        return Object.keys(upd).length > 0 ? { ...s, ...upd } : s;
+      })
+    );
+
+    setInvoices(prev =>
+      prev.map(inv =>
+        inv.billToPartyId === duplicate.id || inv.billToPartyName.trim().toLowerCase() === dupNameLower
+          ? {
+              ...inv,
+              billToPartyId: survivor.id,
+              billToPartyName: survivor.name,
+              billToAddress: survivor.address || inv.billToAddress,
+              billToGstin: survivor.gstin || inv.billToGstin,
+            }
+          : inv
+      )
+    );
+
+    setHbls(prev =>
+      prev.map(h =>
+        h.shipperName.trim().toLowerCase() === dupNameLower
+          ? { ...h, shipperName: survivor.name.toUpperCase(), shipperAddress: survivor.address || h.shipperAddress }
+          : h
+      )
+    );
+
+    setSalesQuotations(prev =>
+      prev.map(q =>
+        q.customerId === duplicate.id || q.customerName.trim().toLowerCase() === dupNameLower
+          ? { ...q, customerId: survivor.id, customerName: survivor.name }
+          : q
+      )
+    );
+
+    setQuotations(prev =>
+      prev.map(q =>
+        q.customerId === duplicate.id || q.customerName.trim().toLowerCase() === dupNameLower
+          ? { ...q, customerId: survivor.id, customerName: survivor.name }
+          : q
+      )
+    );
+
+    const archivedAt = new Date().toISOString();
+    setParties(prev =>
+      prev.map(p =>
+        p.id === duplicate.id
+          ? { ...p, deleted_at: archivedAt, mergedIntoPartyId: survivor.id }
+          : p
+      )
+    );
+
+    addAuditLog(
+      'Merged Parties',
+      'CRM',
+      survivor.code,
+      `Merged duplicate "${duplicate.name}" (${duplicate.code}) into survivor "${survivor.name}" (${survivor.code})`
+    );
+    showToast('success', 'Parties Merged', `"${duplicate.name}" merged into "${survivor.name}" and archived.`);
   };
 
   const getLinkedShipmentsForParty = (partyOrId: Party | string): Shipment[] => {
@@ -2275,8 +2533,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [shippingInstructions, setShippingInstructions] = useState<ShippingInstruction[]>(() => {
-    const local = localStorage.getItem('maps_shipping_instructions');
-    return local ? JSON.parse(local) : MOCK_SHIPPING_INSTRUCTIONS;
+    try {
+      const local = localStorage.getItem('maps_shipping_instructions');
+      if (local) {
+        const parsed: ShippingInstruction[] = JSON.parse(local);
+        // SI1: strip hallucinated si-002 pre-fill if still Unparsed in cache
+        return parsed.map(s =>
+          s.id === 'si-002' && s.status === 'Unparsed' && s.parsedData?.hsCode === '26060010'
+            ? { ...s, parsedData: {}, parsingConfidence: 0 }
+            : s
+        );
+      }
+    } catch {}
+    return MOCK_SHIPPING_INSTRUCTIONS;
   });
 
   const addShippingInstruction = (si: ShippingInstruction) => {
@@ -2289,40 +2558,88 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Updated Shipping Instruction', 'SI', id, `Updated SI fields: ${Object.keys(updates).join(', ')}`);
   };
 
-  const convertSiToHblDraft = (siId: string): string | null => {
+  const convertSiToHblDraft = (
+    siId: string,
+    overrides?: {
+      shipmentId?: string;
+      mblNumber?: string;
+      shipperName?: string;
+      shipperAddress?: string;
+      consigneeText?: string;
+      notifyPartyText?: string;
+      pol?: string;
+      pod?: string;
+      fpodName?: string;
+      oceanVessel?: string;
+      voyageNo?: string;
+      cargoDescription?: string;
+      hsCodes?: string[];
+      packageCountAndType?: string;
+      grossWeightKg?: number;
+      equipmentSummary?: string;
+      containers?: Array<{
+        containerNumber: string;
+        sealNumber?: string;
+        containerType?: string;
+        grossWeightKg?: number;
+      }>;
+    }
+  ): string | null => {
     const si = shippingInstructions.find(s => s.id === siId);
     if (!si) return null;
-    if (si.status === 'Converted to HBL Draft' && si.matchedHblNumber) {
-      showToast('warning', 'SI Already Converted', `${si.siNumber} was already converted to ${si.matchedHblNumber}.`);
+    if (si.status === 'Converted to HBL Draft' && (si.matchedHblNumber || si.convertedHblNo)) {
+      showToast('warning', 'SI Already Converted', `${si.siNumber} was already converted to ${si.convertedHblNo || si.matchedHblNumber}.`);
       return null;
     }
-    const podCode = (si.parsedData.pod || 'AEJEA').replace(/[^A-Z]/gi, '').slice(0, 3).toUpperCase() || 'JEA';
-    const hblNo = allocateNextDocNumber('HBL', { polCode: 'INMUN', fpodCode: podCode });
+    const shipId = overrides?.shipmentId ?? si.matchedShipmentId ?? '';
+    const linkedShip = shipments.find(s => s.id === shipId);
+    const finalPod = overrides?.pod ?? si.parsedData.pod ?? linkedShip?.podName ?? '';
+    const finalPol = overrides?.pol ?? si.parsedData.pol ?? linkedShip?.polName ?? '';
+    const podCode = (linkedShip?.podCode || finalPod || 'AEJEA').replace(/[^A-Z]/gi, '').slice(0, 3).toUpperCase() || 'JEA';
+    const polCode = linkedShip?.polCode || (finalPol.toUpperCase().includes('KANDLA') ? 'INIXY' : 'INMUN');
+    const hblNo = allocateNextDocNumber('HBL', { polCode, fpodCode: podCode });
+
+    const finalContainers =
+      overrides?.containers && overrides.containers.length > 0
+        ? overrides.containers
+        : (si.parsedData.containers || []).map(c => ({
+            containerNumber: c.containerNumber,
+            containerType: c.sizeType || "20'GP",
+            sealNumber: c.sealNumber || '',
+            grossWeightKg: overrides?.grossWeightKg || si.parsedData.grossWeightKg || 0,
+          }));
 
     const newHbl: HBL = {
       id: hblNo,
       hblNumber: hblNo,
-      shipmentId: si.matchedShipmentId || '',
-      mblNumber: '',
-      shipperName: si.parsedData.shipperName || si.senderName,
-      shipperAddress: si.parsedData.shipperAddress || '',
-      consigneeText: si.parsedData.consigneeName || 'TO ORDER',
-      notifyPartyText: si.parsedData.notifyParty || 'SAME AS CONSIGNEE',
+      shipmentId: shipId,
+      mblNumber: overrides?.mblNumber || linkedShip?.mblNo || '',
+      shipperName: overrides?.shipperName || si.parsedData.shipperName || '',
+      shipperAddress: overrides?.shipperAddress || si.parsedData.shipperAddress || '',
+      consigneeText: overrides?.consigneeText || si.parsedData.consigneeName || 'TO ORDER',
+      notifyPartyText: overrides?.notifyPartyText || si.parsedData.notifyParty || 'SAME AS CONSIGNEE',
       deliveryContact: '',
       preCarriageBy: '',
-      placeOfReceipt: si.parsedData.pol || '',
-      oceanVessel: '',
-      voyageNo: '',
-      portOfLoading: si.parsedData.pol || '',
-      portOfDischarge: si.parsedData.pod || '',
-      placeOfDelivery: si.parsedData.pod || '',
+      placeOfReceipt: finalPol,
+      oceanVessel: overrides?.oceanVessel || linkedShip?.vesselName || '',
+      voyageNo: overrides?.voyageNo || linkedShip?.voyageNumber || '',
+      polCode,
+      portOfLoading: finalPol,
+      podCode: linkedShip?.podCode || podCode,
+      portOfDischarge: finalPod,
+      fpodName: overrides?.fpodName || finalPod,
+      placeOfDelivery: overrides?.fpodName || finalPod,
       marksAndNumbers: '',
-      containerAndSeals: si.parsedData.containers?.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n') || '',
-      packageCountAndType: si.parsedData.packageCount || '',
-      cargoDescription: si.parsedData.cargoDescription || '',
-      grossWeightKg: si.parsedData.grossWeightKg || 0,
+      containerAndSeals:
+        finalContainers.length > 0
+          ? finalContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / SEAL ${c.sealNumber}` : ''}`).join('\n')
+          : (overrides?.equipmentSummary || si.parsedData.equipmentSummary || ''),
+      packageCountAndType: overrides?.packageCountAndType || si.parsedData.packageCount || '',
+      cargoDescription: overrides?.cargoDescription || si.parsedData.cargoDescription || '',
+      hsCodes: overrides?.hsCodes && overrides.hsCodes.length > 0 ? overrides.hsCodes : si.parsedData.hsCode ? [si.parsedData.hsCode] : undefined,
+      grossWeightKg: overrides?.grossWeightKg ?? si.parsedData.grossWeightKg ?? 0,
       measurementCbm: si.parsedData.volumeCbm || 0,
-      freightPayableAt: si.parsedData.pol || 'Mundra, India',
+      freightPayableAt: finalPol || 'Mundra, India',
       freightTerm: 'Prepaid',
       freightCharges: [],
       totalFreightUSD: 0,
@@ -2332,30 +2649,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       status: 'Draft',
       shippersLoadCountSeal: true,
       saidToContain: true,
-      carrierName: firmDetails.legalName || 'MAPS NVOCC',
-      asAgentsCarrier: firmDetails.tradeName || firmDetails.legalName || 'MAPS NVOCC',
+      carrierName: firmDetails.legalName || '',
+      asAgentsCarrier: firmDetails.legalName || '',
       signatoryName: '',
-      containers: si.parsedData.containers?.map(c => ({
+      containers: finalContainers.map(c => ({
         containerNumber: c.containerNumber,
-        containerType: c.sizeType || "20'GP",
+        containerType: c.containerType || "20'GP",
         sealNumber: c.sealNumber || '',
         packageCount: '',
         packageDescription: '',
-        grossWeightKg: 0,
+        grossWeightKg: c.grossWeightKg || 0,
         netWeightKg: 0,
         volumeCbm: 0
-      })) || []
+      }))
     };
 
     setHbls(prev => [newHbl, ...prev]);
     setShippingInstructions(prev => prev.map(s => s.id === siId ? {
       ...s,
       status: 'Converted to HBL Draft',
-      matchedHblNumber: hblNo
+      matchedHblNumber: hblNo,
+      convertedHblNo: hblNo,
+      matchedShipmentId: shipId || s.matchedShipmentId,
     } : s));
 
-    addAuditLog('Created HBL Draft from SI', 'House B/L', hblNo, `Converted ${si.siNumber} into editable HBL draft`);
-    showToast('success', 'HBL Draft Generated', `Created ${hblNo} from verified SI fields.`);
+    addAuditLog('Created HBL Draft from SI', 'House B/L', hblNo, `Converted ${si.siNumber} into Draft HBL ${hblNo}${shipId ? ` (Booking ${shipId})` : ''}`);
+    showToast('success', 'HBL Draft Saved', `Created Draft HBL ${hblNo} from reviewed SI fields.`);
     return hblNo;
   };
 
@@ -2374,8 +2693,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [chaJobs, setChaJobs] = useState<ChaJob[]>(() => {
-    const local = localStorage.getItem('maps_cha_jobs');
-    return local ? JSON.parse(local) : MOCK_CHA_JOBS;
+    try {
+      const local = localStorage.getItem('maps_cha_jobs');
+      if (local) {
+        const parsed: ChaJob[] = JSON.parse(local);
+        // CHA2: Migrate any cached Export CHA jobs off Import "Home Consumption (Sec 46)"
+        return parsed.map(j => {
+          const isImport = j.direction === 'Import';
+          if (!isImport && (!j.boeType || /Home Consumption|Sec 46|Ex-Bond|Into-Bond/i.test(j.boeType))) {
+            return {
+              ...j,
+              direction: 'Export',
+              boeType: j.scheme === 'None' ? 'Free Export Shipping Bill' : `${j.scheme} Shipping Bill`,
+            };
+          }
+          return j;
+        });
+      }
+    } catch {}
+    return MOCK_CHA_JOBS;
   });
 
   const addChaJob = (job: ChaJob) => {
@@ -2470,7 +2806,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addDgShipment = (item: DangerousGoodsItem) => {
     setDgShipments(prev => [item, ...prev]);
-    showToast('warning', 'Dangerous Goods Manifested', `UN${item.unNumber} (${item.properShippingName}) recorded.`);
+    const unLabel = item.unNumber.toUpperCase().startsWith('UN') ? item.unNumber.toUpperCase() : `UN${item.unNumber}`;
+    showToast('warning', 'Dangerous Goods Manifested', `${unLabel} (${item.properShippingName}) recorded.`);
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
@@ -2478,8 +2815,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [approvalRequests, setApprovalRequests] = useState<ApprovalRequest[]>(() => {
-    const local = localStorage.getItem('maps_approval_requests');
-    return local ? JSON.parse(local) : MOCK_APPROVAL_REQUESTS;
+    try {
+      const local = localStorage.getItem('maps_approval_requests');
+      if (local) {
+        const parsed: ApprovalRequest[] = JSON.parse(local);
+        const isDemoMode = localStorage.getItem('maps_demo_mode') === 'true';
+        return isDemoMode ? parsed : parsed.filter(r => !/^appr-00[1-3]$/.test(r.id));
+      }
+    } catch {}
+    return typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true'
+      ? MOCK_APPROVAL_REQUESTS
+      : [];
   });
 
   useEffect(() => { try { localStorage.setItem('maps_igm_records', JSON.stringify(igmRecords)); } catch {} }, [igmRecords]);
@@ -2650,7 +2996,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const syncShipmentMarginFromBills = (shipmentId: string, billsList: VendorBill[]) => {
     setShipments(prev => prev.map(s => {
       if (s.id !== shipmentId) return s;
-      const pnl = computeUnifiedShipmentPnL(s, billsList);
+      const pnl = computeUnifiedShipmentPnL(s, billsList, invoices);
       return {
         ...s,
         totalRevenueINR: pnl.totalRevenueINR,
@@ -2719,7 +3065,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Numbering Series Updated', 'Next generated documents will use your new custom series.');
   };
 
-  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
+  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
     const fy = getCurrentFinancialYear();
     const yr = String(new Date().getFullYear()).slice(-2);
     if (docType === 'HBL') {
@@ -2740,7 +3086,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const seq = numberingConfig.invoiceNextSeq;
       const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
       setNumberingConfig(prev => ({ ...prev, invoiceNextSeq: prev.invoiceNextSeq + 1 }));
-      return `${prefix}/${fy}/INV/${String(seq).padStart(3, '0')}`;
+      return `${prefix}/${fy}/${String(seq).padStart(4, '0')}`;
+    }
+    if (docType === 'CN') {
+      const seq = numberingConfig.cnNextSeq ?? 1;
+      const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
+      setNumberingConfig(prev => ({ ...prev, cnNextSeq: seq + 1 }));
+      return `${prefix}/${fy}/CN/${String(seq).padStart(4, '0')}`;
     }
     if (docType === 'QUOTE') {
       const seq = numberingConfig.quoteNextSeq;
@@ -2760,7 +3112,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [sailings, setSailings] = useState<Sailing[]>(() => {
     try {
       const local = localStorage.getItem('maps_sailings');
-      if (local) return JSON.parse(local);
+      if (local) {
+        const parsed: Sailing[] = JSON.parse(local);
+        return parsed.map(s => {
+          const mockMatch = MOCK_SAILINGS.find(m => m.id === s.id);
+          if (mockMatch && mockMatch.status === 'SAILED' && s.status !== 'SAILED' && s.status !== 'CLOSED') {
+            return { ...s, status: 'SAILED', atd: s.atd || mockMatch.atd || s.etd };
+          }
+          return s;
+        });
+      }
     } catch {}
     return MOCK_SAILINGS;
   });
@@ -2907,6 +3268,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         parties,
         addParty,
         updateParty,
+        mergeParties,
         getLinkedShipmentsForParty,
         softDeleteParty,
         restoreParty,

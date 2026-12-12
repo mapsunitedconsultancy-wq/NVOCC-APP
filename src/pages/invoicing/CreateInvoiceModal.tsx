@@ -4,6 +4,8 @@ import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { numberToWordsINR, formatINR } from '../../utils/formatters';
 import { resolveChargeGstRate } from '../../utils/invoiceUtils';
+import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode } from '../../lib/gstCompliance';
+import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
@@ -62,7 +64,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
-  const { addInvoice, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, setActivePrintDoc, firmDetails, showToast } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, setActivePrintDoc, firmDetails, showToast } = useApp();
 
   const today = getSystemDate();
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
@@ -79,7 +81,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
   const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
   const [dueDate, setDueDate] = useState(dueDisplay);
-  const [placeOfSupply, setPlaceOfSupply] = useState(`${firmStateCode} — ${firmDetails?.state || 'Gujarat'}`);
+  const [placeOfSupply, setPlaceOfSupply] = useState(formatPlaceOfSupply(firmStateCode, firmDetails?.state || 'Gujarat'));
   const [isReverseCharge, setIsReverseCharge] = useState(false);
   const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('EXPORT_LUT');
   const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('PER_LINE');
@@ -172,13 +174,14 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setBillToAddress(found.address || '');
     setBillToAttn(found.primaryContactName ? `${found.primaryContactName} · Accounts` : 'Accounts Department');
     setBillToGstin(found.gstin || '');
-    const stCode = found.gstin?.slice(0, 2) || '24';
-    const stName = found.state || (stCode === '24' ? 'Gujarat' : 'Maharashtra');
+    const stCode = found.gstin?.slice(0, 2) || extractStateCode(found.state, found.country) || firmStateCode;
+    const stName = found.state || (found.country && !/^india$/i.test(found.country) ? 'Other Country' : 'Gujarat');
     setBillToStateCode(stCode);
     setBillToState(stName);
     setBillToPan(found.pan || (found.gstin ? found.gstin.slice(2, 12) : ''));
-    setPlaceOfSupply(`${stCode} — ${stName}`);
-    if (stCode === '24') setTaxRegime('INTRA');
+    setPlaceOfSupply(formatPlaceOfSupply(stCode, stName));
+    if (stCode === '96') setTaxRegime('EXPORT_LUT');
+    else if (stCode === firmStateCode) setTaxRegime('INTRA');
     else setTaxRegime('INTER');
   };
 
@@ -238,11 +241,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           ? Math.max(1, found.containerCount || found.containers?.length || 1)
           : 1;
         const unitRate = qty > 1 ? Number((chAmt / qty).toFixed(2)) : chAmt;
+        const routeTag = `${found.polCode || 'POL'} -> ${found.podCode || 'POD'}`;
+        const builtDesc =
+          /ocean\s*freight/i.test(ch.chargeName) && !ch.chargeName.includes('->') && !ch.chargeName.includes('→')
+            ? `Ocean Freight (${routeTag})`
+            : ch.chargeName;
         return buildInitialLine({
           id: `shp-li-${idx}-${Date.now()}`,
           hsnSacCode: resolved.sacCode,
-          description: ch.chargeName,
-          subDescription: `${found.polCode || ''} → ${found.podCode || ''} · Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
+          description: builtDesc,
+          subDescription: `${routeTag} · Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
           quantity: qty,
           unit: chUnit,
           rate: unitRate,
@@ -279,17 +287,23 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   };
 
   const addNewLineItem = (preset?: (typeof QUICK_CHARGE_PRESETS)[number]) => {
+    const polTag = (polName.split('·')[0] || '').trim() || 'INMUN';
+    const podTag = (podName.split('·')[0] || '').trim() || 'DEHAM';
+    const dynamicDesc =
+      preset?.description === 'Ocean Freight'
+        ? `Ocean Freight (${polTag} -> ${podTag})`
+        : preset?.description || '';
     setLineItems(prev => [
       ...prev,
       buildInitialLine(
         preset
           ? {
               hsnSacCode: preset.hsnSacCode,
-              description: preset.description,
-              subDescription: preset.subDescription,
+              description: dynamicDesc,
+              subDescription: preset.description === 'Ocean Freight' ? `${polTag} -> ${podTag} · ${preset.subDescription}` : preset.subDescription,
               currency: preset.currency,
               rate: preset.rate,
-              gstRate: resolveChargeGstRate(preset.description, chargeMaster, taxRegime === 'EXPORT_LUT').gstRate,
+              gstRate: resolveChargeGstRate(dynamicDesc, chargeMaster, taxRegime === 'EXPORT_LUT').gstRate,
               unit: preset.unit
             }
           : {
@@ -379,15 +393,37 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     );
   }, [invoices, shipmentJobNo]);
 
-  const linkedJobForCap = useMemo(
-    () => shipments.find(s => s.id === shipmentJobNo.trim()),
-    [shipments, shipmentJobNo]
+  const priorActiveInvoicedINR = useMemo(
+    () =>
+      existingActiveInvoicesForJob.reduce((s, inv) => {
+        const linkedCns = invoices.filter(
+          cn => cn.invoiceType === 'Credit Note' && cn.status !== 'Cancelled' && cn.creditNoteForInvoiceId === inv.invoiceNumber
+        );
+        const cnTotal = linkedCns.reduce((cs, cn) => cs + (cn.subtotal || cn.grandTotal || 0), 0);
+        return s + Math.max(0, (inv.subtotal || inv.grandTotal || 0) - cnTotal);
+      }, 0),
+    [existingActiveInvoicesForJob, invoices]
+  );
+
+  const linkedJobForCap = shipments.find(s => s.id === shipmentJobNo.trim());
+  const cumulativeJobInvoicedINR = priorActiveInvoicedINR + totals.taxableValueINR;
+  const exceedsJobPlannedCap = Boolean(
+    linkedJobForCap &&
+    linkedJobForCap.totalRevenueINR > 0 &&
+    cumulativeJobInvoicedINR > linkedJobForCap.totalRevenueINR * 1.05
   );
 
   const handleSaveInvoice = (shouldPrint = true) => {
     if (!billToPartyName.trim()) {
       showToast('error', 'Missing Customer Name', 'Please enter Bill To party name.');
       return;
+    }
+    if (billToGstin.trim()) {
+      const gstCheck = validateGSTIN(billToGstin);
+      if (!gstCheck.isValid) {
+        showToast('error', 'Invalid Buyer GSTIN Checksum', gstCheck.message);
+        return;
+      }
     }
     if (lineItems.some(li => !li.description.trim())) {
       showToast('error', 'Blank Description', 'Please enter a description for every line item.');
@@ -396,6 +432,22 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     if (totals.taxableValueINR <= 0) {
       showToast('error', 'Zero Invoice Amount', 'Please enter valid charge amounts greater than zero.');
       return;
+    }
+    const overriddenLines: Array<{ desc: string; expectedRate: number; actualRate: number; reason: string }> = [];
+    for (const li of lineItems) {
+      const expected = resolveChargeGstRate(li.description, chargeMaster, taxRegime === 'EXPORT_LUT');
+      const actualRate = taxCalculationBasis === 'UNIFORM_18' ? (taxRegime === 'EXPORT_LUT' ? 0 : 18) : li.gstRate;
+      if (actualRate !== expected.gstRate) {
+        if (!li.overrideReason?.trim()) {
+          showToast(
+            'error',
+            'GST Rate Differs from Charge Master',
+            `"${li.description}" has ${actualRate}% GST (Charge Master expects ${expected.gstRate}%). Enter an override reason on that line or match the Charge Master rate.`
+          );
+          return;
+        }
+        overriddenLines.push({ desc: li.description, expectedRate: expected.gstRate, actualRate, reason: li.overrideReason.trim() });
+      }
     }
     if (existingActiveInvoicesForJob.length > 0 && !confirmDuplicate) {
       showToast(
@@ -406,7 +458,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       return;
     }
 
-    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber('INVOICE') : invoiceNumber.trim() || previewNumber;
+    const docAllocType = invoiceType === 'Credit Note' ? 'CN' : 'INVOICE';
+    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber(docAllocType) : invoiceNumber.trim() || allocateNextDocNumber(docAllocType);
+    if (overriddenLines.length > 0) {
+      addAuditLog(
+        'GST Rate Override',
+        'Invoicing',
+        finalInvNo,
+        overriddenLines.map(o => `${o.desc}: ${o.expectedRate}% -> ${o.actualRate}% (${o.reason})`).join('; ')
+      );
+    }
     const parsedTerms = termsText
       .split(/\r?\n/)
       .map(t => t.trim())
@@ -559,13 +620,21 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             </div>
 
             <div>
-              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Place of Supply</label>
-              <input
-                type="text"
-                value={placeOfSupply}
+              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Place of Supply *</label>
+              <select
+                value={formatPlaceOfSupply(placeOfSupply) || placeOfSupply}
                 onChange={e => setPlaceOfSupply(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]"
-              />
+              >
+                {!INDIAN_STATES.some(s => `${s.code} — ${s.name}` === placeOfSupply) && placeOfSupply && (
+                  <option value={placeOfSupply}>{placeOfSupply}</option>
+                )}
+                {INDIAN_STATES.map(s => (
+                  <option key={s.code} value={`${s.code} — ${s.name}`}>
+                    {s.code} — {s.name}
+                  </option>
+                ))}
+              </select>
             </div>
 
             <div>
@@ -621,7 +690,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[200px]"
               >
                 <option value="">-- Prefill from CRM --</option>
-                {parties.map(p => (
+                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
                   <option key={p.id} value={p.id}>{p.name} ({p.city})</option>
                 ))}
               </select>
@@ -708,7 +777,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[200px]"
               >
                 <option value="">-- Prefill Consignee --</option>
-                {parties.map(p => (
+                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
                   <option key={p.id} value={p.id}>{p.name} ({p.country})</option>
                 ))}
               </select>
@@ -894,7 +963,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-xs font-semibold text-[#F4EFE6]"
                     />
                   </div>
-                  <div className="pl-7">
+                  <div className="pl-7 space-y-1">
                     <input
                       type="text"
                       value={item.subDescription || ''}
@@ -902,6 +971,26 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       placeholder="Optional italic sub-note (e.g. 40'HC · Prepaid · Via Vessel)"
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[11px] italic text-[#A8A299]"
                     />
+                    {(() => {
+                      if (!item.description.trim()) return null;
+                      const expected = resolveChargeGstRate(item.description, chargeMaster, taxRegime === 'EXPORT_LUT');
+                      const actualRate = taxCalculationBasis === 'UNIFORM_18' ? (taxRegime === 'EXPORT_LUT' ? 0 : 18) : item.gstRate;
+                      if (actualRate === expected.gstRate) return null;
+                      return (
+                        <div className="flex flex-wrap items-center gap-1.5 bg-amber-950/50 border border-amber-500/40 rounded px-2 py-1">
+                          <span className="text-[10px] text-amber-300 font-semibold">
+                            Charge Master expects {expected.gstRate}% (SAC {expected.sacCode})
+                          </span>
+                          <input
+                            type="text"
+                            value={item.overrideReason || ''}
+                            onChange={e => updateLineItem(idx, 'overrideReason', e.target.value)}
+                            placeholder="Mandatory override reason (logged)..."
+                            className="flex-1 min-w-[160px] bg-[#0F1D33] border border-amber-500/50 rounded px-2 py-0.5 text-[10px] text-[#F4EFE6]"
+                          />
+                        </div>
+                      );
+                    })()}
                   </div>
                 </div>
 
@@ -1166,7 +1255,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
         </div>
 
         {/* Duplicate / Over-billing safeguard banner (I4) */}
-        {(existingActiveInvoicesForJob.length > 0 || (linkedJobForCap && linkedJobForCap.totalRevenueINR > 0 && totals.taxableValueINR > linkedJobForCap.totalRevenueINR * 1.05)) && (
+        {(existingActiveInvoicesForJob.length > 0 || exceedsJobPlannedCap) && (
           <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
             <div className="flex items-start gap-2">
               <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0 mt-0.5" />
@@ -1177,9 +1266,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                     {existingActiveInvoicesForJob.map(i => `${i.invoiceNumber} (${formatINR(i.grandTotal)})`).join(', ')}.
                   </p>
                 )}
-                {linkedJobForCap && linkedJobForCap.totalRevenueINR > 0 && totals.taxableValueINR > linkedJobForCap.totalRevenueINR * 1.05 && (
+                {exceedsJobPlannedCap && linkedJobForCap && (
                   <p className="text-rose-300 mt-0.5">
-                    Billed taxable value ({formatINR(totals.taxableValueINR)}) exceeds Shipment agreed revenue ({formatINR(linkedJobForCap.totalRevenueINR)}).
+                    Cumulative invoiced ({formatINR(cumulativeJobInvoicedINR)} = prior {formatINR(priorActiveInvoicedINR)} + this {formatINR(totals.taxableValueINR)}) exceeds planned job revenue ({formatINR(linkedJobForCap.totalRevenueINR)}) by &gt;5%.
                   </p>
                 )}
               </div>

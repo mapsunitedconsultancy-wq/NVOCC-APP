@@ -1,9 +1,11 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
-import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar, Upload } from 'lucide-react';
+import { MOCK_PORTS } from '../../data/mockData';
+import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar, Upload, AlertTriangle } from 'lucide-react';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { validateISO6346 } from '../../utils/validators';
+import { findActiveContainerConflicts, checkCarrierVesselMatch } from '../../lib/iso6346';
 
 interface RecordMblModalProps {
   isOpen: boolean;
@@ -11,7 +13,7 @@ interface RecordMblModalProps {
 }
 
 export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose }) => {
-  const { addMBL, mbls, hbls, firmDetails, showToast } = useApp();
+  const { addMBL, mbls, hbls, shipments, firmDetails, showToast } = useApp();
 
   const carriers = [
     { name: 'Mediterranean Shipping Company (MSC)', scac: 'MSCU', prefix: 'MEDU' },
@@ -98,32 +100,61 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     }
 
     // MBL2: ISO 6346 check digit validation
-    const invalidCntrs = containers.filter(c => !validateISO6346(c).isValid);
-    if (invalidCntrs.length > 0) {
-      showToast('error', 'Invalid Container ISO 6346', `Invalid check digit(s): ${invalidCntrs.join(', ')}`);
+    const invalidChecks = containers.map(c => ({ c, res: validateISO6346(c) })).filter(x => !x.res.isValid);
+    if (invalidChecks.length > 0) {
+      showToast('error', 'Invalid Container ISO 6346', invalidChecks.map(x => `${x.c}: ${x.res.message}`).join(' | '));
       return;
     }
 
-    // MBL2: Block duplicate containers across active open MBLs
-    const duplicateCntrs = containers.filter(c =>
-      mbls.some(existing => existing.mblNumber !== mblNumber.trim().toUpperCase() && existing.containerNumbers.includes(c))
-    );
-    if (duplicateCntrs.length > 0) {
-      showToast('error', 'Duplicate Container Across MBLs', `Container(s) already linked to another Master B/L: ${duplicateCntrs.join(', ')}`);
+    // MBL2: Block duplicate containers across active open MBLs & open jobs
+    const duplicateMsgs: string[] = [];
+    for (const c of containers) {
+      const conflicts = findActiveContainerConflicts(c, mblNumber.trim().toUpperCase(), [], mbls);
+      if (conflicts.mblConflicts.length > 0) {
+        duplicateMsgs.push(conflicts.message);
+      }
+    }
+    if (duplicateMsgs.length > 0) {
+      showToast('error', 'Duplicate Container Across MBLs', duplicateMsgs.join(' | '));
       return;
     }
 
-    // MBL2: Route validation against linked HBLs (POL & POD mismatch guard)
+    // MBL2: Route & Vessel validation against linked HBLs (POL, POD & Vessel must match)
     const linkedObjs = hbls.filter(h => selectedHbls.includes(h.hblNumber));
+    const normPort = (s: string) => s.toUpperCase().replace(/\s*\([^)]*\)/g, '').trim();
+    const extractLoc = (s: string) => (s.match(/\(([A-Z]{5})\)/)?.[1] || '').toUpperCase();
     for (const h of linkedObjs) {
-      const polCode = (h.polCode || '').toUpperCase();
-      const hPolNorm = h.portOfLoading.toUpperCase();
-      const mPolNorm = pol.toUpperCase();
-      const polMatches = mPolNorm.includes(polCode || hPolNorm.slice(0, 5)) || hPolNorm.includes(mPolNorm.slice(0, 5));
+      const mPolCode = extractLoc(pol);
+      const hPolCode = (h.polCode || extractLoc(h.portOfLoading)).toUpperCase();
+      const polMatches = (mPolCode && hPolCode)
+        ? mPolCode === hPolCode
+        : normPort(pol).includes(normPort(h.portOfLoading).slice(0, 5)) || normPort(h.portOfLoading).includes(normPort(pol).slice(0, 5));
       if (!polMatches) {
-        showToast('error', 'Port Mismatch with HBL', `MBL POL (${pol}) does not match linked HBL ${h.hblNumber} POL (${h.portOfLoading}).`);
+        showToast('error', 'MBL/HBL POL Mismatch', `MBL POL (${pol}) does not match linked HBL ${h.hblNumber} POL (${h.portOfLoading}).`);
         return;
       }
+
+      const mPodCode = extractLoc(pod);
+      const hPodCode = (h.podCode || extractLoc(h.portOfDischarge)).toUpperCase();
+      const podMatches = (mPodCode && hPodCode)
+        ? mPodCode === hPodCode
+        : normPort(pod).includes(normPort(h.portOfDischarge).slice(0, 5)) || normPort(h.portOfDischarge).includes(normPort(pod).slice(0, 5));
+      if (!podMatches) {
+        showToast('error', 'MBL/HBL POD Mismatch', `MBL POD (${pod}) does not match linked HBL ${h.hblNumber} POD (${h.portOfDischarge}).`);
+        return;
+      }
+
+      const mVessel = vesselVoyage.split('/')[0].trim().toUpperCase();
+      const hVessel = (h.oceanVessel || '').trim().toUpperCase();
+      if (mVessel && hVessel && !mVessel.includes(hVessel) && !hVessel.includes(mVessel)) {
+        showToast('error', 'MBL/HBL Vessel Mismatch', `MBL Vessel (${mVessel}) differs from HBL ${h.hblNumber} Vessel (${hVessel}).`);
+        return;
+      }
+    }
+
+    const vesselCheck = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber);
+    if (!vesselCheck.ok && !window.confirm(`${vesselCheck.warnings.join('\n')}\n\nContinue saving MBL anyway?`)) {
+      return;
     }
 
     const newMbl: MBL = {
@@ -244,22 +275,40 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
           {/* Ports & Dates */}
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Port of Loading</label>
-              <input
-                type="text"
+              <label className="block text-[#A8A299] mb-1 font-semibold">Port of Loading (Port Master)</label>
+              <select
                 value={pol}
                 onChange={e => setPol(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-              />
+              >
+                <option value="">-- Select POL --</option>
+                {pol && !MOCK_PORTS.some(pt => `${pt.name} (${pt.code})` === pol) && (
+                  <option value={pol}>{pol}</option>
+                )}
+                {MOCK_PORTS.map(pt => (
+                  <option key={pt.code} value={`${pt.name} (${pt.code})`}>
+                    {pt.name} ({pt.code})
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Port of Discharge</label>
-              <input
-                type="text"
+              <label className="block text-[#A8A299] mb-1 font-semibold">Port of Discharge (Port Master)</label>
+              <select
                 value={pod}
                 onChange={e => setPod(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-              />
+              >
+                <option value="">-- Select POD --</option>
+                {pod && !MOCK_PORTS.some(pt => `${pt.name} (${pt.code})` === pod) && (
+                  <option value={pod}>{pod}</option>
+                )}
+                {MOCK_PORTS.map(pt => (
+                  <option key={pt.code} value={`${pt.name} (${pt.code})`}>
+                    {pt.name} ({pt.code})
+                  </option>
+                ))}
+              </select>
             </div>
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">ETD Mundra</label>
@@ -290,10 +339,32 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
               <input
                 type="text"
                 value={containerInput}
-                onChange={e => setContainerInput(e.target.value)}
-                placeholder="e.g. MSKU2345671, MSCU4492104"
+                onChange={e => setContainerInput(e.target.value.toUpperCase())}
+                placeholder="e.g. MSKU2345671, MSCU4492100"
                 className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
               />
+              {containerInput.trim() && (() => {
+                const toks = containerInput.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
+                const bad = toks.map(t => ({ t, r: validateISO6346(t) })).filter(x => !x.r.isValid);
+                const dups = toks.map(t => findActiveContainerConflicts(t, mblNumber, shipments, mbls)).filter(c => c.hasConflict);
+                if (bad.length === 0 && dups.length === 0) return null;
+                return (
+                  <div className="mt-1 space-y-0.5 text-[10px] font-semibold text-rose-400">
+                    {bad.map(b => <div key={b.t}>{b.t}: {b.r.message}</div>)}
+                    {dups.map((d, di) => <div key={di}>{d.message}</div>)}
+                  </div>
+                );
+              })()}
+              {(() => {
+                const vc = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber);
+                if (vc.ok) return null;
+                return (
+                  <div className="mt-1.5 p-2 rounded bg-amber-950/60 border border-amber-600/50 text-amber-300 text-[10px] flex items-center gap-1.5">
+                    <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                    <span>{vc.warnings.join(' | ')}</span>
+                  </div>
+                );
+              })()}
             </div>
 
             <div className="grid grid-cols-3 gap-3">

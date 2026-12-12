@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { validateISO6346 } from '../../utils/formatters';
+import { findActiveContainerConflicts } from '../../lib/iso6346';
 import { CFS_TARIFF_MASTER } from '../../data/container-control';
 import { X, Boxes, ShieldCheck, AlertCircle, Plus, Check } from 'lucide-react';
 
@@ -10,7 +11,7 @@ interface AddContainerModalProps {
 }
 
 export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, onClose }) => {
-  const { shipments, addContainer, showToast } = useApp();
+  const { shipments, mbls, addContainer, showToast } = useApp();
 
   const [containerNumber, setContainerNumber] = useState('MSKU');
   const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || 'MAPS-240342');
@@ -34,6 +35,11 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
 
     if (!isoValidation.isValid) {
       showToast('warning', 'Invalid ISO 6346 Container', isoValidation.message);
+      return;
+    }
+    const dupCheck = findActiveContainerConflicts(containerNumber, undefined, shipments, mbls);
+    if (dupCheck.hasConflict) {
+      showToast('error', 'Container Already Active', dupCheck.message);
       return;
     }
 

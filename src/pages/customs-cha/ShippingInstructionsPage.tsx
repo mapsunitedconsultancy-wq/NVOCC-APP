@@ -1,6 +1,9 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ShippingInstruction } from '../../types/v4Types';
+import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
+import { validateContainerNo } from '../../lib/iso6346';
+import { Modal } from '../../components/common/Modal';
 import {
   FileText,
   MessageSquare,
@@ -24,11 +27,32 @@ export const ShippingInstructionsPage: React.FC = () => {
     addShippingInstruction,
     updateShippingInstruction,
     convertSiToHblDraft,
+    shipments,
     showToast,
     setActiveView
   } = useApp();
 
   const [selectedSi, setSelectedSi] = useState<ShippingInstruction | null>(null);
+  const [extractionReport, setExtractionReport] = useState<Record<string, SiExtractionResult>>({});
+  const [draftReviewModal, setDraftReviewModal] = useState<{
+    siId: string;
+    shipmentId: string;
+    mblNumber: string;
+    shipperName: string;
+    shipperAddress: string;
+    consigneeText: string;
+    notifyPartyText: string;
+    pol: string;
+    pod: string;
+    oceanVessel: string;
+    voyageNo: string;
+    cargoDescription: string;
+    hsCode: string;
+    packageCountAndType: string;
+    grossWeightKg: number;
+    equipmentSummary: string;
+    containerLines: string;
+  } | null>(null);
   const [filterChannel, setFilterChannel] = useState<'ALL' | 'WhatsApp' | 'Portal' | 'Email'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [showNewSiModal, setShowNewSiModal] = useState(false);
@@ -46,64 +70,45 @@ export const ShippingInstructionsPage: React.FC = () => {
     return matchChannel && matchQuery;
   });
 
-  // Deterministic source-only parser (SI1: never invents entities absent from rawContent)
-  const parseRawSiContent = (raw: string, existing?: ShippingInstruction['parsedData']): NonNullable<ShippingInstruction['parsedData']> => {
-    const pick = (re: RegExp) => {
-      const m = raw.match(re);
-      return m?.[1]?.trim() || '';
+  // Deterministic source-only extractor (SI1: never invents entities or retains stale hallucinations absent from rawContent)
+  const runStrictSiExtraction = (raw: string): { parsedData: NonNullable<ShippingInstruction['parsedData']>; report: SiExtractionResult } => {
+    const report = extractShippingInstructionFromText(raw);
+    const parsedData: NonNullable<ShippingInstruction['parsedData']> = {
+      shipperName: report.fields.shipperName.value || undefined,
+      consigneeName: report.fields.consigneeName.value || undefined,
+      notifyParty: report.fields.notifyParty.value || undefined,
+      pol: report.fields.pol.value || undefined,
+      pod: report.fields.pod.value || undefined,
+      cargoDescription: report.fields.cargoDescription.value || undefined,
+      hsCode: report.fields.hsCode.value || undefined,
+      packageCount: report.fields.packageCount.value || undefined,
+      equipmentSummary: report.fields.equipmentSummary.value || undefined,
+      vesselVoyage: report.fields.vesselVoyage.value || undefined,
+      grossWeightKg: report.fields.grossWeightKg.value > 0 ? report.fields.grossWeightKg.value : undefined,
+      containers: report.containers.length > 0
+        ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
+        : undefined,
     };
-    const shipper = pick(/(?:shipper|exporter)\s*[:\-]\s*(.+)/i) || existing?.shipperName || '';
-    const consignee = pick(/(?:consignee|buyer)\s*[:\-]\s*(.+)/i) || existing?.consigneeName || '';
-    const pol = pick(/(?:pol|port\s*of\s*loading|loading\s*port)\s*[:\-]\s*(.+)/i) || existing?.pol || '';
-    const pod = pick(/(?:pod|port\s*of\s*discharge|discharge\s*port|destination)\s*[:\-]\s*(.+)/i) || existing?.pod || '';
-    const cargo = pick(/(?:cargo|commodity|goods|description)\s*[:\-]\s*(.+)/i) || existing?.cargoDescription || '';
-    const hs = pick(/(?:hs\s*code|hsn|itc\s*hs)\s*[:\-]?\s*(\d{4,8})/i) || existing?.hsCode || '';
-    const pkgs = pick(/(?:packages|pkgs|packing|boxes|cartons)\s*[:\-]\s*(.+)/i) || existing?.packageCount || '';
-    const wtMatch = raw.match(/(?:gross\s*(?:wt|weight)|weight)\s*[:\-]?\s*([\d,\.]+)\s*(?:kg|kgs|mt)?/i);
-    const parsedWt = wtMatch ? Math.round(Number(wtMatch[1].replace(/,/g, ''))) : (existing?.grossWeightKg || 0);
-    const cntMatches = Array.from(new Set(raw.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/g) || []));
-    const parsedCnts = cntMatches.length > 0
-      ? cntMatches.map(c => ({ containerNumber: c, sizeType: "40'HC", sealNumber: '' }))
-      : (existing?.containers || []);
-
-    return {
-      shipperName: shipper || undefined,
-      consigneeName: consignee || undefined,
-      pol: pol || undefined,
-      pod: pod || undefined,
-      cargoDescription: cargo || undefined,
-      hsCode: hs || undefined,
-      packageCount: pkgs || undefined,
-      grossWeightKg: parsedWt > 0 ? parsedWt : undefined,
-      containers: parsedCnts.length > 0 ? parsedCnts : undefined,
-    };
+    return { parsedData, report };
   };
 
   const handleSimulateGeminiParse = (si: ShippingInstruction) => {
-    const extracted = parseRawSiContent(si.rawContent || '', si.parsedData);
-    const populatedFields = [
-      extracted.shipperName,
-      extracted.consigneeName,
-      extracted.pol,
-      extracted.pod,
-      extracted.cargoDescription,
-      extracted.grossWeightKg
-    ].filter(Boolean).length;
-    const confidence = Math.round((populatedFields / 6) * 100);
+    const { parsedData, report } = runStrictSiExtraction(si.rawContent || '');
+    const confidence = report.overallConfidence;
+    const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
     const nextSi: ShippingInstruction = {
       ...si,
-      status: populatedFields >= 4 ? 'Parsed' : si.status,
+      status: populatedFields >= 4 ? 'Parsed' : 'Unparsed',
       parsingConfidence: confidence,
-      parsedData: extracted
+      parsedData
     };
+    setExtractionReport(prev => ({ ...prev, [si.id]: report }));
     updateShippingInstruction(si.id, nextSi);
     setSelectedSi(nextSi);
     showToast(
-      populatedFields < 6 ? 'warning' : 'success',
-      `Source Text Parsed (${confidence}% Fields Matched)`,
-      populatedFields < 6
-        ? 'Fields not present in source SI were left blank for manual operator review.'
-        : 'All core SI fields matched from source text.'
+      confidence < 80 ? 'warning' : 'success',
+      `Source Text Parsed (${confidence}% Verified)`,
+      'Fields absent from source SI were cleared for manual entry. Review provenance before converting to Draft HBL.'
     );
   };
 
@@ -116,11 +121,13 @@ export const ShippingInstructionsPage: React.FC = () => {
       nextParsed.pol,
       nextParsed.pod,
       nextParsed.cargoDescription,
-      nextParsed.grossWeightKg
+      nextParsed.grossWeightKg,
+      nextParsed.equipmentSummary || (nextParsed.containers && nextParsed.containers.length > 0 ? 'YES' : ''),
+      nextParsed.hsCode,
     ].filter(Boolean).length;
     const nextSi: ShippingInstruction = {
       ...selectedSi,
-      parsingConfidence: Math.round((populatedFields / 6) * 100),
+      parsingConfidence: Math.round((populatedFields / 8) * 100),
       parsedData: nextParsed
     };
     setSelectedSi(nextSi);
@@ -129,23 +136,89 @@ export const ShippingInstructionsPage: React.FC = () => {
 
   const handleCreateDraft = (si: ShippingInstruction) => {
     if (si.status === 'Converted to HBL Draft') {
-      showToast('warning', 'Already Converted', `This SI already generated Draft HBL ${si.convertedHblNo || ''}.`);
+      showToast('warning', 'Already Converted', `This SI already generated Draft HBL ${si.convertedHblNo || si.matchedHblNumber || ''}.`);
       return;
     }
-    const missing: string[] = [];
-    if (!si.parsedData.shipperName?.trim()) missing.push('Shipper');
-    if (!si.parsedData.consigneeName?.trim()) missing.push('Consignee');
-    if (!si.parsedData.pol?.trim()) missing.push('POL');
-    if (!si.parsedData.pod?.trim()) missing.push('POD');
-    if (!si.parsedData.cargoDescription?.trim()) missing.push('Cargo Description');
-    if (!si.parsedData.grossWeightKg || si.parsedData.grossWeightKg <= 0) missing.push('Gross Weight (KG)');
-    if (missing.length > 0) {
-      showToast('error', 'Complete Mandatory SI Fields First', `Missing: ${missing.join(', ')}. Review & fill blank fields before generating Draft HBL.`);
+    const matchedShip = shipments.find(s => s.id === si.matchedShipmentId);
+    const [vesselPart, voyPart] = (si.parsedData.vesselVoyage || '').split(/\/|Voy\.?/i).map(s => s.trim());
+    setDraftReviewModal({
+      siId: si.id,
+      shipmentId: si.matchedShipmentId || '',
+      mblNumber: matchedShip?.mblNo || '',
+      shipperName: si.parsedData.shipperName || '',
+      shipperAddress: si.parsedData.shipperAddress || '',
+      consigneeText: si.parsedData.consigneeName || '',
+      notifyPartyText: si.parsedData.notifyParty || 'SAME AS CONSIGNEE',
+      pol: si.parsedData.pol || matchedShip?.polName || '',
+      pod: si.parsedData.pod || matchedShip?.podName || '',
+      oceanVessel: matchedShip?.vesselName || vesselPart || '',
+      voyageNo: matchedShip?.voyageNumber || voyPart || '',
+      cargoDescription: si.parsedData.cargoDescription || '',
+      hsCode: si.parsedData.hsCode || '',
+      packageCountAndType: si.parsedData.packageCount || '',
+      grossWeightKg: Number(si.parsedData.grossWeightKg || 0),
+      equipmentSummary: si.parsedData.equipmentSummary || '',
+      containerLines: (si.parsedData.containers || []).map(c => c.containerNumber).join(', '),
+    });
+  };
+
+  const handleSaveReviewedHblDraft = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!draftReviewModal) return;
+    const rawCntrTokens = draftReviewModal.containerLines
+      .split(/[\s,;]+/)
+      .map(s => s.trim().toUpperCase())
+      .filter(Boolean);
+
+    const errors: string[] = [];
+    if (!draftReviewModal.shipperName.trim()) errors.push('Shipper Name');
+    if (!draftReviewModal.consigneeText.trim()) errors.push('Consignee');
+    if (!draftReviewModal.pol.trim()) errors.push('POL');
+    if (!draftReviewModal.pod.trim()) errors.push('POD');
+    if (!draftReviewModal.cargoDescription.trim()) errors.push('Cargo Description');
+    if (!draftReviewModal.grossWeightKg || draftReviewModal.grossWeightKg <= 0) errors.push('Gross Weight (KG) > 0');
+    if (rawCntrTokens.length === 0 && !draftReviewModal.equipmentSummary.trim()) {
+      errors.push('Containers or Equipment Allocation');
+    }
+    for (const c of rawCntrTokens) {
+      const iso = validateContainerNo(c);
+      if (!iso.valid) {
+        errors.push(`Container ${c}: ${iso.message}`);
+      }
+    }
+
+    if (errors.length > 0) {
+      showToast('error', 'Draft HBL Validation Failed', errors.join(' | '));
       return;
     }
-    updateShippingInstruction(si.id, { parsedData: si.parsedData, status: 'Parsed' });
-    const hblNo = convertSiToHblDraft(si.id);
+
+    const parsedContainers = rawCntrTokens.map(code => ({
+      containerNumber: code,
+      containerType: draftReviewModal.equipmentSummary.includes('20') ? "20'GP" : "40'HC",
+      sealNumber: '',
+      grossWeightKg: rawCntrTokens.length === 1 ? draftReviewModal.grossWeightKg : Math.round(draftReviewModal.grossWeightKg / rawCntrTokens.length),
+    }));
+
+    const hblNo = convertSiToHblDraft(draftReviewModal.siId, {
+      shipmentId: draftReviewModal.shipmentId || undefined,
+      mblNumber: draftReviewModal.mblNumber || undefined,
+      shipperName: draftReviewModal.shipperName.trim(),
+      shipperAddress: draftReviewModal.shipperAddress.trim(),
+      consigneeText: draftReviewModal.consigneeText.trim(),
+      notifyPartyText: draftReviewModal.notifyPartyText.trim(),
+      pol: draftReviewModal.pol.trim(),
+      pod: draftReviewModal.pod.trim(),
+      oceanVessel: draftReviewModal.oceanVessel.trim(),
+      voyageNo: draftReviewModal.voyageNo.trim(),
+      cargoDescription: draftReviewModal.cargoDescription.trim(),
+      hsCodes: draftReviewModal.hsCode.trim() ? [draftReviewModal.hsCode.trim()] : undefined,
+      packageCountAndType: draftReviewModal.packageCountAndType.trim() || draftReviewModal.equipmentSummary.trim(),
+      grossWeightKg: draftReviewModal.grossWeightKg,
+      equipmentSummary: draftReviewModal.equipmentSummary.trim(),
+      containers: parsedContainers,
+    });
     if (hblNo) {
+      setDraftReviewModal(null);
       setSelectedSi(null);
       setActiveView('hbl');
     }
@@ -156,27 +229,21 @@ export const ShippingInstructionsPage: React.FC = () => {
       showToast('error', 'Missing Information', 'Please provide sender name and SI content.');
       return;
     }
-    const extracted = parseRawSiContent(newRawText);
-    const populatedFields = [
-      extracted.shipperName,
-      extracted.consigneeName,
-      extracted.pol,
-      extracted.pod,
-      extracted.cargoDescription,
-      extracted.grossWeightKg
-    ].filter(Boolean).length;
+    const { parsedData, report } = runStrictSiExtraction(newRawText);
+    const id = 'si-' + Date.now();
     const newSi: ShippingInstruction = {
-      id: 'si-' + Date.now(),
+      id,
       siNumber: `SI-${newChannel.toUpperCase().slice(0, 2)}-${new Date().getFullYear()}-${String(shippingInstructions.length + 1).padStart(3, '0')}`,
       channel: newChannel,
       senderName: newSenderName,
       senderContact: newSenderContact || '',
       receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-      status: populatedFields >= 4 ? 'Parsed' : 'New',
+      status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
       rawContent: newRawText,
-      parsingConfidence: Math.round((populatedFields / 6) * 100),
-      parsedData: extracted
+      parsingConfidence: report.overallConfidence,
+      parsedData
     };
+    setExtractionReport(prev => ({ ...prev, [id]: report }));
     addShippingInstruction(newSi);
     setShowNewSiModal(false);
     setNewSenderName('');
@@ -451,6 +518,27 @@ export const ShippingInstructionsPage: React.FC = () => {
                     </div>
                   </div>
 
+                  {selectedSi.parsedData.equipmentSummary && (
+                    <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
+                      <span className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Container / Equipment Allocation (Extracted)</span>
+                      <p className="font-mono text-xs text-amber-300 font-bold">{selectedSi.parsedData.equipmentSummary}</p>
+                    </div>
+                  )}
+
+                  {extractionReport[selectedSi.id] && (
+                    <div className="bg-[#0A1628] p-2.5 rounded-lg border border-[#26395A] space-y-1 text-[10px]">
+                      <span className="font-bold text-sky-400 uppercase block">Source Extraction Provenance</span>
+                      {Object.entries(extractionReport[selectedSi.id].fields)
+                        .filter(([, f]) => f.value)
+                        .map(([k, f]) => (
+                          <div key={k} className="flex justify-between gap-2 font-mono text-zinc-300">
+                            <span>{k}: <strong className="text-emerald-300">{String(f.value)}</strong></span>
+                            <span className="text-zinc-500">"{f.sourceSpan}" ({f.confidence}%)</span>
+                          </div>
+                        ))}
+                    </div>
+                  )}
+
                   {selectedSi.parsedData.containers && selectedSi.parsedData.containers.length > 0 && (
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
                       <span className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Stuffed Containers:</span>
@@ -472,7 +560,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   disabled={selectedSi.status === 'Converted to HBL Draft'}
                   className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white font-bold text-xs"
                 >
-                  <span>{selectedSi.status === 'Converted to HBL Draft' ? `Converted (${selectedSi.convertedHblNo})` : 'Review & Create HBL Draft'}</span>
+                  <span>{selectedSi.status === 'Converted to HBL Draft' ? `Converted (${selectedSi.convertedHblNo || selectedSi.matchedHblNumber})` : 'Review & Create HBL Draft'}</span>
                   <ArrowRight className="w-3.5 h-3.5" />
                 </button>
               </div>
@@ -692,6 +780,183 @@ export const ShippingInstructionsPage: React.FC = () => {
           </div>
         </div>
       )}
+      {/* SI2: Editable Draft HBL Review Modal (Links Booking, validates Containers/Weights/Ports) */}
+      <Modal
+        isOpen={Boolean(draftReviewModal)}
+        onClose={() => setDraftReviewModal(null)}
+        title="Review Draft House B/L Before Saving"
+        maxWidth="4xl"
+      >
+        {draftReviewModal && (
+          <form onSubmit={handleSaveReviewedHblDraft} className="space-y-3 text-xs">
+            <div className="bg-[#16263F] border border-[#26395A] rounded-lg p-3">
+              <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">
+                Link to Existing Booking / Shipment (Auto-fills Vessel, MBL, Ports)
+              </label>
+              <select
+                value={draftReviewModal.shipmentId}
+                onChange={e => {
+                  const sid = e.target.value;
+                  const ship = shipments.find(s => s.id === sid);
+                  setDraftReviewModal(prev =>
+                    prev
+                      ? {
+                          ...prev,
+                          shipmentId: sid,
+                          mblNumber: ship?.mblNo || prev.mblNumber,
+                          oceanVessel: ship?.vesselName || prev.oceanVessel,
+                          voyageNo: ship?.voyageNumber || prev.voyageNo,
+                          pol: ship?.polName || prev.pol,
+                          pod: ship?.podName || prev.pod,
+                          shipperName: prev.shipperName || ship?.shipperName || '',
+                        }
+                      : null
+                  );
+                }}
+                className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+              >
+                <option value="">-- Optional: Select Booking / Job --</option>
+                {shipments.filter(s => s.status !== 'cancelled').map(s => (
+                  <option key={s.id} value={s.id}>
+                    {s.id} — {s.shipperName} ({s.polCode} &rarr; {s.podCode})
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Shipper Name *</label>
+                <input
+                  type="text"
+                  required
+                  value={draftReviewModal.shipperName}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, shipperName: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Consignee Name &amp; Address *</label>
+                <input
+                  type="text"
+                  required
+                  value={draftReviewModal.consigneeText}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, consigneeText: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Port of Loading *</label>
+                <input
+                  type="text"
+                  required
+                  value={draftReviewModal.pol}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, pol: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Port of Discharge *</label>
+                <input
+                  type="text"
+                  required
+                  value={draftReviewModal.pod}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, pod: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Ocean Vessel</label>
+                <input
+                  type="text"
+                  value={draftReviewModal.oceanVessel}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, oceanVessel: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Voyage No</label>
+                <input
+                  type="text"
+                  value={draftReviewModal.voyageNo}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, voyageNo: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">
+                  Container Numbers (comma-separated, ISO 6346 checked)
+                </label>
+                <input
+                  type="text"
+                  value={draftReviewModal.containerLines}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, containerLines: e.target.value.toUpperCase() })}
+                  placeholder="e.g. FCIU4419206, MSKU2345671"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">
+                  Equipment Allocation / Size Summary *
+                </label>
+                <input
+                  type="text"
+                  value={draftReviewModal.equipmentSummary}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, equipmentSummary: e.target.value })}
+                  placeholder="e.g. 10 x 20' Dry Containers"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="sm:col-span-2">
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Cargo Description *</label>
+                <input
+                  type="text"
+                  required
+                  value={draftReviewModal.cargoDescription}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, cargoDescription: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Gross Weight (KG) *</label>
+                <input
+                  type="number"
+                  required
+                  min={1}
+                  value={draftReviewModal.grossWeightKg || ''}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, grossWeightKg: Number(e.target.value) })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">
+              <button
+                type="button"
+                onClick={() => setDraftReviewModal(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold"
+              >
+                Save Draft HBL
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
     </div>
   );
 };

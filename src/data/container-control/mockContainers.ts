@@ -1,7 +1,7 @@
 import { ManagedContainer } from './types';
 import { CFS_TARIFF_MASTER, calculateCFSCharges } from './cfsTariffs';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
-import { evaluateContainerRisk } from '../../utils/systemClock';
+import { evaluateContainerRisk, addDays, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 
 const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
   // ══════════════════════════════════════════════════════════════════════════════
@@ -1216,35 +1216,62 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
   }
 ];
 
-// Dynamically derive reproducible CFS tariff breakdown (A-17) and SOLAS VGM (A-12) for every container
-export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINERS.map(c => {
+// Dynamically derive live relative dates (never frozen Oct 2026), CFS tariff breakdown (A-17), and SOLAS VGM (A-12)
+export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINERS.map((c, idx) => {
   const matchedCfs =
     CFS_TARIFF_MASTER.find(t => t.name.toLowerCase() === c.cfsName.toLowerCase()) ||
     CFS_TARIFF_MASTER.find(t => c.cfsName.toLowerCase().includes(t.name.split(',')[0].toLowerCase())) ||
     CFS_TARIFF_MASTER[0];
 
-  const calc = calculateCFSCharges({
-    cfsId: matchedCfs.id,
-    equipmentType: c.equipmentType,
-    cargoType: c.cargoType,
-    days: c.cfsDays || 1,
-    forkliftMoves: 2,
-    hasWeighment: true
-  });
-
   const spec = getEquipmentSpec(c.equipmentType);
   const cargoMass = c.grossWeightKg || 22000;
   const derivedVgm = Math.min(spec.maxGrossKg, cargoMass + spec.tareKg);
   const isClosed = c.currentStage === 'DELIVERED' || c.currentStage === 'EMPTY RETURNED';
-  const liveRisk = evaluateContainerRisk(c.freeTimeEnd);
+
+  // Shift static Oct-2026 seed dates relative to live IST today so Safe/Watch/Critical/Overdue bands always match real dates
+  const baseToday = getSystemDate();
+  let liveFreeStart = c.freeTimeStart;
+  let liveFreeEnd = c.freeTimeEnd;
+  let liveCfsEntry = c.cfsEntryDate;
+  if (/^2026-(09|10)-/.test(c.freeTimeEnd || '')) {
+    const offsetDays =
+      c.riskLevel === 'Overdue' ? -(2 + (idx % 4)) :
+      c.riskLevel === 'Critical' ? 1 :
+      c.riskLevel === 'Watch' ? 2 :
+      (4 + (idx % 6));
+    const endDt = addDays(baseToday, offsetDays);
+    const freeDays = c.freeTimeDays || 7;
+    const startDt = addDays(endDt, -freeDays);
+    const timePart = (c.freeTimeEnd.split(' ')[1]) || '18:30';
+    liveFreeEnd = `${getSystemDateISO(endDt)} ${timePart}`;
+    liveFreeStart = `${getSystemDateISO(startDt)} ${timePart}`;
+    liveCfsEntry = `${getSystemDateISO(startDt)} 08:00`;
+  }
+
+  const liveRisk = evaluateContainerRisk(liveFreeEnd);
+  const overdueDays = !isClosed && liveRisk.remainingHours < 0 ? Math.max(1, Math.ceil(Math.abs(liveRisk.remainingHours) / 24)) : 0;
+  const dynamicCfsDays = Math.max(1, c.cfsDays || 1);
+
+  const calc = calculateCFSCharges({
+    cfsId: matchedCfs.id,
+    equipmentType: c.equipmentType,
+    cargoType: c.cargoType,
+    days: dynamicCfsDays,
+    forkliftMoves: 2,
+    hasWeighment: true
+  });
 
   return {
     ...c,
+    freeTimeStart: liveFreeStart,
+    freeTimeEnd: liveFreeEnd,
+    cfsEntryDate: liveCfsEntry,
     cfsName: c.cfsName.replace(/Mundhra/g, 'Mundra'),
     cfsChargesAccruedINR: calc.breakdown.total,
     cfsChargesBreakdown: calc.breakdown,
     vgmWeightKg: derivedVgm,
     freeTimeHoursRemaining: isClosed ? 0 : liveRisk.remainingHours,
     riskLevel: isClosed ? 'Safe' : liveRisk.riskLevel,
+    totalDemurrageAccruedINR: isClosed ? 0 : overdueDays * (c.demurragePerDayINR || 3500),
   };
 });
