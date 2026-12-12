@@ -5,12 +5,21 @@ import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
 import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
 import { MOCK_PORTS, MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
-import { validateISO6346, validateHSCode, validateVGM, toValidISO6346 } from '../../utils/validators';
+import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
+import {
+  findActiveContainerConflicts,
+  validateContainerLoadCapacity,
+  checkCarrierVesselMatch,
+  getContainerCapacitySpec,
+} from '../../lib/iso6346';
 import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert, ShieldCheck, Layers } from 'lucide-react';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { lookupDdTariff } from '../../lib/ddTariffs';
+import { daysBetween, getToday } from '../../lib/time';
+import { canViewFinancialMetrics } from '../../utils/rbac';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
@@ -18,17 +27,8 @@ interface CreateShipmentModalProps {
   initialQuote?: SalesQuotation | null;
 }
 
-const QUOTE_CONTAINER_PREFIXES = [
-  'MSKU234561',
-  'MSCU456789',
-  'MAEU123456',
-  'CMAU765432',
-  'HLXU908172',
-  'ONEU554433',
-];
-
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, updateSalesQuotation, parties, currentUser, showToast, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber } = useApp();
 
   const [step, setStep] = useState(1);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -42,11 +42,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [bookingNo, setBookingNo] = useState('');
 
   // Step 2: Parties & Slot Operator / Credit Check
-  const shippers = parties.filter(p => !p.deleted_at && p.type === 'Shipper');
-  const consignees = parties.filter(p => !p.deleted_at && p.type === 'Consignee');
-  const carriers = parties.filter(p => !p.deleted_at && p.type === 'Carrier');
-  const slotOperators = parties.filter(p => !p.deleted_at && (p.type === 'Slot Operator' || p.type === 'Carrier'));
-  const coloaders = parties.filter(p => !p.deleted_at && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
+  const shippers = parties.filter(p => !p.deleted_at && !p.isSelf && p.type === 'Shipper');
+  const consignees = parties.filter(p => !p.deleted_at && !p.isSelf && p.type === 'Consignee');
+  const carriers = parties.filter(p => !p.deleted_at && !p.isSelf && p.type === 'Carrier');
+  const slotOperators = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Slot Operator' || p.type === 'Carrier'));
+  const coloaders = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
 
   const [selectedShipperId, setSelectedShipperId] = useState('');
   const [selectedConsigneeId, setSelectedConsigneeId] = useState('');
@@ -89,7 +89,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [activeScannerIdx, setActiveScannerIdx] = useState<number>(0);
 
   // Sync primary values for validation & Step 7 summary
-  const containerNumber = containersList[0]?.containerNumber || 'MSKU2345619';
+  const containerNumber = containersList[0]?.containerNumber || '';
   const equipmentType = containersList[0]?.equipmentType || "40'HC";
 
   // Pre-fill all 7 Wizard Steps when launched from Won Quotation "+ Convert to Booking"
@@ -160,15 +160,20 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const sourceRows = initialQuote.equipmentRows && initialQuote.equipmentRows.length > 0
       ? initialQuote.equipmentRows
       : [{ id: 'eq-def', containerType: initialQuote.containerType || "40'HC", qty: Math.max(1, initialQuote.containerCount || 1) }];
+    const primaryTypeSpec = getContainerCapacitySpec(sourceRows[0]?.containerType || "40'HC");
+    const minByWeight = initialQuote.cargoWeightKg ? Math.ceil(initialQuote.cargoWeightKg / primaryTypeSpec.maxPayloadKg) : 1;
+    const minByCbm = initialQuote.volumeCbm ? Math.ceil(initialQuote.volumeCbm / primaryTypeSpec.maxCbm) : 1;
+    const requiredMinUnits = Math.max(1, minByWeight, minByCbm);
     let poolIdx = 0;
     for (const row of sourceRows) {
-      const count = Math.min(6, Math.max(1, row.qty || 1));
+      const baseQty = Math.max(1, row.qty || 1);
+      const count = sourceRows.length === 1 ? Math.max(baseQty, requiredMinUnits) : baseQty;
       for (let i = 0; i < count; i++) {
         eqDrafts.push({
           id: `c-q-${poolIdx}`,
-          containerNumber: toValidISO6346(QUOTE_CONTAINER_PREFIXES[poolIdx % QUOTE_CONTAINER_PREFIXES.length]),
+          containerNumber: '',
           equipmentType: row.containerType,
-          sealNumber: `KL7894${12 + poolIdx}`,
+          sealNumber: '',
         });
         poolIdx++;
       }
@@ -243,7 +248,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     paymentTerm: 'Prepaid' | 'Collect';
   }
 
-  const FX_USD_INR = 84.2;
+  const FX_USD_INR = 84.25;
   const [chargeLines, setChargeLines] = useState<BookingChargeLine[]>([
     { id: 'bchg-1', chargeCode: 'BAS', chargeName: 'Ocean Freight (40HC)', category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
     { id: 'bchg-2', chargeCode: 'THC', chargeName: 'Origin Terminal Handling (Mundra)', category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
@@ -261,7 +266,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       ]);
     } else if (preset === 'gulf_fcl') {
       setChargeLines([
-        { id: 'tpl-5', chargeCode: 'BAS', chargeName: 'Ocean Freight (Jebel Ali / Sohar)', category: 'Ocean Freight', currency: 'USD', sellAmount: 780, buyCostAmount: 610, paymentTerm: 'Prepaid' },
+        { id: 'tpl-5', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 780, buyCostAmount: 610, paymentTerm: 'Prepaid' },
         { id: 'tpl-6', chargeCode: 'THC', chargeName: 'Origin THC (Mundra/Kandla)', category: 'THC', currency: 'INR', sellAmount: 11800, buyCostAmount: 9800, paymentTerm: 'Prepaid' },
         { id: 'tpl-7', chargeCode: 'DOC', chargeName: 'B/L Documentation & Telex Release', category: 'Documentation', currency: 'INR', sellAmount: 3500, buyCostAmount: 900, paymentTerm: 'Prepaid' },
       ]);
@@ -323,18 +328,51 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       return;
     }
 
-    // S2 / BRD2: Block saving if any container sits on another active open job
+    // AL3: Validate chronological job dates (block gate-in/cutoffs after ETD on Export, and ETA before ETD)
+    const etdDateObj = parseStandardDate(etd);
+    const etaDateObj = parseStandardDate(eta);
+    if (!isNaN(etdDateObj.getTime()) && !isNaN(etaDateObj.getTime()) && daysBetween(etdDateObj, etaDateObj) < 0) {
+      setStepError(`ETA (${eta}) cannot be earlier than ETD (${etd}). Fix voyage schedule dates.`);
+      showToast('error', 'Invalid Job Dates (AL3)', `ETA (${eta}) is earlier than ETD (${etd}).`);
+      return;
+    }
+    if (jobType === 'Export' && cyCutoff && !isNaN(etdDateObj.getTime())) {
+      const cyDateObj = parseStandardDate(cyCutoff);
+      if (!isNaN(cyDateObj.getTime()) && daysBetween(cyDateObj, etdDateObj) < 0) {
+        setStepError(`CY Gate-In cutoff (${cyCutoff}) cannot be after ETD (${etd}) on an Export job.`);
+        showToast('error', 'Invalid Export Date Order (AL3)', 'Gate-in cutoff cannot be after ETD.');
+        return;
+      }
+    }
+
+    // S2 / BRD2: Block saving if any container sits on another active open job or open MBL
     for (const cDraft of containersList) {
       const cleanNo = cDraft.containerNumber.trim().toUpperCase();
       if (!cleanNo) continue;
-      const conflict = shipments.find(
-        s => s.status !== 'delivered' && s.status !== 'cancelled' && s.containers.some(sc => sc.containerNumber.toUpperCase() === cleanNo)
-      );
-      if (conflict) {
-        setStepError(`Container ${cleanNo} is already active on open shipment ${conflict.id}.`);
-        showToast('error', 'Duplicate Active Container', `${cleanNo} is assigned to open job ${conflict.id}.`);
+      const iso = validateISO6346(cleanNo);
+      if (!iso.isValid) {
+        setStepError(`${cleanNo}: ${iso.message}`);
+        showToast('error', 'Invalid Container Number', iso.message);
         return;
       }
+      const dupCheck = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
+      if (dupCheck.hasConflict) {
+        setStepError(dupCheck.message);
+        showToast('error', 'Duplicate Active Container', dupCheck.message);
+        return;
+      }
+    }
+    // H1: Block saving if gross weight or CBM exceeds total container capacity
+    const capCheck = validateContainerLoadCapacity(
+      containersList[0]?.equipmentType || "40'HC",
+      containersList.length,
+      grossWeight,
+      volumeCbm
+    );
+    if (!capCheck.valid) {
+      setStepError(capCheck.error || 'Cargo exceeds container weight/CBM limit.');
+      showToast('error', 'Container Over-Capacity (H1)', capCheck.error || 'Exceeds container capacity.');
+      return;
     }
 
     const pol = MOCK_PORTS.find(p => p.code === polCode) || MOCK_PORTS[0];
@@ -353,6 +391,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const perUnitCargoWeight = Math.round(grossWeight / Math.max(1, containersList.length));
     const mappedContainers: ContainerItem[] = containersList.map((cDraft, idx) => {
       const unitSpec = getEquipmentSpec(cDraft.equipmentType);
+      const ddTariff = lookupDdTariff(carrier.code, pod.code, unitSpec.type);
+      const paidSlab = ddTariff.slabs.find(s => s.rateINRPerDay > 0);
       return {
         id: `cntr-${Date.now()}-${idx}`,
         containerNumber: cDraft.containerNumber.trim().toUpperCase(),
@@ -367,9 +407,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         vgmDate: '',
         currentLocation: pol.name + ' (Booked)',
         status: 'Booking Created',
-        freeTimeDays: initialQuote?.freeDaysPod ?? 14,
+        freeTimeDays: initialQuote?.freeDaysPod ?? ddTariff.freeDays,
         freeTimeExpiry: '',
-        demurragePerDay: 4800,
+        demurragePerDay: paidSlab?.rateINRPerDay || 3500,
       };
     });
 
@@ -491,8 +531,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         placeOfReceipt: placeOfReceipt || pol.name,
         oceanVessel: vesselName,
         voyageNo: voyageNumber,
+        polCode: pol.code,
         portOfLoading: `${pol.name} (${pol.code})`,
+        podCode: pod.code,
         portOfDischarge: `${pod.name} (${pod.code})`,
+        fpodCode: fpod.code,
+        fpodName: `${fpod.name}, ${fpod.country}`,
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,
         marksAndNumbers: `MAPS / ${consignee.code} / ${newId}`,
         containerAndSeals: mappedContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
@@ -550,7 +594,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       }
       const cParty = consignees.find(c => c.id === selectedConsigneeId);
       if (cParty && /to\s*order/i.test(cParty.name) && notifyPartyMode === 'SAME_AS_CONSIGNEE') {
-        setStepError('Notify Party is mandatory when Consignee is To-Order (S9). Please pick a dedicated Notify Party.');
+        setStepError('Notify Party is mandatory when Consignee is To-Order. Please pick a dedicated Notify Party.');
         showToast('error', 'Notify Party Required', 'To-Order shipments require an explicit Notify Party.');
         return;
       }
@@ -580,14 +624,23 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       }
       for (const cDraft of containersList) {
         const cleanNo = cDraft.containerNumber.trim().toUpperCase();
-        const conflict = shipments.find(
-          s => s.status !== 'delivered' && s.status !== 'cancelled' && s.containers.some(sc => sc.containerNumber.toUpperCase() === cleanNo)
-        );
-        if (conflict) {
-          setStepError(`Container ${cleanNo} is already assigned to open shipment ${conflict.id}.`);
-          showToast('error', 'Duplicate Active Container', `${cleanNo} sits on ${conflict.id}.`);
+        const dupCheck = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
+        if (dupCheck.hasConflict) {
+          setStepError(dupCheck.message);
+          showToast('error', 'Duplicate Active Container', dupCheck.message);
           return;
         }
+      }
+      const capCheck = validateContainerLoadCapacity(
+        containersList[0]?.equipmentType || "40'HC",
+        containersList.length,
+        grossWeight,
+        volumeCbm
+      );
+      if (!capCheck.valid) {
+        setStepError(capCheck.error || 'Container load exceeds equipment capacity.');
+        showToast('error', 'Over Container Capacity', capCheck.error || 'Exceeds equipment capacity.');
+        return;
       }
       if (!hsCheck.isValid) {
         setStepError(hsCheck.message || 'HS code must be 8 digits');
@@ -604,9 +657,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       const etdParsed = parseStandardDate(etd);
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
-      if (initialQuote && !isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
-        setStepError(`ETD (${etd}) must not be in the past when converting a quote to a live booking (Q2).`);
-        showToast('error', 'Past ETD Blocked', 'Select a current or future sailing ETD.');
+      if (!isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
+        setStepError(`ETD (${etd}) cannot be in the past. Select today or a future sailing date.`);
+        showToast('error', 'Past ETD Blocked (Q2)', 'Select a current or future sailing ETD.');
         return;
       }
     }
@@ -831,7 +884,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   <option value="SAME_AS_CONSIGNEE">Same as Consignee</option>
-                  {parties.filter(p => !p.deleted_at).map(p => (
+                  {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
                     <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
                   ))}
                 </select>
@@ -966,7 +1019,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   onChange={e => setPodCode(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
-                  {MOCK_PORTS.filter(p => p.country !== 'India').map(p => (
+                  {MOCK_PORTS.map(p => (
                     <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
                   ))}
                 </select>
@@ -982,11 +1035,19 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   }}
                   className="w-full bg-[#16263F] border border-emerald-700/60 rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
-                  {MOCK_PORTS.filter(p => p.country !== 'India').map(p => (
+                  {MOCK_PORTS.map(p => (
                     <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
                   ))}
                 </select>
               </div>
+              {podCode !== fpodCode && (
+                <div className="sm:col-span-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px] flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>
+                    <strong>POD differs from FPOD ({podCode} → {fpodCode}):</strong> Unusual routing or transhipment detected — verify inland/feeder on-carriage and matching FPOD destination agent.
+                  </span>
+                </div>
+              )}
               <div className="sm:col-span-2">
                 <label className="block text-[#A8A299] mb-1 font-medium">Place of Delivery (Final Destination / ICD / CFS)</label>
                 <input
@@ -1039,7 +1100,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   onClick={() =>
                     setContainersList(prev => [
                       ...prev,
-                      { id: `c-draft-${Date.now()}`, containerNumber: 'TCKU2294610', equipmentType: prev[0]?.equipmentType || "40'HC", sealNumber: `KL789${Math.floor(100 + Math.random() * 899)}` },
+                      { id: `c-draft-${Date.now()}`, containerNumber: '', equipmentType: prev[0]?.equipmentType || "40'HC", sealNumber: '' },
                     ])
                   }
                   className="px-2.5 py-1 rounded bg-[#0F1D33] hover:bg-[#1E3860] border border-[#E88B2A]/40 text-[10px] font-bold text-[#E88B2A] flex items-center gap-1"
@@ -1186,6 +1247,39 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   />
                 </div>
               </div>
+              {(() => {
+                const cap = validateContainerLoadCapacity(equipmentType, containersList.length, grossWeight, volumeCbm);
+                if (!cap.valid) {
+                  return (
+                    <div className="p-2 rounded bg-rose-950/60 border border-rose-600/60 text-rose-200 text-[11px] font-semibold">
+                      {cap.error}
+                    </div>
+                  );
+                }
+                if (cap.warning) {
+                  return (
+                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]">
+                      {cap.warning}
+                    </div>
+                  );
+                }
+                return null;
+              })()}
+              {(() => {
+                const hsMeta = MOCK_HS_CODES.find(h => h.code === hsCode);
+                if (!hsMeta || !cargoDesc.trim()) return null;
+                const words = cargoDesc.toLowerCase().split(/\W+/).filter(w => w.length > 3);
+                const hsWords = hsMeta.desc.toLowerCase();
+                const hasOverlap = words.some(w => hsWords.includes(w));
+                if (!hasOverlap && ((hsCode.startsWith('69') && !/tile|ceramic|porcelain/i.test(cargoDesc)) || (!hsCode.startsWith('69') && /tile|ceramic/i.test(cargoDesc)))) {
+                  return (
+                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]">
+                      Warning (Q2): Commodity "{cargoDesc}" may not match HS {hsCode} ({hsMeta.desc}). Verify ITC-HS code before filing.
+                    </div>
+                  );
+                }
+                return null;
+              })()}
 
               {/* DG / IMDG Classification Toggle & Fields (L10) */}
               <div className="pt-2 border-t border-[#26395A] space-y-2.5">
@@ -1297,6 +1391,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 />
               </div>
             </div>
+            {(() => {
+              const chosenCarrier = carriers.find(cr => cr.id === selectedCarrierId);
+              const cvCheck = checkCarrierVesselMatch(chosenCarrier?.code, vesselName, '');
+              if (cvCheck.ok) return null;
+              return (
+                <div className="p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px] flex items-center gap-2">
+                  <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                  <span>{cvCheck.warnings.join(' | ')}</span>
+                </div>
+              );
+            })()}
 
             <div className="p-3.5 bg-[#16263F] rounded-xl border border-[#26395A] space-y-3">
               <div className="flex items-center justify-between">
@@ -1454,16 +1559,18 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <Plus className="w-3.5 h-3.5" /> Add Charge Line
               </button>
 
-              <div className="p-2.5 bg-[#16263F] rounded-lg border border-[#26395A] text-xs flex flex-wrap items-center gap-3 font-mono">
-                <span className="text-[#A8A299] font-sans">Sell: <strong className="text-[#F4EFE6]">₹{totalRevenueINR.toLocaleString('en-IN')}</strong></span>
-                <span className="text-[#A8A299] font-sans">Buy: <strong className="text-amber-300">₹{totalCostINR.toLocaleString('en-IN')}</strong></span>
-                <span className="text-[#A8A299] font-sans">
-                  Net Margin:{' '}
-                  <strong className={marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
-                    ₹{marginINR.toLocaleString('en-IN')} ({marginPercent}%)
-                  </strong>
-                </span>
-              </div>
+              {canViewFinancialMetrics(currentUser.role) && (
+                <div className="p-2.5 bg-[#16263F] rounded-lg border border-[#26395A] text-xs flex flex-wrap items-center gap-3 font-mono">
+                  <span className="text-[#A8A299] font-sans">Sell: <strong className="text-[#F4EFE6]">₹{totalRevenueINR.toLocaleString('en-IN')}</strong></span>
+                  <span className="text-[#A8A299] font-sans">Buy: <strong className="text-amber-300">₹{totalCostINR.toLocaleString('en-IN')}</strong></span>
+                  <span className="text-[#A8A299] font-sans">
+                    Net Margin:{' '}
+                    <strong className={marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}>
+                      ₹{marginINR.toLocaleString('en-IN')} ({marginPercent}%)
+                    </strong>
+                  </span>
+                </div>
+              )}
             </div>
           </div>
         )}
@@ -1495,11 +1602,15 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
-                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Equipment &amp; Financial Margin</span>
+                <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Equipment &amp; Cargo Summary</span>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Containers ({containersList.length}):</span><strong className="text-[#F4EFE6] font-mono">{containersList.map(c => c.containerNumber).join(', ')}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Cargo / VGM:</span><strong className="text-[#F4EFE6]">{grossWeight.toLocaleString('en-IN')} KG · VGM {vgmWeight.toLocaleString('en-IN')} KG</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Charges ({chargeLines.length} lines):</span><strong className="text-[#F4EFE6] font-mono">₹{totalRevenueINR.toLocaleString('en-IN')}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Est. Gross Margin:</span><strong className="text-emerald-400 font-mono">₹{marginINR.toLocaleString('en-IN')} ({marginPercent}%)</strong></div>
+                {canViewFinancialMetrics(currentUser.role) && (
+                  <>
+                    <div className="flex justify-between"><span className="text-[#A8A299]">Charges ({chargeLines.length} lines):</span><strong className="text-[#F4EFE6] font-mono">₹{totalRevenueINR.toLocaleString('en-IN')}</strong></div>
+                    <div className="flex justify-between"><span className="text-[#A8A299]">Est. Gross Margin:</span><strong className="text-emerald-400 font-mono">₹{marginINR.toLocaleString('en-IN')} ({marginPercent}%)</strong></div>
+                  </>
+                )}
               </div>
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">

@@ -260,16 +260,16 @@ export const ContainerInvoiceModal: React.FC<ContainerInvoiceModalProps> = ({
                 </span>
 
                 <div className="my-2 flex items-center gap-2">
-                  <div className="w-12 h-12 border border-dashed border-emerald-600 rounded-full flex flex-col items-center justify-center text-[6.5px] font-bold text-emerald-800 rotate-[-10deg] p-0.5">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-                    AUTHORIZED
-                  </div>
-                  <div className="border-b border-zinc-900 w-32 text-center pb-0.5">
-                    <span className="font-serif italic text-xs font-bold text-zinc-900">{firmDetails.legalName}</span>
-                  </div>
+                  {firmDetails.signatureUrl ? (
+                    <img src={firmDetails.signatureUrl} alt="Authorized Signature" className="h-9 object-contain" crossOrigin="anonymous" />
+                  ) : (
+                    <div className="h-6 border-b border-zinc-400 w-32 text-center pb-0.5 text-[8px] text-zinc-400">
+                      Signatory Not Uploaded
+                    </div>
+                  )}
                 </div>
 
-                <span className="text-[8.5px] text-zinc-500 uppercase font-semibold">Authorized Signatory (Gandhidham HQ)</span>
+                <span className="text-[8.5px] text-zinc-500 uppercase font-semibold">Authorised Signatory</span>
               </div>
             </div>
 

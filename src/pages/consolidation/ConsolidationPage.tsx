@@ -3,13 +3,16 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Boxes, Plus, Trash2, Printer, Check, AlertCircle, ArrowRight, X } from 'lucide-react';
 import { formatUSD, formatINR } from '../../utils/formatters';
-import { getEquipmentSpec } from '../../utils/equipmentMaster';
+import { getContainerCapacitySpec } from '../../lib/iso6346';
 import { validateISO6346 } from '../../utils/validators';
+import { MOCK_PORTS } from '../../data/mockData';
 
 interface LclBoxItem {
   id: string;
   hbl: string;
   shipper: string;
+  consigneeName?: string;
+  consigneeAddress?: string;
   cbm: number;
   weight: number;
   pkgs: string;
@@ -24,6 +27,8 @@ interface LclConsolidationBox {
   portOfDischarge: string;
   sealNumber: string;
   mblNumber: string;
+  status?: 'DRAFT' | 'ISSUED';
+  issuedAt?: string;
   items: LclBoxItem[];
 }
 
@@ -33,19 +38,20 @@ const DEFAULT_LCL_BOXES: LclConsolidationBox[] = [
     containerNumber: 'GESU5522039',
     equipmentType: "40'HC",
     portOfLoading: 'Mundra (INMUN)',
-    portOfDischarge: 'Jebel Ali',
+    portOfDischarge: 'Jebel Ali (AEJEA)',
     sealNumber: 'KL889102',
     mblNumber: 'MSCU-LCL-JEA-2026',
+    status: 'DRAFT',
     items: [
-      { id: '1', hbl: 'MAPS-HBL-240315-01', shipper: 'Krishna Ceramics', cbm: 24.5, weight: 9800, pkgs: '450 Bags Tiles', dest: 'Jebel Ali' },
-      { id: '2', hbl: 'MAPS-HBL-240316-01', shipper: 'Pragati Ceramics', cbm: 22.0, weight: 8900, pkgs: '380 Cartons Wall Tiles', dest: 'Jebel Ali' },
-      { id: '3', hbl: 'MAPS-HBL-240318-01', shipper: 'Saurashtra Minerals', cbm: 18.0, weight: 7400, pkgs: '12 Jumbo Bags Clay', dest: 'Jebel Ali' }
+      { id: '1', hbl: 'MAPS-HBL-240315-01', shipper: 'Krishna Ceramics', consigneeName: 'Al Faraj Trading LLC', consigneeAddress: 'Jebel Ali Free Zone JA-2, Warehouse 14, Dubai, UAE', cbm: 24.5, weight: 9800, pkgs: '450 Bags Tiles', dest: 'Jebel Ali (AEJEA)' },
+      { id: '2', hbl: 'MAPS-HBL-240316-01', shipper: 'Pragati Ceramics', consigneeName: 'Al Maya Trading Group LLC', consigneeAddress: 'Al Quoz Industrial 3, Dubai, UAE', cbm: 22.0, weight: 8900, pkgs: '380 Cartons Wall Tiles', dest: 'Jebel Ali (AEJEA)' },
+      { id: '3', hbl: 'MAPS-HBL-240318-01', shipper: 'Saurashtra Minerals', consigneeName: 'Middle East Industrial Clays FZE', consigneeAddress: 'Jebel Ali Industrial Area, Dubai, UAE', cbm: 18.0, weight: 7400, pkgs: '12 Jumbo Bags Clay', dest: 'Jebel Ali (AEJEA)' }
     ]
   }
 ];
 
 export const ConsolidationPage: React.FC = () => {
-  const { hbls, shipments, setActivePrintDoc, showToast } = useApp();
+  const { hbls, shipments, parties, addAuditLog, setActivePrintDoc, showToast } = useApp();
 
   // Multiple LCL consolidation boxes persisted in localStorage (LCL5, NP1)
   const [boxes, setBoxes] = useState<LclConsolidationBox[]>(() => {
@@ -77,14 +83,18 @@ export const ConsolidationPage: React.FC = () => {
   const setContainerNumber = (val: string) => updateActiveBox(b => ({ ...b, containerNumber: val }));
   const setEquipmentType = (val: "20'GP" | "40'HC") => updateActiveBox(b => ({ ...b, equipmentType: val }));
 
-  const eqSpec = getEquipmentSpec(equipmentType);
+  const eqSpec = getContainerCapacitySpec(equipmentType);
+  const spec20 = getContainerCapacitySpec("20'GP");
+  const spec40 = getContainerCapacitySpec("40'HC");
   const maxWeightKg = eqSpec.maxPayloadKg;
-  const maxCbm = eqSpec.nominalCbm;
+  const maxCbm = eqSpec.maxCbm;
 
   // Modal for adding consignment
   const [showAddModal, setShowAddModal] = useState(false);
   const [newHblNumber, setNewHblNumber] = useState('');
   const [newShipper, setNewShipper] = useState('');
+  const [newConsigneeName, setNewConsigneeName] = useState('');
+  const [newConsigneeAddress, setNewConsigneeAddress] = useState('');
   const [newPkgs, setNewPkgs] = useState('');
   const [newCbm, setNewCbm] = useState(12.5);
   const [newWeight, setNewWeight] = useState(5200);
@@ -110,7 +120,7 @@ export const ConsolidationPage: React.FC = () => {
           !activeBox.portOfDischarge.toLowerCase().includes(it.dest.toLowerCase().slice(0, 5))
   );
 
-  const handlePrintManifest = () => {
+  const handlePrintManifest = (issueFinal = false) => {
     if (!validateISO6346(containerNumber).isValid) {
       showToast('error', 'Invalid Container ISO 6346', `Container ${containerNumber} fails ISO 6346 check digit.`);
       return;
@@ -131,9 +141,38 @@ export const ConsolidationPage: React.FC = () => {
       );
       return;
     }
+    if (issueFinal && (!activeBox.sealNumber?.trim() || /^(SEAL|TBA|PENDING)$/i.test(activeBox.sealNumber.trim()))) {
+      showToast('error', 'Valid Seal Required Before Issue', 'Enter an actual carrier/customs seal number before issuing the final LCL Manifest.');
+      return;
+    }
+
+    const effectiveStatus = issueFinal ? 'ISSUED' : (activeBox.status || 'DRAFT');
+    if (issueFinal && activeBox.status !== 'ISSUED') {
+      const issuedAt = new Date().toISOString();
+      updateActiveBox(b => ({ ...b, status: 'ISSUED', issuedAt }));
+      addAuditLog('Issued LCL Manifest', 'LCL Consolidation', activeBox.mblNumber, `Issued consolidated manifest for box ${containerNumber} (${items.length} HBLs)`);
+      showToast('success', 'LCL Manifest Issued', `MBL ${activeBox.mblNumber} issued with ${items.length} LCL HBLs in container ${containerNumber}`);
+    } else {
+      showToast('info', 'LCL Manifest Preview', `Opened ${effectiveStatus} consolidated manifest for ${containerNumber}.`);
+    }
+
+    // Hydrate full consignee name & address from Party Master / HBLs for LCL2
+    const hydratedItems = items.map(it => {
+      const matchedHbl = hbls.find(h => h.hblNumber === it.hbl);
+      const matchedParty = parties.find(p =>
+        (it.consigneeName && p.name.toLowerCase() === it.consigneeName.toLowerCase()) ||
+        (matchedHbl?.consigneeText && matchedHbl.consigneeText.toLowerCase().includes(p.name.toLowerCase()))
+      );
+      const cName = it.consigneeName || matchedParty?.name || matchedHbl?.consigneeText?.split('\n')[0] || it.dest;
+      const cAddr = it.consigneeAddress || matchedParty?.address || matchedHbl?.consigneeText?.split('\n').slice(1).join(', ') || '';
+      return { ...it, consigneeName: cName, consigneeAddress: cAddr };
+    });
+
     setActivePrintDoc({
       type: 'MANIFEST',
       data: {
+        status: effectiveStatus,
+        isDraft: effectiveStatus !== 'ISSUED',
         containerNumber,
         vessel: 'MSC JADE 437W',
         voyage: '437W',
@@ -144,10 +183,9 @@ export const ConsolidationPage: React.FC = () => {
         totalWeight: `${totalWeight.toLocaleString()} KG`,
         totalCbm: `${totalCbm.toFixed(1)} CBM`,
         mblNumber: activeBox.mblNumber,
-        hbls: items
+        hbls: hydratedItems
       }
     });
-    showToast('success', 'LCL Manifest Issued', `MBL ${activeBox.mblNumber} linked with ${items.length} HBLs in container ${containerNumber}`);
   };
 
   const handleRemoveItem = (id: string) => {
@@ -214,6 +252,8 @@ export const ConsolidationPage: React.FC = () => {
           id: `lcl-${Date.now()}`,
           hbl: hblCode,
           shipper: newShipper.trim(),
+          consigneeName: newConsigneeName.trim() || linkedHbl?.consigneeText?.split('\n')[0] || '',
+          consigneeAddress: newConsigneeAddress.trim() || linkedHbl?.consigneeText?.split('\n').slice(1).join(', ') || '',
           cbm: addedCbm,
           weight: addedWeight,
           pkgs: newPkgs.trim() || 'CARTONS',
@@ -226,6 +266,8 @@ export const ConsolidationPage: React.FC = () => {
     showToast('success', 'Consignment Added', `Linked ${hblCode} to container ${containerNumber}.`);
     setNewHblNumber('');
     setNewShipper('');
+    setNewConsigneeName('');
+    setNewConsigneeAddress('');
     setNewPkgs('');
   };
 
@@ -253,12 +295,21 @@ export const ConsolidationPage: React.FC = () => {
           </button>
 
           <button
-            onClick={handlePrintManifest}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+            onClick={() => handlePrintManifest(false)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A]"
           >
             <Printer className="w-4 h-4" />
-            Generate Cargo Manifest PDF
+            Preview {activeBox.status === 'ISSUED' ? 'ORIGINAL' : 'DRAFT'} Manifest
           </button>
+          {activeBox.status !== 'ISSUED' && (
+            <button
+              onClick={() => handlePrintManifest(true)}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+            >
+              <Check className="w-4 h-4" />
+              Issue Manifest (Final Original)
+            </button>
+          )}
         </div>
       </div>
 
@@ -312,14 +363,23 @@ export const ConsolidationPage: React.FC = () => {
 
       {/* Equipment Selector Strip */}
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-wrap items-center justify-between gap-3 text-xs">
-        <div className="flex items-center gap-3">
-          <span className="font-bold text-[#A8A299]">Box No:</span>
-          <input
-            type="text"
-            value={containerNumber}
-            onChange={e => setContainerNumber(e.target.value.toUpperCase())}
-            className="bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1 text-xs text-[#F4EFE6] font-mono font-bold"
-          />
+        <div className="flex flex-wrap items-center gap-3">
+          <div>
+            <span className="font-bold text-[#A8A299] mr-2">Box No:</span>
+            <input
+              type="text"
+              value={containerNumber}
+              onChange={e => setContainerNumber(e.target.value.toUpperCase())}
+              className={`bg-[#16263F] border rounded px-2.5 py-1 text-xs text-[#F4EFE6] font-mono font-bold ${
+                validateISO6346(containerNumber).isValid ? 'border-emerald-700' : 'border-rose-500'
+              }`}
+            />
+            {containerNumber.trim() && !validateISO6346(containerNumber).isValid && (
+              <span className="ml-2 text-[10px] text-rose-400 font-semibold">
+                {validateISO6346(containerNumber).message}
+              </span>
+            )}
+          </div>
           <span className="font-bold text-[#A8A299] ml-2">Equipment:</span>
           <div className="inline-flex rounded-lg bg-[#16263F] p-0.5 border border-[#26395A]">
             <button
@@ -329,7 +389,7 @@ export const ConsolidationPage: React.FC = () => {
                 equipmentType === "20'GP" ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
               }`}
             >
-              20'GP (33.2 CBM / 26.4T)
+              20'GP ({spec20.maxCbm} CBM / {(spec20.maxPayloadKg / 1000).toFixed(2)}T)
             </button>
             <button
               type="button"
@@ -338,19 +398,25 @@ export const ConsolidationPage: React.FC = () => {
                 equipmentType === "40'HC" ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'
               }`}
             >
-              40'HC (76.4 CBM / 28.6T)
+              40'HC ({spec40.maxCbm} CBM / {(spec40.maxPayloadKg / 1000).toFixed(2)}T)
             </button>
           </div>
         </div>
 
         <div className="text-[11px] text-[#A8A299] flex items-center gap-2">
           <span>POD:</span>
-          <input
-            type="text"
+          <select
             value={activeBox.portOfDischarge}
             onChange={e => updateActiveBox(b => ({ ...b, portOfDischarge: e.target.value }))}
-            className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-semibold w-36"
-          />
+            className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-semibold"
+          >
+            {!MOCK_PORTS.some(pt => `${pt.name} (${pt.code})` === activeBox.portOfDischarge) && (
+              <option value={activeBox.portOfDischarge}>{activeBox.portOfDischarge}</option>
+            )}
+            {MOCK_PORTS.map(pt => (
+              <option key={pt.code} value={`${pt.name} (${pt.code})`}>{pt.name} ({pt.code})</option>
+            ))}
+          </select>
         </div>
       </div>
 
@@ -486,35 +552,67 @@ export const ConsolidationPage: React.FC = () => {
         maxWidth="lg"
       >
         <form onSubmit={handleAddConsignment} className="space-y-4 text-xs">
-          {/* Quick pick from active HBLs if available */}
-          {hbls && hbls.length > 0 && (
-            <div>
-              <label className="block text-[#A8A299] font-bold uppercase tracking-wider text-[10px] mb-1">
-                Select Registered HBL (Optional)
-              </label>
-              <select
-                onChange={e => {
-                  const selected = hbls.find(h => h.hblNumber === e.target.value);
-                  if (selected) {
-                    setNewHblNumber(selected.hblNumber);
-                    setNewShipper(selected.shipperName);
-                    setNewPkgs(selected.packageCountAndType || selected.cargoDescription);
-                    setNewCbm(selected.measurementCbm || 14.0);
-                    setNewWeight(selected.grossWeightKg || 6000);
-                    setNewDest(selected.portOfDischarge || 'Hamburg');
-                  }
-                }}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6]"
-              >
-                <option value="">-- Choose active HBL or type details below --</option>
-                {hbls.map(h => (
-                  <option key={h.id || h.hblNumber} value={h.hblNumber}>
-                    {h.hblNumber} — {h.shipperName} ({h.measurementCbm} CBM / {h.grossWeightKg} KG)
+          {/* Live Remaining Box Capacity & Eligible LCL-only Same-Route HBLs (LCL1) */}
+          <div className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-wrap justify-between items-center text-[11px]">
+            <span className="text-[#A8A299]">Box Remaining Capacity ({equipmentType}):</span>
+            <span className="font-mono font-bold text-emerald-400">
+              {(maxWeightKg - totalWeight).toLocaleString()} KG · {(maxCbm - totalCbm).toFixed(1)} CBM available
+            </span>
+          </div>
+          {(() => {
+            const remWeight = Math.max(0, maxWeightKg - totalWeight);
+            const remCbm = Math.max(0, maxCbm - totalCbm);
+            const consolidatedHblSet = new Set(boxes.flatMap(b => b.items.map(it => it.hbl.toUpperCase())));
+            const boxPolNorm = activeBox.portOfLoading.toUpperCase().replace(/\s*\([^)]*\)/g, '').slice(0, 5);
+            const boxPodNorm = activeBox.portOfDischarge.toUpperCase().replace(/\s*\([^)]*\)/g, '').slice(0, 5);
+            const eligibleHbls = (hbls || []).filter(h => {
+              if (consolidatedHblSet.has(h.hblNumber.toUpperCase())) return false;
+              const shp = shipments.find(s => s.id === h.shipmentId || s.hblNo === h.hblNumber);
+              const isLcl = shp ? (shp.serviceType === 'LCL' || shp.cargoMode === 'LCL') : /LCL/i.test(h.hblNumber);
+              if (!isLcl) return false;
+              const hPol = (h.portOfLoading || '').toUpperCase();
+              const hPod = `${h.portOfDischarge || ''} ${h.fpodName || ''} ${h.placeOfDelivery || ''}`.toUpperCase();
+              if (!hPol.includes(boxPolNorm) && !(h.polCode && activeBox.portOfLoading.toUpperCase().includes(h.polCode))) return false;
+              if (!hPod.includes(boxPodNorm) && !(h.podCode && activeBox.portOfDischarge.toUpperCase().includes(h.podCode))) return false;
+              if ((h.grossWeightKg || 0) > remWeight || (h.measurementCbm || 0) > remCbm) return false;
+              return true;
+            });
+            return (
+              <div>
+                <label className="block text-[#A8A299] font-bold uppercase tracking-wider text-[10px] mb-1">
+                  Eligible Unconsolidated LCL HBLs ({eligibleHbls.length} matching {activeBox.portOfDischarge})
+                </label>
+                <select
+                  onChange={e => {
+                    const selected = eligibleHbls.find(h => h.hblNumber === e.target.value);
+                    if (selected) {
+                      setNewHblNumber(selected.hblNumber);
+                      setNewShipper(selected.shipperName);
+                      const matchedParty = parties.find(p => selected.consigneeText?.toLowerCase().includes(p.name.toLowerCase()));
+                      setNewConsigneeName(matchedParty?.name || selected.consigneeText?.split('\n')[0] || '');
+                      setNewConsigneeAddress(matchedParty?.address || selected.consigneeText?.split('\n').slice(1).join(', ') || '');
+                      setNewPkgs(selected.packageCountAndType || selected.cargoDescription);
+                      setNewCbm(selected.measurementCbm || 14.0);
+                      setNewWeight(selected.grossWeightKg || 6000);
+                      setNewDest(selected.portOfDischarge || activeBox.portOfDischarge);
+                    }
+                  }}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6]"
+                >
+                  <option value="">
+                    {eligibleHbls.length > 0
+                      ? `-- Select eligible LCL HBL (${eligibleHbls.length}) --`
+                      : '-- No remaining unconsolidated LCL HBLs fit capacity on this lane --'}
                   </option>
-                ))}
-              </select>
-            </div>
-          )}
+                  {eligibleHbls.map(h => (
+                    <option key={h.id || h.hblNumber} value={h.hblNumber}>
+                      {h.hblNumber} — {h.shipperName} ({h.measurementCbm} CBM / {h.grossWeightKg} KG)
+                    </option>
+                  ))}
+                </select>
+              </div>
+            );
+          })()}
 
           <div className="grid grid-cols-2 gap-3">
             <div>

@@ -92,6 +92,7 @@ export interface HblContainerItem {
   cfsName?: string;
   freeDays?: number;
   freeDaysExpiry?: string;
+  freeTimeStart?: string;
 }
 
 export interface VgmDeclaration {
@@ -169,6 +170,7 @@ export interface DocumentNumberingConfig {
   hblNextSeq: number;
   invoicePrefix: string;
   invoiceNextSeq: number;
+  cnNextSeq?: number;
   quotePrefix: string;
   quoteNextSeq: number;
   doPrefix: string;
@@ -191,6 +193,7 @@ export interface ContainerItem {
   currentLocation: string;
   status: string;
   freeTimeDays: number;
+  freeTimeStart?: string;
   freeTimeExpiry: string;
   demurragePerDay: number; // in INR
 }
@@ -284,10 +287,26 @@ export interface Shipment {
   vesselName: string;
   voyageNumber: string;
   etd: string;
+  atd?: string;
   eta: string;
   actualDeparture?: string;
   actualArrival?: string;
   transitDays: number;
+  roe?: number;
+  roeDate?: string;
+
+  // CFS, Gate-In, Deposit & Empty Return (G5 / S6 / AL3)
+  cfsName?: string;
+  cfsGateInDate?: string;
+  eirNumber?: string;
+  terminalBerth?: string;
+  depositAmountINR?: number;
+  depositRef?: string;
+  emptyReturnYard?: string;
+  emptyReturnCutoff?: string;
+  gateOutDate?: string;
+  emptyPickupDate?: string;
+  egmNumber?: string;
 
   // Cutoffs
   cyCutoff: string;
@@ -492,6 +511,7 @@ export interface InvoiceLineItem {
   gstRate: number; // 0, 5, 12, 18
   gstAmount: number;
   totalAmount: number;
+  overrideReason?: string;
 }
 
 export interface Invoice {
@@ -603,7 +623,9 @@ export interface Party {
   rating: number; // 1-5
   lastTransactionDate: string;
   shipmentCount: number;
+  isSelf?: boolean;
   deleted_at?: string | null;
+  mergedIntoPartyId?: string;
   bankDetails?: {
     bankName: string;
     accountNumber: string;

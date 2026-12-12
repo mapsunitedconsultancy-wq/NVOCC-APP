@@ -1,6 +1,10 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
+import { addDays, daysBetween, getToday } from '../../lib/time';
+import { parseStandardDate } from '../../utils/systemClock';
+import { extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
+import { validateContainerNo } from '../../lib/iso6346';
 import {
   Anchor,
   Upload,
@@ -22,7 +26,7 @@ import {
 } from 'lucide-react';
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, showToast, setActiveView, setViewParam, setActivePrintDoc } = useApp();
+  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc } = useApp();
 
   const [selectedIgm, setSelectedIgm] = useState<IgmRecord | null>(null);
   const [activeTab, setActiveTab] = useState<'vessels' | 'upload' | 'notices'>('vessels');
@@ -31,36 +35,107 @@ export const ImportManifestPage: React.FC = () => {
   const [manualIgmNumber, setManualIgmNumber] = useState('');
   const [manualIgmDate, setManualIgmDate] = useState('');
   const [isAiParsing, setIsAiParsing] = useState(false);
+  const [parsedDraft, setParsedDraft] = useState<IgmParsedDraft | null>(null);
+  const [onlyNext30Days, setOnlyNext30Days] = useState(true);
 
-  // Filtered IGM records
-  const filteredRecords = igmRecords.filter(r =>
-    r.vesselVoyage.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.agentOrigin.toLowerCase().includes(searchQuery.toLowerCase()) ||
-    r.lineIgmNumber.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const computeRecordMetrics = (r: IgmRecord) => {
+    const items = r.consignments || [];
+    const total = items.length;
+    if (total === 0) {
+      return { hblCount: 0, matchPercentage: 0, matchedCount: 0 };
+    }
+    const matchedCount = items.filter(c => {
+      const mblHit = Boolean(c.mblNumber && mbls.some(m => m.mblNumber.toUpperCase() === c.mblNumber.toUpperCase()));
+      const hblHit = Boolean(c.hblNumber && hbls.some(h => h.hblNumber.toUpperCase() === c.hblNumber.toUpperCase()));
+      const anHit = Boolean(
+        r.lineIgmNumber &&
+        arrivalNotices.some(a => a.lineIgmNumber === r.lineIgmNumber && a.hblNumber.toUpperCase() === c.hblNumber.toUpperCase())
+      );
+      return mblHit || hblHit || anHit || c.lineMatched;
+    }).length;
+    return {
+      hblCount: total,
+      matchedCount,
+      matchPercentage: Math.round((matchedCount / total) * 100),
+    };
+  };
 
-  // Dynamic KPIs
-  const avgMatchPct = igmRecords.length > 0
-    ? Number((igmRecords.reduce((s, r) => s + (r.matchPercentage || 0), 0) / igmRecords.length).toFixed(1))
+  // Filtered IGM records (G1: Next 30 days filters eta between getToday() and getToday() + 30)
+  const enrichedRecords = igmRecords.map(r => {
+    const metrics = computeRecordMetrics(r);
+    return {
+      ...r,
+      hblCount: metrics.hblCount,
+      matchPercentage: metrics.matchPercentage,
+      status: metrics.hblCount > 0 && metrics.matchPercentage === 100 ? 'Reconciled' as const : r.status,
+    };
+  });
+
+  const filteredRecords = enrichedRecords.filter(r => {
+    const matchesSearch =
+      r.vesselVoyage.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      r.agentOrigin.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      r.lineIgmNumber.toLowerCase().includes(searchQuery.toLowerCase());
+    if (!matchesSearch) return false;
+    if (!onlyNext30Days) return true;
+    const today = getToday();
+    const etaDate = parseStandardDate(r.eta);
+    if (isNaN(etaDate.getTime())) return false;
+    const diff = daysBetween(today, etaDate);
+    return diff >= 0 && diff <= 30;
+  });
+
+  // Dynamic KPIs derived directly from consignments vs MBL/HBL/AN master
+  const avgMatchPct = enrichedRecords.length > 0
+    ? Number((enrichedRecords.reduce((s, r) => s + r.matchPercentage, 0) / enrichedRecords.length).toFixed(1))
     : 0;
-  const iecRedFlagCount = igmRecords.reduce(
+  const iecRedFlagCount = enrichedRecords.reduce(
     (s, r) => s + (r.consignments || []).filter(c => !c.isIecVerified).length,
     0
   );
-  const noticesDispatchedCount = igmRecords.reduce(
+  const noticesDispatchedCount = enrichedRecords.reduce(
     (s, r) => s + (r.consignments || []).filter(c => c.arrivalNoticeSent).length,
     0
   );
 
-  const handleSimulateAiParse = () => {
+  // Step 1 (IGM2): Parse & preview ONLY — never auto-creates a record before operator verification
+  const handleExtractPreview = () => {
     if (!uploadText.trim()) {
       showToast('error', 'Manifest Content Required', 'Paste agent manifest email body or EDI data.');
+      return;
+    }
+    setIsAiParsing(true);
+    const draft = extractIgmDraftFromText(uploadText);
+    setParsedDraft(draft);
+    setIsAiParsing(false);
+    const badCntrs = draft.containers.filter(c => !c.isoValid);
+    if (badCntrs.length > 0) {
+      showToast(
+        'warning',
+        'Container Check-Digit Error Flagged',
+        `${badCntrs[0].containerNumber}: ${badCntrs[0].isoMessage}. Fix before confirming.`
+      );
+    } else {
+      showToast('info', 'Extraction Preview Ready', 'Verify extracted values & source spans below, then Confirm & Save.');
+    }
+  };
+
+  // Step 2 (IGM2): Explicit operator Confirm creates & persists IGM record after ISO + duplicate checks
+  const handleConfirmCreateIgm = () => {
+    if (!parsedDraft) return;
+
+    const badCntrs = parsedDraft.containers.filter(c => !validateContainerNo(c.containerNumber).valid);
+    if (badCntrs.length > 0) {
+      showToast(
+        'error',
+        'Invalid ISO 6346 Container #',
+        `${badCntrs[0].containerNumber}: ${badCntrs[0].isoMessage}. Correct container number in preview before saving.`
+      );
       return;
     }
 
     const igmNum = manualIgmNumber.trim();
     const igmDt = manualIgmDate.trim();
-    // AN2: Check uniqueness of IGM Number + Date for non-empty values
     if (igmNum) {
       const duplicate = igmRecords.find(
         r => r.lineIgmNumber.toUpperCase() === igmNum.toUpperCase() && (!igmDt || r.lineIgmDate === igmDt)
@@ -71,80 +146,65 @@ export const ImportManifestPage: React.FC = () => {
       }
     }
 
-    setIsAiParsing(true);
-    setTimeout(() => {
-      setIsAiParsing(false);
-      const pick = (re: RegExp) => uploadText.match(re)?.[1]?.trim() || '';
-      const vesselVoy = pick(/(?:vessel\s*\/?\s*voyage|vessel)\s*[:\-]\s*(.+)/i) || 'UNSPECIFIED VESSEL / PENDING';
-      const [vesselNamePart, voyPart] = vesselVoy.split('/').map(s => s.trim());
-      const etaParsed = pick(/eta\s*[:\-]\s*(.+)/i) || 'TBD';
-      const hblParsed = pick(/hbl\s*(?:no|#)?\s*[:\-]\s*([A-Z0-9\-/]+)/i);
-      const mblParsed = pick(/mbl\s*(?:no|#)?\s*[:\-]\s*([A-Z0-9\-/]+)/i);
-      const shipperParsed = pick(/shipper\s*[:\-]\s*(.+)/i) || 'NOT FOUND IN TEXT';
-      const consigneeParsed = pick(/consignee\s*[:\-]\s*(.+)/i) || 'NOT FOUND IN TEXT';
-      const gstinParsed = pick(/gstin\s*[:\-]\s*([0-9A-Z]{15})/i);
-      const iecParsed = pick(/iec\s*[:\-]\s*([0-9A-Z]{10})/i);
-      const cargoParsed = pick(/(?:cargo|commodity)\s*[:\-]\s*(.+)/i) || 'REVIEW REQUIRED';
-      const cntMatch = uploadText.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/);
+    const mblParsed = parsedDraft.mblNumber.value;
+    const hblParsed = parsedDraft.hblNumber.value;
+    const matchesMbl = Boolean(mblParsed && mbls.some(m => m.mblNumber.toUpperCase() === mblParsed.toUpperCase()));
+    const matchesHbl = Boolean(hblParsed && hbls.some(h => h.hblNumber.toUpperCase() === hblParsed.toUpperCase()));
+    const lineMatched = matchesMbl || matchesHbl;
+    const matchPct = lineMatched ? 100 : 0;
 
-      // IGM1 & IGM2: Reconcile strictly against real local mbls & hbls (never invent 100% matched or Active IEC!)
-      const matchesMbl = Boolean(mblParsed && mbls.some(m => m.mblNumber.toUpperCase() === mblParsed.toUpperCase()));
-      const matchesHbl = Boolean(hblParsed && hbls.some(h => h.hblNumber.toUpperCase() === hblParsed.toUpperCase()));
-      const lineMatched = matchesMbl || matchesHbl;
-      const matchPct = lineMatched ? 100 : (hblParsed || mblParsed ? 50 : 0);
-
-      const newIgm: IgmRecord = {
-        id: 'igm-' + Date.now(),
-        vesselVoyage: vesselVoy,
-        vesselName: vesselNamePart || vesselVoy,
-        voyageNumber: voyPart || '',
-        agentOrigin: pick(/agent\s*[:\-]\s*(.+)/i) || 'Overseas Agent (Manual Entry)',
-        eta: etaParsed,
-        hblCount: hblParsed ? 1 : 0,
-        lineIgmNumber: igmNum || 'PENDING-IGM-NO',
-        lineIgmDate: igmDt || '',
-        itemNumber: pick(/item\s*(?:no|#)?\s*[:\-]\s*(\d+)/i) || '001',
-        status: lineMatched ? 'Reconciled' : 'Pending Review',
-        matchPercentage: matchPct,
-        discrepanciesCount: lineMatched ? 0 : 1,
-        consignments: [
-          {
-            id: 'c-new-' + Date.now(),
-            hblNumber: hblParsed || 'UNMATCHED-HBL',
-            mblNumber: mblParsed || 'UNMATCHED-MBL',
-            shipper: shipperParsed,
-            consignee: consigneeParsed,
-            consigneeGstin: gstinParsed || '',
-            consigneeIec: iecParsed || '',
-            isIecVerified: false, // Never auto-mark ICEGATE/DGFT IEC verified from client string
-            containerNumber: cntMatch?.[0] || '',
-            sealNumber: '',
-            sizeType: '40HC',
-            cargoDescription: cargoParsed,
-            grossWeightKg: 0,
-            packageCount: 'REVIEW',
-            lineMatched,
-            arrivalNoticeSent: false,
-            doStatus: 'Not Requested',
-            cfsName: 'MUNDRA CFS, MUNDRA',
-            chargesEstimateINR: 0
-          }
-        ]
-      };
-      addIgmRecord(newIgm);
-      setSelectedIgm(newIgm);
-      setActiveTab('vessels');
-      setUploadText('');
-      setManualIgmNumber('');
-      setManualIgmDate('');
-      showToast(
-        lineMatched ? 'success' : 'warning',
-        'Manifest Extracted from Source Text',
-        lineMatched
-          ? 'Matched against recorded MBL/HBL master register. Verify IEC & Customs IGM # manually.'
-          : 'No matching MBL/HBL found in local register — flagged for manual review (IEC unverified).'
-      );
-    }, 300);
+    const newIgm: IgmRecord = {
+      id: 'igm-' + Date.now(),
+      vesselVoyage: parsedDraft.vesselVoyage.value || `${parsedDraft.vesselName} / ${parsedDraft.voyageNumber || 'TBD'}`,
+      vesselName: parsedDraft.vesselName,
+      voyageNumber: parsedDraft.voyageNumber,
+      agentOrigin: 'Overseas Agent (Verified Entry)',
+      eta: parsedDraft.eta.value || 'TBD',
+      hblCount: 1,
+      lineIgmNumber: igmNum || 'PENDING-IGM-NO',
+      lineIgmDate: igmDt || '',
+      itemNumber: '001',
+      status: lineMatched ? 'Reconciled' : 'Pending Review',
+      matchPercentage: matchPct,
+      discrepanciesCount: lineMatched ? 0 : 1,
+      consignments: [
+        {
+          id: 'c-new-' + Date.now(),
+          hblNumber: hblParsed || 'UNMATCHED-HBL',
+          mblNumber: mblParsed || 'UNMATCHED-MBL',
+          shipper: parsedDraft.shipper.value || 'NOT FOUND IN TEXT',
+          consignee: parsedDraft.consignee.value || 'NOT FOUND IN TEXT',
+          consigneeGstin: parsedDraft.gstin.value || '',
+          consigneeIec: parsedDraft.iec.value || '',
+          isIecVerified: false,
+          containerNumber: parsedDraft.containers[0]?.containerNumber || '',
+          sealNumber: parsedDraft.sealNumber.value || '',
+          sizeType: '40HC',
+          cargoDescription: parsedDraft.cargoDescription.value || 'REVIEW REQUIRED',
+          grossWeightKg: parsedDraft.grossWeightKg.value || 0,
+          packageCount: parsedDraft.packageCount.value || 'REVIEW',
+          lineMatched,
+          arrivalNoticeSent: false,
+          doStatus: 'Not Requested',
+          cfsName: 'MUNDRA CFS, MUNDRA',
+          chargesEstimateINR: 0
+        }
+      ]
+    };
+    addIgmRecord(newIgm);
+    setSelectedIgm(newIgm);
+    setParsedDraft(null);
+    setActiveTab('vessels');
+    setUploadText('');
+    setManualIgmNumber('');
+    setManualIgmDate('');
+    showToast(
+      lineMatched ? 'success' : 'warning',
+      'Confirmed Inward IGM Saved',
+      lineMatched
+        ? 'Matched against recorded MBL/HBL master register.'
+        : 'Saved for manual Customs IGM & IEC review (no local MBL/HBL match).'
+    );
   };
 
   const handleSendNotices = (igm: IgmRecord) => {
@@ -291,35 +351,149 @@ export const ImportManifestPage: React.FC = () => {
               onChange={e => setUploadText(e.target.value)}
               placeholder={`VESSEL: MSC JADE V.439W - ETA MUNDRA 30-OCT-2026
 MBL: MEDUMUN991040
-HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1x40HC MSCU7710924 | SEAL: MSC88192 | 80 DRUMS | 24,500 KG | ADHESIVES`}
+HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1x40HC MSCU7710926 | SEAL: MSC88192 | 80 DRUMS | 24,500 KG | ADHESIVES`}
               className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-3 text-xs text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
             />
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
             <button
-              onClick={() => setUploadText(`VESSEL: MSC JADE V.439W - ETA MUNDRA 30-OCT-2026
+              onClick={() => {
+                setUploadText(`VESSEL: MSC JADE V.439W - ETA MUNDRA 30-OCT-2026
 MBL: MEDUMUN991040
-HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1x40HC MSCU7710924 | SEAL: MSC88192 | 80 DRUMS | 24,500 KG | ADHESIVES`)}
+HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1x40HC MSCU7710926 | SEAL: MSC88192 | 80 DRUMS | 24,500 KG | ADHESIVES`);
+                setParsedDraft(null);
+              }}
               className="px-3.5 py-2 rounded-xl bg-[#16263F] text-xs font-semibold text-[#A8A299] hover:text-[#F4EFE6]"
             >
               Load Sample Text
             </button>
             <button
-              onClick={handleSimulateAiParse}
+              onClick={handleExtractPreview}
               disabled={isAiParsing}
               className="flex items-center gap-1.5 px-4 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-md shadow-[#E88B2A]/20 transition-all disabled:opacity-50"
             >
               {isAiParsing ? (
                 <>
                   <Loader2 className="w-4 h-4 animate-spin" />
-                  <span>Gemini Parsing &amp; Reconciling...</span>
+                  <span>Extracting Fields...</span>
                 </>
               ) : (
-                <span>Parse &amp; Create Inward IGM</span>
+                <span>1. Extract &amp; Preview Fields</span>
               )}
             </button>
           </div>
+
+          {parsedDraft && (
+            <div className="mt-4 bg-[#0A1628] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs">
+              <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+                <h3 className="font-bold text-[#E88B2A] uppercase tracking-wider">
+                  2. Verify Extracted Fields Before Saving (Nothing Saved Yet)
+                </h3>
+                <span className="text-[11px] text-[#A8A299]">Provenance &amp; ISO 6346 Check</span>
+              </div>
+
+              {parsedDraft.containers.some(c => !c.isoValid) && (
+                <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block">ISO 6346 Check-Digit Failure Detected:</strong>
+                    {parsedDraft.containers.filter(c => !c.isoValid).map(c => (
+                      <span key={c.containerNumber} className="block font-mono text-[11px]">
+                        {c.containerNumber}: {c.isoMessage}
+                      </span>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="text-[#A8A299] border-b border-[#1C2D4A]">
+                    <tr>
+                      <th className="p-2">Field</th>
+                      <th className="p-2">Extracted Value</th>
+                      <th className="p-2">Source Span</th>
+                      <th className="p-2 text-right">Conf</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                    {[
+                      { label: 'Vessel / Voyage', item: parsedDraft.vesselVoyage, onChange: (v: string) => setParsedDraft({ ...parsedDraft, vesselVoyage: { ...parsedDraft.vesselVoyage, value: v } }) },
+                      { label: 'MBL Number', item: parsedDraft.mblNumber, onChange: (v: string) => setParsedDraft({ ...parsedDraft, mblNumber: { ...parsedDraft.mblNumber, value: v } }) },
+                      { label: 'HBL Number', item: parsedDraft.hblNumber, onChange: (v: string) => setParsedDraft({ ...parsedDraft, hblNumber: { ...parsedDraft.hblNumber, value: v } }) },
+                      { label: 'Shipper', item: parsedDraft.shipper, onChange: (v: string) => setParsedDraft({ ...parsedDraft, shipper: { ...parsedDraft.shipper, value: v } }) },
+                      { label: 'Consignee', item: parsedDraft.consignee, onChange: (v: string) => setParsedDraft({ ...parsedDraft, consignee: { ...parsedDraft.consignee, value: v } }) },
+                      { label: 'Cargo', item: parsedDraft.cargoDescription, onChange: (v: string) => setParsedDraft({ ...parsedDraft, cargoDescription: { ...parsedDraft.cargoDescription, value: v } }) },
+                    ].map(row => (
+                      <tr key={row.label}>
+                        <td className="p-2 font-sans text-[#A8A299] font-semibold">{row.label}</td>
+                        <td className="p-2">
+                          <input
+                            type="text"
+                            value={row.item.value}
+                            onChange={e => row.onChange(e.target.value)}
+                            className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]"
+                          />
+                        </td>
+                        <td className="p-2 text-zinc-400 truncate max-w-[220px]">{row.item.sourceSpan || '—'}</td>
+                        <td className="p-2 text-right text-emerald-400">{row.item.confidence}%</td>
+                      </tr>
+                    ))}
+                    {parsedDraft.containers.map((c, idx) => (
+                      <tr key={idx}>
+                        <td className="p-2 font-sans text-[#A8A299] font-semibold">Container #{idx + 1}</td>
+                        <td className="p-2">
+                          <input
+                            type="text"
+                            value={c.containerNumber}
+                            onChange={e => {
+                              const nextVal = e.target.value.toUpperCase();
+                              const iso = validateContainerNo(nextVal);
+                              const updated = parsedDraft.containers.map((item, i) =>
+                                i === idx
+                                  ? {
+                                      containerNumber: nextVal,
+                                      isoValid: iso.valid,
+                                      isoMessage: iso.message,
+                                      expectedCheckDigit: iso.expectedCheckDigit,
+                                    }
+                                  : item
+                              );
+                              setParsedDraft({ ...parsedDraft, containers: updated });
+                            }}
+                            className={`w-full bg-[#16263F] border rounded px-2 py-1 ${
+                              c.isoValid ? 'border-emerald-700 text-emerald-300' : 'border-rose-600 text-rose-300'
+                            }`}
+                          />
+                        </td>
+                        <td className="p-2 text-zinc-400">{c.isoValid ? 'ISO 6346 OK' : c.isoMessage}</td>
+                        <td className="p-2 text-right text-sky-400">{c.isoValid ? '100%' : 'ERR'}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+                <button
+                  type="button"
+                  onClick={() => setParsedDraft(null)}
+                  className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold"
+                >
+                  Discard Preview
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmCreateIgm}
+                  disabled={parsedDraft.containers.some(c => !validateContainerNo(c.containerNumber).valid)}
+                  className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 text-slate-950 font-bold"
+                >
+                  Confirm &amp; Save Inward IGM
+                </button>
+              </div>
+            </div>
+          )}
         </div>
       ) : selectedIgm ? (
         /* Screen 2/3: Selected Vessel Inward Detail & Arrival Notice Dispatch */
@@ -475,9 +649,24 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
         /* Screen 1: Inbound Vessels Grid */
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
-            <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
-              Expected Inbound Vessels at Mundra / Kandla Gateway (Next 30 Days)
-            </span>
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
+                {onlyNext30Days
+                  ? 'Expected Inbound Vessels at Mundra / Kandla Gateway (Next 30 Days)'
+                  : 'All Inbound Vessels at Mundra / Kandla Gateway'}
+              </span>
+              <button
+                type="button"
+                onClick={() => setOnlyNext30Days(v => !v)}
+                className={`px-2 py-0.5 rounded text-[10px] font-bold border transition-colors ${
+                  onlyNext30Days
+                    ? 'bg-sky-950 text-sky-300 border-sky-700'
+                    : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                }`}
+              >
+                {onlyNext30Days ? 'Next 30d Active (Show All)' : 'Showing All (Filter Next 30d)'}
+              </button>
+            </div>
 
             <div className="relative">
               <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#A8A299]" />

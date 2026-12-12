@@ -4,6 +4,7 @@ import { VendorBill } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
 import { formatDateStandard, getSystemDate, addDaysFormatted } from '../../utils/systemClock';
+import { computeJobPnl } from '../../lib/jobPnl';
 import {
   Wallet,
   Plus,
@@ -24,6 +25,7 @@ export const PayablesPage: React.FC = () => {
     recordVendorPayment,
     deleteVendorBill,
     shipments,
+    invoices,
     parties,
     setActiveView,
     setViewParam,
@@ -149,22 +151,19 @@ export const PayablesPage: React.FC = () => {
     return matchSearch && matchCat;
   });
 
-  // Live Shipment Margin Summary derived from Vendor Bills
+  // Live Shipment Margin Summary via single canonical computeJobPnl engine (S4, S5, Q3, R1)
   const jobMarginRows = shipments.map(shp => {
-    const billsForJob = vendorBills.filter(b => b.shipmentId === shp.id && b.status !== 'Disputed');
-    const bookedCost = billsForJob.reduce((sum, b) => sum + b.totalAmountINR, 0);
-    const effectiveCost = bookedCost > 0 ? bookedCost : shp.totalCostINR;
-    const rev = shp.totalRevenueINR || 0;
-    const margin = rev - effectiveCost;
-    const marginPct = rev > 0 ? Number(((margin / rev) * 100).toFixed(1)) : 0;
+    const billsForJob = vendorBills.filter(b => b.shipmentId === shp.id && b.status !== 'Disputed' && b.status !== 'Draft');
+    const pnl = computeJobPnl(shp, invoices, vendorBills);
     return {
       shipment: shp,
       billsCount: billsForJob.length,
-      bookedCost,
-      effectiveCost,
-      rev,
-      margin,
-      marginPct
+      bookedCost: pnl.actualBilledCostINR,
+      effectiveCost: pnl.effectiveCostINR,
+      rev: pnl.totalRevenueINR,
+      margin: pnl.marginINR,
+      marginPct: pnl.marginPercent,
+      costSource: pnl.costSourceSummary,
     };
   });
 
@@ -434,7 +433,7 @@ export const PayablesPage: React.FC = () => {
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] mb-1.5"
               >
                 <option value="">-- Select Vendor / Shipping Line / CFS --</option>
-                {parties.map(p => (
+                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
                   <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
                 ))}
               </select>

@@ -1,6 +1,6 @@
 import { CarrierFreeTimeRule } from './types';
 
-export const USD_TO_INR_RATE = 83.5;
+export const USD_TO_INR_RATE = 84.25;
 
 export const CARRIER_FREE_TIME_RULES: CarrierFreeTimeRule[] = [
   {

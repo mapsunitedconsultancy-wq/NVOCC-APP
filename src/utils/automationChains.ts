@@ -94,7 +94,7 @@ export function executeShipmentCreationChain(
       amount: ch.amount,
       prepaidOrCollect: ch.paymentTerm
     })),
-    totalFreightUSD: Math.round(shipment.totalRevenueINR / 83.5),
+    totalFreightUSD: Math.round(shipment.totalRevenueINR / 84.25),
     numberOfOriginals: 3,
     placeOfIssue: 'Gandhidham, Gujarat, India',
     dateOfIssue: timestamp.split(' ')[0] + ' ' + timestamp.split(' ')[1] + ' 2026',
@@ -210,7 +210,7 @@ export function executeShipmentCreationChain(
       channel: 'WhatsApp',
       direction: 'Outbound',
       recipient: shipment.shipperName,
-      body: `🚢 *Booking Confirmation — MAPS NVOCC*\nDear ${shipment.shipperName}, your booking ${shipment.id} is confirmed.\nVessel: ${shipment.vesselName} (${shipment.voyageNumber})\nPOL: ${shipment.polName} → POD: ${shipment.podName}\nTrack Live: https://mapsfreight.in/track/${shipment.id}`,
+      body: `🚢 *Booking Confirmation*\nDear ${shipment.shipperName}, your booking ${shipment.id} is confirmed.\nVessel: ${shipment.vesselName} (${shipment.voyageNumber})\nPOL: ${shipment.polName} → POD: ${shipment.podName}\nTrack Live: /tracking/${shipment.id}`,
       timestamp,
       status: 'Sent'
     },
@@ -269,8 +269,8 @@ export function executeHblIssueChain(
   const actions: string[] = [];
 
   actions.push(`1. HBL ${hbl.hblNumber} status moved from ${hbl.status} to ISSUED`);
-  actions.push(`2. 3-Original PDF stamped with MAPS NVOCC watermark & Gandhidham chamber QR code`);
-  actions.push(`3. Public tracking link activated: https://mapsfreight.in/track/${hbl.shipmentId}`);
+  actions.push(`2. 3-Original PDF stamped with carrier seal & verification QR code`);
+  actions.push(`3. Public tracking link activated: /tracking/${hbl.shipmentId}`);
   actions.push(`4. WhatsApp notification with HBL PDF link auto-queued to ${hbl.shipperName}`);
   actions.push(`5. Destination Agent pre-alert sent with non-negotiable Sea Waybill copy`);
 
@@ -282,7 +282,7 @@ export function executeHblIssueChain(
       channel: 'WhatsApp',
       direction: 'Outbound',
       recipient: hbl.shipperName,
-      body: `📄 *House Bill of Lading Issued — ${hbl.hblNumber}*\nOriginal B/L issued for shipment ${hbl.shipmentId}.\nVessel: ${hbl.oceanVessel} / ${hbl.voyageNo}\nDownload verified B/L: https://mapsfreight.in/docs/${hbl.hblNumber}.pdf`,
+      body: `📄 *House Bill of Lading Issued — ${hbl.hblNumber}*\nOriginal B/L issued for shipment ${hbl.shipmentId}.\nVessel: ${hbl.oceanVessel} / ${hbl.voyageNo}\nTrack online: /tracking/${hbl.hblNumber}`,
       timestamp,
       status: 'Sent'
     }
@@ -474,7 +474,7 @@ export function executeVesselDelayChain(
       channel: 'WhatsApp',
       direction: 'Outbound',
       recipient: s.shipperName,
-      body: `⚠️ *Vessel Schedule Advisory — ${vesselName}*\nDear ${s.shipperName}, your shipment ${s.id} on vessel ${vesselName} has experienced a carrier delay of +${delayDays} days due to port congestion. Revised ETA at ${s.podName}: ${revisedEta}.\nLive tracking: https://mapsfreight.in/track/${s.id}`,
+      body: `⚠️ *Vessel Schedule Advisory — ${vesselName}*\nDear ${s.shipperName}, your shipment ${s.id} on vessel ${vesselName} has experienced a carrier delay of +${delayDays} days due to port congestion. Revised ETA at ${s.podName}: ${revisedEta}.\nLive tracking: /tracking/${s.id}`,
       timestamp,
       status: 'Sent'
     });
@@ -641,7 +641,7 @@ export function processAIQuery(
   if (q.includes('demurrage') || q.includes('risk') || q.includes('detention') || q.includes('free time')) {
     const atRisk = context.shipments.filter(s => s.status === 'delayed' || s.status === 'discharged');
     return {
-      answer: `Identified ${atRisk.length} shipments with container demurrage risk at destination terminals. Container MRKU8891234 at Eurogate Hamburg has less than 24h of free time left.`,
+      answer: `Identified ${atRisk.length} shipments with container demurrage risk at destination terminals. Container MRKU8891235 at Eurogate Hamburg has less than 24h of free time left.`,
       matchedCount: atRisk.length,
       actionType: 'navigate',
       actionTarget: { view: 'shipments', param: 'filter:delayed' },

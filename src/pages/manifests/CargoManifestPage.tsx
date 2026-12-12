@@ -1,13 +1,10 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import {
-  buildCargoManifestRows,
-  buildCargoManifestXlsxSpec,
-  validateCargoManifestExport,
-  assembleCargoDescriptionBlock,
-  getHblContainersNormalized
-} from '../../utils/sailingGenerators';
-import { downloadXlsx, triggerFileDownload } from '../../utils/xlsxExporter';
+import { buildCargoManifestRows, validateCargoManifestExport } from '../../utils/sailingGenerators';
+import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
+import { triggerFileDownload } from '../../utils/xlsxExporter';
+import { buildCargoManifestXlsxSpec } from '../../utils/sailingGenerators';
+import { downloadXlsx } from '../../utils/xlsxExporter';
 import { Modal } from '../../components/common/Modal';
 import jsPDF from 'jspdf';
 import {
@@ -18,7 +15,8 @@ import {
   AlertTriangle,
   CheckCircle2,
   Edit3,
-  RotateCcw
+  RotateCcw,
+  ShieldAlert
 } from 'lucide-react';
 
 export const CargoManifestPage: React.FC = () => {
@@ -27,8 +25,16 @@ export const CargoManifestPage: React.FC = () => {
     selectedSailingId,
     setSelectedSailingId,
     hbls,
+    mbls,
+    shipments,
+    vgmDeclarations,
     dgShipments,
+    chaJobs,
+    approvalRequests,
+    parties,
     firmDetails,
+    currentUser,
+    createApprovalRequest,
     addAuditLog,
     showToast
   } = useApp();
@@ -43,50 +49,46 @@ export const CargoManifestPage: React.FC = () => {
     hblNumber: string;
     autoBlock: string;
     draft: string;
+    reason: string;
   } | null>(null);
+
+  const isSuperAdmin = currentUser?.role === 'super_admin';
 
   const linkedHbls = useMemo(() => {
     if (!activeSailing) return [];
-    const byId = hbls.filter(
-      h => activeSailing.hblIds.includes(h.id) || activeSailing.hblIds.includes(h.hblNumber)
-    );
-    if (byId.length > 0) return byId;
-    return hbls.filter(
-      h =>
-        h.oceanVessel.toUpperCase() === activeSailing.vesselName.toUpperCase() &&
-        h.voyageNo.toUpperCase() === activeSailing.voyageNo.toUpperCase()
-    );
-  }, [activeSailing, hbls]);
+    return getVoyageLinkedHbls(activeSailing, { hbls, mbls, shipments });
+  }, [activeSailing, hbls, mbls, shipments]);
 
   const rows = useMemo(
-    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides, dgShipments) : []),
-    [activeSailing, linkedHbls, overrides, dgShipments]
+    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides, dgShipments, parties) : []),
+    [activeSailing, linkedHbls, overrides, dgShipments, parties]
   );
 
   // Build ordered key index matching buildCargoManifestRows order so every row maps to `${hblNumber}::${containerNo}`
   const rowKeys = useMemo(() => {
     const keys: { key: string; hblNumber: string; autoBlock: string }[] = [];
-    const sorted = [...linkedHbls].sort((a, b) => a.hblNumber.localeCompare(b.hblNumber));
-    for (const h of sorted) {
-      const cntrs = getHblContainersNormalized(h);
-      for (const c of cntrs) {
-        keys.push({
-          key: `${h.hblNumber}::${c.containerNumber}`,
-          hblNumber: h.hblNumber,
-          autoBlock: assembleCargoDescriptionBlock(h, c)
-        });
-      }
-    }
+    rows.forEach(r => {
+      keys.push({
+        key: `${r.blNumber}::${r.containerNo}`,
+        hblNumber: r.blNumber,
+        autoBlock: r.cargoDescriptionBlock,
+      });
+    });
     return keys;
-  }, [linkedHbls]);
+  }, [rows]);
 
   const validation = activeSailing
-    ? validateCargoManifestExport(activeSailing, linkedHbls)
+    ? validateCargoManifestExport(activeSailing, linkedHbls, {
+        requireVgm: true,
+        requireCustomsClearance: true,
+        overrides,
+        state: { mbls, shipments, vgmDeclarations, dgShipments, chaJobs, approvalRequests, parties },
+      })
     : { isValid: false, errors: ['No active sailing selected.'] };
 
   const handleExportXlsx = () => {
     if (!activeSailing || !validation.isValid) return;
-    const spec = buildCargoManifestXlsxSpec(activeSailing, linkedHbls, overrides);
+    const spec = buildCargoManifestXlsxSpec(activeSailing, linkedHbls, overrides, dgShipments, parties);
     const filename = `CARGO MANIFEST - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`;
     downloadXlsx(spec, filename);
     addAuditLog('Exported Cargo Manifest (.xlsx)', 'Cargo Manifest', activeSailing.id, `${rows.length} rows exported for ${activeSailing.vesselName}`);
@@ -344,13 +346,22 @@ export const CargoManifestPage: React.FC = () => {
                                 containerNo: r.containerNo,
                                 hblNumber: meta.hblNumber,
                                 autoBlock: meta.autoBlock,
-                                draft: r.cargoDescriptionBlock
+                                draft: r.cargoDescriptionBlock,
+                                reason: ''
                               })
                             }
-                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-400 hover:text-sky-300"
+                            className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
+                              isSuperAdmin ? 'text-sky-400 hover:text-sky-300' : 'text-amber-400 hover:text-amber-300'
+                            }`}
                           >
-                            <Edit3 className="w-3 h-3" />
-                            <span>{isOverridden ? 'Edit Custom Override' : 'Override Block'}</span>
+                            {isSuperAdmin ? <Edit3 className="w-3 h-3" /> : <ShieldAlert className="w-3 h-3" />}
+                            <span>
+                              {isSuperAdmin
+                                ? isOverridden
+                                  ? 'Edit Custom Override'
+                                  : 'Override Block'
+                                : 'Request Super Admin Override'}
+                            </span>
                           </button>
                         )}
                       </div>
@@ -385,30 +396,56 @@ export const CargoManifestPage: React.FC = () => {
       >
         <div className="space-y-3 text-xs">
           <p className="text-[#A8A299]">
-            Edit the 9-section Cargo Description block for this container row, or reset back to the automated HBL/Shipping Bill assembly.
+            {isSuperAdmin
+              ? 'Super Admin override: provide an audit reason to customize the 9-section Cargo Description block for this container row.'
+              : 'Cargo Description overrides alter manifested customs data and require Super Admin approval. Submit a request with reason below.'}
           </p>
           <textarea
-            rows={10}
+            rows={9}
             value={editingRow?.draft || ''}
             onChange={e => editingRow && setEditingRow({ ...editingRow, draft: e.target.value })}
             className="w-full rounded-lg bg-[#0A1628] border border-[#26395A] p-3 font-mono text-[11px] text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
           />
+          <div>
+            <label className="block text-[11px] font-bold text-[#F4EFE6] mb-1">
+              Mandatory Override / Compliance Reason *
+            </label>
+            <input
+              type="text"
+              value={editingRow?.reason || ''}
+              onChange={e => editingRow && setEditingRow({ ...editingRow, reason: e.target.value })}
+              placeholder="e.g., Shipper amended batch date per LC amendment #2"
+              className="w-full rounded-lg bg-[#0A1628] border border-[#26395A] px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
+            />
+          </div>
           <div className="flex justify-between items-center pt-2">
-            <button
-              type="button"
-              onClick={() => {
-                if (!editingRow) return;
-                const next = { ...overrides };
-                delete next[editingRow.key];
-                setOverrides(next);
-                setEditingRow(null);
-                showToast('info', 'Reset to Automated Block', `Restored auto-generated cargo description for ${editingRow.containerNo}.`);
-              }}
-              className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] font-semibold"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Auto Assembly</span>
-            </button>
+            {isSuperAdmin ? (
+              <button
+                type="button"
+                onClick={() => {
+                  if (!editingRow) return;
+                  const next = { ...overrides };
+                  delete next[editingRow.key];
+                  setOverrides(next);
+                  addAuditLog(
+                    'RESET_MANIFEST_OVERRIDE',
+                    'Cargo Manifest',
+                    editingRow.key,
+                    `Reset custom manifest override to automated HBL block by ${currentUser.name}`
+                  );
+                  setEditingRow(null);
+                  showToast('info', 'Reset to Automated Block', `Restored auto-generated cargo description for ${editingRow.containerNo}.`);
+                }}
+                className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6] font-semibold"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Auto Assembly</span>
+              </button>
+            ) : (
+              <span className="text-[10px] text-amber-300 font-semibold">
+                Direct override locked for role: {currentUser.role.replace('_', ' ').toUpperCase()}
+              </span>
+            )}
             <div className="flex gap-2">
               <button
                 type="button"
@@ -421,13 +458,44 @@ export const CargoManifestPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (!editingRow) return;
-                  setOverrides(prev => ({ ...prev, [editingRow.key]: editingRow.draft }));
-                  setEditingRow(null);
-                  showToast('success', 'Cargo Block Overridden', `Saved manifest text override for ${editingRow.containerNo}.`);
+                  if (!editingRow.reason.trim()) {
+                    showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before submitting or saving a manifest override.');
+                    return;
+                  }
+                  if (isSuperAdmin) {
+                    setOverrides(prev => ({ ...prev, [editingRow.key]: editingRow.draft }));
+                    addAuditLog(
+                      'MANIFEST_OVERRIDE',
+                      'Cargo Manifest',
+                      editingRow.key,
+                      `Super Admin ${currentUser.name} overrode cargo block (${editingRow.reason.trim()})`
+                    );
+                    setEditingRow(null);
+                    showToast('success', 'Cargo Block Overridden', `Saved manifest text override for ${editingRow.containerNo}.`);
+                  } else {
+                    createApprovalRequest({
+                      ruleId: 'RULE-CM-01',
+                      ruleTitle: 'Cargo Manifest Override Approval',
+                      entityType: 'MANIFEST_OVERRIDE',
+                      entityId: editingRow.key,
+                      entityReference: `${editingRow.hblNumber} / ${editingRow.containerNo}`,
+                      requestedBy: currentUser.name,
+                      requiredRole: 'super_admin',
+                      reason: `${editingRow.reason.trim()} — Proposed draft length: ${editingRow.draft.length} chars`,
+                    });
+                    addAuditLog(
+                      'REQUEST_MANIFEST_OVERRIDE',
+                      'Cargo Manifest',
+                      editingRow.key,
+                      `Submitted manifest override request for Super Admin review (${editingRow.reason.trim()})`
+                    );
+                    setEditingRow(null);
+                    showToast('info', 'Approval Request Sent', 'Sent Cargo Manifest override request to Super Admin Approval Queue.');
+                  }
                 }}
                 className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold"
               >
-                Save Override
+                {isSuperAdmin ? 'Save Override' : 'Submit for Super Admin Approval'}
               </button>
             </div>
           </div>

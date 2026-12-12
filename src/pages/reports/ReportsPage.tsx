@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson } from 'lucide-react';
+import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
-import { computeUnifiedShipmentPnL } from '../../utils/invoiceUtils';
-import { getSystemDateISO } from '../../utils/systemClock';
+import { computeJobPnl, isActiveShipment } from '../../lib/jobPnl';
+import {
+  classifyGstr1Invoice,
+  validateGstr1Invoices,
+  computeGstr1HsnSummary,
+  computeGstr1DocSummary,
+} from '../../lib/gstCompliance';
+import { formatSystemTimestamp, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { validateGSTIN } from '../../utils/validators';
 
 export const ReportsPage: React.FC = () => {
@@ -14,15 +20,25 @@ export const ReportsPage: React.FC = () => {
   const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell'>('dsr');
   const [selectedPeriod, setSelectedPeriod] = useState<string>('ALL');
 
-  const pnlRows = shipments.map(shp => {
-    const res = computeUnifiedShipmentPnL(shp, vendorBills);
+  const pnlShipments = shipments.filter(shp => {
+    if (!isActiveShipment(shp)) return false;
+    if (selectedPeriod === 'ALL') return true;
+    const refDate = parseStandardDate(shp.etd || shp.createdDate);
+    if (!refDate) return true;
+    const ym = `${refDate.getFullYear()}-${String(refDate.getMonth() + 1).padStart(2, '0')}`;
+    return ym === selectedPeriod;
+  });
+
+  const pnlRows = pnlShipments.map(shp => {
+    const res = computeJobPnl(shp, invoices, vendorBills);
     return {
       shipment: shp,
       revenueINR: res.totalRevenueINR,
       costINR: res.effectiveCostINR,
       marginINR: res.marginINR,
       marginPct: res.marginPercent,
-      costSource: res.actualBilledCostINR > 0 ? ('vendor_bills' as const) : ('estimate' as const)
+      costSource: res.costSourceSummary,
+      heads: res.heads,
     };
   });
   const totalPnlRevenue = pnlRows.reduce((s, r) => s + r.revenueINR, 0);
@@ -30,15 +46,48 @@ export const ReportsPage: React.FC = () => {
   const totalPnlMargin = totalPnlRevenue - totalPnlCost;
   const totalPnlMarginPct = totalPnlRevenue > 0 ? ((totalPnlMargin / totalPnlRevenue) * 100).toFixed(2) : '0.00';
 
-  const activeGstrInvoices = invoices.filter(inv => {
-    if (inv.status === 'Cancelled') return false;
+  const periodFilteredInvoices = invoices.filter(inv => {
     if (selectedPeriod === 'ALL') return true;
+    const d = parseStandardDate(inv.invoiceDate);
+    if (!isNaN(d.getTime())) {
+      const ym = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      return ym === selectedPeriod;
+    }
     const rawDate = String(inv.invoiceDate || '');
     return rawDate.startsWith(selectedPeriod) || rawDate.includes(selectedPeriod);
   });
-  const table4aB2B = activeGstrInvoices.filter(i => i.invoiceType !== 'Credit Note' && !i.isExport);
-  const table6aExports = activeGstrInvoices.filter(i => i.invoiceType !== 'Credit Note' && i.isExport);
-  const table9bCreditNotes = activeGstrInvoices.filter(i => i.invoiceType === 'Credit Note');
+  const availablePeriods = Array.from(
+    new Set([
+      currentPeriod,
+      ...invoices
+        .map(inv => {
+          const d = parseStandardDate(inv.invoiceDate);
+          return !isNaN(d.getTime()) ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}` : '';
+        })
+        .filter(Boolean),
+    ])
+  ).sort().reverse();
+
+  const activeGstrInvoices = periodFilteredInvoices.filter(inv => inv.status !== 'Cancelled');
+  const classifiedGstr = activeGstrInvoices.map(inv => {
+    const cls = classifyGstr1Invoice(inv);
+    const fx = Number(inv.exchangeRate || 1);
+    const lineTaxSum = (inv.lineItems || []).reduce((s, li) => {
+      const inrAmt = String(li.currency || 'INR').toUpperCase() === 'USD' ? (li.amount || 0) * fx : (li.amount || 0);
+      return s + (inrAmt * Number(li.gstRate || 0)) / 100;
+    }, 0);
+    const headerTax = (inv.cgstAmount || 0) + (inv.sgstAmount || 0) + (inv.igstAmount || 0);
+    return { inv, cls, lineTaxSum, headerTax };
+  });
+
+  const table4aB2B = classifiedGstr.filter(r => r.cls.table === '4A');
+  const table6aExports = classifiedGstr.filter(r => r.cls.table === '6A');
+  const table9bCreditNotes = classifiedGstr.filter(r => r.cls.table === '9B');
+  const tableB2c = classifiedGstr.filter(r => r.cls.table === '5A' || r.cls.table === '7');
+  const hsnSummaryRows = computeGstr1HsnSummary(activeGstrInvoices, firmDetails?.gstin?.slice(0, 2) || '24');
+  const docSummaryRows = computeGstr1DocSummary(periodFilteredInvoices);
+  const gstrIssues = validateGstr1Invoices(activeGstrInvoices, firmDetails);
+  const gstrErrors = gstrIssues.filter(i => i.severity === 'error');
 
   const handleExportGstr1Json = () => {
     const gstinCheck = validateGSTIN(firmDetails?.gstin || '');
@@ -46,34 +95,64 @@ export const ReportsPage: React.FC = () => {
       showToast('error', 'Firm GSTIN Missing or Invalid', 'Configure a valid 15-char GSTIN in Tenant Settings before exporting GSTR-1 JSON.');
       return;
     }
+    if (gstrErrors.length > 0) {
+      showToast('error', `GSTR-1 Blocked (${gstrErrors.length} Error${gstrErrors.length === 1 ? '' : 's'})`, gstrErrors[0].message);
+      return;
+    }
     const payload = {
       gstin: firmDetails?.gstin,
       legalName: firmDetails?.legalName,
       fp: selectedPeriod === 'ALL' ? currentPeriod.replace('-', '') : selectedPeriod.replace('-', ''),
-      b2b: table4aB2B.map(inv => ({
+      b2b: table4aB2B.map(({ inv, cls }) => ({
         ctin: inv.billToGstin || '',
         invNo: inv.invoiceNumber,
         invDt: inv.invoiceDate,
-        val: inv.grandTotal,
-        pos: (inv.placeOfSupply || '').slice(0, 2) || firmDetails?.gstin?.slice(0, 2) || '24',
-        taxable: inv.subtotal,
-        cgst: inv.cgstAmount || 0,
-        sgst: inv.sgstAmount || 0,
-        igst: inv.igstAmount || 0
+        val: Number((inv.grandTotal || 0).toFixed(2)),
+        pos: cls.posCode || '24',
+        taxable: Number((inv.subtotal || 0).toFixed(2)),
+        cgst: Number((inv.cgstAmount || 0).toFixed(2)),
+        sgst: Number((inv.sgstAmount || 0).toFixed(2)),
+        igst: Number((inv.igstAmount || 0).toFixed(2)),
       })),
-      exp: table6aExports.map(inv => ({
-        exp_typ: 'WOPAY',
+      b2cl: classifiedGstr.filter(r => r.cls.table === '5A').map(({ inv, cls }) => ({
         invNo: inv.invoiceNumber,
         invDt: inv.invoiceDate,
-        val: inv.grandTotal,
-        lutArn: inv.lutArn || firmDetails?.lutNumber || ''
+        val: Number((inv.grandTotal || 0).toFixed(2)),
+        pos: cls.posCode || '24',
+        taxable: Number((inv.subtotal || 0).toFixed(2)),
+        igst: Number((inv.igstAmount || 0).toFixed(2)),
       })),
-      cdnr: table9bCreditNotes.map(inv => ({
+      b2cs: classifiedGstr.filter(r => r.cls.table === '7').map(({ inv, cls }) => ({
+        invNo: inv.invoiceNumber,
+        pos: cls.posCode || '24',
+        taxable: Number((inv.subtotal || 0).toFixed(2)),
+        cgst: Number((inv.cgstAmount || 0).toFixed(2)),
+        sgst: Number((inv.sgstAmount || 0).toFixed(2)),
+        igst: Number((inv.igstAmount || 0).toFixed(2)),
+      })),
+      exp: table6aExports.map(({ inv, cls }) => ({
+        exp_typ: cls.exportType || 'WOPAY',
+        invNo: inv.invoiceNumber,
+        invDt: inv.invoiceDate,
+        val: Number((inv.grandTotal || 0).toFixed(2)),
+        taxable: Number((inv.subtotal || 0).toFixed(2)),
+        igst: Number((inv.igstAmount || 0).toFixed(2)),
+        lutArn: inv.lutArn || firmDetails?.lutNumber || '',
+      })),
+      cdnr: table9bCreditNotes.map(({ inv, cls }) => ({
+        ctin: inv.billToGstin || '',
         ntNo: inv.invoiceNumber,
         ntDt: inv.invoiceDate,
         againstInv: inv.creditNoteForInvoiceId || '',
-        val: inv.grandTotal
-      }))
+        pos: cls.posCode || '24',
+        taxable: Number((inv.subtotal || 0).toFixed(2)),
+        cgst: Number((inv.cgstAmount || 0).toFixed(2)),
+        sgst: Number((inv.sgstAmount || 0).toFixed(2)),
+        igst: Number((inv.igstAmount || 0).toFixed(2)),
+        val: Number((inv.grandTotal || 0).toFixed(2)),
+      })),
+      hsn: hsnSummaryRows,
+      doc_issue: docSummaryRows,
     };
     const blob = new Blob([JSON.stringify(payload, null, 2)], { type: 'application/json' });
     const url = URL.createObjectURL(blob);
@@ -84,7 +163,7 @@ export const ReportsPage: React.FC = () => {
     link.click();
     document.body.removeChild(link);
     URL.revokeObjectURL(url);
-    showToast('success', 'GSTR-1 JSON Downloaded', `Exported ${activeGstrInvoices.length} record(s) across Tables 4A, 6A, and 9B.`);
+    showToast('success', 'GSTR-1 JSON Downloaded', `Exported ${activeGstrInvoices.length} record(s) across Tables 4A, 5A/7, 6A, 9B, 12 (HSN) & 13 (Docs).`);
   };
 
   const handleExportReportCSV = () => {
@@ -111,18 +190,18 @@ export const ReportsPage: React.FC = () => {
         return;
       }
       headers = ['Section', 'Invoice Number', 'Invoice Date', 'Recipient GSTIN', 'Recipient Name', 'Place of Supply', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Grand Total'];
-      rows = activeGstrInvoices.map(i => [
-        i.invoiceType === 'Credit Note' ? '9B-CDNR' : i.isExport ? '6A-EXP' : '4A-B2B',
-        i.invoiceNumber,
-        i.invoiceDate,
-        i.billToGstin || '',
-        i.billToPartyName,
-        i.placeOfSupply || firmDetails?.state || '24-Gujarat',
-        i.subtotal,
-        i.cgstAmount || 0,
-        i.sgstAmount || 0,
-        i.igstAmount || 0,
-        i.grandTotal
+      rows = classifiedGstr.map(({ inv, cls }) => [
+        `${cls.table} (${cls.reason})`,
+        inv.invoiceNumber,
+        inv.invoiceDate,
+        inv.billToGstin || '',
+        inv.billToPartyName,
+        cls.formattedPos || inv.placeOfSupply || '—',
+        inv.subtotal,
+        inv.cgstAmount || 0,
+        inv.sgstAmount || 0,
+        inv.igstAmount || 0,
+        inv.grandTotal
       ]);
     } else if (activeReport === 'volume') {
       headers = ['Region', 'TEU Count', 'Share Pct', 'Estimated Revenue'];
@@ -141,7 +220,7 @@ export const ReportsPage: React.FC = () => {
         r.costINR,
         r.marginINR,
         `${r.marginPct.toFixed(2)}%`,
-        r.costSource === 'vendor_bills' ? 'Booked Vendor Bills' : 'Rate Card Estimate'
+        r.costSource === 'Actual' ? 'Actual (Vendor Bills)' : r.costSource === 'Mixed' ? 'Actual + Est. Heads' : 'Rate Card Estimate'
       ]);
     } else {
       headers = ['Terminal / Facility', 'Dwell Time', 'Benchmark Target'];
@@ -221,9 +300,9 @@ export const ReportsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6]">
-              Daily Operations Status Report — Generated 15 Oct 2026 12:00 IST
+              Daily Operations Status Report — Generated {formatSystemTimestamp()}
             </span>
-            <span className="text-emerald-400 font-mono">Auto-Emailed to Management</span>
+            <span className="text-sky-400 font-mono text-[11px]">Live Snapshot • Manual Export</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -294,12 +373,24 @@ export const ReportsPage: React.FC = () => {
       {activeReport === 'profitability' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
-            <span className="font-bold text-sm text-[#F4EFE6]">
-              Live Job Profitability &amp; Operating Margin ({shipments.length} Shipments)
-            </span>
-            <span className="text-[11px] text-[#A8A299]">
-              Unified Revenue vs Booked Vendor Bills / Estimated Cost
-            </span>
+            <div>
+              <span className="font-bold text-sm text-[#F4EFE6] block">
+                Live Job Profitability &amp; Operating Margin ({pnlShipments.length} Active Shipments)
+              </span>
+              <span className="text-[11px] text-[#A8A299]">
+                Unified Revenue vs Booked Vendor Bills / Estimated Cost (Excludes Cancelled)
+              </span>
+            </div>
+            <select
+              value={selectedPeriod}
+              onChange={e => setSelectedPeriod(e.target.value)}
+              className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
+            >
+              <option value="ALL">All Periods ({shipments.filter(isActiveShipment).length})</option>
+              <option value={currentPeriod}>Current Month ({currentPeriod})</option>
+              <option value="2026-11">Nov 2026 (2026-11)</option>
+              <option value="2026-10">Oct 2026 (2026-10)</option>
+            </select>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
@@ -347,11 +438,17 @@ export const ReportsPage: React.FC = () => {
                     <td className="p-2.5 text-right text-zinc-300">{row.marginPct.toFixed(1)}%</td>
                     <td className="p-2.5 font-sans text-[10px]">
                       <span className={`px-2 py-0.5 rounded font-bold ${
-                        row.costSource === 'vendor_bills'
+                        row.costSource === 'Actual'
                           ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                          : row.costSource === 'Mixed'
+                          ? 'bg-sky-950 text-sky-300 border border-sky-800'
                           : 'bg-[#16263F] text-[#A8A299] border border-[#26395A]'
                       }`}>
-                        {row.costSource === 'vendor_bills' ? 'Vendor Bills' : 'Estimate'}
+                        {row.costSource === 'Actual'
+                          ? 'Actual'
+                          : row.costSource === 'Mixed'
+                          ? `${row.heads.filter(h => h.costSource === 'Actual').length} Actual / ${row.heads.filter(h => h.costSource === 'Estimate').length} Est`
+                          : 'Estimate'}
                       </span>
                     </td>
                   </tr>
@@ -362,13 +459,13 @@ export const ReportsPage: React.FC = () => {
         </div>
       )}
 
-      {/* REPORT 4: GSTR-1 (R2: Period Filter, Tables 4A / 6A / 9B & JSON Export) */}
+      {/* REPORT 4: GSTR-1 (R2: Period Filter, Strict Classification, Saved Line Tax, HSN 12, Docs 13 & Pre-Export Validation) */}
       {activeReport === 'gst' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
-                GSTR-1 Outward Supplies Return (4A B2B · 6A Exports · 9B Credit Notes)
+                GSTR-1 Outward Supplies Return (4A B2B · 5A/7 B2C · 6A Exports · 9B CDNR · 12 HSN · 13 Docs)
               </span>
               <span className="text-[10px] text-[#A8A299]">
                 Issuer GSTIN: {firmDetails?.gstin || 'Not Configured'} · {activeGstrInvoices.length} active record(s)
@@ -381,36 +478,80 @@ export const ReportsPage: React.FC = () => {
                 className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
               >
                 <option value="ALL">All Periods ({invoices.filter(i => i.status !== 'Cancelled').length})</option>
-                <option value={currentPeriod}>Current Month ({currentPeriod})</option>
-                <option value="2026-11">Nov 2026 (2026-11)</option>
-                <option value="2026-10">Oct 2026 (2026-10)</option>
+                {availablePeriods.map(p => (
+                  <option key={p} value={p}>{p === currentPeriod ? `Current Month (${p})` : p}</option>
+                ))}
               </select>
               <button
                 type="button"
                 onClick={handleExportGstr1Json}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-emerald-300 font-semibold text-xs"
+                className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg border font-semibold text-xs ${
+                  gstrErrors.length > 0
+                    ? 'bg-rose-950/60 border-rose-700 text-rose-300'
+                    : 'bg-[#16263F] hover:bg-[#1D3251] border-[#26395A] text-emerald-300'
+                }`}
               >
                 <FileJson className="w-3.5 h-3.5" />
-                Download GSTR-1 JSON
+                {gstrErrors.length > 0 ? `Blocked (${gstrErrors.length} Errors)` : 'Download GSTR-1 JSON'}
               </button>
             </div>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs font-mono">
+          {/* Pre-Export Validation Checklist */}
+          <div className={`p-3 rounded-lg border text-xs ${
+            gstrErrors.length > 0
+              ? 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+              : gstrIssues.length > 0
+              ? 'bg-amber-950/40 border-amber-700/60 text-amber-200'
+              : 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
+          }`}>
+            <div className="flex items-center gap-2 font-bold">
+              {gstrErrors.length > 0 ? (
+                <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              ) : (
+                <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+              )}
+              <span>
+                Pre-Export Validation:{' '}
+                {gstrErrors.length > 0
+                  ? `${gstrErrors.length} blocking error(s) — JSON export locked until fixed`
+                  : gstrIssues.length > 0
+                  ? `0 blocking errors (${gstrIssues.length} warning)`
+                  : 'All return tables, GSTINs, POS codes & line tax totals verified'}
+              </span>
+            </div>
+            {gstrIssues.length > 0 && (
+              <ul className="mt-2 space-y-1 pl-6 list-disc text-[11px] font-mono">
+                {gstrIssues.slice(0, 10).map((iss, idx) => (
+                  <li key={`${iss.code}-${idx}`} className={iss.severity === 'error' ? 'text-rose-300' : 'text-amber-300'}>
+                    [{iss.code}] {iss.message}
+                  </li>
+                ))}
+                {gstrIssues.length > 10 && <li>...and {gstrIssues.length - 10} more issues</li>}
+              </ul>
+            )}
+          </div>
+
+          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 text-xs font-mono">
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
-              <span className="text-[10px] font-sans text-[#A8A299] block">Table 4A — B2B Domestic/Local</span>
+              <span className="text-[10px] font-sans text-[#A8A299] block">Table 4A — B2B Domestic</span>
               <strong className="text-[#F4EFE6] text-base">{table4aB2B.length} invoices</strong>
-              <span className="block text-[10px] text-amber-300">{formatINR(table4aB2B.reduce((s, i) => s + (i.grandTotal || 0), 0))}</span>
+              <span className="block text-[10px] text-amber-300">{formatINR(table4aB2B.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
-              <span className="text-[10px] font-sans text-[#A8A299] block">Table 6A — Zero-Rated Export (LUT)</span>
+              <span className="text-[10px] font-sans text-[#A8A299] block">Table 5A / 7 — B2CL &amp; B2CS</span>
+              <strong className="text-sky-300 text-base">{tableB2c.length} invoices</strong>
+              <span className="block text-[10px] text-sky-300">{formatINR(tableB2c.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
+            </div>
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+              <span className="text-[10px] font-sans text-[#A8A299] block">Table 6A — Zero-Rated / Export</span>
               <strong className="text-emerald-400 text-base">{table6aExports.length} invoices</strong>
-              <span className="block text-[10px] text-emerald-300">{formatINR(table6aExports.reduce((s, i) => s + (i.grandTotal || 0), 0))}</span>
+              <span className="block text-[10px] text-emerald-300">{formatINR(table6aExports.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[10px] font-sans text-[#A8A299] block">Table 9B — Credit / Debit Notes</span>
               <strong className="text-purple-300 text-base">{table9bCreditNotes.length} notes</strong>
-              <span className="block text-[10px] text-purple-300">{formatINR(table9bCreditNotes.reduce((s, i) => s + (i.grandTotal || 0), 0))}</span>
+              <span className="block text-[10px] text-purple-300">{formatINR(table9bCreditNotes.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
             </div>
           </div>
 
@@ -431,23 +572,25 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
-                {activeGstrInvoices.map((inv, idx) => (
+                {classifiedGstr.map(({ inv, cls }, idx) => (
                   <tr key={`${inv.id}-${idx}`} className="hover:bg-[#16263F]/40">
                     <td className="p-2.5 font-sans text-[10px] font-bold">
                       <span className={`px-1.5 py-0.5 rounded ${
-                        inv.invoiceType === 'Credit Note'
+                        cls.table === '9B'
                           ? 'bg-purple-950 text-purple-300'
-                          : inv.isExport
+                          : cls.table === '6A'
                           ? 'bg-emerald-950 text-emerald-300'
-                          : 'bg-sky-950 text-sky-300'
+                          : cls.table === '4A'
+                          ? 'bg-sky-950 text-sky-300'
+                          : 'bg-amber-950 text-amber-300'
                       }`}>
-                        {inv.invoiceType === 'Credit Note' ? '9B-CN' : inv.isExport ? '6A-EXP' : '4A-B2B'}
+                        {cls.table}
                       </span>
                     </td>
                     <td className="p-2.5 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
                     <td className="p-2.5 text-zinc-300">{inv.billToGstin || '—'}</td>
                     <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{inv.billToPartyName}</td>
-                    <td className="p-2.5 text-zinc-400">{inv.placeOfSupply || '—'}</td>
+                    <td className="p-2.5 text-zinc-400">{cls.formattedPos || '—'}</td>
                     <td className="p-2.5 text-right">₹{(inv.subtotal || 0).toLocaleString('en-IN')}</td>
                     <td className="p-2.5 text-right text-zinc-400">₹{(inv.cgstAmount || 0).toLocaleString('en-IN')}</td>
                     <td className="p-2.5 text-right text-zinc-400">₹{(inv.sgstAmount || 0).toLocaleString('en-IN')}</td>
@@ -457,6 +600,71 @@ export const ReportsPage: React.FC = () => {
                 ))}
               </tbody>
             </table>
+          </div>
+
+          {/* Table 12 (HSN/SAC Summary) & Table 13 (Document Summary) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-2">
+            <div className="overflow-x-auto border border-[#26395A] rounded-lg">
+              <div className="bg-[#16263F] px-3 py-2 border-b border-[#26395A] font-sans font-bold text-xs text-[#E88B2A]">
+                Table 12 — HSN / SAC Summary (Saved Line Totals)
+              </div>
+              <table className="w-full text-left font-mono text-[11px]">
+                <thead className="bg-[#16263F]/70 text-[#A8A299] font-sans text-[10px] uppercase">
+                  <tr>
+                    <th className="p-2">SAC</th>
+                    <th className="p-2 text-right">Rate</th>
+                    <th className="p-2 text-right">Taxable (₹)</th>
+                    <th className="p-2 text-right">Total Tax (₹)</th>
+                    <th className="p-2 text-right">Value (₹)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1C2D4A]">
+                  {hsnSummaryRows.map(h => (
+                    <tr key={`${h.sacCode}-${h.gstRate}`}>
+                      <td className="p-2 font-bold text-[#F4EFE6]">{h.sacCode}</td>
+                      <td className="p-2 text-right text-[#A8A299]">{h.gstRate}%</td>
+                      <td className="p-2 text-right">{h.taxableValueINR.toLocaleString('en-IN')}</td>
+                      <td className="p-2 text-right text-amber-300">{h.totalTaxINR.toLocaleString('en-IN')}</td>
+                      <td className="p-2 text-right font-bold text-emerald-400">{h.totalValueINR.toLocaleString('en-IN')}</td>
+                    </tr>
+                  ))}
+                  {hsnSummaryRows.length === 0 && (
+                    <tr><td colSpan={5} className="p-3 text-center font-sans text-[#6E6A64]">No active line items in selected period.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
+
+            <div className="overflow-x-auto border border-[#26395A] rounded-lg">
+              <div className="bg-[#16263F] px-3 py-2 border-b border-[#26395A] font-sans font-bold text-xs text-[#E88B2A]">
+                Table 13 — Summary of Documents Issued
+              </div>
+              <table className="w-full text-left font-mono text-[11px]">
+                <thead className="bg-[#16263F]/70 text-[#A8A299] font-sans text-[10px] uppercase">
+                  <tr>
+                    <th className="p-2">Nature of Document</th>
+                    <th className="p-2">Sr. No. From → To</th>
+                    <th className="p-2 text-right">Total</th>
+                    <th className="p-2 text-right">Canc.</th>
+                    <th className="p-2 text-right">Net Issued</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1C2D4A]">
+                  {docSummaryRows.map(d => (
+                    <tr key={d.nature}>
+                      <td className="p-2 font-sans text-[#F4EFE6]">{d.nature}</td>
+                      <td className="p-2 text-[#A8A299]">{d.srNoFrom} → {d.srNoTo}</td>
+                      <td className="p-2 text-right">{d.totalIssued}</td>
+                      <td className="p-2 text-right text-rose-400">{d.cancelled}</td>
+                      <td className="p-2 text-right font-bold text-emerald-400">{d.netIssued}</td>
+                    </tr>
+                  ))}
+                  {docSummaryRows.length === 0 && (
+                    <tr><td colSpan={5} className="p-3 text-center font-sans text-[#6E6A64]">No documents issued in selected period.</td></tr>
+                  )}
+                </tbody>
+              </table>
+            </div>
           </div>
         </div>
       )}

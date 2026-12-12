@@ -409,13 +409,13 @@ export function simulateAiSensyInboundWebhook(queryText: string, fromPhone: stri
   log: IntegrationLog;
 } {
   const start = Date.now();
-  const endpoint = 'https://mapsfreight.in/api/webhooks/aisensy-inbound';
+  const endpoint = '/api/webhooks/aisensy-inbound';
 
   let replyText = '';
   if (queryText.toLowerCase().includes('status')) {
-    replyText = `🚢 *MAPS NVOCC LIVE TRACKER*\nShipment: MAPS-249289\nVessel: MSC JADE / 437W\nStatus: SAILED (On Vessel)\nPOL: Mundra (INMUN) ➜ POD: Hamburg (DEHAM)\nETA: 22-Nov-2026\nContainer: MSKU2345619 (Seal KL789412)\nTrack Live: https://mapsfreight.in/track/MAPS-249289`;
+    replyText = `🚢 *LIVE TRACKER*\nShipment: MAPS-249289\nVessel: MSC JADE / 437W\nStatus: SAILED (On Vessel)\nPOL: Mundra (INMUN) ➜ POD: Hamburg (DEHAM)\nContainer: MSKU2345619 (Seal KL789412)\nTrack Live: /tracking/MAPS-249289`;
   } else {
-    replyText = `👋 Hello from MAPS NVOCC Pro! Reply with "status <Shipment#>" or "rates <POL> <POD>" for automated container updates.`;
+    replyText = `👋 Hello! Reply with "status <Shipment#>" or "rates <POL> <POD>" for automated container updates.`;
   }
 
   const log = saveIntegrationLog({
@@ -470,7 +470,7 @@ export async function simulateRazorpayPayment(invoiceNumber: string, amountINR: 
 
   const webhookLog = saveIntegrationLog({
     service: 'RAZORPAY',
-    endpoint: 'https://mapsfreight.in/api/webhooks/razorpay',
+    endpoint: '/api/webhooks/razorpay',
     method: 'WEBHOOK',
     requestPayload: webhookPayload,
     responsePayload: { status: 'acknowledged', invoiceStatusUpdated: 'Paid' },
@@ -548,20 +548,21 @@ export function fetchDailyFxRates(): {
 } {
   const start = Date.now();
   const endpoint = 'https://icegate.gov.in/edi/v1/exchange-rates';
+  const asOfToday = new Date().toISOString().slice(0, 10);
   const rates = {
-    USD: 83.92,
+    USD: 84.25,
     EUR: 91.45,
-    AED: 22.85,
+    AED: 22.95,
     GBP: 109.18,
     JPY100: 56.40,
-    asOf: '2026-10-26'
+    asOf: asOfToday
   };
 
   saveIntegrationLog({
     service: 'FX_FEED',
     endpoint,
     method: 'GET',
-    requestPayload: { date: '2026-10-26' },
+    requestPayload: { date: asOfToday },
     responsePayload: rates,
     statusCode: 200,
     latencyMs: Date.now() - start + 30,

@@ -1,6 +1,7 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildTdrRows, buildTdrXlsxSpec, validateTdrExport } from '../../utils/sailingGenerators';
+import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { downloadXlsx } from '../../utils/xlsxExporter';
 import {
   FileSpreadsheet,
@@ -18,7 +19,12 @@ export const TdrPage: React.FC = () => {
     selectedSailingId,
     setSelectedSailingId,
     hbls,
+    mbls,
+    shipments,
+    vgmDeclarations,
     dgShipments,
+    chaJobs,
+    approvalRequests,
     firmDetails,
     sendMessage,
     addAuditLog,
@@ -28,16 +34,14 @@ export const TdrPage: React.FC = () => {
   const activeSailing = sailings.find(s => s.id === selectedSailingId) || sailings[0];
   const [agentEmail, setAgentEmail] = useState(activeSailing?.destinationAgentEmail || 'import.uae@gulfmaritime.ae');
 
+  useEffect(() => {
+    if (activeSailing?.destinationAgentEmail) {
+      setAgentEmail(activeSailing.destinationAgentEmail);
+    }
+  }, [activeSailing?.id, activeSailing?.destinationAgentEmail]);
+
   const linkedHbls = activeSailing
-    ? (() => {
-        const byId = hbls.filter(h => activeSailing.hblIds.includes(h.id) || activeSailing.hblIds.includes(h.hblNumber));
-        if (byId.length > 0) return byId;
-        return hbls.filter(
-          h =>
-            h.oceanVessel.toUpperCase() === activeSailing.vesselName.toUpperCase() &&
-            h.voyageNo.toUpperCase() === activeSailing.voyageNo.toUpperCase()
-        );
-      })()
+    ? getVoyageLinkedHbls(activeSailing, { hbls, mbls, shipments })
     : [];
 
   const { rows, totalTeu, totalGrossKg } = activeSailing
@@ -45,7 +49,13 @@ export const TdrPage: React.FC = () => {
     : { rows: [], totalTeu: 0, totalGrossKg: 0 };
 
   const validation = activeSailing
-    ? validateTdrExport(activeSailing, linkedHbls, { requireVgm: true })
+    ? validateTdrExport(activeSailing, linkedHbls, {
+        requireVgm: true,
+        requireCustomsClearance: true,
+        requireSeal: true,
+        requireCleanGoods: true,
+        state: { mbls, shipments, vgmDeclarations, dgShipments, chaJobs, approvalRequests },
+      })
     : { isValid: false, errors: ['No active sailing selected.'] };
 
   const handleExportXlsx = () => {

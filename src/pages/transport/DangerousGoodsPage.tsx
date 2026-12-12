@@ -3,6 +3,14 @@ import { useApp } from '../../context/AppContext';
 import { DangerousGoodsItem, UnReferenceItem } from '../../types/v4Types';
 import { UN_DATABASE_LOOKUP } from '../../data/v4DemoData';
 import {
+  checkDgSegregation,
+  getDgSubstanceSpec,
+  resolveDgFlashPoint,
+  resolveDgHandlingNote,
+} from '../../lib/dgMaster';
+import { CONTAINER_TYPES, validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
+import { formatLocalDateTimeISO } from '../../lib/time';
+import {
   Flame,
   Search,
   Filter,
@@ -19,7 +27,21 @@ import {
 } from 'lucide-react';
 
 export const DangerousGoodsPage: React.FC = () => {
-  const { dgShipments, addDgShipment, updateDgShipment, currentUser, addAuditLog, showToast, setActivePrintDoc } = useApp();
+  const {
+    dgShipments,
+    addDgShipment,
+    updateDgShipment,
+    hbls,
+    shipments,
+    mbls,
+    parties,
+    firmDetails,
+    currentUser,
+    createApprovalRequest,
+    addAuditLog,
+    showToast,
+    setActivePrintDoc
+  } = useApp();
 
   const [activeTab, setActiveTab] = useState<'shipments' | 'un_lookup' | 'segregation' | 'dgd_builder'>('shipments');
   const [searchQuery, setSearchQuery] = useState('');
@@ -34,14 +56,129 @@ export const DangerousGoodsPage: React.FC = () => {
   const [segregationResult, setSegregationResult] = useState<string | null>(null);
 
   // DGD Builder form
+  const [selectedHblNo, setSelectedHblNo] = useState('');
   const [unNumber, setUnNumber] = useState('UN1230');
   const [properShippingName, setProperShippingName] = useState('METHANOL');
   const [imdgClass, setImdgClass] = useState('3 (6.1)');
   const [packingGroup, setPackingGroup] = useState<'I' | 'II' | 'III'>('II');
   const [flashPoint, setFlashPoint] = useState('11°C c.c.');
-  const [hblNumber, setHblNumber] = useState('MAPS-HBL-240398-01');
+  const [hblNumber, setHblNumber] = useState('');
+  const [containerNumber, setContainerNumber] = useState('');
+  const [containerType, setContainerType] = useState("20'GP");
   const [netQuantityKg, setNetQuantityKg] = useState(18000);
+  const [grossWeightInputKg, setGrossWeightInputKg] = useState(19500);
   const [emergencyContact, setEmergencyContact] = useState('Chemtrec / Dr. K. Mehta (+91 98250 99911)');
+
+  const resolveDgdContext = (item: DangerousGoodsItem) => {
+    const linkedHbl = hbls.find(
+      h => h.hblNumber.toUpperCase() === (item.hblNumber || '').toUpperCase() || (item.shipmentId && h.shipmentId === item.shipmentId)
+    );
+    const linkedShip = shipments.find(
+      s => s.id === (item.shipmentId || linkedHbl?.shipmentId) || (item.hblNumber && s.hblNo === item.hblNumber)
+    );
+    const linkedMbl = mbls.find(
+      m => m.mblNumber === (linkedHbl?.mblNumber || linkedShip?.mblNo)
+    );
+    const shipperParty = parties.find(
+      p => p.id === linkedShip?.shipperId || p.name.toUpperCase() === (linkedHbl?.shipperName || linkedShip?.shipperName || '').toUpperCase()
+    );
+    const consigneeParty = parties.find(
+      p => p.id === linkedShip?.consigneeId || p.name.toUpperCase() === (linkedShip?.consigneeName || '').toUpperCase()
+    );
+    const firstCntr = linkedHbl?.containers?.[0] || linkedShip?.containers?.[0];
+    const resolvedCntrNo = item.containerNumber || firstCntr?.containerNumber || '';
+    const resolvedCntrType = item.containerType || (firstCntr as any)?.containerType || (firstCntr as any)?.size || "20'GP";
+    const resolvedSeal = (firstCntr as any)?.sealNumber || '';
+    const resolvedCarrier =
+      linkedMbl?.carrierName ||
+      linkedShip?.carrierName ||
+      linkedHbl?.carrierName ||
+      '';
+    const mblVslParts = (linkedMbl?.vesselVoyage || '').split('/').map(s => s.trim());
+    return {
+      ...item,
+      shipperName: linkedHbl?.shipperName || linkedShip?.shipperName || shipperParty?.name || '',
+      shipperAddress: linkedHbl?.shipperAddress || shipperParty?.address || '',
+      consigneeName: linkedShip?.consigneeName || linkedHbl?.consigneeText?.split('\n')[0] || consigneeParty?.name || '',
+      consigneeAddress: linkedHbl?.consigneeText || consigneeParty?.address || '',
+      carrierName: resolvedCarrier,
+      pol: linkedHbl ? `${linkedHbl.portOfLoading} (${linkedHbl.polCode || ''})` : linkedShip ? `${linkedShip.polName} (${linkedShip.polCode})` : '',
+      pod: linkedHbl ? `${linkedHbl.portOfDischarge} (${linkedHbl.podCode || ''})` : linkedShip ? `${linkedShip.podName} (${linkedShip.podCode})` : '',
+      vesselName: linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || '',
+      voyageNumber: linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || '',
+      containerNumber: resolvedCntrNo,
+      containerType: resolvedCntrType,
+      sealNumber: resolvedSeal,
+      flashPoint: resolveDgFlashPoint(item.unNumber, item.flashPoint, item.imdgClass),
+    };
+  };
+
+  const handleSelectUnItem = (item: UnReferenceItem) => {
+    const spec = getDgSubstanceSpec(item.unNumber);
+    setUnNumber(item.unNumber);
+    setProperShippingName(spec?.properShippingName || item.properShippingName);
+    setImdgClass(spec ? `${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}` : item.imdgClass);
+    setPackingGroup(spec?.packingGroup || item.packingGroup);
+    setFlashPoint(resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass));
+    setActiveTab('dgd_builder');
+    showToast('info', 'UN Substance Selected', `Pre-filled ${item.unNumber} (${item.properShippingName}) with flash point ${resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass)}.`);
+  };
+
+  const handleRunSegregation = () => {
+    const res = checkDgSegregation(itemA, itemB);
+    setSegregationResult(res.message);
+  };
+
+  const handleCreateDgd = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cleanUn = unNumber.trim().toUpperCase();
+    if (!/^UN\d{4}$/.test(cleanUn)) {
+      showToast('error', 'Invalid UN Number', 'UN Number must be in UNxxxx format (e.g., UN3077).');
+      return;
+    }
+    if (containerNumber.trim()) {
+      const iso = validateContainerNo(containerNumber);
+      if (!iso.valid) {
+        showToast('error', 'Invalid Container Number (ISO 6346)', iso.message);
+        return;
+      }
+      const cap = validateContainerLoadCapacity(containerType, 1, Number(grossWeightInputKg));
+      if (!cap.valid) {
+        showToast('error', 'Equipment Weight Exceeded', cap.error || 'Cargo weight exceeds container max payload.');
+        return;
+      }
+    }
+    if (Number(netQuantityKg) > Number(grossWeightInputKg)) {
+      showToast('error', 'Invalid Weights', 'Net hazardous quantity cannot exceed total gross mass.');
+      return;
+    }
+    const spec = getDgSubstanceSpec(cleanUn);
+    const linkedHbl = hbls.find(h => h.hblNumber.toUpperCase() === hblNumber.trim().toUpperCase());
+    const newDg: DangerousGoodsItem = {
+      id: 'dg-' + Date.now(),
+      shipmentId: linkedHbl?.shipmentId || '',
+      hblNumber: hblNumber.trim() || linkedHbl?.hblNumber || '',
+      containerNumber: containerNumber.trim().toUpperCase() || undefined,
+      containerType,
+      unNumber: cleanUn,
+      properShippingName: properShippingName.trim(),
+      imdgClass: imdgClass.trim(),
+      packingGroup,
+      flashPoint: resolveDgFlashPoint(cleanUn, flashPoint, imdgClass),
+      marinePollutant: spec?.marinePollutant ?? imdgClass.startsWith('9'),
+      segregationGroup: spec?.segregationGroup || 'None',
+      emsNumber: spec?.ems || 'F-E, S-D',
+      status: 'DGD Submitted',
+      netQuantityKg: Number(netQuantityKg),
+      grossWeightKg: Number(grossWeightInputKg),
+      packageType: spec?.physicalState === 'SOLID' ? '24 JUMBO BAGS (1000KG)' : '80 STEEL DRUMS 220L',
+      emergencyContact,
+      consigneeNotice: resolveDgHandlingNote(cleanUn, imdgClass, spec?.marinePollutant)
+    };
+    addDgShipment(newDg);
+    addAuditLog('CREATED_DGD', 'Dangerous Goods', newDg.hblNumber || newDg.unNumber, `Lodged DGD for ${cleanUn} (${imdgClass}) under IMDG Amdt ${firmDetails?.imdgAmendment || '42-24'}`);
+    setActiveTab('shipments');
+  };
 
   const filteredDgShipments = dgShipments.filter(d =>
     d.unNumber.toLowerCase().includes(searchQuery.toLowerCase()) ||
@@ -54,60 +191,6 @@ export const DangerousGoodsPage: React.FC = () => {
     u.properShippingName.toLowerCase().includes(unSearch.toLowerCase()) ||
     u.imdgClass.includes(unSearch)
   );
-
-  const handleSelectUnItem = (item: UnReferenceItem) => {
-    setUnNumber(item.unNumber);
-    setProperShippingName(item.properShippingName);
-    setImdgClass(item.imdgClass);
-    setPackingGroup(item.packingGroup);
-    setActiveTab('dgd_builder');
-    showToast('info', 'UN Substance Selected', `Pre-filled ${item.unNumber} (${item.properShippingName}) into DGD form.`);
-  };
-
-  const handleRunSegregation = () => {
-    // Check known incompatibilities per IMDG Code 7.2.4 Segregation Table
-    if (
-      (itemA === 'UN1263' && itemB === 'UN1830') ||
-      (itemA === 'UN1830' && itemB === 'UN1263')
-    ) {
-      setSegregationResult('INCOMPATIBLE CONFLICT (IMDG 7.2.4 Table 1): Class 3 Flammable Liquid (UN1263 PAINT) and Class 8 Corrosive Strong Acid (UN1830 SULPHURIC ACID) MUST NOT be co-loaded in the same Cargo Transport Unit (CTU / Container). Segregation code 2: "Separated from" required. Risk of severe exothermic reaction, toxic fumes, and fire.');
-    } else if (
-      (itemA === 'UN1789' && itemB === 'UN1824') ||
-      (itemA === 'UN1824' && itemB === 'UN1789')
-    ) {
-      setSegregationResult('INCOMPATIBLE: Class 8 Strong Acid (UN1789) and Class 8 Strong Alkali (UN1824) must NOT be packed in the same container. Segregation code: "Separated from" (2 compartment separation or separate CTUs required).');
-    } else if (itemA === 'UN1230' && (itemB === 'UN1789' || itemB === 'UN1830')) {
-      setSegregationResult('CAUTION / INCOMPATIBLE: Class 3 Flammable Liquid (UN1230 METHANOL) and Class 8 Strong Acid require strict segregation. Dangerous goods reaction hazard in enclosed space.');
-    } else {
-      setSegregationResult('COMPATIBLE: Both items may be co-loaded in the same container under general IMDG Code segregation provisions.');
-    }
-  };
-
-  const handleCreateDgd = (e: React.FormEvent) => {
-    e.preventDefault();
-    const newDg: DangerousGoodsItem = {
-      id: 'dg-' + Date.now(),
-      shipmentId: 'MAPS-EXP-' + Math.floor(1000 + Math.random() * 9000),
-      hblNumber,
-      unNumber,
-      properShippingName,
-      imdgClass,
-      packingGroup,
-      flashPoint,
-      marinePollutant: false,
-      segregationGroup: 'None',
-      emsNumber: 'F-E, S-D',
-      status: 'DGD Submitted',
-      netQuantityKg: Number(netQuantityKg),
-      grossWeightKg: Number(netQuantityKg) + 1500,
-      packageType: '80 STEEL DRUMS 220L',
-      emergencyContact,
-      consigneeNotice: 'Hazardous cargo declaration issued compliant with IMDG Code Amendment 41-22.'
-    };
-    addDgShipment(newDg);
-    setActiveTab('shipments');
-    showToast('success', 'Dangerous Goods Declaration Lodged', `DGD for ${unNumber} submitted to carrier.`);
-  };
 
   return (
     <div className="space-y-6">
@@ -214,7 +297,7 @@ export const DangerousGoodsPage: React.FC = () => {
             </span>
           </div>
           <span className="text-2xl font-black text-sky-400 font-mono">{UN_DATABASE_LOOKUP.length} UN Numbers</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">IMDG Code Amendment 41-22</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">IMDG Code Amendment {firmDetails?.imdgAmendment || '42-24'}</span>
         </div>
       </div>
 
@@ -269,7 +352,7 @@ export const DangerousGoodsPage: React.FC = () => {
                     </td>
 
                     <td className="p-3.5 font-mono text-zinc-300">
-                      {item.flashPoint || 'N/A (Solid)'}
+                      {resolveDgFlashPoint(item.unNumber, item.flashPoint, item.imdgClass)}
                     </td>
 
                     <td className="p-3.5 font-mono text-[#E88B2A] font-bold">
@@ -288,7 +371,14 @@ export const DangerousGoodsPage: React.FC = () => {
 
                     <td className="p-3.5 font-mono text-[11px]">
                       {item.carrierApprovalRef ? (
-                        <span className="text-emerald-400 font-bold">{item.carrierApprovalRef}</span>
+                        <div>
+                          <span className="text-emerald-400 font-bold block">{item.carrierApprovalRef}</span>
+                          {(item.approvedBy || item.approvedAt) && (
+                            <span className="text-[10px] text-[#A8A299] font-sans block">
+                              By {item.approvedBy || 'Authorized Officer'}{item.approvedAt ? ` • ${item.approvedAt}` : ''}
+                            </span>
+                          )}
+                        </div>
                       ) : (
                         <span className="text-[#6E6A64]">Pending line auth</span>
                       )}
@@ -344,7 +434,7 @@ export const DangerousGoodsPage: React.FC = () => {
                       )}
 
                       <button
-                        onClick={() => setActivePrintDoc({ type: 'DGD', data: item })}
+                        onClick={() => setActivePrintDoc({ type: 'DGD', data: resolveDgdContext(item) })}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors shadow-sm"
                         title="Generate and print official IMO Dangerous Goods Declaration"
                       >
@@ -458,6 +548,7 @@ export const DangerousGoodsPage: React.FC = () => {
                   <option value="UN1824">UN1824 - Sodium Hydroxide (Class 8 Alkali)</option>
                   <option value="UN1230">UN1230 - Methanol (Class 3 Flammable)</option>
                   <option value="UN3077">UN3077 - Env Hazardous Substance (Class 9)</option>
+                  <option value="UN1134">UN1134 - Chlorobenzene (Class 3 Flammable)</option>
                 </select>
               </div>
 
@@ -474,6 +565,7 @@ export const DangerousGoodsPage: React.FC = () => {
                   <option value="UN1789">UN1789 - Hydrochloric Acid (Class 8 Acid)</option>
                   <option value="UN1230">UN1230 - Methanol (Class 3 Flammable)</option>
                   <option value="UN3077">UN3077 - Env Hazardous Substance (Class 9)</option>
+                  <option value="UN1134">UN1134 - Chlorobenzene (Class 3 Flammable)</option>
                 </select>
               </div>
           </div>
@@ -517,26 +609,88 @@ export const DangerousGoodsPage: React.FC = () => {
           </div>
 
           <form onSubmit={handleCreateDgd} className="space-y-3 text-xs">
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="text-[#A8A299] block mb-1">UN Number:</label>
-                <input
-                  type="text"
-                  required
-                  value={unNumber}
-                  onChange={e => setUnNumber(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-rose-400 font-bold"
-                />
+                <label className="text-[#A8A299] block mb-1">Link Existing House B/L:</label>
+                <select
+                  value={selectedHblNo}
+                  onChange={e => {
+                    const hNo = e.target.value;
+                    setSelectedHblNo(hNo);
+                    setHblNumber(hNo);
+                    const matched = hbls.find(h => h.hblNumber === hNo);
+                    if (matched?.containers?.[0]) {
+                      setContainerNumber(matched.containers[0].containerNumber || '');
+                      setContainerType(matched.containers[0].containerType || "20'GP");
+                    }
+                    if (matched?.netWeightKg) setNetQuantityKg(matched.netWeightKg);
+                    if (matched?.grossWeightKg) setGrossWeightInputKg(matched.grossWeightKg);
+                  }}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="">-- Optional: Pick Booking HBL --</option>
+                  {hbls.map(h => (
+                    <option key={h.id} value={h.hblNumber}>
+                      {h.hblNumber} — {h.shipperName}
+                    </option>
+                  ))}
+                </select>
               </div>
               <div>
-                <label className="text-[#A8A299] block mb-1">Associated House B/L:</label>
+                <label className="text-[#A8A299] block mb-1">Associated House B/L *</label>
                 <input
                   type="text"
                   required
                   value={hblNumber}
                   onChange={e => setHblNumber(e.target.value)}
+                  placeholder="e.g., MAPS-HBL-240398-01"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-[#A8A299] block mb-1">UN Number *</label>
+                <input
+                  type="text"
+                  required
+                  value={unNumber}
+                  onChange={e => {
+                    const val = e.target.value.toUpperCase();
+                    setUnNumber(val);
+                    const spec = getDgSubstanceSpec(val);
+                    if (spec) {
+                      setProperShippingName(spec.properShippingName);
+                      setImdgClass(`${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}`);
+                      setPackingGroup(spec.packingGroup);
+                      setFlashPoint(spec.flashPoint);
+                    }
+                  }}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-rose-400 font-bold"
+                />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Container # (ISO 6346)</label>
+                <input
+                  type="text"
+                  value={containerNumber}
+                  onChange={e => setContainerNumber(e.target.value.toUpperCase())}
+                  placeholder="e.g., TGHU4512070"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Equipment Type</label>
+                <select
+                  value={containerType}
+                  onChange={e => setContainerType(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  {CONTAINER_TYPES.map(ct => (
+                    <option key={ct.code} value={ct.code}>{ct.code} (Max {ct.maxPayloadKg.toLocaleString()} KG)</option>
+                  ))}
+                </select>
               </div>
             </div>
 
@@ -585,14 +739,24 @@ export const DangerousGoodsPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-3">
+            <div className="grid grid-cols-3 gap-3">
               <div>
-                <label className="text-[#A8A299] block mb-1">Net Explosive / Cargo Qty (KG):</label>
+                <label className="text-[#A8A299] block mb-1">Net Cargo Qty (KG) *</label>
                 <input
                   type="number"
                   required
                   value={netQuantityKg}
                   onChange={e => setNetQuantityKg(Number(e.target.value))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Gross Mass (KG) *</label>
+                <input
+                  type="number"
+                  required
+                  value={grossWeightInputKg}
+                  onChange={e => setGrossWeightInputKg(Number(e.target.value))}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
               </div>
@@ -673,17 +837,20 @@ export const DangerousGoodsPage: React.FC = () => {
                     showToast('error', 'Duplicate Approval Ref', `Reference ${refClean} is already assigned to another DG shipment.`);
                     return;
                   }
+                  const nowIso = formatLocalDateTimeISO().replace('T', ' ');
                   updateDgShipment(approvalTarget.id, {
                     carrierApprovalRef: refClean,
-                    status: 'Carrier Approved'
+                    status: 'Carrier Approved',
+                    approvedBy: currentUser.name,
+                    approvedAt: nowIso
                   });
                   addAuditLog(
                     'Recorded DG Carrier Approval',
                     'Dangerous Goods',
                     approvalTarget.hblNumber,
-                    `Carrier Ref ${refClean} logged by ${currentUser.name} (${currentUser.role})`
+                    `Carrier Ref ${refClean} approved by ${currentUser.name} (${currentUser.role}) at ${nowIso}`
                   );
-                  showToast('success', 'Carrier Approval Recorded', `Ref ${refClean} linked to ${approvalTarget.hblNumber}.`);
+                  showToast('success', 'Carrier Approval Recorded', `Ref ${refClean} approved by ${currentUser.name} and persisted.`);
                   setApprovalTarget(null);
                 }}
                 className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold"

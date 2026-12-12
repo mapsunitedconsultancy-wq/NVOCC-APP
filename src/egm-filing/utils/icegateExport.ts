@@ -124,7 +124,7 @@ export function calculateDeadlineInfo(sailedDateStr: string): {
   const deadlineStr = `${String(deadlineDate.getDate()).padStart(2, '0')}-${String(deadlineDate.getMonth() + 1).padStart(2, '0')}-${deadlineDate.getFullYear()}`;
 
   const diffMs = deadlineMs - Date.now();
-  const hoursRemaining = Math.max(0, Math.round(diffMs / (1000 * 60 * 60)));
+  const hoursRemaining = Math.round(diffMs / (1000 * 60 * 60));
 
   let urgencyLevel: 'ok' | 'warning' | 'critical' | 'overdue' = 'ok';
   if (diffMs <= 0) {

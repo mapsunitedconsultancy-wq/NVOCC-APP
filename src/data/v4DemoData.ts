@@ -17,6 +17,9 @@ import {
   ContainerRepositioningJob,
   EirRecord
 } from '../types/v4Types';
+import { addDaysFormatted, getSystemDate } from '../utils/systemClock';
+
+const sysDate = getSystemDate();
 
 // ══════════════════════════════════════════════════════════════════════════
 // A1. SAMPLE EGM FILINGS (Export General Manifest)
@@ -144,14 +147,14 @@ export const MOCK_EGM_FILINGS: EgmFiling[] = [
 export const MOCK_IGM_RECORDS: IgmRecord[] = [
   {
     id: 'igm-001',
-    vesselVoyage: "EUPHORIA / 'E603WMUN",
+    vesselVoyage: "EUPHORIA / E603WMUN",
     vesselName: 'EUPHORIA',
     voyageNumber: 'E603WMUN',
     agentOrigin: 'MAPS Logistics LLC (Dubai/Sohar)',
-    eta: '22-10-2026',
-    hblCount: 12,
+    eta: addDaysFormatted(sysDate, 4),
+    hblCount: 2,
     lineIgmNumber: '248912',
-    lineIgmDate: '18-10-2026',
+    lineIgmDate: addDaysFormatted(sysDate, -1),
     itemNumber: '001',
     status: 'Reconciled',
     matchPercentage: 100,
@@ -163,7 +166,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         mblNumber: 'MSKUSOH2600891',
         shipper: 'SOHAR RECYCLING METALS FZC',
         consignee: 'ANANTA METAL RECYCLING PRIVATE LIMITED',
-        consigneeGstin: '24AABCA8891D1Z2',
+        consigneeGstin: '24AABCA8891D1ZQ',
         consigneeIec: '0314059918',
         isIecVerified: true,
         containerNumber: 'FCIU2316385',
@@ -185,7 +188,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         mblNumber: 'MSKUSOH2600891',
         shipper: 'GULF PIPES & METALS LLC',
         consignee: 'KUTCH ALLOY CASTINGS PVT LTD',
-        consigneeGstin: '24AABCK4490A1Z5',
+        consigneeGstin: '24AABCK4490A1ZZ',
         consigneeIec: '0311029411',
         isIecVerified: true,
         containerNumber: 'TGHU1149207',
@@ -209,13 +212,13 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
     vesselName: 'MSC JADE',
     voyageNumber: '438E',
     agentOrigin: 'Trans-Oceanic Freight GmbH (Hamburg)',
-    eta: '25-10-2026',
-    hblCount: 8,
+    eta: addDaysFormatted(sysDate, 7),
+    hblCount: 2,
     lineIgmNumber: '249015',
-    lineIgmDate: '19-10-2026',
+    lineIgmDate: addDaysFormatted(sysDate, 0),
     itemNumber: '014',
-    status: 'Full',
-    matchPercentage: 92,
+    status: 'Partial',
+    matchPercentage: 50,
     discrepanciesCount: 1,
     consignments: [
       {
@@ -224,7 +227,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         mblNumber: 'MEDUMUN991024',
         shipper: 'BASF SE CHEMICALS EUROPE',
         consignee: 'KUTCH CHEMICAL INDUSTRIES LTD',
-        consigneeGstin: '24AAACK1122C1Z4',
+        consigneeGstin: '24AAACK1122C1ZH',
         consigneeIec: '0308001294',
         isIecVerified: true,
         containerNumber: 'MSCU8942119',
@@ -246,7 +249,7 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
         mblNumber: 'MEDUMUN991024',
         shipper: 'NORDIC WOOD SUPPLIES AB',
         consignee: 'WESTERN GUJARAT TIMBER MART',
-        consigneeGstin: '24ABCPW9912E1Z8',
+        consigneeGstin: '24ABCPW9912E1ZK',
         consigneeIec: '',
         isIecVerified: false,
         containerNumber: 'MEDU7729105',
@@ -269,14 +272,14 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
     vesselName: 'WAN HAI 515',
     voyageNumber: 'W082',
     agentOrigin: 'Eastern Glory Shipping (Kaohsiung)',
-    eta: '28-10-2026',
-    hblCount: 15,
+    eta: addDaysFormatted(sysDate, 10),
+    hblCount: 0,
     lineIgmNumber: 'Pending',
     lineIgmDate: '-',
     itemNumber: 'Pending',
     status: 'Pending',
-    matchPercentage: 65,
-    discrepanciesCount: 2,
+    matchPercentage: 0,
+    discrepanciesCount: 0,
     consignments: []
   },
   {
@@ -285,14 +288,14 @@ export const MOCK_IGM_RECORDS: IgmRecord[] = [
     vesselName: 'OOCL KOREA',
     voyageNumber: '112W',
     agentOrigin: 'Pacific Logistics Ltd (Shanghai)',
-    eta: '02-11-2026',
-    hblCount: 20,
+    eta: addDaysFormatted(sysDate, 14),
+    hblCount: 0,
     lineIgmNumber: 'Pending',
     lineIgmDate: '-',
     itemNumber: 'Pending',
-    status: 'Partial',
-    matchPercentage: 78,
-    discrepanciesCount: 1,
+    status: 'Pending',
+    matchPercentage: 0,
+    discrepanciesCount: 0,
     consignments: []
   }
 ];
@@ -353,16 +356,8 @@ Port of Loading: Kandla (INIXY)
 Discharge: Qingdao, China
 Quantity: 10 x 20' Dry Containers
 Weight: 275,000 Kgs total`,
-    parsedData: {
-      shipperName: 'SAURASHTRA MINERALS & EXPORTS PVT LTD',
-      pol: 'Kandla',
-      pod: 'Qingdao',
-      cargoDescription: 'BAUXITE LUMP IN JUMBO BAGS',
-      hsCode: '26060010',
-      packageCount: '250 JUMBO BAGS',
-      grossWeightKg: 275000
-    },
-    parsingConfidence: 89,
+    parsedData: {},
+    parsingConfidence: 0,
     attachedDocName: 'Saurashtra_SI_Portal_992.xlsx'
   },
   {
@@ -521,6 +516,7 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
 export const MOCK_CHA_JOBS: ChaJob[] = [
   {
     id: 'chajob-001',
+    direction: 'Export',
     shipmentId: 'MAPS-240342',
     hblNumber: 'MAPS-HBL-240342-01',
     chaId: 'cha-01',
@@ -528,6 +524,7 @@ export const MOCK_CHA_JOBS: ChaJob[] = [
     chaContact: 'Ramesh Dave (+91 94262 99120)',
     shippingBillNumber: '7557678',
     shippingBillDate: '08-10-2026',
+    boeType: 'RoDTEP Shipping Bill',
     leoDate: '11-10-2026',
     examinationDate: '10-10-2026',
     dutyStatus: 'Exempted',
@@ -544,6 +541,7 @@ export const MOCK_CHA_JOBS: ChaJob[] = [
   },
   {
     id: 'chajob-002',
+    direction: 'Export',
     shipmentId: 'MAPS-240343',
     hblNumber: 'MAPS-HBL-240343-01',
     chaId: 'cha-02',
@@ -551,6 +549,7 @@ export const MOCK_CHA_JOBS: ChaJob[] = [
     chaContact: 'Deepak Joshi (+91 98240 88219)',
     shippingBillNumber: '7583063',
     shippingBillDate: '12-10-2026',
+    boeType: 'Drawback (DBK) Shipping Bill',
     leoDate: '15-10-2026',
     examinationDate: '14-10-2026',
     dutyStatus: 'Paid',
@@ -566,6 +565,7 @@ export const MOCK_CHA_JOBS: ChaJob[] = [
   },
   {
     id: 'chajob-003',
+    direction: 'Export',
     shipmentId: 'MAPS-240344',
     hblNumber: 'MAPS-HBL-240344-01',
     chaId: 'cha-01',
@@ -573,6 +573,7 @@ export const MOCK_CHA_JOBS: ChaJob[] = [
     chaContact: 'Ramesh Dave (+91 94262 99120)',
     shippingBillNumber: '7601928',
     shippingBillDate: '16-10-2026',
+    boeType: 'RoDTEP Shipping Bill',
     dutyStatus: 'Pending Assessment',
     dutyPaidAmountINR: 0,
     currentStage: 'Examined',
@@ -759,6 +760,15 @@ export const UN_DATABASE_LOOKUP: UnReferenceItem[] = [
     marinePollutant: true,
     segregationGroup: 'None',
     ems: 'F-A, S-F'
+  },
+  {
+    unNumber: 'UN1134',
+    properShippingName: 'CHLOROBENZENE',
+    imdgClass: '3',
+    packingGroup: 'III',
+    marinePollutant: true,
+    segregationGroup: 'None',
+    ems: 'F-E, S-D'
   }
 ];
 
@@ -815,6 +825,7 @@ export const MOCK_DG_SHIPMENTS: DangerousGoodsItem[] = [
     properShippingName: 'ENVIRONMENTALLY HAZARDOUS SUBSTANCE, SOLID, N.O.S. (Zinc Oxide Residues)',
     imdgClass: '9',
     packingGroup: 'III',
+    flashPoint: 'N/A (Solid — Class 9)',
     marinePollutant: true,
     segregationGroup: 'None',
     emsNumber: 'F-A, S-F',

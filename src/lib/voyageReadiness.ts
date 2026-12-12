@@ -1,0 +1,486 @@
+import {
+  HBL,
+  HblContainerItem,
+  MBL,
+  Party,
+  Sailing,
+  Shipment,
+  VgmDeclaration,
+} from '../types';
+import { ApprovalRequest, ChaJob, DangerousGoodsItem, EgmFiling } from '../types/v4Types';
+import { validateContainerNo } from './iso6346';
+
+/**
+ * Single Source of Truth for Voyage / TDR / Cargo Manifest / EGM / Pre-Alert Readiness (Group 5c)
+ * Resolves: TDR1, CM2, DG3, VGM1, SH2
+ */
+
+export interface VoyageReadinessState {
+  hbls: HBL[];
+  mbls?: MBL[];
+  shipments?: Shipment[];
+  vgmDeclarations?: VgmDeclaration[];
+  dgShipments?: DangerousGoodsItem[];
+  chaJobs?: ChaJob[];
+  egmFilings?: EgmFiling[];
+  approvalRequests?: ApprovalRequest[];
+  parties?: Party[];
+}
+
+export interface VoyageCheckOptions {
+  requireVgm?: boolean;
+  requireCustomsClearance?: boolean;
+  requireSeal?: boolean;
+  requireCleanGoods?: boolean;
+  requireDgRelease?: boolean;
+  requireEgm?: boolean;
+  overrides?: Record<string, string>;
+}
+
+export interface VoyageValidationResult {
+  isValid: boolean;
+  errors: string[];
+  warnings: string[];
+  linkedHbls: HBL[];
+  activeDgItems: DangerousGoodsItem[];
+}
+
+const norm = (val?: string) => (val || '').trim().toUpperCase().replace(/\s+/g, ' ');
+
+const PLACEHOLDER_SEALS = new Set([
+  '',
+  'SEAL',
+  'TBA',
+  'TBD',
+  'PENDING',
+  'PENDING CFS STUFFING',
+  'N/A',
+  'NA',
+  'NONE',
+  '-',
+  '—',
+]);
+
+export function isPlaceholderSeal(seal?: string): boolean {
+  const cleaned = norm(seal);
+  if (PLACEHOLDER_SEALS.has(cleaned)) return true;
+  if (cleaned.includes('PENDING') || cleaned.includes('TBA')) return true;
+  return cleaned.length < 3;
+}
+
+export function extractSealFromContainerAndSeals(text?: string): string {
+  const raw = (text || '').trim();
+  if (!raw) return '';
+  const match = raw.match(/SEAL\s*(?:NO\.?|NBR\.?|:)?\s*([A-Z0-9-]{4,})/i);
+  if (match && !isPlaceholderSeal(match[1])) {
+    return match[1].toUpperCase();
+  }
+  return '';
+}
+
+export function getNormalizedHblContainers(hbl: HBL): HblContainerItem[] {
+  if (hbl.containers && hbl.containers.length > 0) {
+    return hbl.containers;
+  }
+  const firstMatch = (hbl.containerAndSeals || '').match(/\b([A-Z]{4}[0-9]{7})\b/);
+  const cntrNo = firstMatch ? firstMatch[1].toUpperCase() : '';
+  if (!cntrNo) return [];
+  const extractedSeal = extractSealFromContainerAndSeals(hbl.containerAndSeals);
+  return [
+    {
+      containerNumber: cntrNo,
+      containerType: "40'HC",
+      sealNumber: extractedSeal,
+      grossWeightKg: hbl.grossWeightKg || 0,
+      netWeightKg: hbl.netWeightKg || 0,
+    },
+  ];
+}
+
+/**
+ * Resolve free-days clause from HBL / Shipment in ONE helper so validator & TDR Column L never disagree (TDR1).
+ */
+export function resolveHblFreeDaysClause(hbl: HBL, shipment?: Shipment): string {
+  if (hbl.freeDaysText && hbl.freeDaysText.trim()) {
+    return hbl.freeDaysText.trim();
+  }
+  if (hbl.freeDaysQty !== undefined && hbl.freeDaysQty !== null && Number.isFinite(Number(hbl.freeDaysQty))) {
+    const qty = String(Number(hbl.freeDaysQty)).padStart(2, '0');
+    const suffix =
+      hbl.freeDaysType === 'COMBINED_DEM_DET'
+        ? 'COMBINED DEM/DET'
+        : hbl.freeDaysType === 'LINE_DETENTION_AT_DESTINATION'
+          ? 'LINE DETENTION AT DESTINATION'
+          : 'DETENTION AT DESTINATION';
+    return `${qty} DAYS FREE ${suffix}`;
+  }
+  if (shipment?.freeDaysText?.trim()) {
+    return shipment.freeDaysText.trim();
+  }
+  if (shipment?.freeDaysQty !== undefined && shipment?.freeDaysQty !== null && Number.isFinite(Number(shipment.freeDaysQty))) {
+    const qty = String(Number(shipment.freeDaysQty)).padStart(2, '0');
+    return `${qty} DAYS FREE DETENTION AT DESTINATION`;
+  }
+  return '';
+}
+
+/**
+ * Union all HBLs belonging to a sailing (via hblIds, vessel+voyage match on HBL/MBL/Shipment)
+ * without short-circuiting so LCL and DG HBLs on the same voyage are never dropped.
+ */
+export function getVoyageLinkedHbls(sailing: Sailing, state: Pick<VoyageReadinessState, 'hbls' | 'mbls' | 'shipments'>): HBL[] {
+  const sVessel = norm(sailing.vesselName);
+  const sVoy = norm(sailing.voyageNo);
+
+  const matchingMblNumbers = new Set(
+    (state.mbls || [])
+      .filter(m => {
+        const vv = norm(m.vesselVoyage);
+        return vv.includes(sVessel) && vv.includes(sVoy);
+      })
+      .map(m => norm(m.mblNumber))
+  );
+
+  const shipmentById = new Map((state.shipments || []).map(s => [s.id, s]));
+  const matchingShipmentIds = new Set(
+    (state.shipments || [])
+      .filter(s => s.status !== 'cancelled' && norm(s.vesselName) === sVessel && norm(s.voyageNumber) === sVoy)
+      .map(s => s.id)
+  );
+
+  const seen = new Set<string>();
+  const result: HBL[] = [];
+
+  for (const h of state.hbls || []) {
+    const linkedShipment = h.shipmentId ? shipmentById.get(h.shipmentId) : undefined;
+    if (linkedShipment?.status === 'cancelled') continue;
+
+    const matchExplicit = sailing.hblIds.includes(h.id) || sailing.hblIds.includes(h.hblNumber);
+    const matchHblVoy = norm(h.oceanVessel) === sVessel && norm(h.voyageNo) === sVoy;
+    const matchMblVoy = Boolean(h.mblNumber && matchingMblNumbers.has(norm(h.mblNumber)));
+    const matchShipVoy = Boolean(h.shipmentId && matchingShipmentIds.has(h.shipmentId));
+
+    if (matchExplicit || matchHblVoy || matchMblVoy || matchShipVoy) {
+      const dedupeKey = h.id || h.hblNumber;
+      if (!seen.has(dedupeKey)) {
+        seen.add(dedupeKey);
+        result.push(h);
+      }
+    }
+  }
+
+  return result;
+}
+
+export function getVoyageActiveDgItems(
+  sailing: Sailing,
+  linkedHbls: HBL[],
+  state: Pick<VoyageReadinessState, 'dgShipments' | 'shipments'>
+): DangerousGoodsItem[] {
+  const sVessel = norm(sailing.vesselName);
+  const sVoy = norm(sailing.voyageNo);
+  const linkedHblNums = new Set(linkedHbls.map(h => norm(h.hblNumber)));
+  const linkedShipIds = new Set(linkedHbls.map(h => h.shipmentId).filter(Boolean) as string[]);
+  const activeVoyageShipIds = new Set(
+    (state.shipments || [])
+      .filter(s => s.status !== 'cancelled' && norm(s.vesselName) === sVessel && norm(s.voyageNumber) === sVoy)
+      .map(s => s.id)
+  );
+
+  return (state.dgShipments || []).filter(dg => {
+    return (
+      (dg.hblNumber && linkedHblNums.has(norm(dg.hblNumber))) ||
+      (dg.shipmentId && (linkedShipIds.has(dg.shipmentId) || activeVoyageShipIds.has(dg.shipmentId)))
+    );
+  });
+}
+
+export function validateCleanGoodsText(text?: string): string[] {
+  const raw = (text || '').trim();
+  const issues: string[] = [];
+  if (!raw) return issues;
+
+  if (/\((?:DOUBLE CHARGED|DO NOT SHOW|INTERNAL|TEST ONLY|DUMMY)\)/i.test(raw)) {
+    issues.push('Contains internal/debug note text.');
+  }
+  if (/,\s*,/.test(raw) || /(,\d{2,4})\s+\1/i.test(raw) || /\b(\d{3,})\s+\1\b/.test(raw)) {
+    issues.push('Contains repeated or garbled numbers.');
+  }
+  if (/\b(?:TBA|TBD|DUMMY|TEST GOODS|LOREM IPSUM)\b/i.test(raw)) {
+    issues.push('Contains placeholder cargo wording.');
+  }
+  return issues;
+}
+
+export function resolveConsigneeBlock(hbl: HBL, parties?: Party[]): string {
+  const baseText = (hbl.consigneeText || '').trim();
+  const partyList = parties || [];
+  if (!partyList.length) return baseText;
+
+  // Try finding a matching consignee in Party Master by name prefix or exact inclusion
+  const firstLine = norm(baseText.split(/\r?\n/)[0]);
+  const matched = partyList.find(p => {
+    const pName = norm(p.name);
+    return pName && (pName === firstLine || (firstLine.length >= 6 && pName.includes(firstLine)) || baseText.toUpperCase().includes(pName));
+  });
+
+  if (!matched) return baseText;
+  const partyLines = [matched.name];
+  if (matched.address && !baseText.toUpperCase().includes(matched.address.slice(0, 15).toUpperCase())) {
+    partyLines.push(matched.address);
+  } else if (baseText.includes('\n')) {
+    return baseText;
+  }
+  if (matched.gstin && !baseText.includes(matched.gstin)) {
+    partyLines.push(`GSTIN: ${matched.gstin}`);
+  }
+  if (matched.email && !baseText.includes(matched.email)) {
+    partyLines.push(`Email: ${matched.email}`);
+  }
+  return partyLines.filter(Boolean).join('\n');
+}
+
+function parsePositivePackageCount(raw?: string | number): number | null {
+  if (typeof raw === 'number') {
+    return Number.isFinite(raw) && raw > 0 ? raw : null;
+  }
+  if (!raw) return null;
+  const match = String(raw).trim().match(/^(\d+(?:\.\d+)?)/);
+  if (!match) return null;
+  const n = Number(match[1]);
+  return Number.isFinite(n) && n > 0 ? n : null;
+}
+
+export function checkVoyage(
+  sailing: Sailing,
+  state: VoyageReadinessState,
+  opts: VoyageCheckOptions = {}
+): VoyageValidationResult {
+  const errors: string[] = [];
+  const warnings: string[] = [];
+
+  const linkedHbls = getVoyageLinkedHbls(sailing, state);
+  const activeDgItems = getVoyageActiveDgItems(sailing, linkedHbls, state);
+
+  if (linkedHbls.length === 0) {
+    errors.push(`Sailing ${sailing.vesselName} - ${sailing.voyageNo} has 0 linked HBLs.`);
+  }
+
+  // Flag active Export bookings on this voyage that have not drafted an HBL yet
+  const sVessel = norm(sailing.vesselName);
+  const sVoy = norm(sailing.voyageNo);
+  const hblShipIds = new Set(linkedHbls.map(h => h.shipmentId).filter(Boolean) as string[]);
+  for (const ship of state.shipments || []) {
+    if (
+      ship.status !== 'cancelled' &&
+      ship.direction !== 'IMPORT' &&
+      norm(ship.vesselName) === sVessel &&
+      norm(ship.voyageNumber) === sVoy &&
+      !hblShipIds.has(ship.id)
+    ) {
+      errors.push(`Booking ${ship.id} (${ship.shipperName}) on ${sailing.vesselName}/${sailing.voyageNo} has no linked HBL.`);
+    }
+  }
+
+  const shipmentMap = new Map((state.shipments || []).map(s => [s.id, s]));
+  const vgmList = state.vgmDeclarations || [];
+  const chaList = state.chaJobs || [];
+  const approvalList = state.approvalRequests || [];
+
+  for (const hbl of linkedHbls) {
+    const shipment = hbl.shipmentId ? shipmentMap.get(hbl.shipmentId) : undefined;
+    const cntrs = getNormalizedHblContainers(hbl);
+
+    if (cntrs.length === 0) {
+      errors.push(`B/L ${hbl.hblNumber}: No containers attached.`);
+    }
+
+    if (!hbl.fpodName && !hbl.placeOfDelivery) {
+      errors.push(`B/L ${hbl.hblNumber}: Missing Final Port of Delivery (FPOD).`);
+    }
+
+    const freeDays = resolveHblFreeDaysClause(hbl, shipment);
+    if (!freeDays) {
+      errors.push(`B/L ${hbl.hblNumber}: Missing destination free days clause.`);
+    }
+
+    // 8-digit HS Code check
+    if (!hbl.hsCodes || hbl.hsCodes.length === 0) {
+      errors.push(`B/L ${hbl.hblNumber}: Missing 8-digit HS Code.`);
+    } else {
+      for (const hs of hbl.hsCodes) {
+        if (!/^\d{8}$/.test((hs || '').trim())) {
+          errors.push(`B/L ${hbl.hblNumber}: HS Code '${hs}' must be 8 digits (ITC-HS).`);
+        }
+      }
+    }
+
+    if (!hbl.cargoDescription || !hbl.cargoDescription.trim()) {
+      errors.push(`B/L ${hbl.hblNumber}: Missing Cargo Description.`);
+    } else if (opts.requireCleanGoods) {
+      const descIssues = validateCleanGoodsText(hbl.cargoDescription);
+      for (const issue of descIssues) {
+        errors.push(`B/L ${hbl.hblNumber}: Cargo description ${issue}`);
+      }
+    }
+
+    if (!hbl.shipperName || !hbl.shipperName.trim()) {
+      errors.push(`B/L ${hbl.hblNumber}: Missing Shipper.`);
+    }
+    if (!hbl.consigneeText || !hbl.consigneeText.trim()) {
+      errors.push(`B/L ${hbl.hblNumber}: Missing Consignee.`);
+    }
+    if (!hbl.notifyPartyText || !hbl.notifyPartyText.trim()) {
+      errors.push(`B/L ${hbl.hblNumber}: Missing Notify Party.`);
+    }
+
+    // Customs clearance check: Shipping Bill + LEO
+    const chaMatches = chaList.filter(
+      j =>
+        j.direction !== 'Import' &&
+        ((hbl.shipmentId && j.shipmentId === hbl.shipmentId) || norm(j.hblNumber) === norm(hbl.hblNumber))
+    );
+    if (opts.requireCustomsClearance) {
+      const sb = hbl.shippingBills?.[0];
+      const chaCleared = chaMatches.some(j => (j.shippingBillNumber || j.boeNumber) && (j.leoDate || j.currentStage === 'LEO' || j.currentStage === 'Loaded'));
+      if (!sb?.sbNo?.trim() && !chaMatches.some(j => j.shippingBillNumber || j.boeNumber)) {
+        errors.push(`B/L ${hbl.hblNumber}: Missing Export Shipping Bill number.`);
+      }
+      if (!sb?.leoDate?.trim() && !chaCleared) {
+        errors.push(`B/L ${hbl.hblNumber}: Let Export Order (LEO) date missing.`);
+      }
+    }
+
+    // DG readiness check (DG3)
+    const dgMatches = activeDgItems.filter(
+      d => norm(d.hblNumber) === norm(hbl.hblNumber) || (hbl.shipmentId && d.shipmentId === hbl.shipmentId)
+    );
+    if (hbl.commodityClass === 'HAZARDOUS' || dgMatches.length > 0) {
+      if (dgMatches.length === 0) {
+        errors.push(`B/L ${hbl.hblNumber}: Marked HAZARDOUS but has no IMDG DG declaration record (DG3).`);
+      } else {
+        for (const dg of dgMatches) {
+          if (!/^UN\d{4}$/i.test((dg.unNumber || '').trim())) {
+            errors.push(`B/L ${hbl.hblNumber}: DG declaration missing valid 4-digit UN number.`);
+          }
+          if (!dg.imdgClass?.trim()) {
+            errors.push(`B/L ${hbl.hblNumber}: DG ${dg.unNumber} missing IMDG Class.`);
+          }
+          const isApprovedStatus = dg.status === 'Carrier Approved' || dg.status === 'Loaded';
+          const hasApprovedReq = approvalList.some(
+            a => a.entityType === 'DG_RELEASE' && a.status === 'Approved' && (a.entityId === dg.id || a.entityReference === dg.hblNumber)
+          );
+          if (opts.requireDgRelease !== false && !isApprovedStatus && !hasApprovedReq) {
+            errors.push(
+              `B/L ${hbl.hblNumber}: DG ${dg.unNumber} (Class ${dg.imdgClass}) awaiting Carrier Approval / Super Admin DG Release (current: ${dg.status}).`
+            );
+          }
+        }
+      }
+    }
+
+    // Per-container checks
+    let totalCntrPkgs = 0;
+    let hasAllNumericCntrPkgs = cntrs.length > 0;
+
+    for (const c of cntrs) {
+      const iso = validateContainerNo(c.containerNumber);
+      if (!iso.valid) {
+        errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber || 'EMPTY'}: ${iso.message}`);
+      }
+      if (!c.grossWeightKg || c.grossWeightKg <= 0) {
+        errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Zero or missing gross weight.`);
+      }
+      if (c.netWeightKg && c.grossWeightKg && c.netWeightKg > c.grossWeightKg) {
+        errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Net weight (${c.netWeightKg} kg) exceeds Gross weight (${c.grossWeightKg} kg).`);
+      }
+
+      if (opts.requireSeal) {
+        if (isPlaceholderSeal(c.sealNumber)) {
+          errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Missing or placeholder container seal ('${c.sealNumber || 'EMPTY'}').`);
+        }
+      }
+
+      const pkgNum = parsePositivePackageCount(c.packageCount ?? hbl.packageCountAndType);
+      if (pkgNum === null) {
+        hasAllNumericCntrPkgs = false;
+        errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Package count must be a positive number.`);
+      } else if (c.packageCount !== undefined) {
+        totalCntrPkgs += pkgNum;
+      }
+
+      if (opts.overrides) {
+        const overrideText = opts.overrides[`${hbl.hblNumber}::${c.containerNumber}`];
+        if (overrideText) {
+          for (const issue of validateCleanGoodsText(overrideText)) {
+            errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber} override: ${issue}`);
+          }
+        }
+      }
+
+      if (opts.requireVgm) {
+        // VGM1: Require Acknowledged VGMDeclaration matching containerNumber AND HBL/Shipment
+        const matchingAckVgm = vgmList.find(v => {
+          if (norm(v.containerNumber) !== norm(c.containerNumber)) return false;
+          if (v.status !== 'Acknowledged') return false;
+          const linkMatches =
+            (v.hblNumber && norm(v.hblNumber) === norm(hbl.hblNumber)) ||
+            (v.shipmentId && hbl.shipmentId && v.shipmentId === hbl.shipmentId);
+          return linkMatches;
+        });
+
+        // If the app passes vgmDeclarations explicitly, require Acknowledged record;
+        // fallback to legacy c.vgmKg ONLY when state.vgmDeclarations was not provided at all (unit tests without VGM list).
+        if (state.vgmDeclarations !== undefined) {
+          if (!matchingAckVgm) {
+            const anyVgm = vgmList.find(
+              v =>
+                norm(v.containerNumber) === norm(c.containerNumber) &&
+                ((v.hblNumber && norm(v.hblNumber) === norm(hbl.hblNumber)) ||
+                  (v.shipmentId && hbl.shipmentId && v.shipmentId === hbl.shipmentId))
+            );
+            if (anyVgm) {
+              errors.push(
+                `B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM (${anyVgm.id}) is '${anyVgm.status}' — must be 'Acknowledged' by carrier (VGM1).`
+              );
+            } else {
+              errors.push(
+                `B/L ${hbl.hblNumber} / ${c.containerNumber}: Missing Acknowledged SOLAS VGM declaration (VGM1).`
+              );
+            }
+          } else if (!matchingAckVgm.vgmWeightKg || matchingAckVgm.vgmWeightKg <= 0) {
+            errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: VGM weight must be > 0.`);
+          }
+        } else if (!c.vgmKg || c.vgmKg <= 0) {
+          errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM weight not declared (VGM1).`);
+        }
+      }
+    }
+
+    // If per-container package counts exist on FCL HBL, verify they sum to HBL header package count
+    if (hbl.containers && hbl.containers.length > 0 && hbl.containers.every(c => c.packageCount !== undefined) && hasAllNumericCntrPkgs && shipment?.serviceType !== 'LCL' && !hbl.hblNumber.includes('LCL')) {
+      const headerPkg = parsePositivePackageCount(hbl.packageCountAndType);
+      if (headerPkg !== null && Math.abs(totalCntrPkgs - headerPkg) > 0.01) {
+        errors.push(`B/L ${hbl.hblNumber}: Container package sum (${totalCntrPkgs}) != HBL total packages (${headerPkg}).`);
+      }
+    }
+  }
+
+  // Optional EGM check
+  if (opts.requireEgm && state.egmFilings) {
+    const matchingEgm = state.egmFilings.find(
+      e => norm(e.vesselName) === sVessel && norm(e.voyageNumber) === sVoy
+    );
+    if (!matchingEgm) {
+      warnings.push(`No EGM manifest record found for ${sailing.vesselName} / ${sailing.voyageNo}.`);
+    }
+  }
+
+  return {
+    isValid: errors.length === 0,
+    errors,
+    warnings,
+    linkedHbls,
+    activeDgItems,
+  };
+}

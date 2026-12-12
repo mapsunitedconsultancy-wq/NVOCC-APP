@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StatusPill } from '../../components/common/StatusPill';
+import { daysBetween, getToday } from '../../lib/time';
 import { Ship, Search, ExternalLink, Copy, Check, MapPin, Anchor, Container } from 'lucide-react';
 
 export const TrackingHubPage: React.FC = () => {
@@ -122,7 +123,17 @@ export const TrackingHubPage: React.FC = () => {
                     </div>
                     <span className="text-[10px] text-[#A8A299] block">{s.polName} to {s.podName}</span>
                   </td>
-                  <td className="p-3 font-mono text-emerald-400 font-semibold">{s.eta}</td>
+                  <td className="p-3 font-mono font-semibold">
+                    {(() => {
+                      const etaPassed = Boolean(s.eta && daysBetween(getToday(), s.eta) < 0);
+                      const arrived = s.status === 'discharged' || s.status === 'delivered';
+                      return etaPassed && !arrived ? (
+                        <span className="text-amber-400 text-[11px]">{s.eta} (ETA passed — awaiting arrival update)</span>
+                      ) : (
+                        <span className="text-emerald-400">{arrived ? `${s.eta}` : `Expected: ${s.eta}`}</span>
+                      );
+                    })()}
+                  </td>
                   <td className="p-3">
                     <StatusPill status={s.status} size="sm" pulse={s.status === 'on_vessel'} />
                   </td>

@@ -11,7 +11,7 @@ export const IntelligencePage: React.FC = () => {
       type: 'Risk Alert',
       severity: 'critical',
       title: 'Free Time Expiry Warning: Eurogate Hamburg Terminal',
-      description: 'Container MRKU8891234 (Shipment MAPS-240338) has only 18 hours of destination free time remaining. Consignee has not submitted the final Delivery Order (DO). Demurrage will commence at €95 (₹8,500)/day.',
+      description: 'Container MRKU8891235 (Shipment MAPS-240338) has only 18 hours of destination free time remaining. Consignee has not submitted the final Delivery Order (DO). Demurrage will commence at €95 (₹8,500)/day.',
       action: 'View Container & Dispatch Urgent Notice',
       targetView: 'shipments',
       targetParam: 'MAPS-240338'
@@ -75,7 +75,7 @@ export const IntelligencePage: React.FC = () => {
       type: 'Container Anomaly Detection',
       severity: 'critical',
       title: 'VGM Weight Variance & Dwell Anomaly: APSEZ CT-2 Mundra',
-      description: 'Container MRKU9981245 registered a 1.8 MT variance between shipper declared packing slip (24,800 KG) and port weighbridge VGM (26,600 KG). Solas convention SM1 certificate requires instant re-validation.',
+      description: 'Container MRKU9981246 registered a 1.8 MT variance between shipper declared packing slip (24,800 KG) and port weighbridge VGM (26,600 KG). Solas convention SM1 certificate requires instant re-validation.',
       action: 'Inspect Container Telemetry',
       targetView: 'container_control'
     }

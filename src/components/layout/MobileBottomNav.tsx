@@ -1,6 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { canAccessModule } from '../../utils/rbac';
+import { isActiveShipment } from '../../lib/jobPnl';
 import {
   LayoutDashboard,
   Ship,
@@ -17,7 +18,7 @@ interface MobileBottomNavProps {
 export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) => {
   const { activeView, setActiveView, setViewParam, shipments, invoices, currentUser } = useApp();
 
-  const activeShipmentsCount = shipments.filter(s => s.status !== 'delivered' && s.status !== 'cancelled').length;
+  const activeShipmentsCount = shipments.filter(isActiveShipment).length;
   const pendingInvoicesCount = invoices.filter(i => i.status === 'Issued' || i.status === 'Overdue').length;
 
   const tabs = [

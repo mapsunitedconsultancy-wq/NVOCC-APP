@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ManagedContainer } from '../../data/container-control';
+import { formatDateStandard, evaluateContainerRisk } from '../../utils/systemClock';
+import { addDays, getToday } from '../../lib/time';
 import {
   Boxes,
   Clock,
@@ -97,12 +99,17 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
         </div>
 
         {/* Status Highlight Banner */}
+        {(() => {
+          const isClosed = container.currentStage === 'DELIVERED' || container.currentStage === 'EMPTY RETURNED';
+          const liveRisk = evaluateContainerRisk(container.freeTimeEnd);
+          const effectiveLevel = isClosed ? 'Safe' : liveRisk.riskLevel;
+          return (
         <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md ${
-          container.riskLevel === 'Overdue'
+          effectiveLevel === 'Overdue'
             ? 'bg-rose-950/40 border-rose-800 text-rose-200'
-            : container.riskLevel === 'Critical'
+            : effectiveLevel === 'Critical'
             ? 'bg-amber-950/40 border-amber-800 text-amber-200'
-            : container.riskLevel === 'Watch'
+            : effectiveLevel === 'Watch'
             ? 'bg-amber-950/30 border-amber-700 text-amber-200'
             : 'bg-emerald-950/30 border-emerald-800 text-emerald-200'
         }`}>
@@ -112,12 +119,12 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
             </div>
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider block opacity-80">
-                {container.riskLevel === 'Overdue' ? 'Demurrage Penal Status' : 'Port Free-Time Status'}
+                {effectiveLevel === 'Overdue' ? 'Demurrage Penal Status' : 'Port Free-Time Status'}
               </span>
               <span className="text-base sm:text-lg font-bold font-mono">
-                {container.riskLevel === 'Overdue'
-                  ? `OVERDUE: ₹${container.totalDemurrageAccruedINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
-                  : `${Math.floor(container.freeTimeHoursRemaining / 24)}d ${container.freeTimeHoursRemaining % 24}h Remaining Until Demurrage Starts`}
+                {effectiveLevel === 'Overdue'
+                  ? `${liveRisk.displayText} — ₹${container.totalDemurrageAccruedINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
+                  : `${liveRisk.displayText} Until Demurrage Starts`}
               </span>
               <p className="text-xs opacity-75 mt-0.5">
                 Free time expiry: {container.freeTimeEnd} • Daily tariff if delayed: ₹{container.demurragePerDayINR.toLocaleString('en-IN')}/day
@@ -131,6 +138,8 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
             </span>
           </div>
         </div>
+          );
+        })()}
 
         {/* Lifecycle Chain Visualization */}
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-6 shadow-xl space-y-4">
@@ -260,20 +269,20 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
-              onClick={() => setActivePrintDoc({ type: 'HBL', data: { hblNumber: `MAPS-HBL-${container.containerNumber.slice(0, 7)}`, shipperName: container.shipperName, oceanVessel: 'MSC JADE', voyageNo: '437W', portOfLoading: 'MUNDRA PORT (INMUN)', portOfDischarge: 'HAMBURG (DEHAM)', placeOfDelivery: 'HAMBURG', containerAndSeals: `${container.containerNumber} / Seal: ${container.sealNumber}`, grossWeightKg: container.grossWeightKg, measurementCbm: 42, freightTerm: 'Prepaid', numberOfOriginals: 3, dateOfIssue: '15 Oct 2026', totalFreightUSD: 2450 } })}
+              onClick={() => setActivePrintDoc({ type: 'HBL', data: { hblNumber: `MAPS-HBL-${container.containerNumber.slice(0, 7)}`, shipperName: container.shipperName, oceanVessel: '', voyageNo: '', portOfLoading: 'MUNDRA PORT (INMUN)', portOfDischarge: '', placeOfDelivery: '', containerAndSeals: `${container.containerNumber} / Seal: ${container.sealNumber}`, grossWeightKg: container.grossWeightKg, measurementCbm: 42, freightTerm: 'Prepaid', numberOfOriginals: 3, dateOfIssue: formatDateStandard(getToday()).replace(/-/g, ' '), totalFreightUSD: 0, status: 'DRAFT' } })}
               className="p-3.5 rounded-xl bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] text-left transition-all group flex items-center justify-between"
             >
               <div>
                 <span className="text-xs font-bold text-[#F4EFE6] group-hover:text-[#E88B2A] block transition-colors">
                   House Bill of Lading (HBL)
                 </span>
-                <span className="text-[10px] text-[#A8A299]">FIATA Standard • 3 Originals</span>
+                <span className="text-[10px] text-[#A8A299]">FIATA Standard • Draft Copy</span>
               </div>
               <Download className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A]" />
             </button>
 
             <button
-              onClick={() => setActivePrintDoc({ type: 'INVOICE', data: { invoiceNumber: 'MAPS/CC/24-25/0012', billToPartyName: container.shipperName, invoiceDate: '15 Oct 2026', dueDate: '30 Oct 2026', placeOfSupply: '24 — Gujarat', grandTotal: container.cfsChargesAccruedINR, lineItems: [{ description: `Container Control Tracking & CFS pass-through for ${container.containerNumber}`, quantity: 1, rate: container.cfsChargesAccruedINR, amount: container.cfsChargesAccruedINR }] } })}
+              onClick={() => setActivePrintDoc({ type: 'INVOICE', data: { invoiceNumber: 'DRAFT-CC-EST', billToPartyName: container.shipperName, invoiceDate: formatDateStandard(getToday()).replace(/-/g, ' '), dueDate: formatDateStandard(addDays(getToday(), 15)).replace(/-/g, ' '), placeOfSupply: '24 — Gujarat', grandTotal: container.cfsChargesAccruedINR, status: 'Draft', lineItems: [{ description: `Container Control Tracking & CFS pass-through for ${container.containerNumber}`, quantity: 1, rate: container.cfsChargesAccruedINR, amount: container.cfsChargesAccruedINR }] } })}
               className="p-3.5 rounded-xl bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] text-left transition-all group flex items-center justify-between"
             >
               <div>

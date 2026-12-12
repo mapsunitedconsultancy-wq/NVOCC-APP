@@ -310,11 +310,16 @@ export function evaluateContainerRisk(freeTimeEnd: string | Date, fromDate?: Dat
 
   if (remainingHours <= 0) {
     const expiredHours = Math.abs(remainingHours);
+    const expiredDays = Math.max(1, Math.floor(expiredHours / 24));
+    const displayText =
+      expiredHours >= 24
+        ? `Expired ${expiredDays} day${expiredDays === 1 ? '' : 's'} ago`
+        : `EXPIRED (${expiredHours}h ago)`;
     return {
       riskLevel: 'Overdue',
       remainingHours,
-      displayText: `EXPIRED (${expiredHours}h ago)`,
-      badgeText: '⚫ OVERDUE',
+      displayText,
+      badgeText: '🔴 CRITICAL (EXPIRED)',
       badgeClass: 'bg-rose-950 text-rose-300 border border-rose-800',
       colorClass: 'text-rose-400'
     };
@@ -324,23 +329,12 @@ export function evaluateContainerRisk(freeTimeEnd: string | Date, fromDate?: Dat
   const hours = remainingHours % 24;
   const displayText = `${days}d ${hours}h remaining`;
 
-  if (remainingHours <= 24) {
-    return {
-      riskLevel: 'Critical',
-      remainingHours,
-      displayText,
-      badgeText: '🔴 CRITICAL',
-      badgeClass: 'bg-rose-950 text-rose-300 border border-rose-800',
-      colorClass: 'text-rose-400'
-    };
-  }
-
   if (remainingHours <= 72) {
     return {
-      riskLevel: 'Watch',
+      riskLevel: remainingHours <= 24 ? 'Critical' : 'Watch',
       remainingHours,
       displayText,
-      badgeText: '🟡 WATCH',
+      badgeText: remainingHours <= 24 ? '🟠 WATCH (<24H)' : '🟡 WATCH (1-3D)',
       badgeClass: 'bg-amber-950 text-amber-300 border border-amber-800',
       colorClass: 'text-amber-400'
     };

@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { buildTrackingUrl } from '../../lib/tenantPrintGate';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import {
   MessageSquare,
   Send,
@@ -319,11 +321,11 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
             </span>
             <div className="flex flex-wrap gap-1 text-[10px]">
               {[
-                `https://mapsfreight.in/track/${shipmentId || 'MAPS-240342'}`,
-                'ETA: 18 Oct 2026',
+                buildTrackingUrl(null, shipmentId || 'MAPS-240342'),
+                `ETA: ${formatDateStandard(getSystemDate())}`,
                 'Mundra APSEZ Berth 2',
                 'Container: MSKU2345671',
-                'LUT #AD2404260012891'
+                'LUT Reference Ready'
               ].map((v, i) => (
                 <button
                   key={i}

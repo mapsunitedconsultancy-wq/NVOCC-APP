@@ -1,7 +1,14 @@
-import { HBL, HblContainerItem, Sailing } from '../types';
+import { HBL, HblContainerItem, Party, Sailing } from '../types';
 import { getEquipmentSpec } from './equipmentMaster';
 import { validateISO6346 } from './validators';
 import { XlsxCell, XlsxSheetSpec, buildXlsxBytes, buildZipBlob, ZipEntry } from './xlsxExporter';
+import {
+  checkVoyage,
+  getNormalizedHblContainers,
+  resolveConsigneeBlock,
+  resolveHblFreeDaysClause,
+  VoyageReadinessState,
+} from '../lib/voyageReadiness';
 
 export interface TdrRow {
   srNo: number;
@@ -25,23 +32,7 @@ export interface ValidationResult {
 }
 
 export function getHblContainersNormalized(hbl: HBL): HblContainerItem[] {
-  if (hbl.containers && hbl.containers.length > 0) {
-    return hbl.containers;
-  }
-  // Parse fallback single container if array absent
-  const firstMatch = (hbl.containerAndSeals || '').match(/\b([A-Z]{4}[0-9]{7})\b/);
-  const cntrNo = firstMatch ? firstMatch[1] : '';
-  return cntrNo
-    ? [
-        {
-          containerNumber: cntrNo,
-          containerType: "40'HC",
-          sealNumber: 'SEAL',
-          grossWeightKg: hbl.grossWeightKg || 0,
-          netWeightKg: hbl.netWeightKg || 0
-        }
-      ]
-    : [];
+  return getNormalizedHblContainers(hbl);
 }
 
 export function sanitizeShipperForAgent(shipperAddress: string): string {
@@ -66,66 +57,28 @@ export function sanitizeShipperForAgent(shipperAddress: string): string {
 export function validateTdrExport(
   sailing: Sailing,
   hbls: HBL[],
-  options?: { requireVgm?: boolean; requireCustomsClearance?: boolean }
+  options?: {
+    requireVgm?: boolean;
+    requireCustomsClearance?: boolean;
+    requireSeal?: boolean;
+    requireCleanGoods?: boolean;
+    state?: Partial<VoyageReadinessState>;
+  }
 ): ValidationResult {
-  const errors: string[] = [];
-  if (hbls.length === 0) {
-    errors.push(`Sailing ${sailing.vesselName} - ${sailing.voyageNo} has 0 linked HBLs.`);
-  }
-
-  for (const hbl of hbls) {
-    const cntrs = getHblContainersNormalized(hbl);
-    if (cntrs.length === 0) {
-      errors.push(`B/L ${hbl.hblNumber}: No containers attached (TDR requires >= 1 container).`);
+  const res = checkVoyage(
+    sailing,
+    {
+      hbls,
+      ...options?.state,
+    },
+    {
+      requireVgm: options?.requireVgm,
+      requireCustomsClearance: options?.requireCustomsClearance,
+      requireSeal: options?.requireSeal,
+      requireCleanGoods: options?.requireCleanGoods,
     }
-    if (!hbl.fpodName && !hbl.placeOfDelivery) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing Final Port of Delivery (FPOD).`);
-    }
-    const hasFreeDays = Boolean(hbl.freeDaysText && hbl.freeDaysText.trim()) || (hbl.freeDaysQty !== undefined && hbl.freeDaysQty !== null);
-    if (!hasFreeDays) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing destination free days clause.`);
-    }
-    if (!hbl.hsCodes || hbl.hsCodes.length === 0) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing HS Code.`);
-    }
-    if (!hbl.cargoDescription || !hbl.cargoDescription.trim()) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing Cargo Description.`);
-    }
-    if (!hbl.shipperName || !hbl.shipperName.trim()) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing Shipper.`);
-    }
-    if (!hbl.consigneeText || !hbl.consigneeText.trim()) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing Consignee.`);
-    }
-    if (!hbl.notifyPartyText || !hbl.notifyPartyText.trim()) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing Notify Party.`);
-    }
-
-    if (options?.requireCustomsClearance) {
-      const sb = hbl.shippingBills?.[0];
-      if (!sb?.sbNo || !sb.sbNo.trim()) {
-        errors.push(`B/L ${hbl.hblNumber}: Missing Export Shipping Bill number.`);
-      }
-      if (!sb?.leoDate || !sb.leoDate.trim()) {
-        errors.push(`B/L ${hbl.hblNumber}: Let Export Order (LEO) date missing.`);
-      }
-    }
-
-    for (const c of cntrs) {
-      const iso = validateISO6346(c.containerNumber);
-      if (!iso.isValid) {
-        errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber || 'EMPTY'}: ${iso.message}`);
-      }
-      if (!c.grossWeightKg || c.grossWeightKg <= 0) {
-        errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Zero or missing gross weight.`);
-      }
-      if (options?.requireVgm && (!c.vgmKg || c.vgmKg <= 0)) {
-        errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM weight not declared (VGM1).`);
-      }
-    }
-  }
-
-  return { isValid: errors.length === 0, errors };
+  );
+  return { isValid: res.isValid, errors: res.errors };
 }
 
 /**
@@ -155,9 +108,7 @@ export function buildTdrRows(
       const spec = getEquipmentSpec(c.containerType || c.isoSizeType || "40'HC");
       const addrClean = sanitize ? sanitizeShipperForAgent(hbl.shipperAddress) : hbl.shipperAddress;
       const shipperBlock = [hbl.shipperName, addrClean].filter(Boolean).join('\n').trim();
-      const freeText =
-        hbl.freeDaysText ||
-        `${String(hbl.freeDaysQty ?? 14).padStart(2, '0')} DAYS FREE DETENTION AT DESTINATION`;
+      const freeText = resolveHblFreeDaysClause(hbl);
       rawRows.push({
         blNumber: hbl.hblNumber,
         containerNo: c.containerNumber,
@@ -361,7 +312,8 @@ export function buildCargoManifestRows(
   sailing: Sailing,
   hbls: HBL[],
   overrides: Record<string, string> = {},
-  dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> = []
+  dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> = [],
+  parties: Party[] = []
 ): CargoManifestRow[] {
   const rows: CargoManifestRow[] = [];
   const sorted = [...hbls].sort((a, b) => a.hblNumber.localeCompare(b.hblNumber));
@@ -385,15 +337,15 @@ export function buildCargoManifestRows(
         fpodName: (hbl.fpodName || hbl.placeOfDelivery || hbl.portOfDischarge).toUpperCase(),
         containerNo: c.containerNumber,
         containerSize: spec.tradeShorthand,
-        sealNumber: c.sealNumber || '—',
-        packageCountAndType: c.packageCount ? `${c.packageCount} ${c.packageDescription || 'PKGS'}` : (hbl.packageCountAndType || '—'),
+        sealNumber: c.sealNumber || '',
+        packageCountAndType: c.packageCount ? `${c.packageCount} ${c.packageDescription || 'PKGS'}` : (hbl.packageCountAndType || ''),
         grossWeightKg: Number(c.grossWeightKg || hbl.grossWeightKg || 0),
         hsCode: (hbl.hsCodes && hbl.hsCodes.length > 0 ? hbl.hsCodes.join(', ') : ''),
         cargoDescriptionBlock: baseDesc + (overrides[overrideKey] ? '' : dgTag),
         usesOfProduct: hbl.usesOfProduct || 'COMMERCIAL USE',
         usedInIndustry: hbl.usedInIndustry || '-',
         shipperBlock: [hbl.shipperName, sanitizeShipperForAgent(hbl.shipperAddress)].filter(Boolean).join('\n').trim(),
-        consigneeBlock: hbl.consigneeText.trim(),
+        consigneeBlock: resolveConsigneeBlock(hbl, parties),
         notifyBlock: hbl.notifyPartyText.trim()
       });
     }
@@ -401,10 +353,32 @@ export function buildCargoManifestRows(
   return rows;
 }
 
-export function validateCargoManifestExport(sailing: Sailing, hbls: HBL[]): ValidationResult {
-  const base = validateTdrExport(sailing, hbls);
+export function validateCargoManifestExport(
+  sailing: Sailing,
+  hbls: HBL[],
+  options?: {
+    requireVgm?: boolean;
+    requireCustomsClearance?: boolean;
+    overrides?: Record<string, string>;
+    state?: Partial<VoyageReadinessState>;
+  }
+): ValidationResult {
+  const base = checkVoyage(
+    sailing,
+    {
+      hbls,
+      ...options?.state,
+    },
+    {
+      requireVgm: options?.requireVgm,
+      requireCustomsClearance: options?.requireCustomsClearance,
+      requireSeal: true,
+      requireCleanGoods: true,
+      overrides: options?.overrides,
+    }
+  );
   const errors = [...base.errors];
-  const rows = buildCargoManifestRows(sailing, hbls);
+  const rows = buildCargoManifestRows(sailing, hbls, options?.overrides, options?.state?.dgShipments, options?.state?.parties);
   for (const r of rows) {
     if (!r.usesOfProduct) errors.push(`${r.blNumber} / ${r.containerNo}: Missing Uses of Product.`);
   }
@@ -417,9 +391,11 @@ export function validateCargoManifestExport(sailing: Sailing, hbls: HBL[]): Vali
 export function buildCargoManifestXlsxSpec(
   sailing: Sailing,
   hbls: HBL[],
-  overrides: Record<string, string> = {}
+  overrides: Record<string, string> = {},
+  dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> = [],
+  parties: Party[] = []
 ): XlsxSheetSpec {
-  const rows = buildCargoManifestRows(sailing, hbls, overrides);
+  const rows = buildCargoManifestRows(sailing, hbls, overrides, dgItems, parties);
   const cells: XlsxCell[] = [
     { row: 2, col: 6, value: 'CARGO MANIFEST', style: 'title' },
     { row: 5, col: 2, value: 'Slot Operator', style: 'bold' },
@@ -502,11 +478,15 @@ export function buildCargoManifestXlsxSpec(
 export function buildSailingPackZip(
   sailing: Sailing,
   hbls: HBL[],
-  firmLegalName: string
+  firmLegalName: string,
+  options?: {
+    dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }>;
+    parties?: Party[];
+  }
 ): Blob {
   const safeName = `${sailing.vesselName}_${sailing.voyageNo}`.replace(/[^A-Z0-9_-]/gi, '_');
-  const tdrBytes = buildXlsxBytes(buildTdrXlsxSpec(sailing, hbls, firmLegalName));
-  const manifestBytes = buildXlsxBytes(buildCargoManifestXlsxSpec(sailing, hbls));
+  const tdrBytes = buildXlsxBytes(buildTdrXlsxSpec(sailing, hbls, firmLegalName, { sanitizeForAgent: true, dgItems: options?.dgItems }));
+  const manifestBytes = buildXlsxBytes(buildCargoManifestXlsxSpec(sailing, hbls, {}, options?.dgItems, options?.parties));
 
   const egmCsv = [
     'HBL_NO,MBL_NO,POL,POD,FPOD,SB_NO,SB_DATE,LEO_DATE,GROSS_KG,CONTAINERS',
@@ -525,7 +505,7 @@ export function buildSailingPackZip(
     `ETD / ATD / ETA : ${sailing.etd} / ${sailing.atd || sailing.etd} / ${sailing.eta}`,
     `HBLs Included   : ${hbls.length}`,
     '',
-    ...hbls.map((h, i) => `${i + 1}. ${h.hblNumber} | ${h.shipperName} | ${h.containers?.length || 1} Box | ${h.grossWeightKg} KG | ${h.freeDaysText || '14 Days Free'}`)
+    ...hbls.map((h, i) => `${i + 1}. ${h.hblNumber} | ${h.shipperName} | ${h.containers?.length || 1} Box | ${h.grossWeightKg} KG | ${resolveHblFreeDaysClause(h) || 'FREE DAYS PENDING'}`)
   ].join('\n');
 
   const enc = new TextEncoder();

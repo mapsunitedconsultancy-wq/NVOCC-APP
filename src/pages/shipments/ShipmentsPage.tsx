@@ -3,6 +3,8 @@ import { useApp } from '../../context/AppContext';
 import { Shipment, ShipmentStatus } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR } from '../../utils/formatters';
+import { canViewFinancialMetrics } from '../../utils/rbac';
+import { isActiveShipment } from '../../lib/jobPnl';
 import {
   Ship,
   Plus,
@@ -90,7 +92,11 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   };
 
   const handleExportCSV = () => {
-    const headers = ['Shipment ID', 'Shipper', 'Consignee', 'POL', 'POD', 'Carrier', 'Vessel', 'Status', 'Container', 'ETD', 'ETA', 'Revenue INR'];
+    const showFinance = canViewFinancialMetrics(currentUser.role);
+    const headers = [
+      'Shipment ID', 'Shipper', 'Consignee', 'POL', 'POD', 'Carrier', 'Vessel', 'Status', 'Container', 'ETD', 'ETA',
+      ...(showFinance ? ['Revenue INR'] : []),
+    ];
     const rows = filteredShipments.map(s => [
       s.id,
       `"${s.shipperName}"`,
@@ -103,7 +109,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
       s.containers[0]?.containerNumber || '',
       s.etd,
       s.eta,
-      s.totalRevenueINR
+      ...(showFinance ? [s.totalRevenueINR] : []),
     ]);
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
@@ -142,7 +148,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
             Shipment Operations Management
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            {filteredShipments.length} active jobs • Export, Import & Cross-trade container tracking
+            {shipments.filter(isActiveShipment).length} active jobs ({filteredShipments.length} shown of {shipments.length} total) • Export, Import &amp; Cross-trade container tracking
           </p>
         </div>
 

@@ -31,7 +31,8 @@ export const ChaTrackerPage: React.FC = () => {
     ? (chaJobs.find(j => j.id === viewParam || j.shippingBillNumber === viewParam) || selectedJob)
     : selectedJob;
 
-  // New Job state (G6, CHA2: clean empty form + Export Shipping Bill categories)
+  // New Job state (G6, CHA2: clean empty form + separated Export SB vs Import BOE categories)
+  const [direction, setDirection] = useState<'Export' | 'Import'>('Export');
   const [shipmentId, setShipmentId] = useState('');
   const [hblNumber, setHblNumber] = useState('');
   const [chaName, setChaName] = useState('');
@@ -40,12 +41,12 @@ export const ChaTrackerPage: React.FC = () => {
   const [shippingBillDate, setShippingBillDate] = useState(() => formatDateDMY());
   const [scheme, setScheme] = useState<ChaJob['scheme']>('RoDTEP');
   const [schemeReference, setSchemeReference] = useState('');
-  const [boeType, setBoeType] = useState<string>('Export Shipping Bill — RoDTEP / DBK');
+  const [boeType, setBoeType] = useState<string>('RoDTEP Shipping Bill');
   const [boeNumber, setBoeNumber] = useState('');
   const [bondNumber, setBondNumber] = useState('');
   const [boeFilter, setBoeFilter] = useState<'ALL' | 'RODTEP' | 'ADV_EPCG' | 'FREE'>('ALL');
   const [manualIcegateNote, setManualIcegateNote] = useState('');
-  const [manualStage, setManualStage] = useState<ChaJob['currentStage']>('LEO');
+  const [manualStage, setManualStage] = useState<ChaJob['currentStage'] | ''>('');
 
   const filteredJobs = chaJobs.filter(j => {
     const matchStage = filterStage === 'ALL' || j.currentStage === filterStage;
@@ -64,6 +65,10 @@ export const ChaTrackerPage: React.FC = () => {
 
   // CHA1: Honest manual customs milestone recording (no fake ICEGATE API simulation)
   const handleManualCustomsUpdate = (job: ChaJob) => {
+    if (!manualStage) {
+      showToast('error', 'Select Customs Status', 'Choose a milestone stage from the dropdown before logging.');
+      return;
+    }
     const timeStr = formatSystemTimestamp();
     const nextStatus = manualIcegateNote.trim() || (manualStage === 'LEO' ? 'LEO Granted (Operator Logged from ICEGATE Receipt)' : manualStage === 'Loaded' ? 'Sailed / EGM Filed (Operator Logged)' : `${manualStage} (Operator Logged)`);
     updateChaJob(job.id, {
@@ -75,17 +80,19 @@ export const ChaTrackerPage: React.FC = () => {
       setSelectedJob(prev => prev ? { ...prev, currentStage: manualStage, lastCheckedIcegateAt: timeStr, icegateStatus: nextStatus } : null);
     }
     setManualIcegateNote('');
+    setManualStage('');
     showToast('success', 'CHA Milestone Logged', `SB ${job.shippingBillNumber} updated to ${manualStage} manually at ${timeStr}.`);
   };
 
   const handleCreateJob = (e: React.FormEvent) => {
     e.preventDefault();
     if (!shippingBillNumber.trim() || !chaName.trim() || !hblNumber.trim()) {
-      showToast('error', 'Missing CHA Fields', 'Shipping Bill No, CHA Agency, and HBL Number are required.');
+      showToast('error', 'Missing CHA Fields', 'Shipping Bill / BOE No, CHA Agency, and HBL Number are required.');
       return;
     }
     const newJob: ChaJob = {
       id: 'chajob-' + Date.now(),
+      direction,
       shipmentId: shipmentId.trim(),
       hblNumber: hblNumber.trim().toUpperCase(),
       chaId: 'cha-' + Date.now(),
@@ -96,9 +103,9 @@ export const ChaTrackerPage: React.FC = () => {
       dutyStatus: 'Exempted',
       dutyPaidAmountINR: 0,
       currentStage: 'SB Filed',
-      scheme,
+      scheme: direction === 'Import' ? 'None' : scheme,
       schemeReference: schemeReference.trim(),
-      boeType: boeType as any,
+      boeType,
       boeNumber: boeNumber.trim() || undefined,
       bondNumber: bondNumber.trim() || undefined,
       icegateStatus: 'SB Filed — Awaiting Appraisement / LEO',
@@ -257,6 +264,7 @@ export const ChaTrackerPage: React.FC = () => {
                 onChange={e => setManualStage(e.target.value as any)}
                 className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-xs text-[#F4EFE6]"
               >
+                <option value="" disabled>-- Select status --</option>
                 <option value="SB Filed">SB Filed</option>
                 <option value="Examined">Examined</option>
                 <option value="LEO">LEO Granted</option>
@@ -392,10 +400,10 @@ export const ChaTrackerPage: React.FC = () => {
 
                       <td className="p-3.5">
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-purple-950 text-purple-300 border border-purple-800 block w-fit">
-                          {job.scheme}
+                          {job.direction === 'Import' ? 'Import BOE' : job.scheme}
                         </span>
                         <span className="text-[10px] text-sky-300 font-mono block mt-1">
-                          {job.boeType || 'Home Consumption (Sec 46)'}
+                          {job.boeType || (job.direction === 'Import' ? 'Home Consumption (Sec 46)' : `${job.scheme === 'None' ? 'Free Export' : job.scheme} Shipping Bill`)}
                           {job.bondNumber ? ` · Bond ${job.bondNumber}` : ''}
                         </span>
                       </td>
@@ -416,6 +424,7 @@ export const ChaTrackerPage: React.FC = () => {
                         <div className="flex items-center justify-end gap-1.5">
                           <button
                             onClick={() => {
+                              setManualStage('');
                               setSelectedJob(job);
                               setViewParam(job.id || job.shippingBillNumber);
                             }}
@@ -528,28 +537,58 @@ export const ChaTrackerPage: React.FC = () => {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
-                  <label className="text-[#A8A299] block mb-1">Export Shipping Bill Category (CHA2):</label>
+                  <label className="text-[#A8A299] block mb-1">Customs Flow Direction:</label>
+                  <select
+                    value={direction}
+                    onChange={e => {
+                      const nextDir = e.target.value as 'Export' | 'Import';
+                      setDirection(nextDir);
+                      setBoeType(nextDir === 'Import' ? 'Home Consumption (Sec 46)' : 'RoDTEP Shipping Bill');
+                    }}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                  >
+                    <option value="Export">Export — Shipping Bill (ICEGATE)</option>
+                    <option value="Import">Import — Bill of Entry (Sec 46/68)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="text-[#A8A299] block mb-1">
+                    {direction === 'Import' ? 'Import Bill of Entry Type (Sec 46/68):' : 'Export Shipping Bill Type (CHA2):'}
+                  </label>
                   <select
                     value={boeType}
                     onChange={e => setBoeType(e.target.value)}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                   >
-                    <option value="Export Shipping Bill — RoDTEP / DBK">Export SB — RoDTEP / Duty Drawback</option>
-                    <option value="Free Export Shipping Bill">Free Export Shipping Bill (No Incentive)</option>
-                    <option value="Advance Auth / EPCG Shipping Bill">Export SB — Advance Auth / EPCG</option>
-                    <option value="EOU / SEZ Export Shipping Bill">EOU / SEZ Export Shipping Bill</option>
+                    {direction === 'Import' ? (
+                      <>
+                        <option value="Home Consumption (Sec 46)">Home Consumption (Sec 46)</option>
+                        <option value="Warehousing BOE (Into-Bond Sec 59)">Warehousing BOE (Into-Bond Sec 59)</option>
+                        <option value="Ex-Bond Clearance (Sec 68)">Ex-Bond Clearance (Sec 68)</option>
+                      </>
+                    ) : (
+                      <>
+                        <option value="RoDTEP Shipping Bill">RoDTEP Shipping Bill</option>
+                        <option value="Drawback (DBK) Shipping Bill">Duty Drawback (DBK) Shipping Bill</option>
+                        <option value="Free Export Shipping Bill">Free Export Shipping Bill</option>
+                        <option value="Advance Authorisation / DEEC SB">Advance Authorisation / DEEC SB</option>
+                        <option value="EPCG Shipping Bill">EPCG Shipping Bill</option>
+                        <option value="EOU / SEZ Shipping Bill">EOU / SEZ Shipping Bill</option>
+                        <option value="Jobbing Shipping Bill">Jobbing Shipping Bill</option>
+                      </>
+                    )}
                   </select>
                 </div>
-                <div>
-                  <label className="text-[#A8A299] block mb-1">Customs Port Code / LEO Ref:</label>
-                  <input
-                    type="text"
-                    value={boeNumber}
-                    onChange={e => setBoeNumber(e.target.value.toUpperCase())}
-                    placeholder="e.g. INMUN1 / LEO-98120"
-                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                  />
-                </div>
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Customs Port Code / LEO Ref:</label>
+                <input
+                  type="text"
+                  value={boeNumber}
+                  onChange={e => setBoeNumber(e.target.value.toUpperCase())}
+                  placeholder="e.g. INMUN1 / LEO-98120"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
               </div>
 
               <div>

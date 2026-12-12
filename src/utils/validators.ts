@@ -1,9 +1,4 @@
-/**
- * @license
- * MAPS NVOCC Pro — Industrial Input Format Validators & Checksum Verification
- * Implements exact validation rules, regex patterns, and check digit algorithms
- * according to the Testing Pack specification.
- */
+import { validateContainerNo } from '../lib/iso6346';
 
 // 1. GSTIN (15 chars: 2 state + 10 PAN + 1 entity + Z + 1 check digit)
 // Pattern: \d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]
@@ -178,37 +173,8 @@ export function validateISO6346(containerNo: string): {
     };
   }
 
-  const charValues: Record<string, number> = {
-    A: 10, B: 12, C: 13, D: 14, E: 15, F: 16, G: 17, H: 18, I: 19, J: 20,
-    K: 21, L: 23, M: 24, N: 25, O: 26, P: 27, Q: 28, R: 29, S: 30, T: 31,
-    U: 32, V: 34, W: 35, X: 36, Y: 37, Z: 38
-  };
-
-  let sum = 0;
-  for (let i = 0; i < 10; i++) {
-    const char = clean[i];
-    let val = 0;
-    if (char >= '0' && char <= '9') {
-      val = parseInt(char, 10);
-    } else if (charValues[char]) {
-      val = charValues[char];
-    } else {
-      return {
-        isValid: false,
-        message: 'Invalid characters in container number',
-        ownerCode,
-        equipmentCategory,
-        serialNumber,
-        checkDigit: actualCheck
-      };
-    }
-    sum += val * Math.pow(2, i);
-  }
-
-  let calculatedCheck = sum % 11;
-  if (calculatedCheck === 10) calculatedCheck = 0;
-
-  if (calculatedCheck === actualCheck) {
+  const res = validateContainerNo(clean);
+  if (res.valid) {
     return {
       isValid: true,
       message: 'Valid ISO 6346 Container Number',
@@ -217,17 +183,16 @@ export function validateISO6346(containerNo: string): {
       serialNumber,
       checkDigit: actualCheck
     };
-  } else {
-    return {
-      isValid: false,
-      expectedCheckDigit: calculatedCheck,
-      message: `Check digit mismatch! Expected '${calculatedCheck}', found '${actualCheck}'. (e.g. valid: ${clean.slice(0, 10)}${calculatedCheck})`,
-      ownerCode,
-      equipmentCategory,
-      serialNumber,
-      checkDigit: actualCheck
-    };
   }
+  return {
+    isValid: false,
+    expectedCheckDigit: res.expectedCheckDigit,
+    message: res.message,
+    ownerCode,
+    equipmentCategory,
+    serialNumber,
+    checkDigit: actualCheck
+  };
 }
 
 // 5. Seal No. (Alphanumeric, 6–15 chars)
@@ -446,5 +411,19 @@ export function validateAmount(val: number | string): { isValid: boolean; messag
     return { isValid: false, message: 'Amount must be a positive number' };
   }
   return { isValid: true, message: 'Valid positive amount' };
+}
+
+export function validateUPI(upi: string): { isValid: boolean; message: string } {
+  const clean = upi.trim().toLowerCase();
+  if (!clean) return { isValid: true, message: 'Optional' };
+  if (!/^[a-z0-9._-]{2,}@[a-z0-9.-]{2,}$/i.test(clean)) {
+    return { isValid: false, message: 'Invalid UPI ID format (expected name@bankhandle)' };
+  }
+  return { isValid: true, message: 'Valid UPI VPA' };
+}
+
+export function isPersonalMailbox(email: string): boolean {
+  const domain = email.trim().toLowerCase().split('@')[1] || '';
+  return ['gmail.com', 'yahoo.com', 'yahoo.in', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com'].includes(domain);
 }
 

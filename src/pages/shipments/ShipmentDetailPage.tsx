@@ -3,8 +3,11 @@ import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '../../utils/formatters';
-import { computeUnifiedShipmentPnL } from '../../utils/invoiceUtils';
+import { computeJobPnl, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
+import { computeDdStatus } from '../../lib/ddTariffs';
+import { daysBetween, getToday } from '../../lib/time';
+import { canViewFinancialMetrics } from '../../utils/rbac';
 import {
   ArrowLeft,
   Ship,
@@ -45,6 +48,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     igmRecords,
     vgmDeclarations,
     vendorBills,
+    invoices,
     documents,
     addDocument,
     communications,
@@ -52,6 +56,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     setActiveView,
     setViewParam,
     sendMessage,
+    addAuditLog,
     showToast,
     currentUser,
     auditLogs
@@ -68,12 +73,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
   
-  // Charge add state & ROE
+  // Charge add state & ROE (S7: Single job.roe initialized from shipment record)
   const [newChargeDesc, setNewChargeDesc] = useState('');
   const [newChargeAmount, setNewChargeAmount] = useState<number>(0);
   const [newChargeCurrency, setNewChargeCurrency] = useState<'INR' | 'USD'>('USD');
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
-  const [jobRoe, setJobRoe] = useState<number>(84.25);
+  const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment));
   const [manualSbNo, setManualSbNo] = useState('');
   const [manualLeoDate, setManualLeoDate] = useState(() => getSystemDate().toISOString().slice(0, 10));
   const [docCategoryUpload, setDocCategoryUpload] = useState<'Commercial Invoice' | 'Packing List' | 'Shipping Bill' | 'VGM Certificate' | 'HBL' | 'Customs LEO'>('Commercial Invoice');
@@ -120,7 +125,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   const shipmentDocuments = documents.filter(d => d.shipmentId === shipment.id);
   const shipmentComms = communications.filter(c => c.shipmentId === shipment.id || (shipment.hblNo && c.shipmentId === shipment.hblNo));
-  const unifiedPnl = computeUnifiedShipmentPnL(shipment, vendorBills);
+  const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills);
 
   // Unified status progress pipeline (S3: covers sailed & transhipment consistently)
   const stages = [
@@ -166,11 +171,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       }
     }
 
-    // 3. Impossible Lifecycle Transition Gate (A-20 & T-27): Block DELIVERED while ETA is in the future
+    // 3. Impossible Lifecycle Transition Gate (A-20, T-27, AL3):
+    // Block DELIVERED while ETA is in the future, and block DISCHARGED/DELIVERED before ATD (or ETD if ATD unset).
+    const today = getToday();
+    const depRef = shipment.atd || shipment.etd;
+    if ((newStatus === 'discharged' || newStatus === 'delivered') && depRef) {
+      if (daysBetween(today, depRef) > 0) {
+        const msg = `Lifecycle Transition Blocked (AL3): Shipment ${shipment.id} departure (${depRef}) has not occurred yet. Cannot mark "${newStatus}" before ATD.`;
+        setLeoAlert(msg);
+        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark ${newStatus} before vessel departure (${depRef}).`);
+        return;
+      }
+    }
     if (newStatus === 'delivered' && shipment.eta) {
       const etaDate = parseStandardDate(shipment.eta);
-      const today = getSystemDate();
-      if (etaDate && etaDate.getTime() > today.getTime() + 86400000) {
+      if (etaDate && !isNaN(etaDate.getTime()) && daysBetween(today, etaDate) > 1) {
         const msg = `Lifecycle Transition Blocked (T-27): Shipment ${shipment.id} has future ETA (${shipment.eta}). Cannot mark DELIVERED before vessel arrival.`;
         setLeoAlert(msg);
         showToast('error', 'Impossible Lifecycle Transition', `Cannot mark DELIVERED while ETA (${shipment.eta}) is in the future.`);
@@ -227,28 +242,28 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     setActivePrintDoc({
       type: 'MANIFEST',
       data: {
-        containerNumber: shipment.containers[0]?.containerNumber || 'MSKU2345619',
+        containerNumber: shipment.containers[0]?.containerNumber || '',
         vessel: `${shipment.vesselName} ${shipment.voyageNumber}`,
         voyage: shipment.voyageNumber,
         portOfLoading: `${shipment.polName} (${shipment.polCode})`,
         portOfDischarge: `${shipment.podName} (${shipment.podCode})`,
-        seal: shipment.containers[0]?.sealNumber || 'KL789412',
-        utilization: '100% (FCL 40HC)',
+        seal: shipment.containers[0]?.sealNumber || '',
+        utilization: '100%',
         totalWeight: `${shipment.grossWeight.toLocaleString()} KG`,
         totalCbm: `${shipment.volumeCbm.toFixed(1)} CBM`,
-        mblNumber: shipment.mblNo || 'MAEUMUN92890',
-        egmNumber: 'EGM-MSC-437W-2026-0928',
-        sailedDate: '2026-10-20',
+        mblNumber: shipment.mblNo || '',
+        egmNumber: shipment.egmNumber || '',
+        sailedDate: shipment.atd || shipment.etd || '',
         hbls: [
           {
-            hbl: shipment.hblNo || 'MAPS-HBL-246483-01',
+            hbl: shipment.hblNo || '',
             shipper: shipment.shipperName,
             cbm: shipment.volumeCbm,
             weight: shipment.grossWeight,
             pkgs: `${shipment.packagesCount} ${shipment.packageType}`,
             dest: shipment.placeOfDelivery,
-            leoDate: shipment.leoDate || '2026-10-19',
-            sbNo: shipment.shippingBillNo || '7891234'
+            leoDate: shipment.leoDate || '',
+            sbNo: shipment.shippingBillNo || ''
           }
         ]
       }
@@ -614,7 +629,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <p className="text-[10px] text-zinc-400">Destination: {shipment.consigneeCountry}</p>
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
-              <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Notify Party (S9):</span>
+              <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Notify Party:</span>
               <p className="font-semibold text-sky-300">{shipment.notifyPartyName || 'SAME AS CONSIGNEE'}</p>
               {shipment.notifyPartyAddress && <p className="text-[#A8A299] text-[10px]">{shipment.notifyPartyAddress}</p>}
             </div>
@@ -717,7 +732,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </div>
           </div>
 
-          {/* Financial Snapshot */}
+          {/* Financial Snapshot (RB2: hidden from Sales & Operations roles) */}
+          {canViewFinancialMetrics(currentUser.role) && (
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
             <span className="font-bold text-[#E88B2A] uppercase tracking-wider block text-[11px] pb-1 border-b border-[#1C2D4A]">
               Financial Margin Snapshot
@@ -737,6 +753,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </div>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -745,78 +762,103 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         <div className="space-y-4 text-xs">
           {/* Container Control Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {/* Widget 1: Live D&D Meter */}
-            <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-4 bg-gradient-to-br from-[#0F1D33] to-amber-950/20 shadow-sm">
-              <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-                <span className="font-bold text-xs uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
-                  <Clock className="w-3.5 h-3.5 text-[#E88B2A]" />
-                  Demurrage & Detention Clock
-                </span>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-900/60 text-amber-200 border border-amber-700/50">
-                  {shipment.containers[0]?.freeTimeDays || 7} Days Free
-                </span>
-              </div>
-              <div className="mt-3 flex items-center justify-between">
-                <div>
-                  <div className="text-2xl font-bold font-mono text-[#F4EFE6]">
-                    {shipment.containers[0]?.freeTimeDays ? `${shipment.containers[0].freeTimeDays}d Left` : 'Active'}
+            {/* Widget 1: Live D&D Meter (Single Tariff Source dd_tariffs) */}
+            {(() => {
+              const primaryCntr = shipment.containers[0];
+              const startDateRef =
+                shipment.jobType === 'Import'
+                  ? (shipment.gateOutDate || shipment.eta)
+                  : (shipment.emptyPickupDate || primaryCntr?.freeTimeStart || shipment.cyCutoff || shipment.etd);
+              const dd = computeDdStatus({
+                lineOrScac: shipment.carrierScac || shipment.carrierName,
+                portCode: shipment.podCode || shipment.polCode,
+                equipmentType: primaryCntr?.equipmentType,
+                startDate: startDateRef,
+                expiryDateOverride: primaryCntr?.freeTimeExpiry || null,
+                freeDaysOverride: shipment.freeDaysQty || primaryCntr?.freeTimeDays,
+              });
+              return (
+                <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-4 bg-gradient-to-br from-[#0F1D33] to-amber-950/20 shadow-sm">
+                  <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+                    <span className="font-bold text-xs uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                      <Clock className="w-3.5 h-3.5 text-[#E88B2A]" />
+                      Demurrage &amp; Detention Clock
+                    </span>
+                    <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                      dd.status === 'CRITICAL'
+                        ? 'bg-rose-950/70 text-rose-300 border-rose-700'
+                        : dd.status === 'WATCH'
+                        ? 'bg-amber-900/60 text-amber-200 border-amber-700/50'
+                        : 'bg-emerald-950/60 text-emerald-300 border-emerald-800'
+                    }`}>
+                      {dd.freeDays} Days Free
+                    </span>
                   </div>
-                  <p className="text-[11px] text-[#A8A299] mt-0.5">
-                    Expiry: <strong className="text-[#F4EFE6]">{shipment.containers[0]?.freeTimeExpiry || formatDateStandard(addDays(getSystemDate(), 7)).replace(/-/g, ' ')}</strong>
-                  </p>
-                </div>
-                <div className="text-right font-mono">
-                  <span className="text-[10px] text-[#A8A299] block font-sans">Current Daily Rate</span>
-                  <span className="text-sm font-bold text-rose-300">
-                    {formatINR(shipment.containers[0]?.demurragePerDay || 4500)} / day
-                  </span>
-                </div>
-              </div>
+                  <div className="mt-3 flex items-center justify-between">
+                    <div>
+                      <div className={`text-2xl font-bold font-mono ${dd.daysRemaining < 0 ? 'text-rose-400' : 'text-[#F4EFE6]'}`}>
+                        {dd.statusText}
+                      </div>
+                      <p className="text-[11px] text-[#A8A299] mt-0.5">
+                        Expiry: <strong className="text-[#F4EFE6]">{dd.expiryDateFormatted}</strong>
+                      </p>
+                    </div>
+                    <div className="text-right font-mono">
+                      <span className="text-[10px] text-[#A8A299] block font-sans">Current Daily Rate</span>
+                      <span className="text-sm font-bold text-rose-300">
+                        {formatINR(dd.currentDailyRateINR)} / day
+                      </span>
+                    </div>
+                  </div>
 
-              {/* Tariff Tier Ladder */}
-              <div className="mt-3 pt-2.5 border-t border-[#1C2D4A] grid grid-cols-3 gap-1 text-[10px] text-center font-mono">
-                <div className="bg-[#16263F] p-1.5 rounded border border-[#26395A]">
-                  <span className="text-emerald-400 font-bold block">Days 1–7</span>
-                  <span className="text-[#A8A299]">FREE</span>
+                  {/* Tariff Tier Ladder from dd_tariffs */}
+                  <div className="mt-3 pt-2.5 border-t border-[#1C2D4A] grid grid-cols-3 gap-1 text-[10px] text-center font-mono">
+                    {dd.slabs.map((slab, idx) => (
+                      <div key={slab.label} className="bg-[#16263F] p-1.5 rounded border border-[#26395A]">
+                        <span className={`${idx === 0 ? 'text-emerald-400' : idx === 1 ? 'text-amber-400' : 'text-rose-400'} font-bold block`}>
+                          {slab.label}
+                        </span>
+                        <span className="text-[#A8A299]">
+                          {slab.rateINRPerDay === 0 ? 'FREE' : `₹${slab.rateINRPerDay.toLocaleString('en-IN')}/d`}
+                        </span>
+                      </div>
+                    ))}
+                  </div>
                 </div>
-                <div className="bg-[#16263F] p-1.5 rounded border border-[#26395A]">
-                  <span className="text-amber-400 font-bold block">Days 8–14</span>
-                  <span className="text-[#A8A299]">₹3,500/d</span>
-                </div>
-                <div className="bg-[#16263F] p-1.5 rounded border border-[#26395A]">
-                  <span className="text-rose-400 font-bold block">Days 15+</span>
-                  <span className="text-[#A8A299]">₹7,000/d</span>
-                </div>
-              </div>
-            </div>
+              );
+            })()}
 
             {/* Widget 2: CFS Gate-In & Terminal Status */}
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm">
               <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
                 <span className="font-bold text-xs uppercase tracking-wider text-[#F4EFE6] flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-sky-400" />
-                  CFS Gate-In & Terminal Logistics
+                  CFS Gate-In &amp; Terminal Logistics
                 </span>
-                <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-emerald-950 text-emerald-400 border border-emerald-800">
-                  Gate-In Cleared
+                <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${
+                  shipment.eirNumber || shipment.cfsGateInDate
+                    ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
+                    : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                }`}>
+                  {shipment.eirNumber || shipment.cfsGateInDate ? 'Gate-In Recorded' : 'Pending Gate-In'}
                 </span>
               </div>
               <div className="mt-3 space-y-2">
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Designated CFS:</span>
-                  <span className="font-semibold text-[#F4EFE6]">Seabird Marine CFS, Mundra</span>
+                  <span className="font-semibold text-[#F4EFE6]">{shipment.cfsName || shipment.polName || '—'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Gate-In Timestamp:</span>
-                  <span className="font-mono text-[#F4EFE6]">{shipment.events[0]?.timestamp || formatSystemTimestamp()} IST</span>
+                  <span className="font-mono text-[#F4EFE6]">{shipment.cfsGateInDate || '— (Not Recorded)'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Interchange (EIR) #:</span>
-                  <span className="font-mono text-[#E88B2A]">EIR-MUN-2026-98124</span>
+                  <span className="font-mono text-[#E88B2A]">{shipment.eirNumber || '—'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Terminal Berth:</span>
-                  <span className="text-[#F4EFE6]">APSEZ MICT Terminal (Berth 2)</span>
+                  <span className="text-[#F4EFE6]">{shipment.terminalBerth || '—'}</span>
                 </div>
               </div>
             </div>
@@ -826,30 +868,32 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
                 <span className="font-bold text-xs uppercase tracking-wider text-[#F4EFE6] flex items-center gap-1.5">
                   <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                  Deposit & Empty Return Control
+                  Deposit &amp; Empty Return Control
                 </span>
                 <span className="px-1.5 py-0.2 rounded text-[10px] font-bold bg-sky-950 text-sky-300 border border-sky-800">
-                  Refundable
+                  {shipment.depositRef ? 'Recorded' : 'Not Required / Pending'}
                 </span>
               </div>
               <div className="mt-3 space-y-2">
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Security Deposit:</span>
-                  <span className="font-mono font-bold text-[#F4EFE6]">₹50,000 / Box</span>
+                  <span className="font-mono font-bold text-[#F4EFE6]">
+                    {shipment.depositAmountINR ? `${formatINR(shipment.depositAmountINR)} / Box` : '—'}
+                  </span>
                 </div>
                 <div className="flex justify-between">
-                  <span className="text-[#A8A299]">Deposit Status:</span>
-                  <span className="text-emerald-400 font-semibold flex items-center gap-1">
-                    <CheckCircle2 className="w-3 h-3" /> Deposited (HDFC Ref #7721)
+                  <span className="text-[#A8A299]">Deposit Ref:</span>
+                  <span className="text-[#F4EFE6] font-semibold">
+                    {shipment.depositRef || '—'}
                   </span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Designated Empty Yard:</span>
-                  <span className="text-[#F4EFE6]">Gateway Distriparks Yard, Mundra</span>
+                  <span className="text-[#F4EFE6]">{shipment.emptyReturnYard || '—'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Return Cutoff Date:</span>
-                  <span className="font-mono text-amber-300">{formatDateStandard(addDays(getSystemDate(), 9)).replace(/-/g, ' ')}, 18:00</span>
+                  <span className="font-mono text-amber-300">{shipment.emptyReturnCutoff || '—'}</span>
                 </div>
               </div>
             </div>
@@ -1062,12 +1106,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <span className="font-bold text-sm text-[#F4EFE6] block">
                 Shipment Revenue, Booked Vendor Costs &amp; True Margin
               </span>
-              <span className="text-[10px] text-[#A8A299]">
-                Revenue: {formatINR(unifiedPnl.totalRevenueINR)} • Effective Cost (Planned/Actual): {formatINR(unifiedPnl.effectiveCostINR)} ({jobBills.length} bills: {formatINR(unifiedPnl.actualBilledCostINR)})
-              </span>
+              {canViewFinancialMetrics(currentUser.role) && (
+                <span className="text-[10px] text-[#A8A299]">
+                  Revenue: {formatINR(unifiedPnl.totalRevenueINR)} • Effective Cost (Planned/Actual): {formatINR(unifiedPnl.effectiveCostINR)} ({jobBills.length} bills: {formatINR(unifiedPnl.actualBilledCostINR)})
+                </span>
+              )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
-              <label className="flex items-center gap-1 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] font-mono">
+              <div className="flex items-center gap-1 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] font-mono">
                 <span className="text-[#A8A299]">USD ROE ₹</span>
                 <input
                   type="number"
@@ -1076,17 +1122,42 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   onChange={e => setJobRoe(Number(e.target.value) || 84.25)}
                   className="w-16 bg-transparent text-[#F4EFE6] text-right focus:outline-none"
                 />
-              </label>
-              <span className={`font-mono font-bold text-sm ${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                True Margin: {formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)
-              </span>
-              <button
-                type="button"
-                onClick={() => setActiveView('payables')}
-                className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#E88B2A] border border-[#26395A] font-semibold text-[11px]"
-              >
-                + Book Vendor Bill
-              </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const prevRoe = getEffectiveJobRoe(shipment);
+                    const updatedCharges = (shipment.charges || []).map(ch =>
+                      String(ch.currency || 'INR').toUpperCase() === 'USD'
+                        ? { ...ch, rate: jobRoe, amountInINR: Math.round(ch.amount * jobRoe) }
+                        : ch
+                    );
+                    updateShipment(shipment.id, {
+                      roe: jobRoe,
+                      roeDate: formatDateStandard(getSystemDate()),
+                      charges: updatedCharges,
+                    });
+                    addAuditLog('Updated Job ROE', 'Shipments', shipment.id, `Updated USD/INR ROE from ${prevRoe} to ${jobRoe}`);
+                    showToast('success', 'Job ROE Updated', `Applied ROE ₹${jobRoe.toFixed(2)} across all USD charge lines.`);
+                  }}
+                  className="ml-1 px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628] font-sans font-bold text-[10px]"
+                >
+                  Apply ROE
+                </button>
+              </div>
+              {canViewFinancialMetrics(currentUser.role) && (
+                <>
+                  <span className={`font-mono font-bold text-sm ${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    True Margin: {formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => setActiveView('payables')}
+                    className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#E88B2A] border border-[#26395A] font-semibold text-[11px]"
+                  >
+                    + Book Vendor Bill
+                  </button>
+                </>
+              )}
             </div>
           </div>
 
@@ -1151,7 +1222,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </button>
           </div>
 
-          {/* Charges Table */}
+          {/* Charges Table (S7: USD lines strictly converted using job.roe) */}
           <table className="w-full text-left border border-[#26395A] rounded-lg overflow-hidden">
             <thead className="bg-[#16263F] text-[#A8A299] font-semibold">
               <tr>
@@ -1159,25 +1230,69 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <th className="p-3">Category</th>
                 <th className="p-3">Currency</th>
                 <th className="p-3 text-right">Amount</th>
+                <th className="p-3 text-right">ROE</th>
                 <th className="p-3 text-right">Amount (INR)</th>
                 <th className="p-3">Payment Term</th>
                 <th className="p-3">Status</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
-              {shipment.charges.map(chg => (
+              {shipment.charges.map(chg => {
+                const isUsd = String(chg.currency || 'INR').toUpperCase() === 'USD';
+                const effRoe = unifiedPnl.roe;
+                const liveInr = isUsd ? Math.round(chg.amount * effRoe) : chg.amountInINR;
+                return (
                 <tr key={chg.id} className="hover:bg-[#16263F]/40">
                   <td className="p-3 font-sans font-medium text-[#F4EFE6]">{chg.chargeName}</td>
                   <td className="p-3 font-sans text-zinc-400">{chg.category}</td>
                   <td className="p-3">{chg.currency}</td>
                   <td className="p-3 text-right font-bold text-[#F4EFE6]">{chg.amount.toLocaleString()}</td>
-                  <td className="p-3 text-right text-emerald-400 font-bold">{formatINR(chg.amountInINR)}</td>
+                  <td className="p-3 text-right text-[#A8A299]">{isUsd ? effRoe.toFixed(2) : '1.00'}</td>
+                  <td className="p-3 text-right text-emerald-400 font-bold">{formatINR(liveInr)}</td>
                   <td className="p-3 font-sans text-zinc-300">{chg.paymentTerm}</td>
                   <td className="p-3 font-sans capitalize text-[#E88B2A]">{chg.status}</td>
                 </tr>
-              ))}
+                );
+              })}
             </tbody>
           </table>
+
+          {/* Per-Head P&L Breakdown: Actual vs Estimate per head (S4, S5, Q3, R1) */}
+          {canViewFinancialMetrics(currentUser.role) && unifiedPnl.heads.length > 0 && (
+            <div className="p-3 rounded-lg bg-[#16263F]/70 border border-[#26395A] space-y-2">
+              <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">
+                Per-Head Job P&amp;L Breakdown (ROE ₹{unifiedPnl.roe.toFixed(2)} · Source: Actual vs Estimate)
+              </span>
+              <table className="w-full text-left font-mono text-[11px]">
+                <thead className="text-[#A8A299] border-b border-[#26395A] font-sans text-[10px] uppercase">
+                  <tr>
+                    <th className="py-1.5 px-2">Charge Head</th>
+                    <th className="py-1.5 px-2 text-right">Sell (INR)</th>
+                    <th className="py-1.5 px-2 text-right">Cost (INR)</th>
+                    <th className="py-1.5 px-2 text-center">Cost Source</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#1C2D4A]">
+                  {unifiedPnl.heads.map(h => (
+                    <tr key={h.head}>
+                      <td className="py-1.5 px-2 font-sans text-[#F4EFE6]">{h.head}</td>
+                      <td className="py-1.5 px-2 text-right text-sky-300">{formatINR(h.effectiveSellINR)}</td>
+                      <td className="py-1.5 px-2 text-right text-amber-300">{formatINR(h.effectiveCostINR)}</td>
+                      <td className="py-1.5 px-2 text-center font-sans">
+                        <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
+                          h.costSource === 'Actual'
+                            ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                            : 'bg-[#0F1D33] text-[#A8A299] border border-[#26395A]'
+                        }`}>
+                          {h.costSource}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
         </div>
         );
       })()}
@@ -1253,10 +1368,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           })),
           {
             id: 'base-aud-1',
-            timestamp: shipment.createdDate || '15 Oct 2026 10:15',
+            timestamp: shipment.createdDate || formatSystemTimestamp(),
             user: shipment.assignedTo || 'Operations Head',
             actionType: 'BOOKING',
-            details: `Created shipment ${shipment.id} (${shipment.polCode} → ${shipment.podCode}) · Seal verified`,
+            details: `Created shipment ${shipment.id} (${shipment.polCode} → ${shipment.podCode})`,
           },
         ];
 
