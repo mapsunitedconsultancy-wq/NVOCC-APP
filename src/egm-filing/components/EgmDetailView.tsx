@@ -11,6 +11,7 @@ import {
   AlertTriangle
 } from 'lucide-react';
 import { EgmFiling, EgmConsignmentDetail } from '../types';
+import { getSailedDaysAgoLabel } from '../utils/icegateExport';
 
 interface EgmDetailViewProps {
   filing: EgmFiling;
@@ -67,7 +68,7 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
             </div>
             <p className="text-xs text-[#A8A299] mt-0.5">
               POL: <strong className="text-[#F4EFE6]">{filing.pol}</strong> &bull; POD:{' '}
-              <strong className="text-[#F4EFE6]">{filing.pod}</strong> &bull; Sailed: {filing.sailedDate} &bull; Deadline:{' '}
+              <strong className="text-[#F4EFE6]">{filing.pod}</strong> &bull; Sailed: {filing.sailedDate} ({getSailedDaysAgoLabel(filing.sailedDate).label}) &bull; Deadline:{' '}
               <span className="text-rose-400 font-bold">{filing.filingDeadline}</span>
             </p>
           </div>

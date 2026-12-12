@@ -2,6 +2,7 @@ import React from 'react';
 import { Search, ChevronRight, Download, Clock, AlertTriangle, CheckCircle2, RefreshCw } from 'lucide-react';
 import { EgmFiling } from '../types';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { getSailedDaysAgoLabel } from '../utils/icegateExport';
 
 interface EgmManifestListProps {
   filings: EgmFiling[];
@@ -111,7 +112,10 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
                   </td>
 
                   <td className="p-3.5 font-mono text-[#A8A299]">
-                    {filing.sailedDate}
+                    <span className="block text-[#F4EFE6]">{filing.sailedDate}</span>
+                    <span className="text-[10px] font-sans text-[#A8A299] block">
+                      {getSailedDaysAgoLabel(filing.sailedDate).label}
+                    </span>
                   </td>
 
                   <td className="p-3.5 font-mono">

@@ -8,6 +8,7 @@ import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFiel
 import { resolveDgFlashPoint, resolveDgHandlingNote } from '../../lib/dgMaster';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize } from '../../utils/equipmentMaster';
+import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -2169,7 +2170,7 @@ export const PrintModal: React.FC = () => {
               const effShipToCountry = data.shipToCountry || linkedConsigneeParty?.country || '—';
 
               const items: any[] = Array.isArray(data.lineItems) ? data.lineItems : [];
-              const fxRate = Number(data.exchangeRate || 84.25);
+              const fxRate = Number(data.exchangeRate || DEFAULT_SYSTEM_ROE);
               const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
               const dueDateLabel = data.dueDate ? formatDateStandard(data.dueDate) : '—';
               const fxRefDateLabel = data.exchangeRateRefDate ? formatDateStandard(data.exchangeRateRefDate) : invDateLabel;
@@ -2807,7 +2808,7 @@ export const PrintModal: React.FC = () => {
                     </div>
                     <div className="bg-zinc-50 border-t border-zinc-300 p-2.5 flex flex-wrap justify-between items-center gap-2 text-[10.5px]">
                       <div className="font-mono text-zinc-600">
-                        FX Ref: USD=₹{data.fxRates?.USD || 84.25} &bull; EUR=₹{data.fxRates?.EUR || 91.4} &bull; AED=₹{data.fxRates?.AED || 22.95}
+                        FX Ref: USD=₹{data.fxRates?.USD || DEFAULT_FX_RATES.USD} &bull; EUR=₹{data.fxRates?.EUR || DEFAULT_FX_RATES.EUR} &bull; AED=₹{data.fxRates?.AED || DEFAULT_FX_RATES.AED}
                       </div>
                       <div className="font-bold text-zinc-950 font-mono text-sm">
                         Total Estimated Offer (INR Eqv.): <span className="text-amber-700">{formatINR(data.totalPriceINR)}</span>

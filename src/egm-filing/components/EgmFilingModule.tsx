@@ -16,6 +16,7 @@ import { EgmDetailView } from './EgmDetailView';
 import { IemLodgmentModal } from './IemLodgmentModal';
 import { SupplementaryAmendmentModal } from './SupplementaryAmendmentModal';
 import { NewManifestModal } from './NewManifestModal';
+import { getSailedDaysAgoLabel } from '../utils/icegateExport';
 
 export interface EgmFilingModuleProps {
   initialFilings?: EgmFiling[];
@@ -126,7 +127,19 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
             </span>
           </div>
           <span className="text-2xl font-black text-[#F4EFE6] font-mono">{pendingCount}</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">Sailed within last 7 days</span>
+          {(() => {
+            const recent7d = filteredFilings.filter(f => f.status === 'Draft' && getSailedDaysAgoLabel(f.sailedDate).withinLast7Days).length;
+            const olderPending = Math.max(0, pendingCount - recent7d);
+            return (
+              <span className="text-[11px] text-[#A8A299] block mt-1">
+                {pendingCount === 0
+                  ? 'No pending EGM filings'
+                  : recent7d === pendingCount
+                  ? 'All sailed within 7-day statutory window'
+                  : `${recent7d} sailed within last 7 days • ${olderPending} older (>7d)`}
+              </span>
+            );
+          })()}
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">

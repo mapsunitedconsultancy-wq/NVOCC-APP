@@ -6,13 +6,9 @@ import {
   SalesQuotation,
 } from '../types/v4Types';
 import { MOCK_PORTS } from '../data/mockData';
+import { DEFAULT_FX_RATES } from '../lib/jobPnl';
 
-export const DEFAULT_FX_RATES: Record<QuotationCurrency, number> = {
-  INR: 1,
-  USD: 84.25,
-  EUR: 91.4,
-  AED: 22.95,
-};
+export { DEFAULT_FX_RATES };
 
 export const QUOTATION_EQUIPMENT_TYPES = [
   "20'GP",
@@ -82,10 +78,41 @@ export function calculateTransitDays(etd?: string, eta?: string): number {
   return Math.round((end - start) / 86400000);
 }
 
+import { parseStandardDate } from './systemClock';
+
 export function isQuoteExpired(validTill?: string, todayIso?: string): boolean {
   if (!validTill) return false;
-  const ref = todayIso || new Date().toISOString().slice(0, 10);
-  return validTill < ref;
+  const parsedValid = parseStandardDate(validTill);
+  const parsedRef = todayIso ? parseStandardDate(todayIso) : new Date();
+  if (isNaN(parsedValid.getTime()) || isNaN(parsedRef.getTime())) {
+    const ref = todayIso || new Date().toISOString().slice(0, 10);
+    return validTill < ref;
+  }
+  const uValid = Date.UTC(parsedValid.getFullYear(), parsedValid.getMonth(), parsedValid.getDate());
+  const uRef = Date.UTC(parsedRef.getFullYear(), parsedRef.getMonth(), parsedRef.getDate());
+  return uValid < uRef;
+}
+
+export function normalizeQuoteValidity(
+  issueDate?: string,
+  validTill?: string,
+  validityDays: number = 14
+): string {
+  const base = issueDate ? parseStandardDate(issueDate) : new Date();
+  const baseDate = isNaN(base.getTime()) ? new Date() : base;
+  if (validTill) {
+    const parsedValid = parseStandardDate(validTill);
+    if (!isNaN(parsedValid.getTime())) {
+      const uBase = Date.UTC(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate());
+      const uValid = Date.UTC(parsedValid.getFullYear(), parsedValid.getMonth(), parsedValid.getDate());
+      if (uValid >= uBase) return validTill;
+    }
+  }
+  const computed = new Date(baseDate.getFullYear(), baseDate.getMonth(), baseDate.getDate() + Math.max(1, validityDays));
+  const y = computed.getFullYear();
+  const m = String(computed.getMonth() + 1).padStart(2, '0');
+  const d = String(computed.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
 }
 
 export function validateCbmAgainstContainers(
@@ -138,7 +165,7 @@ export const BUILTIN_LANE_TEMPLATES: LaneChargeTemplate[] = [
       { code: 'BAF', description: 'Bunker Adjustment Factor', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 180, rate: 220, paymentTerm: 'Prepaid' },
       { code: 'LSS', description: 'Low Sulphur Surcharge', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 70, rate: 90, paymentTerm: 'Prepaid' },
       { code: 'ISPS', description: 'ISPS Security Surcharge', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 15, rate: 25, paymentTerm: 'Prepaid' },
-      { code: 'THC-O', description: 'Origin THC (Mundra APSEZ)', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 13200, rate: 15500, paymentTerm: 'Prepaid' },
+      { code: 'THC-O', description: 'Origin THC (INMUN)', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 13200, rate: 15500, paymentTerm: 'Prepaid' },
       { code: 'DOC', description: 'HBL Issuance & EDI Filing', basis: 'Per BL', qty: 1, currency: 'INR', buyRate: 1200, rate: 4500, paymentTerm: 'Prepaid' },
       { code: 'SEAL', description: 'Bolt Seal & Gate Handling', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 450, rate: 1200, paymentTerm: 'Prepaid' },
       { code: 'VGM', description: 'SOLAS VGM Declaration Admin', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 900, rate: 2000, paymentTerm: 'Prepaid' },
@@ -151,7 +178,7 @@ export const BUILTIN_LANE_TEMPLATES: LaneChargeTemplate[] = [
       { code: 'OFT', description: 'Ocean Freight (INMUN → AEJEA)', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 540, rate: 690, paymentTerm: 'Prepaid' },
       { code: 'BAF', description: 'Gulf Bunker Surcharge', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 65, rate: 90, paymentTerm: 'Prepaid' },
       { code: 'ISPS', description: 'ISPS Port Security', basis: 'Per Container', qty: 1, currency: 'USD', buyRate: 12, rate: 20, paymentTerm: 'Prepaid' },
-      { code: 'THC-O', description: 'Origin THC (Mundra)', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 9800, rate: 11800, paymentTerm: 'Prepaid' },
+      { code: 'THC-O', description: 'Origin THC (INMUN)', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 9800, rate: 11800, paymentTerm: 'Prepaid' },
       { code: 'DOC', description: 'Bill of Lading & Telex Release', basis: 'Per BL', qty: 1, currency: 'INR', buyRate: 950, rate: 3500, paymentTerm: 'Prepaid' },
       { code: 'VGM', description: 'SOLAS VGM Admin Fee', basis: 'Per Container', qty: 1, currency: 'INR', buyRate: 850, rate: 1800, paymentTerm: 'Prepaid' },
     ],

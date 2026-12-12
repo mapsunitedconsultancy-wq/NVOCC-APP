@@ -46,8 +46,11 @@ import {
   getSystemDateISO,
   addDays,
   getSystemDate,
-  evaluateContainerRisk
+  parseStandardDate
 } from '../utils/systemClock';
+import { computeDnD } from '../lib/ddTariffs';
+import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
+import { getNow, getToday } from '../lib/time';
 import {
   EgmFiling,
   IgmRecord,
@@ -136,7 +139,7 @@ import {
 import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
 import { getViewForPath, getPathForView } from '../utils/router';
 import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
-import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord } from '../utils/invoiceUtils';
+import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
   writeFirmIdentityBackup,
@@ -1485,23 +1488,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return local ? JSON.parse(local) : MOCK_COMMUNICATIONS;
   });
 
-  // Container Control State (Module 16) — always re-evaluate live clock & migrate stale Oct-2026 seed expiries
+  // Container Control State (Module 16) — always re-evaluate live via single canonical computeDnD
   const [managedContainers, setManagedContainers] = useState<ManagedContainer[]>(() => {
     try {
       const local = localStorage.getItem('maps_managed_containers_v2');
       if (local) {
         const parsed: ManagedContainer[] = JSON.parse(local);
         return parsed.map(c => {
-          if (/^2026-(09|10)-/.test(c.freeTimeEnd || '')) {
+          if (/^\d{4}-(09|10)-/.test(c.freeTimeEnd || '')) {
             const freshSeed = MOCK_MANAGED_CONTAINERS.find(m => m.id === c.id || m.containerNumber === c.containerNumber);
             if (freshSeed) return freshSeed;
           }
-          const isClosed = c.currentStage === 'DELIVERED' || c.currentStage === 'EMPTY RETURNED';
-          const liveRisk = evaluateContainerRisk(c.freeTimeEnd);
+          const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c] });
           return {
             ...c,
-            freeTimeHoursRemaining: isClosed ? 0 : liveRisk.remainingHours,
-            riskLevel: isClosed ? 'Safe' : liveRisk.riskLevel,
+            freeTimeDays: dd.freeDays,
+            freeTimeEnd: dd.expiryDateISO,
+            demurragePerDayINR: dd.currentDailyRateINR,
+            freeTimeHoursRemaining: dd.hoursRemaining,
+            riskLevel: dd.riskLevel,
+            totalDemurrageAccruedINR: dd.accruedChargesINR,
           };
         });
       }
@@ -1929,8 +1935,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addInvoice = (invoice: Invoice) => {
     const normalized = normalizeInvoiceRecord(invoice);
-    setInvoices(prev => [normalized, ...prev]);
+    if (normalized.invoiceType !== 'Credit Note') {
+      const gstCheck = validateInvoiceGstOverrides(
+        normalized.lineItems || [],
+        chargeMaster,
+        Boolean(normalized.isExport),
+        'PER_LINE'
+      );
+      if (gstCheck.missingReasons.length > 0) {
+        const first = gstCheck.missingReasons[0];
+        showToast(
+          'error',
+          'GST Override Reason Required',
+          `Line "${first.description}" uses ${first.actualRate}% GST (Charge Master expects ${first.expectedRate}%). Enter an override reason.`
+        );
+        return;
+      }
+      if (gstCheck.approvedOverrides.length > 0) {
+        const overrideSummary = gstCheck.approvedOverrides
+          .map(e => `${e.description} (${e.actualRate}% vs CM ${e.expectedRate}%: ${e.reason})`)
+          .join('; ');
+        addAuditLog('GST Rate Override', 'Invoicing', normalized.invoiceNumber, overrideSummary);
+      }
+    }
+    const nextInvoices = [normalized, ...invoices];
+    setInvoices(nextInvoices);
     addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
+
+    const linkedJob = normalized.shipmentId ? shipments.find(s => s.id === normalized.shipmentId) : undefined;
+    if (linkedJob) {
+      const revCheck = computeInvoiceVsPlannedRevenue(linkedJob, nextInvoices);
+      if (revCheck.exceeds105Pct) {
+        const msg = `Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%).`;
+        addAuditLog('Revenue Variance >105%', 'Invoicing', normalized.invoiceNumber, msg);
+        showToast('warning', `Over-Billing Alert on ${linkedJob.id}`, msg);
+        return;
+      }
+    }
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
 
@@ -2068,7 +2109,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Shipment Not Found', `Cannot create invoice for ${shipmentId}`);
       return null;
     }
-    const { invoice, actions } = executeInvoiceCreationFromShipment(shipment, currentUser.name);
+    const nextInvNo = allocateNextDocNumber('INVOICE');
+    const { invoice, actions } = executeInvoiceCreationFromShipment(shipment, currentUser.name, nextInvNo);
     setInvoices(prev => [invoice, ...prev]);
     const timestamp = formatSystemTimestamp();
     const audit: AuditLogItem = {
@@ -2268,11 +2310,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
     setHbls(prev =>
-      prev.map(h =>
-        h.shipperName.trim().toLowerCase() === dupNameLower
-          ? { ...h, shipperName: survivor.name.toUpperCase(), shipperAddress: survivor.address || h.shipperAddress }
-          : h
-      )
+      prev.map(h => {
+        const matchShipper = h.shipperName.trim().toLowerCase() === dupNameLower;
+        const matchConsignee = h.consigneeText.trim().toLowerCase() === dupNameLower;
+        const matchNotify = h.notifyPartyText.trim().toLowerCase() === dupNameLower;
+        if (!matchShipper && !matchConsignee && !matchNotify) return h;
+        return {
+          ...h,
+          ...(matchShipper
+            ? { shipperName: survivor.name.toUpperCase(), shipperAddress: survivor.address || h.shipperAddress }
+            : {}),
+          ...(matchConsignee
+            ? { consigneeText: survivor.address ? `${survivor.name.toUpperCase()}\n${survivor.address}` : survivor.name.toUpperCase() }
+            : {}),
+          ...(matchNotify
+            ? { notifyPartyText: survivor.address ? `${survivor.name.toUpperCase()}\n${survivor.address}` : survivor.name.toUpperCase() }
+            : {}),
+        };
+      })
+    );
+
+    setDeliveryOrders(prev =>
+      prev.map(d => {
+        const matchConsignee = d.consigneeName.trim().toLowerCase() === dupNameLower;
+        const matchNotify = (d.notifyParty || '').trim().toLowerCase() === dupNameLower;
+        const matchDeliver = (d.deliverToParty || '').trim().toLowerCase() === dupNameLower;
+        if (!matchConsignee && !matchNotify && !matchDeliver) return d;
+        return {
+          ...d,
+          ...(matchConsignee
+            ? { consigneeName: survivor.name.toUpperCase(), consigneeAddress: survivor.address || d.consigneeAddress }
+            : {}),
+          ...(matchNotify ? { notifyParty: survivor.name.toUpperCase() } : {}),
+          ...(matchDeliver ? { deliverToParty: survivor.name.toUpperCase() } : {}),
+        };
+      })
     );
 
     setSalesQuotations(prev =>
@@ -2415,7 +2487,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const reconcileTransaction = (txId: string) => {
-    setAgentTransactions(prev => prev.map(t => t.id === txId ? { ...t, status: 'Matched', reconciledDate: 'Today' } : t));
+    setAgentTransactions(prev => prev.map(t => t.id === txId ? { ...t, status: 'Matched', reconciledDate: formatDateStandard(getToday()) } : t));
     showToast('success', `Transaction Reconciled`, 'Matched against agent monthly statement.');
   };
 
@@ -2678,18 +2750,49 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return hblNo;
   };
 
+  const ensureQuoteValidity = (q: SalesQuotation): SalesQuotation => {
+    const baseStr = q.issueDate || q.createdAt;
+    const baseDate = baseStr ? parseStandardDate(baseStr) : getSystemDate();
+    const safeBase = isNaN(baseDate.getTime()) ? getSystemDate() : baseDate;
+    const validParsed = q.validTill ? parseStandardDate(q.validTill) : null;
+    if (validParsed && !isNaN(validParsed.getTime())) {
+      const uBase = Date.UTC(safeBase.getFullYear(), safeBase.getMonth(), safeBase.getDate());
+      const uVal = Date.UTC(validParsed.getFullYear(), validParsed.getMonth(), validParsed.getDate());
+      if (uVal >= uBase) return q;
+    }
+    const fixedValid = formatDateStandard(addDays(safeBase, 14));
+    return {
+      ...q,
+      issueDate: q.issueDate || formatDateStandard(safeBase),
+      validTill: fixedValid,
+    };
+  };
+
   const [salesQuotations, setSalesQuotations] = useState<SalesQuotation[]>(() => {
-    const local = localStorage.getItem('maps_sales_quotations');
-    return local ? JSON.parse(local) : MOCK_SALES_QUOTATIONS;
+    try {
+      const local = localStorage.getItem('maps_sales_quotations');
+      if (local) {
+        const parsed: SalesQuotation[] = JSON.parse(local);
+        return parsed.map(ensureQuoteValidity);
+      }
+    } catch {}
+    return MOCK_SALES_QUOTATIONS.map(ensureQuoteValidity);
   });
 
   const addSalesQuotation = (q: SalesQuotation) => {
-    setSalesQuotations(prev => [q, ...prev]);
-    showToast('success', 'Quote Added to Pipeline', `${q.quoteNumber} created for ${q.customerName}`);
+    const cleanQ = ensureQuoteValidity(q);
+    setSalesQuotations(prev => [cleanQ, ...prev]);
+    showToast('success', 'Quote Added to Pipeline', `${cleanQ.quoteNumber} created for ${cleanQ.customerName}`);
   };
 
   const updateSalesQuotation = (id: string, updates: Partial<SalesQuotation>) => {
-    setSalesQuotations(prev => prev.map(q => q.id === id ? { ...q, ...updates } : q));
+    setSalesQuotations(prev =>
+      prev.map(q => {
+        if (q.id !== id) return q;
+        const merged = { ...q, ...updates };
+        return ensureQuoteValidity(merged);
+      })
+    );
   };
 
   const [chaJobs, setChaJobs] = useState<ChaJob[]>(() => {
@@ -3000,7 +3103,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return {
         ...s,
         totalRevenueINR: pnl.totalRevenueINR,
-        totalCostINR: pnl.effectiveCostINR,
+        // Preserve planned cost (s.totalCostINR) so unbilled heads keep planned_cost & show Estimate
+        totalCostINR: s.totalCostINR || pnl.plannedCostINR,
         marginINR: pnl.marginINR,
         marginPercent: pnl.marginPercent
       };
@@ -3022,6 +3126,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updated = prev.map(b => b.id === id ? { ...b, ...updates } : b);
       const target = updated.find(b => b.id === id);
       if (target?.shipmentId) syncShipmentMarginFromBills(target.shipmentId, updated);
+      if (target) {
+        addAuditLog(
+          'Updated Vendor Bill',
+          'Payables',
+          target.billNumber,
+          `Status: ${target.status} · Fields updated: ${Object.keys(updates).join(', ')}`
+        );
+      }
       return updated;
     });
   };

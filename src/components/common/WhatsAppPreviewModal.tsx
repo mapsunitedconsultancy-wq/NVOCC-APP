@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { buildTrackingUrl } from '../../lib/tenantPrintGate';
-import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { formatDateStandard, formatSystemTime, getSystemDate } from '../../utils/systemClock';
+import { getNow } from '../../lib/time';
 import {
   MessageSquare,
   Send,
@@ -289,7 +290,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
           <div className="bg-[#005C4B] text-white rounded-lg rounded-tr-none p-3.5 max-w-[92%] ml-auto shadow-md border border-[#02735E]/40 font-sans">
             <div className="text-[11px] text-emerald-200 font-semibold mb-1 flex items-center justify-between">
               <span>MAPS NVOCC Dispatch</span>
-              <span className="font-mono text-[9px] text-emerald-300">Today 14:32</span>
+              <span className="font-mono text-[9px] text-emerald-300">{formatDateStandard(getNow())} {formatSystemTime(getNow(), false)}</span>
             </div>
 
             <textarea

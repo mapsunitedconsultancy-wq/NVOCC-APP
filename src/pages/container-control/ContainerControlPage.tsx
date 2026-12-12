@@ -7,8 +7,6 @@ import {
   CFSTariff,
   CFS_TARIFF_MASTER,
   calculateCFSCharges,
-  CARRIER_FREE_TIME_RULES,
-  calculateDemurrageAndDetention,
   WHATSAPP_ALERT_TEMPLATES,
   fillWhatsAppTemplate,
   MOCK_ALERT_HISTORY,
@@ -52,8 +50,10 @@ import {
   X
 } from 'lucide-react';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
-import { evaluateContainerRisk, formatDateStandard } from '../../utils/systemClock';
+import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
+import { computeDnD, DD_TARIFFS } from '../../lib/ddTariffs';
+import { getActiveTelemetry } from '../../lib/jobPnl';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
@@ -123,32 +123,127 @@ export const ContainerControlPage: React.FC = () => {
   const [customPhone, setCustomPhone] = useState<string>('+91 98250 11492');
   const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>(managedContainers[0]?.containerNumber || 'MSKU2345671');
 
-  // Sub-Module 3: Fleet D&D Calculator State
-  const [dndCarrier, setDndCarrier] = useState<string>('Maersk Line');
+  // Sub-Module 3: Fleet D&D Calculator State (backed strictly by DD_TARIFFS)
+  const [dndTariffId, setDndTariffId] = useState<string>(DD_TARIFFS[0]?.id || 'dd-maeu-deham-40');
   const [dndEquip, setDndEquip] = useState<string>("40'HC");
   const [dndTotalDays, setDndTotalDays] = useState<number>(12);
-  const [dndCustomFreeDays, setDndCustomFreeDays] = useState<number>(7);
+  const [dndCustomFreeDays, setDndCustomFreeDays] = useState<number>(DD_TARIFFS[0]?.freeDays || 14);
 
   // ══════════════════════════════════════════════════════════════════════════
-  // METRICS COMPUTATION
+  // METRICS COMPUTATION (Single Source: getActiveTelemetry -> v_active_shipments JOIN shipment_containers + computeDnD)
   // ══════════════════════════════════════════════════════════════════════════
-  const totalFleetCount = managedContainers.length;
-  const importCount = managedContainers.filter(c => c.direction === 'Import').length;
-  const exportCount = managedContainers.filter(c => c.direction === 'Export').length;
-  
-  const safeCount = managedContainers.filter(c => c.riskLevel === 'Safe').length;
-  const watchCount = managedContainers.filter(c => c.riskLevel === 'Watch').length;
-  const criticalCount = managedContainers.filter(c => c.riskLevel === 'Critical').length;
-  const overdueCount = managedContainers.filter(c => c.riskLevel === 'Overdue').length;
+  const {
+    activeShipments,
+    activeShipmentsCount,
+    activeContainersCount,
+    importActiveContainersCount,
+    exportActiveContainersCount,
+  } = useMemo(() => getActiveTelemetry(shipments), [shipments]);
 
-  const totalDemurrageExposureINR = managedContainers.reduce((sum, c) => sum + (c.totalDemurrageAccruedINR || 0) + (c.riskLevel === 'Critical' ? c.demurragePerDayINR * 2 : 0), 0);
-  const totalCfsAccruedINR = managedContainers.reduce((sum, c) => sum + (c.cfsChargesAccruedINR || 0), 0);
+  const activeFleetContainers: ManagedContainer[] = useMemo(() => {
+    return activeShipments.flatMap(shp =>
+      (shp.containers || []).map((cntr, idx) => {
+        const existing = managedContainers.find(
+          m =>
+            m.containerNumber.toUpperCase() === cntr.containerNumber.toUpperCase() ||
+            (m.shipmentId.toUpperCase() === shp.id.toUpperCase() && idx === 0)
+        );
+        const dd = computeDnD(shp.id, {
+          shipments: [shp],
+          managedContainers: existing ? [existing] : undefined,
+        });
+        if (existing) {
+          return {
+            ...existing,
+            shipmentId: shp.id,
+            freeTimeDays: dd.freeDays,
+            freeTimeEnd: dd.expiryDateISO,
+            demurragePerDayINR: dd.currentDailyRateINR,
+            freeTimeHoursRemaining: dd.hoursRemaining,
+            riskLevel: dd.riskLevel,
+            totalDemurrageAccruedINR: dd.accruedChargesINR,
+          };
+        }
+        return {
+          id: cntr.id || `${shp.id}-${cntr.containerNumber}`,
+          containerNumber: cntr.containerNumber,
+          shipmentId: shp.id,
+          shipperName: shp.shipperName,
+          consigneeName: shp.consigneeName,
+          carrierName: shp.carrierName,
+          carrierScac: shp.carrierScac,
+          equipmentType: (cntr.equipmentType === "45'HC" ? "40'HC" : cntr.equipmentType) as ManagedContainer['equipmentType'],
+          cargoType: shp.isHazardous ? 'Hazardous / DG' : shp.isTempControlled ? 'Reefer' : 'General Cargo',
+          sealNumber: cntr.sealNumber || '—',
+          direction: shp.jobType === 'Import' ? 'Import' : 'Export',
+          currentStage:
+            shp.status === 'discharged' ? 'DISCHARGED'
+            : shp.status === 'at_cfs' ? 'AT CFS'
+            : shp.status === 'on_vessel' || shp.status === 'sailed' ? 'IN TRANSIT'
+            : shp.status === 'loaded' ? 'LEO/LOADED'
+            : 'ARRIVED',
+          stageHistory: shp.events.map(e => ({
+            stage: (shp.jobType === 'Import' ? 'ARRIVED' : 'IN TRANSIT') as any,
+            timestamp: e.timestamp,
+            location: e.location,
+            updatedBy: e.user || e.source,
+            notes: e.description,
+          })),
+          daysAtStage: 1,
+          freeTimeDays: dd.freeDays,
+          freeTimeStart: dd.startDateFormatted,
+          freeTimeEnd: dd.expiryDateISO,
+          freeTimeHoursRemaining: dd.hoursRemaining,
+          riskLevel: dd.riskLevel,
+          demurragePerDayINR: dd.currentDailyRateINR,
+          detentionPerDayINR: dd.currentDailyRateINR,
+          totalDemurrageAccruedINR: dd.accruedChargesINR,
+          cfsName: shp.cfsName || `${shp.polName || 'Mundra'} CFS`,
+          cfsLocation: shp.placeOfReceipt || shp.polName || 'Mundra',
+          cfsEntryDate: shp.cfsGateInDate || shp.etd || '',
+          cfsDays: 1,
+          cfsChargesAccruedINR: 0,
+          cfsChargesBreakdown: { groundRent: 0, handling: 0, documentation: 0, forklift: 0, weighment: 0, specialSurcharges: 0, subtotal: 0, gst18: 0, total: 0 },
+          publicTrackingToken: `cct-${cntr.containerNumber}`,
+          qrCodeUrl: '',
+          alertsSent: [],
+          grossWeightKg: cntr.grossWeight || shp.grossWeight || 0,
+          vgmWeightKg: cntr.vgmWeight || cntr.grossWeight || 0,
+        };
+      })
+    );
+  }, [activeShipments, managedContainers]);
+
+  const dndByContainerId = useMemo(() => {
+    const map = new Map<string, ReturnType<typeof computeDnD>>();
+    activeFleetContainers.forEach(c => {
+      map.set(c.id, computeDnD(c.shipmentId, { shipments, managedContainers: [c] }));
+    });
+    return map;
+  }, [activeFleetContainers, shipments]);
+
+  const totalFleetCount = activeContainersCount;
+  const importCount = importActiveContainersCount;
+  const exportCount = exportActiveContainersCount;
+
+  const safeCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Safe').length;
+  const watchCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Watch').length;
+  const criticalCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Critical').length;
+  const overdueCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Overdue').length;
+
+  const totalDemurrageExposureINR = activeFleetContainers.reduce((sum, c) => {
+    const dd = dndByContainerId.get(c.id);
+    return sum + (dd ? dd.accruedChargesINR : 0);
+  }, 0);
+  const totalCfsAccruedINR = activeFleetContainers.reduce((sum, c) => sum + (c.cfsChargesAccruedINR || 0), 0);
 
   // ══════════════════════════════════════════════════════════════════════════
-  // FILTERED CONTAINERS
+  // FILTERED CONTAINERS (strictly joined to v_active_shipments)
   // ══════════════════════════════════════════════════════════════════════════
   const filteredContainers = useMemo(() => {
-    return managedContainers.filter(c => {
+    return activeFleetContainers.filter(c => {
+      const dd = dndByContainerId.get(c.id);
+      const effectiveRisk = dd ? dd.riskLevel : c.riskLevel;
       const matchSearch =
         c.containerNumber.toLowerCase().includes(searchTerm.toLowerCase()) ||
         c.shipperName.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -160,13 +255,13 @@ export const ContainerControlPage: React.FC = () => {
 
       const matchDirection = directionFilter === 'ALL' || c.direction === directionFilter;
       const matchStage = stageFilter === 'ALL' || c.currentStage === stageFilter;
-      const matchRisk = riskFilter === 'ALL' || c.riskLevel === riskFilter;
+      const matchRisk = riskFilter === 'ALL' || effectiveRisk === riskFilter;
       const matchCfs = cfsFilter === 'ALL' || c.cfsName.toLowerCase().includes(cfsFilter.toLowerCase());
       const matchCarrier = carrierFilter === 'ALL' || c.carrierName.toLowerCase().includes(carrierFilter.toLowerCase());
 
       return matchSearch && matchDirection && matchStage && matchRisk && matchCfs && matchCarrier;
     });
-  }, [managedContainers, searchTerm, directionFilter, stageFilter, riskFilter, cfsFilter, carrierFilter]);
+  }, [activeFleetContainers, dndByContainerId, searchTerm, directionFilter, stageFilter, riskFilter, cfsFilter, carrierFilter]);
 
   // Bulk Selection Helpers
   const handleToggleSelectAll = () => {
@@ -193,18 +288,21 @@ export const ContainerControlPage: React.FC = () => {
 
   const handleExportCSV = () => {
     const headers = ['Container #', 'Shipment #', 'Direction', 'Stage', 'Days at Stage', 'Risk Level', 'Free Time End', 'CFS Facility', 'Accrued CFS (INR)', 'Demurrage (INR)'];
-    const rows = filteredContainers.map(c => [
-      c.containerNumber,
-      c.shipmentId,
-      c.direction,
-      c.currentStage,
-      c.daysAtStage,
-      c.riskLevel,
-      c.freeTimeEnd,
-      `"${c.cfsName}"`,
-      c.cfsChargesAccruedINR,
-      c.totalDemurrageAccruedINR
-    ]);
+    const rows = filteredContainers.map(c => {
+      const dd = dndByContainerId.get(c.id);
+      return [
+        c.containerNumber,
+        c.shipmentId,
+        c.direction,
+        c.currentStage,
+        c.daysAtStage,
+        dd ? dd.riskLevel : c.riskLevel,
+        dd ? dd.expiryDateISO : c.freeTimeEnd,
+        `"${c.cfsName}"`,
+        c.cfsChargesAccruedINR,
+        dd ? dd.accruedChargesINR : 0
+      ];
+    });
 
     const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
@@ -232,15 +330,17 @@ export const ContainerControlPage: React.FC = () => {
     });
   }, [selectedCfsId, selectedEquipType, selectedCargoType, cfsDays, forkliftMoves, hasWeighment, hasFumigation, isWeekend, isBaselineTest]);
 
-  // D&D Fleet Calculator Calculation
+  // D&D Fleet Calculator Calculation (Single Source of Truth: computeDnD + DD_TARIFFS)
   const dndResult = useMemo(() => {
-    return calculateDemurrageAndDetention({
-      carrierName: dndCarrier,
+    const selectedTariff = DD_TARIFFS.find(t => t.id === dndTariffId) || DD_TARIFFS[0];
+    return computeDnD('TARIFF-PREVIEW', {
+      lineOrScac: selectedTariff.line,
+      portCode: selectedTariff.port,
       equipmentType: dndEquip,
-      totalDays: dndTotalDays,
-      freeTimeDays: dndCustomFreeDays
+      freeDaysOverride: dndCustomFreeDays,
+      totalDaysOverride: dndTotalDays,
     });
-  }, [dndCarrier, dndEquip, dndTotalDays, dndCustomFreeDays]);
+  }, [dndTariffId, dndEquip, dndTotalDays, dndCustomFreeDays]);
 
   // If public tracking preview is open
   if (selectedContainerForPublic) {
@@ -336,6 +436,8 @@ export const ContainerControlPage: React.FC = () => {
               <span className="text-emerald-400 font-semibold">{importCount} Import</span>
               <span>•</span>
               <span className="text-sky-400 font-semibold">{exportCount} Export</span>
+              <span>•</span>
+              <span className="text-[#E88B2A] font-semibold">{activeShipmentsCount} Active Jobs</span>
             </div>
           </div>
           <Boxes className="w-6 h-6 text-[#E88B2A]" />
@@ -710,12 +812,12 @@ export const ContainerControlPage: React.FC = () => {
                             </span>
                           </td>
 
-                          {/* Free Time Clock (Live IST Clock via systemClock) */}
+                          {/* Free Time Clock (Single Canonical Source: computeDnD -> dd_tariffs) */}
                           {(() => {
-                            const isClosed = c.currentStage === 'DELIVERED' || c.currentStage === 'EMPTY RETURNED';
-                            const liveRisk = evaluateContainerRisk(c.freeTimeEnd);
-                            const effectiveRisk = isClosed ? 'Safe' : liveRisk.riskLevel;
-                            const badgeText = isClosed ? '🟢 CLOSED' : liveRisk.badgeText;
+                            const dd = dndByContainerId.get(c.id) || computeDnD(c.shipmentId, { shipments, managedContainers: [c] });
+                            const isClosed = dd.isClosed;
+                            const effectiveRisk = dd.riskLevel;
+                            const badgeText = dd.badgeText;
                             return (
                               <>
                                 <td className="p-3 font-sans">
@@ -725,15 +827,15 @@ export const ContainerControlPage: React.FC = () => {
                                     </span>
                                   ) : effectiveRisk === 'Overdue' ? (
                                     <span className="font-mono text-rose-400 font-bold text-xs block">
-                                      {liveRisk.displayText}
+                                      {dd.displayText}
                                     </span>
                                   ) : (
                                     <span className="font-mono text-[#F4EFE6] font-semibold text-xs block">
-                                      {liveRisk.displayText}
+                                      {dd.displayText}
                                     </span>
                                   )}
                                   <span className="text-[10px] text-[#A8A299] block font-mono">
-                                    Expires: {c.freeTimeEnd.slice(0, 10)}
+                                    Start: {dd.startDateFormatted} • Exp: {dd.expiryDateISO} ({dd.freeDays}d free)
                                   </span>
                                 </td>
 
@@ -834,31 +936,35 @@ export const ContainerControlPage: React.FC = () => {
                       </div>
 
                       <div className="space-y-2 max-h-[500px] overflow-y-auto">
-                        {stageContainers.map(c => (
-                          <div
-                            key={c.id}
-                            onClick={() => setSelectedContainerForLifecycle(c)}
-                            className="p-2.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] cursor-pointer transition-all space-y-1.5 shadow-sm group"
-                          >
-                            <div className="flex items-center justify-between">
-                              <span className="font-mono font-bold text-xs text-[#E88B2A]">
-                                {c.containerNumber}
-                              </span>
-                              <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded uppercase ${
-                                c.riskLevel === 'Overdue' ? 'bg-rose-950 text-rose-300' : c.riskLevel === 'Critical' ? 'bg-amber-950 text-amber-300' : 'bg-emerald-950 text-emerald-300'
-                              }`}>
-                                {c.riskLevel}
-                              </span>
+                        {stageContainers.map(c => {
+                          const dd = dndByContainerId.get(c.id);
+                          const effRisk = dd ? dd.riskLevel : c.riskLevel;
+                          return (
+                            <div
+                              key={c.id}
+                              onClick={() => setSelectedContainerForLifecycle(c)}
+                              className="p-2.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] cursor-pointer transition-all space-y-1.5 shadow-sm group"
+                            >
+                              <div className="flex items-center justify-between">
+                                <span className="font-mono font-bold text-xs text-[#E88B2A]">
+                                  {c.containerNumber}
+                                </span>
+                                <span className={`text-[9px] font-bold px-1.5 py-0.2 rounded uppercase ${
+                                  effRisk === 'Overdue' ? 'bg-rose-950 text-rose-300' : effRisk === 'Critical' ? 'bg-amber-950 text-amber-300' : 'bg-emerald-950 text-emerald-300'
+                                }`}>
+                                  {effRisk}
+                                </span>
+                              </div>
+                              <p className="text-[11px] text-[#F4EFE6] font-medium truncate">
+                                {c.shipperName}
+                              </p>
+                              <div className="flex items-center justify-between text-[10px] text-[#A8A299] font-mono pt-1 border-t border-[#1C2D4A]/60">
+                                <span>{c.equipmentType}</span>
+                                <span className="text-emerald-400 font-bold">{formatINR(c.cfsChargesAccruedINR)}</span>
+                              </div>
                             </div>
-                            <p className="text-[11px] text-[#F4EFE6] font-medium truncate">
-                              {c.shipperName}
-                            </p>
-                            <div className="flex items-center justify-between text-[10px] text-[#A8A299] font-mono pt-1 border-t border-[#1C2D4A]/60">
-                              <span>{c.equipmentType}</span>
-                              <span className="text-emerald-400 font-bold">{formatINR(c.cfsChargesAccruedINR)}</span>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                         {stageContainers.length === 0 && (
                           <div className="p-4 text-center text-[#6E6A64] text-xs border border-dashed border-[#1C2D4A] rounded-lg">
                             No boxes at this stage
@@ -883,7 +989,7 @@ export const ContainerControlPage: React.FC = () => {
                 { title: 'Critical Risk (< 24h)', level: 'Critical', color: 'rose', count: criticalCount, desc: 'Demurrage clock imminent' },
                 { title: 'Demurrage Overdue', level: 'Overdue', color: 'purple', count: overdueCount, desc: 'Penal charges accumulating daily' }
               ].map(group => {
-                const groupContainers = filteredContainers.filter(c => c.riskLevel === group.level);
+                const groupContainers = filteredContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === group.level);
                 return (
                   <div key={group.level} className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-3 shadow-sm flex flex-col justify-between">
                     <div>
@@ -896,25 +1002,31 @@ export const ContainerControlPage: React.FC = () => {
                       </div>
 
                       <div className="mt-3 space-y-2 max-h-[480px] overflow-y-auto">
-                        {groupContainers.map(c => (
-                          <div
-                            key={c.id}
-                            onClick={() => setSelectedContainerForLifecycle(c)}
-                            className="p-2.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] cursor-pointer transition-all space-y-1 shadow-sm"
-                          >
-                            <div className="flex items-center justify-between font-mono">
-                              <span className="font-bold text-xs text-[#F4EFE6]">{c.containerNumber}</span>
-                              <span className="text-[10px] font-bold text-rose-400">
-                                {c.riskLevel === 'Overdue' ? `₹${c.totalDemurrageAccruedINR.toLocaleString('en-IN')}` : `${c.freeTimeHoursRemaining}h left`}
-                              </span>
+                        {groupContainers.map(c => {
+                          const dd = dndByContainerId.get(c.id);
+                          const effRisk = dd ? dd.riskLevel : c.riskLevel;
+                          return (
+                            <div
+                              key={c.id}
+                              onClick={() => setSelectedContainerForLifecycle(c)}
+                              className="p-2.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] cursor-pointer transition-all space-y-1 shadow-sm"
+                            >
+                              <div className="flex items-center justify-between font-mono">
+                                <span className="font-bold text-xs text-[#F4EFE6]">{c.containerNumber}</span>
+                                <span className="text-[10px] font-bold text-rose-400">
+                                  {effRisk === 'Overdue'
+                                    ? formatINR(dd ? dd.accruedChargesINR : 0)
+                                    : `${dd ? Math.max(0, dd.hoursRemaining) : 0}h left`}
+                                </span>
+                              </div>
+                              <p className="text-[10px] text-[#A8A299] truncate">{c.shipperName}</p>
+                              <div className="text-[9px] text-[#6E6A64] flex justify-between font-mono pt-1">
+                                <span>{c.cfsName.split(' ')[0]}</span>
+                                <span>₹{(dd ? dd.currentDailyRateINR : c.demurragePerDayINR).toLocaleString('en-IN')}/day</span>
+                              </div>
                             </div>
-                            <p className="text-[10px] text-[#A8A299] truncate">{c.shipperName}</p>
-                            <div className="text-[9px] text-[#6E6A64] flex justify-between font-mono pt-1">
-                              <span>{c.cfsName.split(' ')[0]}</span>
-                              <span>₹{c.demurragePerDayINR}/day</span>
-                            </div>
-                          </div>
-                        ))}
+                          );
+                        })}
                       </div>
                     </div>
                   </div>
@@ -1004,16 +1116,21 @@ export const ContainerControlPage: React.FC = () => {
                     Shipping Line:
                   </label>
                   <select
-                    value={dndCarrier}
+                    value={dndTariffId}
                     onChange={e => {
-                      setDndCarrier(e.target.value);
-                      const matched = CARRIER_FREE_TIME_RULES.find(c => c.carrierName === e.target.value);
-                      if (matched) setDndCustomFreeDays(matched.defaultFreeTimeDays);
+                      setDndTariffId(e.target.value);
+                      const matched = DD_TARIFFS.find(t => t.id === e.target.value);
+                      if (matched) {
+                        setDndCustomFreeDays(matched.freeDays);
+                        setDndEquip(matched.containerType === '20' ? "20'GP" : "40'HC");
+                      }
                     }}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
                   >
-                    {CARRIER_FREE_TIME_RULES.map(c => (
-                      <option key={c.scac} value={c.carrierName}>{c.carrierName} ({c.defaultFreeTimeDays}d Free)</option>
+                    {DD_TARIFFS.map(t => (
+                      <option key={t.id} value={t.id}>
+                        {t.line} · {t.port} ({t.containerType}') — {t.freeDays}d Free
+                      </option>
                     ))}
                   </select>
                 </div>
@@ -1078,66 +1195,70 @@ export const ContainerControlPage: React.FC = () => {
                 />
               </div>
 
-              {/* Calculation Output Box */}
+              {/* Calculation Output Box (Single Source: computeDnD) */}
               <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-4 grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs font-mono">
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Days Exceeded:</span>
-                  <span className={`text-xl font-bold ${dndResult.daysExceeded > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
-                    {dndResult.daysExceeded} Days
+                  <span className={`text-xl font-bold ${dndResult.expiredDays > 0 ? 'text-rose-400' : 'text-emerald-400'}`}>
+                    {dndResult.expiredDays} Days
                   </span>
                 </div>
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Current Daily Rate:</span>
                   <span className="text-xl font-bold text-[#F4EFE6]">
-                    ${dndResult.dailyRateUSD}/day
+                    ₹{dndResult.currentDailyRateINR.toLocaleString('en-IN')}/d
                   </span>
                   <span className="text-[10px] text-[#A8A299] font-sans block">
-                    (₹{dndResult.dailyRateINR}/day)
+                    (~${Math.round(dndResult.currentDailyRateINR / USD_TO_INR_RATE)}/day)
                   </span>
                 </div>
                 <div>
-                  <span className="font-sans text-[#A8A299] text-[10px] block">Demurrage (USD):</span>
+                  <span className="font-sans text-[#A8A299] text-[10px] block">Demurrage (USD equiv):</span>
                   <span className="text-xl font-bold text-amber-400">
-                    ${dndResult.demurrageUSD}
+                    ${Math.round(dndResult.accruedChargesINR / USD_TO_INR_RATE)}
                   </span>
                 </div>
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Total Demurrage (INR):</span>
                   <span className="text-xl font-bold text-rose-400">
-                    {formatINR(dndResult.demurrageINR)}
+                    {formatINR(dndResult.accruedChargesINR)}
                   </span>
                 </div>
               </div>
             </div>
 
-            {/* 10 Carriers Free Time Comparison Table */}
+            {/* Canonical dd_tariffs Slab Master */}
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
               <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F]">
                 <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">
-                  Carrier Standard Free Time & Demurrage Slab Master (20' vs 40')
+                  Canonical D&amp;D Tariff Slabs (dd_tariffs)
                 </h3>
               </div>
               <div className="overflow-x-auto">
                 <table className="w-full text-left text-[11px]">
                   <thead className="bg-[#16263F]/50 text-[#A8A299] font-bold border-b border-[#26395A]">
                     <tr>
-                      <th className="p-2.5">Carrier Line</th>
-                      <th className="p-2.5">SCAC</th>
-                      <th className="p-2.5 text-center">Default Free Days</th>
-                      <th className="p-2.5">Demurrage Days 1-5 (20'/40')</th>
-                      <th className="p-2.5">Demurrage Days 6-10</th>
-                      <th className="p-2.5">Demurrage Days 16+</th>
+                      <th className="p-2.5">Line / SCAC</th>
+                      <th className="p-2.5">Port</th>
+                      <th className="p-2.5">Size</th>
+                      <th className="p-2.5 text-center">Free Days</th>
+                      <th className="p-2.5">Slab 1 Rate</th>
+                      <th className="p-2.5">Slab 2 Rate</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                    {CARRIER_FREE_TIME_RULES.map(c => (
-                      <tr key={c.scac} className="hover:bg-[#16263F]/40">
-                        <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{c.carrierName}</td>
-                        <td className="p-2.5 text-sky-400">{c.scac}</td>
-                        <td className="p-2.5 text-center font-bold text-emerald-400">{c.defaultFreeTimeDays} Days</td>
-                        <td className="p-2.5 text-[#F4EFE6]">${c.demurrageTiers20USD.days1to5} / ${c.demurrageTiers40USD.days1to5}</td>
-                        <td className="p-2.5 text-[#F4EFE6]">${c.demurrageTiers20USD.days6to10} / ${c.demurrageTiers40USD.days6to10}</td>
-                        <td className="p-2.5 text-rose-400 font-bold">${c.demurrageTiers20USD.days16plus} / ${c.demurrageTiers40USD.days16plus}</td>
+                    {DD_TARIFFS.map(t => (
+                      <tr key={t.id} className="hover:bg-[#16263F]/40">
+                        <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{t.line}</td>
+                        <td className="p-2.5 text-sky-400">{t.port}</td>
+                        <td className="p-2.5 text-[#A8A299]">{t.containerType}'</td>
+                        <td className="p-2.5 text-center font-bold text-emerald-400">{t.freeDays} Days</td>
+                        <td className="p-2.5 text-[#F4EFE6]">
+                          {t.slabs[1] ? `${t.slabs[1].label}: ${formatINR(t.slabs[1].rateINRPerDay)}/d` : '—'}
+                        </td>
+                        <td className="p-2.5 text-rose-400 font-bold">
+                          {t.slabs[2] ? `${t.slabs[2].label}: ${formatINR(t.slabs[2].rateINRPerDay)}/d` : '—'}
+                        </td>
                       </tr>
                     ))}
                   </tbody>
@@ -1157,14 +1278,14 @@ export const ContainerControlPage: React.FC = () => {
               {/* Visual Meter */}
               <div className="space-y-2">
                 <div className="flex justify-between text-xs font-mono">
-                  <span className="text-emerald-400 font-bold">{safeCount} Safe (75%)</span>
+                  <span className="text-emerald-400 font-bold">{safeCount} Safe ({Math.round((safeCount / Math.max(1, totalFleetCount)) * 100)}%)</span>
                   <span className="text-amber-400 font-bold">{watchCount + criticalCount} Warning</span>
                   <span className="text-rose-400 font-bold">{overdueCount} Overdue</span>
                 </div>
                 <div className="w-full bg-[#16263F] h-3 rounded-full overflow-hidden flex">
-                  <div className="bg-emerald-500 h-full" style={{ width: `${(safeCount / totalFleetCount) * 100}%` }}></div>
-                  <div className="bg-amber-500 h-full" style={{ width: `${((watchCount + criticalCount) / totalFleetCount) * 100}%` }}></div>
-                  <div className="bg-rose-600 h-full" style={{ width: `${(overdueCount / totalFleetCount) * 100}%` }}></div>
+                  <div className="bg-emerald-500 h-full" style={{ width: `${(safeCount / Math.max(1, totalFleetCount)) * 100}%` }}></div>
+                  <div className="bg-amber-500 h-full" style={{ width: `${((watchCount + criticalCount) / Math.max(1, totalFleetCount)) * 100}%` }}></div>
+                  <div className="bg-rose-600 h-full" style={{ width: `${(overdueCount / Math.max(1, totalFleetCount)) * 100}%` }}></div>
                 </div>
               </div>
 
@@ -1173,18 +1294,23 @@ export const ContainerControlPage: React.FC = () => {
                 <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">
                   Top Demurrage Accruing Boxes:
                 </span>
-                {managedContainers.filter(c => c.totalDemurrageAccruedINR > 0).map(c => (
-                  <div key={c.id} className="p-2.5 rounded-lg bg-[#16263F] border border-rose-900/50 flex justify-between items-center text-xs">
-                    <div>
-                      <span className="font-mono font-bold text-rose-300 block">{c.containerNumber}</span>
-                      <span className="text-[10px] text-[#A8A299]">{c.shipperName}</span>
-                    </div>
-                    <div className="text-right">
-                      <span className="font-mono font-bold text-rose-400 block">₹{c.totalDemurrageAccruedINR.toLocaleString('en-IN')}</span>
-                      <span className="text-[9px] text-[#A8A299]">Accrued</span>
-                    </div>
-                  </div>
-                ))}
+                {activeFleetContainers
+                  .filter(c => (dndByContainerId.get(c.id)?.accruedChargesINR || 0) > 0)
+                  .map(c => {
+                    const dd = dndByContainerId.get(c.id)!;
+                    return (
+                      <div key={c.id} className="p-2.5 rounded-lg bg-[#16263F] border border-rose-900/50 flex justify-between items-center text-xs">
+                        <div>
+                          <span className="font-mono font-bold text-rose-300 block">{c.containerNumber}</span>
+                          <span className="text-[10px] text-[#A8A299]">{c.shipperName} ({c.shipmentId})</span>
+                        </div>
+                        <div className="text-right">
+                          <span className="font-mono font-bold text-rose-400 block">{formatINR(dd.accruedChargesINR)}</span>
+                          <span className="text-[9px] text-[#A8A299]">Accrued ({dd.expiredDays}d)</span>
+                        </div>
+                      </div>
+                    );
+                  })}
               </div>
             </div>
           </div>
@@ -2095,16 +2221,19 @@ export const ContainerControlPage: React.FC = () => {
         onClose={() => setSelectedInvoiceForView(null)}
       />
 
-      {selectedContainerForWa && (
-        <WhatsAppPreviewModal
-          isOpen={true}
-          onClose={() => setSelectedContainerForWa(null)}
-          recipientName={selectedContainerForWa.shipperName}
-          phoneNumber="+91 98250 11492"
-          defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${Math.floor(selectedContainerForWa.freeTimeHoursRemaining / 24)}d ${selectedContainerForWa.freeTimeHoursRemaining % 24}h* of free time remaining.\n\nFree time expires: ${selectedContainerForWa.freeTimeEnd}\nDaily demurrage if delayed: ₹${selectedContainerForWa.demurragePerDayINR}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
-          docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
-        />
-      )}
+      {selectedContainerForWa && (() => {
+        const waDd = dndByContainerId.get(selectedContainerForWa.id) || computeDnD(selectedContainerForWa.shipmentId, { shipments, managedContainers: [selectedContainerForWa] });
+        return (
+          <WhatsAppPreviewModal
+            isOpen={true}
+            onClose={() => setSelectedContainerForWa(null)}
+            recipientName={selectedContainerForWa.shipperName}
+            phoneNumber="+91 98250 11492"
+            defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
+            docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
+          />
+        );
+      })()}
 
     </div>
   );

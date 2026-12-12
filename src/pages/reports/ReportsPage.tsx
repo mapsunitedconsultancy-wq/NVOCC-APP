@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
-import { computeJobPnl, isActiveShipment } from '../../lib/jobPnl';
+import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import {
   classifyGstr1Invoice,
   validateGstr1Invoices,
@@ -11,6 +11,7 @@ import {
   computeGstr1DocSummary,
 } from '../../lib/gstCompliance';
 import { formatSystemTimestamp, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
+import { getNow } from '../../lib/time';
 import { validateGSTIN } from '../../utils/validators';
 
 export const ReportsPage: React.FC = () => {
@@ -20,8 +21,50 @@ export const ReportsPage: React.FC = () => {
   const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell'>('dsr');
   const [selectedPeriod, setSelectedPeriod] = useState<string>('ALL');
 
-  const pnlShipments = shipments.filter(shp => {
-    if (!isActiveShipment(shp)) return false;
+  const {
+    activeShipments,
+    activeShipmentsCount,
+    activeContainersCount,
+  } = getActiveTelemetry(shipments);
+
+  // DSR built strictly from canonical active shipments (v_active_shipments mirror)
+  const dsrShipments = activeShipments;
+
+  // Live regional throughput derived dynamically from shipments & P&L
+  const volumeByRegion = (() => {
+    const buckets: Record<string, { reg: string; teu: number; rev: number }> = {
+      europe: { reg: 'Europe & UK', teu: 0, rev: 0 },
+      middleEast: { reg: 'Middle East & Gulf', teu: 0, rev: 0 },
+      americas: { reg: 'Americas & Transpacific', teu: 0, rev: 0 },
+      asiaOther: { reg: 'Asia / Africa / Oceania', teu: 0, rev: 0 },
+    };
+    dsrShipments.forEach(s => {
+      const pod = `${s.podCode || ''} ${s.podName || ''}`.toUpperCase();
+      const teu = (s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0);
+      const rev = computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
+      const key =
+        /(DEHAM|NLRTM|GB|ESBCN|ITGOA|FRFOS|HAMBURG|ROTTERDAM|GENOA|BARCELONA)/.test(pod)
+          ? 'europe'
+          : /(AE|OM|SA|KW|BH|QA|JEBEL|KHOR|SOHAR|DAMMAM|DUBAI)/.test(pod)
+          ? 'middleEast'
+          : /(US|CA|LAX|SFO|TOR|NYC|HOUSTON|LOS ANGELES)/.test(pod)
+          ? 'americas'
+          : 'asiaOther';
+      buckets[key].teu += teu;
+      buckets[key].rev += rev;
+    });
+    const totalTeuAll = Object.values(buckets).reduce((s, b) => s + b.teu, 0);
+    return Object.values(buckets)
+      .filter(b => b.teu > 0 || dsrShipments.length === 0)
+      .map(b => ({
+        reg: b.reg,
+        teu: b.teu,
+        pct: totalTeuAll > 0 ? `${Math.round((b.teu / totalTeuAll) * 100)}%` : '0%',
+        revINR: b.rev,
+      }));
+  })();
+
+  const pnlShipments = activeShipments.filter(shp => {
     if (selectedPeriod === 'ALL') return true;
     const refDate = parseStandardDate(shp.etd || shp.createdDate);
     if (!refDate) return true;
@@ -172,7 +215,7 @@ export const ReportsPage: React.FC = () => {
 
     if (activeReport === 'dsr') {
       headers = ['Job ID', 'Shipper', 'POD', 'Carrier', 'Vessel', 'Voyage', 'Container', 'Status', 'ETD', 'ETA'];
-      rows = shipments.map(s => [
+      rows = dsrShipments.map(s => [
         s.id,
         s.shipperName,
         getPortDisplayName(s.podName, s.podCode),
@@ -204,12 +247,8 @@ export const ReportsPage: React.FC = () => {
         inv.grandTotal
       ]);
     } else if (activeReport === 'volume') {
-      headers = ['Region', 'TEU Count', 'Share Pct', 'Estimated Revenue'];
-      rows = [
-        ['Northern Europe (Hamburg, Rotterdam)', 48, '42%', 2850000],
-        ['Middle East & Gulf (Jebel Ali)', 32, '28%', 1420000],
-        ['US West Coast (Los Angeles, Long Beach)', 24, '21%', 2280000]
-      ];
+      headers = ['Region', 'TEU Count', 'Share Pct', 'Revenue INR'];
+      rows = volumeByRegion.map(v => [v.reg, v.teu, v.pct, v.revINR]);
     } else if (activeReport === 'profitability') {
       headers = ['Job ID', 'Shipper', 'POD', 'Revenue INR', 'Cost INR', 'Margin INR', 'Margin Pct', 'Cost Source'];
       rows = pnlRows.map(r => [
@@ -300,9 +339,11 @@ export const ReportsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6]">
-              Daily Operations Status Report — Generated {formatSystemTimestamp()}
+              Daily Operations Status Report — Generated {formatSystemTimestamp(getNow())}
             </span>
-            <span className="text-sky-400 font-mono text-[11px]">Live Snapshot • Manual Export</span>
+            <span className="text-sky-400 font-mono text-[11px]">
+              Live Snapshot ({activeShipmentsCount} Active Jobs · {activeContainersCount} Containers)
+            </span>
           </div>
 
           <div className="overflow-x-auto">
@@ -321,19 +362,27 @@ export const ReportsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
-                {shipments.slice(0, 10).map(s => (
-                  <tr key={s.id} className="hover:bg-[#16263F]/40">
-                    <td className="p-2.5 font-bold text-[#E88B2A]">{s.id}</td>
-                    <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{s.shipperName}</td>
-                    <td className="p-2.5 font-sans text-sky-400 font-semibold">{getPortDisplayName(s.podName, s.podCode)}</td>
-                    <td className="p-2.5 font-sans text-zinc-300">{s.carrierName}</td>
-                    <td className="p-2.5 font-sans text-zinc-300">{s.vesselName} ({s.voyageNumber})</td>
-                    <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</td>
-                    <td className="p-2.5 font-sans text-emerald-400">{s.statusLabel}</td>
-                    <td className="p-2.5 text-zinc-400">{s.etd.split(' ')[0]} {s.etd.split(' ')[1]}</td>
-                    <td className="p-2.5 text-zinc-400">{s.eta.split(' ')[0]} {s.eta.split(' ')[1]}</td>
+                {dsrShipments.length === 0 ? (
+                  <tr>
+                    <td colSpan={9} className="p-6 text-center text-[#A8A299] font-sans">
+                      No live shipments found in database. Create a booking to populate DSR.
+                    </td>
                   </tr>
-                ))}
+                ) : (
+                  dsrShipments.map(s => (
+                    <tr key={s.id} className="hover:bg-[#16263F]/40">
+                      <td className="p-2.5 font-bold text-[#E88B2A]">{s.id}</td>
+                      <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{s.shipperName}</td>
+                      <td className="p-2.5 font-sans text-sky-400 font-semibold">{getPortDisplayName(s.podName, s.podCode)}</td>
+                      <td className="p-2.5 font-sans text-zinc-300">{s.carrierName}</td>
+                      <td className="p-2.5 font-sans text-zinc-300">{s.vesselName} ({s.voyageNumber})</td>
+                      <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</td>
+                      <td className="p-2.5 font-sans text-emerald-400">{s.statusLabel}</td>
+                      <td className="p-2.5 text-zinc-400">{s.etd || '—'}</td>
+                      <td className="p-2.5 text-zinc-400">{s.eta || '—'}</td>
+                    </tr>
+                  ))
+                )}
               </tbody>
             </table>
           </div>
@@ -344,15 +393,11 @@ export const ReportsPage: React.FC = () => {
       {activeReport === 'volume' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
           <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-            Container Volume Throughput by Destination Region (October 2026)
+            Live Container Volume Throughput by Destination Region ({activeShipmentsCount} Active Jobs · {activeContainersCount} Containers)
           </span>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {[
-              { reg: 'Northern Europe (Hamburg, Rotterdam)', teu: 48, pct: '42%', rev: '₹28,50,000' },
-              { reg: 'Middle East & Gulf (Jebel Ali)', teu: 32, pct: '28%', rev: '₹14,20,000' },
-              { reg: 'US West Coast (Los Angeles, Long Beach)', teu: 24, pct: '21%', rev: '₹22,80,000' }
-            ].map((reg, idx) => (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            {volumeByRegion.map((reg, idx) => (
               <div key={idx} className="p-3.5 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2">
                 <span className="font-bold text-sm text-[#F4EFE6]">{reg.reg}</span>
                 <p className="text-2xl font-bold font-mono text-[#E88B2A]">{reg.teu} TEU</p>
@@ -361,7 +406,7 @@ export const ReportsPage: React.FC = () => {
                 </div>
                 <div className="flex justify-between text-[11px] pt-1 text-[#A8A299]">
                   <span>Share: {reg.pct}</span>
-                  <span className="font-bold text-emerald-400">{reg.rev}</span>
+                  <span className="font-bold text-emerald-400">{formatINR(reg.revINR)}</span>
                 </div>
               </div>
             ))}
@@ -375,7 +420,7 @@ export const ReportsPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
-                Live Job Profitability &amp; Operating Margin ({pnlShipments.length} Active Shipments)
+                Live Job Profitability &amp; Operating Margin ({pnlShipments.length} Active Shipments · {activeContainersCount} Containers)
               </span>
               <span className="text-[11px] text-[#A8A299]">
                 Unified Revenue vs Booked Vendor Bills / Estimated Cost (Excludes Cancelled)
@@ -386,10 +431,10 @@ export const ReportsPage: React.FC = () => {
               onChange={e => setSelectedPeriod(e.target.value)}
               className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
             >
-              <option value="ALL">All Periods ({shipments.filter(isActiveShipment).length})</option>
-              <option value={currentPeriod}>Current Month ({currentPeriod})</option>
-              <option value="2026-11">Nov 2026 (2026-11)</option>
-              <option value="2026-10">Oct 2026 (2026-10)</option>
+              <option value="ALL">All Periods ({activeShipmentsCount})</option>
+              {availablePeriods.map(p => (
+                <option key={p} value={p}>{p === currentPeriod ? `Current Month (${p})` : p}</option>
+              ))}
             </select>
           </div>
 

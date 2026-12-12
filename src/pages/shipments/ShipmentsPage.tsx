@@ -4,7 +4,7 @@ import { Shipment, ShipmentStatus } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR } from '../../utils/formatters';
 import { canViewFinancialMetrics } from '../../utils/rbac';
-import { isActiveShipment } from '../../lib/jobPnl';
+import { getActiveTelemetry } from '../../lib/jobPnl';
 import {
   Ship,
   Plus,
@@ -39,6 +39,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   onSelectShipment
 }) => {
   const { shipments, deleteShipment, togglePinShipment, showToast, currentUser, viewParam } = useApp();
+  const { activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
 
   const [viewMode, setViewMode] = useState<'table' | 'kanban' | 'timeline' | 'map'>('table');
   const [searchTerm, setSearchTerm] = useState('');
@@ -148,7 +149,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
             Shipment Operations Management
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            {shipments.filter(isActiveShipment).length} active jobs ({filteredShipments.length} shown of {shipments.length} total) • Export, Import &amp; Cross-trade container tracking
+            {activeShipmentsCount} active jobs · {activeContainersCount} containers ({filteredShipments.length} shown of {shipments.length} total) • Export, Import &amp; Cross-trade container tracking
           </p>
         </div>
 
@@ -420,7 +421,14 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 
       {/* 4. VIEW MODE 2: KANBAN BOARD */}
       {viewMode === 'kanban' && (
-        <div className="flex gap-3 overflow-x-auto pb-4 text-xs">
+        <div className="space-y-2">
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
+            <span className="font-bold text-[#F4EFE6]">
+              Shipment Board · {activeShipmentsCount} Active Jobs · {activeContainersCount} Containers
+            </span>
+            <span className="text-[11px] text-[#A8A299] font-mono">Source: v_active_shipments (excl. DELIVERED / CLOSED / CANCELLED / seed)</span>
+          </div>
+          <div className="flex gap-3 overflow-x-auto pb-4 text-xs">
           {kanbanColumns.map(col => {
             const colShipments = filteredShipments.filter(s => s.status === col.status);
 
@@ -469,6 +477,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
               </div>
             );
           })}
+          </div>
         </div>
       )}
 

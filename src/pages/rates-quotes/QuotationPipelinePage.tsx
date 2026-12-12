@@ -103,6 +103,8 @@ export const QuotationPipelinePage: React.FC = () => {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedQuote, setSelectedQuote] = useState<SalesQuotation | null>(null);
   const [showRateBuilder, setShowRateBuilder] = useState<boolean>(true);
+  const [editingValidityDays, setEditingValidityDays] = useState<number | null>(null);
+  const [validityEditError, setValidityEditError] = useState<string | null>(null);
 
   // WhatsApp & Email Dispatch Modals (Step 12)
   const [waModalQuote, setWaModalQuote] = useState<SalesQuotation | null>(null);
@@ -866,9 +868,74 @@ export const QuotationPipelinePage: React.FC = () => {
             {/* Stage Controls Strip */}
             <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1D33] border border-[#26395A] rounded-xl px-4 py-2.5 text-xs">
               <div className="flex flex-wrap items-center gap-2 text-[#A8A299]">
-                <span>Issue: <strong className="font-mono text-[#F4EFE6]">{detailQuote.issueDate || todayIso}</strong></span>
+                <span>Issue: <strong className="font-mono text-[#F4EFE6]">{detailQuote.issueDate || detailQuote.createdAt || todayIso}</strong></span>
                 <span>&bull;</span>
                 <span>Valid Until: <strong className={`font-mono ${expired ? 'text-rose-400' : 'text-emerald-400'}`}>{detailQuote.validTill}</strong></span>
+                {editingValidityDays !== null ? (
+                  <span className="inline-flex items-center gap-1.5 ml-1">
+                    <input
+                      type="number"
+                      min={1}
+                      max={180}
+                      value={editingValidityDays}
+                      onChange={e => {
+                        setEditingValidityDays(Number(e.target.value));
+                        setValidityEditError(null);
+                      }}
+                      className="w-14 bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[11px] font-mono text-[#F4EFE6]"
+                      title="Validity days from Issue Date"
+                    />
+                    <span className="text-[10px]">days</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const baseStr = detailQuote.issueDate || detailQuote.createdAt || todayIso;
+                        const baseDate = parseStandardDate(baseStr);
+                        const days = Math.round(editingValidityDays || 0);
+                        if (isNaN(days) || days < 0) {
+                          setValidityEditError('Validity days cannot be negative (Valid Until cannot precede Issue Date).');
+                          return;
+                        }
+                        const computedValidTill = formatDateStandard(addDays(baseDate, days));
+                        if (daysBetween(baseDate, parseStandardDate(computedValidTill)) < 0) {
+                          setValidityEditError('Valid Until cannot be earlier than Issue Date.');
+                          return;
+                        }
+                        updateSalesQuotation(detailQuote.id, { issueDate: formatDateStandard(baseDate), validTill: computedValidTill });
+                        setEditingValidityDays(null);
+                        setValidityEditError(null);
+                        showToast('success', 'Quote Validity Saved', `Valid Until updated to ${computedValidTill} (${days}d from issue date).`);
+                      }}
+                      className="px-2 py-0.5 rounded bg-emerald-600 hover:bg-emerald-500 text-white text-[10px] font-bold"
+                    >
+                      Save
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setEditingValidityDays(null); setValidityEditError(null); }}
+                      className="px-1.5 py-0.5 rounded bg-[#16263F] text-[#A8A299] text-[10px]"
+                    >
+                      Cancel
+                    </button>
+                    {validityEditError && (
+                      <span className="text-[10px] text-rose-400 font-semibold">{validityEditError}</span>
+                    )}
+                  </span>
+                ) : (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const base = parseStandardDate(detailQuote.issueDate || detailQuote.createdAt || todayIso);
+                      const vt = parseStandardDate(detailQuote.validTill);
+                      const curDays = !isNaN(vt.getTime()) ? Math.max(1, daysBetween(base, vt)) : 15;
+                      setEditingValidityDays(curDays);
+                      setValidityEditError(null);
+                    }}
+                    className="px-2 py-0.5 rounded bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] text-[10px] text-sky-400 font-semibold"
+                  >
+                    Edit Validity
+                  </button>
+                )}
                 {detailQuote.bookingCreatedId && (
                   <>
                     <span>&bull;</span>

@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StatusPill } from '../../components/common/StatusPill';
-import { daysBetween, getToday } from '../../lib/time';
+import { formatEtaDisplay } from '../../lib/time';
 import { Ship, Search, ExternalLink, Copy, Check, MapPin, Anchor, Container } from 'lucide-react';
 
 export const TrackingHubPage: React.FC = () => {
@@ -125,12 +125,11 @@ export const TrackingHubPage: React.FC = () => {
                   </td>
                   <td className="p-3 font-mono font-semibold">
                     {(() => {
-                      const etaPassed = Boolean(s.eta && daysBetween(getToday(), s.eta) < 0);
-                      const arrived = s.status === 'discharged' || s.status === 'delivered';
-                      return etaPassed && !arrived ? (
-                        <span className="text-amber-400 text-[11px]">{s.eta} (ETA passed — awaiting arrival update)</span>
-                      ) : (
-                        <span className="text-emerald-400">{arrived ? `${s.eta}` : `Expected: ${s.eta}`}</span>
+                      const etaInfo = formatEtaDisplay(s.eta, s.status, s.actualArrival);
+                      return (
+                        <span className={etaInfo.passed ? 'text-amber-400 text-[11px]' : 'text-emerald-400'}>
+                          {etaInfo.text}
+                        </span>
                       );
                     })()}
                   </td>

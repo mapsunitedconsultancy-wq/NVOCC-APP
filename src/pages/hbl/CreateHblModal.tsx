@@ -23,6 +23,7 @@ import {
 import { EQUIPMENT_MASTER, getEquipmentSpec, generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 
 interface CreateHblModalProps {
   isOpen: boolean;
@@ -164,7 +165,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   // Free Days Structured (B-5) & Freight synced from Shipment (H2)
   const deriveShipmentFreightUSD = (shp?: typeof shipment) => {
     if (!shp?.charges?.length) return 0;
-    const fx = Number(shp.exchangeRate) || 84.25;
+    const fx = Number(shp.roe || shp.exchangeRate) || DEFAULT_SYSTEM_ROE;
     return Math.round(
       shp.charges.filter(c => !c.isCost).reduce((sum, c) => {
         const amt = c.sellRate ?? c.amount ?? 0;

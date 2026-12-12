@@ -1,7 +1,11 @@
 import { ManagedContainer } from './types';
 import { CFS_TARIFF_MASTER, calculateCFSCharges } from './cfsTariffs';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
-import { evaluateContainerRisk, addDays, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
+import { addDays, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
+import { computeDnD } from '../../lib/ddTariffs';
+
+const relTs = (offsetDays: number, hhmm = '10:00') =>
+  `${getSystemDateISO(addDays(getSystemDate(), offsetDays))} ${hhmm}`;
 
 const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
   // ══════════════════════════════════════════════════════════════════════════════
@@ -21,13 +25,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Import',
     currentStage: 'ARRIVED',
     stageHistory: [
-      { stage: 'CONFIRMED', timestamp: '2026-10-02 10:00', location: 'Rotterdam', updatedBy: 'Liner EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-16 18:30', location: 'Mundra Port Berth 4', updatedBy: 'APSEZ Port Feed' }
+      { stage: 'CONFIRMED', timestamp: relTs(-16, '10:00'), location: 'Rotterdam', updatedBy: 'Liner EDI' },
+      { stage: 'ARRIVED', timestamp: relTs(-2, '18:30'), location: 'Mundra Port Berth 4', updatedBy: 'APSEZ Port Feed' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-16 18:30',
-    freeTimeEnd: '2026-10-23 18:30',
+    freeTimeStart: relTs(-2, '18:30'),
+    freeTimeEnd: relTs(5, '18:30'),
     freeTimeHoursRemaining: 154,
     riskLevel: 'Safe',
     demurragePerDayINR: 7515,
@@ -35,55 +39,56 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Allcargo Logistics CFS, Mundra',
     cfsLocation: 'Mundra Port, SEZ Zone',
-    cfsEntryDate: '2026-10-17 06:00',
+    cfsEntryDate: relTs(-1, '06:00'),
     cfsDays: 1,
     cfsChargesAccruedINR: 14396,
     cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
     publicTrackingToken: 'cct-MSKU2345671-01',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU2345671',
     alertsSent: [
-      { id: 'alt-m1', type: 'STAGE_UPDATE', timestamp: '2026-10-16 19:00', recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'Vessel berthed: Container discharged at Mundra', status: 'read' }
+      { id: 'alt-m1', type: 'STAGE_UPDATE', timestamp: relTs(-2, '19:00'), recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'Vessel berthed: Container discharged at Mundra', status: 'read' }
     ],
     grossWeightKg: 28400,
     vgmWeightKg: 28400
   },
   {
     id: 'cntr-imp-02',
-    containerNumber: 'MEDU9845212',
+    containerNumber: 'CMAU7712399',
     shipmentId: 'MAPS-240345',
-    shipperName: 'Hamburg Industrial Tools GmbH',
-    consigneeName: 'Balaji Exim Solutions',
-    carrierName: 'MSC (Mediterranean Shipping Company)',
-    carrierScac: 'MEDU',
+    shipperName: 'Kutch Chemicals Industries',
+    consigneeName: 'Al Faraj Trading LLC',
+    carrierName: 'CMA CGM',
+    carrierScac: 'CMDU',
     equipmentType: "20'GP",
-    cargoType: 'General Cargo',
-    sealNumber: 'MEDU-441209',
-    direction: 'Import',
-    currentStage: 'ARRIVED',
+    cargoType: 'Hazardous / DG',
+    sealNumber: 'FR908123',
+    direction: 'Export',
+    currentStage: 'LEO/LOADED',
     stageHistory: [
-      { stage: 'CONFIRMED', timestamp: '2026-10-04 14:00', location: 'Hamburg', updatedBy: 'Carrier API' },
-      { stage: 'ARRIVED', timestamp: '2026-10-16 22:15', location: 'Mundra Port MICT', updatedBy: 'Port Gate' }
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-3, '09:00'), location: 'Mundra Empty Yard', updatedBy: 'Yard Ops' },
+      { stage: 'GATE-IN', timestamp: relTs(-1, '14:30'), location: 'Mundra Port Berth 4', updatedBy: 'APSEZ Gate' },
+      { stage: 'LEO/LOADED', timestamp: relTs(0, '09:15'), location: 'Onboard CMA CGM COLUMBA', updatedBy: 'Mundra Desk' }
     ],
     daysAtStage: 1,
-    freeTimeDays: 7,
-    freeTimeStart: '2026-10-16 22:15',
-    freeTimeEnd: '2026-10-23 22:15',
-    freeTimeHoursRemaining: 158,
+    freeTimeDays: 10,
+    freeTimeStart: relTs(-3, '09:00'),
+    freeTimeEnd: relTs(7, '09:00'),
+    freeTimeHoursRemaining: 168,
     riskLevel: 'Safe',
-    demurragePerDayINR: 3757,
-    detentionPerDayINR: 2087,
+    demurragePerDayINR: 4200,
+    detentionPerDayINR: 4200,
     totalDemurrageAccruedINR: 0,
     cfsName: 'Transworld Terminals, Mundra',
     cfsLocation: 'Bharat CFS Zone-1, Mundra',
-    cfsEntryDate: '2026-10-17 08:00',
-    cfsDays: 1,
+    cfsEntryDate: relTs(-2, '08:00'),
+    cfsDays: 2,
     cfsChargesAccruedINR: 9240,
     cfsChargesBreakdown: { groundRent: 180, handling: 3200, documentation: 800, forklift: 2200, weighment: 500, specialSurcharges: 0, subtotal: 6880, gst18: 1238, total: 8118 },
-    publicTrackingToken: 'cct-MEDU9845212-02',
-    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU9845212',
+    publicTrackingToken: 'cct-CMAU7712399-02',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU7712399',
     alertsSent: [],
-    grossWeightKg: 21500,
-    vgmWeightKg: 21500
+    grossWeightKg: 24200,
+    vgmWeightKg: 26500
   },
   {
     id: 'cntr-imp-03',
@@ -100,14 +105,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     currentStage: 'AT CFS',
     stageHistory: [
       { stage: 'CONFIRMED', timestamp: '2026-09-28 09:00', location: 'Le Havre', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-12 11:00', location: 'Mundra Port', updatedBy: 'Terminal' },
-      { stage: 'DISCHARGED', timestamp: '2026-10-12 16:30', location: 'Berth 2', updatedBy: 'Crane Ops' },
-      { stage: 'AT CFS', timestamp: '2026-10-13 10:00', location: 'PSA Ameya CFS', updatedBy: 'EIR Gate-in' }
+      { stage: 'ARRIVED', timestamp: relTs(-6, '11:00'), location: 'Mundra Port', updatedBy: 'Terminal' },
+      { stage: 'DISCHARGED', timestamp: relTs(-6, '16:30'), location: 'Berth 2', updatedBy: 'Crane Ops' },
+      { stage: 'AT CFS', timestamp: relTs(-5, '10:00'), location: 'PSA Ameya CFS', updatedBy: 'EIR Gate-in' }
     ],
     daysAtStage: 4,
     freeTimeDays: 10,
-    freeTimeStart: '2026-10-13 10:00',
-    freeTimeEnd: '2026-10-23 10:00',
+    freeTimeStart: relTs(-5, '10:00'),
+    freeTimeEnd: relTs(5, '10:00'),
     freeTimeHoursRemaining: 144, // > 72h -> Safe
     riskLevel: 'Safe',
     demurragePerDayINR: 7932,
@@ -115,14 +120,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'PSA Ameya, Mundra',
     cfsLocation: 'Mundra SEZ, APSEZ Logistics Park',
-    cfsEntryDate: '2026-10-13 10:00',
+    cfsEntryDate: relTs(-5, '10:00'),
     cfsDays: 4,
     cfsChargesAccruedINR: 19450,
     cfsChargesBreakdown: { groundRent: 1840, handling: 5800, documentation: 900, forklift: 2600, weighment: 600, specialSurcharges: 1100, subtotal: 12840, gst18: 2311, total: 15151 },
     publicTrackingToken: 'cct-CMAU5521900-03',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CMAU5521900',
     alertsSent: [
-      { id: 'alt-c3', type: '72H_ALERT', timestamp: '2026-10-16 11:20', recipient: '+91 98791 23450', recipientRole: 'Shipper', messagePreview: '72 hours free time remaining at PSA Ameya CFS', status: 'read' }
+      { id: 'alt-c3', type: '72H_ALERT', timestamp: relTs(-2, '11:20'), recipient: '+91 98791 23450', recipientRole: 'Shipper', messagePreview: '72 hours free time remaining at PSA Ameya CFS', status: 'read' }
     ],
     grossWeightKg: 26800,
     vgmWeightKg: 26800
@@ -142,13 +147,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     currentStage: 'AT CFS',
     stageHistory: [
       { stage: 'CONFIRMED', timestamp: '2026-09-29 11:00', location: 'Hamburg', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-11 08:00', location: 'Mundra', updatedBy: 'Terminal' },
-      { stage: 'AT CFS', timestamp: '2026-10-11 15:30', location: 'Transworld CFS', updatedBy: 'Ops Desk' }
+      { stage: 'ARRIVED', timestamp: relTs(-7, '08:00'), location: 'Mundra', updatedBy: 'Terminal' },
+      { stage: 'AT CFS', timestamp: relTs(-7, '15:30'), location: 'Transworld CFS', updatedBy: 'Ops Desk' }
     ],
     daysAtStage: 6,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-11 15:30',
-    freeTimeEnd: '2026-10-18 15:30',
+    freeTimeStart: relTs(-7, '15:30'),
+    freeTimeEnd: relTs(0, '15:30'),
     freeTimeHoursRemaining: 36, // 24-72h -> Watch
     riskLevel: 'Watch',
     demurragePerDayINR: 3757,
@@ -156,14 +161,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Transworld Terminals, Mundra',
     cfsLocation: 'Bharat CFS Zone-1, Mundra',
-    cfsEntryDate: '2026-10-11 15:30',
+    cfsEntryDate: relTs(-7, '15:30'),
     cfsDays: 6,
     cfsChargesAccruedINR: 12400,
     cfsChargesBreakdown: { groundRent: 1380, handling: 3200, documentation: 800, forklift: 2200, weighment: 500, specialSurcharges: 0, subtotal: 8080, gst18: 1454, total: 9534 },
     publicTrackingToken: 'cct-HLXU4409128-04',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU4409128',
     alertsSent: [
-      { id: 'alt-h4', type: '48H_ALERT', timestamp: '2026-10-16 16:40', recipient: '+91 98251 90812', recipientRole: 'Shipper', messagePreview: 'URGENT: 36 hours left before demurrage starts', status: 'read' }
+      { id: 'alt-h4', type: '48H_ALERT', timestamp: relTs(-2, '16:40'), recipient: '+91 98251 90812', recipientRole: 'Shipper', messagePreview: 'URGENT: 36 hours left before demurrage starts', status: 'read' }
     ],
     grossWeightKg: 19800,
     vgmWeightKg: 19800
@@ -183,13 +188,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     currentStage: 'AT CFS',
     stageHistory: [
       { stage: 'CONFIRMED', timestamp: '2026-09-20 10:00', location: 'Shanghai', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-03 14:00', location: 'Mundra', updatedBy: 'Terminal' },
-      { stage: 'AT CFS', timestamp: '2026-10-04 12:00', location: 'Hind Terminals 1', updatedBy: 'EIR Gate' }
+      { stage: 'ARRIVED', timestamp: relTs(-15, '14:30'), location: 'Mundra', updatedBy: 'Terminal' },
+      { stage: 'AT CFS', timestamp: relTs(-14, '12:00'), location: 'Hind Terminals 1', updatedBy: 'EIR Gate' }
     ],
     daysAtStage: 13,
     freeTimeDays: 14,
-    freeTimeStart: '2026-10-04 12:00',
-    freeTimeEnd: '2026-10-18 12:00',
+    freeTimeStart: relTs(-14, '12:00'),
+    freeTimeEnd: relTs(0, '12:00'),
     freeTimeHoursRemaining: 12, // < 24h -> Critical
     riskLevel: 'Critical',
     demurragePerDayINR: 6680,
@@ -197,14 +202,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Hind Terminals 1, Mundra',
     cfsLocation: 'Mundra SEZ Phase 1',
-    cfsEntryDate: '2026-10-04 12:00',
+    cfsEntryDate: relTs(-14, '12:00'),
     cfsDays: 13,
     cfsChargesAccruedINR: 28400,
     cfsChargesBreakdown: { groundRent: 7950, handling: 5300, documentation: 830, forklift: 2300, weighment: 550, specialSurcharges: 0, subtotal: 16930, gst18: 3047, total: 19977 },
     publicTrackingToken: 'cct-CSNU8812090-05',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/CSNU8812090',
     alertsSent: [
-      { id: 'alt-cs5', type: '24H_ALERT', timestamp: '2026-10-17 08:30', recipient: '+91 98980 54120', recipientRole: 'Shipper', messagePreview: 'FINAL REMINDER: 12 hours until demurrage starts', status: 'action_taken' }
+      { id: 'alt-cs5', type: '24H_ALERT', timestamp: relTs(-1, '08:30'), recipient: '+91 98980 54120', recipientRole: 'Shipper', messagePreview: 'FINAL REMINDER: 12 hours until demurrage starts', status: 'action_taken' }
     ],
     grossWeightKg: 27900,
     vgmWeightKg: 27900
@@ -223,15 +228,15 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Import',
     currentStage: 'DO RECEIVED',
     stageHistory: [
-      { stage: 'CONFIRMED', timestamp: '2026-10-01 10:00', location: 'Yokohama', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-14 16:00', location: 'Kandla Port', updatedBy: 'DPA' },
-      { stage: 'AT CFS', timestamp: '2026-10-15 09:30', location: 'Fairdeal CFS', updatedBy: 'EIR Gate' },
-      { stage: 'DO RECEIVED', timestamp: '2026-10-16 14:00', location: 'Line Office Gandhidham', updatedBy: 'Documentation' }
+      { stage: 'CONFIRMED', timestamp: relTs(-17, '10:00'), location: 'Yokohama', updatedBy: 'EDI' },
+      { stage: 'ARRIVED', timestamp: relTs(-4, '16:00'), location: 'Kandla Port', updatedBy: 'DPA' },
+      { stage: 'AT CFS', timestamp: relTs(-3, '09:30'), location: 'Fairdeal CFS', updatedBy: 'EIR Gate' },
+      { stage: 'DO RECEIVED', timestamp: relTs(-2, '14:30'), location: 'Line Office Gandhidham', updatedBy: 'Documentation' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-15 09:30',
-    freeTimeEnd: '2026-10-22 09:30',
+    freeTimeStart: relTs(-3, '09:30'),
+    freeTimeEnd: relTs(4, '09:30'),
     freeTimeHoursRemaining: 122,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -239,7 +244,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Fairdeal Supply Chain, Kandla',
     cfsLocation: 'Kandla Industrial Area',
-    cfsEntryDate: '2026-10-15 09:30',
+    cfsEntryDate: relTs(-3, '09:30'),
     cfsDays: 2,
     cfsChargesAccruedINR: 8850,
     cfsChargesBreakdown: { groundRent: 310, handling: 3150, documentation: 790, forklift: 2100, weighment: 500, specialSurcharges: 0, subtotal: 6850, gst18: 1233, total: 8083 },
@@ -263,15 +268,15 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Import',
     currentStage: 'DO RECEIVED',
     stageHistory: [
-      { stage: 'CONFIRMED', timestamp: '2026-10-02 12:00', location: 'Antwerp', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-14 11:00', location: 'Mundra', updatedBy: 'Port' },
-      { stage: 'AT CFS', timestamp: '2026-10-14 18:00', location: 'Saurashtra Freight', updatedBy: 'EIR' },
-      { stage: 'DO RECEIVED', timestamp: '2026-10-16 11:30', location: 'Maersk Line Gandhidham', updatedBy: 'CHA' }
+      { stage: 'CONFIRMED', timestamp: relTs(-16, '12:00'), location: 'Antwerp', updatedBy: 'EDI' },
+      { stage: 'ARRIVED', timestamp: relTs(-4, '11:00'), location: 'Mundra', updatedBy: 'Port' },
+      { stage: 'AT CFS', timestamp: relTs(-4, '18:00'), location: 'Saurashtra Freight', updatedBy: 'EIR' },
+      { stage: 'DO RECEIVED', timestamp: relTs(-2, '11:30'), location: 'Maersk Line Gandhidham', updatedBy: 'CHA' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-14 18:00',
-    freeTimeEnd: '2026-10-21 18:00',
+    freeTimeStart: relTs(-4, '18:00'),
+    freeTimeEnd: relTs(3, '18:00'),
     freeTimeHoursRemaining: 104,
     riskLevel: 'Safe',
     demurragePerDayINR: 7515,
@@ -279,7 +284,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Saurashtra Freight, Mundra',
     cfsLocation: 'Bharat CFS Zone, Mundra',
-    cfsEntryDate: '2026-10-14 18:00',
+    cfsEntryDate: relTs(-4, '18:00'),
     cfsDays: 3,
     cfsChargesAccruedINR: 16500,
     cfsChargesBreakdown: { groundRent: 1020, handling: 5250, documentation: 820, forklift: 2200, weighment: 520, specialSurcharges: 0, subtotal: 9810, gst18: 1765, total: 11575 },
@@ -304,15 +309,15 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     currentStage: 'GATED OUT',
     stageHistory: [
       { stage: 'CONFIRMED', timestamp: '2026-09-28 09:00', location: 'Genoa', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-11 14:00', location: 'Mundra', updatedBy: 'Port' },
-      { stage: 'AT CFS', timestamp: '2026-10-12 10:00', location: 'Transworld CFS', updatedBy: 'EIR' },
-      { stage: 'DO RECEIVED', timestamp: '2026-10-14 16:00', location: 'Gandhidham', updatedBy: 'CHA' },
-      { stage: 'GATED OUT', timestamp: '2026-10-15 17:15', location: 'Transworld Gate 1', updatedBy: 'Trailer GJ-12-AZ-4412' }
+      { stage: 'ARRIVED', timestamp: relTs(-7, '14:30'), location: 'Mundra', updatedBy: 'Port' },
+      { stage: 'AT CFS', timestamp: relTs(-6, '10:00'), location: 'Transworld CFS', updatedBy: 'EIR' },
+      { stage: 'DO RECEIVED', timestamp: relTs(-4, '16:00'), location: 'Gandhidham', updatedBy: 'CHA' },
+      { stage: 'GATED OUT', timestamp: relTs(-3, '17:15'), location: 'Transworld Gate 1', updatedBy: 'Trailer GJ-12-AZ-4412' }
     ],
     daysAtStage: 2,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-12 10:00',
-    freeTimeEnd: '2026-10-19 10:00',
+    freeTimeStart: relTs(-6, '10:00'),
+    freeTimeEnd: relTs(1, '10:00'),
     freeTimeHoursRemaining: 48,
     riskLevel: 'Watch',
     demurragePerDayINR: 3757,
@@ -320,14 +325,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Transworld Terminals, Mundra',
     cfsLocation: 'Bharat CFS Zone-1, Mundra',
-    cfsEntryDate: '2026-10-12 10:00',
+    cfsEntryDate: relTs(-6, '10:00'),
     cfsDays: 4,
     cfsChargesAccruedINR: 11200,
     cfsChargesBreakdown: { groundRent: 820, handling: 3200, documentation: 800, forklift: 2200, weighment: 500, specialSurcharges: 0, subtotal: 7520, gst18: 1353, total: 8873 },
     publicTrackingToken: 'cct-MEDU6612095-08',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MEDU6612095',
     alertsSent: [
-      { id: 'alt-m8', type: 'GATE_OUT', timestamp: '2026-10-15 17:15', recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'Gated Out on Trailer GJ-12-AZ-4412 for delivery to Morbi', status: 'action_taken' }
+      { id: 'alt-m8', type: 'GATE_OUT', timestamp: relTs(-3, '17:15'), recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'Gated Out on Trailer GJ-12-AZ-4412 for delivery to Morbi', status: 'action_taken' }
     ],
     grossWeightKg: 22400,
     vgmWeightKg: 22400
@@ -347,16 +352,16 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     currentStage: 'DELIVERED',
     stageHistory: [
       { stage: 'CONFIRMED', timestamp: '2026-09-22 10:00', location: 'Marseille', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-06 08:00', location: 'Mundra', updatedBy: 'Port' },
-      { stage: 'AT CFS', timestamp: '2026-10-07 11:00', location: 'Allcargo CFS', updatedBy: 'EIR' },
-      { stage: 'DO RECEIVED', timestamp: '2026-10-10 12:00', location: 'Gandhidham', updatedBy: 'CHA' },
-      { stage: 'GATED OUT', timestamp: '2026-10-12 14:00', location: 'Mundra Outgate', updatedBy: 'Transport' },
-      { stage: 'DELIVERED', timestamp: '2026-10-14 18:00', location: 'Factory Rajkot', updatedBy: 'Consignee Sign' }
+      { stage: 'ARRIVED', timestamp: relTs(-12, '08:00'), location: 'Mundra', updatedBy: 'Port' },
+      { stage: 'AT CFS', timestamp: relTs(-11, '11:00'), location: 'Allcargo CFS', updatedBy: 'EIR' },
+      { stage: 'DO RECEIVED', timestamp: relTs(-8, '12:00'), location: 'Gandhidham', updatedBy: 'CHA' },
+      { stage: 'GATED OUT', timestamp: relTs(-6, '14:30'), location: 'Mundra Outgate', updatedBy: 'Transport' },
+      { stage: 'DELIVERED', timestamp: relTs(-4, '18:00'), location: 'Factory Rajkot', updatedBy: 'Consignee Sign' }
     ],
     daysAtStage: 3,
     freeTimeDays: 10,
-    freeTimeStart: '2026-10-07 11:00',
-    freeTimeEnd: '2026-10-17 11:00',
+    freeTimeStart: relTs(-11, '11:00'),
+    freeTimeEnd: relTs(-1, '11:00'),
     freeTimeHoursRemaining: 0,
     riskLevel: 'Safe',
     demurragePerDayINR: 7932,
@@ -364,7 +369,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Allcargo Logistics CFS, Mundra',
     cfsLocation: 'Mundra Port, SEZ Zone',
-    cfsEntryDate: '2026-10-07 11:00',
+    cfsEntryDate: relTs(-11, '11:00'),
     cfsDays: 5,
     cfsChargesAccruedINR: 15400,
     cfsChargesBreakdown: { groundRent: 1900, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 11200, gst18: 2016, total: 13216 },
@@ -389,28 +394,28 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     currentStage: 'AT CFS',
     stageHistory: [
       { stage: 'CONFIRMED', timestamp: '2026-09-18 10:00', location: 'Valencia', updatedBy: 'EDI' },
-      { stage: 'ARRIVED', timestamp: '2026-10-04 12:00', location: 'Mundra Port', updatedBy: 'Port' },
-      { stage: 'AT CFS', timestamp: '2026-10-05 15:00', location: 'Allcargo CFS', updatedBy: 'EIR Ingate' }
+      { stage: 'ARRIVED', timestamp: relTs(-14, '12:00'), location: 'Mundra Port', updatedBy: 'Port' },
+      { stage: 'AT CFS', timestamp: relTs(-13, '15:00'), location: 'Allcargo CFS', updatedBy: 'EIR Ingate' }
     ],
     daysAtStage: 12,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-05 15:00',
-    freeTimeEnd: '2026-10-12 15:00',
+    freeTimeStart: relTs(-13, '15:00'),
+    freeTimeEnd: relTs(-6, '15:00'),
     freeTimeHoursRemaining: -115, // Overdue by 4.8 days
     riskLevel: 'Overdue',
     demurragePerDayINR: 7515,
     detentionPerDayINR: 4175,
-    totalDemurrageAccruedINR: 22545, // 3 days x $90 x 83.5 = ~22,545
+    totalDemurrageAccruedINR: 22545, // computed via DD_TARIFFS
     cfsName: 'Allcargo Logistics CFS, Mundra',
     cfsLocation: 'Mundra Port, SEZ Zone',
-    cfsEntryDate: '2026-10-05 15:00',
+    cfsEntryDate: relTs(-13, '15:00'),
     cfsDays: 12,
     cfsChargesAccruedINR: 32800,
     cfsChargesBreakdown: { groundRent: 6900, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 16200, gst18: 2916, total: 19116 },
     publicTrackingToken: 'cct-MSKU9921043-10',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU9921043',
     alertsSent: [
-      { id: 'alt-od1', type: 'OVERDUE_ALERT', timestamp: '2026-10-17 09:15', recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'DEMURRAGE ACTIVE: 3 days overdue, ₹22,500 accrued', status: 'replied' }
+      { id: 'alt-od1', type: 'OVERDUE_ALERT', timestamp: relTs(-1, '09:15'), recipient: '+91 98250 11492', recipientRole: 'Shipper', messagePreview: 'DEMURRAGE ACTIVE: 3 days overdue, ₹22,500 accrued', status: 'replied' }
     ],
     notes: 'Consignee customs clearance delayed due to BIS certification verification at Mundra Customs.',
     grossWeightKg: 28900,
@@ -434,13 +439,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'EMPTY PICKED UP',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-14 10:00', location: 'Maersk Booking Desk', updatedBy: 'Ops' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-16 11:30', location: 'Mundra Line Depot', updatedBy: 'Trailer GJ-12-BB-8812' }
+      { stage: 'BOOKING', timestamp: relTs(-4, '10:00'), location: 'Maersk Booking Desk', updatedBy: 'Ops' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-2, '11:30'), location: 'Mundra Line Depot', updatedBy: 'Trailer GJ-12-BB-8812' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-16 11:30',
-    freeTimeEnd: '2026-10-23 11:30',
+    freeTimeStart: relTs(-2, '11:30'),
+    freeTimeEnd: relTs(5, '11:30'),
     freeTimeHoursRemaining: 148,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -448,7 +453,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Allcargo Logistics CFS, Mundra',
     cfsLocation: 'Mundra Port, SEZ Zone',
-    cfsEntryDate: '2026-10-16 11:30',
+    cfsEntryDate: relTs(-2, '11:30'),
     cfsDays: 1,
     cfsChargesAccruedINR: 6500,
     cfsChargesBreakdown: { groundRent: 150, handling: 3500, documentation: 850, forklift: 1200, weighment: 550, specialSurcharges: 0, subtotal: 6250, gst18: 1125, total: 7375 },
@@ -472,13 +477,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'EMPTY PICKED UP',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-14 11:00', location: 'Booking Desk', updatedBy: 'Ops' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-16 15:00', location: 'Concor Yard Mundra', updatedBy: 'Logistics' }
+      { stage: 'BOOKING', timestamp: relTs(-4, '11:00'), location: 'Booking Desk', updatedBy: 'Ops' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-2, '15:00'), location: 'Concor Yard Mundra', updatedBy: 'Logistics' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-16 15:00',
-    freeTimeEnd: '2026-10-23 15:00',
+    freeTimeStart: relTs(-2, '15:00'),
+    freeTimeEnd: relTs(5, '15:00'),
     freeTimeHoursRemaining: 151,
     riskLevel: 'Safe',
     demurragePerDayINR: 7515,
@@ -486,7 +491,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Saurashtra Freight, Mundra',
     cfsLocation: 'Bharat CFS Zone',
-    cfsEntryDate: '2026-10-16 15:00',
+    cfsEntryDate: relTs(-2, '15:00'),
     cfsDays: 1,
     cfsChargesAccruedINR: 8200,
     cfsChargesBreakdown: { groundRent: 340, handling: 5250, documentation: 820, forklift: 2200, weighment: 520, specialSurcharges: 0, subtotal: 9130, gst18: 1643, total: 10773 },
@@ -510,13 +515,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'EMPTY PICKED UP',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-15 09:00', location: 'MSC Gandhidham', updatedBy: 'Booking' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-17 08:30', location: 'MSC Empty Park', updatedBy: 'Transporter' }
+      { stage: 'BOOKING', timestamp: relTs(-3, '09:00'), location: 'MSC Gandhidham', updatedBy: 'Booking' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-1, '08:30'), location: 'MSC Empty Park', updatedBy: 'Transporter' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-17 08:30',
-    freeTimeEnd: '2026-10-24 08:30',
+    freeTimeStart: relTs(-1, '08:30'),
+    freeTimeEnd: relTs(6, '08:30'),
     freeTimeHoursRemaining: 168,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -524,7 +529,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Transworld Terminals, Mundra',
     cfsLocation: 'Bharat CFS Zone-1',
-    cfsEntryDate: '2026-10-17 08:30',
+    cfsEntryDate: relTs(-1, '08:30'),
     cfsDays: 1,
     cfsChargesAccruedINR: 5800,
     cfsChargesBreakdown: { groundRent: 180, handling: 3200, documentation: 800, forklift: 1100, weighment: 500, specialSurcharges: 0, subtotal: 5780, gst18: 1040, total: 6820 },
@@ -548,14 +553,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'STUFFING',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-13 14:00', location: 'MSC Desk', updatedBy: 'Sales' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-15 10:00', location: 'Depot', updatedBy: 'Driver' },
-      { stage: 'STUFFING', timestamp: '2026-10-16 11:00', location: 'Mundhra CFS Bay 4', updatedBy: 'Surveyor' }
+      { stage: 'BOOKING', timestamp: relTs(-5, '14:30'), location: 'MSC Desk', updatedBy: 'Sales' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-3, '10:00'), location: 'Depot', updatedBy: 'Driver' },
+      { stage: 'STUFFING', timestamp: relTs(-2, '11:00'), location: 'Mundhra CFS Bay 4', updatedBy: 'Surveyor' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-15 10:00',
-    freeTimeEnd: '2026-10-22 10:00',
+    freeTimeStart: relTs(-3, '10:00'),
+    freeTimeEnd: relTs(4, '10:00'),
     freeTimeHoursRemaining: 122,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -563,7 +568,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Mundhra CFS, Mundra',
     cfsLocation: 'Mundra Port Approach',
-    cfsEntryDate: '2026-10-16 11:00',
+    cfsEntryDate: relTs(-2, '11:00'),
     cfsDays: 1,
     cfsChargesAccruedINR: 7100,
     cfsChargesBreakdown: { groundRent: 140, handling: 3400, documentation: 780, forklift: 2100, weighment: 500, specialSurcharges: 0, subtotal: 6920, gst18: 1245, total: 8165 },
@@ -587,14 +592,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'STUFFING',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-12 10:00', location: 'CMA Desk', updatedBy: 'Ops' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-14 09:00', location: 'Depot', updatedBy: 'Truck' },
-      { stage: 'STUFFING', timestamp: '2026-10-15 14:00', location: 'Mundhra CFS Shed 2', updatedBy: 'Customs Officer' }
+      { stage: 'BOOKING', timestamp: relTs(-6, '10:00'), location: 'CMA Desk', updatedBy: 'Ops' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-4, '09:00'), location: 'Depot', updatedBy: 'Truck' },
+      { stage: 'STUFFING', timestamp: relTs(-3, '14:30'), location: 'Mundhra CFS Shed 2', updatedBy: 'Customs Officer' }
     ],
     daysAtStage: 2,
     freeTimeDays: 10,
-    freeTimeStart: '2026-10-14 09:00',
-    freeTimeEnd: '2026-10-24 09:00',
+    freeTimeStart: relTs(-4, '09:00'),
+    freeTimeEnd: relTs(6, '09:00'),
     freeTimeHoursRemaining: 170,
     riskLevel: 'Safe',
     demurragePerDayINR: 7932,
@@ -602,7 +607,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Mundhra CFS, Mundra',
     cfsLocation: 'Mundra Port Approach',
-    cfsEntryDate: '2026-10-15 14:00',
+    cfsEntryDate: relTs(-3, '14:30'),
     cfsDays: 2,
     cfsChargesAccruedINR: 9800,
     cfsChargesBreakdown: { groundRent: 560, handling: 5400, documentation: 780, forklift: 2100, weighment: 500, specialSurcharges: 0, subtotal: 9340, gst18: 1681, total: 11021 },
@@ -626,14 +631,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'STUFFING',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-13 11:00', location: 'Hapag Desk', updatedBy: 'Booking' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-15 14:00', location: 'Kandla Yard', updatedBy: 'Trailer' },
-      { stage: 'STUFFING', timestamp: '2026-10-16 16:00', location: 'Hind Terminals 2', updatedBy: 'Weighbridge' }
+      { stage: 'BOOKING', timestamp: relTs(-5, '11:00'), location: 'Hapag Desk', updatedBy: 'Booking' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-3, '14:30'), location: 'Kandla Yard', updatedBy: 'Trailer' },
+      { stage: 'STUFFING', timestamp: relTs(-2, '16:00'), location: 'Hind Terminals 2', updatedBy: 'Weighbridge' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-15 14:00',
-    freeTimeEnd: '2026-10-22 14:00',
+    freeTimeStart: relTs(-3, '14:30'),
+    freeTimeEnd: relTs(4, '14:30'),
     freeTimeHoursRemaining: 126,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -641,7 +646,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Hind Terminals 2, Kandla',
     cfsLocation: 'Kandla Port',
-    cfsEntryDate: '2026-10-16 16:00',
+    cfsEntryDate: relTs(-2, '16:00'),
     cfsDays: 1,
     cfsChargesAccruedINR: 6400,
     cfsChargesBreakdown: { groundRent: 165, handling: 3250, documentation: 810, forklift: 1100, weighment: 520, specialSurcharges: 0, subtotal: 5845, gst18: 1052, total: 6897 },
@@ -665,14 +670,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'STUFFING',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-12 16:00', location: 'ONE Desk', updatedBy: 'Sales' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-14 11:00', location: 'Depot', updatedBy: 'Truck' },
-      { stage: 'STUFFING', timestamp: '2026-10-16 09:30', location: 'Allcargo CFS', updatedBy: 'Stuffer' }
+      { stage: 'BOOKING', timestamp: relTs(-6, '16:00'), location: 'ONE Desk', updatedBy: 'Sales' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-4, '11:00'), location: 'Depot', updatedBy: 'Truck' },
+      { stage: 'STUFFING', timestamp: relTs(-2, '09:30'), location: 'Allcargo CFS', updatedBy: 'Stuffer' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-14 11:00',
-    freeTimeEnd: '2026-10-21 11:00',
+    freeTimeStart: relTs(-4, '11:00'),
+    freeTimeEnd: relTs(3, '11:00'),
     freeTimeHoursRemaining: 98,
     riskLevel: 'Safe',
     demurragePerDayINR: 7515,
@@ -680,7 +685,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Allcargo Logistics CFS, Mundra',
     cfsLocation: 'Mundra Port, SEZ Zone',
-    cfsEntryDate: '2026-10-16 09:30',
+    cfsEntryDate: relTs(-2, '09:30'),
     cfsDays: 1,
     cfsChargesAccruedINR: 11400,
     cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
@@ -704,15 +709,15 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'IN TRANSIT',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-11 10:00', location: 'COSCO Desk', updatedBy: 'Ops' },
-      { stage: 'EMPTY PICKED UP', timestamp: '2026-10-13 14:00', location: 'Depot', updatedBy: 'Truck' },
-      { stage: 'STUFFING', timestamp: '2026-10-14 16:00', location: 'Factory Morbi', updatedBy: 'CHA' },
-      { stage: 'IN TRANSIT', timestamp: '2026-10-16 20:00', location: 'Morbi-Mundra Highway', updatedBy: 'GPS Tracker' }
+      { stage: 'BOOKING', timestamp: relTs(-7, '10:00'), location: 'COSCO Desk', updatedBy: 'Ops' },
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-5, '14:30'), location: 'Depot', updatedBy: 'Truck' },
+      { stage: 'STUFFING', timestamp: relTs(-4, '16:00'), location: 'Factory Morbi', updatedBy: 'CHA' },
+      { stage: 'IN TRANSIT', timestamp: relTs(-2, '20:00'), location: 'Morbi-Mundra Highway', updatedBy: 'GPS Tracker' }
     ],
     daysAtStage: 1,
     freeTimeDays: 14,
-    freeTimeStart: '2026-10-13 14:00',
-    freeTimeEnd: '2026-10-27 14:00',
+    freeTimeStart: relTs(-5, '14:30'),
+    freeTimeEnd: relTs(9, '14:30'),
     freeTimeHoursRemaining: 245,
     riskLevel: 'Safe',
     demurragePerDayINR: 3340,
@@ -720,7 +725,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Saurashtra Freight, Mundra',
     cfsLocation: 'Bharat CFS Zone',
-    cfsEntryDate: '2026-10-16 20:00',
+    cfsEntryDate: relTs(-2, '20:00'),
     cfsDays: 1,
     cfsChargesAccruedINR: 5900,
     cfsChargesBreakdown: { groundRent: 170, handling: 3250, documentation: 820, forklift: 1100, weighment: 520, specialSurcharges: 0, subtotal: 5860, gst18: 1054, total: 6914 },
@@ -744,14 +749,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'IN TRANSIT',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-10 11:00', location: 'Maersk Desk', updatedBy: 'Ops' },
-      { stage: 'STUFFING', timestamp: '2026-10-13 12:00', location: 'Rajkot GIDC', updatedBy: 'CHA' },
-      { stage: 'IN TRANSIT', timestamp: '2026-10-16 22:00', location: 'National Highway 8A', updatedBy: 'Fastag Toll' }
+      { stage: 'BOOKING', timestamp: relTs(-8, '11:00'), location: 'Maersk Desk', updatedBy: 'Ops' },
+      { stage: 'STUFFING', timestamp: relTs(-5, '12:00'), location: 'Rajkot GIDC', updatedBy: 'CHA' },
+      { stage: 'IN TRANSIT', timestamp: relTs(-2, '22:00'), location: 'National Highway 8A', updatedBy: 'Fastag Toll' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-12 12:00',
-    freeTimeEnd: '2026-10-19 12:00',
+    freeTimeStart: relTs(-6, '12:00'),
+    freeTimeEnd: relTs(1, '12:00'),
     freeTimeHoursRemaining: 51,
     riskLevel: 'Watch',
     demurragePerDayINR: 7515,
@@ -759,7 +764,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Allcargo Logistics CFS, Mundra',
     cfsLocation: 'Mundra Port, SEZ Zone',
-    cfsEntryDate: '2026-10-16 22:00',
+    cfsEntryDate: relTs(-2, '22:00'),
     cfsDays: 1,
     cfsChargesAccruedINR: 11400,
     cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
@@ -783,14 +788,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'IN TRANSIT',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-11 15:00', location: 'MSC', updatedBy: 'Ops' },
-      { stage: 'STUFFING', timestamp: '2026-10-14 10:00', location: 'Shapar Yard', updatedBy: 'CHA' },
-      { stage: 'IN TRANSIT', timestamp: '2026-10-17 04:00', location: 'Anjar Bypass', updatedBy: 'Trailer GPS' }
+      { stage: 'BOOKING', timestamp: relTs(-7, '15:00'), location: 'MSC', updatedBy: 'Ops' },
+      { stage: 'STUFFING', timestamp: relTs(-4, '10:00'), location: 'Shapar Yard', updatedBy: 'CHA' },
+      { stage: 'IN TRANSIT', timestamp: relTs(-1, '04:00'), location: 'Anjar Bypass', updatedBy: 'Trailer GPS' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-13 10:00',
-    freeTimeEnd: '2026-10-20 10:00',
+    freeTimeStart: relTs(-5, '10:00'),
+    freeTimeEnd: relTs(2, '10:00'),
     freeTimeHoursRemaining: 74,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -798,7 +803,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Transworld Terminals, Mundra',
     cfsLocation: 'Bharat CFS Zone-1',
-    cfsEntryDate: '2026-10-17 04:00',
+    cfsEntryDate: relTs(-1, '04:00'),
     cfsDays: 1,
     cfsChargesAccruedINR: 5800,
     cfsChargesBreakdown: { groundRent: 180, handling: 3200, documentation: 800, forklift: 1100, weighment: 500, specialSurcharges: 0, subtotal: 5780, gst18: 1040, total: 6820 },
@@ -822,15 +827,15 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'GATE-IN',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-09 10:00', location: 'CMA CGM', updatedBy: 'Sales' },
-      { stage: 'STUFFING', timestamp: '2026-10-12 11:00', location: 'CFS', updatedBy: 'Surveyor' },
-      { stage: 'IN TRANSIT', timestamp: '2026-10-14 18:00', location: 'Approach Road', updatedBy: 'Trailer' },
-      { stage: 'GATE-IN', timestamp: '2026-10-16 08:00', location: 'Mundra Port Gate 2', updatedBy: 'APSEZ Security' }
+      { stage: 'BOOKING', timestamp: relTs(-9, '10:00'), location: 'CMA CGM', updatedBy: 'Sales' },
+      { stage: 'STUFFING', timestamp: relTs(-6, '11:00'), location: 'CFS', updatedBy: 'Surveyor' },
+      { stage: 'IN TRANSIT', timestamp: relTs(-4, '18:00'), location: 'Approach Road', updatedBy: 'Trailer' },
+      { stage: 'GATE-IN', timestamp: relTs(-2, '08:00'), location: 'Mundra Port Gate 2', updatedBy: 'APSEZ Security' }
     ],
     daysAtStage: 1,
     freeTimeDays: 10,
-    freeTimeStart: '2026-10-11 11:00',
-    freeTimeEnd: '2026-10-21 11:00',
+    freeTimeStart: relTs(-7, '11:00'),
+    freeTimeEnd: relTs(3, '11:00'),
     freeTimeHoursRemaining: 98,
     riskLevel: 'Safe',
     demurragePerDayINR: 7932,
@@ -838,7 +843,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'PSA Ameya, Mundra',
     cfsLocation: 'Mundra SEZ',
-    cfsEntryDate: '2026-10-12 11:00',
+    cfsEntryDate: relTs(-6, '11:00'),
     cfsDays: 4,
     cfsChargesAccruedINR: 17200,
     cfsChargesBreakdown: { groundRent: 1840, handling: 5800, documentation: 900, forklift: 2600, weighment: 600, specialSurcharges: 0, subtotal: 11740, gst18: 2113, total: 13853 },
@@ -862,14 +867,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'GATE-IN',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-08 14:00', location: 'Hapag Desk', updatedBy: 'Ops' },
-      { stage: 'STUFFING', timestamp: '2026-10-11 10:00', location: 'Unjha Yard', updatedBy: 'CHA' },
-      { stage: 'GATE-IN', timestamp: '2026-10-15 14:30', location: 'Mundra CT-3 Gate', updatedBy: 'Terminal EIR' }
+      { stage: 'BOOKING', timestamp: relTs(-10, '14:30'), location: 'Hapag Desk', updatedBy: 'Ops' },
+      { stage: 'STUFFING', timestamp: relTs(-7, '10:00'), location: 'Unjha Yard', updatedBy: 'CHA' },
+      { stage: 'GATE-IN', timestamp: relTs(-3, '14:30'), location: 'Mundra CT-3 Gate', updatedBy: 'Terminal EIR' }
     ],
     daysAtStage: 2,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-10 10:00',
-    freeTimeEnd: '2026-10-17 10:00',
+    freeTimeStart: relTs(-8, '10:00'),
+    freeTimeEnd: relTs(-1, '10:00'),
     freeTimeHoursRemaining: 2, // Near expiry
     riskLevel: 'Critical',
     demurragePerDayINR: 3757,
@@ -877,14 +882,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Hind Terminals 1, Mundra',
     cfsLocation: 'Mundra SEZ Phase 1',
-    cfsEntryDate: '2026-10-12 10:00',
+    cfsEntryDate: relTs(-6, '10:00'),
     cfsDays: 4,
     cfsChargesAccruedINR: 8900,
     cfsChargesBreakdown: { groundRent: 800, handling: 3300, documentation: 830, forklift: 2300, weighment: 550, specialSurcharges: 0, subtotal: 7780, gst18: 1400, total: 9180 },
     publicTrackingToken: 'cct-HLXU2210498-exp12',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/HLXU2210498',
     alertsSent: [
-      { id: 'alt-hl12', type: '24H_ALERT', timestamp: '2026-10-16 10:00', recipient: '+91 98980 54120', recipientRole: 'Shipper', messagePreview: '24 hours before export demurrage starts at terminal', status: 'action_taken' }
+      { id: 'alt-hl12', type: '24H_ALERT', timestamp: relTs(-2, '10:00'), recipient: '+91 98980 54120', recipientRole: 'Shipper', messagePreview: '24 hours before export demurrage starts at terminal', status: 'action_taken' }
     ],
     grossWeightKg: 21800,
     vgmWeightKg: 21800
@@ -903,14 +908,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'LEO/LOADED',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-06 10:00', location: 'ONE Desk', updatedBy: 'Sales' },
-      { stage: 'GATE-IN', timestamp: '2026-10-12 16:00', location: 'Kandla Gate', updatedBy: 'Port' },
-      { stage: 'LEO/LOADED', timestamp: '2026-10-16 19:45', location: 'Vessel ONE APUS V-2401', updatedBy: 'Chief Officer Sign' }
+      { stage: 'BOOKING', timestamp: relTs(-12, '10:00'), location: 'ONE Desk', updatedBy: 'Sales' },
+      { stage: 'GATE-IN', timestamp: relTs(-6, '16:00'), location: 'Kandla Gate', updatedBy: 'Port' },
+      { stage: 'LEO/LOADED', timestamp: relTs(-2, '19:45'), location: 'Vessel ONE APUS V-2401', updatedBy: 'Chief Officer Sign' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-09 10:00',
-    freeTimeEnd: '2026-10-16 10:00',
+    freeTimeStart: relTs(-9, '10:00'),
+    freeTimeEnd: relTs(-2, '10:00'),
     freeTimeHoursRemaining: 0,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -918,7 +923,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Fairdeal Supply Chain, Kandla',
     cfsLocation: 'Kandla Industrial Area',
-    cfsEntryDate: '2026-10-10 10:00',
+    cfsEntryDate: relTs(-8, '10:00'),
     cfsDays: 4,
     cfsChargesAccruedINR: 8200,
     cfsChargesBreakdown: { groundRent: 720, handling: 3150, documentation: 790, forklift: 2100, weighment: 500, specialSurcharges: 0, subtotal: 7260, gst18: 1307, total: 8567 },
@@ -942,14 +947,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'LEO/LOADED',
     stageHistory: [
-      { stage: 'BOOKING', timestamp: '2026-10-05 11:00', location: 'Maersk', updatedBy: 'Ops' },
-      { stage: 'GATE-IN', timestamp: '2026-10-11 18:00', location: 'Mundra CT-2', updatedBy: 'Port' },
-      { stage: 'LEO/LOADED', timestamp: '2026-10-16 23:30', location: 'Vessel MAERSK MC-KINNEY', updatedBy: 'Stevedores' }
+      { stage: 'BOOKING', timestamp: relTs(-13, '11:00'), location: 'Maersk', updatedBy: 'Ops' },
+      { stage: 'GATE-IN', timestamp: relTs(-7, '18:00'), location: 'Mundra CT-2', updatedBy: 'Port' },
+      { stage: 'LEO/LOADED', timestamp: relTs(-2, '23:30'), location: 'Vessel MAERSK MC-KINNEY', updatedBy: 'Stevedores' }
     ],
     daysAtStage: 1,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-09 11:00',
-    freeTimeEnd: '2026-10-16 11:00',
+    freeTimeStart: relTs(-9, '11:00'),
+    freeTimeEnd: relTs(-2, '11:00'),
     freeTimeHoursRemaining: 0,
     riskLevel: 'Safe',
     demurragePerDayINR: 7515,
@@ -957,7 +962,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Landmark / APM Terminals CFS, Mundra',
     cfsLocation: 'Mundra Port Complex',
-    cfsEntryDate: '2026-10-10 11:00',
+    cfsEntryDate: relTs(-8, '11:00'),
     cfsDays: 5,
     cfsChargesAccruedINR: 16800,
     cfsChargesBreakdown: { groundRent: 2340, handling: 5650, documentation: 880, forklift: 2500, weighment: 580, specialSurcharges: 1200, subtotal: 13150, gst18: 2367, total: 15517 },
@@ -982,13 +987,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     currentStage: 'BILLED',
     stageHistory: [
       { stage: 'BOOKING', timestamp: '2026-09-28 10:00', location: 'MSC Desk', updatedBy: 'Ops' },
-      { stage: 'LEO/LOADED', timestamp: '2026-10-10 12:00', location: 'Vessel MSC IRIS', updatedBy: 'Terminal' },
-      { stage: 'BILLED', timestamp: '2026-10-15 15:00', location: 'Accounts Desk Gandhidham', updatedBy: 'Finance' }
+      { stage: 'LEO/LOADED', timestamp: relTs(-8, '12:00'), location: 'Vessel MSC IRIS', updatedBy: 'Terminal' },
+      { stage: 'BILLED', timestamp: relTs(-3, '15:00'), location: 'Accounts Desk Gandhidham', updatedBy: 'Finance' }
     ],
     daysAtStage: 2,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-02 10:00',
-    freeTimeEnd: '2026-10-09 10:00',
+    freeTimeStart: relTs(-16, '10:00'),
+    freeTimeEnd: relTs(-9, '10:00'),
     freeTimeHoursRemaining: 0,
     riskLevel: 'Safe',
     demurragePerDayINR: 3757,
@@ -996,7 +1001,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Allcargo Logistics CFS, Mundra',
     cfsLocation: 'Mundra Port, SEZ Zone',
-    cfsEntryDate: '2026-10-04 10:00',
+    cfsEntryDate: relTs(-14, '10:00'),
     cfsDays: 6,
     cfsChargesAccruedINR: 9800,
     cfsChargesBreakdown: { groundRent: 1200, handling: 3500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 8500, gst18: 1530, total: 10030 },
@@ -1024,13 +1029,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Import',
     currentStage: 'AT CFS',
     stageHistory: [
-      { stage: 'ARRIVED', timestamp: '2026-10-08 10:00', location: 'Mundra Port', updatedBy: 'Port' },
-      { stage: 'AT CFS', timestamp: '2026-10-09 14:00', location: 'Hind Terminals 1', updatedBy: 'Customs Examination Gate' }
+      { stage: 'ARRIVED', timestamp: relTs(-10, '10:00'), location: 'Mundra Port', updatedBy: 'Port' },
+      { stage: 'AT CFS', timestamp: relTs(-9, '14:30'), location: 'Hind Terminals 1', updatedBy: 'Customs Examination Gate' }
     ],
     daysAtStage: 8,
     freeTimeDays: 14,
-    freeTimeStart: '2026-10-09 14:00',
-    freeTimeEnd: '2026-10-23 14:00',
+    freeTimeStart: relTs(-9, '14:30'),
+    freeTimeEnd: relTs(5, '14:30'),
     freeTimeHoursRemaining: 151,
     riskLevel: 'Safe',
     demurragePerDayINR: 6680,
@@ -1038,7 +1043,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Hind Terminals 1, Mundra',
     cfsLocation: 'Mundra SEZ Phase 1',
-    cfsEntryDate: '2026-10-09 14:00',
+    cfsEntryDate: relTs(-9, '14:30'),
     cfsDays: 8,
     cfsChargesAccruedINR: 24500,
     cfsChargesBreakdown: { groundRent: 4180, handling: 5300, documentation: 830, forklift: 3450, weighment: 550, specialSurcharges: 2500, subtotal: 16810, gst18: 3025, total: 19835 },
@@ -1065,13 +1070,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'GATE-IN',
     stageHistory: [
-      { stage: 'STUFFING', timestamp: '2026-10-08 11:00', location: 'CFS', updatedBy: 'Ops' },
-      { stage: 'GATE-IN', timestamp: '2026-10-12 14:00', location: 'Mundra Port MICT', updatedBy: 'Port Gate' }
+      { stage: 'STUFFING', timestamp: relTs(-10, '11:00'), location: 'CFS', updatedBy: 'Ops' },
+      { stage: 'GATE-IN', timestamp: relTs(-6, '14:30'), location: 'Mundra Port MICT', updatedBy: 'Port Gate' }
     ],
     daysAtStage: 5,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-10 11:00',
-    freeTimeEnd: '2026-10-17 11:00',
+    freeTimeStart: relTs(-8, '11:00'),
+    freeTimeEnd: relTs(-1, '11:00'),
     freeTimeHoursRemaining: 6,
     riskLevel: 'Critical',
     demurragePerDayINR: 3757,
@@ -1079,14 +1084,14 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Ashutosh Logistics, Mundra',
     cfsLocation: 'Mundra Hinterland',
-    cfsEntryDate: '2026-10-09 11:00',
+    cfsEntryDate: relTs(-9, '11:00'),
     cfsDays: 8,
     cfsChargesAccruedINR: 11200,
     cfsChargesBreakdown: { groundRent: 1630, handling: 3000, documentation: 750, forklift: 2000, weighment: 450, specialSurcharges: 0, subtotal: 7830, gst18: 1409, total: 9239 },
     publicTrackingToken: 'cct-MSKU4491021-edge2',
     qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU4491021',
     alertsSent: [
-      { id: 'alt-vd1', type: '24H_ALERT', timestamp: '2026-10-16 11:00', recipient: '+91 98251 90812', recipientRole: 'Shipper', messagePreview: 'Vessel delayed: Free time expiring while waiting for delayed mother vessel ETA', status: 'replied' }
+      { id: 'alt-vd1', type: '24H_ALERT', timestamp: relTs(-2, '11:00'), recipient: '+91 98251 90812', recipientRole: 'Shipper', messagePreview: 'Vessel delayed: Free time expiring while waiting for delayed mother vessel ETA', status: 'replied' }
     ],
     isHold: true,
     holdReason: 'Vessel Delayed: Mother vessel MSC ALESSIA ETA delayed by 4 days due to Salalah port cyclone congestion.',
@@ -1108,13 +1113,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'AT CFS',
     stageHistory: [
-      { stage: 'STUFFING', timestamp: '2026-10-14 10:00', location: 'Veraval Cold Store', updatedBy: 'Reefer Tech' },
-      { stage: 'AT CFS', timestamp: '2026-10-15 16:30', location: 'PSA Ameya Cold Yard', updatedBy: 'Electrician' }
+      { stage: 'STUFFING', timestamp: relTs(-4, '10:00'), location: 'Veraval Cold Store', updatedBy: 'Reefer Tech' },
+      { stage: 'AT CFS', timestamp: relTs(-3, '16:30'), location: 'PSA Ameya Cold Yard', updatedBy: 'Electrician' }
     ],
     daysAtStage: 2,
     freeTimeDays: 5,
-    freeTimeStart: '2026-10-15 16:30',
-    freeTimeEnd: '2026-10-20 16:30',
+    freeTimeStart: relTs(-3, '16:30'),
+    freeTimeEnd: relTs(2, '16:30'),
     freeTimeHoursRemaining: 79,
     riskLevel: 'Safe',
     demurragePerDayINR: 12500,
@@ -1122,7 +1127,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'PSA Ameya, Mundra',
     cfsLocation: 'Mundra SEZ',
-    cfsEntryDate: '2026-10-15 16:30',
+    cfsEntryDate: relTs(-3, '16:30'),
     cfsDays: 2,
     cfsChargesAccruedINR: 28500,
     cfsChargesBreakdown: { groundRent: 2240, handling: 5800, documentation: 900, forklift: 2600, weighment: 600, specialSurcharges: 4500, subtotal: 16640, gst18: 2995, total: 19635 },
@@ -1150,13 +1155,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'AT CFS',
     stageHistory: [
-      { stage: 'STUFFING', timestamp: '2026-10-15 09:00', location: 'Ankleshwar Plant', updatedBy: 'DG Inspector' },
-      { stage: 'AT CFS', timestamp: '2026-10-16 14:00', location: 'Seabird Marine Isolated DG Yard', updatedBy: 'Safety Officer' }
+      { stage: 'STUFFING', timestamp: relTs(-3, '09:00'), location: 'Ankleshwar Plant', updatedBy: 'DG Inspector' },
+      { stage: 'AT CFS', timestamp: relTs(-2, '14:30'), location: 'Seabird Marine Isolated DG Yard', updatedBy: 'Safety Officer' }
     ],
     daysAtStage: 1,
     freeTimeDays: 5,
-    freeTimeStart: '2026-10-16 14:00',
-    freeTimeEnd: '2026-10-21 14:00',
+    freeTimeStart: relTs(-2, '14:30'),
+    freeTimeEnd: relTs(3, '14:30'),
     freeTimeHoursRemaining: 101,
     riskLevel: 'Safe',
     demurragePerDayINR: 5600,
@@ -1164,7 +1169,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'Seabird Marine Services, Mundra',
     cfsLocation: 'Mundra Industrial Zone',
-    cfsEntryDate: '2026-10-16 14:00',
+    cfsEntryDate: relTs(-2, '14:30'),
     cfsDays: 1,
     cfsChargesAccruedINR: 14800,
     cfsChargesBreakdown: { groundRent: 240, handling: 3300, documentation: 820, forklift: 2300, weighment: 550, specialSurcharges: 1650, subtotal: 8860, gst18: 1595, total: 10455 },
@@ -1189,13 +1194,13 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     direction: 'Export',
     currentStage: 'AT CFS',
     stageHistory: [
-      { stage: 'STUFFING', timestamp: '2026-10-14 11:00', location: 'Gandhidham Yard', updatedBy: 'Rigger' },
-      { stage: 'AT CFS', timestamp: '2026-10-15 12:00', location: 'AVJ Logistics Tuna-Tekra', updatedBy: 'Heavy Crane Operator' }
+      { stage: 'STUFFING', timestamp: relTs(-4, '11:00'), location: 'Gandhidham Yard', updatedBy: 'Rigger' },
+      { stage: 'AT CFS', timestamp: relTs(-3, '12:00'), location: 'AVJ Logistics Tuna-Tekra', updatedBy: 'Heavy Crane Operator' }
     ],
     daysAtStage: 2,
     freeTimeDays: 7,
-    freeTimeStart: '2026-10-14 11:00',
-    freeTimeEnd: '2026-10-21 11:00',
+    freeTimeStart: relTs(-4, '11:00'),
+    freeTimeEnd: relTs(3, '11:00'),
     freeTimeHoursRemaining: 98,
     riskLevel: 'Safe',
     demurragePerDayINR: 11200,
@@ -1203,7 +1208,7 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     totalDemurrageAccruedINR: 0,
     cfsName: 'AVJ Logistics, Tuna-Tekra',
     cfsLocation: 'Tuna-Tekra Multi-cargo Terminal',
-    cfsEntryDate: '2026-10-15 12:00',
+    cfsEntryDate: relTs(-3, '12:00'),
     cfsDays: 2,
     cfsChargesAccruedINR: 23500,
     cfsChargesBreakdown: { groundRent: 980, handling: 5100, documentation: 780, forklift: 4200, weighment: 490, specialSurcharges: 3500, subtotal: 15050, gst18: 2709, total: 17759 },
@@ -1213,10 +1218,86 @@ const RAW_MANAGED_CONTAINERS: ManagedContainer[] = [
     notes: 'Over-Height Cargo: Height 3.2m (Over-gauge 60cm). Lashing and tarpaulin certification completed.',
     grossWeightKg: 29500,
     vgmWeightKg: 29500
+  },
+  {
+    id: 'cntr-240338',
+    containerNumber: 'MRKU8891235',
+    shipmentId: 'MAPS-240338',
+    shipperName: 'Saurashtra Minerals Pvt Ltd',
+    consigneeName: 'Mueller GmbH',
+    carrierName: 'Maersk Line',
+    carrierScac: 'MAEU',
+    equipmentType: "20'GP",
+    cargoType: 'General Cargo',
+    sealNumber: 'MSK55441',
+    direction: 'Export',
+    currentStage: 'DISCHARGED',
+    stageHistory: [
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-25, '09:30'), location: 'Mundra Depot', updatedBy: 'Yard Ops' },
+      { stage: 'DISCHARGED', timestamp: relTs(-3, '16:00'), location: 'Eurogate Hamburg', updatedBy: 'Carrier EDI' }
+    ],
+    daysAtStage: 3,
+    freeTimeDays: 5,
+    freeTimeStart: relTs(-25, '09:30'),
+    freeTimeEnd: relTs(-20, '09:30'),
+    freeTimeHoursRemaining: 0,
+    riskLevel: 'Overdue',
+    demurragePerDayINR: 3500,
+    detentionPerDayINR: 3500,
+    totalDemurrageAccruedINR: 0,
+    cfsName: 'Allcargo Logistics CFS, Mundra',
+    cfsLocation: 'Hamburg Eurogate Yard Block 4B',
+    cfsEntryDate: relTs(-24, '10:00'),
+    cfsDays: 3,
+    cfsChargesAccruedINR: 11200,
+    cfsChargesBreakdown: { groundRent: 450, handling: 3200, documentation: 800, forklift: 2200, weighment: 500, specialSurcharges: 0, subtotal: 7150, gst18: 1287, total: 8437 },
+    publicTrackingToken: 'cct-MRKU8891235-240338',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MRKU8891235',
+    alertsSent: [],
+    grossWeightKg: 26000,
+    vgmWeightKg: 28280
+  },
+  {
+    id: 'cntr-249289',
+    containerNumber: 'MSKU2345619',
+    shipmentId: 'MAPS-249289',
+    shipperName: 'Krishna Ceramics',
+    consigneeName: 'Mueller GmbH',
+    carrierName: 'Mediterranean Shipping Company (MSC)',
+    carrierScac: 'MEDU',
+    equipmentType: "40'HC",
+    cargoType: 'General Cargo',
+    sealNumber: 'KL789412',
+    direction: 'Export',
+    currentStage: 'IN TRANSIT',
+    stageHistory: [
+      { stage: 'EMPTY PICKED UP', timestamp: relTs(-9, '09:00'), location: 'Morbi / Mundra Yard', updatedBy: 'Yard Ops' },
+      { stage: 'IN TRANSIT', timestamp: relTs(-6, '18:00'), location: 'Mundra Port (MSC JADE)', updatedBy: 'APSEZ EDI' }
+    ],
+    daysAtStage: 6,
+    freeTimeDays: 14,
+    freeTimeStart: relTs(-9, '09:00'),
+    freeTimeEnd: relTs(5, '09:00'),
+    freeTimeHoursRemaining: 120,
+    riskLevel: 'Safe',
+    demurragePerDayINR: 3500,
+    detentionPerDayINR: 3500,
+    totalDemurrageAccruedINR: 0,
+    cfsName: 'Allcargo Logistics CFS, Mundra',
+    cfsLocation: 'Mundra Port, SEZ Zone',
+    cfsEntryDate: relTs(-7, '08:00'),
+    cfsDays: 2,
+    cfsChargesAccruedINR: 11328,
+    cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
+    publicTrackingToken: 'cct-MSKU2345619-249289',
+    qrCodeUrl: 'https://mapsnvocc.in/ccontrol/MSKU2345619',
+    alertsSent: [],
+    grossWeightKg: 25480,
+    vgmWeightKg: 29430
   }
 ];
 
-// Dynamically derive live relative dates (never frozen Oct 2026), CFS tariff breakdown (A-17), and SOLAS VGM (A-12)
+// Dynamically derive live relative dates (never frozen Oct 2026), CFS tariff breakdown (A-17), SOLAS VGM (A-12), and canonical D&D (computeDnD)
 export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINERS.map((c, idx) => {
   const matchedCfs =
     CFS_TARIFF_MASTER.find(t => t.name.toLowerCase() === c.cfsName.toLowerCase()) ||
@@ -1226,14 +1307,13 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINER
   const spec = getEquipmentSpec(c.equipmentType);
   const cargoMass = c.grossWeightKg || 22000;
   const derivedVgm = Math.min(spec.maxGrossKg, cargoMass + spec.tareKg);
-  const isClosed = c.currentStage === 'DELIVERED' || c.currentStage === 'EMPTY RETURNED';
 
-  // Shift static Oct-2026 seed dates relative to live IST today so Safe/Watch/Critical/Overdue bands always match real dates
+  // Shift any static legacy dates relative to live IST today so Safe/Watch/Critical/Overdue bands always match real dates
   const baseToday = getSystemDate();
   let liveFreeStart = c.freeTimeStart;
   let liveFreeEnd = c.freeTimeEnd;
   let liveCfsEntry = c.cfsEntryDate;
-  if (/^2026-(09|10)-/.test(c.freeTimeEnd || '')) {
+  if (/^\d{4}-10-/.test(c.freeTimeEnd || '') || /^\d{4}-09-/.test(c.freeTimeEnd || '')) {
     const offsetDays =
       c.riskLevel === 'Overdue' ? -(2 + (idx % 4)) :
       c.riskLevel === 'Critical' ? 1 :
@@ -1248,8 +1328,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINER
     liveCfsEntry = `${getSystemDateISO(startDt)} 08:00`;
   }
 
-  const liveRisk = evaluateContainerRisk(liveFreeEnd);
-  const overdueDays = !isClosed && liveRisk.remainingHours < 0 ? Math.max(1, Math.ceil(Math.abs(liveRisk.remainingHours) / 24)) : 0;
+  const normalizedContainer: ManagedContainer = {
+    ...c,
+    freeTimeStart: liveFreeStart,
+    freeTimeEnd: liveFreeEnd,
+    cfsEntryDate: liveCfsEntry,
+    cfsName: c.cfsName.replace(/Mundhra/g, 'Mundra'),
+  };
+
+  const dd = computeDnD(c.shipmentId, { managedContainers: [normalizedContainer] });
   const dynamicCfsDays = Math.max(1, c.cfsDays || 1);
 
   const calc = calculateCFSCharges({
@@ -1262,16 +1349,15 @@ export const MOCK_MANAGED_CONTAINERS: ManagedContainer[] = RAW_MANAGED_CONTAINER
   });
 
   return {
-    ...c,
-    freeTimeStart: liveFreeStart,
-    freeTimeEnd: liveFreeEnd,
-    cfsEntryDate: liveCfsEntry,
-    cfsName: c.cfsName.replace(/Mundhra/g, 'Mundra'),
+    ...normalizedContainer,
+    freeTimeDays: dd.freeDays,
+    freeTimeEnd: dd.expiryDateISO,
+    demurragePerDayINR: dd.currentDailyRateINR,
     cfsChargesAccruedINR: calc.breakdown.total,
     cfsChargesBreakdown: calc.breakdown,
     vgmWeightKg: derivedVgm,
-    freeTimeHoursRemaining: isClosed ? 0 : liveRisk.remainingHours,
-    riskLevel: isClosed ? 'Safe' : liveRisk.riskLevel,
-    totalDemurrageAccruedINR: isClosed ? 0 : overdueDays * (c.demurragePerDayINR || 3500),
+    freeTimeHoursRemaining: dd.hoursRemaining,
+    riskLevel: dd.riskLevel,
+    totalDemurrageAccruedINR: dd.accruedChargesINR,
   };
 });

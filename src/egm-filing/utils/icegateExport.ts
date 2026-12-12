@@ -1,5 +1,6 @@
 import { EgmFiling, EgmConsignmentDetail } from '../types';
 import { MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
+import { daysBetween, getNow, getToday, parseStandardDate } from '../../lib/time';
 
 /**
  * Standard ICEGATE CSV Header definition for Indian Customs Export General Manifest (EGM)
@@ -96,6 +97,33 @@ export function downloadIcegateCsv(
   return filename;
 }
 
+export function getSailedDaysAgoLabel(sailedDateStr?: string): {
+  daysAgo: number | null;
+  withinLast7Days: boolean;
+  label: string;
+} {
+  if (!sailedDateStr?.trim()) {
+    return { daysAgo: null, withinLast7Days: false, label: 'ATD pending' };
+  }
+  const d = parseStandardDate(sailedDateStr);
+  if (isNaN(d.getTime())) {
+    return { daysAgo: null, withinLast7Days: false, label: sailedDateStr };
+  }
+  const daysAgo = daysBetween(d, getToday());
+  if (daysAgo < 0) {
+    const inDays = Math.abs(daysAgo);
+    return { daysAgo, withinLast7Days: false, label: `Sailing in ${inDays} day${inDays === 1 ? '' : 's'}` };
+  }
+  if (daysAgo === 0) {
+    return { daysAgo: 0, withinLast7Days: true, label: 'Sailed today' };
+  }
+  return {
+    daysAgo,
+    withinLast7Days: daysAgo <= 7,
+    label: `Sailed ${daysAgo} day${daysAgo === 1 ? '' : 's'} ago`,
+  };
+}
+
 /**
  * Calculate 7-day statutory deadline and urgency
  * Indian Customs Act 1962 mandates EGM filing within 7 calendar days of sailing.
@@ -106,24 +134,15 @@ export function calculateDeadlineInfo(sailedDateStr: string): {
   isUrgent: boolean;
   urgencyLevel: 'ok' | 'warning' | 'critical' | 'overdue';
 } {
-  // expects DD-MM-YYYY
-  const parts = sailedDateStr.split('-');
-  let sailedTime = Date.now();
-  if (parts.length === 3) {
-    const day = parseInt(parts[0], 10);
-    const month = parseInt(parts[1], 10) - 1;
-    const year = parseInt(parts[2], 10);
-    const dateObj = new Date(year, month, day);
-    if (!isNaN(dateObj.getTime())) {
-      sailedTime = dateObj.getTime();
-    }
-  }
+  const parsedSailed = parseStandardDate(sailedDateStr);
+  const now = getNow();
+  const sailedTime = !isNaN(parsedSailed.getTime()) ? parsedSailed.getTime() : now.getTime();
 
   const deadlineMs = sailedTime + 7 * 24 * 60 * 60 * 1000;
   const deadlineDate = new Date(deadlineMs);
   const deadlineStr = `${String(deadlineDate.getDate()).padStart(2, '0')}-${String(deadlineDate.getMonth() + 1).padStart(2, '0')}-${deadlineDate.getFullYear()}`;
 
-  const diffMs = deadlineMs - Date.now();
+  const diffMs = deadlineMs - now.getTime();
   const hoursRemaining = Math.round(diffMs / (1000 * 60 * 60));
 
   let urgencyLevel: 'ok' | 'warning' | 'critical' | 'overdue' = 'ok';

@@ -1,10 +1,17 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { VendorBill } from '../../types';
+import { VendorBill, VendorBillLineItem } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
 import { formatDateStandard, getSystemDate, addDaysFormatted } from '../../utils/systemClock';
-import { computeJobPnl } from '../../lib/jobPnl';
+import {
+  computeJobPnl,
+  DEFAULT_SYSTEM_ROE,
+  getDefaultFxRate,
+  getEffectiveJobRoe,
+  getVendorBillBaseINR,
+  isApprovedVendorBill,
+} from '../../lib/jobPnl';
 import {
   Wallet,
   Plus,
@@ -14,7 +21,9 @@ import {
   Trash2,
   CreditCard,
   AlertCircle,
-  ArrowUpRight
+  ArrowUpRight,
+  Printer,
+  Check
 } from 'lucide-react';
 
 export const PayablesPage: React.FC = () => {
@@ -37,11 +46,12 @@ export const PayablesPage: React.FC = () => {
   const [categoryFilter, setCategoryFilter] = useState<string>('ALL');
   const [showAddModal, setShowAddModal] = useState(false);
 
-  // Payment modal
+  // Payment & Print Voucher modals
   const [payBill, setPayBill] = useState<VendorBill | null>(null);
+  const [printBill, setPrintBill] = useState<VendorBill | null>(null);
   const [payRef, setPayRef] = useState('HDFC-NEFT-' + Math.floor(100000 + Math.random() * 899999));
 
-  // New Vendor Bill state (G6, A1: clean form + CRM vendor selection + Pending Approval default)
+  // New Vendor Bill state (multi-line per charge head + stored Bill ROE vs Job ROE)
   const [billNumber, setBillNumber] = useState('');
   const [selectedVendorId, setSelectedVendorId] = useState('');
   const [vendorName, setVendorName] = useState('');
@@ -52,8 +62,12 @@ export const PayablesPage: React.FC = () => {
   const [currency, setCurrency] = useState<VendorBill['currency']>('INR');
   const [amount, setAmount] = useState<number>(0);
   const [fxRate, setFxRate] = useState<number>(1);
+  const [billLines, setBillLines] = useState<VendorBillLineItem[]>([]);
   const [gstRate, setGstRate] = useState<number>(18);
   const [tdsSection, setTdsSection] = useState<VendorBill['tdsSection']>('194C');
+
+  const selectedJob = shipments.find(s => s.id === shipmentId);
+  const selectedJobRoe = getEffectiveJobRoe(selectedJob, DEFAULT_SYSTEM_ROE);
 
   const handleSelectVendor = (partyId: string) => {
     setSelectedVendorId(partyId);
@@ -63,7 +77,13 @@ export const PayablesPage: React.FC = () => {
     setVendorGstin(vendor.gstin || '');
   };
 
-  const baseInr = Math.round((Number(amount) || 0) * (currency === 'INR' ? 1 : Number(fxRate) || 84.5));
+  const billFxResolved = currency === 'INR' ? 1 : (Number(fxRate) || (currency === 'USD' ? selectedJobRoe : getDefaultFxRate(currency)));
+  const singleLineBaseInr = Math.round((Number(amount) || 0) * billFxResolved);
+  const multiLineBaseInr = billLines.reduce((sum, li) => {
+    const lFx = li.currency === 'INR' ? 1 : (Number(li.fxRate) || billFxResolved);
+    return sum + Math.round((Number(li.amount) || 0) * lFx);
+  }, 0);
+  const baseInr = billLines.length > 0 ? multiLineBaseInr : singleLineBaseInr;
   const gstAmountINR = Math.round(baseInr * ((Number(gstRate) || 0) / 100));
   const totalAmountINR = baseInr + gstAmountINR;
   const tdsPct = tdsSection === '194C' ? 0.02 : tdsSection === '194J' || tdsSection === '194I' ? 0.1 : 0;
@@ -76,13 +96,10 @@ export const PayablesPage: React.FC = () => {
       setFxRate(1);
       setGstRate(costCategory === 'Ocean Freight' ? 5 : 18);
     } else if (curr === 'USD') {
-      setFxRate(84.5);
+      setFxRate(selectedJob ? selectedJobRoe : getDefaultFxRate('USD'));
       setGstRate(0);
-    } else if (curr === 'EUR') {
-      setFxRate(91.2);
-      setGstRate(0);
-    } else if (curr === 'AED') {
-      setFxRate(23.0);
+    } else {
+      setFxRate(getDefaultFxRate(curr));
       setGstRate(0);
     }
   };
@@ -93,28 +110,51 @@ export const PayablesPage: React.FC = () => {
       showToast('error', 'Validation Error', 'Vendor Invoice No, vendor from Party Master, and shipment job are required.');
       return;
     }
-    if ((Number(amount) || 0) <= 0) {
+    if (baseInr <= 0) {
       showToast('error', 'Invalid Amount', 'Vendor payable base amount must be greater than zero.');
       return;
     }
 
     const linkedShp = shipments.find(s => s.id === shipmentId);
     const sysDate = getSystemDate();
+    const resolvedLines: VendorBillLineItem[] =
+      billLines.length > 0
+        ? billLines.map(li => {
+            const lFx = li.currency === 'INR' ? 1 : (Number(li.fxRate) || billFxResolved);
+            return {
+              ...li,
+              fxRate: lFx,
+              amountINR: Math.round((Number(li.amount) || 0) * lFx),
+            };
+          })
+        : [
+            {
+              id: `vbl-${Date.now()}`,
+              description: `${costCategory} charge (${billNumber.trim().toUpperCase()})`,
+              costCategory,
+              currency,
+              amount: Number(amount) || 0,
+              fxRate: billFxResolved,
+              amountINR: singleLineBaseInr,
+            },
+          ];
 
     const newBill: VendorBill = {
       id: `VB-${Date.now().toString().slice(-6)}`,
       billNumber: billNumber.trim().toUpperCase(),
       vendorName: vendorName.trim(),
       vendorGstin: vendorGstin.trim() || undefined,
-      costCategory,
+      costCategory: resolvedLines[0]?.costCategory || costCategory,
       shipmentId,
       hblNumber: linkedShp?.hblNo,
       containerNumber: containerNumber.trim() || undefined,
       billDate: formatDateStandard(sysDate),
       dueDate: addDaysFormatted(sysDate, 15),
       currency,
-      amount: Number(amount) || 0,
-      fxRate: currency === 'INR' ? 1 : Number(fxRate) || 84.5,
+      amount: billLines.length > 0 ? baseInr : (Number(amount) || 0),
+      fxRate: billFxResolved,
+      amountINR: baseInr,
+      lineItems: resolvedLines,
       gstRate: Number(gstRate) || 0,
       gstAmountINR,
       totalAmountINR,
@@ -132,6 +172,7 @@ export const PayablesPage: React.FC = () => {
     setVendorName('');
     setVendorGstin('');
     setAmount(0);
+    setBillLines([]);
   };
 
   const totalPayablesBooked = vendorBills.reduce((s, b) => s + b.totalAmountINR, 0);
@@ -151,9 +192,9 @@ export const PayablesPage: React.FC = () => {
     return matchSearch && matchCat;
   });
 
-  // Live Shipment Margin Summary via single canonical computeJobPnl engine (S4, S5, Q3, R1)
+  // Live Shipment Margin Summary via single canonical computeJobPnl engine (Per-Head Actual vs Estimate)
   const jobMarginRows = shipments.map(shp => {
-    const billsForJob = vendorBills.filter(b => b.shipmentId === shp.id && b.status !== 'Disputed' && b.status !== 'Draft');
+    const billsForJob = vendorBills.filter(b => b.shipmentId === shp.id && isApprovedVendorBill(b));
     const pnl = computeJobPnl(shp, invoices, vendorBills);
     return {
       shipment: shp,
@@ -164,6 +205,8 @@ export const PayablesPage: React.FC = () => {
       margin: pnl.marginINR,
       marginPct: pnl.marginPercent,
       costSource: pnl.costSourceSummary,
+      heads: pnl.heads,
+      roe: pnl.roe,
     };
   });
 
@@ -292,9 +335,16 @@ export const PayablesPage: React.FC = () => {
                       </td>
                       <td className="p-3 font-sans">
                         <span className="font-bold text-[#F4EFE6] block">{b.vendorName}</span>
-                        <span className="px-1.5 py-0.2 rounded bg-[#16263F] border border-[#26395A] text-[10px] text-sky-400 font-semibold">
-                          {b.costCategory}
-                        </span>
+                        <div className="flex flex-wrap gap-1 mt-0.5">
+                          {(b.lineItems && b.lineItems.length > 0
+                            ? Array.from(new Set(b.lineItems.map(li => li.costCategory)))
+                            : [b.costCategory]
+                          ).map(cat => (
+                            <span key={cat} className="px-1.5 py-0.2 rounded bg-[#16263F] border border-[#26395A] text-[10px] text-sky-400 font-semibold">
+                              {cat}
+                            </span>
+                          ))}
+                        </div>
                       </td>
                       <td className="p-3">
                         <button
@@ -308,7 +358,11 @@ export const PayablesPage: React.FC = () => {
                       </td>
                       <td className="p-3 text-right text-[#F4EFE6]">
                         {b.currency} {b.amount.toLocaleString()}
-                        {b.currency !== 'INR' && <span className="block text-[10px] text-[#A8A299]">@{b.fxRate}</span>}
+                        {b.currency !== 'INR' && (
+                          <span className="block text-[10px] text-amber-300">
+                            Bill ROE ₹{b.fxRate} → {formatINR(getVendorBillBaseINR(b))}
+                          </span>
+                        )}
                       </td>
                       <td className="p-3 text-right font-bold text-rose-300">
                         {formatINR(b.totalAmountINR)}
@@ -331,6 +385,15 @@ export const PayablesPage: React.FC = () => {
                       </td>
                       <td className="p-3 text-right font-sans">
                         <div className="flex items-center justify-end gap-1.5">
+                          {(b.status === 'Pending Approval' || b.status === 'Draft') && (
+                            <button
+                              onClick={() => updateVendorBill(b.id, { status: 'Approved' })}
+                              className="flex items-center gap-1 px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px]"
+                              title="Approve Vendor Bill for P&L Actual Cost"
+                            >
+                              <Check className="w-3 h-3" /> Approve
+                            </button>
+                          )}
                           {b.status !== 'Paid' && (
                             <button
                               onClick={() => setPayBill(b)}
@@ -339,6 +402,13 @@ export const PayablesPage: React.FC = () => {
                               <CreditCard className="w-3 h-3" /> Pay
                             </button>
                           )}
+                          <button
+                            onClick={() => setPrintBill(b)}
+                            className="p-1.5 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A]"
+                            title="View / Print Vendor Bill Voucher (shows Bill ROE)"
+                          >
+                            <Printer className="w-3.5 h-3.5" />
+                          </button>
                           <button
                             onClick={() => deleteVendorBill(b.id)}
                             className="p-1.5 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800"
@@ -387,9 +457,22 @@ export const PayablesPage: React.FC = () => {
                       <span className="text-[10px] text-[#A8A299]">{row.shipment.polName} &rarr; {row.shipment.podName}</span>
                     </td>
                     <td className="p-3 text-center">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${row.billsCount > 0 ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-[#16263F] text-[#A8A299]'}`}>
-                        {row.billsCount > 0 ? `${row.billsCount} Bills Linked` : 'Est. Cost'}
+                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
+                        row.costSource === 'Actual'
+                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                          : row.costSource === 'Mixed'
+                          ? 'bg-sky-950 text-sky-300 border border-sky-800'
+                          : 'bg-[#16263F] text-[#A8A299]'
+                      }`}>
+                        {row.costSource === 'Actual' ? `${row.billsCount} Bills (Actual)` : row.costSource === 'Mixed' ? `${row.billsCount} Actual + Est.` : 'Estimate'}
                       </span>
+                      <div className="mt-1 flex flex-wrap justify-center gap-1">
+                        {row.heads.filter(h => h.effectiveCostINR > 0).map(h => (
+                          <span key={h.head} className={`text-[9px] px-1 rounded ${h.costSource === 'Actual' ? 'text-emerald-300 bg-emerald-950/40' : 'text-[#A8A299] bg-[#16263F]'}`}>
+                            {h.head}: {h.costSource}
+                          </span>
+                        ))}
+                      </div>
                     </td>
                     <td className="p-3 text-right text-[#F4EFE6]">{formatINR(row.rev)}</td>
                     <td className="p-3 text-right text-rose-300">{formatINR(row.effectiveCost)}</td>
@@ -518,11 +601,14 @@ export const PayablesPage: React.FC = () => {
                 type="number"
                 value={amount}
                 onChange={e => setAmount(Number(e.target.value))}
-                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono font-bold text-[#F4EFE6]"
+                disabled={billLines.length > 0}
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono font-bold text-[#F4EFE6] disabled:opacity-50"
               />
             </div>
             <div>
-              <label className="block text-[#A8A299] font-semibold mb-1">FX Rate</label>
+              <label className="block text-[#A8A299] font-semibold mb-1">
+                Bill ROE {selectedJob && currency === 'USD' ? `(Job ROE: ₹${selectedJobRoe})` : ''}
+              </label>
               <input
                 type="number"
                 step="0.05"
@@ -560,9 +646,95 @@ export const PayablesPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Multi-Line Charge Head Split (optional) */}
+          <div className="p-3 bg-[#16263F]/60 rounded-lg border border-[#26395A] space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-[11px] font-bold text-[#E88B2A] uppercase tracking-wider">
+                Per-Head Vendor Bill Lines (each line credits only its charge head)
+              </span>
+              <button
+                type="button"
+                onClick={() =>
+                  setBillLines(prev => [
+                    ...prev,
+                    {
+                      id: `vbl-${Date.now()}-${prev.length}`,
+                      description: '',
+                      costCategory,
+                      currency,
+                      amount: prev.length === 0 ? Number(amount) || 0 : 0,
+                      fxRate: billFxResolved,
+                      amountINR: prev.length === 0 ? singleLineBaseInr : 0,
+                    },
+                  ])
+                }
+                className="px-2 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-sky-400 font-semibold text-[10px] hover:text-white"
+              >
+                + Split / Add Bill Line
+              </button>
+            </div>
+            {billLines.length > 0 && (
+              <div className="space-y-1.5">
+                {billLines.map((li, idx) => (
+                  <div key={li.id} className="grid grid-cols-12 gap-2 items-center">
+                    <select
+                      value={li.costCategory}
+                      onChange={e =>
+                        setBillLines(prev => prev.map((r, i) => (i === idx ? { ...r, costCategory: e.target.value as any } : r)))
+                      }
+                      className="col-span-3 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
+                    >
+                      {['Ocean Freight', 'THC', 'CFS', 'Transport', 'CHA', 'Detention', 'Agent FX', 'Co-Load', 'Documentation', 'Misc'].map(c => (
+                        <option key={c} value={c}>{c}</option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Line description"
+                      value={li.description}
+                      onChange={e =>
+                        setBillLines(prev => prev.map((r, i) => (i === idx ? { ...r, description: e.target.value } : r)))
+                      }
+                      className="col-span-4 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
+                    />
+                    <input
+                      type="number"
+                      placeholder="Amt"
+                      value={li.amount || ''}
+                      onChange={e =>
+                        setBillLines(prev =>
+                          prev.map((r, i) => {
+                            if (i !== idx) return r;
+                            const amt = Number(e.target.value) || 0;
+                            const rFx = r.currency === 'INR' ? 1 : Number(r.fxRate) || billFxResolved;
+                            return { ...r, amount: amt, amountINR: Math.round(amt * rFx) };
+                          })
+                        )
+                      }
+                      className="col-span-2 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-[11px] text-[#F4EFE6]"
+                    />
+                    <span className="col-span-2 text-right font-mono text-[11px] text-emerald-300">
+                      {formatINR(li.currency === 'INR' ? li.amount : Math.round((li.amount || 0) * (li.fxRate || billFxResolved)))}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setBillLines(prev => prev.filter((_, i) => i !== idx))}
+                      className="col-span-1 text-rose-400 text-xs font-bold text-center"
+                      title="Remove line"
+                    >
+                      ×
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+
           <div className="p-3 bg-[#0F1D33] rounded-xl border border-[#26395A] flex flex-wrap items-center justify-between gap-2 font-mono">
             <div>
-              <span className="text-[10px] text-[#A8A299] font-sans block">Computed Voucher Totals</span>
+              <span className="text-[10px] text-[#A8A299] font-sans block">
+                Computed Voucher Totals · Base = {currency !== 'INR' ? `${currency} ${billLines.length > 0 ? baseInr : amount} × Bill ROE ₹${billFxResolved} = ` : ''}{formatINR(baseInr)}
+              </span>
               <span className="text-sm font-bold text-[#F4EFE6]">
                 Total Cost: <strong className="text-rose-300">{formatINR(totalAmountINR)}</strong> • Net Payable (after TDS): <strong className="text-emerald-400">{formatINR(netPayableINR)}</strong>
               </span>
@@ -576,6 +748,73 @@ export const PayablesPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+
+      {/* Print Vendor Bill Voucher Modal (shows stored Bill ROE & Job ROE) */}
+      {printBill && (() => {
+        const linked = shipments.find(s => s.id === printBill.shipmentId);
+        const jobRoe = getEffectiveJobRoe(linked, DEFAULT_SYSTEM_ROE);
+        const billBaseINR = getVendorBillBaseINR(printBill, jobRoe);
+        return (
+          <Modal
+            isOpen={true}
+            onClose={() => setPrintBill(null)}
+            title={`Vendor Payable Voucher · ${printBill.billNumber}`}
+            subtitle={`${printBill.vendorName} (${printBill.shipmentId})`}
+            maxWidth="2xl"
+          >
+            <div className="space-y-3 text-xs font-mono bg-white text-zinc-900 p-5 rounded-lg">
+              <div className="flex justify-between border-b border-zinc-300 pb-3">
+                <div>
+                  <strong className="text-sm font-sans block">{printBill.vendorName}</strong>
+                  <span className="text-[11px] text-zinc-600">GSTIN: {printBill.vendorGstin || '—'} • Job: {printBill.shipmentId}</span>
+                </div>
+                <div className="text-right">
+                  <span className="font-bold text-amber-700 block">{printBill.billNumber}</span>
+                  <span className="text-[11px] text-zinc-600">Bill Date: {printBill.billDate} · Status: {printBill.status}</span>
+                </div>
+              </div>
+              <div className="grid grid-cols-3 gap-2 p-2.5 bg-zinc-100 rounded text-[11px]">
+                <div><span className="text-zinc-500 block">Bill ROE (Stored):</span><strong>{printBill.currency === 'INR' ? '1.00 (INR)' : `₹${printBill.fxRate} / ${printBill.currency}`}</strong></div>
+                <div><span className="text-zinc-500 block">Job ROE (Planned USD):</span><strong>₹{jobRoe.toFixed(2)} / USD</strong></div>
+                <div className="text-right"><span className="text-zinc-500 block">INR (Amt × Bill ROE):</span><strong>{formatINR(billBaseINR)}</strong></div>
+              </div>
+              <table className="w-full text-left border border-zinc-300 text-[11px]">
+                <thead className="bg-zinc-100 font-sans text-zinc-700">
+                  <tr>
+                    <th className="p-2">Charge Head</th>
+                    <th className="p-2">Description</th>
+                    <th className="p-2 text-right">Amount</th>
+                    <th className="p-2 text-right">ROE</th>
+                    <th className="p-2 text-right">INR (Amt × ROE)</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-zinc-200">
+                  {(printBill.lineItems && printBill.lineItems.length > 0
+                    ? printBill.lineItems
+                    : [{ id: printBill.id, description: printBill.costCategory, costCategory: printBill.costCategory, currency: printBill.currency, amount: printBill.amount, fxRate: printBill.fxRate, amountINR: billBaseINR }]
+                  ).map(li => {
+                    const r = li.currency === 'INR' ? 1 : (li.fxRate || printBill.fxRate);
+                    const inr = li.currency === 'INR' ? li.amount : Math.round(li.amount * r);
+                    return (
+                      <tr key={li.id}>
+                        <td className="p-2 font-sans font-semibold">{li.costCategory}</td>
+                        <td className="p-2 font-sans">{li.description}</td>
+                        <td className="p-2 text-right">{li.currency} {li.amount.toLocaleString()}</td>
+                        <td className="p-2 text-right">₹{r}</td>
+                        <td className="p-2 text-right font-bold">{formatINR(inr)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+              <div className="flex justify-between pt-2 border-t border-zinc-300 text-xs">
+                <span>GST ({printBill.gstRate}%): {formatINR(printBill.gstAmountINR)} • TDS: -{formatINR(printBill.tdsAmountINR || 0)}</span>
+                <strong className="text-sm">Total Bill INR: {formatINR(printBill.totalAmountINR)}</strong>
+              </div>
+            </div>
+          </Modal>
+        );
+      })()}
 
       {/* Release Payment Modal */}
       {payBill && (

@@ -58,7 +58,7 @@ export const SailingHubPage: React.FC = () => {
   const [podCode, setPodCode] = useState('AEJEA');
   const [selectedHblIds, setSelectedHblIds] = useState<string[]>([]);
 
-  const slotOperators = parties.filter(p => (p.type === 'Slot Operator' || p.type === 'Carrier') && !p.deleted_at);
+  const slotOperators = parties.filter(p => (p.type === 'Slot Operator' || p.type === 'Carrier') && !p.deleted_at && !p.isSelf);
   const carrierList = Array.from(new Set(sailings.map(s => s.slotOperatorName || s.carrierName).filter(Boolean)));
   const filteredSailings = carrierFilter === 'ALL'
     ? sailings

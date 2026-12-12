@@ -427,3 +427,39 @@ export function isPersonalMailbox(email: string): boolean {
   return ['gmail.com', 'yahoo.com', 'yahoo.in', 'outlook.com', 'hotmail.com', 'live.com', 'icloud.com'].includes(domain);
 }
 
+/**
+ * Scan active parties for invalid mod-36 GSTINs and duplicate GSTINs so Party Master
+ * can surface a "Fix these" remediation panel.
+ */
+export function findPartyGstinIssues<
+  T extends { id: string; name: string; code?: string; gstin?: string; deleted_at?: string | null }
+>(parties: T[]): {
+  invalidGstinParties: Array<{ party: T; reason: string }>;
+  duplicateGstinGroups: Array<{ gstin: string; parties: T[] }>;
+} {
+  const active = parties.filter(p => !p.deleted_at);
+  const invalidGstinParties: Array<{ party: T; reason: string }> = [];
+  const gstinMap = new Map<string, T[]>();
+
+  for (const party of active) {
+    const clean = (party.gstin || '').trim().toUpperCase();
+    if (!clean) continue;
+    const chk = validateGSTIN(clean);
+    if (!chk.isValid) {
+      invalidGstinParties.push({ party, reason: chk.message });
+    }
+    const existing = gstinMap.get(clean) || [];
+    existing.push(party);
+    gstinMap.set(clean, existing);
+  }
+
+  const duplicateGstinGroups: Array<{ gstin: string; parties: T[] }> = [];
+  gstinMap.forEach((group, gstin) => {
+    if (group.length > 1) {
+      duplicateGstinGroups.push({ gstin, parties: group });
+    }
+  });
+
+  return { invalidGstinParties, duplicateGstinGroups };
+}
+

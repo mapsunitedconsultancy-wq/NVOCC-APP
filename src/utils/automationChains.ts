@@ -23,6 +23,7 @@ import {
   getCurrentFinancialYear,
   getSystemDate
 } from './systemClock';
+import { DEFAULT_SYSTEM_ROE } from '../lib/jobPnl';
 
 export interface AutomationResult {
   chainName: string;
@@ -94,7 +95,7 @@ export function executeShipmentCreationChain(
       amount: ch.amount,
       prepaidOrCollect: ch.paymentTerm
     })),
-    totalFreightUSD: Math.round(shipment.totalRevenueINR / 84.25),
+    totalFreightUSD: Math.round(shipment.totalRevenueINR / (Number(shipment.roe) || DEFAULT_SYSTEM_ROE)),
     numberOfOriginals: 3,
     placeOfIssue: 'Gandhidham, Gujarat, India',
     dateOfIssue: timestamp.split(' ')[0] + ' ' + timestamp.split(' ')[1] + ' 2026',
@@ -313,10 +314,11 @@ export function executeHblIssueChain(
  */
 export function executeInvoiceCreationFromShipment(
   shipment: Shipment,
-  user: string = 'Company Owner'
+  user: string = 'Company Owner',
+  allocatedInvoiceNumber?: string
 ): { invoice: Invoice; actions: string[] } {
   const now = getSystemDate();
-  const invoiceNumber = `MAPS/${getCurrentFinancialYear(now)}/INV/${Math.floor(500 + Math.random() * 500)}`;
+  const invoiceNumber = allocatedInvoiceNumber || `MAPS/${getCurrentFinancialYear(now)}/0001`;
 
   const isIntrastate = shipment.shipperGstin?.startsWith('24');
   const isExport = shipment.jobType === 'Export';

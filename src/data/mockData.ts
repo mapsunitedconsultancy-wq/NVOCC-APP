@@ -13,7 +13,7 @@ import {
   AuditLogItem,
   CommunicationMessage
 } from '../types';
-import { getSystemDate, addDaysFormatted, getCurrentFinancialYear } from '../utils/systemClock';
+import { getSystemDate, addDaysFormatted, getCurrentFinancialYear, formatSystemTimestamp } from '../utils/systemClock';
 import { toValidISO6346 } from '../utils/validators';
 
 export const FIRM_DETAILS = {
@@ -63,7 +63,7 @@ export const MOCK_USERS: User[] = [
     title: 'Managing Director / Super Admin',
     department: 'Executive Management',
     status: 'active',
-    lastLogin: 'Today at 10:45 AM'
+    lastLogin: formatSystemTimestamp(getSystemDate())
   },
   {
     id: 'user-2',
@@ -75,7 +75,7 @@ export const MOCK_USERS: User[] = [
     title: 'Head of Port Operations & Documentation',
     department: 'Operations & CFS Logistics',
     status: 'active',
-    lastLogin: 'Today at 09:12 AM'
+    lastLogin: formatSystemTimestamp(getSystemDate())
   },
   {
     id: 'user-3',
@@ -87,7 +87,7 @@ export const MOCK_USERS: User[] = [
     title: 'Financial Controller & Tax Lead',
     department: 'Finance & Tax Accounts',
     status: 'active',
-    lastLogin: 'Today at 11:20 AM'
+    lastLogin: formatSystemTimestamp(getSystemDate())
   },
   {
     id: 'user-4',
@@ -99,7 +99,7 @@ export const MOCK_USERS: User[] = [
     title: 'Freight Sales & Trade Manager',
     department: 'Commercial & Sales',
     status: 'active',
-    lastLogin: 'Yesterday at 05:40 PM'
+    lastLogin: addDaysFormatted(getSystemDate(), -1)
   },
   {
     id: 'user-5',
@@ -111,7 +111,7 @@ export const MOCK_USERS: User[] = [
     title: 'External Shipper Portal',
     department: 'External Shipper',
     status: 'active',
-    lastLogin: 'Today at 08:30 AM'
+    lastLogin: formatSystemTimestamp(getSystemDate())
   }
 ];
 
@@ -137,7 +137,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 5000000,
     outstandingBalanceINR: 345000,
     rating: 5,
-    lastTransactionDate: '20 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), 2),
     shipmentCount: 42
   },
   {
@@ -160,7 +160,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 8000000,
     outstandingBalanceINR: 1250000,
     rating: 4,
-    lastTransactionDate: '18 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), 0),
     shipmentCount: 38
   },
   {
@@ -183,7 +183,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 4000000,
     outstandingBalanceINR: 420000,
     rating: 5,
-    lastTransactionDate: '19 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), 1),
     shipmentCount: 29
   },
   {
@@ -206,7 +206,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 3500000,
     outstandingBalanceINR: 180000,
     rating: 4,
-    lastTransactionDate: '18 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), 0),
     shipmentCount: 31
   },
   {
@@ -229,7 +229,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 6000000,
     outstandingBalanceINR: 890000,
     rating: 4,
-    lastTransactionDate: '16 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -2),
     shipmentCount: 24
   },
   {
@@ -252,7 +252,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 4500000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '15 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -3),
     shipmentCount: 19
   },
   {
@@ -275,7 +275,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 5000000,
     outstandingBalanceINR: 650000,
     rating: 4,
-    lastTransactionDate: '08 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -10),
     shipmentCount: 22
   },
   {
@@ -298,7 +298,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 7000000,
     outstandingBalanceINR: 910000,
     rating: 4,
-    lastTransactionDate: '07 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -11),
     shipmentCount: 17
   },
   {
@@ -321,7 +321,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 3000000,
     outstandingBalanceINR: 230000,
     rating: 3,
-    lastTransactionDate: '05 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -13),
     shipmentCount: 15
   },
   {
@@ -344,7 +344,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 9000000,
     outstandingBalanceINR: 1420000,
     rating: 5,
-    lastTransactionDate: '14 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -4),
     shipmentCount: 28
   },
 
@@ -365,7 +365,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 10000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '13 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -5),
     shipmentCount: 26
   },
   {
@@ -384,7 +384,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 6000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '14 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -4),
     shipmentCount: 34
   },
   {
@@ -403,7 +403,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 12000000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '12 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -6),
     shipmentCount: 21
   },
   {
@@ -422,7 +422,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 8000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '10 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -8),
     shipmentCount: 16
   },
   {
@@ -441,7 +441,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 7500000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '09 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -9),
     shipmentCount: 14
   },
   {
@@ -460,7 +460,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 9000000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '08 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -10),
     shipmentCount: 18
   },
   {
@@ -479,7 +479,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 6500000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '11 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -7),
     shipmentCount: 19
   },
   {
@@ -498,7 +498,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 8500000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '07 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -11),
     shipmentCount: 22
   },
   {
@@ -517,7 +517,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 7000000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '06 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -12),
     shipmentCount: 13
   },
   {
@@ -536,7 +536,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 6000000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '04 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -14),
     shipmentCount: 11
   },
 
@@ -556,7 +556,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 20000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '14 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -4),
     shipmentCount: 88
   },
   {
@@ -574,7 +574,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 25000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '14 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -4),
     shipmentCount: 110
   },
   {
@@ -592,7 +592,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 18000000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '13 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -5),
     shipmentCount: 65
   },
   {
@@ -610,7 +610,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 15000000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '12 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -6),
     shipmentCount: 52
   },
   {
@@ -628,7 +628,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 14000000,
     outstandingBalanceINR: 0,
     rating: 4,
-    lastTransactionDate: '11 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -7),
     shipmentCount: 44
   },
   {
@@ -646,7 +646,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 16000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '13 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -5),
     shipmentCount: 59
   },
 
@@ -666,7 +666,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 15000000,
     outstandingBalanceINR: 420000,
     rating: 5,
-    lastTransactionDate: '13 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -5),
     shipmentCount: 45
   },
   {
@@ -684,7 +684,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 12000000,
     outstandingBalanceINR: 280000,
     rating: 5,
-    lastTransactionDate: '14 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -4),
     shipmentCount: 62
   },
   {
@@ -702,7 +702,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 18000000,
     outstandingBalanceINR: 650000,
     rating: 4,
-    lastTransactionDate: '12 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -6),
     shipmentCount: 39
   },
   {
@@ -720,7 +720,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 10000000,
     outstandingBalanceINR: 190000,
     rating: 5,
-    lastTransactionDate: '10 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -8),
     shipmentCount: 28
   },
   {
@@ -738,7 +738,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 11000000,
     outstandingBalanceINR: 310000,
     rating: 4,
-    lastTransactionDate: '11 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -7),
     shipmentCount: 14
   },
   // Additional Parties from Testing Pack Point 04
@@ -762,7 +762,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 2000000,
     outstandingBalanceINR: 45000,
     rating: 5,
-    lastTransactionDate: '20 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), 2),
     shipmentCount: 65
   },
   {
@@ -785,7 +785,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 6000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '15 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), -3),
     shipmentCount: 18
   },
   {
@@ -805,7 +805,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 5000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '20 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), 2),
     shipmentCount: 78
   },
   {
@@ -825,7 +825,7 @@ export const MOCK_PARTIES: Party[] = [
     creditLimitINR: 3000000,
     outstandingBalanceINR: 0,
     rating: 5,
-    lastTransactionDate: '18 Oct 2026',
+    lastTransactionDate: addDaysFormatted(getSystemDate(), 0),
     shipmentCount: 54
   },
   {
@@ -870,7 +870,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     incoterm: 'CIF',
     status: 'sailed',
     statusLabel: 'Sailed (EGM Filed)',
-    createdDate: '15 Oct 2026',
+    createdDate: addDaysFormatted(getSystemDate(), -10),
     assignedTo: 'Company Owner',
     shipperId: 'party-s-1',
     shipperName: 'Krishna Ceramics',
@@ -902,10 +902,11 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     eta: addDaysFormatted(getSystemDate(), 18),
     transitDays: 24,
     roe: 84.25,
-    cyCutoff: '18 Oct 2026 18:00',
-    siCutoff: '17 Oct 2026 12:00',
-    vgmCutoff: '18 Oct 2026 14:00',
-    docCutoff: '17 Oct 2026 17:00',
+    emptyPickupDate: addDaysFormatted(getSystemDate(), -9),
+    cyCutoff: `${addDaysFormatted(getSystemDate(), -7)} 18:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), -8)} 12:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), -7)} 15:00`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), -8)} 17:00`,
     cargoDescription: 'Vitrified Ceramic Floor Tiles',
     hsCode: '69089090',
     packagesCount: 1180,
@@ -937,7 +938,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         vgmWeight: 29430,
         vgmMethod: 'Method 1',
         vgmCertifier: 'Mundra Port Weighbridge (Ref: VGM-CERT-MSKU2345619)',
-        vgmDate: '2026-10-18',
+        vgmDate: addDaysFormatted(getSystemDate(), -7),
         currentLocation: 'Red Sea En Route to Suez Canal',
         status: 'On Vessel',
         freeTimeDays: 14,
@@ -964,7 +965,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       {
         id: 'chg-g2',
         chargeCode: 'THC',
-        chargeName: 'Terminal Handling Origin (Mundra)',
+        chargeName: 'Terminal Handling Origin (INMUN)',
         category: 'THC',
         currency: 'INR',
         amount: 15500,
@@ -997,7 +998,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-g1',
-        timestamp: '15 Oct 2026 10:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), -3)} 10:00`,
         title: 'Quote Accepted & Booking Confirmed',
         location: 'Morbi / Gandhidham',
         description: 'Customer PO-9289 confirmed with Maersk for 1x40HC on MSC JADE 437W',
@@ -1007,7 +1008,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g2',
-        timestamp: '16 Oct 2026 14:20',
+        timestamp: `${addDaysFormatted(getSystemDate(), -2)} 14:20`,
         title: 'Empty Picked Up & Transporter Assigned',
         location: 'KDPP Terminals Nana Kapaya',
         description: 'Container MSKU2345619 released to Om Roadways (GJ-12-BV-4912)',
@@ -1016,7 +1017,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g3',
-        timestamp: '17 Oct 2026 18:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), -1)} 18:30`,
         title: 'Factory Stuffed & High-Security Sealed',
         location: 'Krishna Ceramics Plant, Morbi',
         description: '1,180 bags vitrified tiles stuffed. Bolt seal KL789412 applied.',
@@ -1025,7 +1026,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g4',
-        timestamp: '18 Oct 2026 09:15',
+        timestamp: `${addDaysFormatted(getSystemDate(), 0)} 09:15`,
         title: 'VGM SR1 Weighbridge Certified',
         location: 'Mundra Port Weighbridge',
         description: 'Gross: 25,480 kg, Tare: 3,880 kg. Ref: VGM-CERT-MSKU2345619',
@@ -1034,7 +1035,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g5',
-        timestamp: '18 Oct 2026 14:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), 0)} 14:30`,
         title: 'Port Gate-In & Shipping Bill Filed',
         location: 'Mundra MICT Gate 2',
         description: 'SB No. 7891234 filed under RoDTEP scheme (Group 3 Ceramics)',
@@ -1043,7 +1044,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g6',
-        timestamp: '19 Oct 2026 11:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), 1)} 11:30`,
         title: 'Customs LEO Granted (Gate Cleared)',
         location: 'Mundra Custom House',
         description: 'Let Export Order granted on 19-Oct-2026. Gate opened for loading.',
@@ -1052,7 +1053,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g7',
-        timestamp: '20 Oct 2026 16:45',
+        timestamp: `${addDaysFormatted(getSystemDate(), 2)} 16:45`,
         title: 'Loaded Onboard Vessel',
         location: 'Berth 2, Mundra Port',
         description: 'Container MSKU2345619 loaded onto MSC JADE 437W',
@@ -1061,7 +1062,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g8',
-        timestamp: '20 Oct 2026 19:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), 2)} 19:30`,
         title: 'Original HBL Issued & Signed',
         location: 'Gandhidham Port Office',
         description: '3 Original Negotiable Bs/L MAPS-HBL-246483-01 released',
@@ -1070,7 +1071,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-g9',
-        timestamp: '20 Oct 2026 22:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), 2)} 22:00`,
         title: 'Vessel Sailed & EGM Auto-Generated',
         location: 'Mundra Port Gateway',
         description: 'MSC JADE sailed. EGM filed with Indian Customs IEM Ack.',
@@ -1096,7 +1097,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     incoterm: 'CIF',
     status: 'discharged',
     statusLabel: 'Discharged (DO Available)',
-    createdDate: '10 Oct 2026',
+    createdDate: addDaysFormatted(getSystemDate(), -8),
     assignedTo: 'Mundra Desk',
     shipperId: 'party-c-2',
     shipperName: 'Sohar Metal Export LLC',
@@ -1121,13 +1122,13 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     carrierScac: 'MAEU',
     vesselName: 'EUPHORIA',
     voyageNumber: 'E603WMUN',
-    etd: '2026-10-06',
-    eta: '2026-10-12',
+    etd: addDaysFormatted(getSystemDate(), -12),
+    eta: addDaysFormatted(getSystemDate(), -6),
     transitDays: 6,
-    cyCutoff: '05 Oct 2026 18:00',
-    siCutoff: '04 Oct 2026 12:00',
-    vgmCutoff: '05 Oct 2026 14:00',
-    docCutoff: '04 Oct 2026 17:00',
+    cyCutoff: `${addDaysFormatted(getSystemDate(), -13)} 18:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), -14)} 12:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), -13)} 14:30`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), -14)} 17:00`,
     cargoDescription: 'Aluminium Scrap Grade Taint Tabor',
     hsCode: '76020010',
     packagesCount: 1,
@@ -1150,11 +1151,11 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         vgmWeight: 25730,
         vgmMethod: 'SM1',
         vgmCertifier: 'Sohar Port Authority',
-        vgmDate: '2026-10-05',
+        vgmDate: addDaysFormatted(getSystemDate(), -13),
         currentLocation: 'Mundra CFS Yard Stack 4B',
         status: 'Discharged at CFS',
         freeTimeDays: 14,
-        freeTimeExpiry: '26 Oct 2026',
+        freeTimeExpiry: addDaysFormatted(getSystemDate(), 8),
         demurragePerDay: 4500
       }
     ],
@@ -1193,7 +1194,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-imp-1',
-        timestamp: '12 Oct 2026 08:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), -6)} 08:30`,
         title: 'Vessel EUPHORIA Arrived & Berthed',
         location: 'Mundra Port Berth 1',
         description: 'Vessel arrived from Sohar. IGM filed: 2489912 / Item 01',
@@ -1202,7 +1203,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-imp-2',
-        timestamp: '12 Oct 2026 14:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), -6)} 14:30`,
         title: 'Container Discharged to Mundra CFS',
         location: 'Mundra CFS Yard',
         description: 'Container MSCU6678413 grounded in CFS yard for customs clearance',
@@ -1211,7 +1212,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-imp-3',
-        timestamp: '15 Oct 2026 11:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), -3)} 11:00`,
         title: 'DO Issued: LANDOMUN3632026',
         location: 'Gandhidham Port Office',
         description: 'Delivery Order issued valid till 25-Oct-2026. Empty return: KDPP Terminals Nana Kapaya',
@@ -1235,7 +1236,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     incoterm: 'CIF',
     status: 'on_vessel',
     statusLabel: 'On Vessel (Sailing)',
-    createdDate: '02 Oct 2026',
+    createdDate: addDaysFormatted(getSystemDate(), -16),
     assignedTo: 'Mundra Desk',
     shipperId: 'party-s-1',
     shipperName: 'Krishna Ceramics',
@@ -1262,13 +1263,13 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     carrierScac: 'MSCU',
     vesselName: 'MSC JADE',
     voyageNumber: '437W',
-    etd: '13 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), -5),
     eta: '15 Nov 2026',
     transitDays: 33,
-    cyCutoff: '11 Oct 2026 18:00',
-    siCutoff: '10 Oct 2026 12:00',
-    vgmCutoff: '11 Oct 2026 14:00',
-    docCutoff: '10 Oct 2026 17:00',
+    cyCutoff: `${addDaysFormatted(getSystemDate(), -7)} 18:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), -8)} 12:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), -7)} 14:30`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), -8)} 17:00`,
     cargoDescription: '1100 BAGS VITRIFIED CERAMIC TILES (600x600mm Double Charged)',
     hsCode: '69089090',
     packagesCount: 1100,
@@ -1291,7 +1292,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         vgmWeight: 29430,
         vgmMethod: 'Method 1',
         vgmCertifier: 'Gujarat Weighbridge Mundra Pvt Ltd',
-        vgmDate: '11 Oct 2026',
+        vgmDate: addDaysFormatted(getSystemDate(), -7),
         currentLocation: 'Arabian Sea (En route to Suez Canal)',
         status: 'On Vessel',
         freeTimeDays: 14,
@@ -1350,7 +1351,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-1',
-        timestamp: '02 Oct 2026 14:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), -16)} 14:30`,
         title: 'Booking Confirmed',
         location: 'Gandhidham Head Office',
         description: 'Booking accepted with MSC for 1x40HC on MSC JADE 437W',
@@ -1360,7 +1361,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-2',
-        timestamp: '05 Oct 2026 10:15',
+        timestamp: `${addDaysFormatted(getSystemDate(), -13)} 10:15`,
         title: 'Empty Container Released',
         location: 'Concor CFS Mundra Yard',
         description: 'Empty 40HC container MSKU2345671 released to transporter Om Roadways',
@@ -1369,7 +1370,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-3',
-        timestamp: '07 Oct 2026 16:45',
+        timestamp: `${addDaysFormatted(getSystemDate(), -11)} 16:45`,
         title: 'Factory Stuffing Completed',
         location: 'Morbi Factory Gate',
         description: '1100 bags stuffed, container sealed with high-security seal KL789412',
@@ -1378,7 +1379,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-4',
-        timestamp: '09 Oct 2026 18:20',
+        timestamp: `${addDaysFormatted(getSystemDate(), -9)} 18:20`,
         title: 'Gated-In at Adani CFS Mundra',
         location: 'Adani Logistics CFS Mundra',
         description: 'Container received, gross weighment completed for VGM Certificate',
@@ -1387,7 +1388,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-5',
-        timestamp: '10 Oct 2026 11:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), -8)} 11:30`,
         title: 'Shipping Bill & LEO Customs Clearance',
         location: 'Mundra Custom House',
         description: 'SB No. 7891234 filed, Let Export Order (LEO) granted by Customs Inspector',
@@ -1396,7 +1397,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-6',
-        timestamp: '11 Oct 2026 21:10',
+        timestamp: `${addDaysFormatted(getSystemDate(), -7)} 21:10`,
         title: 'Port Gate-In (MICT)',
         location: 'Mundra International Container Terminal Gate',
         description: 'Loaded container entered port premises within CY cutoff window',
@@ -1405,7 +1406,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-7',
-        timestamp: '12 Oct 2026 15:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), -6)} 15:00`,
         title: 'Container Stowed on Vessel',
         location: 'Berth 2, Mundra Port',
         description: 'Crane 04 stowed container in Bay 14 Row 06 Tier 82 on MSC JADE',
@@ -1414,7 +1415,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       },
       {
         id: 'ev-8',
-        timestamp: '13 Oct 2026 06:45',
+        timestamp: `${addDaysFormatted(getSystemDate(), -5)} 06:45`,
         title: 'Vessel Sailed from Mundra',
         location: 'Mundra Anchorage Outer Buoy',
         description: 'MSC JADE cast off lines, sailing towards transit waypoint. Next port Salalah.',
@@ -1467,6 +1468,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     eta: addDaysFormatted(getSystemDate(), -3),
     transitDays: 19,
     roe: 84.25,
+    emptyPickupDate: addDaysFormatted(getSystemDate(), -25),
     cyCutoff: `${addDaysFormatted(getSystemDate(), -24)} 12:00`,
     siCutoff: `${addDaysFormatted(getSystemDate(), -25)} 18:00`,
     vgmCutoff: `${addDaysFormatted(getSystemDate(), -24)} 10:00`,
@@ -1522,7 +1524,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
       {
         id: 'chg-4b',
         chargeCode: 'THC',
-        chargeName: 'Origin Terminal Handling (Mundra)',
+        chargeName: 'Origin Terminal Handling (INMUN)',
         category: 'THC',
         currency: 'INR',
         amount: 11800,
@@ -1583,7 +1585,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     notes: 'URGENT: Consignee customs broker in Hamburg has delay on EU phytosanitary paper.'
   },
 
-  // 3. Middle East Trade: MAPS-240345 (Loaded - Today's Cutoff)
+  // 3. Middle East Trade: MAPS-240345 (Loaded on Vessel)
   {
     id: 'MAPS-240345',
     referenceNo: 'DXB-C291',
@@ -1595,8 +1597,8 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     serviceType: 'FCL',
     incoterm: 'CIF',
     status: 'loaded',
-    statusLabel: 'Loaded on Vessel (Cutoff Today)',
-    createdDate: '06 Oct 2026',
+    statusLabel: 'Loaded on Vessel',
+    createdDate: addDaysFormatted(getSystemDate(), -5),
     assignedTo: 'Mundra Desk',
     shipperId: 'party-s-3',
     shipperName: 'Kutch Chemicals Industries',
@@ -1619,13 +1621,14 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     carrierScac: 'CMDU',
     vesselName: 'CMA CGM COLUMBA',
     voyageNumber: '0MSK1W',
-    etd: '15 Oct 2026',
-    eta: '18 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), 1),
+    eta: addDaysFormatted(getSystemDate(), 4),
     transitDays: 3,
-    cyCutoff: '15 Oct 2026 14:00',
-    siCutoff: '14 Oct 2026 17:00',
-    vgmCutoff: '15 Oct 2026 11:00',
-    docCutoff: '14 Oct 2026 18:00',
+    emptyPickupDate: addDaysFormatted(getSystemDate(), -3),
+    cyCutoff: `${addDaysFormatted(getSystemDate(), 0)} 18:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), 0)} 17:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), 0)} 11:00`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), 0)} 16:00`,
     cargoDescription: 'Caustic Soda Flakes 99% in 50KG HDPE Laminated Bags',
     hsCode: '28151110',
     packagesCount: 480,
@@ -1638,6 +1641,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     unNumber: 'UN 1823',
     dgClass: 'Class 8 (Corrosive Solids)',
     isTempControlled: false,
+    freeDaysQty: 10,
     containers: [
       {
         id: 'cntr-3',
@@ -1650,19 +1654,20 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         vgmWeight: 26500,
         vgmMethod: 'SM1',
         vgmCertifier: 'GIDC Weighbridge Gandhidham',
-        vgmDate: '14 Oct 2026',
+        vgmDate: addDaysFormatted(getSystemDate(), -1),
         currentLocation: 'Mundra Berth 4 Onboard CMA CGM COLUMBA',
         status: 'Loaded on Vessel',
         freeTimeDays: 10,
-        freeTimeExpiry: '28 Oct 2026',
-        demurragePerDay: 5000
+        freeTimeStart: addDaysFormatted(getSystemDate(), -3),
+        freeTimeExpiry: addDaysFormatted(getSystemDate(), 7),
+        demurragePerDay: 4200
       }
     ],
     charges: [
       {
         id: 'chg-5',
         chargeCode: 'BAS',
-        chargeName: 'Ocean Freight Mundra-Jebel Ali',
+        chargeName: 'Ocean Freight INMUN -> AEJEA',
         category: 'Ocean Freight',
         currency: 'USD',
         amount: 480,
@@ -1672,16 +1677,112 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         paymentTerm: 'Prepaid',
         status: 'invoiced',
         invoiceId: 'MAPS/24-25/INV/043'
+      },
+      {
+        id: 'chg-5-thc',
+        chargeCode: 'THC-O',
+        chargeName: 'Origin Terminal Handling Charges (THC)',
+        category: 'THC',
+        currency: 'INR',
+        amount: 10500,
+        rate: 1,
+        amountInINR: 10500,
+        billedTo: 'shipper',
+        paymentTerm: 'Prepaid',
+        status: 'pending'
+      },
+      {
+        id: 'chg-5-cfs',
+        chargeCode: 'CFS',
+        chargeName: 'CFS Stuffing & Yard Handling',
+        category: 'CFS',
+        currency: 'INR',
+        amount: 12500,
+        rate: 1,
+        amountInINR: 12500,
+        billedTo: 'shipper',
+        paymentTerm: 'Prepaid',
+        status: 'pending'
+      },
+      {
+        id: 'chg-5-doc',
+        chargeCode: 'DOC',
+        chargeName: 'Documentation & B/L Fee',
+        category: 'Documentation',
+        currency: 'INR',
+        amount: 4500,
+        rate: 1,
+        amountInINR: 4500,
+        billedTo: 'shipper',
+        paymentTerm: 'Prepaid',
+        status: 'pending'
+      },
+      {
+        id: 'chg-5-cost-oft',
+        chargeCode: 'BAS-BUY',
+        chargeName: 'Planned Ocean Freight Slot Cost',
+        category: 'Ocean Freight',
+        currency: 'USD',
+        amount: 340,
+        rate: 84.25,
+        amountInINR: 28645,
+        billedTo: 'carrier',
+        paymentTerm: 'Prepaid',
+        status: 'pending',
+        isCost: true
+      },
+      {
+        id: 'chg-5-cost-thc',
+        chargeCode: 'THC-BUY',
+        chargeName: 'Planned Origin THC Cost',
+        category: 'THC',
+        currency: 'INR',
+        amount: 8200,
+        rate: 1,
+        amountInINR: 8200,
+        billedTo: 'carrier',
+        paymentTerm: 'Prepaid',
+        status: 'pending',
+        isCost: true
+      },
+      {
+        id: 'chg-5-cost-cfs',
+        chargeCode: 'CFS-BUY',
+        chargeName: 'Planned CFS Yard Cost',
+        category: 'CFS',
+        currency: 'INR',
+        amount: 10500,
+        rate: 1,
+        amountInINR: 10500,
+        billedTo: 'carrier',
+        paymentTerm: 'Prepaid',
+        status: 'pending',
+        isCost: true
+      },
+      {
+        id: 'chg-5-cost-doc',
+        chargeCode: 'DOC-BUY',
+        chargeName: 'Planned Documentation Cost',
+        category: 'Documentation',
+        currency: 'INR',
+        amount: 1500,
+        rate: 1,
+        amountInINR: 1500,
+        billedTo: 'carrier',
+        paymentTerm: 'Prepaid',
+        status: 'pending',
+        isCost: true
       }
     ],
-    totalRevenueINR: 52000,
-    totalCostINR: 38000,
-    marginINR: 14000,
-    marginPercent: 26.92,
+    roe: 84.25,
+    totalRevenueINR: 67940,
+    totalCostINR: 48845,
+    marginINR: 19095,
+    marginPercent: 28.1,
     events: [
       {
         id: 'ev-30',
-        timestamp: '15 Oct 2026 09:15',
+        timestamp: `${addDaysFormatted(getSystemDate(), -3)} 09:15`,
         title: 'Dangerous Goods Placards Inspected',
         location: 'MICT Terminal Safety Gate',
         description: 'DG Class 8 corrosive labels verified, stowed in bottom deck under safety protocol.',
@@ -1705,7 +1806,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     incoterm: 'FOB',
     status: 'at_cfs',
     statusLabel: 'At CFS (Customs Filing & Stuffing)',
-    createdDate: '10 Oct 2026',
+    createdDate: addDaysFormatted(getSystemDate(), -8),
     assignedTo: 'Mundra Desk',
     shipperId: 'party-s-4',
     shipperName: 'Pragati Ceramics Ltd',
@@ -1728,13 +1829,13 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     carrierScac: 'ONEY',
     vesselName: 'ONE COMMITMENT',
     voyageNumber: '028E',
-    etd: '19 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), 1),
     eta: '16 Nov 2026',
     transitDays: 28,
-    cyCutoff: '17 Oct 2026 20:00',
-    siCutoff: '16 Oct 2026 12:00',
-    vgmCutoff: '17 Oct 2026 14:00',
-    docCutoff: '16 Oct 2026 17:00',
+    cyCutoff: `${addDaysFormatted(getSystemDate(), -1)} 20:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), -2)} 12:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), -1)} 14:30`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), -2)} 17:00`,
     cargoDescription: 'Porcelain Polished Floor Tiles (1200x600mm)',
     hsCode: '69072100',
     packagesCount: 880,
@@ -1773,7 +1874,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-40',
-        timestamp: '14 Oct 2026 14:20',
+        timestamp: `${addDaysFormatted(getSystemDate(), -4)} 14:20`,
         title: 'Cargo Arrived at CFS',
         location: 'Adani Logistics CFS Mundra',
         description: '4 truckloads received from Morbi. Cargo examination scheduled with Customs appraiser.',
@@ -1797,7 +1898,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     incoterm: 'CIF',
     status: 'at_port',
     statusLabel: 'At Port (Customs LEO Done)',
-    createdDate: '11 Oct 2026',
+    createdDate: addDaysFormatted(getSystemDate(), -7),
     assignedTo: 'Mundra Desk',
     shipperId: 'party-s-5',
     shipperName: 'Gujarat Agri Exports Pvt Ltd',
@@ -1820,13 +1921,13 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     carrierScac: 'MAEU',
     vesselName: 'MAERSK SEOUL',
     voyageNumber: '2408W',
-    etd: '17 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), -1),
     eta: '04 Nov 2026',
     transitDays: 18,
-    cyCutoff: '16 Oct 2026 18:00',
-    siCutoff: '15 Oct 2026 12:00',
-    vgmCutoff: '16 Oct 2026 10:00',
-    docCutoff: '15 Oct 2026 17:00',
+    cyCutoff: `${addDaysFormatted(getSystemDate(), -2)} 18:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), -3)} 12:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), -2)} 10:00`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), -3)} 17:00`,
     cargoDescription: 'Indian Natural White Sesame Seeds (99/1 purity machine cleaned)',
     hsCode: '12074090',
     packagesCount: 500,
@@ -1849,7 +1950,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         vgmWeight: 27410,
         vgmMethod: 'SM1',
         vgmCertifier: 'Mundra Adani Gate Weighbridge',
-        vgmDate: '14 Oct 2026',
+        vgmDate: addDaysFormatted(getSystemDate(), -4),
         currentLocation: 'Mundra Port Yard 7 Row 12',
         status: 'Gate-In Completed, LEO Cleared',
         freeTimeDays: 14,
@@ -1865,7 +1966,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-50',
-        timestamp: '14 Oct 2026 17:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), -4)} 17:30`,
         title: 'LEO Customs Clearance Received',
         location: 'Mundra Custom House',
         description: 'Phyto quarantine clearance passed, LEO approved by Assistant Commissioner of Customs.',
@@ -1888,7 +1989,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     incoterm: 'CIF',
     status: 'booked',
     statusLabel: 'Booked (Reefer Pre-Cooling)',
-    createdDate: '13 Oct 2026',
+    createdDate: addDaysFormatted(getSystemDate(), -5),
     assignedTo: 'Mundra Desk',
     shipperId: 'party-s-10',
     shipperName: 'Western Marine Exports',
@@ -1911,13 +2012,13 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     carrierScac: 'MSCU',
     vesselName: 'MSC VIRTUOSA',
     voyageNumber: '882W',
-    etd: '21 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), 3),
     eta: '12 Nov 2026',
     transitDays: 22,
-    cyCutoff: '19 Oct 2026 16:00',
-    siCutoff: '18 Oct 2026 14:00',
-    vgmCutoff: '19 Oct 2026 10:00',
-    docCutoff: '18 Oct 2026 18:00',
+    cyCutoff: `${addDaysFormatted(getSystemDate(), 1)} 16:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), 0)} 14:30`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), 1)} 10:00`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), 0)} 18:00`,
     cargoDescription: 'Frozen Headless Shell-On Vannamei Shrimps (20/30 count)',
     hsCode: '03061720',
     packagesCount: 1400,
@@ -1957,7 +2058,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-60',
-        timestamp: '13 Oct 2026 16:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), -5)} 16:00`,
         title: 'Reefer PTI Inspection Passed',
         location: 'MSC Mundra Depot',
         description: 'Reefer container MEDU9912049 pre-cooled to -18°C, genset calibrated.',
@@ -2006,11 +2107,11 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     vesselName: 'AL ZUBARA',
     voyageNumber: '2432W',
     etd: '20 Sep 2026',
-    eta: '25 Oct 2026 (Revised from 18 Oct)',
+    eta: addDaysFormatted(getSystemDate(), 7),
     transitDays: 35,
     cyCutoff: '18 Sep 2026 18:00',
     siCutoff: '17 Sep 2026 12:00',
-    vgmCutoff: '18 Sep 2026 14:00',
+    vgmCutoff: '18 Sep 2026 14:30',
     docCutoff: '17 Sep 2026 17:00',
     cargoDescription: 'Ceramic Wall Tiles & Glazed Borders',
     hsCode: '69089090',
@@ -2050,7 +2151,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-70',
-        timestamp: '12 Oct 2026 10:00',
+        timestamp: `${addDaysFormatted(getSystemDate(), -6)} 10:00`,
         title: 'Carrier Schedule Revision Alert',
         location: 'Hapag-Lloyd EDI Advisory',
         description: 'Vessel AL ZUBARA rerouted via Cape of Good Hope due to Red Sea congestion. ETA pushed 7 days to 25 Oct.',
@@ -2104,7 +2205,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     transitDays: 24,
     cyCutoff: '02 Sep 2026 18:00',
     siCutoff: '01 Sep 2026 12:00',
-    vgmCutoff: '02 Sep 2026 14:00',
+    vgmCutoff: '02 Sep 2026 14:30',
     docCutoff: '01 Sep 2026 17:00',
     cargoDescription: 'Raw Calcined Bauxite Powder in 50KG Bags',
     hsCode: '26060010',
@@ -2132,7 +2233,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
         currentLocation: 'Consignee Warehouse Barcelona (Empty Returned)',
         status: 'Delivered & Empty Container Inactive',
         freeTimeDays: 14,
-        freeTimeExpiry: '12 Oct 2026',
+        freeTimeExpiry: addDaysFormatted(getSystemDate(), -6),
         demurragePerDay: 4800
       }
     ],
@@ -2144,7 +2245,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     events: [
       {
         id: 'ev-80',
-        timestamp: '02 Oct 2026 16:30',
+        timestamp: `${addDaysFormatted(getSystemDate(), -16)} 16:30`,
         title: 'Cargo Delivered to Consignee Door',
         location: 'Barcelona Warehouse 12, Spain',
         description: 'Signed Proof of Delivery (POD) received from Barcelona Freight Services.',
@@ -2218,13 +2319,13 @@ additionalShipmentsBase.forEach((item, idx) => {
     carrierScac: carrier.code,
     vesselName: item.v,
     voyageNumber: `${300 + idx}W`,
-    etd: '16 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), -2),
     eta: '10 Nov 2026',
     transitDays: 25,
-    cyCutoff: '15 Oct 2026 18:00',
-    siCutoff: '14 Oct 2026 12:00',
-    vgmCutoff: '15 Oct 2026 10:00',
-    docCutoff: '14 Oct 2026 17:00',
+    cyCutoff: `${addDaysFormatted(getSystemDate(), -3)} 18:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), -4)} 12:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), -3)} 10:00`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), -4)} 17:00`,
     cargoDescription: item.crg,
     hsCode: '69089090',
     packagesCount: 800 + idx * 30,
@@ -2247,7 +2348,7 @@ additionalShipmentsBase.forEach((item, idx) => {
         vgmWeight: 28380,
         vgmMethod: 'SM1',
         vgmCertifier: 'Port Weighbridge',
-        vgmDate: '10 Oct 2026',
+        vgmDate: addDaysFormatted(getSystemDate(), -8),
         currentLocation: 'Mundra Terminal / Transit',
         status: 'Active Tracked',
         freeTimeDays: 14,
@@ -2621,7 +2722,7 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     totalFreightUSD: 3085.0,
     numberOfOriginals: 3,
     placeOfIssue: 'Gandhidham, Gujarat, India',
-    dateOfIssue: '12 Oct 2026',
+    dateOfIssue: addDaysFormatted(getSystemDate(), -6),
     status: 'Issued',
     shippersLoadCountSeal: true,
     saidToContain: true,
@@ -2760,7 +2861,7 @@ export const MOCK_MBLS: MBL[] = [
     vesselVoyage: 'MSC JADE / 437W',
     pol: 'Mundra Port (INMUN)',
     pod: 'Hamburg (DEHAM)',
-    etd: '2026-10-20',
+    etd: addDaysFormatted(getSystemDate(), 2),
     eta: '2026-11-22',
     status: 'Issued',
     containerNumbers: ['MSKU2345619'],
@@ -2783,8 +2884,8 @@ export const MOCK_MBLS: MBL[] = [
     vesselVoyage: 'EUPHORIA / E603WMUN',
     pol: 'Sohar Port (OMSOH)',
     pod: 'Mundra Port (INMUN)',
-    etd: '2026-10-06',
-    eta: '2026-10-12',
+    etd: addDaysFormatted(getSystemDate(), -12),
+    eta: addDaysFormatted(getSystemDate(), -6),
     status: 'Originals Received',
     containerNumbers: ['MSCU6678413'],
     totalContainers: 1,
@@ -2806,8 +2907,8 @@ export const MOCK_MBLS: MBL[] = [
     vesselVoyage: 'MSC JADE / 437W',
     pol: 'Mundra Port (INMUN)',
     pod: 'Jebel Ali (AEJEA)',
-    etd: '2026-10-20',
-    eta: '2026-10-24',
+    etd: addDaysFormatted(getSystemDate(), 2),
+    eta: addDaysFormatted(getSystemDate(), 6),
     status: 'Issued',
     containerNumbers: ['GESU5522039'],
     totalContainers: 1,
@@ -2826,7 +2927,7 @@ export const MOCK_MBLS: MBL[] = [
     vesselVoyage: 'MSC JADE / 437W',
     pol: 'Mundra Port (INMUN)',
     pod: 'Hamburg (DEHAM)',
-    etd: '13 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), -5),
     eta: '15 Nov 2026',
     status: 'Issued',
     containerNumbers: ['MSKU2345671'],
@@ -2847,7 +2948,7 @@ export const MOCK_MBLS: MBL[] = [
     pol: 'Mundra Port (INMUN)',
     pod: 'Hamburg (DEHAM)',
     etd: '22 Sep 2026',
-    eta: '11 Oct 2026',
+    eta: addDaysFormatted(getSystemDate(), -7),
     status: 'Originals Received',
     containerNumbers: ['MRKU8891235'],
     totalContainers: 1,
@@ -2866,8 +2967,8 @@ export const MOCK_MBLS: MBL[] = [
     vesselVoyage: 'CMA CGM COLUMBA / 0MSK1W',
     pol: 'Mundra Port (INMUN)',
     pod: 'Jebel Ali (AEJEA)',
-    etd: '15 Oct 2026',
-    eta: '18 Oct 2026',
+    etd: addDaysFormatted(getSystemDate(), -3),
+    eta: addDaysFormatted(getSystemDate(), 0),
     status: 'Carrier Draft',
     containerNumbers: ['CMAU7712399'],
     totalContainers: 1,
@@ -2920,7 +3021,7 @@ export const MOCK_INVOICES: Invoice[] = [
       {
         id: 'li-938-2',
         hsnSacCode: '996611',
-        description: 'Terminal Handling (Origin, Mundra)',
+        description: 'Terminal Handling (Origin INMUN)',
         quantity: 1,
         unit: 'Container',
         rate: 15500,
@@ -2982,7 +3083,7 @@ export const MOCK_INVOICES: Invoice[] = [
       {
         id: 'li-1',
         hsnSacCode: '996521',
-        description: 'Ocean Freight Services (Morbi to Hamburg via Mundra Port)',
+        description: 'Ocean Freight INMUN -> DEHAM',
         quantity: 1,
         unit: '40HC',
         rate: 239970,
@@ -2995,7 +3096,7 @@ export const MOCK_INVOICES: Invoice[] = [
       {
         id: 'li-2',
         hsnSacCode: '996611',
-        description: 'Terminal Handling Charges (THC) - Origin Port Mundra',
+        description: 'Terminal Handling Charges (THC) - Origin INMUN',
         quantity: 1,
         unit: 'Container',
         rate: 15577,
@@ -3057,7 +3158,7 @@ export const MOCK_INVOICES: Invoice[] = [
       {
         id: 'li-4',
         hsnSacCode: '996521',
-        description: 'Ocean Freight Mundra to Jebel Ali (DG Class 8)',
+        description: 'Ocean Freight INMUN -> AEJEA (DG Class 8)',
         quantity: 1,
         unit: '20GP',
         rate: 40416,
@@ -3116,7 +3217,7 @@ export const MOCK_INVOICES: Invoice[] = [
       {
         id: 'li-6',
         hsnSacCode: '996521',
-        description: 'Ocean Freight & Port Surcharges Mundra to Rotterdam',
+        description: 'Ocean Freight & Port Surcharges INMUN -> NLRTM',
         quantity: 2,
         unit: '40HC',
         rate: 195000,
@@ -3161,7 +3262,7 @@ export const MOCK_INVOICES: Invoice[] = [
       {
         id: 'li-7',
         hsnSacCode: '996521',
-        description: 'Cotton Bales Sea Freight to Port Klang',
+        description: 'Ocean Freight INMUN -> MYPKG',
         quantity: 1,
         unit: '40HC',
         rate: 185000,
@@ -3207,7 +3308,7 @@ export const MOCK_INVOICES: Invoice[] = [
       {
         id: 'li-8',
         hsnSacCode: '996521',
-        description: 'Special Volume Discount & Freight Rate Rebate (Morbi-Hamburg)',
+        description: 'Volume Discount & Freight Rate Rebate (INMUN -> DEHAM)',
         quantity: 1,
         unit: 'Adjustment',
         rate: 25000,
@@ -3309,8 +3410,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 45,
     thcOriginINR: 14500,
     docFeeINR: 4500,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 31,
     serviceRoute: 'AE7 Service',
     contractNo: 'MAEU-IND-2026-Q4-098',
@@ -3330,8 +3431,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 40,
     thcOriginINR: 14200,
     docFeeINR: 4200,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 33,
     serviceRoute: 'Tiger Service',
     contractNo: 'MSCU-IND-2026-Q4-441',
@@ -3351,8 +3452,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 50,
     thcOriginINR: 14800,
     docFeeINR: 4800,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 30,
     serviceRoute: 'EPIC 1 Express',
     contractNo: 'CMDU-IND-2026-Q4-710',
@@ -3372,8 +3473,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 45,
     thcOriginINR: 14400,
     docFeeINR: 4400,
-    validFrom: '01 Oct 2026',
-    validTo: '25 Oct 2026', // Expiring soon (<10 days)
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 7), // Expiring soon (<10 days)
     transitDays: 34,
     serviceRoute: 'IOX Service',
     contractNo: 'ONEY-IND-2026-Q4-118',
@@ -3395,8 +3496,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 0,
     thcOriginINR: 9500,
     docFeeINR: 3500,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 3,
     serviceRoute: 'Falcon Express',
     contractNo: 'MSCU-GULF-2026-004',
@@ -3416,8 +3517,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 0,
     thcOriginINR: 9800,
     docFeeINR: 3800,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 3,
     serviceRoute: 'Arabian Star',
     contractNo: 'MAEU-GULF-2026-119',
@@ -3437,8 +3538,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 0,
     thcOriginINR: 9600,
     docFeeINR: 3600,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 4,
     serviceRoute: 'Swahili Express',
     contractNo: 'CMDU-GULF-2026-302',
@@ -3460,8 +3561,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 60,
     thcOriginINR: 15200,
     docFeeINR: 5000,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 28,
     serviceRoute: 'Indamex Express',
     contractNo: 'CMDU-USWC-2026-992',
@@ -3481,8 +3582,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 65,
     thcOriginINR: 15400,
     docFeeINR: 5200,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 29,
     serviceRoute: 'MECL US',
     contractNo: 'MAEU-USWC-2026-441',
@@ -3502,8 +3603,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 60,
     thcOriginINR: 15000,
     docFeeINR: 4800,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 30,
     serviceRoute: 'Golden Gate Direct',
     contractNo: 'MSCU-USWC-2026-118',
@@ -3525,8 +3626,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 40,
     thcOriginINR: 14500,
     docFeeINR: 4500,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 29,
     serviceRoute: 'AE1 Service',
     contractNo: 'MAEU-RTM-2026-081',
@@ -3546,8 +3647,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 45,
     thcOriginINR: 14600,
     docFeeINR: 4600,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 31,
     serviceRoute: 'IOS Euro Loop',
     contractNo: 'HLCU-RTM-2026-339',
@@ -3569,8 +3670,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 30,
     thcOriginINR: 14200,
     docFeeINR: 4200,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 19,
     serviceRoute: 'CIP Express Japan',
     contractNo: 'ONEY-YOK-2026-881',
@@ -3590,8 +3691,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 35,
     thcOriginINR: 14500,
     docFeeINR: 4500,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 18,
     serviceRoute: 'FI3 Asia Loop',
     contractNo: 'MAEU-YOK-2026-902',
@@ -3613,8 +3714,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 35,
     thcOriginINR: 14200,
     docFeeINR: 4200,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 24,
     serviceRoute: 'Dragon Med Service',
     contractNo: 'MSCU-BCN-2026-771',
@@ -3636,8 +3737,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 25,
     thcOriginINR: 13800,
     docFeeINR: 4000,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 22,
     serviceRoute: 'Ingwe Service',
     contractNo: 'MSCU-AFR-2026-092',
@@ -3657,8 +3758,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 30,
     thcOriginINR: 14000,
     docFeeINR: 4200,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 20,
     serviceRoute: 'MGI Africa',
     contractNo: 'MAEU-AFR-2026-114',
@@ -3678,8 +3779,8 @@ export const MOCK_CARRIER_RATES: CarrierRate[] = [
     cafUSD: 35,
     thcOriginINR: 13900,
     docFeeINR: 4100,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 16,
     serviceRoute: 'Nouvelle Swahili',
     contractNo: 'CMDU-AFR-2026-441',
@@ -3728,8 +3829,8 @@ laneCombinations.forEach((l, idx) => {
     cafUSD: Math.round(l.base * 0.015),
     thcOriginINR: l.eq.includes('40') ? 14500 : 9800,
     docFeeINR: 4500,
-    validFrom: '01 Oct 2026',
-    validTo: '31 Oct 2026',
+    validFrom: addDaysFormatted(getSystemDate(), -17),
+    validTo: addDaysFormatted(getSystemDate(), 13),
     transitDays: 20 + (idx % 15),
     serviceRoute: 'Direct Liner Service',
     contractNo: `MND-LANE-${idx + 100}`,
@@ -3742,7 +3843,7 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
   {
     id: 'tx-1',
     agentId: 'agent-1',
-    date: '12 Oct 2026',
+    date: addDaysFormatted(getSystemDate(), -6),
     type: 'Debit',
     description: 'Destination Handling Fee & DO Release (HBL-240342-01)',
     shipmentId: 'MAPS-240342',
@@ -3752,12 +3853,12 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
     fxRate: 91.5,
     amountINR: 12810,
     status: 'Matched',
-    reconciledDate: '13 Oct 2026'
+    reconciledDate: addDaysFormatted(getSystemDate(), -5)
   },
   {
     id: 'tx-2',
     agentId: 'agent-1',
-    date: '08 Oct 2026',
+    date: addDaysFormatted(getSystemDate(), -10),
     type: 'Credit',
     description: 'Freight Share Profit Split (Shipment MAPS-240310)',
     shipmentId: 'MAPS-240310',
@@ -3767,12 +3868,12 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
     fxRate: 91.2,
     amountINR: 31920,
     status: 'Matched',
-    reconciledDate: '10 Oct 2026'
+    reconciledDate: addDaysFormatted(getSystemDate(), -8)
   },
   {
     id: 'tx-3',
     agentId: 'agent-1',
-    date: '05 Oct 2026',
+    date: addDaysFormatted(getSystemDate(), -13),
     type: 'Debit',
     description: 'EU Customs Import Clearance Fee (Invoice HAM-9821)',
     shipmentId: 'MAPS-240338',
@@ -3803,9 +3904,9 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
   {
     id: 'tx-5',
     agentId: 'agent-2',
-    date: '14 Oct 2026',
+    date: addDaysFormatted(getSystemDate(), -4),
     type: 'Debit',
-    description: 'Jebel Ali Delivery Order & Port Authority Surcharge',
+    description: 'AEJEA Delivery Order & Port Authority Surcharge',
     shipmentId: 'MAPS-240345',
     hblNo: 'MAPS-HBL-240345-01',
     currency: 'USD',
@@ -3817,7 +3918,7 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
   {
     id: 'tx-6',
     agentId: 'agent-2',
-    date: '10 Oct 2026',
+    date: addDaysFormatted(getSystemDate(), -8),
     type: 'Credit',
     description: 'Origin Prepaid Rebate Commission',
     shipmentId: 'MAPS-240327',
@@ -3827,14 +3928,14 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
     fxRate: 84.1,
     amountINR: 12615,
     status: 'Matched',
-    reconciledDate: '12 Oct 2026'
+    reconciledDate: addDaysFormatted(getSystemDate(), -6)
   },
 
   // Agent 3: LA Logistics Partners Inc (USD)
   {
     id: 'tx-7',
     agentId: 'agent-3',
-    date: '11 Oct 2026',
+    date: addDaysFormatted(getSystemDate(), -7),
     type: 'Debit',
     description: 'PierPass & Clean Truck Fund Assessment Port of LA',
     shipmentId: 'MAPS-240350',
@@ -3850,7 +3951,7 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
   {
     id: 'tx-8',
     agentId: 'agent-4',
-    date: '09 Oct 2026',
+    date: addDaysFormatted(getSystemDate(), -9),
     type: 'Debit',
     description: 'Japan Import Security Filing (AFR Filing Fee)',
     shipmentId: 'MAPS-240352',
@@ -3860,7 +3961,7 @@ export const MOCK_AGENT_TRANSACTIONS: AgentTransaction[] = [
     fxRate: 0.56,
     amountINR: 4200,
     status: 'Matched',
-    reconciledDate: '10 Oct 2026'
+    reconciledDate: addDaysFormatted(getSystemDate(), -8)
   }
 ];
 
@@ -3872,7 +3973,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     category: 'Commercial Invoice',
     fileName: 'KC-INV-24-25-118-Signed.pdf',
     fileSize: '1.4 MB',
-    uploadedAt: '03 Oct 2026 11:20',
+    uploadedAt: `${addDaysFormatted(getSystemDate(), -15)} 11:20`,
     uploadedBy: 'Mundra Desk',
     status: 'Verified',
     ocrExtracted: {
@@ -3890,7 +3991,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     category: 'VGM Certificate',
     fileName: 'VGM-CERT-MSKU2345671.pdf',
     fileSize: '480 KB',
-    uploadedAt: '11 Oct 2026 14:15',
+    uploadedAt: `${addDaysFormatted(getSystemDate(), -7)} 14:15`,
     uploadedBy: 'Mundra Desk',
     status: 'Verified',
     ocrExtracted: {
@@ -3907,7 +4008,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     category: 'Customs LEO',
     fileName: 'ICEGATE-LEO-SB-7891234.pdf',
     fileSize: '620 KB',
-    uploadedAt: '10 Oct 2026 12:45',
+    uploadedAt: `${addDaysFormatted(getSystemDate(), -8)} 12:45`,
     uploadedBy: 'Adani Logistics CHA',
     status: 'Verified',
     ocrExtracted: {
@@ -3924,7 +4025,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     category: 'DG Compliance',
     fileName: 'IMO-DGD-UN1823-Class8.pdf',
     fileSize: '890 KB',
-    uploadedAt: '14 Oct 2026 10:10',
+    uploadedAt: `${addDaysFormatted(getSystemDate(), -4)} 10:10`,
     uploadedBy: 'Mundra Desk',
     status: 'Verified',
     ocrExtracted: {
@@ -3941,7 +4042,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     category: 'Phytosanitary',
     fileName: 'PQ-CERT-INDIA-JAPAN-0091.pdf',
     fileSize: '1.2 MB',
-    uploadedAt: '14 Oct 2026 15:30',
+    uploadedAt: `${addDaysFormatted(getSystemDate(), -4)} 15:30`,
     uploadedBy: 'Mundra Desk',
     status: 'Verified',
     expiryDate: '14 Jan 2027'
@@ -3953,7 +4054,7 @@ export const MOCK_DOCUMENTS: DocumentItem[] = [
     category: 'DG Compliance',
     fileName: 'MSDS-UN1823-SCAN-RAW.pdf',
     fileSize: '2.1 MB',
-    uploadedAt: '14 Oct 2026 16:05',
+    uploadedAt: `${addDaysFormatted(getSystemDate(), -4)} 16:05`,
     uploadedBy: 'Mundra Desk',
     status: 'OCR Failed',
     ocrError: 'Skewed PDF scan prevented automatic UN/HS block extraction. Retry OCR enhancement.'
@@ -3977,11 +4078,11 @@ export const MOCK_QUOTATIONS: Quotation[] = [
     localChargesINR: 18700,
     marginINR: 25000,
     totalPriceINR: 300510,
-    validUntil: '28 Oct 2026',
+    validUntil: addDaysFormatted(getSystemDate(), 10),
     status: 'Accepted',
     paymentTerms: '15 Days Credit',
-    notes: 'Volume rate for October shipments to Hamburg. Includes THC origin.',
-    createdDate: '01 Oct 2026'
+    notes: 'Contract volume rate to Hamburg. Includes THC origin.',
+    createdDate: addDaysFormatted(getSystemDate(), -17)
   },
   {
     id: 'QTN-24-0092',
@@ -3999,11 +4100,11 @@ export const MOCK_QUOTATIONS: Quotation[] = [
     localChargesINR: 13100,
     marginINR: 8000,
     totalPriceINR: 64042,
-    validUntil: '24 Oct 2026',
+    validUntil: addDaysFormatted(getSystemDate(), 6),
     status: 'Sent',
     paymentTerms: 'Immediate Payment against BL release',
     notes: 'DG Class 8 corrosive cargo rate via CMA CGM direct feeder.',
-    createdDate: '12 Oct 2026'
+    createdDate: addDaysFormatted(getSystemDate(), -6)
   },
   {
     id: 'QTN-24-0095',
@@ -4021,11 +4122,11 @@ export const MOCK_QUOTATIONS: Quotation[] = [
     localChargesINR: 20200,
     marginINR: 35000,
     totalPriceINR: 342262,
-    validUntil: '22 Oct 2026',
+    validUntil: addDaysFormatted(getSystemDate(), 4),
     status: 'Viewed',
     paymentTerms: '30 Days Net',
     notes: 'Porcelain tiles to Long Beach terminal with 7 days destination free time.',
-    createdDate: '14 Oct 2026'
+    createdDate: addDaysFormatted(getSystemDate(), -4)
   }
 ];
 
@@ -4037,8 +4138,8 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     channel: 'WhatsApp',
     direction: 'Outbound',
     recipient: '+91 98250 11223',
-    body: 'Dear Rajesh ji, Container MSKU2345671 for shipment MAPS-240342 has successfully loaded on vessel MSC JADE 437W at Mundra Port. Sailed on 13 Oct 2026. Expected arrival Hamburg: 15 Nov 2026. Track live here: https://mapsfreight.com/track/MAPS-240342 - MAPS NVOCC Pro',
-    timestamp: '13 Oct 2026 07:15',
+    body: `Dear Rajesh ji, Container MSKU2345671 for shipment MAPS-240342 has successfully loaded on vessel MSC JADE 437W at Mundra Port. Sailed on ${addDaysFormatted(getSystemDate(), -5)}. Expected arrival Hamburg: ${addDaysFormatted(getSystemDate(), 28)}. Track live here: https://mapsfreight.com/track/MAPS-240342 - MAPS NVOCC Pro`,
+    timestamp: `${addDaysFormatted(getSystemDate(), -5)} 07:15`,
     status: 'Read'
   },
   {
@@ -4049,7 +4150,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     direction: 'Inbound',
     recipient: '+91 98765 43210',
     body: 'Thank you! Please share the draft HBL and invoice copy so we can present papers to Deutsche Bank.',
-    timestamp: '13 Oct 2026 07:22',
+    timestamp: `${addDaysFormatted(getSystemDate(), -5)} 07:22`,
     status: 'Read'
   },
   {
@@ -4061,7 +4162,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     recipient: 'export@krishnaceramics.com',
     subject: 'House Bill of Lading & Tax Invoice Issued: MAPS-240342 (MSC JADE)',
     body: 'Dear Rajesh,\n\nPlease find attached the official House Bill of Lading (MAPS-HBL-240342-01) and Tax Invoice MAPS/24-25/INV/042 for your shipment of 1,100 bags vitrified tiles to Hamburg.\n\n3 Original Bs/L have been dispatched to your Morbi office via BlueDart courier AWB #781920391.\n\nWarm regards,\nMAPS NVOCC App\n2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201',
-    timestamp: '13 Oct 2026 08:30',
+    timestamp: `${addDaysFormatted(getSystemDate(), -5)} 08:30`,
     status: 'Delivered',
     attachments: ['MAPS-HBL-240342-01.pdf', 'INV-042.pdf']
   },
@@ -4074,7 +4175,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     recipient: 'import@mueller-tiles.de; agency@hamburgshipping.de',
     subject: 'URGENT: Demurrage Warning for Container MRKU8891235 at Hamburg Eurogate',
     body: 'Dear Klaus / Hans,\n\nContainer MRKU8891235 discharged on 11 Oct at Eurogate Hamburg. 5 days free time expires in 18 hours (16 Oct 08:00 CEST). Please process customs release urgently to avoid EUR 110/day demurrage penalty.\n\nBest regards,\nMAPS NVOCC App',
-    timestamp: '14 Oct 2026 11:00',
+    timestamp: `${addDaysFormatted(getSystemDate(), -4)} 11:00`,
     status: 'Read'
   }
 ];
@@ -4082,7 +4183,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
 export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   {
     id: 'aud-1',
-    timestamp: '15 Oct 2026 10:15',
+    timestamp: `${addDaysFormatted(getSystemDate(), -3)} 10:15`,
     user: 'Mundra Desk',
     action: 'Container Seal Updated',
     module: 'Shipments',
@@ -4091,7 +4192,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   },
   {
     id: 'aud-2',
-    timestamp: '14 Oct 2026 16:40',
+    timestamp: `${addDaysFormatted(getSystemDate(), -4)} 16:40`,
     user: 'Accounts Desk',
     action: 'Payment Recorded',
     module: 'Invoicing',
@@ -4100,7 +4201,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   },
   {
     id: 'aud-3',
-    timestamp: '13 Oct 2026 08:20',
+    timestamp: `${addDaysFormatted(getSystemDate(), -5)} 08:20`,
     user: 'Company Owner',
     action: 'HBL Issued & Signed',
     module: 'HBL',
@@ -4109,7 +4210,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   },
   {
     id: 'aud-4',
-    timestamp: '12 Oct 2026 14:10',
+    timestamp: `${addDaysFormatted(getSystemDate(), -6)} 14:10`,
     user: 'Commercial Desk',
     action: 'Quotation Accepted',
     module: 'Quotes',
@@ -4118,7 +4219,7 @@ export const MOCK_AUDIT_LOGS: AuditLogItem[] = [
   },
   {
     id: 'aud-5',
-    timestamp: '11 Oct 2026 19:30',
+    timestamp: `${addDaysFormatted(getSystemDate(), -7)} 19:30`,
     user: 'System (EDI)',
     action: 'Port Gate-In Logged',
     module: 'Tracking',

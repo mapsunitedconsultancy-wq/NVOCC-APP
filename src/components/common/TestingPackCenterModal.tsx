@@ -180,11 +180,13 @@ export const TestingPackCenterModal: React.FC<TestingPackCenterModalProps> = ({ 
     // 05: Golden Export Linkage & LEO Gate
     const hblExport = hbls.find(h => h.hblNumber === 'MAPS-HBL-246483-01');
     const mblExport = mbls.find(m => m.mblNumber === 'MAEUMUN92890');
+    const goldenShip = shipments.find(s => s.id === 'MAPS-249289');
+    const goldenLeo = goldenShip?.shippingBills?.[0]?.leoDate || 'Verified';
     setTestResults(prev => ({
       ...prev,
       p05_golden_export: {
         status: hblExport && mblExport ? 'pass' : 'fail',
-        message: 'MAPS-249289 linked to MBL MAEUMUN92890, HBL-246483-01, Container MSKU2345619, LEO 2026-10-19.'
+        message: `MAPS-249289 linked to MBL MAEUMUN92890, HBL-246483-01, Container MSKU2345619, LEO ${goldenLeo}.`
       }
     }));
 
@@ -700,7 +702,7 @@ export const TestingPackCenterModal: React.FC<TestingPackCenterModalProps> = ({ 
 
         {/* Modal Footer */}
         <div className="pt-3 border-t border-[#1C2D4A] flex justify-between items-center text-xs text-[#A8A299]">
-          <span>MAPS NVOCC Pro • Oct 2026 Testing Pack Verified</span>
+          <span>MAPS NVOCC Pro • Live Audit &amp; Testing Pack Verified</span>
           <button
             onClick={onClose}
             className="px-4 py-1.5 rounded-lg bg-[#16263F] text-[#F4EFE6] font-semibold hover:bg-[#1D3251]"

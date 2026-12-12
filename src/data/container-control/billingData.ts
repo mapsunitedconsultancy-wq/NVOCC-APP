@@ -1,4 +1,10 @@
 import { ContainerControlInvoice, CustomerLedger } from './types';
+import { addDays, getSystemDateISO } from '../../utils/systemClock';
+import { getToday } from '../../lib/time';
+
+const relISO = (daysOffset: number) => getSystemDateISO(addDays(getToday(), daysOffset));
+const currentMonthLabel = () =>
+  new Intl.DateTimeFormat('en-IN', { timeZone: 'Asia/Kolkata', month: 'long', year: 'numeric' }).format(getToday());
 
 export const CONTAINER_CONTROL_PRICING_PLANS = [
   {
@@ -57,9 +63,9 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     customerName: 'Krishna Ceramics Pvt Ltd',
     customerGstin: '24AABCK1234D1Z9',
     customerAddress: 'Plot 45, Ceramic Zone, Lalpar, Morbi, Gujarat 363642',
-    invoiceDate: '2026-10-01',
-    dueDate: '2026-10-15',
-    billingPeriod: 'October 2026',
+    invoiceDate: relISO(-18),
+    dueDate: relISO(-4),
+    billingPeriod: currentMonthLabel(),
     placeOfSupply: 'Gujarat (State Code 24)',
     billingModel: 'Per Container (₹80)',
     items: [
@@ -73,7 +79,7 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     sgst: 985.5,
     totalINR: 12921,
     status: 'Paid',
-    paidDate: '2026-10-08',
+    paidDate: relISO(-11),
     paymentMethod: 'HDFC Net Banking / IMPS'
   },
   {
@@ -82,13 +88,13 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     customerName: 'Balaji Exim Solutions',
     customerGstin: '24AACFB4481K1ZH',
     customerAddress: 'GIDC Phase II, Plot 18, Gandhidham, Kutch 370201',
-    invoiceDate: '2026-10-05',
-    dueDate: '2026-10-20',
-    billingPeriod: 'October 2026',
+    invoiceDate: relISO(-14),
+    dueDate: relISO(1),
+    billingPeriod: currentMonthLabel(),
     placeOfSupply: 'Gujarat (State Code 24)',
     billingModel: 'Monthly Flat (₹8,000)',
     items: [
-      { sl: 1, description: 'Monthly Pro Container Control Subscription — October', hsnSac: '996611', qty: 1, rate: 8000, amount: 8000 },
+      { sl: 1, description: 'Monthly Pro Container Control Subscription', hsnSac: '996611', qty: 1, rate: 8000, amount: 8000 },
       { sl: 2, description: 'Transworld CFS Terminal Drayage & Weighment pass-through', hsnSac: '996611', qty: 2, rate: 3750, amount: 7500 }
     ],
     subtotal: 15500,
@@ -96,7 +102,7 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     sgst: 1395,
     totalINR: 18290,
     status: 'Paid',
-    paidDate: '2026-10-12',
+    paidDate: relISO(-7),
     paymentMethod: 'UPI AutoPay (HDFC)'
   },
   {
@@ -105,9 +111,9 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     customerName: 'Apex Polyplast Ltd',
     customerGstin: '24AAPCA5512B1Z4',
     customerAddress: 'Survey 221, Shapar-Veraval, Rajkot, Gujarat 360024',
-    invoiceDate: '2026-10-08',
-    dueDate: '2026-10-23',
-    billingPeriod: 'October 2026',
+    invoiceDate: relISO(-11),
+    dueDate: relISO(4),
+    billingPeriod: currentMonthLabel(),
     placeOfSupply: 'Gujarat (State Code 24)',
     billingModel: 'Per Container (₹80)',
     items: [
@@ -119,7 +125,7 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     sgst: 1335.6,
     totalINR: 17511.2,
     status: 'Paid',
-    paidDate: '2026-10-14',
+    paidDate: relISO(-5),
     paymentMethod: 'NEFT Transfer'
   },
   {
@@ -128,9 +134,9 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     customerName: 'Maruti Minerals & Chemicals',
     customerGstin: '24AAECM3312C1Z7',
     customerAddress: 'Mandvi Road, Bhuj, Kutch, Gujarat 370001',
-    invoiceDate: '2026-10-12',
-    dueDate: '2026-10-27',
-    billingPeriod: 'October 2026',
+    invoiceDate: relISO(-7),
+    dueDate: relISO(8),
+    billingPeriod: currentMonthLabel(),
     placeOfSupply: 'Gujarat (State Code 24)',
     billingModel: 'Per Container (₹80)',
     items: [
@@ -149,14 +155,14 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     customerName: 'Sun Agro Exports',
     customerGstin: '24AAGCS9912A1ZL',
     customerAddress: 'APMC Yard, Unjha, Mehsana, Gujarat 384170',
-    invoiceDate: '2026-10-14',
-    dueDate: '2026-10-29',
-    billingPeriod: 'October 2026',
+    invoiceDate: relISO(-5),
+    dueDate: relISO(10),
+    billingPeriod: currentMonthLabel(),
     placeOfSupply: 'Gujarat (State Code 24)',
     billingModel: 'Monthly Flat (₹8,000)',
     items: [
       { sl: 1, description: 'Monthly Pro Container Control Subscription', hsnSac: '996611', qty: 1, rate: 8000, amount: 8000 },
-      { sl: 2, description: 'Mundhra CFS Fumigation Bay and Agri-clearance pass-through', hsnSac: '996611', qty: 1, rate: 3800, amount: 3800 }
+      { sl: 2, description: 'Mundra CFS Fumigation Bay and Agri-clearance pass-through', hsnSac: '996611', qty: 1, rate: 3800, amount: 3800 }
     ],
     subtotal: 11800,
     cgst: 1062,
@@ -170,9 +176,9 @@ export const MOCK_CONTAINER_CONTROL_INVOICES: ContainerControlInvoice[] = [
     customerName: 'Dev Salt & Marine Chemicals',
     customerGstin: '24AADCS8812D1ZL',
     customerAddress: 'Salt Works Road, Kandla Port, Gandhidham 370205',
-    invoiceDate: '2026-10-15',
-    dueDate: '2026-10-30',
-    billingPeriod: 'October 2026',
+    invoiceDate: relISO(-4),
+    dueDate: relISO(11),
+    billingPeriod: currentMonthLabel(),
     placeOfSupply: 'Gujarat (State Code 24)',
     billingModel: 'Per Container (₹80)',
     items: [
@@ -247,11 +253,11 @@ export const MOCK_CUSTOMER_LEDGERS: CustomerLedger[] = [
       days90plus: 0
     },
     entries: [
-      { id: 'le-101', date: '2026-10-01', description: 'Opening Balance (Forwarded)', refNo: 'OB-OCT-26', debit: 8200, credit: 0, runningBalance: 8200 },
-      { id: 'le-102', date: '2026-10-05', description: 'Payment received via HDFC IMPS', refNo: 'UTR-991204', debit: 0, credit: 8200, runningBalance: 0 },
-      { id: 'le-103', date: '2026-10-08', description: 'Container Control Invoice #CC/0012', refNo: 'MAPS/CC/24-25/0012', debit: 12921, credit: 0, runningBalance: 12921 },
-      { id: 'le-104', date: '2026-10-10', description: 'Payment received for Inv #0012', refNo: 'UTR-992451', debit: 0, credit: 12921, runningBalance: 0 },
-      { id: 'le-105', date: '2026-10-15', description: 'CFS Terminal Drayage Debit Note', refNo: 'DN-2401', debit: 8600, credit: 0, runningBalance: 8600 }
+      { id: 'le-101', date: relISO(-18), description: 'Opening Balance (Forwarded)', refNo: 'OB-CUR-26', debit: 8200, credit: 0, runningBalance: 8200 },
+      { id: 'le-102', date: relISO(-14), description: 'Payment received via HDFC IMPS', refNo: 'UTR-991204', debit: 0, credit: 8200, runningBalance: 0 },
+      { id: 'le-103', date: relISO(-11), description: 'Container Control Invoice #CC/0012', refNo: 'MAPS/CC/24-25/0012', debit: 12921, credit: 0, runningBalance: 12921 },
+      { id: 'le-104', date: relISO(-9), description: 'Payment received for Inv #0012', refNo: 'UTR-992451', debit: 0, credit: 12921, runningBalance: 0 },
+      { id: 'le-105', date: relISO(-4), description: 'CFS Terminal Drayage Debit Note', refNo: 'DN-2401', debit: 8600, credit: 0, runningBalance: 8600 }
     ]
   },
   {
@@ -268,10 +274,10 @@ export const MOCK_CUSTOMER_LEDGERS: CustomerLedger[] = [
       days90plus: 0
     },
     entries: [
-      { id: 'le-201', date: '2026-10-01', description: 'Opening Balance', refNo: 'OB-OCT-26', debit: 14500, credit: 0, runningBalance: 14500 },
-      { id: 'le-202', date: '2026-10-04', description: 'Bank RTGS Receipt', refNo: 'UTR-881239', debit: 0, credit: 14500, runningBalance: 0 },
-      { id: 'le-203', date: '2026-10-05', description: 'Invoice #CC/0013 Pro Monthly', refNo: 'MAPS/CC/24-25/0013', debit: 18290, credit: 0, runningBalance: 18290 },
-      { id: 'le-204', date: '2026-10-12', description: 'AutoPay Settlement HDFC', refNo: 'AP-55120', debit: 0, credit: 18290, runningBalance: 0 }
+      { id: 'le-201', date: relISO(-18), description: 'Opening Balance', refNo: 'OB-CUR-26', debit: 14500, credit: 0, runningBalance: 14500 },
+      { id: 'le-202', date: relISO(-15), description: 'Bank RTGS Receipt', refNo: 'UTR-881239', debit: 0, credit: 14500, runningBalance: 0 },
+      { id: 'le-203', date: relISO(-14), description: 'Invoice #CC/0013 Pro Monthly', refNo: 'MAPS/CC/24-25/0013', debit: 18290, credit: 0, runningBalance: 18290 },
+      { id: 'le-204', date: relISO(-7), description: 'AutoPay Settlement HDFC', refNo: 'AP-55120', debit: 0, credit: 18290, runningBalance: 0 }
     ]
   },
   {

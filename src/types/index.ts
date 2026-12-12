@@ -122,6 +122,16 @@ export interface VgmDeclaration {
   status: 'Draft' | 'Verified' | 'Submitted to Line' | 'Acknowledged' | 'Rejected';
 }
 
+export interface VendorBillLineItem {
+  id: string;
+  description: string;
+  costCategory: VendorBill['costCategory'];
+  currency: 'INR' | 'USD' | 'EUR' | 'AED';
+  amount: number;
+  fxRate?: number;
+  amountINR: number;
+}
+
 export interface VendorBill {
   id: string;
   billNumber: string;
@@ -146,6 +156,8 @@ export interface VendorBill {
   status: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed';
   paidAmountINR: number;
   amountINR?: number;
+  lineItems?: VendorBillLineItem[];
+  isSeed?: boolean;
   paymentRef?: string;
   notes?: string;
 }
@@ -242,6 +254,8 @@ export interface Shipment {
   statusLabel: string;
   createdDate: string;
   assignedTo: string; // User ID / Name
+  isSeed?: boolean;
+  deleted_at?: string;
 
   // Parties
   shipperId: string;

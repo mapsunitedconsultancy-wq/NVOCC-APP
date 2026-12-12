@@ -4,11 +4,14 @@ import { AgentTransaction } from '../../types';
 import { Coins, Plus, Printer, CheckCircle2, AlertTriangle, ArrowRightLeft, DollarSign } from 'lucide-react';
 import { formatINR, formatUSD, formatEUR } from '../../utils/formatters';
 import { Modal } from '../../components/common/Modal';
+import { formatDateStandard } from '../../utils/systemClock';
+import { getToday } from '../../lib/time';
+import { DEFAULT_FX_RATES } from '../../lib/jobPnl';
 
 export const AgentAccountingPage: React.FC = () => {
   const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast } = useApp();
 
-  const agents = parties.filter(p => p.type === 'Overseas Agent');
+  const agents = parties.filter(p => p.type === 'Overseas Agent' && !p.deleted_at && !p.isSelf);
   const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id || '');
 
   const agent = parties.find(p => p.id === selectedAgentId) || agents[0];
@@ -17,7 +20,7 @@ export const AgentAccountingPage: React.FC = () => {
   // Settlement Dialog
   const [showSettlement, setShowSettlement] = useState(false);
   const [settleAmount, setSettleAmount] = useState<number>(1500);
-  const [settleFx, setSettleFx] = useState<number>(91.5);
+  const [settleFx, setSettleFx] = useState<number>(DEFAULT_FX_RATES.EUR);
   const [swiftRef, setSwiftRef] = useState(`SWIFT-HDFC-${Math.floor(100000 + Math.random() * 900000)}`);
 
   // Running balance
@@ -45,7 +48,7 @@ export const AgentAccountingPage: React.FC = () => {
     const newTx: AgentTransaction = {
       id: 'tx-' + Date.now(),
       agentId: selectedAgentId,
-      date: '15 Oct 2026',
+      date: formatDateStandard(getToday()),
       type: 'Debit',
       description: `SWIFT Wire Settlement (Ref: ${swiftRef})`,
       shipmentId: 'SETTLEMENT-SWIFT',
@@ -55,7 +58,7 @@ export const AgentAccountingPage: React.FC = () => {
       fxRate: settleFx,
       amountINR,
       status: 'Matched',
-      reconciledDate: '15 Oct 2026'
+      reconciledDate: formatDateStandard(getToday())
     };
 
     addAgentTransaction(newTx);
@@ -116,7 +119,7 @@ export const AgentAccountingPage: React.FC = () => {
             {netBalance >= 0 ? '+' : ''}{netBalance.toFixed(2)} {agent.code.includes('DE') ? 'EUR' : agent.code.includes('JP') ? 'JPY' : 'USD'}
           </p>
           <p className="text-[10px] text-zinc-400 mt-0.5">
-            Equivalent ~ {formatINR(Math.abs(Math.round(netBalance * 91.5)))}
+            Equivalent ~ {formatINR(Math.abs(Math.round(netBalance * DEFAULT_FX_RATES.EUR)))}
           </p>
         </div>
 
