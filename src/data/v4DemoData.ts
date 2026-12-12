@@ -401,17 +401,18 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     commodity: 'Vitrified Porcelain Tiles',
     targetRateUSD: 780,
     offeredRateUSD: 820,
+    issueDate: addDaysFormatted(sysDate, -3),
     marginINR: 42000,
-    validTill: '31-10-2026',
-    requiredByDate: '24-10-2026',
+    validTill: addDaysFormatted(sysDate, 12),
+    requiredByDate: addDaysFormatted(sysDate, 5),
     salesPerson: 'Commercial Desk',
     stage: 'Negotiating',
     ageDays: 3,
     paymentTerms: 'Credit 30 Days',
-    createdAt: '16-10-2026',
+    createdAt: addDaysFormatted(sysDate, -3),
     carrierOptions: [
-      { carrier: 'Unifeeder', transitDays: 4, baseFreightUSD: 740, surchargesUSD: 40, totalUSD: 780, validTill: '31-10-2026', frequency: '2 sailings/week' },
-      { carrier: 'DP World', transitDays: 5, baseFreightUSD: 760, surchargesUSD: 30, totalUSD: 790, validTill: '31-10-2026', frequency: 'Weekly' }
+      { carrier: 'Unifeeder', transitDays: 4, baseFreightUSD: 740, surchargesUSD: 40, totalUSD: 780, validTill: addDaysFormatted(sysDate, 12), frequency: '2 sailings/week' },
+      { carrier: 'DP World', transitDays: 5, baseFreightUSD: 760, surchargesUSD: 30, totalUSD: 790, validTill: addDaysFormatted(sysDate, 12), frequency: 'Weekly' }
     ],
     selectedCarrier: 'Unifeeder'
   },
@@ -427,16 +428,17 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     commodity: 'Bauxite Lumps in Bags',
     targetRateUSD: 650,
     offeredRateUSD: 690,
+    issueDate: addDaysFormatted(sysDate, -2),
     marginINR: 88000,
-    validTill: '05-11-2026',
-    requiredByDate: '26-10-2026',
+    validTill: addDaysFormatted(sysDate, 17),
+    requiredByDate: addDaysFormatted(sysDate, 7),
     salesPerson: 'Commercial Desk',
     stage: 'Sent to Customer',
     ageDays: 2,
     paymentTerms: 'CAD / Sight LC',
-    createdAt: '17-10-2026',
+    createdAt: addDaysFormatted(sysDate, -2),
     carrierOptions: [
-      { carrier: 'COSCO', transitDays: 18, baseFreightUSD: 620, surchargesUSD: 35, totalUSD: 655, validTill: '05-11-2026', frequency: 'Weekly' }
+      { carrier: 'COSCO', transitDays: 18, baseFreightUSD: 620, surchargesUSD: 35, totalUSD: 655, validTill: addDaysFormatted(sysDate, 17), frequency: 'Weekly' }
     ]
   },
   {
@@ -450,17 +452,18 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     containerCount: 4,
     commodity: 'Industrial Resins (Non-DG)',
     offeredRateUSD: 2450,
+    issueDate: addDaysFormatted(sysDate, -6),
     marginINR: 35000,
-    validTill: '28-10-2026',
-    requiredByDate: '20-10-2026',
+    validTill: addDaysFormatted(sysDate, 9),
+    requiredByDate: addDaysFormatted(sysDate, 1),
     salesPerson: 'Commercial Desk',
     stage: 'Won',
     bookingCreatedId: 'MAPS-EXP-240391',
     ageDays: 6,
     paymentTerms: 'Credit 15 Days',
-    createdAt: '13-10-2026',
+    createdAt: addDaysFormatted(sysDate, -6),
     carrierOptions: [
-      { carrier: 'MSC', transitDays: 24, baseFreightUSD: 2200, surchargesUSD: 150, totalUSD: 2350, validTill: '31-10-2026', frequency: 'Weekly' }
+      { carrier: 'MSC', transitDays: 24, baseFreightUSD: 2200, surchargesUSD: 150, totalUSD: 2350, validTill: addDaysFormatted(sysDate, 12), frequency: 'Weekly' }
     ]
   },
   {
@@ -475,15 +478,16 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     commodity: 'Aluminium Scrap',
     targetRateUSD: 400,
     offeredRateUSD: 460,
+    issueDate: addDaysFormatted(sysDate, -20),
     marginINR: 22000,
-    validTill: '20-10-2026',
-    requiredByDate: '15-10-2026',
+    validTill: addDaysFormatted(sysDate, -5),
+    requiredByDate: addDaysFormatted(sysDate, -10),
     salesPerson: 'Commercial Desk',
     stage: 'Lost',
     lossReason: 'Rate Too High',
-    ageDays: 10,
+    ageDays: 20,
     paymentTerms: 'Advance Payment',
-    createdAt: '09-10-2026',
+    createdAt: addDaysFormatted(sysDate, -20),
     carrierOptions: []
   },
   {
@@ -498,14 +502,15 @@ export const MOCK_SALES_QUOTATIONS: SalesQuotation[] = [
     commodity: 'Glazed Tiles',
     targetRateUSD: 1400,
     offeredRateUSD: 1480,
+    issueDate: addDaysFormatted(sysDate, -1),
     marginINR: 52000,
-    validTill: '10-11-2026',
-    requiredByDate: '28-10-2026',
+    validTill: addDaysFormatted(sysDate, 21),
+    requiredByDate: addDaysFormatted(sysDate, 9),
     salesPerson: 'Commercial Desk',
     stage: 'RFQ Received',
     ageDays: 1,
     paymentTerms: 'Credit 30 Days',
-    createdAt: '18-10-2026',
+    createdAt: addDaysFormatted(sysDate, -1),
     carrierOptions: []
   }
 ];
@@ -935,14 +940,14 @@ export const MOCK_APPROVAL_REQUESTS: ApprovalRequest[] = [
     entityId: 'INV-2026-081',
     entityReference: 'Invoice INV-2026-081 (Western Timber)',
     requestedBy: 'Accounts Desk (Finance)',
-    requestedAt: '17-10-2026 14:00',
+    requestedAt: `${addDaysFormatted(sysDate, -2)} 14:15`,
     requiredRole: 'super_admin',
     status: 'Approved',
     amountOrPercent: 32000,
     reason: 'Port congestion waiver granted by Adani Ports CT-2 passed on to customer.',
     decisionNotes: 'Approved per APSEZ circular CT2/2026/09.',
     decidedBy: 'Super Admin',
-    decidedAt: '17-10-2026 15:30'
+    decidedAt: `${addDaysFormatted(sysDate, -2)} 15:30`
   }
 ];
 

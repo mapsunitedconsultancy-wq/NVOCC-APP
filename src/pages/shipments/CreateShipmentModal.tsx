@@ -20,6 +20,7 @@ import { getPortDisplayName } from '../../utils/portUtils';
 import { lookupDdTariff } from '../../lib/ddTariffs';
 import { daysBetween, getToday } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
+import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
@@ -186,7 +187,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (initialQuote.eta) setEta(initialQuote.eta);
 
     const qLines = hydrateQuoteChargeLines(initialQuote);
-    const fx = initialQuote.fxRates || { INR: 1, USD: 84.25, EUR: 91.4, AED: 22.95 };
+    const fx = initialQuote.fxRates || DEFAULT_FX_RATES;
     setChargeLines(
       qLines.map((ql, idx): BookingChargeLine => {
         const isUsd = ql.currency === 'USD';
@@ -248,10 +249,10 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     paymentTerm: 'Prepaid' | 'Collect';
   }
 
-  const FX_USD_INR = 84.25;
+  const FX_USD_INR = DEFAULT_SYSTEM_ROE;
   const [chargeLines, setChargeLines] = useState<BookingChargeLine[]>([
     { id: 'bchg-1', chargeCode: 'BAS', chargeName: 'Ocean Freight (40HC)', category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
-    { id: 'bchg-2', chargeCode: 'THC', chargeName: 'Origin Terminal Handling (Mundra)', category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
+    { id: 'bchg-2', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
     { id: 'bchg-3', chargeCode: 'DOC', chargeName: 'Bill of Lading & Documentation Fee', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
     { id: 'bchg-4', chargeCode: 'VGM', chargeName: 'SOLAS VGM & Weighbridge Admin', category: 'VGM', currency: 'INR', sellAmount: 2000, buyCostAmount: 950, paymentTerm: 'Prepaid' },
   ]);
@@ -259,15 +260,15 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const applyLaneChargeTemplate = (preset: 'europe_fcl' | 'gulf_fcl' | 'lcl_cfs') => {
     if (preset === 'europe_fcl') {
       setChargeLines([
-        { id: 'tpl-1', chargeCode: 'BAS', chargeName: 'Ocean Freight (Europe Corridor)', category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
-        { id: 'tpl-2', chargeCode: 'THC', chargeName: 'Origin THC (Mundra APSEZ)', category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
+        { id: 'tpl-1', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
+        { id: 'tpl-2', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
         { id: 'tpl-3', chargeCode: 'DOC', chargeName: 'HBL Issuance & EDI Filing', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
         { id: 'tpl-4', chargeCode: 'SLF', chargeName: 'Bolt Seal & Gate Handling', category: 'CFS', currency: 'INR', sellAmount: 1500, buyCostAmount: 650, paymentTerm: 'Prepaid' },
       ]);
     } else if (preset === 'gulf_fcl') {
       setChargeLines([
         { id: 'tpl-5', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 780, buyCostAmount: 610, paymentTerm: 'Prepaid' },
-        { id: 'tpl-6', chargeCode: 'THC', chargeName: 'Origin THC (Mundra/Kandla)', category: 'THC', currency: 'INR', sellAmount: 11800, buyCostAmount: 9800, paymentTerm: 'Prepaid' },
+        { id: 'tpl-6', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 11800, buyCostAmount: 9800, paymentTerm: 'Prepaid' },
         { id: 'tpl-7', chargeCode: 'DOC', chargeName: 'B/L Documentation & Telex Release', category: 'Documentation', currency: 'INR', sellAmount: 3500, buyCostAmount: 900, paymentTerm: 'Prepaid' },
       ]);
     } else {

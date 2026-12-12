@@ -1,5 +1,6 @@
 import { VgmDeclaration, VendorBill, DocumentNumberingConfig, Party } from '../types';
 import { addDaysFormatted, getSystemDate } from '../utils/systemClock';
+import { DEFAULT_SYSTEM_ROE } from '../lib/jobPnl';
 
 const sysDate = getSystemDate();
 
@@ -205,15 +206,16 @@ export const MOCK_VENDOR_BILLS: VendorBill[] = [
     dueDate: addDaysFormatted(sysDate, 5),
     currency: 'USD',
     amount: 2180,
-    fxRate: 84.5,
+    fxRate: DEFAULT_SYSTEM_ROE,
+    amountINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
     gstRate: 0,
     gstAmountINR: 0,
-    totalAmountINR: 184210,
+    totalAmountINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
     tdsSection: 'None',
     tdsAmountINR: 0,
-    netPayableINR: 184210,
+    netPayableINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
     status: 'Paid',
-    paidAmountINR: 184210,
+    paidAmountINR: Math.round(2180 * DEFAULT_SYSTEM_ROE),
     paymentRef: 'HDFC-NEFT-881209'
   },
   {
@@ -275,13 +277,14 @@ export const MOCK_VENDOR_BILLS: VendorBill[] = [
     dueDate: addDaysFormatted(sysDate, 11),
     currency: 'USD',
     amount: 2290,
-    fxRate: 84.5,
+    fxRate: DEFAULT_SYSTEM_ROE,
+    amountINR: Math.round(2290 * DEFAULT_SYSTEM_ROE),
     gstRate: 0,
     gstAmountINR: 0,
-    totalAmountINR: 193505,
+    totalAmountINR: Math.round(2290 * DEFAULT_SYSTEM_ROE),
     tdsSection: 'None',
     tdsAmountINR: 0,
-    netPayableINR: 193505,
+    netPayableINR: Math.round(2290 * DEFAULT_SYSTEM_ROE),
     status: 'Approved',
     paidAmountINR: 0
   },
@@ -309,24 +312,26 @@ export const MOCK_VENDOR_BILLS: VendorBill[] = [
   },
   {
     id: 'VB-2627-006',
-    billNumber: 'DM-SLOT/AE/26041',
-    vendorName: 'Diamond Maritime FZC',
-    costCategory: 'Co-Load',
+    billNumber: 'TW/MUNDRA/CFS/26041',
+    vendorName: 'Transworld Terminals, Mundra',
+    vendorGstin: '24AAACT4519K1ZP',
+    costCategory: 'CFS',
     shipmentId: 'MAPS-240345',
     hblNumber: 'MAPS-HBL-240345-01',
-    containerNumber: 'CMAU5521900',
+    containerNumber: 'CMAU7712399',
     billDate: addDaysFormatted(sysDate, -2),
     dueDate: addDaysFormatted(sysDate, 18),
-    currency: 'USD',
-    amount: 950,
-    fxRate: 84.5,
-    gstRate: 0,
-    gstAmountINR: 0,
-    totalAmountINR: 80275,
-    tdsSection: 'None',
-    tdsAmountINR: 0,
-    netPayableINR: 80275,
-    status: 'Draft',
+    currency: 'INR',
+    amount: 11200,
+    fxRate: 1,
+    amountINR: 11200,
+    gstRate: 18,
+    gstAmountINR: 2016,
+    totalAmountINR: 13216,
+    tdsSection: '194C',
+    tdsAmountINR: 224,
+    netPayableINR: 12992,
+    status: 'Approved',
     paidAmountINR: 0
   }
 ];

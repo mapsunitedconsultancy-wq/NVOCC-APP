@@ -17,6 +17,8 @@
  */
 
 import { validateGSTIN, calculateGSTINCheckDigit } from '../utils/validators';
+import { addDays, getSystemDateISO } from '../utils/systemClock';
+import { getToday } from '../lib/time';
 
 export interface IntegrationLog {
   id: string;
@@ -253,7 +255,7 @@ export async function queryIcegateShippingBill(sbNumber: string, sbDate: string,
     chaCode: 'AAACK3344MCH001',
     chaName: 'Mundra Customs House Agency',
     currentStatus: 'LEO GRANTED',
-    leoDate: isGoldenSB ? '2026-10-19' : '2026-10-18',
+    leoDate: isGoldenSB ? getSystemDateISO(addDays(getToday(), -1)) : getSystemDateISO(addDays(getToday(), -2)),
     leoOfficer: 'Appraiser Group 3 (Ceramics & Minerals) Mundra Custom House',
     scheme: 'RoDTEP',
     totalFobINR: 248000,
@@ -340,13 +342,13 @@ export async function generateNicEWayBill(data: {
   const start = Date.now();
   const endpoint = 'https://ewaybillgst.gov.in/bill/v1.03/generate';
   const ewbNumber = `2410${Math.floor(10000000 + Math.random() * 90000000)}`;
-  const validUpto = '2026-10-22 23:59:00';
+  const validUpto = `${getSystemDateISO(addDays(getToday(), 4))} 23:59:00`;
   const qrCode = `EWB:${ewbNumber}|FROM:${data.fromPincode}|TO:${data.toPincode}|VEH:${data.vehicleNo}|VAL:${data.totalValue}`;
 
   const responsePayload = {
     status: 1,
     ewbNo: ewbNumber,
-    ewbDate: '2026-10-18 10:15:00',
+    ewbDate: `${getSystemDateISO(getToday())} 10:15:00`,
     validUpto,
     vehicleNo: data.vehicleNo,
     transporterId: data.transporterGstin
@@ -509,14 +511,14 @@ export async function trackContainerLive(containerNumber: string): Promise<{
     coordinates: [12.5872, 43.3421] as [number, number],
     speedKnots: 18.4,
     status: 'In Transit / On Vessel',
-    eta: '2026-11-22',
+    eta: getSystemDateISO(addDays(getToday(), 18)),
     milestones: [
-      { date: '2026-10-18 14:00', location: 'Morbi Factory Gate', event: 'Factory Stuffed & Gated Out' },
-      { date: '2026-10-19 11:30', location: 'Mundra MICT Terminal', event: 'Port Gate-In & Customs LEO Granted' },
-      { date: '2026-10-20 18:00', location: 'Mundra Port Berth 2', event: 'Loaded Onboard MSC JADE' },
-      { date: '2026-10-20 22:30', location: 'Gulf of Kutch', event: 'Vessel Sailed (EGM Filed)' },
-      { date: '2026-10-26 10:15', location: 'Arabian Sea / Red Sea', event: 'Underway at 18.4 Knots' },
-      { date: '2026-11-22 08:00', location: 'Hamburg Altenwerder (CTA)', event: 'Projected Discharge (ETA)' }
+      { date: `${getSystemDateISO(addDays(getToday(), -8))} 09:30`, location: 'Morbi Factory Gate', event: 'Factory Stuffed & Gated Out' },
+      { date: `${getSystemDateISO(addDays(getToday(), -7))} 11:30`, location: 'Mundra MICT Terminal', event: 'Port Gate-In & Customs LEO Granted' },
+      { date: `${getSystemDateISO(addDays(getToday(), -6))} 18:00`, location: 'Mundra Port Berth 2', event: 'Loaded Onboard MSC JADE' },
+      { date: `${getSystemDateISO(addDays(getToday(), -6))} 22:30`, location: 'Gulf of Kutch', event: 'Vessel Sailed (EGM Filed)' },
+      { date: `${getSystemDateISO(getToday())} 10:15`, location: 'Arabian Sea / Red Sea', event: 'Underway at 18.4 Knots' },
+      { date: `${getSystemDateISO(addDays(getToday(), 18))} 08:00`, location: 'Hamburg Altenwerder (CTA)', event: 'Projected Discharge (ETA)' }
     ]
   };
 
@@ -697,7 +699,7 @@ export async function executeAllSandboxIntegrations(): Promise<{ success: boolea
     // 2. GSTN IRN
     await generateGstnIRN({
       invoiceNumber: 'MAPS/26-27/INV/938',
-      invoiceDate: '2026-10-20',
+      invoiceDate: getSystemDateISO(getToday()),
       billToGstin: '24AAKCK4521P1Z7',
       billToLegalName: 'Krishna Ceramics',
       totalTaxable: 266000,

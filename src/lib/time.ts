@@ -60,6 +60,46 @@ export function hoursUntil(target: string | Date): number {
   return Math.round((dt.getTime() - getNow().getTime()) / 3600000);
 }
 
+/**
+ * Parses cutoff strings like "DD Mon YYYY HH:MM", "YYYY-MM-DD HH:MM", "DD-MM-YYYY HH:MM", or date-only.
+ */
+export function parseCutoffDateTime(raw?: string): Date | null {
+  const s = (raw || '').trim();
+  if (!s) return null;
+  const timeMatch = s.match(/\b(\d{1,2}):(\d{2})\b/);
+  const hh = timeMatch ? Math.min(23, Number(timeMatch[1])) : 17;
+  const mm = timeMatch ? Math.min(59, Number(timeMatch[2])) : 0;
+  const datePart = s.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/, '').trim();
+  const parsed = parseStandardDate(datePart || s);
+  if (isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), hh, mm, 0, 0);
+}
+
+/**
+ * Shared ETA status formatter (Round 3 Item 6):
+ * If ETA < today and no arrival is recorded, show "ETA passed, awaiting arrival update".
+ */
+export function formatEtaDisplay(
+  eta?: string,
+  status?: string,
+  actualArrival?: string
+): { passed: boolean; arrived: boolean; text: string } {
+  const st = String(status || '').toLowerCase();
+  const arrived = Boolean(actualArrival && actualArrival.trim()) || st === 'discharged' || st === 'destination_cfs' || st === 'delivered';
+  if (!eta || !eta.trim()) {
+    return { passed: false, arrived, text: arrived ? (actualArrival || 'Arrived') : 'Pending ETA' };
+  }
+  const etaDate = parseStandardDate(eta);
+  const etaPassed = !isNaN(etaDate.getTime()) && daysBetween(getToday(), etaDate) < 0;
+  if (etaPassed && !arrived) {
+    return { passed: true, arrived: false, text: 'ETA passed, awaiting arrival update' };
+  }
+  if (arrived) {
+    return { passed: false, arrived: true, text: actualArrival || eta };
+  }
+  return { passed: false, arrived: false, text: `Expected: ${eta}` };
+}
+
 export {
   getSystemDate,
   getSystemDateISO,

@@ -4,7 +4,7 @@ import { Party } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { getSystemDate, parseStandardDate } from '../../utils/systemClock';
-import { validateGSTIN, validatePAN, validateIEC } from '../../utils/validators';
+import { validateGSTIN, validatePAN, validateIEC, findPartyGstinIssues } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 
 export const PartyMasterPage: React.FC = () => {
@@ -75,6 +75,7 @@ export const PartyMasterPage: React.FC = () => {
 
   const activePartiesCount = parties.filter(p => !p.deleted_at).length;
   const archivedPartiesCount = parties.filter(p => Boolean(p.deleted_at)).length;
+  const { invalidGstinParties, duplicateGstinGroups } = React.useMemo(() => findPartyGstinIssues(parties), [parties]);
 
   const filteredParties = parties.filter(p => {
     const isArchived = Boolean(p.deleted_at);
@@ -634,6 +635,75 @@ export const PartyMasterPage: React.FC = () => {
           </select>
         </div>
       </div>
+
+      {/* "Fix These" Panel for Invalid Mod-36 GSTINs or Duplicate GSTINs */}
+      {archiveFilter === 'active' && (invalidGstinParties.length > 0 || duplicateGstinGroups.length > 0) && (
+        <div className="p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/50 space-y-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="text-xs font-bold text-amber-200">
+                Fix These — GSTIN Integrity Check ({invalidGstinParties.length} Invalid Checksum, {duplicateGstinGroups.length} Duplicate Group{duplicateGstinGroups.length === 1 ? '' : 's'})
+              </span>
+            </div>
+            <span className="text-[10px] text-amber-300/80">
+              Mod-36 checksum &amp; unique (tenant, gstin) enforcement
+            </span>
+          </div>
+
+          {invalidGstinParties.length > 0 && (
+            <div className="space-y-1.5">
+              {invalidGstinParties.map(({ party, reason }) => (
+                <div key={party.id} className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1D33]/90 border border-amber-800/40 rounded-lg px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <span className="font-bold text-[#F4EFE6]">{party.name}</span>
+                    <span className="ml-2 font-mono text-rose-300">{party.gstin}</span>
+                    <p className="text-[10px] text-amber-200/80 truncate">{reason}</p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setEditingParty(party);
+                      setEditForm({ ...party });
+                      setEditError('');
+                    }}
+                    className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-[11px] font-bold shrink-0"
+                  >
+                    Fix GSTIN
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {duplicateGstinGroups.length > 0 && (
+            <div className="space-y-1.5">
+              {duplicateGstinGroups.map(group => (
+                <div key={group.gstin} className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1D33]/90 border border-sky-800/50 rounded-lg px-2.5 py-1.5">
+                  <div className="min-w-0">
+                    <span className="font-mono font-bold text-sky-300">{group.gstin}</span>
+                    <span className="ml-2 text-[#A8A299]">
+                      shared by {group.parties.map(p => `${p.name} (${p.code})`).join(' · ')}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMergeSurvivorId(group.parties[0]?.id || '');
+                      setMergeDuplicateId(group.parties[1]?.id || '');
+                      setShowMergeModal(true);
+                    }}
+                    className="px-2.5 py-1 rounded bg-sky-500/20 hover:bg-sky-500/30 border border-sky-400/50 text-sky-200 text-[11px] font-bold shrink-0 flex items-center gap-1"
+                  >
+                    <GitMerge className="w-3 h-3" />
+                    Merge Duplicate
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Parties Grid */}
       {filteredParties.length === 0 ? (

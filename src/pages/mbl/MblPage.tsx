@@ -30,6 +30,8 @@ import {
 import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { RecordMblModal } from './RecordMblModal';
+import { formatSystemTimestamp } from '../../utils/systemClock';
+import { getNow } from '../../lib/time';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
 export const MblPage: React.FC = () => {
@@ -785,7 +787,7 @@ export const MblPage: React.FC = () => {
               <div className="space-y-2 border-l-2 border-sky-500 pl-3">
                 <div>
                   <span className="text-sky-400 font-bold block">EDI 304 — Shipping Instruction Acknowledged</span>
-                  <span className="text-[10px] text-[#A8A299]">Timestamp: 14 Oct 2026 18:22 IST</span>
+                  <span className="text-[10px] text-[#A8A299]">Timestamp: {ediMbl.dateOfIssue || formatSystemTimestamp(getNow())} IST</span>
                 </div>
                 <div>
                   <span className="text-emerald-400 font-bold block">EDI 315 — Container Gate-In Confirmed at APSEZ CT-2</span>

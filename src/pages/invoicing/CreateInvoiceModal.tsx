@@ -3,10 +3,11 @@ import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { numberToWordsINR, formatINR } from '../../utils/formatters';
-import { resolveChargeGstRate } from '../../utils/invoiceUtils';
+import { buildRouteChargeDescription, resolveChargeGstRate, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
 import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode } from '../../lib/gstCompliance';
 import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
+import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
@@ -72,20 +73,24 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   const previewPrefix = (numberingConfig.invoicePrefix || 'MAPS').replace(/\/+$/, '');
   const previewFy = getCurrentFinancialYear(today);
-  const previewNumber = `${previewPrefix}/${previewFy}/${String(numberingConfig.invoiceNextSeq).padStart(4, '0')}`;
   const firmStateCode = firmDetails?.gstin?.slice(0, 2) || '24';
 
   // 1. Invoice Metadata (Editable)
   const [invoiceType, setInvoiceType] = useState<Invoice['invoiceType']>('Tax Invoice');
+  const previewNumber =
+    invoiceType === 'Credit Note'
+      ? `${previewPrefix}/${previewFy}/CN/${String(numberingConfig.cnNextSeq ?? 1).padStart(4, '0')}`
+      : `${previewPrefix}/${previewFy}/${String(numberingConfig.invoiceNextSeq).padStart(4, '0')}`;
   const [copyLabel, setCopyLabel] = useState('ORIGINAL FOR RECIPIENT');
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
+  const [gstOverrideError, setGstOverrideError] = useState<string | null>(null);
   const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
   const [dueDate, setDueDate] = useState(dueDisplay);
   const [placeOfSupply, setPlaceOfSupply] = useState(formatPlaceOfSupply(firmStateCode, firmDetails?.state || 'Gujarat'));
   const [isReverseCharge, setIsReverseCharge] = useState(false);
   const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('EXPORT_LUT');
   const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('PER_LINE');
-  const [exchangeRate, setExchangeRate] = useState<number>(84.25);
+  const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_SYSTEM_ROE);
   const [exchangeRateRefDate, setExchangeRateRefDate] = useState(todayDisplay);
   const [autoRoundOff, setAutoRoundOff] = useState(true);
   const [paymentTermsLabel, setPaymentTermsLabel] = useState('14 Days Credit');
@@ -218,7 +223,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setCargoDescription(found.cargoDescription || '');
     setGrossWeight(found.grossWeight ? `${found.grossWeight.toLocaleString('en-IN')} KG` : '');
     setReferenceNo(found.referenceNo || found.id);
-    if (found.exchangeRate) setExchangeRate(Number(found.exchangeRate));
+    if (found.roe || found.exchangeRate) setExchangeRate(getEffectiveJobRoe(found, DEFAULT_SYSTEM_ROE));
 
     const isExportJob = found.direction !== 'IMPORT' && (found.polCode || '').toUpperCase().startsWith('IN') && !(found.podCode || '').toUpperCase().startsWith('IN');
     if (found.shipperId) applyCustomerParty(found.shipperId);
@@ -231,7 +236,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
     const sellCharges = (found.charges || []).filter(c => !c.isCost && (c.sellRate ?? c.amount ?? 0) > 0);
     if (sellCharges.length > 0) {
-      const fx = Number(found.exchangeRate || exchangeRate || 84.25);
+      const fx = getEffectiveJobRoe(found, Number(exchangeRate) || DEFAULT_SYSTEM_ROE);
       const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
         const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
         const ccy: 'USD' | 'INR' = (ch.sellCurrency ?? ch.currency) === 'USD' ? 'USD' : 'INR';
@@ -241,11 +246,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           ? Math.max(1, found.containerCount || found.containers?.length || 1)
           : 1;
         const unitRate = qty > 1 ? Number((chAmt / qty).toFixed(2)) : chAmt;
-        const routeTag = `${found.polCode || 'POL'} -> ${found.podCode || 'POD'}`;
-        const builtDesc =
-          /ocean\s*freight/i.test(ch.chargeName) && !ch.chargeName.includes('->') && !ch.chargeName.includes('→')
-            ? `Ocean Freight (${routeTag})`
-            : ch.chargeName;
+        const routeTag = `${found.polCode || 'INMUN'} -> ${found.podCode || 'DEHAM'}`;
+        const builtDesc = buildRouteChargeDescription(ch.chargeName, found.polCode, found.podCode);
         return buildInitialLine({
           id: `shp-li-${idx}-${Date.now()}`,
           hsnSacCode: resolved.sacCode,
@@ -289,10 +291,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const addNewLineItem = (preset?: (typeof QUICK_CHARGE_PRESETS)[number]) => {
     const polTag = (polName.split('·')[0] || '').trim() || 'INMUN';
     const podTag = (podName.split('·')[0] || '').trim() || 'DEHAM';
-    const dynamicDesc =
-      preset?.description === 'Ocean Freight'
-        ? `Ocean Freight (${polTag} -> ${podTag})`
-        : preset?.description || '';
+    const dynamicDesc = preset?.description
+      ? buildRouteChargeDescription(preset.description, polTag, podTag)
+      : '';
     setLineItems(prev => [
       ...prev,
       buildInitialLine(
@@ -329,7 +330,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   // Live financial summary matching PDF calculations — line-by-line GST for Export LUT + Domestic (I2, INV3)
   const totals = useMemo(() => {
-    const safeFx = Math.max(1, Number(exchangeRate) || 84.25);
+    const safeFx = Math.max(1, Number(exchangeRate) || DEFAULT_SYSTEM_ROE);
     const usdSubtotal = Number(
       lineItems.filter(l => l.currency === 'USD').reduce((sum, l) => sum + (l.amount || 0), 0).toFixed(2)
     );
@@ -393,25 +394,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     );
   }, [invoices, shipmentJobNo]);
 
-  const priorActiveInvoicedINR = useMemo(
-    () =>
-      existingActiveInvoicesForJob.reduce((s, inv) => {
-        const linkedCns = invoices.filter(
-          cn => cn.invoiceType === 'Credit Note' && cn.status !== 'Cancelled' && cn.creditNoteForInvoiceId === inv.invoiceNumber
-        );
-        const cnTotal = linkedCns.reduce((cs, cn) => cs + (cn.subtotal || cn.grandTotal || 0), 0);
-        return s + Math.max(0, (inv.subtotal || inv.grandTotal || 0) - cnTotal);
-      }, 0),
-    [existingActiveInvoicesForJob, invoices]
-  );
-
   const linkedJobForCap = shipments.find(s => s.id === shipmentJobNo.trim());
-  const cumulativeJobInvoicedINR = priorActiveInvoicedINR + totals.taxableValueINR;
-  const exceedsJobPlannedCap = Boolean(
-    linkedJobForCap &&
-    linkedJobForCap.totalRevenueINR > 0 &&
-    cumulativeJobInvoicedINR > linkedJobForCap.totalRevenueINR * 1.05
-  );
+  const revenueCheck = useMemo(() => {
+    if (!linkedJobForCap) return null;
+    return computeInvoiceVsPlannedRevenue(linkedJobForCap, invoices, {
+      invoiceType,
+      taxableINR: totals.taxableValueINR,
+    });
+  }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR]);
+  const exceedsJobPlannedCap = Boolean(revenueCheck?.exceeds105Pct);
 
   const handleSaveInvoice = (shouldPrint = true) => {
     if (!billToPartyName.trim()) {
@@ -433,21 +424,23 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       showToast('error', 'Zero Invoice Amount', 'Please enter valid charge amounts greater than zero.');
       return;
     }
-    const overriddenLines: Array<{ desc: string; expectedRate: number; actualRate: number; reason: string }> = [];
-    for (const li of lineItems) {
-      const expected = resolveChargeGstRate(li.description, chargeMaster, taxRegime === 'EXPORT_LUT');
-      const actualRate = taxCalculationBasis === 'UNIFORM_18' ? (taxRegime === 'EXPORT_LUT' ? 0 : 18) : li.gstRate;
-      if (actualRate !== expected.gstRate) {
-        if (!li.overrideReason?.trim()) {
-          showToast(
-            'error',
-            'GST Rate Differs from Charge Master',
-            `"${li.description}" has ${actualRate}% GST (Charge Master expects ${expected.gstRate}%). Enter an override reason on that line or match the Charge Master rate.`
-          );
-          return;
-        }
-        overriddenLines.push({ desc: li.description, expectedRate: expected.gstRate, actualRate, reason: li.overrideReason.trim() });
+    if (invoiceType !== 'Credit Note') {
+      const { missingReasons } = validateInvoiceGstOverrides(
+        lineItems,
+        chargeMaster,
+        taxRegime === 'EXPORT_LUT',
+        taxCalculationBasis
+      );
+      if (missingReasons.length > 0) {
+        const first = missingReasons[0];
+        const msg = `"${first.description}" uses ${first.actualRate}% GST (Charge Master expects ${first.expectedRate}%). Enter an override reason on that line item to save.`;
+        setGstOverrideError(msg);
+        showToast('error', 'GST Rate Differs from Charge Master', msg);
+        return;
       }
+      setGstOverrideError(null);
+    } else {
+      setGstOverrideError(null);
     }
     if (existingActiveInvoicesForJob.length > 0 && !confirmDuplicate) {
       showToast(
@@ -460,14 +453,6 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
     const docAllocType = invoiceType === 'Credit Note' ? 'CN' : 'INVOICE';
     const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber(docAllocType) : invoiceNumber.trim() || allocateNextDocNumber(docAllocType);
-    if (overriddenLines.length > 0) {
-      addAuditLog(
-        'GST Rate Override',
-        'Invoicing',
-        finalInvNo,
-        overriddenLines.map(o => `${o.desc}: ${o.expectedRate}% -> ${o.actualRate}% (${o.reason})`).join('; ')
-      );
-    }
     const parsedTerms = termsText
       .split(/\r?\n/)
       .map(t => t.trim())
@@ -575,7 +560,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
             <div>
-              <label className="block text-[11px] text-[#A8A299] mb-1 font-semibold">Invoice Number *</label>
+              <div className="flex items-center justify-between mb-1">
+                <label className="text-[11px] text-[#A8A299] font-semibold">
+                  {invoiceType === 'Credit Note' ? 'Credit Note #' : 'Invoice #'} *
+                </label>
+                <span className="text-[9.5px] font-mono text-emerald-400">Next: {previewNumber}</span>
+              </div>
               <input
                 type="text"
                 value={invoiceNumber}
@@ -984,9 +974,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                           <input
                             type="text"
                             value={item.overrideReason || ''}
-                            onChange={e => updateLineItem(idx, 'overrideReason', e.target.value)}
+                            onChange={e => {
+                              updateLineItem(idx, 'overrideReason', e.target.value);
+                              if (gstOverrideError) setGstOverrideError(null);
+                            }}
                             placeholder="Mandatory override reason (logged)..."
-                            className="flex-1 min-w-[160px] bg-[#0F1D33] border border-amber-500/50 rounded px-2 py-0.5 text-[10px] text-[#F4EFE6]"
+                            className={`flex-1 min-w-[160px] bg-[#0F1D33] border rounded px-2 py-0.5 text-[10px] text-[#F4EFE6] ${
+                              gstOverrideError && !(item.overrideReason || '').trim()
+                                ? 'border-rose-500 ring-1 ring-rose-500/40'
+                                : 'border-amber-500/50'
+                            }`}
                           />
                         </div>
                       );
@@ -1254,6 +1251,14 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           </div>
         </div>
 
+        {/* GST Override Error Banner (Round 3 Item 3) */}
+        {gstOverrideError && (
+          <div className="p-3 rounded-xl bg-rose-950/70 border border-rose-500 text-rose-200 flex items-center gap-2 text-xs font-semibold">
+            <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+            <span>{gstOverrideError}</span>
+          </div>
+        )}
+
         {/* Duplicate / Over-billing safeguard banner (I4) */}
         {(existingActiveInvoicesForJob.length > 0 || exceedsJobPlannedCap) && (
           <div className="p-3 rounded-xl bg-amber-950/60 border border-amber-500/40 text-amber-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2">
@@ -1266,9 +1271,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                     {existingActiveInvoicesForJob.map(i => `${i.invoiceNumber} (${formatINR(i.grandTotal)})`).join(', ')}.
                   </p>
                 )}
-                {exceedsJobPlannedCap && linkedJobForCap && (
-                  <p className="text-rose-300 mt-0.5">
-                    Cumulative invoiced ({formatINR(cumulativeJobInvoicedINR)} = prior {formatINR(priorActiveInvoicedINR)} + this {formatINR(totals.taxableValueINR)}) exceeds planned job revenue ({formatINR(linkedJobForCap.totalRevenueINR)}) by &gt;5%.
+                {exceedsJobPlannedCap && revenueCheck && (
+                  <p className="text-rose-300 mt-0.5 font-semibold">
+                    Over-Billing Warning (&gt;105% of Planned Revenue): Active Invoiced Net{' '}
+                    <span className="font-mono">{formatINR(revenueCheck.netInvoicedINR)}</span>
+                    {revenueCheck.creditNotesINR > 0 ? ` (after -${formatINR(revenueCheck.creditNotesINR)} CN)` : ''} vs Planned Revenue{' '}
+                    <span className="font-mono">{formatINR(revenueCheck.plannedRevenueINR)}</span> (105% threshold: {formatINR(revenueCheck.limit105INR)}, +{revenueCheck.variancePct}%).
                   </p>
                 )}
               </div>

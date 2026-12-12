@@ -31,7 +31,8 @@ import {
 } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
-import { computeJobPnl, isActiveShipment } from '../../lib/jobPnl';
+import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { daysBetween, getNow, getToday, parseCutoffDateTime } from '../../lib/time';
 import {
   getTimeOfDayGreeting,
   formatFullDate,
@@ -61,6 +62,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     currentUser,
     firmDetails,
     shipments,
+    sailings,
     invoices,
     vendorBills,
     managedContainers,
@@ -94,11 +96,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     return () => clearInterval(aiTimer);
   }, []);
 
-  // Live KPI calculations via unified predicates (G2 + Group 2)
-  const activeShipmentsList = shipments.filter(isActiveShipment);
-  const activeShipmentsCount = activeShipmentsList.length;
-  const activeShipmentIds = new Set(activeShipmentsList.map(s => s.id));
-  const activeBoxesCount = activeShipmentsList.reduce((acc, s) => acc + (s.containers?.length || 0), 0);
+  // Live KPI calculations via canonical v_active_shipments mirror (getActiveTelemetry)
+  const {
+    activeShipments: activeShipmentsList,
+    activeShipmentIds,
+    activeShipmentsCount,
+    activeContainersCount: activeBoxesCount,
+  } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   const atRiskCount = shipments.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   const pendingInvoices = invoices.filter(i => i.status === 'Issued' || i.status === 'Overdue');
@@ -143,66 +147,138 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   const pinnedShipments = shipments.filter(s => s.isPinned);
 
-  // Recalculate dynamic cutoffs on page load based on real-time clock
-  const currentHour = liveNow.getHours() + (liveNow.getMinutes() / 60);
-  const cyGateInRemaining = Math.max(0.5, Number((18.5 - (currentHour % 12)).toFixed(1)));
-  const siFilingRemaining = Math.max(1.2, Number((21.0 - (currentHour % 14)).toFixed(1)));
-  const vgmRemaining = Number((28.0 - (currentHour % 10)).toFixed(1));
-
   const formatShortFutureDate = (offsetDays: number) =>
     formatDateStandard(addDays(liveNow, offsetDays)).slice(0, 6).replace('-', ' ');
 
-  // Next 3 Port Cutoffs with Dynamic Countdown Clocks
-  const next3Cutoffs = [
-    {
-      shipmentId: 'MAPS-240345',
-      cutoffType: 'CY Gate-In',
-      terminal: 'APSEZ CT-2 (Mundra)',
-      vessel: 'CMA CGM COLUMBA',
-      hours: Math.floor(cyGateInRemaining),
-      minutes: Math.round((cyGateInRemaining % 1) * 60),
-      deadline: 'Today 14:00',
-      critical: true
-    },
-    {
-      shipmentId: 'MAPS-240352',
-      cutoffType: 'SI Shipping Line',
-      terminal: 'MICT Berth 4 (Mundra)',
-      vessel: 'MAERSK SEOUL',
-      hours: Math.floor(siFilingRemaining),
-      minutes: Math.round((siFilingRemaining % 1) * 60),
-      deadline: 'Today 17:30',
-      critical: true
-    },
-    {
-      shipmentId: 'MAPS-240350',
-      cutoffType: 'VGM e-Gatepass',
-      terminal: 'APSEZ CT-3 (Mundra)',
-      vessel: 'ONE COMMITMENT',
-      hours: Math.floor(vgmRemaining),
-      minutes: Math.round((vgmRemaining % 1) * 60),
-      deadline: 'Tomorrow 10:00',
-      critical: false
+  // Next 3 Port Cutoffs derived strictly from live voyage/shipment records against getNow() (Round 3 Item 3)
+  const next3Cutoffs = (() => {
+    const nowMs = getNow().getTime();
+    const candidates: Array<{
+      shipmentId: string;
+      cutoffType: string;
+      terminal: string;
+      vessel: string;
+      deadline: string;
+      diffMs: number;
+      isPast: boolean;
+      days: number;
+      hours: number;
+      minutes: number;
+      critical: boolean;
+    }> = [];
+
+    shipments
+      .filter(s => s.status !== 'cancelled' && s.status !== 'delivered' && s.status !== 'sailed' && s.status !== 'discharged')
+      .forEach(s => {
+        const defs = [
+          { cutoffType: 'CY Gate-In', raw: s.cyCutoff },
+          { cutoffType: 'VGM Cutoff', raw: s.vgmCutoff },
+          { cutoffType: 'SI Cutoff', raw: s.siCutoff },
+          { cutoffType: 'Doc Cutoff', raw: s.docCutoff },
+        ];
+        for (const d of defs) {
+          const dt = parseCutoffDateTime(d.raw);
+          if (!dt) continue;
+          const diffMs = dt.getTime() - nowMs;
+          const absMs = Math.abs(diffMs);
+          const totalMins = Math.floor(absMs / 60000);
+          const days = Math.floor(totalMins / (60 * 24));
+          const hours = Math.floor((totalMins % (60 * 24)) / 60);
+          const minutes = totalMins % 60;
+          candidates.push({
+            shipmentId: s.id,
+            cutoffType: d.cutoffType,
+            terminal: s.terminalBerth || s.cfsName || s.polName,
+            vessel: `${s.vesselName}${s.voyageNumber ? ` / ${s.voyageNumber}` : ''}`,
+            deadline: d.raw,
+            diffMs,
+            isPast: diffMs <= 0,
+            days,
+            hours,
+            minutes,
+            critical: diffMs <= 0 || diffMs <= 24 * 3600000,
+          });
+        }
+      });
+
+    // Fallback to active Sailings if no pre-sail shipment cutoffs match
+    if (candidates.length === 0) {
+      sailings
+        .filter(sal => sal.status !== 'CLOSED' && sal.status !== 'SAILED')
+        .forEach(sal => {
+          const defs = [
+            { cutoffType: 'CY Gate-In', raw: sal.cyCutoff },
+            { cutoffType: 'VGM Cutoff', raw: sal.vgmCutoff },
+            { cutoffType: 'Doc Cutoff', raw: sal.docCutoff },
+          ];
+          for (const d of defs) {
+            const dt = parseCutoffDateTime(d.raw);
+            if (!dt) continue;
+            const diffMs = dt.getTime() - nowMs;
+            const totalMins = Math.floor(Math.abs(diffMs) / 60000);
+            candidates.push({
+              shipmentId: sal.id,
+              cutoffType: d.cutoffType,
+              terminal: sal.polName,
+              vessel: `${sal.vesselName} / ${sal.voyageNo}`,
+              deadline: d.raw,
+              diffMs,
+              isPast: diffMs <= 0,
+              days: Math.floor(totalMins / 1440),
+              hours: Math.floor((totalMins % 1440) / 60),
+              minutes: totalMins % 60,
+              critical: diffMs <= 0 || diffMs <= 24 * 3600000,
+            });
+          }
+        });
     }
-  ];
 
-  // Top lanes volume
-  const topLanes = [
-    { lane: 'Mundra (INMUN) → Hamburg (DEHAM)', teu: 42, revenue: 1425000, trend: '+18%' },
-    { lane: 'Mundra (INMUN) → Jebel Ali (AEJEA)', teu: 36, revenue: 890000, trend: '+24%' },
-    { lane: 'Mundra (INMUN) → Los Angeles (USLAX)', teu: 28, revenue: 1680000, trend: '+12%' },
-    { lane: 'Mundra (INMUN) → Rotterdam (NLRTM)', teu: 22, revenue: 950000, trend: '+8%' },
-    { lane: 'Kandla (INIXY) → Durban (ZADUR)', teu: 18, revenue: 640000, trend: '+5%' }
-  ];
+    const upcoming = candidates.filter(c => !c.isPast).sort((a, b) => a.diffMs - b.diffMs);
+    const past = candidates.filter(c => c.isPast).sort((a, b) => b.diffMs - a.diffMs);
+    return [...upcoming, ...past].slice(0, 3);
+  })();
 
-  // Vessel ETA Tracker: Mundra Arrivals this week
-  const mundraArrivalsThisWeek = [
-    { vessel: 'MSC JADE', voyage: '437W', line: 'MSC', scac: 'MSCU', berth: 'APSEZ Berth 2', eta: 'Today 18:30', status: 'Berthed', teu: '14,000 TEU', linkedJobs: 'MAPS-240342' },
-    { vessel: 'MAERSK SEOUL', voyage: '2408W', line: 'Maersk', scac: 'MAEU', berth: 'MICT Berth 4', eta: 'Tomorrow 06:00', status: 'Approaching', teu: '11,000 TEU', linkedJobs: 'MAPS-240352' },
-    { vessel: 'CMA CGM COLUMBA', voyage: '0MSK1W', line: 'CMA CGM', scac: 'CMDU', berth: 'APSEZ CT-3', eta: `${formatShortFutureDate(2)} 14:00`, status: 'In Gulf of Kutch', teu: '13,500 TEU', linkedJobs: 'MAPS-240345' },
-    { vessel: 'ONE COMMITMENT', voyage: '028E', line: 'ONE', scac: 'ONEY', berth: 'APSEZ Berth 1', eta: `${formatShortFutureDate(3)} 09:30`, status: 'En Route', teu: '8,500 TEU', linkedJobs: 'MAPS-240350' },
-    { vessel: 'VALPARAISO EXPRESS', voyage: '2411W', line: 'Hapag-Lloyd', scac: 'HLCU', berth: 'MICT Berth 3', eta: `${formatShortFutureDate(4)} 22:00`, status: 'Scheduled', teu: '10,500 TEU', linkedJobs: 'MAPS-240355' }
-  ];
+  // Top lanes volume derived from live shipments
+  const topLanes = (() => {
+    const laneMap = new Map<string, { lane: string; teu: number; revenue: number }>();
+    shipments.filter(s => s.status !== 'cancelled').forEach(s => {
+      const key = `${s.polCode || 'INMUN'} → ${s.podCode || 'POD'}`;
+      const label = `${s.polName.split(',')[0]} (${s.polCode}) → ${s.podName.split(',')[0]} (${s.podCode})`;
+      const teu = (s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0);
+      const rev = computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
+      const cur = laneMap.get(key) || { lane: label, teu: 0, revenue: 0 };
+      cur.teu += teu;
+      cur.revenue += rev;
+      laneMap.set(key, cur);
+    });
+    return Array.from(laneMap.values())
+      .sort((a, b) => b.teu - a.teu)
+      .slice(0, 5)
+      .map(l => ({ ...l, trend: `${l.teu} TEU` }));
+  })();
+
+  // Vessel ETA Tracker derived live from shipments
+  const mundraArrivalsThisWeek = shipments
+    .filter(s => s.status !== 'cancelled' && s.status !== 'delivered')
+    .slice(0, 5)
+    .map(s => {
+      const etaDiff = s.eta ? daysBetween(getToday(), s.eta) : 99;
+      const derivedStatus =
+        s.status === 'discharged' ? 'Berthed / Discharged' :
+        etaDiff < 0 && !s.actualArrival ? 'ETA Passed' :
+        etaDiff <= 2 ? 'Approaching' : 'En Route';
+      return {
+        vessel: s.vesselName || 'TBD',
+        voyage: s.voyageNumber || '—',
+        line: s.carrierName,
+        scac: s.carrierScac,
+        berth: s.terminalBerth || s.polName,
+        eta: s.eta || '—',
+        status: derivedStatus,
+        teu: `${(s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0)} TEU`,
+        linkedJobs: s.id,
+      };
+    });
 
   // Expiry Alerts for Insurance / LC
   const expiryAlerts = [
@@ -211,12 +287,14 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     { type: 'Carrier Contract', title: 'Maersk Service Agreement ME-2401', shipmentId: 'Contract #MAEU-MUN-01', expiry: `in 7 days (${formatShortFutureDate(7)})`, risk: 'Scheduled', party: 'Maersk Line India' }
   ];
 
-  // Last 24h Activity Summary Card
+  // Live Activity Summary Card
   const last24hSummary = {
-    operationsExecuted: 14,
-    cutoffsMetPercent: 100,
-    invoicedCollectedINR: 1285000,
-    newBookings: 3
+    operationsExecuted: auditLogs.length,
+    cutoffsMetPercent: next3Cutoffs.length > 0
+      ? Math.round((next3Cutoffs.filter(c => !c.isPast).length / next3Cutoffs.length) * 100)
+      : 100,
+    invoicedCollectedINR: invoices.reduce((sum, i) => sum + (i.amountPaid || 0), 0),
+    newBookings: activeShipmentsCount
   };
 
   // Rotating AI Insights
@@ -401,15 +479,24 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
-          {/* Priority 1: Cutoffs */}
-          <div 
-            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('MAPS-240345'); } }}
-            className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
-          >
-            <Clock className="w-3.5 h-3.5 text-rose-400 animate-pulse shrink-0" />
-            <span className="text-[#F4EFE6] font-semibold">Port Cutoff:</span>
-            <span className="text-rose-300 font-mono font-bold">MAPS-240345 (CY 14:00)</span>
-          </div>
+          {/* Priority 1: Live Port Cutoff from Voyage/Shipment */}
+          {(() => {
+            const topCutoff = next3Cutoffs[0];
+            return (
+              <div
+                onClick={() => { if (topCutoff && canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam(topCutoff.shipmentId); } }}
+                className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
+              >
+                <Clock className="w-3.5 h-3.5 text-rose-400 animate-pulse shrink-0" />
+                <span className="text-[#F4EFE6] font-semibold">Port Cutoff:</span>
+                <span className="text-rose-300 font-mono font-bold">
+                  {topCutoff
+                    ? `${topCutoff.shipmentId} (${topCutoff.cutoffType} • ${topCutoff.isPast ? 'Cutoff passed' : `${topCutoff.hours}h ${topCutoff.minutes}m`})`
+                    : 'No upcoming cutoffs'}
+                </span>
+              </div>
+            );
+          })()}
 
           {/* Priority 2: Pending LEO */}
           <div 
@@ -855,7 +942,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           : 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                       }`}
                     >
-                      ⏱ {String(item.hours).padStart(2, '0')}h {String(item.minutes).padStart(2, '0')}m Left
+                      {item.isPast
+                        ? 'Cutoff passed'
+                        : item.days > 0
+                        ? `⏱ ${item.days}d ${String(item.hours).padStart(2, '0')}h Left`
+                        : `⏱ ${String(item.hours).padStart(2, '0')}h ${String(item.minutes).padStart(2, '0')}m Left`}
                     </span>
                   </div>
                   <div className="text-[11px] font-semibold text-[#F4EFE6] mt-1">

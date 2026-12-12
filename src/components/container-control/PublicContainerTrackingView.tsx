@@ -1,8 +1,9 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ManagedContainer } from '../../data/container-control';
-import { formatDateStandard, evaluateContainerRisk } from '../../utils/systemClock';
+import { formatDateStandard } from '../../utils/systemClock';
 import { addDays, getToday } from '../../lib/time';
+import { computeDnD } from '../../lib/ddTariffs';
 import {
   Boxes,
   Clock,
@@ -27,7 +28,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   containerNumber = 'MSKU2345671',
   onBack
 }) => {
-  const { managedContainers, showToast, setActivePrintDoc } = useApp();
+  const { managedContainers, shipments, showToast, setActivePrintDoc } = useApp();
   const [copied, setCopied] = useState(false);
 
   // Find container or fallback to first
@@ -98,11 +99,10 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
           </div>
         </div>
 
-        {/* Status Highlight Banner */}
+        {/* Status Highlight Banner (Single Canonical Source: computeDnD) */}
         {(() => {
-          const isClosed = container.currentStage === 'DELIVERED' || container.currentStage === 'EMPTY RETURNED';
-          const liveRisk = evaluateContainerRisk(container.freeTimeEnd);
-          const effectiveLevel = isClosed ? 'Safe' : liveRisk.riskLevel;
+          const dd = computeDnD(container.shipmentId, { shipments, managedContainers: [container] });
+          const effectiveLevel = dd.riskLevel;
           return (
         <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md ${
           effectiveLevel === 'Overdue'
@@ -123,11 +123,13 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
               </span>
               <span className="text-base sm:text-lg font-bold font-mono">
                 {effectiveLevel === 'Overdue'
-                  ? `${liveRisk.displayText} — ₹${container.totalDemurrageAccruedINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
-                  : `${liveRisk.displayText} Until Demurrage Starts`}
+                  ? `${dd.displayText} — ₹${dd.accruedChargesINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
+                  : dd.isClosed
+                  ? dd.displayText
+                  : `${dd.displayText} Until Demurrage Starts`}
               </span>
               <p className="text-xs opacity-75 mt-0.5">
-                Free time expiry: {container.freeTimeEnd} • Daily tariff if delayed: ₹{container.demurragePerDayINR.toLocaleString('en-IN')}/day
+                Free time expiry: {dd.expiryDateFormatted} • Daily tariff if delayed: ₹{dd.currentDailyRateINR.toLocaleString('en-IN')}/day
               </p>
             </div>
           </div>

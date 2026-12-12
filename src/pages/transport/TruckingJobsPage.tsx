@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { TruckingTrip, TransporterRateMatrix } from '../../types/v4Types';
 import { MOCK_TRANSPORTER_RATES } from '../../data/v4DemoData';
 import { formatSystemTimestamp } from '../../utils/systemClock';
+import { getNow } from '../../lib/time';
 import {
   Truck,
   Plus,
@@ -64,7 +65,7 @@ export const TruckingJobsPage: React.FC = () => {
       truckNumber,
       driverName,
       driverPhone,
-      scheduledPickup: 'Today 14:00',
+      scheduledPickup: formatSystemTimestamp(getNow()),
       status: 'Assigned',
       agreedRateINR: Number(agreedRateINR),
       fuelSurchargeINR: 1200,

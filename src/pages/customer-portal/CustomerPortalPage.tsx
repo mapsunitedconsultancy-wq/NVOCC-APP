@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
-import { daysBetween, getToday } from '../../lib/time';
+import { formatEtaDisplay } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { formatINR } from '../../utils/formatters';
 import { formatSystemTimestamp } from '../../utils/systemClock';
@@ -190,11 +190,14 @@ export const CustomerPortalPage: React.FC = () => {
                   <div><span className="font-sans text-[#6E6A64]">Cargo:</span> {s.grossWeight.toLocaleString('en-IN')} KG Tiles</div>
                   <div>
                     <span className="font-sans text-[#6E6A64]">ETA:</span>{' '}
-                    {s.eta && daysBetween(getToday(), s.eta) < 0 && s.status !== 'discharged' && s.status !== 'delivered' ? (
-                      <strong className="text-amber-400">{s.eta} — ETA passed — awaiting arrival update</strong>
-                    ) : (
-                      <strong className="text-emerald-400">Expected {s.eta}</strong>
-                    )}
+                    {(() => {
+                      const etaInfo = formatEtaDisplay(s.eta, s.status, s.actualArrival);
+                      return (
+                        <strong className={etaInfo.passed ? 'text-amber-400' : 'text-emerald-400'}>
+                          {etaInfo.text}
+                        </strong>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

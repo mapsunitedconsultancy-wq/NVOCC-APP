@@ -1,5 +1,5 @@
 import { ChargeMasterItem, Invoice, InvoiceLineItem, Shipment, VendorBill } from '../types';
-import { computeJobPnl, JobPnlResult } from '../lib/jobPnl';
+import { computeJobPnl, DEFAULT_SYSTEM_ROE, JobPnlResult } from '../lib/jobPnl';
 
 export const DEFAULT_CHARGE_MASTER: ChargeMasterItem[] = [
   { id: 'cm-ofr', code: 'OFT', name: 'Ocean Freight (Export/Import Corridor)', category: 'Ocean Freight', sacCode: '996511', gstRate: 0, defaultCurrency: 'USD', defaultRate: 2150, exportZeroRatedUnderLut: true },
@@ -66,7 +66,7 @@ export function normalizeInvoiceRecord(inv: Invoice): Invoice {
   const items = Array.isArray(inv.lineItems) ? inv.lineItems : [];
   if (items.length === 0) return inv;
 
-  const fxRate = Number((inv as any).exchangeRate || 84.25);
+  const fxRate = Number((inv as any).exchangeRate || DEFAULT_SYSTEM_ROE);
 
   // First compute natural amount for each line item
   const rawBase = items.map((li: any) => {
@@ -155,4 +155,90 @@ export function normalizeInvoiceRecord(inv: Invoice): Invoice {
 
 export function backfillInvoicesList(list: Invoice[]): Invoice[] {
   return list.map(normalizeInvoiceRecord);
+}
+
+/**
+ * Dynamically builds route-aware charge descriptions from job POL/POD codes
+ * instead of hard-coded corridor strings ("Ocean Freight INMUN -> DEHAM").
+ */
+export function buildRouteChargeDescription(
+  baseLabel: string,
+  polCode?: string,
+  podCode?: string
+): string {
+  const cleanBase = (baseLabel || '').trim() || 'Freight Charge';
+  const pol = (polCode || '').trim().toUpperCase();
+  const pod = (podCode || '').trim().toUpperCase();
+  if (!pol || !pod) return cleanBase;
+  if (/->|→/.test(cleanBase)) return cleanBase;
+  if (/ocean\s*freight/i.test(cleanBase)) {
+    return `Ocean Freight ${pol} -> ${pod}`;
+  }
+  return `${cleanBase} (${pol} -> ${pod})`;
+}
+
+export interface GstOverrideValidationResult {
+  missingReasons: Array<{ index: number; description: string; expectedRate: number; actualRate: number; sacCode: string }>;
+  approvedOverrides: Array<{ index: number; description: string; expectedRate: number; actualRate: number; reason: string }>;
+}
+
+/**
+ * Validates every invoice line against Charge Master GST rules:
+ * blocks save if any line differs from charge_master without an entered override reason.
+ */
+export function validateInvoiceGstOverrides(
+  lineItems: InvoiceLineItem[],
+  chargeMaster: ChargeMasterItem[] = DEFAULT_CHARGE_MASTER,
+  isExportLut: boolean = false,
+  taxCalculationBasis: 'UNIFORM_18' | 'PER_LINE' = 'PER_LINE'
+): GstOverrideValidationResult {
+  const missingReasons: GstOverrideValidationResult['missingReasons'] = [];
+  const approvedOverrides: GstOverrideValidationResult['approvedOverrides'] = [];
+
+  (lineItems || []).forEach((li, index) => {
+    if (!String(li.description || '').trim()) return;
+    const expected = resolveChargeGstRate(li.description, chargeMaster, isExportLut);
+    const actualRate =
+      taxCalculationBasis === 'UNIFORM_18'
+        ? isExportLut
+          ? 0
+          : 18
+        : Number(li.gstRate ?? expected.gstRate);
+
+    if (actualRate !== expected.gstRate) {
+      const reason = String(li.overrideReason || '').trim();
+      if (!reason) {
+        missingReasons.push({
+          index,
+          description: li.description,
+          expectedRate: expected.gstRate,
+          actualRate,
+          sacCode: expected.sacCode,
+        });
+      } else {
+        approvedOverrides.push({
+          index,
+          description: li.description,
+          expectedRate: expected.gstRate,
+          actualRate,
+          reason,
+        });
+      }
+    }
+  });
+
+  return { missingReasons, approvedOverrides };
+}
+
+/**
+ * Identifies active non-export-LUT Tax Invoices still billed at 0% GST (Item 5 remediation).
+ */
+export function findLegacyZeroGstInvoices(invoices: Invoice[] = []): Invoice[] {
+  return (invoices || []).filter(inv => {
+    if (inv.status === 'Cancelled' || inv.invoiceType === 'Credit Note') return false;
+    if (inv.isExport) return false;
+    const hasNonZeroTax = Number(inv.totalTax || 0) > 0;
+    if (hasNonZeroTax) return false;
+    return Number(inv.subtotal || inv.grandTotal || 0) > 0;
+  });
 }

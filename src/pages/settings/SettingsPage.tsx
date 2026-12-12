@@ -1499,7 +1499,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Preview: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/INV/{String(numForm.invoiceNextSeq).padStart(3, '0')}
+                Invoice: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
               </p>
               <label className="flex items-center gap-2 font-sans text-[11px] text-[#A8A299] cursor-pointer pt-1">
                 <input

@@ -1,4 +1,9 @@
 import { AlertHistoryItem } from './types';
+import { addDays, getSystemDateISO } from '../../utils/systemClock';
+import { getToday } from '../../lib/time';
+
+const relTs = (daysOffset: number, timeStr: string) =>
+  `${getSystemDateISO(addDays(getToday(), daysOffset))} ${timeStr}`;
 
 export interface WhatsAppTemplate {
   id: string;
@@ -103,7 +108,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-001',
     type: 'OVERDUE_ALERT',
-    timestamp: '2026-10-17 09:15',
+    timestamp: relTs(0, '09:15'),
     recipient: '+91 98250 11492 (Krishna Ceramics)',
     recipientRole: 'Shipper',
     messagePreview: 'DEMURRAGE ACTIVE: Container MSKU9921043 — 3 days overdue, ₹22,500 accrued',
@@ -112,7 +117,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-002',
     type: '24H_ALERT',
-    timestamp: '2026-10-17 08:30',
+    timestamp: relTs(0, '08:30'),
     recipient: '+91 94262 88120 (Balaji Exim)',
     recipientRole: 'Shipper',
     messagePreview: 'FINAL REMINDER: Container CSNU8812090 — 12 hours left before demurrage starts',
@@ -121,7 +126,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-003',
     type: '48H_ALERT',
-    timestamp: '2026-10-16 16:40',
+    timestamp: relTs(-1, '16:40'),
     recipient: '+91 98791 23450 (Apex Polyplast)',
     recipientRole: 'Shipper',
     messagePreview: 'URGENT: Container HLXU4409128 — 36 hours left at Transworld Terminals',
@@ -130,7 +135,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-004',
     type: '72H_ALERT',
-    timestamp: '2026-10-16 11:20',
+    timestamp: relTs(-1, '11:20'),
     recipient: '+91 98251 90812 (Maruti Minerals)',
     recipientRole: 'Shipper',
     messagePreview: 'Container CMAU5521900 at PSA Ameya has 72 hours of free time remaining',
@@ -139,7 +144,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-005',
     type: 'STAGE_UPDATE',
-    timestamp: '2026-10-16 10:05',
+    timestamp: relTs(-1, '10:05'),
     recipient: '+91 98250 11492 (Krishna Ceramics)',
     recipientRole: 'Shipper',
     messagePreview: 'Container MSKU2345671 arrived at Mundra Port and discharged to Allcargo CFS',
@@ -148,7 +153,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-006',
     type: 'GATE_OUT',
-    timestamp: '2026-10-15 17:15',
+    timestamp: relTs(-2, '17:15'),
     recipient: '+91 94262 88120 (Balaji Exim)',
     recipientRole: 'CHA',
     messagePreview: 'Gate Out completed: Container MEDU6612095 dispatched on Trailer GJ-12-AZ-4412',
@@ -157,7 +162,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-007',
     type: '72H_ALERT',
-    timestamp: '2026-10-15 14:10',
+    timestamp: relTs(-2, '14:10'),
     recipient: '+91 98980 54120 (Sun Agro Corp)',
     recipientRole: 'Shipper',
     messagePreview: 'Container MRKU3198022 at Saurashtra Freight — 72 hours free time reminder',
@@ -166,7 +171,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-008',
     type: '24H_ALERT',
-    timestamp: '2026-10-15 09:30',
+    timestamp: relTs(-2, '09:30'),
     recipient: '+91 98250 77124 (Dev Salt Industries)',
     recipientRole: 'Shipper',
     messagePreview: 'FINAL REMINDER: Container ONEU6712349 at Fairdeal CFS Kandla — 24 hours remaining',
@@ -175,7 +180,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-009',
     type: 'OVERDUE_ALERT',
-    timestamp: '2026-10-14 18:00',
+    timestamp: relTs(-3, '18:00'),
     recipient: '+91 98250 11492 (Krishna Ceramics)',
     recipientRole: 'Shipper',
     messagePreview: 'DEMURRAGE ACTIVE: Container MSKU9921043 — Day 2 overdue notification',
@@ -184,19 +189,19 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
   {
     id: 'alt-010',
     type: '48H_ALERT',
-    timestamp: '2026-10-14 11:45',
+    timestamp: relTs(-3, '11:45'),
     recipient: '+91 94262 88120 (Balaji Exim)',
     recipientRole: 'Shipper',
     messagePreview: 'URGENT: Container CSNU8812090 at Hind Terminals 1 — 48 hours remaining',
     status: 'read'
   },
-  // Additional batch representing realistic distribution:
+  // Additional batch representing realistic distribution across past 7 days:
   ...Array.from({ length: 42 }).map((_, i) => {
     const types: AlertHistoryItem['type'][] = ['72H_ALERT', '48H_ALERT', '24H_ALERT', 'OVERDUE_ALERT', 'STAGE_UPDATE', 'GATE_OUT'];
     const chosenType = types[i % types.length];
     const statuses: AlertHistoryItem['status'][] = ['action_taken', 'replied', 'read', 'delivered', 'sent'];
     const chosenStatus = statuses[i % statuses.length];
-    const day = 10 + Math.floor(i / 7);
+    const daysAgo = -(1 + (i % 6));
     const hour = 9 + (i % 9);
     const minute = (i * 13) % 60;
     const pad = (n: number) => n.toString().padStart(2, '0');
@@ -204,7 +209,7 @@ export const MOCK_ALERT_HISTORY: AlertHistoryItem[] = [
     return {
       id: `alt-${(i + 11).toString().padStart(3, '0')}`,
       type: chosenType,
-      timestamp: `2026-10-${pad(day)} ${pad(hour)}:${pad(minute)}`,
+      timestamp: relTs(daysAgo, `${pad(hour)}:${pad(minute)}`),
       recipient: `+91 9825${i % 10} ${(20000 + i * 143).toString().slice(0, 5)} (Customer Account #${(i % 8) + 1})`,
       recipientRole: (i % 3 === 0 ? 'Shipper' : i % 3 === 1 ? 'CHA' : 'Consignee') as any,
       messagePreview: chosenType === '72H_ALERT'

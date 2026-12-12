@@ -3,9 +3,17 @@ import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '../../utils/formatters';
-import { computeJobPnl, getEffectiveJobRoe } from '../../lib/jobPnl';
+import {
+  computeInvoiceVsPlannedRevenue,
+  computeJobPnl,
+  DEFAULT_SYSTEM_ROE,
+  getEffectiveJobRoe,
+  getVendorBillBaseINR,
+  getVendorBillLineRoe,
+  isApprovedVendorBill,
+} from '../../lib/jobPnl';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
-import { computeDdStatus } from '../../lib/ddTariffs';
+import { computeDnD } from '../../lib/ddTariffs';
 import { daysBetween, getToday } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import {
@@ -50,6 +58,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     vendorBills,
     invoices,
     documents,
+    managedContainers,
     addDocument,
     communications,
     setActivePrintDoc,
@@ -298,7 +307,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       return;
     }
     const isUSD = newChargeCurrency === 'USD';
-    const roe = isUSD ? (jobRoe || 84.25) : 1;
+    const roe = isUSD ? (jobRoe || DEFAULT_SYSTEM_ROE) : 1;
     const amountInINR = Math.round(newChargeAmount * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
@@ -762,21 +771,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         <div className="space-y-4 text-xs">
           {/* Container Control Summary Cards */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
-            {/* Widget 1: Live D&D Meter (Single Tariff Source dd_tariffs) */}
+            {/* Widget 1: Live D&D Meter (Single Canonical Source computeDnD -> dd_tariffs) */}
             {(() => {
-              const primaryCntr = shipment.containers[0];
-              const startDateRef =
-                shipment.jobType === 'Import'
-                  ? (shipment.gateOutDate || shipment.eta)
-                  : (shipment.emptyPickupDate || primaryCntr?.freeTimeStart || shipment.cyCutoff || shipment.etd);
-              const dd = computeDdStatus({
-                lineOrScac: shipment.carrierScac || shipment.carrierName,
-                portCode: shipment.podCode || shipment.polCode,
-                equipmentType: primaryCntr?.equipmentType,
-                startDate: startDateRef,
-                expiryDateOverride: primaryCntr?.freeTimeExpiry || null,
-                freeDaysOverride: shipment.freeDaysQty || primaryCntr?.freeTimeDays,
-              });
+              const dd = computeDnD(shipment.id, { shipments, managedContainers });
               return (
                 <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-4 bg-gradient-to-br from-[#0F1D33] to-amber-950/20 shadow-sm">
                   <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
@@ -796,12 +793,19 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   </div>
                   <div className="mt-3 flex items-center justify-between">
                     <div>
-                      <div className={`text-2xl font-bold font-mono ${dd.daysRemaining < 0 ? 'text-rose-400' : 'text-[#F4EFE6]'}`}>
+                      <div className={`text-2xl font-bold font-mono ${
+                        dd.isClosed ? 'text-emerald-400' : dd.daysRemaining < 0 ? 'text-rose-400' : 'text-[#F4EFE6]'
+                      }`}>
                         {dd.statusText}
                       </div>
                       <p className="text-[11px] text-[#A8A299] mt-0.5">
-                        Expiry: <strong className="text-[#F4EFE6]">{dd.expiryDateFormatted}</strong>
+                        Start: <strong className="text-[#F4EFE6]">{dd.startDateFormatted}</strong> • Expiry: <strong className="text-[#F4EFE6]">{dd.expiryDateFormatted}</strong>
                       </p>
+                      {dd.accruedChargesINR > 0 && (
+                        <p className="text-[11px] font-mono text-rose-400 font-bold mt-0.5">
+                          Accrued D&amp;D: {formatINR(dd.accruedChargesINR)} ({dd.expiredDays}d overdue)
+                        </p>
+                      )}
                     </div>
                     <div className="text-right font-mono">
                       <span className="text-[10px] text-[#A8A299] block font-sans">Current Daily Rate</span>
@@ -828,20 +832,36 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               );
             })()}
 
-            {/* Widget 2: CFS Gate-In & Terminal Status */}
+            {/* Widget 2: CFS Gate-In & Terminal Status (derived strictly from shipment.status) */}
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm">
               <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
                 <span className="font-bold text-xs uppercase tracking-wider text-[#F4EFE6] flex items-center gap-1.5">
                   <MapPin className="w-3.5 h-3.5 text-sky-400" />
                   CFS Gate-In &amp; Terminal Logistics
                 </span>
-                <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${
-                  shipment.eirNumber || shipment.cfsGateInDate
-                    ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
-                    : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
-                }`}>
-                  {shipment.eirNumber || shipment.cfsGateInDate ? 'Gate-In Recorded' : 'Pending Gate-In'}
-                </span>
+                {(() => {
+                  const st = shipment.status;
+                  let badgeLabel = 'Pending Gate-In';
+                  let badgeClass = 'bg-[#16263F] text-[#A8A299] border-[#26395A]';
+                  if (st === 'delivered') {
+                    badgeLabel = 'Delivered';
+                    badgeClass = 'bg-emerald-950 text-emerald-400 border-emerald-800';
+                  } else if (st === 'discharged' || st === 'destination_cfs') {
+                    badgeLabel = 'Discharged at POD';
+                    badgeClass = 'bg-sky-950 text-sky-300 border-sky-800';
+                  } else if (st === 'sailed' || st === 'on_vessel' || st === 'loaded' || st === 'transhipment') {
+                    badgeLabel = 'Sailed / In Transit';
+                    badgeClass = 'bg-sky-950 text-sky-400 border-sky-800';
+                  } else if (st === 'customs_cleared' || st === 'at_port' || st === 'at_cfs' || Boolean(shipment.eirNumber || shipment.cfsGateInDate)) {
+                    badgeLabel = 'Gate-In Recorded';
+                    badgeClass = 'bg-emerald-950 text-emerald-400 border-emerald-800';
+                  }
+                  return (
+                    <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${badgeClass}`}>
+                      {badgeLabel}
+                    </span>
+                  );
+                })()}
               </div>
               <div className="mt-3 space-y-2">
                 <div className="flex justify-between">
@@ -1096,9 +1116,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         </div>
       )}
 
-      {/* TAB 5: CHARGES & PROFITABILITY (Unified P&L + Editable ROE — S4, S5, S7) */}
+      {/* TAB 5: CHARGES & PROFITABILITY (Unified P&L + Editable ROE + Per-Head Actual/Estimate) */}
       {activeTab === 'charges' && (() => {
         const jobBills = vendorBills.filter(b => b.shipmentId === shipment.id);
+        const revComparison = computeInvoiceVsPlannedRevenue(shipment, invoices);
         return (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4 text-xs">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
@@ -1108,18 +1129,18 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </span>
               {canViewFinancialMetrics(currentUser.role) && (
                 <span className="text-[10px] text-[#A8A299]">
-                  Revenue: {formatINR(unifiedPnl.totalRevenueINR)} • Effective Cost (Planned/Actual): {formatINR(unifiedPnl.effectiveCostINR)} ({jobBills.length} bills: {formatINR(unifiedPnl.actualBilledCostINR)})
+                  Revenue: {formatINR(unifiedPnl.totalRevenueINR)} • Effective Cost (Per-Head): {formatINR(unifiedPnl.effectiveCostINR)} ({jobBills.filter(isApprovedVendorBill).length} approved bills: {formatINR(unifiedPnl.actualBilledCostINR)} • Planned Est: {formatINR(unifiedPnl.plannedCostINR)})
                 </span>
               )}
             </div>
             <div className="flex flex-wrap items-center gap-2">
               <div className="flex items-center gap-1 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] font-mono">
-                <span className="text-[#A8A299]">USD ROE ₹</span>
+                <span className="text-[#A8A299]">Job USD ROE ₹</span>
                 <input
                   type="number"
                   step="0.05"
                   value={jobRoe}
-                  onChange={e => setJobRoe(Number(e.target.value) || 84.25)}
+                  onChange={e => setJobRoe(Number(e.target.value) || DEFAULT_SYSTEM_ROE)}
                   className="w-16 bg-transparent text-[#F4EFE6] text-right focus:outline-none"
                 />
                 <button
@@ -1161,19 +1182,74 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </div>
           </div>
 
+          {/* Invoice vs Planned Revenue Comparison Card (Round 3 Item 4) */}
+          <div className={`p-3 rounded-lg border flex flex-wrap items-center justify-between gap-2 ${
+            revComparison.exceeds105Pct
+              ? 'bg-rose-950/40 border-rose-600/60 text-rose-200'
+              : 'bg-[#16263F] border-[#26395A] text-[#F4EFE6]'
+          }`}>
+            <div className="space-y-0.5">
+              <span className="text-[10px] font-bold uppercase tracking-wider block text-[#E88B2A]">
+                Invoice vs Planned Revenue Check (Active Invoices Net of Credit Notes)
+              </span>
+              <p className="font-mono text-[11px]">
+                Active Invoiced Net: <strong>{formatINR(revComparison.netInvoicedINR)}</strong>
+                {revComparison.creditNotesINR > 0 ? ` (Gross ${formatINR(revComparison.activeInvoicedGrossINR)} − CN ${formatINR(revComparison.creditNotesINR)})` : ''}
+                {' · '}Planned Revenue: <strong>{formatINR(revComparison.plannedRevenueINR)}</strong>
+                {' · '}105% Cap: <span className="text-[#A8A299]">{formatINR(revComparison.limit105INR)}</span>
+              </p>
+            </div>
+            <span className={`px-2 py-0.5 rounded font-mono text-[10px] font-bold border ${
+              revComparison.exceeds105Pct
+                ? 'bg-rose-900/70 text-rose-200 border-rose-500'
+                : 'bg-emerald-950 text-emerald-300 border-emerald-800'
+            }`}>
+              {revComparison.exceeds105Pct
+                ? `WARNING: >105% (+${revComparison.variancePct}%)`
+                : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
+            </span>
+          </div>
+
           {jobBills.length > 0 && (
             <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2">
-              <span className="text-[10px] font-bold uppercase text-[#E88B2A] block">Booked Vendor Payables Against {shipment.id}</span>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-[10px] font-bold uppercase text-[#E88B2A]">
+                  Booked Vendor Payables Against {shipment.id} (Job ROE: ₹{unifiedPnl.roe.toFixed(2)})
+                </span>
+                <span className="text-[10px] text-[#A8A299]">Only Approved / Paid bills feed Actual Cost</span>
+              </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
-                {jobBills.map(b => (
-                  <div key={b.id} className="flex items-center justify-between p-2 rounded bg-[#0F1D33] border border-[#26395A] font-mono">
-                    <div>
-                      <span className="text-[#F4EFE6] font-bold block font-sans">{b.vendorName} ({b.costCategory})</span>
-                      <span className="text-[10px] text-[#A8A299]">{b.billNumber} • {b.status}</span>
+                {jobBills.map(b => {
+                  const approved = isApprovedVendorBill(b);
+                  const bRoe = getVendorBillLineRoe(b.currency, undefined, b.fxRate, unifiedPnl.roe);
+                  const bBaseInr = getVendorBillBaseINR(b, unifiedPnl.roe);
+                  const headsLabel =
+                    b.lineItems && b.lineItems.length > 0
+                      ? b.lineItems.map(li => li.costCategory).join(', ')
+                      : b.costCategory;
+                  return (
+                    <div key={b.id} className="flex items-center justify-between p-2 rounded bg-[#0F1D33] border border-[#26395A] font-mono">
+                      <div>
+                        <span className="text-[#F4EFE6] font-bold block font-sans">{b.vendorName} ({headsLabel})</span>
+                        <span className="text-[10px] text-[#A8A299]">
+                          {b.billNumber} •{' '}
+                          <span className={approved ? 'text-emerald-400 font-semibold' : 'text-amber-400'}>
+                            {b.status}
+                          </span>
+                          {b.currency !== 'INR' && (
+                            <> • {b.currency} {b.amount.toLocaleString()} × Bill ROE ₹{bRoe}</>
+                          )}
+                        </span>
+                      </div>
+                      <div className="text-right">
+                        <span className="text-rose-300 font-bold block">-{formatINR(bBaseInr)}</span>
+                        {b.gstAmountINR > 0 && (
+                          <span className="text-[9px] text-[#A8A299]">Gross {formatINR(b.totalAmountINR)}</span>
+                        )}
+                      </div>
                     </div>
-                    <span className="text-rose-300 font-bold">-{formatINR(b.totalAmountINR)}</span>
-                  </div>
-                ))}
+                  );
+                })}
               </div>
             </div>
           )}
@@ -1257,18 +1333,20 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </tbody>
           </table>
 
-          {/* Per-Head P&L Breakdown: Actual vs Estimate per head (S4, S5, Q3, R1) */}
+          {/* Per-Head P&L Breakdown: Approved Bill Actual vs Unbilled Estimate (Round 3 Item 1) */}
           {canViewFinancialMetrics(currentUser.role) && unifiedPnl.heads.length > 0 && (
             <div className="p-3 rounded-lg bg-[#16263F]/70 border border-[#26395A] space-y-2">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">
-                Per-Head Job P&amp;L Breakdown (ROE ₹{unifiedPnl.roe.toFixed(2)} · Source: Actual vs Estimate)
+                Per-Head Job P&amp;L Breakdown (Job ROE ₹{unifiedPnl.roe.toFixed(2)} · Unbilled heads retain Planned Cost Estimate)
               </span>
               <table className="w-full text-left font-mono text-[11px]">
                 <thead className="text-[#A8A299] border-b border-[#26395A] font-sans text-[10px] uppercase">
                   <tr>
                     <th className="py-1.5 px-2">Charge Head</th>
                     <th className="py-1.5 px-2 text-right">Sell (INR)</th>
-                    <th className="py-1.5 px-2 text-right">Cost (INR)</th>
+                    <th className="py-1.5 px-2 text-right">Planned Cost</th>
+                    <th className="py-1.5 px-2 text-right">Approved Bill</th>
+                    <th className="py-1.5 px-2 text-right">Effective Cost</th>
                     <th className="py-1.5 px-2 text-center">Cost Source</th>
                   </tr>
                 </thead>
@@ -1277,12 +1355,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     <tr key={h.head}>
                       <td className="py-1.5 px-2 font-sans text-[#F4EFE6]">{h.head}</td>
                       <td className="py-1.5 px-2 text-right text-sky-300">{formatINR(h.effectiveSellINR)}</td>
-                      <td className="py-1.5 px-2 text-right text-amber-300">{formatINR(h.effectiveCostINR)}</td>
+                      <td className="py-1.5 px-2 text-right text-[#A8A299]">{formatINR(h.plannedCostINR)}</td>
+                      <td className="py-1.5 px-2 text-right text-rose-300">{h.actualCostINR > 0 ? formatINR(h.actualCostINR) : '—'}</td>
+                      <td className="py-1.5 px-2 text-right text-amber-300 font-bold">{formatINR(h.effectiveCostINR)}</td>
                       <td className="py-1.5 px-2 text-center font-sans">
                         <span className={`px-1.5 py-0.2 rounded text-[9px] font-bold ${
                           h.costSource === 'Actual'
                             ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                            : 'bg-[#0F1D33] text-[#A8A299] border border-[#26395A]'
+                            : 'bg-[#0F1D33] text-amber-300 border border-amber-800/50'
                         }`}>
                           {h.costSource}
                         </span>

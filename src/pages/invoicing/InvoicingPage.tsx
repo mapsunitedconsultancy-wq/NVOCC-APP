@@ -7,6 +7,8 @@ import { Modal } from '../../components/common/Modal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { calculateInvoiceAging, formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
 import { validateGSTIN } from '../../utils/validators';
+import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
+import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -44,6 +46,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [payRef, setPayRef] = useState('');
   const [cancelTargetInvoice, setCancelTargetInvoice] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState('');
+
+  const legacyZeroGstInvoices = React.useMemo(() => findLegacyZeroGstInvoices(invoices), [invoices]);
 
   const getInvAging = (inv: Invoice) =>
     calculateInvoiceAging(
@@ -280,7 +284,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
                   {(exactInvoiceMatch.lineItems || []).map((li: any, idx: number) => {
-                    const fxRate = Number(exactInvoiceMatch.exchangeRate || 84.25);
+                    const fxRate = Number(exactInvoiceMatch.exchangeRate || DEFAULT_SYSTEM_ROE);
                     const ccy = String(li.currency || 'INR').toUpperCase();
                     const qty = Number(li.quantity ?? 1);
                     const rate = Number(li.rate ?? 0);
@@ -365,6 +369,41 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           <p className="text-[10px] text-emerald-400/80 mt-0.5">Recorded invoice receipts</p>
         </div>
       </div>
+
+      {/* Legacy 0% GST Non-Export Invoice Audit Banner */}
+      {legacyZeroGstInvoices.length > 0 && (
+        <div className="p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/50 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+              <span className="text-xs font-bold text-amber-200">
+                {legacyZeroGstInvoices.length} Active Non-Export Invoice{legacyZeroGstInvoices.length === 1 ? '' : 's'} Found With 0% GST
+              </span>
+            </div>
+            <span className="text-[10px] text-amber-300/85">
+              If real: confirm with Aman, then raise Credit Note &amp; Reissue · If demo seed: run Seed Cleanup to wipe &amp; reset series to 0001
+            </span>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {legacyZeroGstInvoices.slice(0, 6).map(inv => (
+              <div key={inv.id} className="flex items-center gap-2 bg-[#0F1D33] border border-amber-800/40 rounded-lg px-2.5 py-1 text-[11px]">
+                <span className="font-mono font-bold text-[#F4EFE6]">{inv.invoiceNumber}</span>
+                <span className="text-[#A8A299] truncate max-w-[160px]">{inv.billToPartyName}</span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    handleCreateCn(inv);
+                    onOpenNewInvoice();
+                  }}
+                  className="px-2 py-0.5 rounded bg-purple-900/70 hover:bg-purple-800 border border-purple-500/50 text-purple-200 text-[10px] font-bold"
+                >
+                  Credit Note &amp; Reissue
+                </button>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* Controls & Billing View Tabs */}
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3">

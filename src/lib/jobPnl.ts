@@ -1,27 +1,105 @@
 /**
- * Single Source of Truth for Active Shipments, Job Exchange Rate (ROE), and Per-Head Job P&L.
- * Group 2 (G2, S4, S5, S7, Q3, R1, I4).
+ * Single Source of Truth for Active Shipments (v_active_shipments mirror),
+ * Exchange Rates (Job ROE & Vendor Bill ROE), Per-Head Job P&L, and Invoice vs Planned Revenue checks.
  */
 import { Invoice, Shipment, VendorBill } from '../types';
 
 export const DEFAULT_SYSTEM_ROE = 84.25;
 
+export const DEFAULT_FX_RATES: Record<'INR' | 'USD' | 'EUR' | 'AED', number> = {
+  INR: 1,
+  USD: DEFAULT_SYSTEM_ROE,
+  EUR: 91.4,
+  AED: 22.95,
+};
+
+export function getDefaultFxRate(currency?: string): number {
+  const ccy = String(currency || 'INR').toUpperCase() as keyof typeof DEFAULT_FX_RATES;
+  return DEFAULT_FX_RATES[ccy] || 1;
+}
+
 /**
- * Unified active-shipment predicate (G2):
- * Active means status NOT in ('delivered', 'cancelled') and not closed.
+ * Client mirror of SQL view `v_active_shipments`:
+ * - deleted_at is null
+ * - is_seed / isSeed is false
+ * - status / statusLabel NOT in ('DELIVERED', 'CLOSED', 'CANCELLED')
  */
 export function isActiveShipment(s?: Shipment | null): boolean {
   if (!s) return false;
-  const st = String(s.status || '').toLowerCase();
-  const lbl = String(s.statusLabel || '').toLowerCase();
-  if (st === 'delivered' || st === 'cancelled') return false;
-  if (lbl === 'closed' || lbl === 'cancelled') return false;
+  if (s.deleted_at || (s as any).isSeed || (s as any).is_seed) return false;
+  const st = String(s.status || '').trim().toUpperCase();
+  const lbl = String(s.statusLabel || '').trim().toUpperCase();
+  if (st === 'DELIVERED' || st === 'CLOSED' || st === 'CANCELLED') return false;
+  if (lbl === 'CLOSED' || lbl === 'CANCELLED' || lbl === 'DELIVERED') return false;
   return true;
+}
+
+export function getActiveShipments(shipments: Shipment[] = []): Shipment[] {
+  return (shipments || []).filter(isActiveShipment);
+}
+
+/**
+ * Single source of truth for active job counts and active container counts
+ * (mirrors `SELECT ... FROM shipment_containers JOIN v_active_shipments`).
+ */
+export function getActiveTelemetry(shipments: Shipment[] = []) {
+  const activeShipments = getActiveShipments(shipments);
+  const activeShipmentIds = new Set(activeShipments.map(s => s.id));
+  const activeContainers = activeShipments.flatMap(s =>
+    (s.containers || []).map(c => ({
+      ...c,
+      shipmentId: s.id,
+      jobType: s.jobType,
+    }))
+  );
+  return {
+    activeShipments,
+    activeShipmentIds,
+    activeShipmentsCount: activeShipments.length,
+    activeContainers,
+    activeContainersCount: activeContainers.length,
+    importActiveContainersCount: activeContainers.filter(c => c.jobType === 'Import').length,
+    exportActiveContainersCount: activeContainers.filter(c => c.jobType !== 'Import').length,
+  };
 }
 
 export function getEffectiveJobRoe(job?: Shipment | null, tenantDefaultRoe: number = DEFAULT_SYSTEM_ROE): number {
   const r = Number(job?.roe || (job as any)?.exchangeRate || 0);
   return r > 0 ? r : tenantDefaultRoe;
+}
+
+export function isApprovedVendorBill(bill?: VendorBill | null): boolean {
+  if (!bill) return false;
+  return bill.status === 'Approved' || bill.status === 'Partially Paid' || bill.status === 'Paid';
+}
+
+export function getVendorBillLineRoe(
+  lineCurrency?: string,
+  lineFxRate?: number,
+  billFxRate?: number,
+  fallbackJobRoe: number = DEFAULT_SYSTEM_ROE
+): number {
+  const ccy = String(lineCurrency || 'INR').toUpperCase();
+  if (ccy === 'INR') return 1;
+  const explicit = Number(lineFxRate || billFxRate || 0);
+  if (explicit > 0) return explicit;
+  return ccy === 'USD' ? fallbackJobRoe : getDefaultFxRate(ccy);
+}
+
+export function getVendorBillBaseINR(bill: VendorBill, fallbackJobRoe: number = DEFAULT_SYSTEM_ROE): number {
+  if (bill.lineItems && bill.lineItems.length > 0) {
+    return bill.lineItems.reduce((sum, li) => {
+      const ccy = String(li.currency || bill.currency || 'INR').toUpperCase();
+      const lineRoe = getVendorBillLineRoe(ccy, li.fxRate, bill.fxRate, fallbackJobRoe);
+      const val = ccy === 'INR' ? Number(li.amount || li.amountINR || 0) : Number(li.amount || 0) * lineRoe;
+      return sum + Math.round(val);
+    }, 0);
+  }
+  const ccy = String(bill.currency || 'INR').toUpperCase();
+  const billRoe = getVendorBillLineRoe(ccy, undefined, bill.fxRate, fallbackJobRoe);
+  return ccy === 'INR'
+    ? Math.round(Number(bill.amount || bill.amountINR || 0))
+    : Math.round(Number(bill.amount || 0) * billRoe);
 }
 
 export function inferHeadCategory(descOrCat?: string, sacCode?: string): string {
@@ -53,6 +131,18 @@ export interface JobPnlHeadRow {
   costSource: 'Actual' | 'Estimate';
 }
 
+export interface JobBillRoeSummary {
+  billId: string;
+  billNumber: string;
+  vendorName: string;
+  status: VendorBill['status'];
+  currency: VendorBill['currency'];
+  amount: number;
+  billRoe: number;
+  baseINR: number;
+  jobRoe: number;
+}
+
 export interface JobPnlResult {
   jobId: string;
   roe: number;
@@ -66,10 +156,26 @@ export interface JobPnlResult {
   marginPercent: number;
   costSourceSummary: 'Actual' | 'Mixed' | 'Estimate';
   heads: JobPnlHeadRow[];
+  billSummaries: JobBillRoeSummary[];
+}
+
+export interface InvoiceVsPlannedRevenueSummary {
+  jobId: string;
+  plannedRevenueINR: number;
+  activeInvoicedGrossINR: number;
+  creditNotesINR: number;
+  netInvoicedINR: number;
+  limit105INR: number;
+  variancePct: number;
+  exceeds105Pct: boolean;
 }
 
 /**
  * Computes canonical Job P&L once for Charges tab, Overview, Payables, Reports, Dashboard & Quote Convert.
+ * - Planned USD lines use Job ROE (`job.roe`).
+ * - Actual Cost per head = sum of APPROVED vendor bill lines (`Approved`, `Partially Paid`, `Paid`) matching THAT head.
+ * - Vendor bill INR is strictly `bill amount * bill ROE` (stored on the bill/line).
+ * - Heads with no approved bill keep their `planned_cost` and show `"Estimate"`.
  */
 export function computeJobPnl(
   job: Shipment,
@@ -79,7 +185,7 @@ export function computeJobPnl(
 ): JobPnlResult {
   const roe = getEffectiveJobRoe(job, tenantDefaultRoe);
 
-  // 1. Collect Planned Sell per head from job.charges using unified job.roe
+  // 1. Collect Planned Sell & Explicit Planned Cost per head from job.charges using unified Job ROE
   const headOrder: string[] = [];
   const plannedSellByHead: Record<string, number> = {};
   const explicitCostByHead: Record<string, number> = {};
@@ -92,10 +198,13 @@ export function computeJobPnl(
   for (const ch of job.charges || []) {
     const head = ch.category || inferHeadCategory(ch.chargeName, ch.chargeCode);
     touchHead(head);
+    const ccy = String(ch.currency || 'INR').toUpperCase();
     const inrVal =
-      String(ch.currency || 'INR').toUpperCase() === 'USD'
+      ccy === 'USD'
         ? Math.round((Number(ch.amount) || 0) * roe)
-        : Math.round(Number(ch.amountInINR || ch.amount || 0));
+        : ccy === 'INR'
+        ? Math.round(Number(ch.amountInINR || ch.amount || 0))
+        : Math.round((Number(ch.amount) || 0) * (Number(ch.rate) || getDefaultFxRate(ccy)));
     if (ch.isCost) {
       explicitCostByHead[head] = (explicitCostByHead[head] || 0) + inrVal;
     } else {
@@ -109,6 +218,9 @@ export function computeJobPnl(
     touchHead('Ocean Freight');
     plannedSellByHead['Ocean Freight'] = plannedRevenueINR;
   }
+
+  // Snapshot planned heads BEFORE touching invoice/bill-only heads so planned cost never dilutes into unbilled heads
+  const plannedHeadOrder = [...headOrder];
 
   // 2. Collect ALL Active Invoices minus Credit Notes for this job
   const activeInvoices = (allInvoices || []).filter(
@@ -130,9 +242,10 @@ export function computeJobPnl(
     const invFx = Number(inv.exchangeRate || roe || DEFAULT_SYSTEM_ROE);
     const lines = inv.lineItems || [];
     if (lines.length === 0) {
-      totalInvoicedGross += Math.round(Number(inv.subtotal || inv.grandTotal || 0));
+      const amt = Math.round(Number(inv.subtotal || inv.grandTotal || 0));
+      totalInvoicedGross += amt;
       touchHead('Ocean Freight');
-      actualSellByHead['Ocean Freight'] = (actualSellByHead['Ocean Freight'] || 0) + Math.round(Number(inv.subtotal || inv.grandTotal || 0));
+      actualSellByHead['Ocean Freight'] = (actualSellByHead['Ocean Freight'] || 0) + amt;
     } else {
       let invSum = 0;
       for (const li of lines) {
@@ -153,20 +266,20 @@ export function computeJobPnl(
   const totalCreditNotesINR = linkedCreditNotes.reduce((s, cn) => s + Math.round(Number(cn.subtotal || cn.grandTotal || 0)), 0);
   const actualInvoicedRevenueINR = Math.max(0, totalInvoicedGross - totalCreditNotesINR);
 
-  // 3. Allocate Planned Cost cleanly across heads (so a single CFS bill does not erase Ocean Freight planned cost)
+  // 3. Allocate Planned Cost strictly across planned heads (so one CFS bill never erases Ocean Freight, THC, etc.)
   const totalJobPlannedCostINR = Math.round(Number(job.totalCostINR || 0));
   const explicitCostSum = Object.values(explicitCostByHead).reduce((a, b) => a + b, 0);
   const plannedCostByHead: Record<string, number> = {};
 
   if (explicitCostSum > 0) {
-    for (const h of headOrder) {
+    for (const h of plannedHeadOrder) {
       plannedCostByHead[h] = explicitCostByHead[h] || 0;
     }
-  } else if (totalJobPlannedCostINR > 0 && headOrder.length > 0) {
-    const denom = plannedRevenueINR > 0 ? plannedRevenueINR : headOrder.length;
+  } else if (totalJobPlannedCostINR > 0 && plannedHeadOrder.length > 0) {
+    const denom = plannedRevenueINR > 0 ? plannedRevenueINR : plannedHeadOrder.length;
     let allocated = 0;
-    headOrder.forEach((h, idx) => {
-      if (idx === headOrder.length - 1) {
+    plannedHeadOrder.forEach((h, idx) => {
+      if (idx === plannedHeadOrder.length - 1) {
         plannedCostByHead[h] = Math.max(0, totalJobPlannedCostINR - allocated);
       } else {
         const weight = plannedRevenueINR > 0 ? (plannedSellByHead[h] || 0) / denom : 1 / denom;
@@ -177,24 +290,48 @@ export function computeJobPnl(
     });
   }
 
-  // 4. Collect Approved / Valid Vendor Bills per head
-  const validBills = (allVendorBills || []).filter(
-    b =>
-      b.shipmentId === job.id &&
-      b.status !== 'Disputed' &&
-      b.status !== 'Draft'
-  );
+  // 4. Collect APPROVED Vendor Bill lines strictly per head (`actual_cost` = sum of approved bill lines for THAT head)
+  const jobBills = (allVendorBills || []).filter(b => b.shipmentId === job.id);
+  const approvedBills = jobBills.filter(isApprovedVendorBill);
+
   const actualCostByHead: Record<string, number> = {};
-  for (const bill of validBills) {
-    const head = bill.costCategory || 'Misc';
-    touchHead(head);
-    const billCost = Math.round(
-      Number(bill.amountINR || (bill.currency === 'USD' ? bill.amount * (bill.fxRate || roe) : bill.amount) || 0)
-    );
-    actualCostByHead[head] = (actualCostByHead[head] || 0) + billCost;
+  for (const bill of approvedBills) {
+    if (bill.lineItems && bill.lineItems.length > 0) {
+      for (const li of bill.lineItems) {
+        const head = li.costCategory || bill.costCategory || 'Misc';
+        touchHead(head);
+        const ccy = String(li.currency || bill.currency || 'INR').toUpperCase();
+        const lineRoe = getVendorBillLineRoe(ccy, li.fxRate, bill.fxRate, roe);
+        const lineINR =
+          ccy === 'INR'
+            ? Math.round(Number(li.amount || li.amountINR || 0))
+            : Math.round(Number(li.amount || 0) * lineRoe);
+        actualCostByHead[head] = (actualCostByHead[head] || 0) + lineINR;
+      }
+    } else {
+      const head = bill.costCategory || 'Misc';
+      touchHead(head);
+      const billINR = getVendorBillBaseINR(bill, roe);
+      actualCostByHead[head] = (actualCostByHead[head] || 0) + billINR;
+    }
   }
 
-  // 5. Merge per head (Actual where bill/invoice exists, else Planned Estimate)
+  const billSummaries: JobBillRoeSummary[] = jobBills.map(bill => {
+    const billRoe = getVendorBillLineRoe(bill.currency, undefined, bill.fxRate, roe);
+    return {
+      billId: bill.id,
+      billNumber: bill.billNumber,
+      vendorName: bill.vendorName,
+      status: bill.status,
+      currency: bill.currency,
+      amount: bill.amount,
+      billRoe,
+      baseINR: getVendorBillBaseINR(bill, roe),
+      jobRoe: roe,
+    };
+  });
+
+  // 5. Merge per head (Actual where approved bill exists, else Planned Estimate)
   let totalPlannedCost = 0;
   let totalActualBilledCost = 0;
   let totalEffectiveCost = 0;
@@ -231,13 +368,12 @@ export function computeJobPnl(
     };
   });
 
-  // Apply credit notes adjustment if multiple invoices exist
   const totalRevenueINR =
     activeInvoices.length > 0
       ? Math.max(0, heads.reduce((s, h) => s + h.effectiveSellINR, 0) - totalCreditNotesINR)
       : plannedRevenueINR;
 
-  const plannedCostOut = totalJobPlannedCostINR > 0 ? totalJobPlannedCostINR : totalPlannedCost;
+  const plannedCostOut = explicitCostSum > 0 ? explicitCostSum : totalJobPlannedCostINR > 0 ? totalJobPlannedCostINR : totalPlannedCost;
   const marginINR = totalRevenueINR - totalEffectiveCost;
   const marginPercent = totalRevenueINR > 0 ? Math.round((marginINR / totalRevenueINR) * 1000) / 10 : 0;
   const costSourceSummary: 'Actual' | 'Mixed' | 'Estimate' =
@@ -256,5 +392,61 @@ export function computeJobPnl(
     marginPercent,
     costSourceSummary,
     heads,
+    billSummaries,
+  };
+}
+
+/**
+ * Single helper comparing Active Invoices (minus Credit Notes) against Planned Revenue (> 105% warning).
+ */
+export function computeInvoiceVsPlannedRevenue(
+  job: Shipment,
+  allInvoices: Invoice[] = [],
+  candidate?: { invoiceType: Invoice['invoiceType']; taxableINR: number }
+): InvoiceVsPlannedRevenueSummary {
+  const pnl = computeJobPnl(job, allInvoices, []);
+  const plannedRevenueINR = pnl.plannedRevenueINR;
+
+  const activeInvoices = (allInvoices || []).filter(
+    inv =>
+      (inv.shipmentId === job.id || (job.hblNo && (inv.houseBlNo === job.hblNo || inv.hblId === job.hblNo))) &&
+      inv.status !== 'Cancelled' &&
+      inv.invoiceType !== 'Credit Note'
+  );
+  const linkedCreditNotes = (allInvoices || []).filter(
+    cn =>
+      cn.invoiceType === 'Credit Note' &&
+      cn.status !== 'Cancelled' &&
+      (cn.shipmentId === job.id || activeInvoices.some(ai => ai.invoiceNumber === cn.creditNoteForInvoiceId))
+  );
+
+  let activeInvoicedGrossINR = activeInvoices.reduce((s, inv) => s + Math.round(Number(inv.subtotal || inv.grandTotal || 0)), 0);
+  let creditNotesINR = linkedCreditNotes.reduce((s, cn) => s + Math.round(Number(cn.subtotal || cn.grandTotal || 0)), 0);
+
+  if (candidate && candidate.taxableINR > 0) {
+    if (candidate.invoiceType === 'Credit Note') {
+      creditNotesINR += Math.round(candidate.taxableINR);
+    } else {
+      activeInvoicedGrossINR += Math.round(candidate.taxableINR);
+    }
+  }
+
+  const netInvoicedINR = Math.max(0, activeInvoicedGrossINR - creditNotesINR);
+  const limit105INR = Math.round(plannedRevenueINR * 1.05);
+  const variancePct =
+    plannedRevenueINR > 0
+      ? Math.round(((netInvoicedINR - plannedRevenueINR) / plannedRevenueINR) * 1000) / 10
+      : 0;
+  const exceeds105Pct = plannedRevenueINR > 0 && netInvoicedINR > plannedRevenueINR * 1.05;
+
+  return {
+    jobId: job.id,
+    plannedRevenueINR,
+    activeInvoicedGrossINR,
+    creditNotesINR,
+    netInvoicedINR,
+    limit105INR,
+    variancePct,
+    exceeds105Pct,
   };
 }

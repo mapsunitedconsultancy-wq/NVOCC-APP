@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
-import { daysBetween, getToday } from '../../lib/time';
+import { formatEtaDisplay } from '../../lib/time';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -169,15 +169,10 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Discharge</span>
               <p className="text-base font-bold text-sky-400 mt-0.5">{shipment.podName}</p>
               {(() => {
-                const etaPassed = Boolean(shipment.eta && daysBetween(getToday(), shipment.eta) < 0);
-                const arrived = derivedStatus === 'discharged' || derivedStatus === 'delivered';
-                return etaPassed && !arrived ? (
-                  <p className="text-xs text-amber-400 font-semibold">
-                    ETA ({shipment.eta}) passed — awaiting arrival update
-                  </p>
-                ) : (
-                  <p className="text-xs text-emerald-400 font-semibold">
-                    {arrived ? 'Arrived / Discharged:' : 'Expected:'} {shipment.eta || '—'}
+                const etaInfo = formatEtaDisplay(shipment.eta, derivedStatus, shipment.actualArrival);
+                return (
+                  <p className={`text-xs font-semibold ${etaInfo.passed ? 'text-amber-400' : 'text-emerald-400'}`}>
+                    {etaInfo.text}
                   </p>
                 );
               })()}

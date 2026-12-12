@@ -1,7 +1,7 @@
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { canAccessModule, getDefaultViewForRole } from '../../utils/rbac';
-import { isActiveShipment } from '../../lib/jobPnl';
+import { getActiveTelemetry } from '../../lib/jobPnl';
 import {
   LayoutDashboard,
   Ship,
@@ -89,7 +89,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const pendingEgmCount = egmFilings ? egmFilings.filter(f => f.status === 'Draft').length : 0;
   const pendingSiCount = shippingInstructions ? shippingInstructions.filter(s => s.status === 'Unparsed' || s.status === 'Parsed').length : 0;
   const pendingApprovalsCount = approvalRequests ? approvalRequests.filter(r => r.status === 'Pending').length : 0;
-  const activeShipmentsCount = shipments ? shipments.filter(isActiveShipment).length : 0;
+  const { activeShipmentsCount } = getActiveTelemetry(shipments || []);
 
   // Professional ERP Multi-Tier Navigation Architecture
   const navSections: NavSection[] = [

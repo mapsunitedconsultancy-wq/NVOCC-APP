@@ -1,14 +1,33 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getToday, daysBetween } from './time.ts';
-import { computeDdStatus } from './ddTariffs.ts';
+import { getToday, getNow, daysBetween, parseCutoffDateTime, formatEtaDisplay } from './time.ts';
+import { computeDdStatus, computeDnD } from './ddTariffs.ts';
+import { MOCK_SHIPMENTS } from '../data/mockData.ts';
+import { MOCK_MANAGED_CONTAINERS } from '../data/container-control/mockContainers.ts';
+import { normalizeQuoteValidity, isQuoteExpired } from '../utils/quotationHelpers.ts';
+import { getSailedDaysAgoLabel } from '../egm-filing/utils/icegateExport.ts';
 import { buildTrackingUrl, getMissingFirmIdentityFields } from './tenantPrintGate.ts';
-import { DEFAULT_SYSTEM_ROE, getEffectiveJobRoe, isActiveShipment } from './jobPnl.ts';
+import { MOCK_VENDOR_BILLS } from '../data/phase2MockData.ts';
+import {
+  computeInvoiceVsPlannedRevenue,
+  computeJobPnl,
+  DEFAULT_SYSTEM_ROE,
+  getActiveTelemetry,
+  getEffectiveJobRoe,
+  isActiveShipment,
+} from './jobPnl.ts';
 import { classifyGstr1Invoice, formatPlaceOfSupply, validateGstr1Invoices } from './gstCompliance.ts';
 import { findActiveContainerConflicts, validateContainerLoadCapacity, validateContainerNo } from './iso6346.ts';
 import { checkVoyage, getVoyageLinkedHbls, resolveHblFreeDaysClause, validateCleanGoodsText } from './voyageReadiness.ts';
 import { checkDgSegregation, resolveDgFlashPoint, resolveDgHandlingNote } from './dgMaster.ts';
 import { extractIgmDraftFromText, extractShippingInstructionFromText } from './siExtractor.ts';
+import {
+  buildRouteChargeDescription,
+  DEFAULT_CHARGE_MASTER,
+  findLegacyZeroGstInvoices,
+  validateInvoiceGstOverrides,
+} from '../utils/invoiceUtils.ts';
+import { findPartyGstinIssues, validateGSTIN } from '../utils/validators.ts';
 
 test('G1 / SH1: time helpers compute dynamic IST midnight and relative day diffs', () => {
   const today = getToday();
@@ -183,4 +202,192 @@ Weight: 275,000 Kgs total`;
   const igm = extractIgmDraftFromText('VESSEL: MSC JADE / 439W\nHBL: LCMUNHAM2600299 | 1x40HC MSCU7710924');
   assert.equal(igm.containers[0].isoValid, false);
   assert.equal(igm.containers[0].expectedCheckDigit, 6);
+});
+
+test('R3-Item2/3/4/6: EGM sailed days ago, Port Cutoff countdown, Quote Valid Until & Customer Portal ETA passed', () => {
+  // Item 2: October sailings show "Sailed N days ago" compared with live IST today
+  const octLabel = getSailedDaysAgoLabel('16-10-2026');
+  const expectedDays = daysBetween(new Date(2026, 9, 16), getToday());
+  assert.equal(octLabel.label, `Sailed ${expectedDays} day${expectedDays === 1 ? '' : 's'} ago`);
+  assert.equal(octLabel.withinLast7Days, expectedDays <= 7);
+
+  // Item 3: Cutoff comparison against getNow()
+  const now = getNow();
+  const pastCutoff = new Date(now.getTime() - 3 * 3600 * 1000);
+  const futureCutoff = new Date(now.getTime() + 5 * 3600 * 1000);
+  const pad = (n: number) => String(n).padStart(2, '0');
+  const fmt = (d: Date) =>
+    `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  const pastParsed = parseCutoffDateTime(fmt(pastCutoff));
+  const futureParsed = parseCutoffDateTime(fmt(futureCutoff));
+  assert.ok(pastParsed && pastParsed.getTime() < now.getTime());
+  assert.ok(futureParsed && futureParsed.getTime() > now.getTime());
+
+  // Item 4: Quotation validTill = issueDate + validityDays, never before issueDate
+  const normalized = normalizeQuoteValidity('10-12-2026', '01-12-2026', 15);
+  assert.equal(normalized, '2026-12-25');
+  assert.equal(isQuoteExpired('01-01-2026', '10-12-2026'), true);
+
+  // Item 6: ETA < today with no arrival shows "ETA passed, awaiting arrival update"
+  const etaMsg = formatEtaDisplay('01-01-2026', 'sailed', '');
+  assert.equal(etaMsg.passed, true);
+  assert.equal(etaMsg.text, 'ETA passed, awaiting arrival update');
+});
+
+test('R3-Item7: computeDnD produces ONE identical answer across Job Detail & Container Control for MAPS-240338, 240345, 249289', () => {
+  for (const jobId of ['MAPS-240338', 'MAPS-240345', 'MAPS-249289']) {
+    const cntr = MOCK_MANAGED_CONTAINERS.find(c => c.shipmentId === jobId);
+    assert.ok(cntr, `Expected container record for ${jobId}`);
+    const jobView = computeDnD(jobId, { shipments: MOCK_SHIPMENTS, managedContainers: MOCK_MANAGED_CONTAINERS });
+    const tableView = computeDnD(cntr!.shipmentId, { shipments: MOCK_SHIPMENTS, managedContainers: [cntr!] });
+    assert.equal(jobView.freeDays, tableView.freeDays);
+    assert.equal(jobView.expiryDateISO, tableView.expiryDateISO);
+    assert.equal(jobView.accruedChargesINR, tableView.accruedChargesINR);
+    assert.equal(jobView.riskLevel, tableView.riskLevel);
+    assert.equal(jobView.statusText, tableView.statusText);
+  }
+});
+
+test('R3B-Item1/2: Per-head actual cost sums ONLY approved bill lines by head, uses bill ROE, and keeps unbilled heads as Estimate', () => {
+  const job = MOCK_SHIPMENTS.find(s => s.id === 'MAPS-240345')!;
+  assert.ok(job, 'MAPS-240345 should exist');
+  const pnl = computeJobPnl(job, [], MOCK_VENDOR_BILLS);
+
+  const cfsHead = pnl.heads.find(h => h.head === 'CFS')!;
+  const oftHead = pnl.heads.find(h => h.head === 'Ocean Freight')!;
+  const thcHead = pnl.heads.find(h => h.head === 'THC')!;
+  const docHead = pnl.heads.find(h => h.head === 'Documentation')!;
+
+  assert.equal(cfsHead.costSource, 'Actual');
+  assert.equal(cfsHead.actualCostINR, 11200);
+  assert.equal(cfsHead.effectiveCostINR, 11200);
+
+  // Unbilled heads must keep their planned costs and show Estimate
+  assert.equal(oftHead.costSource, 'Estimate');
+  assert.equal(oftHead.actualCostINR, 0);
+  assert.equal(oftHead.effectiveCostINR, oftHead.plannedCostINR);
+  assert.equal(thcHead.costSource, 'Estimate');
+  assert.equal(docHead.costSource, 'Estimate');
+
+  // Pending approval / Draft bills excluded; multi-line USD bill uses its own bill ROE (not job ROE)
+  const extraBills: any[] = [
+    ...MOCK_VENDOR_BILLS,
+    {
+      id: 'vb-pending',
+      billNumber: 'PEND-1',
+      vendorName: 'Pending Vendor',
+      costCategory: 'THC',
+      shipmentId: 'MAPS-240345',
+      billDate: '12-12-2026',
+      dueDate: '27-12-2026',
+      currency: 'INR',
+      amount: 9999,
+      fxRate: 1,
+      gstRate: 18,
+      gstAmountINR: 1800,
+      totalAmountINR: 11799,
+      netPayableINR: 11799,
+      status: 'Pending Approval',
+      paidAmountINR: 0,
+    },
+    {
+      id: 'vb-multi-usd',
+      billNumber: 'LINER-USD-1',
+      vendorName: 'CMA CGM',
+      costCategory: 'Ocean Freight',
+      shipmentId: 'MAPS-240345',
+      billDate: '12-12-2026',
+      dueDate: '27-12-2026',
+      currency: 'USD',
+      amount: 350,
+      fxRate: 86,
+      gstRate: 0,
+      gstAmountINR: 0,
+      totalAmountINR: 30100,
+      netPayableINR: 30100,
+      status: 'Approved',
+      paidAmountINR: 0,
+      lineItems: [
+        { id: 'l1', description: 'Freight', costCategory: 'Ocean Freight', currency: 'USD', amount: 350, fxRate: 86, amountINR: 30100 },
+      ],
+    },
+  ];
+  const pnlWithUsd = computeJobPnl(job, [], extraBills);
+  const thcStillEst = pnlWithUsd.heads.find(h => h.head === 'THC')!;
+  const oftActual = pnlWithUsd.heads.find(h => h.head === 'Ocean Freight')!;
+  assert.equal(thcStillEst.costSource, 'Estimate'); // Pending bill ignored
+  assert.equal(oftActual.costSource, 'Actual');
+  assert.equal(oftActual.actualCostINR, 30100); // 350 * 86 Bill ROE, not 350 * 84.25 Job ROE
+});
+
+test('R3B-Item3/4: getActiveTelemetry mirrors v_active_shipments and computeInvoiceVsPlannedRevenue flags >105% net of credit notes', () => {
+  const sampleJobs: any[] = [
+    { id: 'A-1', status: 'sailed', statusLabel: 'Sailed', roe: 84.25, totalRevenueINR: 100000, containers: [{ containerNumber: 'MSKU2345619' }, { containerNumber: 'MRKU8891235' }] },
+    { id: 'A-2', status: 'delivered', statusLabel: 'Delivered', containers: [{ containerNumber: 'CMAU7712399' }] },
+    { id: 'A-3', status: 'booked', statusLabel: 'Closed', containers: [{ containerNumber: 'MSKU2345671' }] },
+    { id: 'A-4', status: 'booked', statusLabel: 'Booked', isSeed: true, containers: [{ containerNumber: 'TEMU1111111' }] },
+  ];
+  const telemetry = getActiveTelemetry(sampleJobs);
+  assert.equal(telemetry.activeShipmentsCount, 1);
+  assert.equal(telemetry.activeContainersCount, 2);
+
+  const invs: any[] = [
+    { id: 'I1', invoiceNumber: 'INV/1', shipmentId: 'A-1', invoiceType: 'Tax Invoice', status: 'Issued', subtotal: 95000, grandTotal: 95000 },
+    { id: 'CN1', invoiceNumber: 'CN/1', shipmentId: 'A-1', invoiceType: 'Credit Note', creditNoteForInvoiceId: 'INV/1', status: 'Issued', subtotal: 10000, grandTotal: 10000 },
+  ];
+  // Prior net = 95,000 - 10,000 = 85,000. Candidate +15,000 => 100,000 (within 105%)
+  const okCheck = computeInvoiceVsPlannedRevenue(sampleJobs[0], invs, { invoiceType: 'Tax Invoice', taxableINR: 15000 });
+  assert.equal(okCheck.exceeds105Pct, false);
+  // Candidate +25,000 => 110,000 > 105,000 (exceeds 105%)
+  const warnCheck = computeInvoiceVsPlannedRevenue(sampleJobs[0], invs, { invoiceType: 'Tax Invoice', taxableINR: 25000 });
+  assert.equal(warnCheck.exceeds105Pct, true);
+  assert.equal(warnCheck.netInvoicedINR, 110000);
+  assert.equal(warnCheck.plannedRevenueINR, 100000);
+});
+
+test('R3C-Item1/3/4/5: Route descriptions, GST override reason blocking, party GSTIN fix-these & legacy 0% check', () => {
+  // 1. Dynamic POL -> POD charge description
+  assert.equal(buildRouteChargeDescription('Ocean Freight', 'inmun', 'deham'), 'Ocean Freight INMUN -> DEHAM');
+  assert.equal(buildRouteChargeDescription('Origin THC', 'INMUN', 'AEJEA'), 'Origin THC (INMUN -> AEJEA)');
+  assert.equal(buildRouteChargeDescription('Ocean Freight INMUN -> DEHAM', 'INMUN', 'DEHAM'), 'Ocean Freight INMUN -> DEHAM');
+
+  // 3. Charge Master GST override guard: block without overrideReason, allow & record with reason
+  const mismatchLines: any[] = [
+    { id: '1', description: 'Documentation Charges', gstRate: 5, rate: 5000, quantity: 1, amount: 5000, amountINR: 5000, gstAmount: 250, gstAmountINR: 250, currency: 'INR', hsnSacCode: '996719', unit: 'BL' },
+  ];
+  const blocked = validateInvoiceGstOverrides(mismatchLines, DEFAULT_CHARGE_MASTER, false, 'PER_LINE');
+  assert.equal(blocked.missingReasons.length, 1);
+  assert.equal(blocked.missingReasons[0].expectedRate, 18);
+
+  const allowed = validateInvoiceGstOverrides(
+    [{ ...mismatchLines[0], overrideReason: 'Client exempted SEZ endorsement #SEZ-88' }],
+    DEFAULT_CHARGE_MASTER,
+    false,
+    'PER_LINE'
+  );
+  assert.equal(allowed.missingReasons.length, 0);
+  assert.equal(allowed.approvedOverrides.length, 1);
+
+  // 4. Mod-36 GSTIN check + "Fix these" invalid/duplicate detection + isSelf exclusion check
+  assert.equal(validateGSTIN('24AABCU9603R1ZM').isValid, false);
+  const issues = findPartyGstinIssues([
+    { id: 'p1', name: 'Bad Checksum Co', code: 'BAD', gstin: '24AABCU9603R1ZZ' },
+    { id: 'p2', name: 'Good Co A', code: 'GCA', gstin: '24AAKCK4521P1Z7' },
+    { id: 'p3', name: 'Dup Co B', code: 'DCB', gstin: '24AAKCK4521P1Z7' },
+    { id: 'p4', name: 'Archived Bad', code: 'ARC', gstin: 'INVALID123', deleted_at: '2026-01-01T00:00:00Z' },
+  ]);
+  assert.equal(issues.invalidGstinParties.length, 1);
+  assert.equal(issues.invalidGstinParties[0].party.id, 'p1');
+  assert.equal(issues.duplicateGstinGroups.length, 1);
+  assert.equal(issues.duplicateGstinGroups[0].parties.length, 2);
+
+  // 5. Legacy 0% non-export Tax Invoice detection (ignores Export LUT, Cancelled, Credit Notes, and >0 GST)
+  const legacyZero = findLegacyZeroGstInvoices([
+    { id: 'i1', invoiceNumber: 'MAPS/26-27/0001', isExport: false, status: 'Issued', invoiceType: 'Tax Invoice', subtotal: 10000, grandTotal: 10000, totalTax: 0 } as any,
+    { id: 'i2', invoiceNumber: 'MAPS/26-27/0002', isExport: true, status: 'Issued', invoiceType: 'Tax Invoice', subtotal: 10000, grandTotal: 10000, totalTax: 0 } as any,
+    { id: 'i3', invoiceNumber: 'MAPS/26-27/0003', isExport: false, status: 'Issued', invoiceType: 'Tax Invoice', subtotal: 10000, grandTotal: 11800, totalTax: 1800 } as any,
+    { id: 'i4', invoiceNumber: 'MAPS/26-27/CN/0001', isExport: false, status: 'Issued', invoiceType: 'Credit Note', subtotal: 10000, grandTotal: 10000, totalTax: 0 } as any,
+  ]);
+  assert.equal(legacyZero.length, 1);
+  assert.equal(legacyZero[0].id, 'i1');
 });

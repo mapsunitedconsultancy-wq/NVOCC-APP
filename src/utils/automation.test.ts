@@ -8,6 +8,8 @@ import {
   processAIQuery
 } from './automationChains.ts';
 import type { Shipment, Party, Invoice } from '../types/index.ts';
+import { addDaysFormatted, getSystemDate } from './systemClock.ts';
+import { DEFAULT_SYSTEM_ROE } from '../lib/jobPnl.ts';
 
 test('GST Calculation: Export with LUT returns 0% tax', () => {
   const result = calculateGST(100000, '24', '24', true);
@@ -78,7 +80,7 @@ test('Shipment Creation Chain auto-generates linked HBL and Invoice', () => {
     incoterm: 'FOB',
     status: 'booked',
     statusLabel: 'Booked',
-    createdDate: '16 Oct 2026',
+    createdDate: addDaysFormatted(getSystemDate(), -2),
     assignedTo: 'Company Owner',
     shipperId: 'p-1',
     shipperName: 'Krishna Ceramics Ltd',
@@ -101,13 +103,13 @@ test('Shipment Creation Chain auto-generates linked HBL and Invoice', () => {
     carrierScac: 'MSCU',
     vesselName: 'MSC JADE',
     voyageNumber: '437W',
-    etd: '20 Oct 2026',
-    eta: '15 Nov 2026',
+    etd: addDaysFormatted(getSystemDate(), 2),
+    eta: addDaysFormatted(getSystemDate(), 28),
     transitDays: 26,
-    cyCutoff: '18 Oct 14:00',
-    siCutoff: '18 Oct 18:00',
-    vgmCutoff: '19 Oct 10:00',
-    docCutoff: '19 Oct 16:00',
+    cyCutoff: `${addDaysFormatted(getSystemDate(), 0)} 15:00`,
+    siCutoff: `${addDaysFormatted(getSystemDate(), 0)} 18:00`,
+    vgmCutoff: `${addDaysFormatted(getSystemDate(), 1)} 10:00`,
+    docCutoff: `${addDaysFormatted(getSystemDate(), 1)} 16:00`,
     cargoDescription: 'Glazed Ceramic Tiles',
     hsCode: '6907.21',
     packagesCount: 1200,
@@ -130,11 +132,11 @@ test('Shipment Creation Chain auto-generates linked HBL and Invoice', () => {
         vgmWeight: 30350,
         vgmMethod: 'SM1',
         vgmCertifier: 'APSEZ Mundra',
-        vgmDate: '15 Oct 2026',
+        vgmDate: addDaysFormatted(getSystemDate(), -3),
         currentLocation: 'Mundra CFS',
         status: 'At CFS',
         freeTimeDays: 7,
-        freeTimeExpiry: '25 Oct 2026',
+        freeTimeExpiry: addDaysFormatted(getSystemDate(), 7),
         demurragePerDay: 4500
       }
     ],
@@ -146,8 +148,8 @@ test('Shipment Creation Chain auto-generates linked HBL and Invoice', () => {
         category: 'Ocean Freight',
         currency: 'USD',
         amount: 2100,
-        rate: 83.5,
-        amountInINR: 175350,
+        rate: DEFAULT_SYSTEM_ROE,
+        amountInINR: Math.round(2100 * DEFAULT_SYSTEM_ROE),
         billedTo: 'shipper',
         paymentTerm: 'Prepaid',
         status: 'pending'
@@ -178,8 +180,8 @@ test('Payment Received Chain marks invoice as Paid when full amount received', (
     id: 'INV-100',
     invoiceNumber: 'MAPS/24-25/INV/100',
     invoiceType: 'Tax Invoice',
-    invoiceDate: '10 Oct 2026',
-    dueDate: '25 Oct 2026',
+    invoiceDate: addDaysFormatted(getSystemDate(), -8),
+    dueDate: addDaysFormatted(getSystemDate(), 7),
     billToPartyId: 'p-1',
     billToPartyName: 'Krishna Ceramics',
     billToAddress: 'Morbi',

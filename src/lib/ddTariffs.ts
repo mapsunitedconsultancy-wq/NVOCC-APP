@@ -4,6 +4,8 @@
  */
 import { parseStandardDate, formatDateStandard } from '../utils/systemClock';
 import { daysBetween, getNow, getToday } from './time';
+import type { Shipment } from '../types';
+import type { ManagedContainer } from '../data/container-control/types';
 
 export interface DdTariffSlab {
   fromDay: number;
@@ -56,6 +58,30 @@ export const DD_TARIFFS: DdTariffRow[] = [
       { fromDay: 1, toDay: 10, rateINRPerDay: 0, label: 'Days 1–10' },
       { fromDay: 11, toDay: 15, rateINRPerDay: 4200, label: 'Days 11–15' },
       { fromDay: 16, toDay: null, rateINRPerDay: 8400, label: 'Days 16+' },
+    ],
+  },
+  {
+    id: 'dd-cmdu-aejea-20',
+    line: 'CMDU',
+    port: 'AEJEA',
+    containerType: '20',
+    freeDays: 10,
+    slabs: [
+      { fromDay: 1, toDay: 10, rateINRPerDay: 0, label: 'Days 1–10' },
+      { fromDay: 11, toDay: 15, rateINRPerDay: 4200, label: 'Days 11–15' },
+      { fromDay: 16, toDay: null, rateINRPerDay: 8400, label: 'Days 16+' },
+    ],
+  },
+  {
+    id: 'dd-medu-deham-40',
+    line: 'MEDU',
+    port: 'DEHAM',
+    containerType: '40',
+    freeDays: 14,
+    slabs: [
+      { fromDay: 1, toDay: 14, rateINRPerDay: 0, label: 'Days 1–14' },
+      { fromDay: 15, toDay: 21, rateINRPerDay: 3500, label: 'Days 15–21' },
+      { fromDay: 22, toDay: null, rateINRPerDay: 7000, label: 'Days 22+' },
     ],
   },
   {
@@ -207,6 +233,171 @@ export function computeDdStatus(params: {
     daysRemaining,
     status,
     statusText,
+    currentDailyRateINR,
+    accruedChargesINR: accrued,
+    slabs,
+  };
+}
+
+export interface UnifiedDnDResult extends DdStatusSummary {
+  jobId: string;
+  containerNumber: string;
+  elapsedDays: number;
+  expiredDays: number;
+  daysLeft: number;
+  hoursRemaining: number;
+  isClosed: boolean;
+  riskLevel: 'Safe' | 'Watch' | 'Critical' | 'Overdue';
+  badgeText: string;
+  displayText: string;
+}
+
+/**
+ * Single Source of Truth for Demurrage & Detention across Job Detail & Container Control (Round 3 Item 7).
+ * - Reads freeDays & slab rates strictly from DD_TARIFFS.
+ * - Reads start date from gateOutDate (Import) / emptyPickupDate (Export), falling back cleanly to freeTimeStart/cfsGateInDate/eta/etd.
+ */
+export function computeDnD(
+  jobId: string,
+  context?: {
+    shipments?: Shipment[];
+    managedContainers?: ManagedContainer[];
+    lineOrScac?: string;
+    portCode?: string;
+    equipmentType?: string;
+    startDate?: string | null;
+    freeDaysOverride?: number;
+    totalDaysOverride?: number;
+    isClosed?: boolean;
+  }
+): UnifiedDnDResult {
+  const cleanId = (jobId || '').trim().toUpperCase();
+  const job = (context?.shipments || []).find(s => s.id.toUpperCase() === cleanId);
+  const cntr = (context?.managedContainers || []).find(
+    c => (c.shipmentId || '').toUpperCase() === cleanId
+  ) || context?.managedContainers?.[0];
+
+  const primaryJobCntr = job?.containers?.[0];
+  const lineOrScac = context?.lineOrScac || job?.carrierScac || job?.carrierName || cntr?.carrierScac || cntr?.carrierName || 'DEFAULT';
+  const portCode = context?.portCode || job?.podCode || job?.polCode || 'DEFAULT';
+  const equipmentType = context?.equipmentType || primaryJobCntr?.equipmentType || cntr?.equipmentType || "40'HC";
+
+  const tariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
+  const freeDays =
+    context?.freeDaysOverride && context.freeDaysOverride > 0
+      ? context.freeDaysOverride
+      : tariff.freeDays;
+
+  const firstPaid = tariff.slabs.find(s => s.rateINRPerDay > 0) || { rateINRPerDay: 3500 };
+  const secondPaid = tariff.slabs.filter(s => s.rateINRPerDay > 0)[1] || { rateINRPerDay: firstPaid.rateINRPerDay * 2 };
+  const slabs: DdTariffSlab[] = [
+    { fromDay: 1, toDay: freeDays, rateINRPerDay: 0, label: `Days 1–${freeDays}` },
+    { fromDay: freeDays + 1, toDay: freeDays + 7, rateINRPerDay: firstPaid.rateINRPerDay, label: `Days ${freeDays + 1}–${freeDays + 7}` },
+    { fromDay: freeDays + 8, toDay: null, rateINRPerDay: secondPaid.rateINRPerDay, label: `Days ${freeDays + 8}+` },
+  ];
+
+  const isClosed = Boolean(
+    context?.isClosed ||
+    job?.status === 'delivered' ||
+    cntr?.currentStage === 'DELIVERED' ||
+    cntr?.currentStage === 'EMPTY RETURNED'
+  );
+
+  const today = getToday();
+  const resolvedStartRaw =
+    context?.startDate ||
+    (job?.jobType === 'Import' || cntr?.direction === 'Import'
+      ? (job?.gateOutDate || cntr?.freeTimeStart || job?.cfsGateInDate || job?.eta || cntr?.cfsEntryDate || job?.etd)
+      : (job?.emptyPickupDate || primaryJobCntr?.freeTimeStart || cntr?.freeTimeStart || job?.cfsGateInDate || job?.etd));
+
+  let start = resolvedStartRaw ? parseStandardDate(resolvedStartRaw) : null;
+  if (!start || isNaN(start.getTime())) {
+    start = today;
+  }
+  const expiry = new Date(start.getFullYear(), start.getMonth(), start.getDate() + freeDays);
+
+  let daysRemaining: number;
+  let elapsedDays: number;
+  let expiredDays: number;
+
+  if (context?.totalDaysOverride !== undefined) {
+    elapsedDays = Math.max(0, Math.round(context.totalDaysOverride));
+    expiredDays = Math.max(0, elapsedDays - freeDays);
+    daysRemaining = freeDays - elapsedDays;
+  } else {
+    daysRemaining = daysBetween(today, expiry);
+    elapsedDays = Math.max(0, daysBetween(start, today));
+    expiredDays = isClosed ? 0 : (daysRemaining < 0 ? Math.abs(daysRemaining) : 0);
+  }
+
+  let accrued = 0;
+  let currentDailyRateINR = firstPaid.rateINRPerDay;
+  if (!isClosed && expiredDays > 0) {
+    const tier1Days = Math.min(expiredDays, 7);
+    const tier2Days = Math.max(0, expiredDays - 7);
+    accrued = tier1Days * slabs[1].rateINRPerDay + tier2Days * slabs[2].rateINRPerDay;
+    currentDailyRateINR = expiredDays > 7 ? slabs[2].rateINRPerDay : slabs[1].rateINRPerDay;
+  }
+
+  let status: 'SAFE' | 'WATCH' | 'CRITICAL' = 'SAFE';
+  if (!isClosed && daysRemaining < 0) status = 'CRITICAL';
+  else if (!isClosed && daysRemaining <= 3) status = 'WATCH';
+
+  let riskLevel: 'Safe' | 'Watch' | 'Critical' | 'Overdue' = 'Safe';
+  let badgeText = '🟢 SAFE';
+  if (isClosed) {
+    riskLevel = 'Safe';
+    badgeText = '🟢 CLOSED';
+  } else if (daysRemaining < 0) {
+    riskLevel = 'Overdue';
+    badgeText = '⚫ OVERDUE';
+  } else if (daysRemaining <= 1) {
+    riskLevel = 'Critical';
+    badgeText = '🔴 CRITICAL';
+  } else if (daysRemaining <= 3) {
+    riskLevel = 'Watch';
+    badgeText = '🟡 WATCH';
+  }
+
+  const statusText = isClosed
+    ? 'Closed / Returned'
+    : daysRemaining < 0
+      ? `Expired ${expiredDays} day${expiredDays === 1 ? '' : 's'} ago`
+      : daysRemaining === 0
+        ? 'Expires today'
+        : `${daysRemaining}d left`;
+
+  const displayText = isClosed
+    ? 'Completed / Returned'
+    : daysRemaining < 0
+      ? `OVERDUE (${expiredDays}d ago)`
+      : daysRemaining === 0
+        ? 'EXPIRES TODAY'
+        : `${daysRemaining}d remaining`;
+
+  const y = expiry.getFullYear();
+  const m = String(expiry.getMonth() + 1).padStart(2, '0');
+  const d = String(expiry.getDate()).padStart(2, '0');
+
+  return {
+    jobId: job?.id || cntr?.shipmentId || jobId,
+    containerNumber: primaryJobCntr?.containerNumber || cntr?.containerNumber || '',
+    tariff,
+    freeDays,
+    startDateFormatted: formatDateStandard(start),
+    expiryDateFormatted: formatDateStandard(expiry).replace(/-/g, ' '),
+    expiryDateISO: `${y}-${m}-${d}`,
+    daysRemaining,
+    daysLeft: daysRemaining,
+    elapsedDays,
+    expiredDays,
+    hoursRemaining: isClosed ? 0 : daysRemaining * 24,
+    isClosed,
+    status,
+    riskLevel,
+    badgeText,
+    statusText,
+    displayText,
     currentDailyRateINR,
     accruedChargesINR: accrued,
     slabs,

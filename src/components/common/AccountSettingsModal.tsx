@@ -25,6 +25,8 @@ import {
   LogOut,
   Settings
 } from 'lucide-react';
+import { formatSystemTimestamp } from '../../utils/systemClock';
+import { getNow } from '../../lib/time';
 import { useApp } from '../../context/AppContext';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
 import { canAccessModule } from '../../utils/rbac';
@@ -335,7 +337,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               <div className="p-3 bg-[#08101E] border border-[#16263F] rounded-xl flex items-center justify-between text-xs text-[#A8A299]">
                 <div>
                   <span className="font-semibold text-[#F4EFE6] block">Account Status: Active</span>
-                  <span>Last session authenticated: {currentUser.lastLogin || 'Today, 09:15 AM'}</span>
+                  <span>Last session authenticated: {currentUser.lastLogin || formatSystemTimestamp(getNow())}</span>
                 </div>
                 <span className="px-2 py-1 rounded bg-emerald-950 text-emerald-400 font-bold border border-emerald-800">
                   VERIFIED
