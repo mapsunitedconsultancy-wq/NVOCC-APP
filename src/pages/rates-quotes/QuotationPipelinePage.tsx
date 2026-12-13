@@ -1063,10 +1063,10 @@ export const QuotationPipelinePage: React.FC = () => {
                       <tbody className="divide-y divide-[#1C2D4A]">
                         {(detailQuote.carrierOptions || []).map((opt, idx) => {
                           const canon = getCanonicalQuoteTotals(detailQuote);
-                          const hasChargeBuyLines = (detailQuote.chargeLines || []).some(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0);
+                          const hasChargeBuyLines = (canon.chargeLines || []).some(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0);
                           const lineBuyPerCtrUsd = hasChargeBuyLines
                             ? Math.round(
-                                (detailQuote.chargeLines || [])
+                                (canon.chargeLines || [])
                                   .filter(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0)
                                   .reduce((s, l) => s + Number(l.buyRate || 0), 0)
                               )

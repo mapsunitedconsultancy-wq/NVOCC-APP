@@ -32,6 +32,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, isJobStatusBehindVoyage, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import {
@@ -133,20 +134,17 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const displayedFeed = showAllFeed ? filteredFeed : filteredFeed.slice(0, 4);
 
   const revenueTrendBars = (() => {
-    const monthShort = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-    const heights = ['45%', '60%', '70%', '75%', '88%', '82%'];
-    const values = ['32L', '41L', '48L', '52L', '59L', '55L'];
-    const currentM = liveNow.getMonth();
-    return heights.map((h, i) => {
-      const idx = (currentM - (5 - i) + 12) % 12;
-      return {
-        m: monthShort[idx],
-        h,
-        v: values[i],
-        active: i === 5
-      };
-    });
+    const months = monthlyRevenueTrend(shipments, invoices, vendorBills);
+    const maxVal = Math.max(...months.map(m => m.valueINR), 0);
+    return months.map((m, i) => ({
+      m: m.label,
+      h: maxVal > 0 ? `${Math.max(4, Math.round((m.valueINR / maxVal) * 100))}%` : '0%',
+      v: formatLakhShort(m.valueINR),
+      active: i === months.length - 1
+    }));
   })();
+  const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
+  const teuGrowthLabel = formatPercentChange(teuGrowthMonthOnMonth(shipments));
 
   const pinnedShipments = shipments.filter(s => s.isPinned);
 
@@ -325,11 +323,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   // Live Activity Summary Card
   const last24hSummary = {
     operationsExecuted: auditLogs.length,
-    cutoffsMetPercent: next3Cutoffs.length > 0
-      ? Math.round((next3Cutoffs.filter(c => !c.isPast).length / next3Cutoffs.length) * 100)
-      : 100,
+    cutoffsMetPercent: cutoffsMetPercent(shipments),
     invoicedCollectedINR: invoices.reduce((sum, i) => sum + (i.amountPaid || 0), 0),
-    newBookings: activeShipmentsCount
+    newBookings: newBookingsToday(shipments)
   };
 
   // Live Operational Insights derived strictly from database records
@@ -445,13 +441,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   };
 
   const getCarrierReliability = (carrierName: string) => {
-    const c = carrierName.toLowerCase();
-    if (c.includes('maersk')) return '94% On-Time';
-    if (c.includes('msc')) return '89% On-Time';
-    if (c.includes('cma')) return '92% On-Time';
-    if (c.includes('one')) return '93% On-Time';
-    if (c.includes('hapag')) return '95% On-Time';
-    return '90% On-Time';
+    const pct = carrierOnTimePercent(shipments, carrierName);
+    return pct === null ? '— On-Time' : `${pct}% On-Time`;
   };
 
   const getDocCompleteness = (shipmentId: string) => {
@@ -599,7 +590,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{activeShipmentsCount}</span>
             <span className="text-[10px] font-semibold text-emerald-400 flex items-center">
-              +14% 7d
+              {bookingsGrowthLabel} 7d
             </span>
           </div>
           <p className="text-[9.5px] text-[#6E6A64] mt-1">Active ocean jobs</p>
@@ -713,7 +704,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{totalTeu}</span>
             <span className="text-[10px] font-semibold text-sky-400 flex items-center">
-              +22% MoM
+              {teuGrowthLabel} MoM
             </span>
           </div>
           <p className="text-[9.5px] text-[#6E6A64] mt-1">{fclTeu} FCL / {lclTeu} LCL</p>
@@ -1056,7 +1047,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               </div>
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Cutoffs Met</span>
-                <span className="font-mono font-bold text-sm sm:text-base text-emerald-400 break-words">{last24hSummary.cutoffsMetPercent}% On-Time</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-emerald-400 break-words">{last24hSummary.cutoffsMetPercent === null ? '—' : `${last24hSummary.cutoffsMetPercent}% On-Time`}</span>
               </div>
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Invoiced & Billed</span>
@@ -1064,7 +1055,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               </div>
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">New Bookings</span>
-                <span className="font-mono font-bold text-sm sm:text-base text-sky-400 break-words">+{last24hSummary.newBookings} Confirmed</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-sky-400 break-words">{last24hSummary.newBookings === null ? '—' : `+${last24hSummary.newBookings} Confirmed`}</span>
               </div>
             </div>
           </div>
@@ -1240,7 +1231,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Revenue Trend (INR)
             </h3>
-            <p className="text-[10px] text-[#A8A299]">Past 6 months vs ₹60L target</p>
+            <p className="text-[10px] text-[#A8A299]">Past 6 months (job revenue)</p>
           </div>
 
           <div className="my-3 flex items-end justify-between h-28 gap-1.5 px-1">
