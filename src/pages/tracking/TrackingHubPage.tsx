@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StatusPill } from '../../components/common/StatusPill';
-import { formatEtaDisplay } from '../../lib/time';
+import { deriveTrackingStatus, formatEtaDisplay } from '../../lib/time';
+import { getPortDisplayName } from '../../utils/portUtils';
 import { Ship, Search, ExternalLink, Copy, Check, MapPin, Anchor, Container } from 'lucide-react';
 
 export const TrackingHubPage: React.FC = () => {
@@ -19,7 +20,7 @@ export const TrackingHubPage: React.FC = () => {
       (s.vesselName || '').toLowerCase().includes(q) ||
       (s.shipperName || '').toLowerCase().includes(q) ||
       (s.containers || []).some(c => c.containerNumber.toLowerCase().includes(q));
-    const matchStatus = statusFilter === 'all' || s.status === statusFilter;
+    const matchStatus = statusFilter === 'all' || deriveTrackingStatus(s) === statusFilter;
     return matchSearch && matchStatus;
   });
 
@@ -121,11 +122,14 @@ export const TrackingHubPage: React.FC = () => {
                       <MapPin className="w-3 h-3 text-[#E88B2A]" />
                       <span>{s.polCode} → {s.podCode}</span>
                     </div>
-                    <span className="text-[10px] text-[#A8A299] block">{s.polName} to {s.podName}</span>
+                    <span className="text-[10px] text-[#A8A299] block">
+                      {getPortDisplayName(s.polName, s.polCode)} → {getPortDisplayName(s.podName, s.podCode)}
+                    </span>
                   </td>
                   <td className="p-3 font-mono font-semibold">
                     {(() => {
-                      const etaInfo = formatEtaDisplay(s.eta, s.status, s.actualArrival);
+                      const derivedStatus = deriveTrackingStatus(s);
+                      const etaInfo = formatEtaDisplay(s.eta, derivedStatus, s.actualArrival);
                       return (
                         <span className={etaInfo.passed ? 'text-amber-400 text-[11px]' : 'text-emerald-400'}>
                           {etaInfo.text}
@@ -134,7 +138,10 @@ export const TrackingHubPage: React.FC = () => {
                     })()}
                   </td>
                   <td className="p-3">
-                    <StatusPill status={s.status} size="sm" pulse={s.status === 'on_vessel'} />
+                    {(() => {
+                      const derivedStatus = deriveTrackingStatus(s);
+                      return <StatusPill status={derivedStatus} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />;
+                    })()}
                   </td>
                   <td className="p-3 text-right">
                     <div className="flex items-center justify-end gap-1.5">

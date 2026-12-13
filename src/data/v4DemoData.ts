@@ -17,7 +17,7 @@ import {
   ContainerRepositioningJob,
   EirRecord
 } from '../types/v4Types';
-import { addDaysFormatted, getSystemDate } from '../utils/systemClock';
+import { addDays, addDaysFormatted, formatDateDMY, getSystemDate } from '../utils/systemClock';
 
 const sysDate = getSystemDate();
 
@@ -52,8 +52,8 @@ export const MOCK_EGM_FILINGS: EgmFiling[] = [
     carrierName: 'Mediterranean Shipping Company (MSC)',
     pol: 'Mundra (INMUN)',
     pod: 'Hamburg (DEHAM)',
-    sailedDate: '14-10-2026',
-    filingDeadline: '21-10-2026',
+    sailedDate: formatDateDMY(addDays(sysDate, -6)),
+    filingDeadline: formatDateDMY(addDays(sysDate, 1)),
     hblCount: 18,
     containerCount: 28,
     totalGrossWtKg: 580000,

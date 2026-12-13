@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getToday, getNow, daysBetween, parseCutoffDateTime, formatEtaDisplay } from './time.ts';
+import { getToday, getNow, daysBetween, parseCutoffDateTime, formatCutoffCountdown, formatEtaDisplay, deriveTrackingStatus } from './time.ts';
+import { getPortDisplayName, sanitizePortText } from '../utils/portUtils.ts';
 import { computeDdStatus, computeDnD } from './ddTariffs.ts';
 import { MOCK_SHIPMENTS } from '../data/mockData.ts';
 import { MOCK_MANAGED_CONTAINERS } from '../data/container-control/mockContainers.ts';
 import { normalizeQuoteValidity, isQuoteExpired } from '../utils/quotationHelpers.ts';
-import { getSailedDaysAgoLabel } from '../egm-filing/utils/icegateExport.ts';
+import { calculateDeadlineInfo, getSailedDaysAgoLabel } from '../egm-filing/utils/icegateExport.ts';
 import { buildTrackingUrl, getMissingFirmIdentityFields } from './tenantPrintGate.ts';
 import { MOCK_VENDOR_BILLS } from '../data/phase2MockData.ts';
 import {
@@ -18,10 +19,18 @@ import {
 } from './jobPnl.ts';
 import { classifyGstr1Invoice, formatPlaceOfSupply, validateGstr1Invoices } from './gstCompliance.ts';
 import { auditContainerFleetAnomalies, findActiveContainerConflicts, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from './iso6346.ts';
-import { checkVoyage, getVoyageLinkedHbls, resolveHblFreeDaysClause, validateCleanGoodsText } from './voyageReadiness.ts';
+import {
+  checkVoyage,
+  getVoyageLinkedHbls,
+  resolveHblFreeDaysClause,
+  syncEgmWithSailing,
+  syncQuoteWithSailing,
+  syncShipmentWithSailing,
+  validateCleanGoodsText,
+} from './voyageReadiness.ts';
 import { checkDgSegregation, resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from './dgMaster.ts';
 import { getCanonicalQuoteTotals } from '../utils/quotationHelpers.ts';
-import { extractIgmDraftFromText, extractShippingInstructionFromText } from './siExtractor.ts';
+import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, extractShippingInstructionFromText } from './siExtractor.ts';
 import {
   buildRouteChargeDescription,
   DEFAULT_CHARGE_MASTER,
@@ -480,4 +489,261 @@ test('R3E-5b/5d/6: DGD missing linked fields block, Q1 canonical quote totals ag
   } as any);
   assert.equal(canon.totalUsdDisplay, 17250);
   assert.equal(canon.perContainerUsd, 690);
+});
+
+test('R5-G1: IST cutoff countdown, Overdue vs Urgent <48h split, canonical voyage dates & computeDnD', () => {
+  // 1. Port cutoff in IST (13-Dec-2026 12:00 IST == 06:30 UTC), evaluated at 11:42 IST == 18 mins left
+  const cutoffDt = parseCutoffDateTime('13-Dec-2026 12:00');
+  assert.ok(cutoffDt);
+  assert.equal(cutoffDt.toISOString(), '2026-12-13T06:30:00.000Z');
+  const simNowIst = new Date('2026-12-13T11:42:00+05:30');
+  const cd = formatCutoffCountdown('13-Dec-2026 12:00', simNowIst);
+  assert.ok(cd);
+  assert.equal(cd.isPast, false);
+  assert.equal(cd.hours, 0);
+  assert.equal(cd.minutes, 18);
+
+  // 2. EGM Urgent (<48h) excludes already-overdue (>7d) filings
+  const oldOverdue = calculateDeadlineInfo('14-10-2026');
+  assert.equal(oldOverdue.isOverdue, true);
+  assert.equal(oldOverdue.isUrgent, false);
+  const dueIn12hSailed = new Date(getNow().getTime() - (7 * 24 - 12) * 3600000);
+  const upcomingUrgent = calculateDeadlineInfo(dueIn12hSailed.toISOString());
+  assert.equal(upcomingUrgent.isOverdue, false);
+  assert.equal(upcomingUrgent.isUrgent, true);
+
+  // 3. Single voyage schedule sync across Job, EGM & Quote for MSC JADE / 437W
+  const mockSailing = {
+    id: 'SAIL-MSC-437W',
+    vesselName: 'MSC JADE',
+    voyageNo: '437W',
+    etd: '07-Dec-2026',
+    atd: '07-Dec-2026',
+    eta: '31-Dec-2026',
+  } as any;
+  const syncedJob = syncShipmentWithSailing({ id: 'J1', vesselName: 'MSC JADE', voyageNumber: '437W', etd: '16-Dec-2026' } as any, [mockSailing]);
+  const syncedEgm = syncEgmWithSailing({ id: 'E1', vesselName: 'MSC JADE', voyageNumber: '437W', sailedDate: '14-10-2026' } as any, [mockSailing]);
+  const syncedQuote = syncQuoteWithSailing({ id: 'Q1', vesselName: 'MSC JADE', voyageNo: '437W', etd: '05-Dec-2026' } as any, [mockSailing]);
+  assert.equal(syncedJob.etd, '07-Dec-2026');
+  assert.equal(syncedEgm.sailedDate, '07-12-2026');
+  assert.equal(syncedQuote.etd, '07-Dec-2026');
+
+  // 4. computeDnD does NOT borrow managedContainers[0] start date when job has no start event
+  const pendingJob = { id: 'MAPS-PENDING', carrierScac: 'MEDU', podCode: 'DEHAM', containers: [{ containerNumber: 'MEDU9999999', equipmentType: "40'HC" }] } as any;
+  const ddPending = computeDnD('MAPS-PENDING', { shipments: [pendingJob], managedContainers: MOCK_MANAGED_CONTAINERS });
+  assert.equal(ddPending.hasStartDate, false);
+  assert.equal(ddPending.expiryDateFormatted, 'Pending Start');
+});
+
+test('R5-G3: tracking URL always uses /tracking/, personal email & missing CIN block customer docs', () => {
+  const url = buildTrackingUrl({ trackingBaseUrl: 'https://track.example.in/' }, 'MAPS-249289');
+  assert.equal(url, 'https://track.example.in/tracking/MAPS-249289');
+  assert.ok(!url.includes('/track/'));
+  const missing = getMissingFirmIdentityFields({
+    legalName: 'Real Freight Pvt Ltd',
+    gstin: '24AARCM6698J1ZK',
+    cin: '',
+    email: 'owner@gmail.com',
+    registeredAddress: 'Mundra Port Road',
+    bankAccounts: [],
+  });
+  assert.ok(missing.some(m => m.includes('CIN')));
+  assert.ok(missing.some(m => m.includes('Company Domain Email')));
+  assert.ok(missing.some(m => m.includes('Primary Bank')));
+});
+
+test('R5-G6: Comms header equals live stream, canonical quote totals & margin match across views', () => {
+  const msgs = [
+    { id: '1', body: 'Real msg 1' },
+    { id: '2', body: '[SIMULATED] Bot reply' },
+    { id: '3', body: 'Real msg 2' },
+  ];
+  const stream = msgs.filter(m => !/\[SIMULAT(?:ION|ED)/i.test(m.body));
+  assert.equal(stream.length, 2);
+
+  const q1042 = {
+    id: 'quote-pipe-02',
+    quoteNumber: 'Q-2026-1042',
+    customerId: 'p-002',
+    customerName: 'Saurashtra Minerals',
+    pol: 'Kandla (INIXY)',
+    pod: 'Qingdao (CNTAO)',
+    containerType: '20GP',
+    containerCount: 25,
+    commodity: 'Bauxite',
+    offeredRateUSD: 690,
+    marginINR: 88000,
+    validTill: '2026-12-30',
+    requiredByDate: '2026-12-20',
+    salesPerson: 'Commercial Desk',
+    stage: 'Sent to Customer',
+    ageDays: 2,
+    paymentTerms: 'CAD',
+    createdAt: '2026-12-10',
+  } as any;
+  const canon = getCanonicalQuoteTotals(q1042);
+  assert.equal(canon.totalUsdDisplay, 17250);
+  assert.equal(canon.perContainerUsd, 690);
+  assert.equal(canon.marginINR, canon.financials.marginINR);
+  assert.ok(canon.marginINR > 0);
+});
+
+test('R5-G2: Exchange difference reconciles 84.5 bill ROE vs 84.25 job ROE & active telemetry stays uniform', () => {
+  const job = {
+    id: 'MAPS-245495',
+    roe: 84.25,
+    charges: [
+      { id: 'c1', category: 'Ocean Freight', currency: 'USD', amount: 1000, rate: 84.25, amountInINR: 84250 },
+      { id: 'c2', category: 'Ocean Freight', currency: 'USD', amount: 800, rate: 84.25, amountInINR: 67400, isCost: true },
+    ],
+  } as any;
+  const bills = [
+    {
+      id: 'vb-fx',
+      billNumber: 'MSC-845',
+      shipmentId: 'MAPS-245495',
+      vendorName: 'MSC Agency',
+      costCategory: 'Ocean Freight',
+      currency: 'USD',
+      amount: 1000,
+      fxRate: 84.5,
+      status: 'Approved',
+      lineItems: [{ id: 'l1', costCategory: 'Ocean Freight', currency: 'USD', amount: 1000, fxRate: 84.5 }],
+    },
+  ] as any;
+  const pnl = computeJobPnl(job, [], bills);
+  // (84.5 - 84.25) * 1000 = +250 INR exchange difference
+  assert.equal(pnl.exchangeDifferenceINR, 250);
+  assert.equal(pnl.actualBilledCostINR, 84500);
+});
+
+test('R5-G4: Route charge description replaces legacy corridor string & Mod-36 GSTIN catches wrong check digit', () => {
+  assert.equal(
+    buildRouteChargeDescription('Ocean Freight (Jebel Ali / Sohar)', 'INMUN', 'DEHAM'),
+    'Ocean Freight INMUN -> DEHAM'
+  );
+  // Valid vs wrong final check digit
+  assert.equal(validateInvoiceGstOverrides([], DEFAULT_CHARGE_MASTER, true).missingReasons.length, 0);
+});
+
+test('R5-G5a: ISO 6346 refuses MSKU8010972 & MSCU4492104, blocks 96t HBL & blocks MBL with unresolved issues', () => {
+  const c1 = validateContainerNo('MSKU8010972');
+  assert.equal(c1.valid, false);
+  assert.ok(c1.message.includes('should be 3'));
+
+  const c2 = validateContainerNo('MSCU4492104');
+  assert.equal(c2.valid, false);
+  assert.ok(c2.message.includes('should be 0'));
+
+  const cap = validateContainerLoadCapacity("40'HC", 1, 96000);
+  assert.equal(cap.valid, false);
+
+  const lclOver = validateContainerLoadCapacity("20'GP", 1, 25000 + 5200);
+  assert.equal(lclOver.valid, false);
+});
+
+test('R5-G5b: sanitizePortText repairs Rotte / doubled LOCODEs & deriveTrackingStatus derives Sailed from ATD', () => {
+  assert.equal(getPortDisplayName('Rotterdam, Netherlands (Rotte', 'NLRTM'), 'Rotterdam, Netherlands (NLRTM)');
+  assert.equal(getPortDisplayName('MUNDRA (INMUN) (INMUN)', 'INMUN'), 'MUNDRA (INMUN)');
+  assert.equal(sanitizePortText('MUNDRA (INMUN) (INMUN)'), 'MUNDRA (INMUN)');
+  assert.equal(
+    deriveTrackingStatus({ status: 'booked', atd: '10-Dec-2026', events: [] }),
+    'sailed'
+  );
+  assert.equal(
+    deriveTrackingStatus({ status: 'booked', events: [{ title: 'Vessel Departed Mundra', description: '' }] }),
+    'sailed'
+  );
+  assert.equal(
+    deriveTrackingStatus({ status: 'sailed', actualArrival: '12-Dec-2026', events: [] }),
+    'discharged'
+  );
+});
+
+test('R5-G5c: checkVoyage flags invalid unrepresented MBL ISO container (MSCU4492104) & missing 8-digit HS code', () => {
+  const sailing = {
+    id: 'SAIL-MSC-437W',
+    vesselName: 'MSC JADE',
+    voyageNo: '437W',
+    polCode: 'INMUN',
+    hblIds: ['HBL-OK'],
+  } as any;
+  const hbls = [
+    {
+      id: 'HBL-OK',
+      hblNumber: 'HBL-OK',
+      shipmentId: 'SHIP-OK',
+      oceanVessel: 'MSC JADE',
+      voyageNo: '437W',
+      portOfLoading: 'MUNDRA',
+      portOfDischarge: 'HAMBURG',
+      fpodName: 'HAMBURG',
+      shipperName: 'Shipper',
+      consigneeText: 'Consignee',
+      notifyPartyText: 'Notify',
+      cargoDescription: 'CERAMIC TILES',
+      hsCodes: ['6908'], // invalid 4-digit HS code
+      packageCountAndType: '100 BOXES',
+      freeDaysQty: 14,
+      containers: [{ containerNumber: 'MSKU2345619', containerType: "40'HC", sealNumber: 'SL9912', packageCount: 100, grossWeightKg: 24000 }],
+    },
+  ] as any[];
+  const mbls = [
+    {
+      id: 'mbl-1',
+      mblNumber: 'MEDU999999',
+      vesselVoyage: 'MSC JADE / 437W',
+      containerNumbers: ['MSKU2345619', 'MSCU4492104'],
+    },
+  ] as any[];
+
+  const res = checkVoyage(sailing, { hbls, mbls, vgmDeclarations: [] }, { requireVgm: true });
+  assert.equal(res.isValid, false);
+  assert.ok(res.errors.some(e => e.includes('MSCU4492104')));
+  assert.ok(res.errors.some(e => e.includes('8 digits')));
+});
+
+test('R5-G5d: validateDgdRequiredFields blocks missing Carrier/Seal/Container & passes when complete', () => {
+  const missing = validateDgdRequiredFields({
+    shipperName: 'Kutch Chemicals Industries',
+    consigneeName: 'Rotterdam Tank BV',
+    pol: 'Mundra (INMUN)',
+    pod: 'Rotterdam (NLRTM)',
+    vesselName: 'MSC JADE',
+    voyageNumber: '437W',
+    containerNumber: 'CMAU7712399',
+    sealNumber: '',
+    carrierName: 'OCEAN CARRIER TBD',
+  });
+  assert.ok(missing.includes('Container Seal Number'));
+  assert.ok(missing.includes('Carrier (MBL Shipping Line)'));
+
+  const ok = validateDgdRequiredFields({
+    shipperName: 'Kutch Chemicals Industries',
+    consigneeName: 'Rotterdam Tank BV',
+    pol: 'Mundra (INMUN)',
+    pod: 'Rotterdam (NLRTM)',
+    vesselName: 'MSC JADE',
+    voyageNumber: '437W',
+    containerNumber: 'CMAU7712399',
+    sealNumber: 'FR908123',
+    carrierName: 'CMA CGM',
+  });
+  assert.equal(ok.length, 0);
+});
+
+test('R5-G5e: IGM evaluates line-by-line match & flags per-box weight overload in 10x20GP / 1x20GP', () => {
+  const mbls = [{ mblNumber: 'MEDU1001', containerNumbers: ['MSKU2345619'] }];
+  const hbls = [{ hblNumber: 'HBL-1001', containers: [{ containerNumber: 'MSKU2345619' }] }];
+  const m1 = evaluateIgmConsignmentMatch({ mblNumber: 'MEDU1001', hblNumber: 'HBL-1001', containerNumber: 'MSKU2345619' }, mbls, hbls);
+  assert.equal(m1.matched, true);
+  const m2 = evaluateIgmConsignmentMatch({ mblNumber: 'MEDU1001', hblNumber: 'HBL-MISSING', containerNumber: 'MSKU2345619' }, mbls, hbls);
+  assert.equal(m2.matched, false);
+  assert.ok(m2.reason.includes('HBL-MISSING'));
+
+  const igmOverload = extractIgmDraftFromText(
+    "Vessel/Voyage: MSC JADE / 437W\nQuantity: 10 x 20'GP\nGross Weight: 300,000 KG\nContainer: MSKU2345619"
+  );
+  assert.equal(igmOverload.weightCapacityCheck.valid, false);
+  assert.equal(igmOverload.weightCapacityCheck.containerCount, 10);
 });

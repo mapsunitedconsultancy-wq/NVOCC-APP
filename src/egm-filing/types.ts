@@ -58,7 +58,8 @@ export interface EgmFiling {
   amendments: EgmAmendment[];
   hblList: string[]; // List of HBL Numbers included in this manifest
   consignments?: EgmConsignmentDetail[]; // Optional rich consignment details
-  isDeadlineUrgent: boolean; // < 48 hours remaining before 7-day penalty threshold
+  isDeadlineUrgent: boolean; // >0 and <=48 hours remaining before 7-day penalty threshold
+  isOverdue?: boolean; // already past 7-day penalty deadline (hoursRemaining <= 0)
   hoursRemaining: number;
 }
 

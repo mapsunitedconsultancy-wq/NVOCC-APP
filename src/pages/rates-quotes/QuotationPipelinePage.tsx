@@ -145,6 +145,10 @@ export const QuotationPipelinePage: React.FC = () => {
   // STEP 11: GENERATE QUOTE PDF (via PrintModal 'QUOTE' — zero internal margin)
   // ══════════════════════════════════════════════════════════════════════════
   const handleOpenQuotePdf = (quote: SalesQuotation) => {
+    if (isQuoteDiscountBlocked(quote)) {
+      showToast('error', 'Approval Required (Quote Discount > 10%)', `Generating Quote PDF for ${quote.quoteNumber} is blocked until approved in Approvals.`);
+      return;
+    }
     const matchedParty = parties.find(
       p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
     );
@@ -218,6 +222,10 @@ export const QuotationPipelinePage: React.FC = () => {
   // STEP 12: SEND VIA WHATSAPP & EMAIL DISPATCH
   // ══════════════════════════════════════════════════════════════════════════
   const openWhatsAppDispatch = (quote: SalesQuotation) => {
+    if (isQuoteDiscountBlocked(quote)) {
+      showToast('error', 'Approval Required (Quote Discount > 10%)', `Sending ${quote.quoteNumber} is blocked until approved in Approvals.`);
+      return;
+    }
     setWaModalQuote(quote);
     if (quote.stage === 'Quote Drafted') {
       updateSalesQuotation(quote.id, { stage: 'Sent to Customer' });
@@ -225,6 +233,10 @@ export const QuotationPipelinePage: React.FC = () => {
   };
 
   const openEmailDispatch = (quote: SalesQuotation) => {
+    if (isQuoteDiscountBlocked(quote)) {
+      showToast('error', 'Approval Required (Quote Discount > 10%)', `Emailing ${quote.quoteNumber} is blocked until approved in Approvals.`);
+      return;
+    }
     const matchedParty = parties.find(
       p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
     );
@@ -594,6 +606,9 @@ export const QuotationPipelinePage: React.FC = () => {
     };
 
     addSalesQuotation(newQ);
+    if (isQuoteDiscountBlocked(newQ)) {
+      showToast('warning', 'Approval Requested (Discount > 10%)', `${newQ.quoteNumber} logged in Approvals Queue — sending blocked until approved.`);
+    }
 
     // Section 4: Auto-create DG shipment stub when Hazardous cargo is flagged
     if (rfqHazardous) {
@@ -625,15 +640,15 @@ export const QuotationPipelinePage: React.FC = () => {
   };
 
   const isQuoteDiscountBlocked = (quote: SalesQuotation): boolean => {
-    if (isSuperAdmin || currentUser?.role === 'finance') return false;
-    const target = Number(quote.targetRateUSD || 0);
-    const offered = Number(quote.offeredRateUSD || 0);
-    const discountPct = target > 0 && offered < target ? ((target - offered) / target) * 100 : 0;
-    if (discountPct <= 10 && (quote.marginINR ?? 0) >= 0) return false;
     const isApproved = approvalRequests.some(
       r => r.entityType === 'QUOTE_DISCOUNT' && (r.entityId === quote.id || r.entityId === quote.quoteNumber) && r.status === 'Approved'
     );
     if (isApproved) return false;
+    const canon = getCanonicalQuoteTotals(quote);
+    const target = Number(quote.targetRateUSD || 0);
+    const offered = Number(quote.offeredRateUSD || 0);
+    const discountPct = target > 0 && offered < target ? ((target - offered) / target) * 100 : 0;
+    if (discountPct <= 10 && canon.marginINR >= 0) return false;
     const alreadyPending = approvalRequests.some(
       r => r.entityType === 'QUOTE_DISCOUNT' && (r.entityId === quote.id || r.entityId === quote.quoteNumber) && r.status === 'Pending'
     );
@@ -647,7 +662,7 @@ export const QuotationPipelinePage: React.FC = () => {
         requestedBy: `${currentUser.name} (${currentUser.role})`,
         requiredRole: 'finance',
         amountOrPercent: Math.round(discountPct * 10) / 10,
-        reason: `Offered $${offered} vs Target $${target} (${discountPct.toFixed(1)}% discount). Sending blocked pending Finance approval.`,
+        reason: `Offered $${offered} vs Target $${target} (${discountPct.toFixed(1)}% discount). Sending blocked pending approval.`,
       });
     }
     return true;
@@ -989,7 +1004,14 @@ export const QuotationPipelinePage: React.FC = () => {
                   {canViewMargin && (
                     <div>
                       <span className="text-[#A8A299] block text-[10px] uppercase">Est. Gross Margin</span>
-                      <strong className="font-mono text-[#E88B2A]">₹{(detailQuote.marginINR || 0).toLocaleString('en-IN')}</strong>
+                      {(() => {
+                        const canon = getCanonicalQuoteTotals(detailQuote);
+                        return (
+                          <strong className="font-mono text-[#E88B2A]">
+                            ₹{canon.marginINR.toLocaleString('en-IN')} ({canon.marginPct}%)
+                          </strong>
+                        );
+                      })()}
                     </div>
                   )}
                   <div>
@@ -1100,7 +1122,13 @@ export const QuotationPipelinePage: React.FC = () => {
                 users={users}
                 currentUser={currentUser}
                 firmDetails={firmDetails}
-                onSave={updates => updateSalesQuotation(detailQuote.id, updates)}
+                onSave={updates => {
+                  updateSalesQuotation(detailQuote.id, updates);
+                  const merged = { ...detailQuote, ...updates };
+                  if (isQuoteDiscountBlocked(merged)) {
+                    showToast('warning', 'Approval Requested (Discount > 10%)', `${merged.quoteNumber} logged in Approvals Queue — sending blocked until approved.`);
+                  }
+                }}
                 onShowToast={showToast}
               />
             )}

@@ -203,6 +203,7 @@ export interface IgmParsedDraft {
   iec: ExtractedFieldProvenance;
   sealNumber: ExtractedFieldProvenance;
   packageCount: ExtractedFieldProvenance;
+  equipmentSummary: ExtractedFieldProvenance;
   cargoDescription: ExtractedFieldProvenance;
   grossWeightKg: ExtractedFieldProvenance<number>;
   containers: Array<{
@@ -211,6 +212,63 @@ export interface IgmParsedDraft {
     isoMessage: string;
     expectedCheckDigit?: number;
   }>;
+  weightCapacityCheck: {
+    valid: boolean;
+    error?: string;
+    warning?: string;
+    containerCount: number;
+    equipmentType: string;
+  };
+}
+
+/**
+ * Line-by-line IGM match evaluator against MBL + HBL + Container master (IGM1).
+ */
+export function evaluateIgmConsignmentMatch(
+  consignment: { mblNumber?: string; hblNumber?: string; containerNumber?: string },
+  mbls: Array<{ mblNumber: string; containerNumbers?: string[] }>,
+  hbls: Array<{ hblNumber: string; containers?: Array<{ containerNumber: string }>; containerAndSeals?: string }>
+): {
+  matched: boolean;
+  matchedMbl: boolean;
+  matchedHbl: boolean;
+  matchedContainer: boolean;
+  reason: string;
+} {
+  const mblRef = (consignment.mblNumber || '').trim().toUpperCase();
+  const hblRef = (consignment.hblNumber || '').trim().toUpperCase();
+  const cntrRef = (consignment.containerNumber || '').trim().toUpperCase();
+
+  const mblObj = mblRef ? mbls.find(m => m.mblNumber.toUpperCase() === mblRef) : undefined;
+  const hblObj = hblRef ? hbls.find(h => h.hblNumber.toUpperCase() === hblRef) : undefined;
+  const matchedMbl = Boolean(mblObj);
+  const matchedHbl = Boolean(hblObj);
+
+  if (!matchedMbl) {
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: `MBL ${mblRef || '(blank)'} not in MBL Register` };
+  }
+  if (!matchedHbl) {
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: `HBL ${hblRef || '(blank)'} not in HBL Register` };
+  }
+  if (!cntrRef) {
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer: false, reason: 'Container number missing on IGM line' };
+  }
+  const cntrOnMbl = (mblObj!.containerNumbers || []).some(cn => cn.trim().toUpperCase() === cntrRef);
+  const cntrOnHbl =
+    (hblObj!.containers || []).some(hc => hc.containerNumber.trim().toUpperCase() === cntrRef) ||
+    (hblObj!.containerAndSeals || '').toUpperCase().includes(cntrRef);
+  const matchedContainer = cntrOnMbl && cntrOnHbl;
+
+  if (!cntrOnMbl && !cntrOnHbl) {
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer, reason: `Box ${cntrRef} absent from MBL & HBL` };
+  }
+  if (!cntrOnMbl) {
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer, reason: `Box ${cntrRef} not on MBL ${mblRef}` };
+  }
+  if (!cntrOnHbl) {
+    return { matched: false, matchedMbl, matchedHbl, matchedContainer, reason: `Box ${cntrRef} not on HBL ${hblRef}` };
+  }
+  return { matched: true, matchedMbl: true, matchedHbl: true, matchedContainer: true, reason: 'MBL + HBL + Container matched' };
 }
 
 export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
@@ -242,9 +300,22 @@ export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
   const cargoDescription = pickLine(raw, /(?:cargo|commodity)\s*[:\-]\s*([^|\r\n]+)/i, 90);
   const pkg = pickLine(raw, /(\d+\s*(?:DRUMS|BAGS|BOXES|CARTONS|PALLETS|BUNDLES|PKGS))/i, 88);
 
-  const wtMatch = raw.match(/([\d,]+)\s*KG/i);
+  let equipmentSummary = pickLine(raw, /(?:quantity|equipment|cntr\s*qty)\s*[:\-]\s*([^|\r\n]+)/i, 94);
+  if (!equipmentSummary.value) {
+    const eqInline = raw.match(/\b(\d+\s*x\s*(?:20|40|45)'?\s*(?:GP|HC|HQ|RF|OT|FR|Dry\s*Containers?|Reefer)?)\b/i);
+    if (eqInline) {
+      equipmentSummary = { value: eqInline[1].trim(), sourceSpan: eqInline[0].trim(), confidence: 91, inferred: false };
+    }
+  }
+
+  const wtMatch = raw.match(/([\d,]+(?:\.\d+)?)\s*(KG|KGS|MT|TONS?)\b/i);
   const grossWeightKg: ExtractedFieldProvenance<number> = wtMatch
-    ? { value: Number(wtMatch[1].replace(/,/g, '')), sourceSpan: wtMatch[0], confidence: 95, inferred: false }
+    ? (() => {
+        const num = Number(wtMatch[1].replace(/,/g, ''));
+        const unit = wtMatch[2].toUpperCase();
+        const kg = unit.startsWith('MT') || unit.startsWith('TON') ? Math.round(num * 1000) : Math.round(num);
+        return { value: kg, sourceSpan: wtMatch[0], confidence: 95, inferred: false };
+      })()
     : { value: 0, sourceSpan: '', confidence: 0, inferred: false };
 
   const cntrs = Array.from(new Set(raw.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/g) || [])).map(c => {
@@ -256,6 +327,11 @@ export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
       expectedCheckDigit: iso.expectedCheckDigit,
     };
   });
+
+  const qtyMatch = equipmentSummary.value.match(/(\d+)\s*x/i);
+  const parsedCount = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : Math.max(1, cntrs.length);
+  const inferredEqType = equipmentSummary.value.includes('20') || /\b20\s*(?:GP|FT|')/i.test(raw) ? "20'GP" : "40'HC";
+  const capRes = validateContainerLoadCapacity(inferredEqType, parsedCount, grossWeightKg.value || 0);
 
   return {
     vesselVoyage,
@@ -270,8 +346,16 @@ export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
     iec,
     sealNumber,
     packageCount: pkg,
+    equipmentSummary,
     cargoDescription,
     grossWeightKg,
     containers: cntrs,
+    weightCapacityCheck: {
+      valid: capRes.valid,
+      error: capRes.error,
+      warning: capRes.warning,
+      containerCount: parsedCount,
+      equipmentType: inferredEqType,
+    },
   };
 }

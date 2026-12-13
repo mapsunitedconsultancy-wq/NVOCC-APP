@@ -55,24 +55,102 @@ export function daysBetween(a: string | Date, b: string | Date): number {
  * Negative if `target` is already in the past.
  */
 export function hoursUntil(target: string | Date): number {
-  const dt = typeof target === 'string' ? parseStandardDate(target) : target;
+  const dt = typeof target === 'string' ? (parseCutoffDateTime(target) || parseStandardDate(target)) : target;
   if (isNaN(dt.getTime())) return 0;
   return Math.round((dt.getTime() - getNow().getTime()) / 3600000);
 }
 
+const CUTOFF_MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+
 /**
- * Parses cutoff strings like "DD Mon YYYY HH:MM", "YYYY-MM-DD HH:MM", "DD-MM-YYYY HH:MM", or date-only.
+ * Parses cutoff strings like "DD Mon YYYY HH:MM", "YYYY-MM-DD HH:MM", "DD-MMM HH:MM",
+ * or ISO timestamps. Naive stored dates/times are strictly anchored to Asia/Kolkata (+05:30),
+ * never browser-local or UTC.
  */
 export function parseCutoffDateTime(raw?: string): Date | null {
   const s = (raw || '').trim();
   if (!s) return null;
-  const timeMatch = s.match(/\b(\d{1,2}):(\d{2})\b/);
+
+  // 1. Explicit ISO timestamp with timezone offset ("Z" or ±HH:MM / ±HHMM)
+  if (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?(?:Z|[+-]\d{2}:?\d{2})$/i.test(s)) {
+    const dt = new Date(s);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const timeMatch = s.match(/\b(\d{1,2}):(\d{2})(?::(\d{2}))?\b/);
   const hh = timeMatch ? Math.min(23, Number(timeMatch[1])) : 17;
   const mm = timeMatch ? Math.min(59, Number(timeMatch[2])) : 0;
-  const datePart = s.replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/, '').trim();
-  const parsed = parseStandardDate(datePart || s);
-  if (isNaN(parsed.getTime())) return null;
-  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate(), hh, mm, 0, 0);
+  const ss = timeMatch?.[3] ? Math.min(59, Number(timeMatch[3])) : 0;
+  const datePart = s
+    .replace(/\b\d{1,2}:\d{2}(?::\d{2})?\b/, '')
+    .replace(/\b(?:IST|UTC|GMT)\b/gi, '')
+    .replace(/[T,]+/g, ' ')
+    .trim();
+
+  let year: number | null = null;
+  let monthIndex: number | null = null;
+  let day: number | null = null;
+
+  // Support "DD-MMM" or "DD MMM" without year (e.g., "13-Dec 12:00")
+  const shortMonthMatch = datePart.match(/^(\d{1,2})[-\s]([a-zA-Z]{3})$/);
+  if (shortMonthMatch) {
+    const mIdx = CUTOFF_MONTHS.indexOf(shortMonthMatch[2].toLowerCase());
+    if (mIdx >= 0) {
+      year = getToday().getFullYear();
+      monthIndex = mIdx;
+      day = parseInt(shortMonthMatch[1], 10);
+    }
+  }
+
+  if (year === null) {
+    const parsed = parseStandardDate(datePart || s);
+    if (!isNaN(parsed.getTime())) {
+      year = parsed.getFullYear();
+      monthIndex = parsed.getMonth();
+      day = parsed.getDate();
+    }
+  }
+
+  if (year === null || monthIndex === null || day === null) return null;
+  const iso = `${year}-${String(monthIndex + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}+05:30`;
+  const result = new Date(iso);
+  return isNaN(result.getTime()) ? null : result;
+}
+
+export function formatCutoffCountdown(
+  raw?: string,
+  now: Date = getNow()
+): {
+  dt: Date | null;
+  diffMs: number;
+  isPast: boolean;
+  isOverdue: boolean;
+  isUrgent48h: boolean;
+  days: number;
+  hours: number;
+  minutes: number;
+  critical: boolean;
+} | null {
+  const dt = parseCutoffDateTime(raw);
+  if (!dt) return null;
+  const diffMs = dt.getTime() - now.getTime();
+  const absMs = Math.abs(diffMs);
+  const totalMins = Math.floor(absMs / 60000);
+  const days = Math.floor(totalMins / (60 * 24));
+  const hours = Math.floor((totalMins % (60 * 24)) / 60);
+  const minutes = totalMins % 60;
+  const isPast = diffMs <= 0;
+  return {
+    dt,
+    diffMs,
+    isPast,
+    isOverdue: isPast,
+    isUrgent48h: !isPast && diffMs <= 48 * 3600000,
+    days,
+    hours,
+    minutes,
+    critical: isPast || diffMs <= 24 * 3600000,
+  };
 }
 
 /**
@@ -98,6 +176,30 @@ export function formatEtaDisplay(
     return { passed: false, arrived: true, text: actualArrival || eta };
   }
   return { passed: false, arrived: false, text: `Expected: ${eta}` };
+}
+
+/**
+ * Single source of truth for customer & operator tracking milestone status (T2).
+ * Never leaves a job showing "Booked" once an actual ATD departure, discharge,
+ * or delivery milestone has been recorded.
+ */
+export function deriveTrackingStatus(shipment: {
+  status: string;
+  atd?: string;
+  actualArrival?: string;
+  events?: Array<{ title: string; description?: string }>;
+}): string {
+  const customerEvents = (shipment.events || []).filter(
+    ev => !/quote|margin|buy cost|internal|profit/i.test(`${ev.title} ${ev.description || ''}`)
+  );
+  const hasDeliveredEvent = customerEvents.some(e => /deliver/i.test(e.title));
+  const hasDischargedEvent = Boolean(shipment.actualArrival && shipment.actualArrival.trim()) || customerEvents.some(e => /discharg|arrived/i.test(e.title));
+  const hasSailedEvent = Boolean(shipment.atd && shipment.atd.trim()) || customerEvents.some(e => /sailed|vessel departed|onboard|loaded on/i.test(e.title));
+
+  if (shipment.status === 'delivered' || hasDeliveredEvent) return 'delivered';
+  if (shipment.status === 'discharged' || hasDischargedEvent) return 'discharged';
+  if (hasSailedEvent && ['booked', 'at_cfs', 'customs_cleared', 'at_port'].includes(shipment.status)) return 'sailed';
+  return shipment.status;
 }
 
 export {

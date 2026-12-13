@@ -35,10 +35,10 @@ export const PORT_LOCODE_MAP: Record<string, string> = {
 export function sanitizePortText(raw?: string): string {
   let clean = (raw || '').trim();
   if (!clean) return '';
-  // Collapse duplicated trailing UN/LOCODE like "MUNDRA (INMUN) (INMUN)" or truncated "(ROTTE)"
+  // Collapse duplicated trailing UN/LOCODE like "MUNDRA (INMUN) (INMUN)" or truncated "(ROTTE" / "(ROTTE)"
   clean = clean
     .replace(/\(([A-Z]{5})\)\s*\(\1\)/gi, '($1)')
-    .replace(/\(\s*Rotte[a-z]*\s*\)/gi, '(NLRTM)')
+    .replace(/\(\s*Rotte[a-z]*\s*\)?/gi, '(NLRTM)')
     .replace(/\s{2,}/g, ' ')
     .trim();
   return clean;

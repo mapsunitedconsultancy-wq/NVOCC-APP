@@ -152,6 +152,7 @@ export interface JobPnlResult {
   plannedCostINR: number;
   actualBilledCostINR: number;
   effectiveCostINR: number;
+  exchangeDifferenceINR: number;
   marginINR: number;
   marginPercent: number;
   costSourceSummary: 'Actual' | 'Mixed' | 'Estimate';
@@ -295,6 +296,7 @@ export function computeJobPnl(
   const approvedBills = jobBills.filter(isApprovedVendorBill);
 
   const actualCostByHead: Record<string, number> = {};
+  let exchangeDifferenceINR = 0;
   for (const bill of approvedBills) {
     if (bill.lineItems && bill.lineItems.length > 0) {
       for (const li of bill.lineItems) {
@@ -307,12 +309,22 @@ export function computeJobPnl(
             ? Math.round(Number(li.amount || li.amountINR || 0))
             : Math.round(Number(li.amount || 0) * lineRoe);
         actualCostByHead[head] = (actualCostByHead[head] || 0) + lineINR;
+        if (ccy !== 'INR') {
+          const baseJobCcyRoe = ccy === 'USD' ? roe : getDefaultFxRate(ccy);
+          exchangeDifferenceINR += Math.round((lineRoe - baseJobCcyRoe) * Number(li.amount || 0));
+        }
       }
     } else {
       const head = bill.costCategory || 'Misc';
       touchHead(head);
       const billINR = getVendorBillBaseINR(bill, roe);
       actualCostByHead[head] = (actualCostByHead[head] || 0) + billINR;
+      const ccy = String(bill.currency || 'INR').toUpperCase();
+      if (ccy !== 'INR') {
+        const billRoe = getVendorBillLineRoe(ccy, undefined, bill.fxRate, roe);
+        const baseJobCcyRoe = ccy === 'USD' ? roe : getDefaultFxRate(ccy);
+        exchangeDifferenceINR += Math.round((billRoe - baseJobCcyRoe) * Number(bill.amount || 0));
+      }
     }
   }
 
@@ -388,6 +400,7 @@ export function computeJobPnl(
     plannedCostINR: plannedCostOut,
     actualBilledCostINR: totalActualBilledCost,
     effectiveCostINR: totalEffectiveCost,
+    exchangeDifferenceINR,
     marginINR,
     marginPercent,
     costSourceSummary,

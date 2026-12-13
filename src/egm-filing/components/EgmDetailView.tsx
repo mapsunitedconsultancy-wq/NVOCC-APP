@@ -58,11 +58,14 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
               >
                 {filing.status}
               </span>
-              {filing.isDeadlineUrgent && filing.status === 'Draft' && (
+              {filing.status === 'Draft' && filing.hoursRemaining <= 0 && (
                 <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-rose-950 text-rose-300 border border-rose-800 animate-pulse">
-                  {filing.hoursRemaining <= 0
-                    ? `Overdue by ${Math.max(1, Math.ceil(Math.abs(filing.hoursRemaining) / 24))} days`
-                    : `Urgent • ${filing.hoursRemaining}h Remaining`}
+                  Overdue by {Math.max(1, Math.ceil(Math.abs(filing.hoursRemaining) / 24))} days
+                </span>
+              )}
+              {filing.status === 'Draft' && filing.hoursRemaining > 0 && filing.isDeadlineUrgent && (
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800">
+                  Urgent • {filing.hoursRemaining}h Remaining
                 </span>
               )}
             </div>

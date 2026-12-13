@@ -420,7 +420,7 @@ export const ReportsPage: React.FC = () => {
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
-                Live Job Profitability &amp; Operating Margin ({pnlShipments.length} Active Shipments · {activeContainersCount} Containers)
+                Live Job Profitability &amp; Operating Margin ({activeShipmentsCount} Active Jobs · {activeContainersCount} Containers · {pnlShipments.length} Recognized)
               </span>
               <span className="text-[11px] text-[#A8A299]">
                 Unified Revenue vs Booked Vendor Bills / Estimated Cost (Excludes Cancelled)

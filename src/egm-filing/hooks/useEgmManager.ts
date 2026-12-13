@@ -1,11 +1,14 @@
 import { useState, useMemo, useEffect } from 'react';
 import { EgmFiling, EgmAmendment, EgmConsignmentDetail, NewManifestPayload } from '../types';
+import { Sailing } from '../../types';
+import { formatDateDMY } from '../../utils/systemClock';
 import { INITIAL_EGM_FILINGS, MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
 import { downloadIcegateCsv, calculateDeadlineInfo } from '../utils/icegateExport';
 
 export interface UseEgmManagerOptions {
   initialFilings?: EgmFiling[];
   initialConsignments?: Record<string, EgmConsignmentDetail>;
+  sailings?: Sailing[];
   currentUser?: { name: string; title: string };
   onToast?: (type: 'success' | 'error' | 'warning' | 'info', title: string, desc?: string) => void;
   onFilingsChange?: (filings: EgmFiling[]) => void;
@@ -15,6 +18,7 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
   const {
     initialFilings = INITIAL_EGM_FILINGS,
     initialConsignments = MOCK_EGM_CONSIGNMENTS,
+    sailings = [],
     currentUser = { name: 'Operations Officer', title: 'Senior Manifest Specialist' },
     onToast,
     onFilingsChange
@@ -28,21 +32,32 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
     }
   }, [options.initialFilings]);
 
-  // G1: Always compute EGM filing deadlines & urgency against live server/IST system clock
+  // G1: Always derive voyage ETD/ATD from vessel_voyages (`sailings`) when linked & evaluate deadline in IST
   const filings = useMemo(() => {
+    const norm = (v?: string) => (v || '').trim().toUpperCase();
     return rawFilings.map(f => {
+      const matchedSailing = sailings.find(
+        s => norm(s.vesselName) === norm(f.vesselName) && norm(s.voyageNo) === norm(f.voyageNumber)
+      );
+      const effectiveSailedDate =
+        matchedSailing && (matchedSailing.atd || matchedSailing.etd)
+          ? formatDateDMY(matchedSailing.atd || matchedSailing.etd)
+          : f.sailedDate;
+
       if (f.status !== 'Draft') {
-        return { ...f, hoursRemaining: 0, isDeadlineUrgent: false };
+        return { ...f, sailedDate: effectiveSailedDate, hoursRemaining: 0, isDeadlineUrgent: false, isOverdue: false };
       }
-      const liveDeadline = calculateDeadlineInfo(f.sailedDate);
+      const liveDeadline = calculateDeadlineInfo(effectiveSailedDate);
       return {
         ...f,
+        sailedDate: effectiveSailedDate,
         filingDeadline: liveDeadline.deadlineStr,
         hoursRemaining: liveDeadline.hoursRemaining,
         isDeadlineUrgent: liveDeadline.isUrgent,
+        isOverdue: liveDeadline.isOverdue,
       };
     });
-  }, [rawFilings]);
+  }, [rawFilings, sailings]);
 
   const setFilings = setRawFilings;
   const [consignments, setConsignments] = useState<Record<string, EgmConsignmentDetail>>(initialConsignments);
@@ -60,9 +75,16 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
     return filings.find(f => f.id === selectedFilingId) || null;
   }, [filings, selectedFilingId]);
 
-  // KPIs
+  // KPIs (Urgent <48h excludes already-overdue rows; Overdue tracked separately)
   const pendingCount = useMemo(() => filings.filter(f => f.status === 'Draft').length, [filings]);
-  const urgentCount = useMemo(() => filings.filter(f => f.status === 'Draft' && f.isDeadlineUrgent).length, [filings]);
+  const overdueCount = useMemo(
+    () => filings.filter(f => f.status === 'Draft' && f.hoursRemaining <= 0).length,
+    [filings]
+  );
+  const urgentCount = useMemo(
+    () => filings.filter(f => f.status === 'Draft' && f.hoursRemaining > 0 && f.hoursRemaining <= 48).length,
+    [filings]
+  );
   const filedCount = useMemo(() => filings.filter(f => f.status === 'Filed').length, [filings]);
   const amendedCount = useMemo(() => filings.filter(f => f.status === 'Amended').length, [filings]);
 
@@ -210,6 +232,7 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
     setSearchQuery,
     filteredFilings,
     pendingCount,
+    overdueCount,
     urgentCount,
     filedCount,
     amendedCount,

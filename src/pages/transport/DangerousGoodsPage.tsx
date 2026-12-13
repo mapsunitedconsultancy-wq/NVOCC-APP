@@ -36,10 +36,12 @@ export const DangerousGoodsPage: React.FC = () => {
     hbls,
     shipments,
     mbls,
+    managedContainers,
     parties,
     firmDetails,
     currentUser,
     createApprovalRequest,
+    approvalRequests,
     addAuditLog,
     showToast,
     setActivePrintDoc
@@ -87,10 +89,16 @@ export const DangerousGoodsPage: React.FC = () => {
     const consigneeParty = parties.find(
       p => p.id === linkedShip?.consigneeId || p.name.toUpperCase() === (linkedShip?.consigneeName || '').toUpperCase()
     );
-    const firstCntr = linkedHbl?.containers?.[0] || linkedShip?.containers?.[0];
-    const resolvedCntrNo = item.containerNumber || firstCntr?.containerNumber || '';
-    const resolvedCntrType = item.containerType || (firstCntr as any)?.containerType || (firstCntr as any)?.size || "20'GP";
-    const resolvedSeal = (firstCntr as any)?.sealNumber || '';
+    const allCntrs = [...(linkedHbl?.containers || []), ...(linkedShip?.containers || [])];
+    const matchedCntr = (item.containerNumber
+      ? allCntrs.find(c => c.containerNumber.toUpperCase() === item.containerNumber!.toUpperCase())
+      : undefined) || allCntrs[0];
+    const resolvedCntrNo = item.containerNumber || matchedCntr?.containerNumber || '';
+    const managedMatch = resolvedCntrNo
+      ? managedContainers.find(mc => mc.containerNumber.toUpperCase() === resolvedCntrNo.toUpperCase())
+      : undefined;
+    const resolvedCntrType = item.containerType || (matchedCntr as any)?.containerType || (matchedCntr as any)?.equipmentType || managedMatch?.equipmentType || '';
+    const resolvedSeal = (matchedCntr as any)?.sealNumber || managedMatch?.sealNumber || '';
     const resolvedCarrier =
       linkedMbl?.carrierName ||
       linkedShip?.carrierName ||
@@ -100,14 +108,14 @@ export const DangerousGoodsPage: React.FC = () => {
     return {
       ...item,
       shipperName: linkedHbl?.shipperName || linkedShip?.shipperName || shipperParty?.name || '',
-      shipperAddress: linkedHbl?.shipperAddress || shipperParty?.address || '',
+      shipperAddress: linkedHbl?.shipperAddress || linkedShip?.shipperAddress || shipperParty?.address || '',
       consigneeName: linkedShip?.consigneeName || linkedHbl?.consigneeText?.split('\n')[0] || consigneeParty?.name || '',
-      consigneeAddress: linkedHbl?.consigneeText || consigneeParty?.address || '',
+      consigneeAddress: linkedShip?.consigneeAddress || linkedHbl?.consigneeText || consigneeParty?.address || '',
       carrierName: resolvedCarrier,
       pol: linkedHbl ? getPortDisplayName(linkedHbl.portOfLoading, linkedHbl.polCode) : linkedShip ? getPortDisplayName(linkedShip.polName, linkedShip.polCode) : '',
       pod: linkedHbl ? getPortDisplayName(linkedHbl.portOfDischarge, linkedHbl.podCode) : linkedShip ? getPortDisplayName(linkedShip.podName, linkedShip.podCode) : '',
-      vesselName: linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || '',
-      voyageNumber: linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || '',
+      vesselName: linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || item.vesselName || '',
+      voyageNumber: linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || item.voyageNo || '',
       containerNumber: resolvedCntrNo,
       containerType: resolvedCntrType,
       sealNumber: resolvedSeal,
@@ -189,8 +197,8 @@ export const DangerousGoodsPage: React.FC = () => {
     }
     const newDg: DangerousGoodsItem = {
       id: 'dg-' + Date.now(),
-      shipmentId: linkedHbl?.shipmentId || '',
-      hblNumber: hblNumber.trim() || linkedHbl?.hblNumber || '',
+      shipmentId: linkedShip?.id || linkedHbl?.shipmentId || '',
+      hblNumber: linkedHbl?.hblNumber || hblNumber.trim(),
       containerNumber: containerNumber.trim().toUpperCase() || undefined,
       containerType,
       unNumber: cleanUn,
@@ -420,17 +428,36 @@ export const DangerousGoodsPage: React.FC = () => {
                     <td className="p-3.5 text-right space-x-1.5 whitespace-nowrap">
                       <button
                         onClick={() => {
-                          if (!item.carrierApprovalRef) {
+                          const dgApproved = approvalRequests.some(
+                            a => a.entityType === 'DG_RELEASE' && a.status === 'Approved' && (a.entityId === item.id || a.entityReference === item.hblNumber)
+                          );
+                          if (!item.carrierApprovalRef && !dgApproved) {
+                            const alreadyPending = approvalRequests.some(
+                              a => a.entityType === 'DG_RELEASE' && a.status === 'Pending' && (a.entityId === item.id || a.entityReference === item.hblNumber)
+                            );
+                            if (!alreadyPending) {
+                              createApprovalRequest({
+                                ruleId: 'rule-05',
+                                ruleTitle: 'DG Hazmat Cargo Release Approval',
+                                entityType: 'DG_RELEASE',
+                                entityId: item.id,
+                                entityReference: item.hblNumber || item.unNumber,
+                                requestedBy: `${currentUser.name} (${currentUser.role})`,
+                                requiredRole: 'operations',
+                                amountOrPercent: item.grossWeightKg || 0,
+                                reason: `DG cargo ${item.unNumber} (${item.imdgClass}) requires carrier line approval reference or authorized release before vessel loading.`,
+                              });
+                            }
                             showToast(
                               'error',
-                              'Loading Gate Blocked!',
-                              `Carrier approval reference missing for ${item.unNumber}. Cargo cannot be loaded onto vessel until approval reference is recorded.`
+                              'Loading Gate Blocked! Approval Requested',
+                              `Carrier approval missing for ${item.unNumber}. Logged DG_RELEASE approval request — blocked until approved.`
                             );
                           } else {
                             showToast(
                               'success',
                               'Carrier Approval Verified',
-                              `Ref: ${item.carrierApprovalRef}. Container authorized for vessel loading.`
+                              `${item.carrierApprovalRef ? `Ref: ${item.carrierApprovalRef}` : 'DG_RELEASE approved'}. Container authorized for vessel loading.`
                             );
                           }
                         }}

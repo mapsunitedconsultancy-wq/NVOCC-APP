@@ -17,6 +17,7 @@ import { computeDnD } from '../../lib/ddTariffs';
 import { daysBetween, getToday } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { buildRouteChargeDescription } from '../../utils/invoiceUtils';
 import {
   ArrowLeft,
   Ship,
@@ -162,6 +163,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     }
 
     // 2. Export SOLAS VGM Gate (VGM1): Block Gate-In (at_port) & Vessel Loading without Acknowledged VGM unless override reason is logged
+    let vgmOverrideReasonText: string | undefined;
     if (!isImport && (newStatus === 'at_port' || newStatus === 'loaded' || newStatus === 'on_vessel')) {
       const missingVgmContainers = (shipment.containers || []).filter(c => {
         const filing = vgmDeclarations.find(
@@ -179,11 +181,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           showToast('error', 'Gate-In / Loading Blocked — Acknowledged VGM Required', `Acknowledged VGM required for: ${missingList}`);
           return;
         }
+        vgmOverrideReasonText = overrideReason.trim();
         addAuditLog(
           'GATE_IN_VGM_OVERRIDE',
           'Shipments',
           shipment.id,
-          `Stage -> ${newStatus} with VGM override (${missingList}): ${overrideReason.trim()}`
+          `Stage [${shipment.status} -> ${newStatus}] with VGM override (${missingList}): ${vgmOverrideReasonText}`
         );
       }
     }
@@ -211,10 +214,14 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     }
 
     setLeoAlert(null);
-    updateShipment(shipment.id, {
-      status: newStatus as any,
-      statusLabel: stages.find(s => s.key === newStatus)?.label || newStatus
-    });
+    updateShipment(
+      shipment.id,
+      {
+        status: newStatus as any,
+        statusLabel: stages.find(s => s.key === newStatus)?.label || newStatus
+      },
+      vgmOverrideReasonText ? { vgmOverrideReason: vgmOverrideReasonText } : undefined
+    );
     showToast('success', 'Stage Advanced', `Shipment status updated to ${newStatus.toUpperCase()}`);
   };
 
@@ -796,7 +803,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {/* Widget 1: Live D&D Meter (Single Canonical Source computeDnD -> dd_tariffs) */}
             {(() => {
-              const dd = computeDnD(shipment.id, { shipments, managedContainers });
+              const dd = computeDnD(shipment.id, {
+                shipments,
+                managedContainers,
+                freeDaysOverride: shipment.freeDaysQty || shipment.containers?.[0]?.freeTimeDays,
+              });
               return (
                 <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-4 bg-gradient-to-br from-[#0F1D33] to-amber-950/20 shadow-sm">
                   <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
@@ -864,6 +875,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 </span>
                 {(() => {
                   const st = shipment.status;
+                  const hasGateIn = Boolean(shipment.cfsGateInDate && String(shipment.cfsGateInDate).trim());
                   let badgeLabel = 'Pending Gate-In';
                   let badgeClass = 'bg-[#16263F] text-[#A8A299] border-[#26395A]';
                   if (st === 'delivered') {
@@ -875,9 +887,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   } else if (st === 'sailed' || st === 'on_vessel' || st === 'loaded' || st === 'transhipment') {
                     badgeLabel = 'Sailed / In Transit';
                     badgeClass = 'bg-sky-950 text-sky-400 border-sky-800';
-                  } else if (st === 'customs_cleared' || st === 'at_port' || st === 'at_cfs' || Boolean(shipment.eirNumber || shipment.cfsGateInDate)) {
+                  } else if (hasGateIn) {
                     badgeLabel = 'Gate-In Recorded';
                     badgeClass = 'bg-emerald-950 text-emerald-400 border-emerald-800';
+                  } else if (st === 'customs_cleared') {
+                    badgeLabel = 'Customs Cleared (Gate-In Pending)';
+                    badgeClass = 'bg-amber-950 text-amber-300 border-amber-800';
                   }
                   return (
                     <span className={`px-1.5 py-0.2 rounded text-[10px] font-bold border ${badgeClass}`}>
@@ -967,6 +982,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <tbody className="divide-y divide-[#1C2D4A]">
                   {shipment.containers.map(c => {
                     const check = validateISO6346(c.containerNumber);
+                    const rowDd = computeDnD(shipment.id, {
+                      shipments,
+                      managedContainers,
+                      equipmentType: c.equipmentType,
+                      freeDaysOverride: shipment.freeDaysQty || c.freeTimeDays,
+                    });
                     return (
                       <tr key={c.id} className="hover:bg-[#16263F]/40 font-mono">
                         <td className="p-3 font-bold text-[#E88B2A]">
@@ -981,8 +1002,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                         <td className="p-3 text-slate-300">{c.sealNumber}</td>
                         <td className="p-3 text-emerald-400 font-bold">{c.vgmWeight ? `${c.vgmWeight.toLocaleString('en-IN')} KG` : 'Pending'}</td>
                         <td className="p-3 font-sans text-slate-300">{c.currentLocation}</td>
-                        <td className="p-3 font-sans text-rose-300">{c.freeTimeExpiry} ({c.freeTimeDays}d)</td>
-                        <td className="p-3 text-right font-bold text-slate-200">{formatINR(c.demurragePerDay)}</td>
+                        <td className="p-3 font-sans text-rose-300">{rowDd.expiryDateFormatted} ({rowDd.freeDays}d)</td>
+                        <td className="p-3 text-right font-bold text-slate-200">{formatINR(rowDd.currentDailyRateINR)}</td>
                       </tr>
                     );
                   })}
@@ -1274,6 +1295,17 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   );
                 })}
               </div>
+              {(unifiedPnl.exchangeDifferenceINR !== 0 || jobBills.some(b => String(b.currency || 'INR').toUpperCase() !== 'INR')) && (
+                <div className="pt-2 border-t border-[#26395A] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+                  <span className="text-[#A8A299] font-sans">
+                    Exchange Difference — sum of <code className="text-sky-300">(Bill ROE − Job ROE ₹{unifiedPnl.roe.toFixed(2)}) × FCY</code>
+                  </span>
+                  <span className={`font-bold ${unifiedPnl.exchangeDifferenceINR > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>
+                    {unifiedPnl.exchangeDifferenceINR >= 0 ? '+' : ''}
+                    {formatINR(unifiedPnl.exchangeDifferenceINR)}
+                  </span>
+                </div>
+              )}
             </div>
           )}
 
@@ -1342,7 +1374,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 const liveInr = isUsd ? Math.round(chg.amount * effRoe) : chg.amountInINR;
                 return (
                 <tr key={chg.id} className="hover:bg-[#16263F]/40">
-                  <td className="p-3 font-sans font-medium text-[#F4EFE6]">{chg.chargeName}</td>
+                  <td className="p-3 font-sans font-medium text-[#F4EFE6]">
+                    {chg.category === 'Ocean Freight' || /jebel\s*ali\s*\/\s*sohar/i.test(chg.chargeName)
+                      ? buildRouteChargeDescription(chg.chargeName, shipment.polCode, shipment.podCode)
+                      : chg.chargeName}
+                  </td>
                   <td className="p-3 font-sans text-zinc-400">{chg.category}</td>
                   <td className="p-3">{chg.currency}</td>
                   <td className="p-3 text-right font-bold text-[#F4EFE6]">{chg.amount.toLocaleString()}</td>
@@ -1460,7 +1496,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               timestamp: log.timestamp,
               user: log.user,
               actionType: log.action || log.module || 'System',
-              details: `${log.action}: ${log.details}`,
+              details: `${log.action}: ${log.details}${(log.oldValue || log.newValue) ? ` [${log.oldValue || '—'} → ${log.newValue || '—'}]` : ''}`,
             })),
           ...(shipment.events || []).map(ev => ({
             id: `ev-aud-${ev.id}`,

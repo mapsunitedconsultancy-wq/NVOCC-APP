@@ -533,19 +533,35 @@ export const ShippingInstructionsPage: React.FC = () => {
                     </div>
                   )}
 
-                  {extractionReport[selectedSi.id] && (
-                    <div className="bg-[#0A1628] p-2.5 rounded-lg border border-[#26395A] space-y-1 text-[10px]">
-                      <span className="font-bold text-sky-400 uppercase block">Source Extraction Provenance</span>
-                      {Object.entries(extractionReport[selectedSi.id].fields)
-                        .filter(([, f]) => f.value)
-                        .map(([k, f]) => (
-                          <div key={k} className="flex justify-between gap-2 font-mono text-zinc-300">
-                            <span>{k}: <strong className="text-emerald-300">{String(f.value)}</strong></span>
-                            <span className="text-zinc-500">"{f.sourceSpan}" ({f.confidence}%)</span>
+                  {(() => {
+                    const activeReport = extractionReport[selectedSi.id] || extractShippingInstructionFromText(selectedSi.rawContent || '');
+                    const badCntrs = activeReport.containers.filter(c => !c.isoValid);
+                    return (
+                      <div className="space-y-2">
+                        {!activeReport.weightCapacityCheck.valid && activeReport.weightCapacityCheck.error && (
+                          <div className="bg-rose-950/60 border border-rose-700 rounded-lg p-2.5 text-[11px] text-rose-200 font-semibold">
+                            Per-Box Payload Overload Warning (SI1): {activeReport.weightCapacityCheck.error}
                           </div>
-                        ))}
-                    </div>
-                  )}
+                        )}
+                        {badCntrs.length > 0 && (
+                          <div className="bg-rose-950/60 border border-rose-700 rounded-lg p-2.5 text-[11px] text-rose-200 font-mono">
+                            ISO 6346 Check-Digit Issue: {badCntrs.map(c => `${c.containerNumber} (${c.isoMessage})`).join(' | ')}
+                          </div>
+                        )}
+                        <div className="bg-[#0A1628] p-2.5 rounded-lg border border-[#26395A] space-y-1 text-[10px]">
+                          <span className="font-bold text-sky-400 uppercase block">Source Extraction Provenance</span>
+                          {Object.entries(activeReport.fields)
+                            .filter(([, f]) => f.value)
+                            .map(([k, f]) => (
+                              <div key={k} className="flex justify-between gap-2 font-mono text-zinc-300">
+                                <span>{k}: <strong className="text-emerald-300">{String(f.value)}</strong></span>
+                                <span className="text-zinc-500">"{f.sourceSpan}" ({f.confidence}%)</span>
+                              </div>
+                            ))}
+                        </div>
+                      </div>
+                    );
+                  })()}
 
                   {selectedSi.parsedData.containers && selectedSi.parsedData.containers.length > 0 && (
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">

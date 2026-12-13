@@ -242,6 +242,7 @@ export function computeDdStatus(params: {
 export interface UnifiedDnDResult extends DdStatusSummary {
   jobId: string;
   containerNumber: string;
+  hasStartDate: boolean;
   elapsedDays: number;
   expiredDays: number;
   daysLeft: number;
@@ -253,9 +254,10 @@ export interface UnifiedDnDResult extends DdStatusSummary {
 }
 
 /**
- * Single Source of Truth for Demurrage & Detention across Job Detail & Container Control (Round 3 Item 7).
- * - Reads freeDays & slab rates strictly from DD_TARIFFS.
- * - Reads start date from gateOutDate (Import) / emptyPickupDate (Export), falling back cleanly to freeTimeStart/cfsGateInDate/eta/etd.
+ * Single Source of Truth for Demurrage & Detention across Job Detail & Container Control.
+ * - Reads freeDays & slab rates strictly from DD_TARIFFS (or job freeDaysOverride).
+ * - Matches managed container strictly by shipmentId or containerNumber (never borrows another job's container).
+ * - Free-time start = real gate-out / discharge / empty pick-up date, never job createdDate or artificial today fallback.
  */
 export function computeDnD(
   jobId: string,
@@ -273,20 +275,28 @@ export function computeDnD(
 ): UnifiedDnDResult {
   const cleanId = (jobId || '').trim().toUpperCase();
   const job = (context?.shipments || []).find(s => s.id.toUpperCase() === cleanId);
-  const cntr = (context?.managedContainers || []).find(
-    c => (c.shipmentId || '').toUpperCase() === cleanId
-  ) || context?.managedContainers?.[0];
-
   const primaryJobCntr = job?.containers?.[0];
+  const jobBoxSet = new Set((job?.containers || []).map(c => (c.containerNumber || '').trim().toUpperCase()).filter(Boolean));
+  const cntr = (context?.managedContainers || []).find(
+    c =>
+      (c.shipmentId || '').trim().toUpperCase() === cleanId ||
+      jobBoxSet.has((c.containerNumber || '').trim().toUpperCase())
+  );
+
   const lineOrScac = context?.lineOrScac || job?.carrierScac || job?.carrierName || cntr?.carrierScac || cntr?.carrierName || 'DEFAULT';
   const portCode = context?.portCode || job?.podCode || job?.polCode || 'DEFAULT';
   const equipmentType = context?.equipmentType || primaryJobCntr?.equipmentType || cntr?.equipmentType || "40'HC";
 
   const tariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
-  const freeDays =
+  const explicitFreeDays =
     context?.freeDaysOverride && context.freeDaysOverride > 0
       ? context.freeDaysOverride
-      : tariff.freeDays;
+      : job?.freeDaysQty && job.freeDaysQty > 0
+      ? job.freeDaysQty
+      : primaryJobCntr?.freeTimeDays && primaryJobCntr.freeTimeDays > 0
+      ? primaryJobCntr.freeTimeDays
+      : undefined;
+  const freeDays = explicitFreeDays ?? tariff.freeDays;
 
   const firstPaid = tariff.slabs.find(s => s.rateINRPerDay > 0) || { rateINRPerDay: 3500 };
   const secondPaid = tariff.slabs.filter(s => s.rateINRPerDay > 0)[1] || { rateINRPerDay: firstPaid.rateINRPerDay * 2 };
@@ -304,16 +314,49 @@ export function computeDnD(
   );
 
   const today = getToday();
+  const isImportOrDischarged = Boolean(
+    job?.jobType === 'Import' ||
+    cntr?.direction === 'Import' ||
+    job?.status === 'discharged' ||
+    job?.status === 'destination_cfs'
+  );
   const resolvedStartRaw =
     context?.startDate ||
-    (job?.jobType === 'Import' || cntr?.direction === 'Import'
-      ? (job?.gateOutDate || cntr?.freeTimeStart || job?.cfsGateInDate || job?.eta || cntr?.cfsEntryDate || job?.etd)
-      : (job?.emptyPickupDate || primaryJobCntr?.freeTimeStart || cntr?.freeTimeStart || job?.cfsGateInDate || job?.etd));
+    (isImportOrDischarged
+      ? (job?.gateOutDate || (job as any)?.dischargeDate || (job as any)?.actualArrival || job?.eta || job?.cfsGateInDate || cntr?.cfsEntryDate || cntr?.freeTimeStart)
+      : (job?.emptyPickupDate || job?.gateOutDate || primaryJobCntr?.freeTimeStart || cntr?.freeTimeStart || job?.cfsGateInDate || job?.etd));
 
-  let start = resolvedStartRaw ? parseStandardDate(resolvedStartRaw) : null;
-  if (!start || isNaN(start.getTime())) {
-    start = today;
+  const parsedStart = resolvedStartRaw ? parseStandardDate(resolvedStartRaw) : null;
+  const hasStartDate = Boolean((parsedStart && !isNaN(parsedStart.getTime())) || context?.totalDaysOverride !== undefined);
+
+  if (!hasStartDate) {
+    return {
+      jobId: job?.id || cntr?.shipmentId || jobId,
+      containerNumber: primaryJobCntr?.containerNumber || cntr?.containerNumber || '',
+      hasStartDate: false,
+      tariff,
+      freeDays,
+      startDateFormatted: 'Pending Event',
+      expiryDateFormatted: 'Pending Start',
+      expiryDateISO: '',
+      daysRemaining: freeDays,
+      daysLeft: freeDays,
+      elapsedDays: 0,
+      expiredDays: 0,
+      hoursRemaining: freeDays * 24,
+      isClosed,
+      status: 'SAFE',
+      riskLevel: 'Safe',
+      badgeText: isClosed ? '🟢 CLOSED' : '🟢 PENDING START',
+      statusText: isClosed ? 'Closed / Returned' : 'Awaiting Gate-Out / Discharge',
+      displayText: isClosed ? 'Completed / Returned' : 'Awaiting Gate-Out / Discharge',
+      currentDailyRateINR: firstPaid.rateINRPerDay,
+      accruedChargesINR: 0,
+      slabs,
+    };
   }
+
+  const start = parsedStart && !isNaN(parsedStart.getTime()) ? parsedStart : today;
   const expiry = new Date(start.getFullYear(), start.getMonth(), start.getDate() + freeDays);
 
   let daysRemaining: number;
@@ -382,6 +425,7 @@ export function computeDnD(
   return {
     jobId: job?.id || cntr?.shipmentId || jobId,
     containerNumber: primaryJobCntr?.containerNumber || cntr?.containerNumber || '',
+    hasStartDate: true,
     tariff,
     freeDays,
     startDateFormatted: formatDateStandard(start),

@@ -32,7 +32,8 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { daysBetween, getNow, getToday, parseCutoffDateTime } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, parseCutoffDateTime } from '../../lib/time';
+import { getFullPortLabel } from '../../utils/portUtils';
 import {
   getTimeOfDayGreeting,
   formatFullDate,
@@ -104,7 +105,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     activeContainersCount: activeBoxesCount,
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
-  const atRiskCount = shipments.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
+  const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   const pendingInvoices = invoices.filter(i => i.status === 'Issued' || i.status === 'Overdue');
   const pendingInvoicesTotal = pendingInvoices.reduce((sum, i) => sum + i.balanceDue, 0);
   const totalTeu = shipments.reduce((acc, s) => {
@@ -177,26 +178,20 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           { cutoffType: 'Doc Cutoff', raw: s.docCutoff },
         ];
         for (const d of defs) {
-          const dt = parseCutoffDateTime(d.raw);
-          if (!dt) continue;
-          const diffMs = dt.getTime() - nowMs;
-          const absMs = Math.abs(diffMs);
-          const totalMins = Math.floor(absMs / 60000);
-          const days = Math.floor(totalMins / (60 * 24));
-          const hours = Math.floor((totalMins % (60 * 24)) / 60);
-          const minutes = totalMins % 60;
+          const cd = formatCutoffCountdown(d.raw, new Date(nowMs));
+          if (!cd) continue;
           candidates.push({
             shipmentId: s.id,
             cutoffType: d.cutoffType,
             terminal: s.terminalBerth || s.cfsName || s.polName,
             vessel: `${s.vesselName}${s.voyageNumber ? ` / ${s.voyageNumber}` : ''}`,
             deadline: d.raw,
-            diffMs,
-            isPast: diffMs <= 0,
-            days,
-            hours,
-            minutes,
-            critical: diffMs <= 0 || diffMs <= 24 * 3600000,
+            diffMs: cd.diffMs,
+            isPast: cd.isPast,
+            days: cd.days,
+            hours: cd.hours,
+            minutes: cd.minutes,
+            critical: cd.critical,
           });
         }
       });
@@ -212,22 +207,20 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             { cutoffType: 'Doc Cutoff', raw: sal.docCutoff },
           ];
           for (const d of defs) {
-            const dt = parseCutoffDateTime(d.raw);
-            if (!dt) continue;
-            const diffMs = dt.getTime() - nowMs;
-            const totalMins = Math.floor(Math.abs(diffMs) / 60000);
+            const cd = formatCutoffCountdown(d.raw, new Date(nowMs));
+            if (!cd) continue;
             candidates.push({
               shipmentId: sal.id,
               cutoffType: d.cutoffType,
               terminal: sal.polName,
               vessel: `${sal.vesselName} / ${sal.voyageNo}`,
               deadline: d.raw,
-              diffMs,
-              isPast: diffMs <= 0,
-              days: Math.floor(totalMins / 1440),
-              hours: Math.floor((totalMins % 1440) / 60),
-              minutes: totalMins % 60,
-              critical: diffMs <= 0 || diffMs <= 24 * 3600000,
+              diffMs: cd.diffMs,
+              isPast: cd.isPast,
+              days: cd.days,
+              hours: cd.hours,
+              minutes: cd.minutes,
+              critical: cd.critical,
             });
           }
         });
@@ -243,7 +236,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     const laneMap = new Map<string, { lane: string; teu: number; revenue: number }>();
     shipments.filter(s => s.status !== 'cancelled').forEach(s => {
       const key = `${s.polCode || 'INMUN'} → ${s.podCode || 'POD'}`;
-      const label = `${s.polName.split(',')[0]} (${s.polCode}) → ${s.podName.split(',')[0]} (${s.podCode})`;
+      const label = `${getFullPortLabel(s.polName, s.polCode)} (${s.polCode}) → ${getFullPortLabel(s.podName, s.podCode)} (${s.podCode})`;
       const teu = (s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0);
       const rev = computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
       const cur = laneMap.get(key) || { lane: label, teu: 0, revenue: 0 };
@@ -690,7 +683,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           {/* Shipment Cards Grid — Full Height, Unclipped Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-3.5">
-            {displayedFeed.map((shipment, index) => {
+            {displayedFeed.map(shipment => {
               const carrierBadge = getCarrierBadge(shipment.carrierName);
               const shipperHealth = getShipperHealth(shipment.shipperName);
               const carrierRel = getCarrierReliability(shipment.carrierName);
@@ -698,10 +691,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               const jobPnl = computeJobPnl(shipment, invoices, vendorBills);
               const profitBadge = getProfitabilityBadge(jobPnl.marginINR, jobPnl.marginPercent);
 
-              // Shipment age simulator (Day 4/18, etc.)
-              const ageDay = 3 + (index % 12);
-              const totalDays = 18;
-              const progressPct = Math.min(100, Math.round((ageDay / totalDays) * 100));
+              // Journey Day computed strictly from actual departure (ATD) and IST getToday(); hidden if no ATD
+              const journey = (() => {
+                if (!shipment.atd || !String(shipment.atd).trim()) return null;
+                const rawElapsed = daysBetween(shipment.atd, getToday());
+                const spanFromDates = shipment.eta ? daysBetween(shipment.atd, shipment.eta) : 0;
+                const totalDays = spanFromDates > 0 ? spanFromDates : Math.max(1, shipment.transitDays || 18);
+                const dayNum = rawElapsed < 0 ? 0 : rawElapsed + 1;
+                const ageDay = shipment.status === 'delivered' ? totalDays : Math.min(dayNum, totalDays);
+                const progressPct = shipment.status === 'delivered'
+                  ? 100
+                  : Math.min(100, Math.max(0, Math.round((ageDay / totalDays) * 100)));
+                return { ageDay, totalDays, progressPct };
+              })();
 
               return (
                 <div
@@ -759,21 +761,23 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       </div>
                     </div>
 
-                    {/* Journey Progress Bar */}
-                    <div className="space-y-1">
-                      <div className="flex items-center justify-between text-[10px] text-[#A8A299]">
-                        <span>Journey Progress: <strong className="text-[#F4EFE6]">Day {ageDay}</strong> / {totalDays}</span>
-                        <span className="font-mono text-emerald-400 font-bold">{progressPct}%</span>
+                    {/* Journey Progress Bar (only shown when ATD is recorded) */}
+                    {journey && (
+                      <div className="space-y-1">
+                        <div className="flex items-center justify-between text-[10px] text-[#A8A299]">
+                          <span>Journey Progress: <strong className="text-[#F4EFE6]">Day {journey.ageDay}</strong> / {journey.totalDays}</span>
+                          <span className="font-mono text-emerald-400 font-bold">{journey.progressPct}%</span>
+                        </div>
+                        <div className="w-full bg-[#0F1D33] h-1.5 rounded-full overflow-hidden border border-[#26395A]">
+                          <div
+                            style={{ width: `${journey.progressPct}%` }}
+                            className={`h-full rounded-full transition-all ${
+                              shipment.status === 'delayed' ? 'bg-amber-500' : 'bg-gradient-to-r from-[#E88B2A] to-emerald-400'
+                            }`}
+                          ></div>
+                        </div>
                       </div>
-                      <div className="w-full bg-[#0F1D33] h-1.5 rounded-full overflow-hidden border border-[#26395A]">
-                        <div
-                          style={{ width: `${progressPct}%` }}
-                          className={`h-full rounded-full transition-all ${
-                            shipment.status === 'delayed' ? 'bg-amber-500' : 'bg-gradient-to-r from-[#E88B2A] to-emerald-400'
-                          }`}
-                        ></div>
-                      </div>
-                    </div>
+                    )}
 
                     {/* Scores, Margin & Doc Completeness */}
                     <div className={`grid grid-cols-1 ${canViewFinance ? 'sm:grid-cols-3' : 'sm:grid-cols-2'} gap-2 text-[10px]`}>
@@ -1123,7 +1127,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Shipments by Status
             </h3>
-            <p className="text-[10px] text-[#A8A299]">Live distribution of {shipments.length} active jobs</p>
+            <p className="text-[10px] text-[#A8A299]">Live distribution of {activeShipmentsCount} active jobs</p>
           </div>
 
           <div className="my-4 flex flex-wrap items-center justify-center gap-4">
@@ -1137,8 +1141,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 <circle cx="18" cy="18" r="14" fill="none" stroke="#E85A4F" strokeWidth="4" strokeDasharray="20 100" strokeDashoffset="-80" />
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
-                <span className="text-base font-bold font-mono text-[#F4EFE6]">{shipments.length}</span>
-                <span className="text-[8px] uppercase tracking-wider text-[#A8A299]">Jobs</span>
+                <span className="text-base font-bold font-mono text-[#F4EFE6]">{activeShipmentsCount}</span>
+                <span className="text-[8px] uppercase tracking-wider text-[#A8A299]">Active</span>
               </div>
             </div>
 

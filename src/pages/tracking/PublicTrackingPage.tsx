@@ -2,8 +2,8 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
-import { formatEtaDisplay } from '../../lib/time';
-import { getPortDisplayName } from '../../utils/portUtils';
+import { deriveTrackingStatus, formatEtaDisplay } from '../../lib/time';
+import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -125,14 +125,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
         const customerEvents = (shipment.events || []).filter(
           ev => !/quote|margin|buy cost|internal|profit/i.test(`${ev.title} ${ev.description}`)
         );
-        const hasDeliveredEvent = customerEvents.some(e => /deliver/i.test(e.title));
-        const hasDischargedEvent = customerEvents.some(e => /discharg|arrived/i.test(e.title));
-        const hasSailedEvent = Boolean(shipment.atd) || customerEvents.some(e => /sailed|vessel departed|onboard|loaded on/i.test(e.title));
-        const derivedStatus =
-          shipment.status === 'delivered' || hasDeliveredEvent ? 'delivered' :
-          shipment.status === 'discharged' || hasDischargedEvent ? 'discharged' :
-          hasSailedEvent && ['booked', 'at_cfs', 'customs_cleared', 'at_port'].includes(shipment.status) ? 'sailed' :
-          shipment.status;
+        const derivedStatus = deriveTrackingStatus(shipment);
 
         return (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-5 space-y-6 shadow-xl">
@@ -169,6 +162,11 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
             <div>
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Discharge</span>
               <p className="text-base font-bold text-sky-400 mt-0.5">{getPortDisplayName(shipment.podName, shipment.podCode)}</p>
+              {(shipment.fpodName || shipment.placeOfDelivery) && (
+                <p className="text-[11px] text-emerald-400 font-semibold mt-0.5">
+                  FPOD: {sanitizePortText(shipment.fpodName || shipment.placeOfDelivery)}
+                </p>
+              )}
               {(() => {
                 const etaInfo = formatEtaDisplay(shipment.eta, derivedStatus, shipment.actualArrival);
                 return (

@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
 import { parseStandardDate } from '../../utils/systemClock';
-import { extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
+import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import {
   Anchor,
@@ -44,21 +44,7 @@ export const ImportManifestPage: React.FC = () => {
     if (total === 0) {
       return { hblCount: 0, matchPercentage: 0, matchedCount: 0 };
     }
-    const matchedCount = items.filter(c => {
-      const mblObj = c.mblNumber
-        ? mbls.find(m => m.mblNumber.toUpperCase() === c.mblNumber.toUpperCase())
-        : undefined;
-      const hblObj = c.hblNumber
-        ? hbls.find(h => h.hblNumber.toUpperCase() === c.hblNumber.toUpperCase())
-        : undefined;
-      if (!mblObj || !hblObj) return false;
-      const cleanCntr = (c.containerNumber || '').trim().toUpperCase();
-      if (!cleanCntr) return false;
-      const cntrOnMbl = (mblObj.containerNumbers || []).some(cn => cn.trim().toUpperCase() === cleanCntr);
-      const cntrOnHbl = (hblObj.containers || []).some(hc => hc.containerNumber.trim().toUpperCase() === cleanCntr) ||
-        (hblObj.containerAndSeals || '').toUpperCase().includes(cleanCntr);
-      return cntrOnMbl && cntrOnHbl;
-    }).length;
+    const matchedCount = items.filter(c => evaluateIgmConsignmentMatch(c, mbls, hbls).matched).length;
     return {
       hblCount: total,
       matchedCount,
@@ -151,8 +137,8 @@ export const ImportManifestPage: React.FC = () => {
     }
 
     const capCheck = validateContainerLoadCapacity(
-      "40'HC",
-      Math.max(1, parsedDraft.containers.length),
+      parsedDraft.weightCapacityCheck.equipmentType || "40'HC",
+      Math.max(parsedDraft.weightCapacityCheck.containerCount, parsedDraft.containers.length, 1),
       Number(parsedDraft.grossWeightKg.value) || 0
     );
     if (!capCheck.valid && capCheck.error) {
@@ -423,6 +409,16 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                 <span className="text-[11px] text-[#A8A299]">Provenance &amp; ISO 6346 Check</span>
               </div>
 
+              {!parsedDraft.weightCapacityCheck.valid && parsedDraft.weightCapacityCheck.error && (
+                <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-200 flex items-start gap-2">
+                  <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
+                  <div>
+                    <strong className="block">Per-Box Payload Overload Detected (IGM2):</strong>
+                    <span className="font-mono text-[11px]">{parsedDraft.weightCapacityCheck.error}</span>
+                  </div>
+                </div>
+              )}
+
               {parsedDraft.containers.some(c => !c.isoValid) && (
                 <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-200 flex items-start gap-2">
                   <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0 mt-0.5" />
@@ -546,7 +542,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin}</strong> &bull; ETA: <strong className="text-sky-400">{selectedIgm.eta}</strong> &bull; Line Reconciliation: <span className="text-emerald-400 font-bold">{selectedIgm.matchPercentage}%</span>
+                  Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin}</strong> &bull; ETA: <strong className="text-sky-400">{selectedIgm.eta}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
                 </p>
               </div>
             </div>
@@ -622,15 +618,24 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
 
                       <td className="p-3">
-                        {c.lineMatched ? (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">
-                            MATCHED
-                          </span>
-                        ) : (
-                          <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800">
-                            DISCREPANCY
-                          </span>
-                        )}
+                        {(() => {
+                          const evalRes = evaluateIgmConsignmentMatch(c, mbls, hbls);
+                          return evalRes.matched ? (
+                            <span
+                              title={evalRes.reason}
+                              className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800 inline-block"
+                            >
+                              MATCHED
+                            </span>
+                          ) : (
+                            <div className="space-y-0.5">
+                              <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800 inline-block">
+                                DISCREPANCY
+                              </span>
+                              <span className="block text-[10px] text-amber-200/80">{evalRes.reason}</span>
+                            </div>
+                          );
+                        })()}
                       </td>
 
                       <td className="p-3">
