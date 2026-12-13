@@ -64,7 +64,8 @@ export const CommunicationHubPage: React.FC = () => {
       .replace(/\{\{firm\.legal_name\}\}/g, firmDetails?.legalName?.trim() || '{{firm.legal_name}}')
       .replace(/\{\{firm\.upi\}\}/g, firmUpi)
       .replace(/\{\{firm\.address\}\}/g, firmAddress)
-      .replace(/\{\{firm\.tracking_url\}\}/g, firmTrackBase);
+      .replace(/\{\{firm\.tracking_url\}\}/g, firmTrackBase)
+      .replace(/\/track\/([A-Za-z0-9_-]+)/g, '/tracking/$1');
 
   const getLocalizedText = (tmpl: typeof alertTemplates[0]) => {
     if (templateLang === 'hinglish') {
@@ -193,19 +194,19 @@ export const CommunicationHubPage: React.FC = () => {
       </div>
 
       {/* TAB 1: INBOX & QUICK DISPATCH */}
-      {activeTab === 'inbox' && (
+      {activeTab === 'inbox' && (() => {
+        const liveStreamMessages = communications.filter(msg => !/\[SIMULAT(?:ION|ED)/i.test(msg.body || ''));
+        return (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {/* Messages list (2 Cols) */}
           <div className="lg:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
             <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
               <span className="font-bold text-sm text-[#F4EFE6]">Real-Time Message Dispatch Stream</span>
-              <span className="text-[#A8A299] font-mono">{communications.length} Messages</span>
+              <span className="text-[#A8A299] font-mono">{liveStreamMessages.length} Messages</span>
             </div>
 
             <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
-              {communications
-                .filter(msg => !/\[SIMULAT(?:ION|ED)/i.test(msg.body || ''))
-                .map(msg => (
+              {liveStreamMessages.map(msg => (
                 <div
                   key={msg.id}
                   className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1.5"
@@ -350,7 +351,8 @@ export const CommunicationHubPage: React.FC = () => {
             </div>
           </div>
         </div>
-      )}
+        );
+      })()}
 
       {/* TAB 2: TEMPLATES (20+ Multilingual) */}
       {activeTab === 'templates' && (

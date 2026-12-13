@@ -87,4 +87,5 @@ export const CUSTOMER_FACING_DOC_TYPES = new Set([
   'ARRIVAL_NOTICE',
   'CREDIT_NOTE',
   'DEBIT_NOTE',
+  'DGD',
 ]);

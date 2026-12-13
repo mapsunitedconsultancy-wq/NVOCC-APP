@@ -132,6 +132,7 @@ export function calculateDeadlineInfo(sailedDateStr: string): {
   deadlineStr: string;
   hoursRemaining: number;
   isUrgent: boolean;
+  isOverdue: boolean;
   urgencyLevel: 'ok' | 'warning' | 'critical' | 'overdue';
 } {
   const parsedSailed = parseStandardDate(sailedDateStr);
@@ -157,7 +158,8 @@ export function calculateDeadlineInfo(sailedDateStr: string): {
   return {
     deadlineStr,
     hoursRemaining,
-    isUrgent: hoursRemaining <= 48,
+    isUrgent: diffMs > 0 && hoursRemaining <= 48,
+    isOverdue: diffMs <= 0,
     urgencyLevel
   };
 }

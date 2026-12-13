@@ -15,8 +15,7 @@ import {
   AlertTriangle,
   CheckCircle2,
   Edit3,
-  RotateCcw,
-  ShieldAlert
+  RotateCcw
 } from 'lucide-react';
 
 export const CargoManifestPage: React.FC = () => {
@@ -34,7 +33,6 @@ export const CargoManifestPage: React.FC = () => {
     parties,
     firmDetails,
     currentUser,
-    createApprovalRequest,
     addAuditLog,
     showToast
   } = useApp();
@@ -337,7 +335,7 @@ export const CargoManifestPage: React.FC = () => {
                         <pre className="whitespace-pre-wrap font-mono text-[10px] leading-snug bg-[#0A1628] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
                           {r.cargoDescriptionBlock}
                         </pre>
-                        {meta && (
+                        {meta && isSuperAdmin && (
                           <button
                             type="button"
                             onClick={() =>
@@ -350,17 +348,11 @@ export const CargoManifestPage: React.FC = () => {
                                 reason: ''
                               })
                             }
-                            className={`inline-flex items-center gap-1 text-[10px] font-semibold ${
-                              isSuperAdmin ? 'text-sky-400 hover:text-sky-300' : 'text-amber-400 hover:text-amber-300'
-                            }`}
+                            className="inline-flex items-center gap-1 text-[10px] font-semibold text-sky-400 hover:text-sky-300"
                           >
-                            {isSuperAdmin ? <Edit3 className="w-3 h-3" /> : <ShieldAlert className="w-3 h-3" />}
+                            <Edit3 className="w-3 h-3" />
                             <span>
-                              {isSuperAdmin
-                                ? isOverridden
-                                  ? 'Edit Custom Override'
-                                  : 'Override Block'
-                                : 'Request Super Admin Override'}
+                              {isOverridden ? 'Edit Custom Override' : 'Override Block'}
                             </span>
                           </button>
                         )}
@@ -469,41 +461,22 @@ export const CargoManifestPage: React.FC = () => {
               <button
                 type="button"
                 onClick={() => {
-                  if (!editingRow) return;
+                  if (!editingRow || !isSuperAdmin) return;
                   if (!editingRow.reason.trim()) {
-                    showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before submitting or saving a manifest override.');
+                    showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before saving a manifest override.');
                     return;
                   }
-                  if (isSuperAdmin) {
-                    setOverrides(prev => ({ ...prev, [editingRow.key]: editingRow.draft }));
-                    addAuditLog(
-                      'MANIFEST_OVERRIDE',
-                      'Cargo Manifest',
-                      editingRow.key,
-                      `Super Admin ${currentUser.name} overrode cargo block (${editingRow.reason.trim()})`
-                    );
-                    setEditingRow(null);
-                    showToast('success', 'Cargo Block Overridden', `Saved manifest text override for ${editingRow.containerNo}.`);
-                  } else {
-                    createApprovalRequest({
-                      ruleId: 'RULE-CM-01',
-                      ruleTitle: 'Cargo Manifest Override Approval',
-                      entityType: 'MANIFEST_OVERRIDE',
-                      entityId: editingRow.key,
-                      entityReference: `${editingRow.hblNumber} / ${editingRow.containerNo}`,
-                      requestedBy: currentUser.name,
-                      requiredRole: 'super_admin',
-                      reason: `${editingRow.reason.trim()} — Proposed draft length: ${editingRow.draft.length} chars`,
-                    });
-                    addAuditLog(
-                      'REQUEST_MANIFEST_OVERRIDE',
-                      'Cargo Manifest',
-                      editingRow.key,
-                      `Submitted manifest override request for Super Admin review (${editingRow.reason.trim()})`
-                    );
-                    setEditingRow(null);
-                    showToast('info', 'Approval Request Sent', 'Sent Cargo Manifest override request to Super Admin Approval Queue.');
-                  }
+                  const oldVal = editingRow.autoBlock;
+                  const newVal = editingRow.draft;
+                  setOverrides(prev => ({ ...prev, [editingRow.key]: newVal }));
+                  addAuditLog(
+                    'MANIFEST_OVERRIDE',
+                    'Cargo Manifest',
+                    editingRow.key,
+                    `Super Admin ${currentUser.name} overrode cargo block [${oldVal.slice(0, 80)} -> ${newVal.slice(0, 80)}] (Reason: ${editingRow.reason.trim()})`
+                  );
+                  setEditingRow(null);
+                  showToast('success', 'Cargo Block Overridden', `Saved manifest text override for ${editingRow.containerNo}.`);
                 }}
                 className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold"
               >

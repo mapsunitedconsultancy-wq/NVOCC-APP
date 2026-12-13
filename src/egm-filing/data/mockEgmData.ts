@@ -1,4 +1,5 @@
 import { EgmFiling, EgmConsignmentDetail, DgftReasonCode } from '../types';
+import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 
 export const DGFT_REASON_CODES: DgftReasonCode[] = [
   {
@@ -226,8 +227,8 @@ export const INITIAL_EGM_FILINGS: EgmFiling[] = [
     carrierName: 'Mediterranean Shipping Company (MSC)',
     pol: 'Mundra (INMUN)',
     pod: 'Hamburg (DEHAM)',
-    sailedDate: '14-10-2026',
-    filingDeadline: '21-10-2026',
+    sailedDate: formatDateDMY(addDays(getSystemDate(), -6)),
+    filingDeadline: formatDateDMY(addDays(getSystemDate(), 1)),
     hblCount: 18,
     containerCount: 28,
     totalGrossWtKg: 580000,

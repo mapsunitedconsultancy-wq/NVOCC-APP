@@ -19,6 +19,7 @@ import {
   TERMS_TEMPLATES,
 } from '../../utils/quotationHelpers';
 import { addDays, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { findMatchingSailing } from '../../lib/voyageReadiness';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import {
@@ -80,19 +81,24 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     }
   });
 
+  const resolvedInitialSailing =
+    findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
+    sailings.find(s => s.status !== 'CLOSED' && s.status !== 'SAILED') ||
+    sailings[0];
+
   const [selectedCarrier, setSelectedCarrier] = useState(
-    quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || 'Maersk'
+    quote.selectedCarrier || resolvedInitialSailing?.carrierName || quote.carrierOptions?.[0]?.carrier || ''
   );
-  const [vesselName, setVesselName] = useState(quote.vesselName || 'MSC JADE');
-  const [voyageNo, setVoyageNo] = useState(quote.voyageNo || '437W');
+  const [vesselName, setVesselName] = useState(quote.vesselName || resolvedInitialSailing?.vesselName || '');
+  const [voyageNo, setVoyageNo] = useState(quote.voyageNo || resolvedInitialSailing?.voyageNo || '');
   const [etd, setEtd] = useState(
-    quote.etd || formatDateStandard(addDays(getSystemDate(), 5))
+    resolvedInitialSailing && quote.vesselName ? resolvedInitialSailing.etd : quote.etd || resolvedInitialSailing?.etd || ''
   );
   const [eta, setEta] = useState(
-    quote.eta || formatDateStandard(addDays(getSystemDate(), 26))
+    resolvedInitialSailing && quote.vesselName ? resolvedInitialSailing.eta : quote.eta || resolvedInitialSailing?.eta || ''
   );
   const [freeDaysPod, setFreeDaysPod] = useState<number>(
-    quote.freeDaysPod ?? getCarrierDefaultFreeDays(quote.selectedCarrier || 'Maersk')
+    quote.freeDaysPod ?? getCarrierDefaultFreeDays(quote.selectedCarrier || resolvedInitialSailing?.carrierName || 'Maersk')
   );
 
   const [fxRates, setFxRates] = useState<Record<QuotationCurrency, number>>(
@@ -120,14 +126,18 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     quote.signatoryRole || users[0]?.title || currentUser.title
   );
 
-  // Sync local builder when switching between quote cards
+  // Sync local builder when switching between quote cards (reading voyage ETD/ETA from Sailing Hub)
   useEffect(() => {
-    const carrier = quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || 'Maersk';
+    const matched =
+      findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
+      sailings.find(s => s.status !== 'CLOSED' && s.status !== 'SAILED') ||
+      sailings[0];
+    const carrier = quote.selectedCarrier || matched?.carrierName || quote.carrierOptions?.[0]?.carrier || '';
     setSelectedCarrier(carrier);
-    setVesselName(quote.vesselName || 'MSC JADE');
-    setVoyageNo(quote.voyageNo || '437W');
-    setEtd(quote.etd || formatDateStandard(addDays(getSystemDate(), 5)));
-    setEta(quote.eta || formatDateStandard(addDays(getSystemDate(), 26)));
+    setVesselName(quote.vesselName || matched?.vesselName || '');
+    setVoyageNo(quote.voyageNo || matched?.voyageNo || '');
+    setEtd(matched && quote.vesselName ? matched.etd : quote.etd || matched?.etd || '');
+    setEta(matched && quote.vesselName ? matched.eta : quote.eta || matched?.eta || '');
     setFreeDaysPod(quote.freeDaysPod ?? getCarrierDefaultFreeDays(carrier));
     setFxRates(quote.fxRates || DEFAULT_FX_RATES);
     setChargeLines(hydrateQuoteChargeLines(quote));

@@ -10,6 +10,7 @@ import {
   Download
 } from 'lucide-react';
 import { EgmFiling, EgmConsignmentDetail, NewManifestPayload } from '../types';
+import { Sailing } from '../../types';
 import { useEgmManager } from '../hooks/useEgmManager';
 import { EgmManifestList } from './EgmManifestList';
 import { EgmDetailView } from './EgmDetailView';
@@ -21,6 +22,7 @@ import { getSailedDaysAgoLabel } from '../utils/icegateExport';
 export interface EgmFilingModuleProps {
   initialFilings?: EgmFiling[];
   initialConsignments?: Record<string, EgmConsignmentDetail>;
+  sailings?: Sailing[];
   currentUser?: { name: string; title: string };
   onToast?: (type: 'success' | 'error' | 'warning' | 'info', title: string, desc?: string) => void;
   onDownloadPackage?: () => void;
@@ -31,6 +33,7 @@ export interface EgmFilingModuleProps {
 export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
   initialFilings,
   initialConsignments,
+  sailings = [],
   currentUser,
   onToast,
   onDownloadPackage,
@@ -46,6 +49,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
     setSearchQuery,
     filteredFilings,
     pendingCount,
+    overdueCount,
     urgentCount,
     filedCount,
     amendedCount,
@@ -65,6 +69,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
   } = useEgmManager({
     initialFilings,
     initialConsignments,
+    sailings,
     currentUser,
     onToast,
     onFilingsChange
@@ -84,8 +89,13 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
                 Export General Manifest (EGM)
               </h1>
               {urgentCount > 0 && (
+                <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-amber-950 text-amber-300 border border-amber-800">
+                  {urgentCount} Urgent (&lt; 48h)
+                </span>
+              )}
+              {overdueCount > 0 && (
                 <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-rose-950 text-rose-300 border border-rose-800 animate-pulse">
-                  {urgentCount} Deadline &lt; 48h
+                  {overdueCount} Overdue (&gt; 7d)
                 </span>
               )}
             </div>
@@ -149,8 +159,15 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
               <AlertTriangle className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-rose-400 font-mono">{urgentCount}</span>
-          <span className="text-[11px] text-rose-300/80 block mt-1">Penal charges applicable</span>
+          <div className="flex items-baseline justify-between gap-2">
+            <span className="text-2xl font-black text-amber-300 font-mono">{urgentCount}</span>
+            <span className="px-2 py-0.5 rounded bg-rose-950/80 border border-rose-800 text-[11px] font-mono font-bold text-rose-300">
+              Overdue: {overdueCount}
+            </span>
+          </div>
+          <span className="text-[11px] text-[#A8A299] block mt-1">
+            Due within 48h (past-due tracked separately as Overdue)
+          </span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">

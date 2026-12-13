@@ -185,7 +185,7 @@ export async function sendRegistrationEmailOtp(
   if (!phoneValidation.isValid) {
     return {
       success: false,
-      error: phoneValidation.message || 'A valid 10-digit mobile phone number is compulsory (e.g. +91 98765 43210).'
+      error: phoneValidation.message || 'A valid 10-digit mobile phone number is compulsory (e.g. +91 98250 11223).'
     };
   }
 

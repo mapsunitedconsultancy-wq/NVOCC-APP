@@ -130,6 +130,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [grossWeight, setGrossWeight] = useState('');
   const [referenceNo, setReferenceNo] = useState('');
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
+  const [overBillingReason, setOverBillingReason] = useState('');
 
   // 5. Line Items (100% Editable — Start with one clean row)
   const [lineItems, setLineItems] = useState<InvoiceLineItem[]>([
@@ -450,6 +451,14 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       );
       return;
     }
+    if (invoiceType !== 'Credit Note' && exceedsJobPlannedCap && !overBillingReason.trim()) {
+      showToast(
+        'error',
+        'Issuing Blocked (>105% Planned Revenue)',
+        `Total active invoicing (${formatINR(revenueCheck?.netInvoicedINR || 0)}) exceeds 105% of planned revenue (${formatINR(revenueCheck?.plannedRevenueINR || 0)}). Enter a Director override reason or issue a Credit Note first.`
+      );
+      return;
+    }
 
     const docAllocType = invoiceType === 'Credit Note' ? 'CN' : 'INVOICE';
     const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber(docAllocType) : invoiceNumber.trim() || allocateNextDocNumber(docAllocType);
@@ -529,8 +538,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       amountPaid: 0,
       balanceDue: totals.grandTotal,
       status: 'Issued',
-      paymentTerms: paymentTermsLabel.trim() || '14 Days Credit'
-    };
+      paymentTerms: paymentTermsLabel.trim() || '14 Days Credit',
+      ...(overBillingReason.trim() ? { overBillingReason: overBillingReason.trim() } : {}),
+    } as Invoice & { overBillingReason?: string };
 
     addInvoice(newInvoice);
     onClose();
@@ -680,7 +690,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[200px]"
               >
                 <option value="">-- Prefill from CRM --</option>
-                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
+                {parties.filter(p => !p.deleted_at && !p.isSelf && (!firmDetails?.gstin || (p.gstin || '').toUpperCase() !== firmDetails.gstin.toUpperCase())).map(p => (
                   <option key={p.id} value={p.id}>{p.name} ({p.city})</option>
                 ))}
               </select>
@@ -767,7 +777,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6] max-w-[200px]"
               >
                 <option value="">-- Prefill Consignee --</option>
-                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
+                {parties.filter(p => !p.deleted_at && !p.isSelf && (!firmDetails?.gstin || (p.gstin || '').toUpperCase() !== firmDetails.gstin.toUpperCase())).map(p => (
                   <option key={p.id} value={p.id}>{p.name} ({p.country})</option>
                 ))}
               </select>
@@ -1272,12 +1282,23 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   </p>
                 )}
                 {exceedsJobPlannedCap && revenueCheck && (
-                  <p className="text-rose-300 mt-0.5 font-semibold">
-                    Over-Billing Warning (&gt;105% of Planned Revenue): Active Invoiced Net{' '}
-                    <span className="font-mono">{formatINR(revenueCheck.netInvoicedINR)}</span>
-                    {revenueCheck.creditNotesINR > 0 ? ` (after -${formatINR(revenueCheck.creditNotesINR)} CN)` : ''} vs Planned Revenue{' '}
-                    <span className="font-mono">{formatINR(revenueCheck.plannedRevenueINR)}</span> (105% threshold: {formatINR(revenueCheck.limit105INR)}, +{revenueCheck.variancePct}%).
-                  </p>
+                  <div className="mt-1 space-y-1.5">
+                    <p className="text-rose-300 font-semibold">
+                      Issuing Blocked (&gt;105% of Planned Revenue): Active Invoiced Net{' '}
+                      <span className="font-mono">{formatINR(revenueCheck.netInvoicedINR)}</span>
+                      {revenueCheck.creditNotesINR > 0 ? ` (after -${formatINR(revenueCheck.creditNotesINR)} CN)` : ''} vs Planned Revenue{' '}
+                      <span className="font-mono">{formatINR(revenueCheck.plannedRevenueINR)}</span> (105% cap: {formatINR(revenueCheck.limit105INR)}, +{revenueCheck.variancePct}%).
+                    </p>
+                    {invoiceType !== 'Credit Note' && (
+                      <input
+                        type="text"
+                        value={overBillingReason}
+                        onChange={e => setOverBillingReason(e.target.value)}
+                        placeholder="Director Override Reason required to issue above 105% (or issue Credit Note first) *"
+                        className="w-full bg-[#0F1D33] border border-rose-500/70 rounded px-2.5 py-1.5 text-[11px] text-[#F4EFE6] placeholder-rose-300/60"
+                      />
+                    )}
+                  </div>
                 )}
               </div>
             </div>

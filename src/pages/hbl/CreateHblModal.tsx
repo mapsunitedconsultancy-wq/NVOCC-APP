@@ -21,6 +21,7 @@ import {
   Check
 } from 'lucide-react';
 import { EQUIPMENT_MASTER, getEquipmentSpec, generateIndustryHblNumber } from '../../utils/equipmentMaster';
+import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
@@ -53,7 +54,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const coloaders = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
 
   // Step 1: Routing (B-2 POD vs FPOD), Parties & Slot Operator / Co-Loader (B-8)
-  const [parentMblNumber, setParentMblNumber] = useState(shipment?.mblNo || 'MEDUMUN991024');
+  const [parentMblNumber, setParentMblNumber] = useState(shipment?.mblNo || '');
   const [placeOfIssue, setPlaceOfIssue] = useState(() => {
     const parts = (firmDetails?.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
     return parts.length > 2 ? `${parts[parts.length - 2]}, India` : 'Gandhidham, Gujarat, India';
@@ -72,12 +73,12 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [voyageNumber, setVoyageNumber] = useState(shipment?.voyageNumber || '437W');
   const [placeOfReceipt, setPlaceOfReceipt] = useState(shipment?.placeOfReceipt || 'Morbi, Gujarat, India');
   const [polCode, setPolCode] = useState(shipment?.polCode || 'INMUN');
-  const [polName, setPolName] = useState(shipment?.polName || 'Mundra Port (INMUN)');
-  const [podCode, setPodCode] = useState(shipment?.podCode || 'AEKLF');
-  const [podName, setPodName] = useState(shipment?.podName || 'Khor Fakkan, UAE');
+  const [polName, setPolName] = useState(getPortDisplayName(shipment?.polName, shipment?.polCode || 'INMUN'));
+  const [podCode, setPodCode] = useState(shipment?.podCode || 'DEHAM');
+  const [podName, setPodName] = useState(getPortDisplayName(shipment?.podName, shipment?.podCode || 'DEHAM'));
   const [fpodCode, setFpodCode] = useState(shipment?.fpodCode || shipment?.podCode || 'DEHAM');
-  const [fpodName, setFpodName] = useState(shipment?.fpodName || shipment?.placeOfDelivery || 'Hamburg, Germany (DEHAM)');
-  const [placeOfDelivery, setPlaceOfDelivery] = useState(shipment?.placeOfDelivery || 'Hamburg Port CFS, Germany');
+  const [fpodName, setFpodName] = useState(sanitizePortText(shipment?.fpodName || shipment?.placeOfDelivery || shipment?.podName || ''));
+  const [placeOfDelivery, setPlaceOfDelivery] = useState(sanitizePortText(shipment?.placeOfDelivery || shipment?.fpodName || ''));
 
   const [slotOperatorName, setSlotOperatorName] = useState(shipment?.slotOperatorName || slotOperators[0]?.name || 'Diamond Maritime FZC');
   const [coloadFromName, setColoadFromName] = useState(shipment?.coloadFromPartyName || '');
@@ -200,13 +201,13 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setVoyageNumber(selected.voyageNumber);
       setPlaceOfReceipt(selected.placeOfReceipt);
       setPolCode(selected.polCode || 'INMUN');
-      setPolName(selected.polName);
-      setPodCode(selected.podCode || 'AEKLF');
-      setPodName(selected.podName);
+      setPolName(getPortDisplayName(selected.polName, selected.polCode || 'INMUN'));
+      setPodCode(selected.podCode || 'DEHAM');
+      setPodName(getPortDisplayName(selected.podName, selected.podCode || 'DEHAM'));
       setFpodCode(selected.fpodCode || selected.podCode || 'DEHAM');
-      setFpodName(selected.fpodName || selected.placeOfDelivery || selected.podName);
-      setPlaceOfDelivery(selected.placeOfDelivery);
-      setParentMblNumber(selected.mblNo || 'MEDUMUN991024');
+      setFpodName(sanitizePortText(selected.fpodName || selected.placeOfDelivery || selected.podName));
+      setPlaceOfDelivery(sanitizePortText(selected.placeOfDelivery || selected.fpodName || selected.podName));
+      setParentMblNumber(selected.mblNo || '');
       setCargoDescription(selected.cargoDescription || 'GENERAL MERCHANDISE');
       setHsCodesInput(selected.hsCodes?.join(', ') || selected.hsCode || '69089090');
       setMarksAndNumbers(selected.marksAndNumbers || 'AS PER INVOICE');
@@ -361,6 +362,15 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       return;
     }
 
+    const sanitizedPol = getPortDisplayName(polName, polCode);
+    const sanitizedPod = getPortDisplayName(podName, podCode);
+    const sanitizedFpod = sanitizePortText(fpodName);
+    const resolvedDeliveryPlace = sanitizePortText(placeOfDelivery) || sanitizedFpod || sanitizedPod;
+    if (!resolvedDeliveryPlace || resolvedDeliveryPlace === '—') {
+      showToast('error', 'Place of Delivery Required (H2)', 'Specify Final Port / Place of Delivery before saving the House B/L.');
+      return;
+    }
+
     // Consume sequence number from configurable numbering engine
     const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
     if (hblNumber === generateIndustryHblNumber({
@@ -376,7 +386,6 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
     const hsList = hsCodesInput.split(',').map(s => s.trim()).filter(Boolean);
     const carrierUpper = (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase();
-    const resolvedDeliveryPlace = fpodName || podName || placeOfDelivery;
     const deliveryAgentText = chosenDestAgent
       ? `${chosenDestAgent.name.toUpperCase()} (DESTINATION AGENT)\n${(chosenDestAgent.address || '').toUpperCase()}${chosenDestAgent.email ? `\nEMAIL: ${chosenDestAgent.email.toUpperCase()}` : ''}${chosenDestAgent.phone ? `\nTEL: ${chosenDestAgent.phone}` : ''}`
       : undefined;
@@ -396,11 +405,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       oceanVessel: vesselName.toUpperCase(),
       voyageNo: voyageNumber.toUpperCase(),
       polCode: polCode.toUpperCase(),
-      portOfLoading: polName,
+      portOfLoading: sanitizedPol,
       podCode: podCode.toUpperCase(),
-      portOfDischarge: podName,
+      portOfDischarge: sanitizedPod,
       fpodCode: fpodCode.toUpperCase(),
-      fpodName,
+      fpodName: sanitizedFpod || resolvedDeliveryPlace,
       placeOfDelivery: resolvedDeliveryPlace,
       marksAndNumbers: marksAndNumbers || 'AS PER INVOICE',
       containerAndSeals: hblContainers

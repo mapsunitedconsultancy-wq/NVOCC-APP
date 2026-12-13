@@ -7,8 +7,63 @@ import {
   Shipment,
   VgmDeclaration,
 } from '../types';
-import { ApprovalRequest, ChaJob, DangerousGoodsItem, EgmFiling } from '../types/v4Types';
+import { ApprovalRequest, ChaJob, DangerousGoodsItem, EgmFiling, SalesQuotation } from '../types/v4Types';
+import { formatDateDMY } from '../utils/systemClock';
 import { validateContainerNo } from './iso6346';
+
+/**
+ * Single Source of Truth for Voyage Schedule Lookup (`sailings` / `vessel_voyages`)
+ * Ensures EGM, Shipment Jobs, and Quotations read identical ETD/ATD/ETA/cutoffs for a voyage.
+ */
+export function findMatchingSailing(
+  sailings: Sailing[],
+  vesselName?: string,
+  voyageNo?: string,
+  vesselVoyage?: string
+): Sailing | undefined {
+  const norm = (v?: string) => (v || '').trim().toUpperCase();
+  let vName = norm(vesselName);
+  let vNo = norm(voyageNo);
+  if ((!vName || !vNo) && vesselVoyage && vesselVoyage.includes('/')) {
+    const parts = vesselVoyage.split('/');
+    vName = vName || norm(parts[0]);
+    vNo = vNo || norm(parts[1]);
+  }
+  if (!vName || !vNo) return undefined;
+  return sailings.find(s => norm(s.vesselName) === vName && norm(s.voyageNo) === vNo);
+}
+
+export function syncShipmentWithSailing(shipment: Shipment, sailings: Sailing[]): Shipment {
+  const s = findMatchingSailing(sailings, shipment.vesselName, shipment.voyageNumber);
+  if (!s) return shipment;
+  return {
+    ...shipment,
+    etd: s.etd || shipment.etd,
+    atd: s.atd || shipment.atd,
+    eta: s.eta || shipment.eta,
+    cyCutoff: s.cyCutoff || shipment.cyCutoff,
+    vgmCutoff: s.vgmCutoff || shipment.vgmCutoff,
+    docCutoff: s.docCutoff || shipment.docCutoff,
+  };
+}
+
+export function syncEgmWithSailing(filing: EgmFiling, sailings: Sailing[]): EgmFiling {
+  const s = findMatchingSailing(sailings, filing.vesselName, filing.voyageNumber, filing.vesselVoyage);
+  if (!s || !(s.atd || s.etd)) return filing;
+  const syncedSailed = formatDateDMY(s.atd || s.etd);
+  if (syncedSailed === filing.sailedDate) return filing;
+  return { ...filing, sailedDate: syncedSailed };
+}
+
+export function syncQuoteWithSailing(quote: SalesQuotation, sailings: Sailing[]): SalesQuotation {
+  const s = findMatchingSailing(sailings, quote.vesselName, quote.voyageNo);
+  if (!s) return quote;
+  return {
+    ...quote,
+    etd: s.etd || quote.etd,
+    eta: s.eta || quote.eta,
+  };
+}
 
 /**
  * Single Source of Truth for Voyage / TDR / Cargo Manifest / EGM / Pre-Alert Readiness (Group 5c)
@@ -467,6 +522,24 @@ export function checkVoyage(
       const headerPkg = parsePositivePackageCount(hbl.packageCountAndType);
       if (headerPkg !== null && Math.abs(totalCntrPkgs - headerPkg) > 0.01) {
         errors.push(`B/L ${hbl.hblNumber}: Container package sum (${totalCntrPkgs}) != HBL total packages (${headerPkg}).`);
+      }
+    }
+  }
+
+  // Optional MBL container ISO 6346 check (ensures unrepresented MBL boxes like MSCU4492104 block readiness)
+  const representedCntrs = new Set<string>(
+    linkedHbls.flatMap(h => getNormalizedHblContainers(h).map(c => norm(c.containerNumber))).filter(Boolean)
+  );
+  for (const mbl of state.mbls || []) {
+    const vv = norm(mbl.vesselVoyage);
+    if (!vv.includes(sVessel) || !vv.includes(sVoy)) continue;
+    for (const rawC of mbl.containerNumbers || []) {
+      const cNo = norm(rawC);
+      if (!cNo || representedCntrs.has(cNo)) continue;
+      representedCntrs.add(cNo);
+      const iso = validateContainerNo(cNo);
+      if (!iso.valid) {
+        errors.push(`MBL ${mbl.mblNumber} / ${cNo}: ${iso.message}`);
       }
     }
   }

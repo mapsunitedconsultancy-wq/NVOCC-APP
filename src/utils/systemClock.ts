@@ -170,8 +170,16 @@ export function formatFullDate(dateInput?: string | Date | null): string {
   return `${dayName}, ${day} ${monthName} ${year}`;
 }
 
+const IST_OFFSET = '+05:30';
+
+function makeIstDateTime(y: number, monthZeroIdx: number, d: number, hh = 0, mm = 0, ss = 0): Date {
+  const iso = `${y}-${String(monthZeroIdx + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}T${String(hh).padStart(2, '0')}:${String(mm).padStart(2, '0')}:${String(ss).padStart(2, '0')}${IST_OFFSET}`;
+  return new Date(iso);
+}
+
 /**
- * Parses date strings in standard formats: "DD-MM-YYYY", "DD-MMM-YYYY", "DD MMM YYYY", "YYYY-MM-DD", or ISO
+ * Parses date strings in standard formats: "DD-MM-YYYY", "DD-MMM-YYYY", "DD MMM YYYY", "YYYY-MM-DD", or ISO.
+ * Any naive time component ("HH:MM(:SS)" without explicit TZ) is anchored strictly to Asia/Kolkata (+05:30).
  */
 export function parseStandardDate(input: string | Date): Date {
   if (input instanceof Date) return new Date(input.getTime());
@@ -185,31 +193,57 @@ export function parseStandardDate(input: string | Date): Date {
     return new Date(y, m - 1, d);
   }
 
-  // Handle DD-MM-YYYY
-  if (/^\d{2}-\d{2}-\d{4}$/.test(trimmed)) {
-    const [d, m, y] = trimmed.split('-').map(Number);
-    return new Date(y, m - 1, d);
+  // Handle naive ISO datetime without TZ suffix ("YYYY-MM-DD HH:MM(:SS)" or "YYYY-MM-DDTHH:MM(:SS)") as IST
+  const isoNaive = trimmed.match(/^(\d{4})-(\d{2})-(\d{2})[T\s](\d{1,2}):(\d{2})(?::(\d{2}))?$/);
+  if (isoNaive) {
+    return makeIstDateTime(
+      parseInt(isoNaive[1], 10),
+      parseInt(isoNaive[2], 10) - 1,
+      parseInt(isoNaive[3], 10),
+      parseInt(isoNaive[4], 10),
+      parseInt(isoNaive[5], 10),
+      isoNaive[6] ? parseInt(isoNaive[6], 10) : 0
+    );
   }
 
-  // Handle DD-MMM-YYYY (e.g. 25-Oct-2026)
-  if (/^\d{1,2}-[a-zA-Z]{3}-\d{4}$/.test(trimmed)) {
-    const parts = trimmed.split('-');
-    const d = parseInt(parts[0], 10);
-    const m = MONTH_NAMES.findIndex(mName => mName.toLowerCase() === parts[1].toLowerCase());
-    const y = parseInt(parts[2], 10);
-    if (m >= 0) return new Date(y, m, d);
+  // Handle DD-MM-YYYY with optional time (IST when time present)
+  const dmyMatch = trimmed.match(/^(\d{2})-(\d{2})-(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (dmyMatch) {
+    const d = parseInt(dmyMatch[1], 10);
+    const m = parseInt(dmyMatch[2], 10) - 1;
+    const y = parseInt(dmyMatch[3], 10);
+    if (dmyMatch[4]) {
+      return makeIstDateTime(y, m, d, parseInt(dmyMatch[4], 10), parseInt(dmyMatch[5], 10), dmyMatch[6] ? parseInt(dmyMatch[6], 10) : 0);
+    }
+    return new Date(y, m, d);
   }
 
-  // Handle "DD MMM YYYY" or "D MMM YYYY" with optional "HH:MM(:SS)"
-  const spaceMatch = trimmed.match(/^(\d{1,2})\s+([a-zA-Z]{3})\s+(\d{4})(?:\s+(\d{2}):(\d{2})(?::(\d{2}))?)?$/);
+  // Handle DD-MMM-YYYY with optional time (e.g. 25-Oct-2026 or 13-Dec-2026 12:00)
+  const dmmmyMatch = trimmed.match(/^(\d{1,2})-([a-zA-Z]{3})-(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
+  if (dmmmyMatch) {
+    const d = parseInt(dmmmyMatch[1], 10);
+    const m = MONTH_NAMES.findIndex(mName => mName.toLowerCase() === dmmmyMatch[2].toLowerCase());
+    const y = parseInt(dmmmyMatch[3], 10);
+    if (m >= 0) {
+      if (dmmmyMatch[4]) {
+        return makeIstDateTime(y, m, d, parseInt(dmmmyMatch[4], 10), parseInt(dmmmyMatch[5], 10), dmmmyMatch[6] ? parseInt(dmmmyMatch[6], 10) : 0);
+      }
+      return new Date(y, m, d);
+    }
+  }
+
+  // Handle "DD MMM YYYY" or "D MMM YYYY" with optional "HH:MM(:SS)" (anchored to IST when time present)
+  const spaceMatch = trimmed.match(/^(\d{1,2})\s+([a-zA-Z]{3})\s+(\d{4})(?:\s+(\d{1,2}):(\d{2})(?::(\d{2}))?)?$/);
   if (spaceMatch) {
     const d = parseInt(spaceMatch[1], 10);
     const m = MONTH_NAMES.findIndex(mName => mName.toLowerCase() === spaceMatch[2].toLowerCase());
     const y = parseInt(spaceMatch[3], 10);
-    const hh = spaceMatch[4] ? parseInt(spaceMatch[4], 10) : 0;
-    const mm = spaceMatch[5] ? parseInt(spaceMatch[5], 10) : 0;
-    const ss = spaceMatch[6] ? parseInt(spaceMatch[6], 10) : 0;
-    if (m >= 0) return new Date(y, m, d, hh, mm, ss);
+    if (m >= 0) {
+      if (spaceMatch[4]) {
+        return makeIstDateTime(y, m, d, parseInt(spaceMatch[4], 10), parseInt(spaceMatch[5], 10), spaceMatch[6] ? parseInt(spaceMatch[6], 10) : 0);
+      }
+      return new Date(y, m, d);
+    }
   }
 
   return new Date(trimmed);

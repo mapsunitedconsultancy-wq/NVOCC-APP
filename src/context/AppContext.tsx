@@ -50,8 +50,9 @@ import {
 } from '../utils/systemClock';
 import { computeDnD } from '../lib/ddTariffs';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
-import { findActiveContainerConflicts, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
+import { findActiveContainerConflicts, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
+import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { getNow, getToday } from '../lib/time';
 import {
   EgmFiling,
@@ -206,7 +207,7 @@ interface AppContextType {
   // Data & Mutators
   shipments: Shipment[];
   addShipment: (shipment: Shipment) => void;
-  updateShipment: (id: string, updates: Partial<Shipment>) => void;
+  updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => void;
   deleteShipment: (id: string) => void;
   togglePinShipment: (id: string) => void;
 
@@ -1937,9 +1938,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
     }
-    const cleanPnl = computeUnifiedShipmentPnL(shipment, vendorBills, invoices);
+    const synced = syncShipmentWithSailing(shipment, sailings);
+    const cleanPnl = computeUnifiedShipmentPnL(synced, vendorBills, invoices);
     const enrichedShipment: Shipment = {
-      ...shipment,
+      ...synced,
       totalRevenueINR: cleanPnl.totalRevenueINR,
       totalCostINR: cleanPnl.effectiveCostINR,
       marginINR: cleanPnl.marginINR,
@@ -1950,8 +1952,62 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved without invented customs/vault records or auto-invoicing.');
   };
 
-  const updateShipment = (id: string, updates: Partial<Shipment>) => {
+  const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => {
     const existing = shipments.find(s => s.id === id);
+    const effectiveDirection = (updates.direction || existing?.direction || 'EXPORT').toUpperCase();
+    const nextContainers = updates.containers || existing?.containers || [];
+
+    // VGM1: Block Export stage advancement to Gate-In (at_port), Loaded, or On Vessel without Acknowledged VGM unless audited override provided
+    if (
+      effectiveDirection !== 'IMPORT' &&
+      updates.status &&
+      ['at_port', 'loaded', 'on_vessel'].includes(updates.status)
+    ) {
+      const missingVgm = nextContainers.filter(c => {
+        const filing = vgmDeclarations.find(
+          v => v.containerNumber.trim().toUpperCase() === c.containerNumber.trim().toUpperCase() && (!v.shipmentId || v.shipmentId === id)
+        );
+        return !filing || filing.status !== 'Acknowledged';
+      });
+      if (missingVgm.length > 0 && !options?.vgmOverrideReason?.trim()) {
+        const missingList = missingVgm.map(c => c.containerNumber).join(', ');
+        addAuditLog(
+          'BLOCKED_GATE_IN_NO_VGM',
+          'Shipments',
+          id,
+          `Blocked progression to ${updates.status} — missing Acknowledged VGM for ${missingList}`
+        );
+        showToast('error', 'Gate-In / Loading Blocked — Acknowledged VGM Required', `Container(s) ${missingList} lack Acknowledged SOLAS VGM (VGM1).`);
+        return;
+      }
+    }
+    if (updates.containers) {
+      for (const c of updates.containers) {
+        const iso = validateContainerNo(c.containerNumber);
+        if (!iso.valid) {
+          showToast('error', 'Invalid Container ISO 6346', `${c.containerNumber || '(blank)'}: ${iso.message}`);
+          return;
+        }
+        const dup = findActiveContainerConflicts(c.containerNumber, id, shipments, mbls);
+        if (dup.hasConflict) {
+          showToast('error', 'Duplicate Container Across Open Jobs', dup.message);
+          return;
+        }
+      }
+      const totalGross = Number(updates.grossWeight ?? existing?.grossWeight ?? 0);
+      if (updates.containers.length > 0 && totalGross > 0) {
+        const cap = validateContainerLoadCapacity(
+          updates.containers[0]?.equipmentType || "40'HC",
+          updates.containers.length,
+          totalGross,
+          Number(updates.volumeCbm ?? existing?.volumeCbm) || undefined
+        );
+        if (!cap.valid && cap.error) {
+          showToast('error', 'Container Max Payload Exceeded', cap.error);
+          return;
+        }
+      }
+    }
     const diff = formatAuditDiff(existing as any, updates as any);
     setShipments(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
     addAuditLog('Updated Shipment', 'Shipments', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
@@ -2004,6 +2060,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateHBL = (id: string, updates: Partial<HBL>) => {
     const existing = hbls.find(h => h.id === id);
+    if (updates.containers) {
+      for (const c of updates.containers) {
+        const iso = validateContainerNo(c.containerNumber);
+        if (!iso.valid) {
+          showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
+          return;
+        }
+        if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
+          showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber}: Net weight cannot exceed gross weight.`);
+          return;
+        }
+        const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
+        if (!cap.valid && cap.error) {
+          showToast('error', 'HBL Container Payload Exceeded', cap.error);
+          return;
+        }
+      }
+    }
     const diff = formatAuditDiff(existing as any, updates as any);
     setHbls(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
     addAuditLog(
@@ -2041,8 +2115,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `MBL ${mbl.mblNumber} Saved`, 'Reconciliation and container linked.');
   };
 
-  const updateMBL = (id: string, updates: Partial<MBL>) => {
+  const updateMBL = (id: string, updates: Partial<MBL> & { directorOverrideReason?: string }) => {
     const existing = mbls.find(m => m.id === id);
+    if (existing) {
+      const { directorOverrideReason, ...cleanUpdates } = updates;
+      const candidate: MBL = { ...existing, ...cleanUpdates };
+      const rec = reconcileMblRecord(candidate, hbls, mbls);
+      const isReleaseStatus =
+        updates.status === 'Originals Received' ||
+        updates.status === 'Telex Released' ||
+        updates.status === 'Surrendered';
+      const touchesStructure =
+        updates.containerNumbers !== undefined ||
+        updates.linkedHbls !== undefined ||
+        updates.totalWeightKg !== undefined ||
+        updates.carrierScac !== undefined;
+      if (!rec.isReconciled && (isReleaseStatus || touchesStructure)) {
+        const overrideTxt = (directorOverrideReason || '').trim();
+        if (!(currentUser.role === 'super_admin' && overrideTxt.length >= 5)) {
+          showToast(
+            'error',
+            `MBL ${existing.mblNumber} Action Blocked (${rec.issues.length} Issue${rec.issues.length === 1 ? '' : 's'})`,
+            `${rec.issues[0]} Resolve all reconciliation issues (or Director override with reason) before changing status or linking.`
+          );
+          addAuditLog('Blocked MBL Update', 'MBL', existing.mblNumber, `Refused ${updates.status || 'save'}: ${rec.issues.join(' | ')}`);
+          return;
+        }
+        addAuditLog(
+          'Director Override on MBL',
+          'MBL',
+          existing.mblNumber,
+          `Override Reason: ${overrideTxt} (${rec.issues.length} issues bypassed)`,
+          existing.status,
+          updates.status || existing.status
+        );
+      }
+      updates = cleanUpdates;
+    }
     const diff = formatAuditDiff(existing as any, updates as any);
     setMbls(prev => prev.map(m => m.id === id ? { ...m, ...updates } : m));
     addAuditLog(
@@ -2087,20 +2196,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addAuditLog('GST Rate Override', 'Invoicing', normalized.invoiceNumber, overrideSummary);
       }
     }
+    const linkedJob = normalized.shipmentId ? shipments.find(s => s.id === normalized.shipmentId) : undefined;
+    if (linkedJob && normalized.invoiceType !== 'Credit Note' && normalized.status !== 'Draft') {
+      const revCheck = computeInvoiceVsPlannedRevenue(linkedJob, [normalized, ...invoices]);
+      if (revCheck.exceeds105Pct) {
+        const directorReason = ((normalized as any).overBillingReason || '').trim();
+        if (!directorReason) {
+          const msg = `Blocked issuing ${normalized.invoiceNumber}: Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%). Enter a Director override reason or raise a Credit Note first.`;
+          addAuditLog('Blocked Over-Billing >105%', 'Invoicing', normalized.invoiceNumber, msg);
+          showToast('error', `Issuing Blocked on ${linkedJob.id} (>105%)`, msg);
+          return;
+        }
+        addAuditLog(
+          'Director Override (>105% Revenue)',
+          'Invoicing',
+          normalized.invoiceNumber,
+          `Issued ${normalized.invoiceNumber} despite >105% variance (+${revCheck.variancePct}%) — Director Reason: ${directorReason}`,
+          `planned: ₹${revCheck.plannedRevenueINR}`,
+          `netInvoiced: ₹${revCheck.netInvoicedINR}`
+        );
+      }
+    }
     const nextInvoices = [normalized, ...invoices];
     setInvoices(nextInvoices);
     addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
-
-    const linkedJob = normalized.shipmentId ? shipments.find(s => s.id === normalized.shipmentId) : undefined;
-    if (linkedJob) {
-      const revCheck = computeInvoiceVsPlannedRevenue(linkedJob, nextInvoices);
-      if (revCheck.exceeds105Pct) {
-        const msg = `Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%).`;
-        addAuditLog('Revenue Variance >105%', 'Invoicing', normalized.invoiceNumber, msg);
-        showToast('warning', `Over-Billing Alert on ${linkedJob.id}`, msg);
-        return;
-      }
-    }
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
 
@@ -2123,9 +2242,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } else {
       setInvoices(prev => prev.map(inv => {
         if (inv.id === invoiceId) {
+          const prevStatus = inv.status;
+          const prevBal = inv.balanceDue;
           const newPaid = (inv.amountPaid || 0) + amount;
           const newBal = Math.max(0, inv.grandTotal - newPaid);
           const newStatus = newBal === 0 ? 'Paid' : 'Partially Paid';
+          addAuditLog(
+            'Payment Recorded',
+            'Invoicing',
+            inv.invoiceNumber || invoiceId,
+            `Payment of ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref})`,
+            `status: ${prevStatus} | balanceDue: ${prevBal}`,
+            `status: ${newStatus} | balanceDue: ${newBal}`
+          );
           return {
             ...inv,
             amountPaid: newPaid,
@@ -2140,7 +2269,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         }
         return inv;
       }));
-      addAuditLog('Payment Recorded', 'Invoicing', invoiceId, `Payment of ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref})`);
       showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}`);
     }
   };
@@ -2980,6 +3108,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateChaJob = (id: string, updates: Partial<ChaJob>) => {
+    const existingCha = chaJobs.find(c => c.id === id);
+    const diff = formatAuditDiff(existingCha as any, updates as any);
     setChaJobs(prev => prev.map(j => {
       if (j.id === id) {
         const updated = { ...j, ...updates };
@@ -3012,6 +3142,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return j;
     }));
+    if (diff.oldValue || diff.newValue) {
+      addAuditLog('Updated CHA Job', 'Customs / CHA', existingCha?.shippingBillNumber || id, `Updated CHA: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    }
   };
 
   const [truckingTrips, setTruckingTrips] = useState<TruckingTrip[]>(() => {
@@ -3124,7 +3257,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const req = approvalRequests.find(r => r.id === id);
     if (req) {
-      addAuditLog(`Approval ${status}`, 'Approvals', req.entityReference, `${status} by ${currentUser.name}: ${decisionNotes}`);
+      addAuditLog(`Approval ${status}`, 'Approvals', req.entityReference, `${status} by ${currentUser.name}: ${decisionNotes}`, `status: ${req.status}`, `status: ${status}`);
       showToast(status === 'Approved' ? 'success' : 'error', `Request ${status}`, `${req.entityReference} was ${status.toLowerCase()}.`);
     }
   };
@@ -3226,6 +3359,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [vgmDeclarations]);
 
   const addVgmDeclaration = (vgm: VgmDeclaration) => {
+    const iso = validateContainerNo(vgm.containerNumber);
+    if (!iso.valid) {
+      showToast('error', 'Invalid VGM Container ISO 6346', `${vgm.containerNumber}: ${iso.message}`);
+      return;
+    }
+    const cap = validateContainerLoadCapacity(vgm.equipmentType || "40'HC", 1, Number(vgm.cargoWeightKg) || 0);
+    if (!cap.valid && cap.error) {
+      showToast('error', 'VGM Max Payload Exceeded', cap.error);
+      return;
+    }
     setVgmDeclarations(prev => [vgm, ...prev]);
     addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString()} KG (Tare: ${vgm.tareWeightKg} KG)`);
     showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString()} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
@@ -3400,6 +3543,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     try { localStorage.setItem('maps_sailings', JSON.stringify(sailings)); } catch {}
+    if (!sailings || sailings.length === 0) return;
+
+    setShipments(prev => {
+      let changed = false;
+      const next = prev.map(shp => {
+        const synced = syncShipmentWithSailing(shp, sailings);
+        if (
+          synced.etd !== shp.etd ||
+          synced.atd !== shp.atd ||
+          synced.eta !== shp.eta ||
+          synced.cyCutoff !== shp.cyCutoff ||
+          synced.vgmCutoff !== shp.vgmCutoff ||
+          synced.docCutoff !== shp.docCutoff
+        ) {
+          changed = true;
+          return synced;
+        }
+        return shp;
+      });
+      return changed ? next : prev;
+    });
+
+    setEgmFilings(prev => {
+      let changed = false;
+      const next = prev.map(f => {
+        const synced = syncEgmWithSailing(f, sailings);
+        if (synced.sailedDate !== f.sailedDate) {
+          changed = true;
+          return synced;
+        }
+        return f;
+      });
+      return changed ? next : prev;
+    });
+
+    setSalesQuotations(prev => {
+      let changed = false;
+      const next = prev.map(q => {
+        const synced = syncQuoteWithSailing(q, sailings);
+        if (synced.etd !== q.etd || synced.eta !== q.eta) {
+          changed = true;
+          return synced;
+        }
+        return q;
+      });
+      return changed ? next : prev;
+    });
   }, [sailings]);
 
   const addSailing = (s: Sailing) => {
@@ -3409,7 +3599,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateSailing = (id: string, updates: Partial<Sailing>) => {
+    const existing = sailings.find(s => s.id === id);
+    const diff = formatAuditDiff(existing as any, updates as any);
     setSailings(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
+    if (diff.keys.length > 0) {
+      addAuditLog('Updated Sailing', 'Sailing Hub', existing ? `${existing.vesselName} / ${existing.voyageNo}` : id, `Updated schedule: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    }
   };
 
   const [arrivalNotices, setArrivalNotices] = useState<ArrivalNoticeRecord[]>(() => {

@@ -311,6 +311,8 @@ export function getCanonicalQuoteTotals(quote: SalesQuotation): {
   totalUsdDisplay: number;
   totalSellINR: number;
   perContainerUsd: number;
+  marginINR: number;
+  marginPct: number;
 } {
   const chargeLines = hydrateQuoteChargeLines(quote);
   const financials = computeChargeFinancials(chargeLines, quote.fxRates || DEFAULT_FX_RATES);
@@ -325,6 +327,8 @@ export function getCanonicalQuoteTotals(quote: SalesQuotation): {
     totalUsdDisplay,
     totalSellINR: financials.sellTotalINR,
     perContainerUsd: Math.round(totalUsdDisplay / qty),
+    marginINR: financials.marginINR,
+    marginPct: financials.marginPct,
   };
 }
 

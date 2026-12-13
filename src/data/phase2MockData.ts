@@ -64,7 +64,7 @@ export const EXTRA_PARTIES_B8: Party[] = [
     country: 'India',
     city: 'Gandhidham',
     state: 'Gujarat',
-    address: 'Plot No 68-69, Office 213, Gurukul City Centre, Ward DC 2, Gandhidham 370201',
+    address: 'Commercial Complex, Ward DC 2, Gandhidham 370201',
     pincode: '370201',
     gstin: '24ABPCS7232P1ZM',
     pan: 'ABPCS7232P',

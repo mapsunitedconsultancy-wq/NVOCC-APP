@@ -256,7 +256,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Dates &amp; Compliance</span>
               <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Invoice Date:</span><span className="text-[#F4EFE6]">{formatDateStandard(exactInvoiceMatch.invoiceDate)}</span></div>
               <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Due Date:</span><span className="text-[#F4EFE6]">{formatDateStandard(exactInvoiceMatch.dueDate)}</span></div>
-              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Issuer Legal Name:</span><span className="text-[#F4EFE6] font-sans">{firmDetails?.legalName || 'MAPS NVOCC App'}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Issuer Legal Name:</span><span className="text-[#F4EFE6] font-sans">{firmDetails?.legalName || '—'}</span></div>
             </div>
 
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5 font-mono">

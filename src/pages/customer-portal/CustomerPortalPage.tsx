@@ -345,7 +345,7 @@ export const CustomerPortalPage: React.FC = () => {
           isOpen={true}
           onClose={() => setUpiPayInvoice(null)}
           title={`Pay Invoice ${upiPayInvoice.invoiceNumber} via UPI`}
-          subtitle={`${firmDetails?.legalName || 'MAPS NVOCC App'} · Instant UTR Reconciliation`}
+          subtitle={`${firmDetails?.legalName || firmDetails?.tradeName || 'Tenant'} · Instant UTR Reconciliation`}
           maxWidth="md"
         >
           <div className="space-y-4 text-xs text-center p-2">

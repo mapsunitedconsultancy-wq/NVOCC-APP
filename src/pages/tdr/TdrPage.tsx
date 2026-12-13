@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { buildTdrRows, buildTdrXlsxSpec, validateTdrExport } from '../../utils/sailingGenerators';
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { downloadXlsx } from '../../utils/xlsxExporter';
+import { validateContainerNo } from '../../lib/iso6346';
 import {
   FileSpreadsheet,
   Download,
@@ -211,7 +212,18 @@ export const TdrPage: React.FC = () => {
                   <tr key={`${r.blNumber}-${r.containerNo}`} className="hover:bg-[#16263F]/50 align-top">
                     <td className="p-2.5 font-bold text-[#A8A299]">{r.srNo}</td>
                     <td className="p-2.5 font-bold text-[#E88B2A]">{r.blNumber}</td>
-                    <td className="p-2.5 font-bold text-[#F4EFE6]">{r.containerNo}</td>
+                    <td className="p-2.5 font-bold text-[#F4EFE6]">
+                      {r.containerNo}
+                      {(() => {
+                        const iso = validateContainerNo(r.containerNo);
+                        if (iso.valid) return null;
+                        return (
+                          <span className="block mt-0.5 px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 text-[9px] font-sans w-fit">
+                            INVALID ISO: {iso.message}
+                          </span>
+                        );
+                      })()}
+                    </td>
                     <td className="p-2.5 text-sky-400 font-bold">{r.sizeShorthand}</td>
                     <td className="p-2.5 text-[#A8A299]">{r.dc}</td>
                     <td className="p-2.5 text-right font-bold text-[#F4EFE6]">{r.grossWeightKg}</td>

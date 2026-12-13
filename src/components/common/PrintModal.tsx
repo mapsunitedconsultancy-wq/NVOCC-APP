@@ -6,7 +6,7 @@ import { processImageFile } from '../../utils/imageUtils';
 import { readCachedBrandingAsset } from '../../services/brandingService';
 import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
-import { getPortDisplayName } from '../../utils/portUtils';
+import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize } from '../../utils/equipmentMaster';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
@@ -1081,24 +1081,24 @@ export const PrintModal: React.FC = () => {
               const isDraft = data.status === 'Draft' || !data.status || blNumber.includes('DRAFT');
               const blNumberDisplay = blNumber.includes('(DRAFT)') ? blNumber : (isDraft ? `${blNumber} (DRAFT)` : blNumber);
 
-              const shipperName = data.shipperName || 'ALL-WAYS LOGISTICS INDIA PVT LTD';
-              const shipperAddress = data.shipperAddress || 'UNIT NO. 201-205, 2ND FLOOR TOWER 05 RPS INFINIA\n12/6 MILESTONE,\nSARAI KHAWAJA SECTOR 27C MATHURA ROAD\nFARIDABAD HARYANA-121003';
-
-              const consigneeFull = data.consigneeText || 'INTERNATIONAL EVENTFREIGHT LLC\nSHAMS BUSINESS CENTRE SHARJAH\nSHARJHA UNITED ARAB EMIRATES\nPHONE:971589836400\nEMAIL: UMARSAIF@INTLEVENTFREIGHT.COM';
-              const consigneeLines = consigneeFull.split('\n');
-              const consigneeName = consigneeLines[0] || 'INTERNATIONAL EVENTFREIGHT LLC';
-              const consigneeRest = consigneeLines.slice(1).join('\n');
-
-              const notifyFull = data.notifyPartyText || data.notifyParty || data.consigneeText || 'INTERNATIONAL EVENTFREIGHT LLC\nSHAMS BUSINESS CENTRE SHARJAH\nSHARJHA UNITED ARAB EMIRATES\nPHONE:971589836400\nEMAIL: UMARSAIF@INTLEVENTFREIGHT.COM';
-              const notifyLines = notifyFull.split('\n');
-              const notifyName = notifyLines[0] || 'INTERNATIONAL EVENTFREIGHT LLC';
-              const notifyRest = notifyLines.slice(1).join('\n');
-
               const linkedHblShp = shipments.find((s) => s.id === data.shipmentId || (data.hblNumber && s.hblNo === data.hblNumber));
               const linkedDestAgent = parties.find((p) => p.id === linkedHblShp?.overseasAgentId || (linkedHblShp?.overseasAgentName && p.name === linkedHblShp.overseasAgentName));
 
-              const placeOfAcceptance = data.placeOfReceipt || data.placeOfAcceptance || linkedHblShp?.placeOfReceipt || 'MUNDRA';
-              const preCarriageBy = data.preCarriageBy || linkedHblShp?.preCarriageBy || 'ROAD TRANSPORT / FACTORY STUFFING';
+              const shipperName = data.shipperName || linkedHblShp?.shipperName || '';
+              const shipperAddress = data.shipperAddress || linkedHblShp?.shipperAddress || '';
+
+              const consigneeFull = data.consigneeText || (linkedHblShp ? `${linkedHblShp.consigneeName}${linkedHblShp.consigneeAddress ? `\n${linkedHblShp.consigneeAddress}` : ''}` : '');
+              const consigneeLines = consigneeFull.split('\n').filter(Boolean);
+              const consigneeName = consigneeLines[0] || '';
+              const consigneeRest = consigneeLines.slice(1).join('\n');
+
+              const notifyFull = data.notifyPartyText || data.notifyParty || data.consigneeText || (linkedHblShp?.notifyPartyName ? `${linkedHblShp.notifyPartyName}${linkedHblShp.notifyPartyAddress ? `\n${linkedHblShp.notifyPartyAddress}` : ''}` : consigneeFull);
+              const notifyLines = notifyFull.split('\n').filter(Boolean);
+              const notifyName = notifyLines[0] || '';
+              const notifyRest = notifyLines.slice(1).join('\n');
+
+              const placeOfAcceptance = data.placeOfReceipt || data.placeOfAcceptance || linkedHblShp?.placeOfReceipt || '';
+              const preCarriageBy = data.preCarriageBy || linkedHblShp?.preCarriageBy || '';
               const portOfLoading = getPortDisplayName(data.portOfLoading || linkedHblShp?.polName, data.polCode || linkedHblShp?.polCode) || '—';
               const portOfDischarge = getPortDisplayName(data.portOfDischarge || linkedHblShp?.podName, data.podCode || linkedHblShp?.podCode) || '—';
 
@@ -1112,7 +1112,7 @@ export const PrintModal: React.FC = () => {
               const deliveryLines = deliveryContact.split('\n').filter(Boolean);
 
               const oceanVesselVoyage = `${data.oceanVessel || linkedHblShp?.vesselName || '—'} / ${data.voyageNo || linkedHblShp?.voyageNumber || '—'}`;
-              const placeOfDelivery = data.placeOfDelivery || data.fpodName || portOfDischarge;
+              const placeOfDelivery = sanitizePortText(data.placeOfDelivery || data.fpodName) || portOfDischarge;
 
               const containersList = getHblContainerRows();
               const summedContainerPkgs = containersList.reduce((sum: number, c: any) => sum + (Number(c.packageCount) || 0), 0);
@@ -1190,7 +1190,7 @@ export const PrintModal: React.FC = () => {
                           COMBINED TRANSPORT BILL OF LADING
                         </h1>
                         <div className="w-28 text-right text-[7px] font-bold uppercase text-black truncate">
-                          {firmDetails?.tradeName || 'MAPS NVOCC App'}
+                          {firmDetails?.tradeName || firmDetails?.legalName || ''}
                         </div>
                       </div>
 
@@ -1945,7 +1945,7 @@ export const PrintModal: React.FC = () => {
                   <div className="px-4 py-3 text-[9.5px] leading-relaxed min-h-[110px] flex flex-col justify-between bg-white">
                     <div>
                       <p className="font-bold text-black">
-                        For {firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC App'}
+                        For {firmDetails?.tradeName || firmDetails?.legalName || ''}
                         {firmDetails?.legalName && firmDetails?.tradeName && firmDetails.legalName.trim() !== firmDetails.tradeName.trim() ? ` (${firmDetails.legalName})` : ''},
                       </p>
                       {effectiveSignatureUrl ? (
@@ -2848,7 +2848,7 @@ export const PrintModal: React.FC = () => {
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3 items-center p-3 rounded border border-zinc-300 bg-white text-[10px]">
                   <div className="sm:col-span-2 space-y-1 text-zinc-700">
                     <p className="font-bold text-zinc-900 uppercase text-[9.5px]">Remittance &amp; Advance Booking UPI</p>
-                    <p><strong>Beneficiary:</strong> {firmDetails.legalName}</p>
+                    <p><strong>Beneficiary:</strong> {qPrimaryBank?.accountName || firmDetails.legalName}</p>
                     <p><strong>Bank:</strong> {qPrimaryBank?.bankName || '—'} · A/C {qPrimaryBank?.accountNumber || '—'}</p>
                     <p><strong>IFSC / SWIFT / UPI:</strong> {qPrimaryBank?.ifsc || '—'} · {qPrimaryBank?.swift || '—'} · <span className="font-mono font-bold text-zinc-900">{qUpi}</span></p>
                   </div>
@@ -3041,9 +3041,9 @@ export const PrintModal: React.FC = () => {
               );
 
               const dgdShipperName = data.shipperName || linkedHbl?.shipperName || linkedShip?.shipperName || shipperParty?.name || '';
-              const dgdShipperAddr = data.shipperAddress || linkedHbl?.shipperAddress || shipperParty?.address || '';
+              const dgdShipperAddr = data.shipperAddress || linkedHbl?.shipperAddress || linkedShip?.shipperAddress || shipperParty?.address || '';
               const dgdConsigneeName = data.consigneeName || linkedShip?.consigneeName || linkedHbl?.consigneeText?.split('\n')[0] || consigneeParty?.name || '';
-              const dgdConsigneeAddr = data.consigneeAddress || linkedHbl?.consigneeText || consigneeParty?.address || '';
+              const dgdConsigneeAddr = data.consigneeAddress || linkedShip?.consigneeAddress || linkedHbl?.consigneeText || consigneeParty?.address || '';
               const dgdCarrier =
                 linkedMbl?.carrierName ||
                 data.carrierName ||
@@ -3059,10 +3059,13 @@ export const PrintModal: React.FC = () => {
               const mblVslParts = (linkedMbl?.vesselVoyage || '').split('/').map(s => s.trim());
               const dgdVessel = data.vesselName || linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || '';
               const dgdVoyage = data.voyageNumber || linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || '';
-              const firstCntr = linkedHbl?.containers?.[0] || linkedShip?.containers?.[0];
-              const dgdCntrNo = data.containerNumber || firstCntr?.containerNumber || '';
-              const dgdCntrType = data.containerType || (firstCntr as any)?.containerType || (firstCntr as any)?.size || '';
-              const dgdSealNo = data.sealNumber || (firstCntr as any)?.sealNumber || '';
+              const dgdCntrs = [...(linkedHbl?.containers || []), ...(linkedShip?.containers || [])];
+              const matchedCntr = (data.containerNumber
+                ? dgdCntrs.find(c => c.containerNumber.toUpperCase() === String(data.containerNumber).toUpperCase())
+                : undefined) || dgdCntrs[0];
+              const dgdCntrNo = data.containerNumber || matchedCntr?.containerNumber || '';
+              const dgdCntrType = data.containerType || (matchedCntr as any)?.containerType || (matchedCntr as any)?.equipmentType || (matchedCntr as any)?.size || '';
+              const dgdSealNo = data.sealNumber || (matchedCntr as any)?.sealNumber || '';
               const dgdFlashPoint = resolveDgFlashPoint(data.unNumber, data.flashPoint, data.imdgClass);
               const dgdHandling = resolveDgHandlingNote(data.unNumber, data.imdgClass, data.marinePollutant);
               const dgdAmendment = firmDetails?.imdgAmendment || '42-24';
@@ -3242,18 +3245,18 @@ export const PrintModal: React.FC = () => {
                8. CARGO ARRIVAL NOTICE & FREIGHT ADVICE
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'ARRIVAL_NOTICE' && (() => {
-              const consigneeName = (data.consigneeName || data.consignee || 'SUNIL METAL CORPORATION').trim();
-              const consigneeAddress = (data.consigneeAddress || 'Survey 112, GIDC Phase II, Mundra - 370421, Gujarat, India.').trim();
+              const consigneeName = (data.consigneeName || data.consignee || '').trim();
+              const consigneeAddress = (data.consigneeAddress || '').trim();
               const notifyRaw = (data.notifyPartyName || data.notifyParty || '').trim();
               const isNotifySameAsConsignee =
                 !notifyRaw ||
                 notifyRaw.toUpperCase() === 'SAME AS CONSIGNEE' ||
-                notifyRaw.toUpperCase() === consigneeName.toUpperCase();
+                (consigneeName && notifyRaw.toUpperCase() === consigneeName.toUpperCase());
               const notifyDisplay = isNotifySameAsConsignee ? 'SAME AS CONSIGNEE' : notifyRaw;
 
               const vesselVoy = data.vesselName && data.voyageNo
                 ? `${data.vesselName} / ${data.voyageNo}`
-                : (data.vesselVoyage || 'MSC JADE / 439W');
+                : (data.vesselVoyage || '—');
               const linkedIgmRecord = igmRecords.find(
                 r =>
                   (data.vesselName && r.vesselName.toUpperCase() === String(data.vesselName).toUpperCase() && (!data.voyageNo || r.voyageNumber.toUpperCase() === String(data.voyageNo).toUpperCase())) ||
@@ -3277,13 +3280,15 @@ export const PrintModal: React.FC = () => {
 
               const containers = Array.isArray(data.containers) && data.containers.length > 0
                 ? data.containers
-                : [{
-                    containerNumber: data.containerNumber || 'MSCU7710926',
+                : data.containerNumber
+                ? [{
+                    containerNumber: data.containerNumber,
                     sizeType: data.sizeType || '40HC',
-                    sealNumber: data.sealNumber || 'MSC88192',
-                    packagesText: data.packageCount || '80 DRUMS',
-                    grossWeightKg: Number(data.grossWeightKg || 24500),
-                  }];
+                    sealNumber: data.sealNumber || '—',
+                    packagesText: data.packageCount || '',
+                    grossWeightKg: Number(data.grossWeightKg || 0),
+                  }]
+                : [];
 
               const totalGrossWeightKg = containers.reduce((sum: number, c: any) => sum + Number(c.grossWeightKg || 0), 0);
               const sizeSummary = formatContainerSummaryBySize(containers.map((c: any) => ({ sizeType: c.sizeType || '20GP' })));
@@ -3309,7 +3314,7 @@ export const PrintModal: React.FC = () => {
 
               const hsCodeText = Array.isArray(data.hsCodes) && data.hsCodes.length > 0
                 ? data.hsCodes.join(', ')
-                : (data.hsCode || '382499');
+                : (data.hsCode || '—');
 
               const etaLabel = data.eta ? formatDateStandard(data.eta) : 'the scheduled ETA';
               const activeClauses: string[] = (

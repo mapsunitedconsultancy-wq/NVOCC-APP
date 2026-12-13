@@ -43,11 +43,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [bookingNo, setBookingNo] = useState('');
 
   // Step 2: Parties & Slot Operator / Credit Check
-  const shippers = parties.filter(p => !p.deleted_at && !p.isSelf && p.type === 'Shipper');
-  const consignees = parties.filter(p => !p.deleted_at && !p.isSelf && p.type === 'Consignee');
-  const carriers = parties.filter(p => !p.deleted_at && !p.isSelf && p.type === 'Carrier');
-  const slotOperators = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Slot Operator' || p.type === 'Carrier'));
-  const coloaders = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
+  const isSelfFirmParty = (p: any) =>
+    Boolean(p?.isSelf || (firmDetails?.gstin && p?.gstin && p.gstin.trim().toUpperCase() === firmDetails.gstin.trim().toUpperCase()));
+  const shippers = parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && p.type === 'Shipper');
+  const consignees = parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && p.type === 'Consignee');
+  const carriers = parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && p.type === 'Carrier');
+  const slotOperators = parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && (p.type === 'Slot Operator' || p.type === 'Carrier'));
+  const coloaders = parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
 
   const [selectedShipperId, setSelectedShipperId] = useState('');
   const [selectedConsigneeId, setSelectedConsigneeId] = useState('');
@@ -133,14 +135,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       if (matchedCarrier) setSelectedCarrierId(matchedCarrier.id);
     }
 
-    setPlaceOfReceipt(initialQuote.placeOfReceipt || 'Morbi, Gujarat');
+    setPlaceOfReceipt(initialQuote.placeOfReceipt || '');
     const resolvedPol = initialQuote.polCode || extractLocode(initialQuote.pol, 'INMUN');
     const resolvedPod = initialQuote.podCode || extractLocode(initialQuote.pod, 'DEHAM');
     const resolvedFpod = initialQuote.fpodCode || extractLocode(initialQuote.fpod || initialQuote.pod, resolvedPod);
     setPolCode(resolvedPol);
     setPodCode(resolvedPod);
     setFpodCode(resolvedFpod);
-    const fpodObj = SEARCHABLE_PORTS_REF(resolvedFpod);
+    const fpodObj = SEARCHABLE_PORTS_REF(resolvedFpod) || initialQuote.fpod || initialQuote.pod || '';
     setPlaceOfDelivery(fpodObj);
 
     setCargoDesc(initialQuote.commodity || 'Vitrified Ceramic Floor Tiles');
@@ -229,7 +231,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
   function SEARCHABLE_PORTS_REF(code: string): string {
     const found = MOCK_PORTS.find(p => p.code === code);
-    return found ? `${found.name}, ${found.country}` : 'Hamburg, Germany';
+    return found ? `${found.name}, ${found.country}` : '';
   }
 
   // Step 5: Vessel & Cutoffs (Dynamic System Dates)
@@ -580,7 +582,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         })),
         totalFreightUSD: Math.round(chargeLines.filter(l => l.currency === 'USD').reduce((s, l) => s + l.sellAmount, 0)),
         numberOfOriginals: 3,
-        placeOfIssue: 'Gandhidham, Gujarat',
+        placeOfIssue: firmDetails?.city || firmDetails?.registeredAddress?.split(',').slice(-2, -1)[0]?.trim() || 'Gandhidham, Gujarat',
         dateOfIssue: formatDateStandard(getSystemDate()),
         status: 'Draft',
         shippersLoadCountSeal: true,

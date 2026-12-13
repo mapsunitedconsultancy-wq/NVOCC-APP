@@ -19,6 +19,7 @@ import {
   ExternalLink
 } from 'lucide-react';
 import { formatUSD } from '../../utils/formatters';
+import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { getSystemDateISO } from '../../utils/systemClock';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import jsPDF from 'jspdf';
@@ -83,7 +84,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
       if (idx > 0) doc.addPage();
       doc.setFontSize(14);
       doc.setFont('helvetica', 'bold');
-      doc.text(firmDetails?.tradeName || firmDetails?.legalName || 'MAPS NVOCC App', 15, 18);
+      doc.text(firmDetails?.tradeName || firmDetails?.legalName || '', 15, 18);
       doc.setFontSize(10);
       doc.setFont('helvetica', 'normal');
       doc.text('COMBINED TRANSPORT HOUSE BILL OF LADING (SUMMARY SHEET)', 15, 25);
@@ -250,9 +251,9 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2 font-mono">
             <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Vessel, Voyage &amp; Routing</span>
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Vessel / Voy:</span><span className="text-[#F4EFE6] font-bold">{detailHbl.oceanVessel} / {detailHbl.voyageNo}</span></div>
-            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POL:</span><span className="text-emerald-400 font-bold">{detailHbl.portOfLoading}</span></div>
-            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POD:</span><span className="text-sky-400 font-bold">{detailHbl.portOfDischarge}</span></div>
-            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Place of Delivery:</span><span className="text-[#F4EFE6]">{detailHbl.fpodName || detailHbl.placeOfDelivery}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POL:</span><span className="text-emerald-400 font-bold">{getPortDisplayName(detailHbl.portOfLoading, detailHbl.polCode)}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POD:</span><span className="text-sky-400 font-bold">{getPortDisplayName(detailHbl.portOfDischarge, detailHbl.podCode)}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Place of Delivery:</span><span className="text-[#F4EFE6]">{sanitizePortText(detailHbl.fpodName || detailHbl.placeOfDelivery) || getPortDisplayName(detailHbl.portOfDischarge, detailHbl.podCode)}</span></div>
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Originals / Issue:</span><span className="text-[#F4EFE6]">{detailHbl.numberOfOriginals || 3} Orig • {detailHbl.dateOfIssue}</span></div>
           </div>
         </div>
@@ -311,7 +312,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             recipientName={selectedHblForWa.shipperName}
             shipmentId={selectedHblForWa.shipmentId}
             docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
-            defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || 'MAPS NVOCC App'}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${selectedHblForWa.portOfLoading} ➔ ${selectedHblForWa.portOfDischarge}${selectedHblForWa.fpodName ? ` ➔ ${selectedHblForWa.fpodName}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || 'MAPS NVOCC App'}*`}
+            defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || firmDetails?.tradeName || ''}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${getPortDisplayName(selectedHblForWa.portOfLoading, selectedHblForWa.polCode)} ➔ ${getPortDisplayName(selectedHblForWa.portOfDischarge, selectedHblForWa.podCode)}${selectedHblForWa.fpodName ? ` ➔ ${sanitizePortText(selectedHblForWa.fpodName)}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
           />
         )}
       </div>
@@ -333,10 +334,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            {filteredHbls.length} Active Bills of Lading • Carrier: {firmDetails?.legalName || 'MAPS NVOCC App'} ({(() => {
-              const parts = (firmDetails?.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
-              return parts.length > 2 ? parts[parts.length - 2] : 'Gandhidham';
-            })()} / Mundra)
+            {filteredHbls.length} Active Bills of Lading{firmDetails?.legalName ? ` • Carrier: ${firmDetails.legalName}` : ''}
           </p>
         </div>
 
@@ -491,7 +489,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                         </span>
                       </div>
                       <span className="block text-[11px] font-mono text-[#A8A299]">
-                        Parent MBL: <strong className="text-[#F4EFE6]">{hbl.mblNumber || 'MEDUMUN782910'}</strong>
+                        Parent MBL: <strong className="text-[#F4EFE6]">{hbl.mblNumber || '—'}</strong>
                       </span>
                     </div>
 
@@ -608,12 +606,12 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                       <span>Routing (POL → POD → FPOD)</span>
                     </span>
                     <div className="text-xs font-medium mt-1 break-words">
-                      <span className="text-[#F4EFE6]">{hbl.portOfLoading.split(',')[0]}</span>{' '}
+                      <span className="text-[#F4EFE6]">{getPortDisplayName(hbl.portOfLoading, hbl.polCode)}</span>{' '}
                       <span className="text-[#E88B2A] font-mono">→</span>{' '}
-                      <span className="text-sky-400 font-bold">{hbl.portOfDischarge.split(',')[0]}</span>
+                      <span className="text-sky-400 font-bold">{getPortDisplayName(hbl.portOfDischarge, hbl.podCode)}</span>
                     </div>
                     <span className="text-[11px] text-emerald-400 block break-words">
-                      FPOD: {hbl.fpodName || hbl.placeOfDelivery}
+                      FPOD: {sanitizePortText(hbl.fpodName || hbl.placeOfDelivery) || getPortDisplayName(hbl.portOfDischarge, hbl.podCode)}
                     </span>
                   </div>
 
@@ -718,7 +716,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               </div>
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
                 <span className="text-[10px] text-[#A8A299] font-bold uppercase block">Parent MBL</span>
-                <span className="font-mono text-base font-bold text-[#F4EFE6]">{viewParticularsHbl.mblNumber || 'MEDUMUN782910'}</span>
+                <span className="font-mono text-base font-bold text-[#F4EFE6]">{viewParticularsHbl.mblNumber || '—'}</span>
               </div>
             </div>
 
@@ -782,7 +780,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           recipientName={selectedHblForWa.shipperName}
           shipmentId={selectedHblForWa.shipmentId}
           docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
-          defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || 'MAPS NVOCC App'}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${selectedHblForWa.portOfLoading} ➔ ${selectedHblForWa.portOfDischarge}${selectedHblForWa.fpodName ? ` ➔ ${selectedHblForWa.fpodName}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || 'MAPS NVOCC App'}*`}
+          defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || firmDetails?.tradeName || ''}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${getPortDisplayName(selectedHblForWa.portOfLoading, selectedHblForWa.polCode)} ➔ ${getPortDisplayName(selectedHblForWa.portOfDischarge, selectedHblForWa.podCode)}${selectedHblForWa.fpodName ? ` ➔ ${sanitizePortText(selectedHblForWa.fpodName)}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
         />
       )}
     </div>

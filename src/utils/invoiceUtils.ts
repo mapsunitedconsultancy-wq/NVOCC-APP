@@ -170,10 +170,10 @@ export function buildRouteChargeDescription(
   const pol = (polCode || '').trim().toUpperCase();
   const pod = (podCode || '').trim().toUpperCase();
   if (!pol || !pod) return cleanBase;
-  if (/->|→/.test(cleanBase)) return cleanBase;
-  if (/ocean\s*freight/i.test(cleanBase)) {
+  if (/jebel\s*ali\s*\/\s*sohar/i.test(cleanBase) || /ocean\s*freight/i.test(cleanBase)) {
     return `Ocean Freight ${pol} -> ${pod}`;
   }
+  if (/->|→/.test(cleanBase)) return cleanBase;
   return `${cleanBase} (${pol} -> ${pod})`;
 }
 

@@ -196,7 +196,7 @@ export const MOCK_DELIVERY_ORDERS: DeliveryOrderItem[] = [
     cfsName: 'PSA AMEYA CFS, MUNDRA',
     cfsAddress: 'Adani Port Road, Near Railway Yard, Mundra Kutch - 370421',
     consigneeName: 'GUJARAT AGRI EXPORTS CO',
-    consigneeAddress: 'Sector 10, Gandhidham Kutch 370201',
+    consigneeAddress: 'GIDC Commercial Zone, Gandhidham Kutch 370201',
     notifyParty: 'SAME AS CONSIGNEE',
     deliverToParty: 'SPEEDWAY CARGO LOGISTICS',
     cargoDescription: 'FOOD PROCESSING MACHINERY & PACKAGING COMPONENTS',

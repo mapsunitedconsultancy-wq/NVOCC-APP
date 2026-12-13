@@ -29,6 +29,7 @@ import {
 } from 'lucide-react';
 import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { buildTrackingUrl } from '../../lib/tenantPrintGate';
 import { RecordMblModal } from './RecordMblModal';
 import { formatSystemTimestamp } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
@@ -36,7 +37,7 @@ import { reconcileMblRecord } from '../../lib/iso6346';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
 export const MblPage: React.FC = () => {
-  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, viewParam, setViewParam, setActiveView } = useApp();
+  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -810,14 +811,52 @@ export const MblPage: React.FC = () => {
               );
             })()}
 
-            <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
-              <button
-                onClick={() => setReconcileMbl(null)}
-                className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
-              >
-                Done
-              </button>
-            </div>
+                  {reconcileMbl && (() => {
+                    const recModal = mblReconMap.get(reconcileMbl.id) || reconcileMblRecord(reconcileMbl, hbls, mbls);
+                    return (
+                      <div className="pt-3 border-t border-[#1C2D4A] flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!recModal.isReconciled) {
+                                if (currentUser?.role === 'super_admin') {
+                                  const reason = window.prompt(
+                                    `MBL ${reconcileMbl.mblNumber} has ${recModal.issues.length} reconciliation issue(s):\n- ${recModal.issues.join('\n- ')}\n\nEnter Director Override Reason (logged) to mark Originals Received, or Cancel:`
+                                  );
+                                  if (!reason || !reason.trim()) return;
+                                  updateMBL(reconcileMbl.id, { status: 'Originals Received', directorOverrideReason: reason.trim() } as any);
+                                  setReconcileMbl(null);
+                                  return;
+                                }
+                                showToast(
+                                  'error',
+                                  'Originals Received Blocked',
+                                  `${reconcileMbl.mblNumber} has ${recModal.issues.length} unresolved issue(s): ${recModal.issues[0]}`
+                                );
+                                return;
+                              }
+                              updateMBL(reconcileMbl.id, { status: 'Originals Received' });
+                              setReconcileMbl(null);
+                            }}
+                            className={`px-3.5 py-2 rounded-lg text-xs font-bold border ${
+                              recModal.isReconciled
+                                ? 'bg-emerald-600 hover:bg-emerald-500 text-white border-emerald-500'
+                                : 'bg-rose-950/70 text-rose-200 border-rose-700 hover:bg-rose-900'
+                            }`}
+                          >
+                            {recModal.isReconciled ? 'Mark Originals Received' : `Blocked (${recModal.issues.length} Issues) — Originals Received`}
+                          </button>
+                        </div>
+                        <button
+                          onClick={() => setReconcileMbl(null)}
+                          className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
+                        >
+                          Done
+                        </button>
+                      </div>
+                    );
+                  })()}
           </div>
         </div>
       )}
@@ -893,9 +932,8 @@ export const MblPage: React.FC = () => {
           isOpen={!!selectedMblForWa}
           onClose={() => setSelectedMblForWa(null)}
           recipientName={`Destination Agent (${selectedMblForWa.pod.split(' ')[0]})`}
-          phoneNumber="+49 40 3344 550"
           docTitle={`Master B/L ${selectedMblForWa.mblNumber}`}
-          defaultMessage={`Dear Overseas Agency Desk,\n\nPlease find Master Bill of Lading particulars for upcoming vessel arrival:\n\n🚢 *Carrier & Vessel:* ${selectedMblForWa.carrierName} - ${selectedMblForWa.vesselVoyage}\n📄 *Master B/L:* ${selectedMblForWa.mblNumber} (Booking: ${selectedMblForWa.carrierBookingRef})\n📍 *Route:* ${selectedMblForWa.pol} ➔ ${selectedMblForWa.pod}\n📦 *Containers:* ${selectedMblForWa.containerNumbers.join(', ')}\n📑 *Linked House Bs/L:* ${selectedMblForWa.linkedHbls.join(', ')}\n💰 *Ocean Freight:* ${formatUSD(selectedMblForWa.freightAmountUSD)} (${selectedMblForWa.paymentStatus})\n✅ *Status:* ${selectedMblForWa.status}\n\nYou can access the verified Master Carrier manifest here:\nhttps://mapsnvocc.in/tracking/${selectedMblForWa.mblNumber}\n\nWarm regards,\n*MAPS Freight Operations Desk, Gandhidham*`}
+          defaultMessage={`Dear Overseas Agency Desk,\n\nPlease find Master Bill of Lading particulars for upcoming vessel arrival:\n\n🚢 *Carrier & Vessel:* ${selectedMblForWa.carrierName} - ${selectedMblForWa.vesselVoyage}\n📄 *Master B/L:* ${selectedMblForWa.mblNumber} (Booking: ${selectedMblForWa.carrierBookingRef})\n📍 *Route:* ${selectedMblForWa.pol} ➔ ${selectedMblForWa.pod}\n📦 *Containers:* ${selectedMblForWa.containerNumbers.join(', ')}\n📑 *Linked House Bs/L:* ${selectedMblForWa.linkedHbls.join(', ')}\n💰 *Ocean Freight:* ${formatUSD(selectedMblForWa.freightAmountUSD)} (${selectedMblForWa.paymentStatus})\n✅ *Status:* ${selectedMblForWa.status}\n\nYou can access the verified Master Carrier manifest here:\n${buildTrackingUrl(firmDetails, selectedMblForWa.mblNumber)}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
         />
       )}
     </div>
