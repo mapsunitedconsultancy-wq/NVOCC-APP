@@ -277,6 +277,50 @@ export function isJobStatusBehindVoyage(
   return false;
 }
 
+/**
+ * G1: voyage date flags for a job. ONE function used by every screen.
+ *  - behindVoyage: job still pre-sail although the voyage already departed OR its ETD has passed.
+ *  - arrivalNotUpdated: voyage ETA has passed but no arrival has been recorded.
+ * The voyage (linked sailing) dates win over the job's own copies when both exist.
+ * "Passed" means before today in Asia/Kolkata (never the same day).
+ */
+export function getVoyageDateFlags(
+  shipment: {
+    status: string;
+    atd?: string;
+    etd?: string;
+    eta?: string;
+    actualArrival?: string;
+    vesselName?: string;
+    voyageNumber?: string;
+    events?: Array<{ title: string; description?: string }>;
+  },
+  sailings: Array<{ vesselName?: string; voyageNo?: string; atd?: string; etd?: string; eta?: string; status?: string }> = []
+): { behindVoyage: boolean; etdPassed: boolean; arrivalNotUpdated: boolean; etaPassed: boolean } {
+  const status = String(shipment.status || '').toLowerCase();
+  const preSail = ['booked', 'at_cfs', 'customs_cleared', 'at_port', 'loaded'].includes(status);
+  const matching = sailings.find(
+    s =>
+      s.vesselName &&
+      shipment.vesselName &&
+      s.vesselName.trim().toUpperCase() === shipment.vesselName.trim().toUpperCase() &&
+      (!s.voyageNo || !shipment.voyageNumber || s.voyageNo.trim().toUpperCase() === shipment.voyageNumber.trim().toUpperCase())
+  );
+  const passed = (raw?: string): boolean => {
+    if (!raw || !raw.trim()) return false;
+    const d = parseStandardDate(raw);
+    return !isNaN(d.getTime()) && daysBetween(getToday(), d) < 0;
+  };
+  const etdPassed = passed(matching?.etd || shipment.etd);
+  const behindVoyage = preSail && (isJobStatusBehindVoyage(shipment, sailings) || etdPassed);
+
+  const arrived =
+    Boolean(shipment.actualArrival && shipment.actualArrival.trim()) ||
+    ['discharged', 'destination_cfs', 'delivered', 'cancelled'].includes(status);
+  const etaPassed = passed(matching?.eta || shipment.eta);
+  return { behindVoyage, etdPassed, etaPassed, arrivalNotUpdated: etaPassed && !arrived };
+}
+
 export {
   getSystemDate,
   getSystemDateISO,

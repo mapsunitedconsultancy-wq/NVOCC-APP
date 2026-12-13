@@ -32,7 +32,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, isJobStatusBehindVoyage, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import {
   getTimeOfDayGreeting,
@@ -313,7 +313,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       .filter(item => item.daysLeft <= 14),
   ].sort((a, b) => a.daysLeft - b.daysLeft);
 
-  const behindVoyageJobs = activeShipmentsList.filter(s => isJobStatusBehindVoyage(s, sailings));
+  const behindVoyageJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).behindVoyage);
+  const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).arrivalNotUpdated);
   const pendingLeoShipments = activeShipmentsList.filter(
     s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate
   );
@@ -343,6 +344,18 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         title: `${behindVoyageJobs.length} active job(s) still pre-sail on a departed voyage`,
         text: `${behindVoyageJobs.map(j => j.id).slice(0, 3).join(', ')} show pre-sail status while their assigned vessel/voyage already departed. Open each job to sync Sailed status & ATD.`,
         impact: `${behindVoyageJobs.length} Job(s) Need Sync`,
+        action: 'Review Shipments',
+        view: 'shipments',
+      });
+    }
+
+    if (arrivalNotUpdatedJobs.length > 0) {
+      items.push({
+        category: 'Voyage Schedule Alignment',
+        badge: 'ARRIVAL SYNC',
+        title: `${arrivalNotUpdatedJobs.length} active job(s) past voyage ETA with arrival not updated`,
+        text: `${arrivalNotUpdatedJobs.map(j => j.id).slice(0, 3).join(', ')} are past the voyage ETA but no arrival is recorded. Open each job to update the arrival.`,
+        impact: `${arrivalNotUpdatedJobs.length} Job(s) Need Arrival Update`,
         action: 'Review Shipments',
         view: 'shipments',
       });

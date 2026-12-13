@@ -2,7 +2,7 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { Activity, ArrowRight } from 'lucide-react';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../../lib/time';
+import { getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { computeDnD } from '../../lib/ddTariffs';
 import { formatINR } from '../../utils/formatters';
 
@@ -10,7 +10,7 @@ export const IntelligencePage: React.FC = () => {
   const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails } = useApp();
 
   const { activeShipments, activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
-  const behindVoyage = activeShipments.filter(s => isJobStatusBehindVoyage(s, sailings));
+  const behindVoyage = activeShipments.filter(s => getVoyageDateFlags(s, sailings).behindVoyage);
   const overdueInvoices = invoices.filter(i => i.status === 'Overdue' && i.balanceDue > 0);
   const overdueAmount = overdueInvoices.reduce((s, i) => s + i.balanceDue, 0);
   const cutoffConflicts = activeShipments.filter(

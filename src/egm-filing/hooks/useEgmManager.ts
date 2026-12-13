@@ -78,11 +78,11 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
   // KPIs (Urgent <48h excludes already-overdue rows; Overdue tracked separately)
   const pendingCount = useMemo(() => filings.filter(f => f.status === 'Draft').length, [filings]);
   const overdueCount = useMemo(
-    () => filings.filter(f => f.status === 'Draft' && f.hoursRemaining <= 0).length,
+    () => filings.filter(f => f.status === 'Draft' && f.isOverdue).length,
     [filings]
   );
   const urgentCount = useMemo(
-    () => filings.filter(f => f.status === 'Draft' && f.hoursRemaining > 0 && f.hoursRemaining <= 48).length,
+    () => filings.filter(f => f.status === 'Draft' && !f.isOverdue && f.isDeadlineUrgent).length,
     [filings]
   );
   const filedCount = useMemo(() => filings.filter(f => f.status === 'Filed').length, [filings]);
