@@ -14,7 +14,7 @@ import {
 } from '../../lib/jobPnl';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
-import { daysBetween, getToday } from '../../lib/time';
+import { daysBetween, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { buildRouteChargeDescription } from '../../utils/invoiceUtils';
@@ -53,6 +53,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const {
     shipments,
     updateShipment,
+    parties,
+    firmDetails,
     hbls,
     deliveryOrders,
     igmRecords,
@@ -70,7 +72,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     addAuditLog,
     showToast,
     currentUser,
-    auditLogs
+    auditLogs,
+    sailings
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -441,7 +444,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         isOpen={showWhatsAppBox}
         onClose={() => setShowWhatsAppBox(false)}
         recipientName={shipment.shipperName}
-        phoneNumber="+91 98250 88214"
+        phoneNumber={
+          parties.find(p => p.id === shipment.shipperId || p.name === shipment.shipperName)?.phone ||
+          firmDetails.whatsappNumber ||
+          ''
+        }
         defaultMessage={waMessage}
         shipmentId={shipment.id}
         docTitle={`Shipment Advice — ${shipment.id}`}
@@ -549,6 +556,38 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </div>
         </div>
       )}
+
+      {/* Status Behind Voyage & Cutoff Order Warnings (G1) */}
+      {(() => {
+        const behind = isJobStatusBehindVoyage(shipment, sailings);
+        const cutoffErrs = validateCutoffsBeforeEtd(shipment.etd, shipment);
+        if (!behind && cutoffErrs.length === 0) return null;
+        return (
+          <div className="p-3 bg-amber-950/60 border border-amber-500/70 rounded-xl text-amber-200 text-xs space-y-1">
+            {behind && (
+              <div className="flex flex-wrap items-center justify-between gap-2 font-semibold">
+                <span className="flex items-center gap-1.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-400 shrink-0" />
+                  Status behind voyage: Linked vessel {shipment.vesselName} / {shipment.voyageNumber} has departed ({shipment.atd || shipment.etd}), while job is still marked "{shipment.statusLabel || shipment.status}".
+                </span>
+                <button
+                  type="button"
+                  onClick={() => updateShipment(shipment.id, { status: 'sailed', statusLabel: 'Sailed' })}
+                  className="px-2.5 py-1 rounded bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-[11px]"
+                >
+                  Sync Status → Sailed
+                </button>
+              </div>
+            )}
+            {cutoffErrs.map(err => (
+              <div key={err} className="flex items-center gap-1.5 text-rose-200">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span>Invalid Cutoff Date (G1): {err}</span>
+              </div>
+            ))}
+          </div>
+        );
+      })()}
 
       {/* LEO Gate Alert Banner */}
       {leoAlert && (

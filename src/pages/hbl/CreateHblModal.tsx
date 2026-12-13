@@ -370,6 +370,14 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       showToast('error', 'Place of Delivery Required (H2)', 'Specify Final Port / Place of Delivery before saving the House B/L.');
       return;
     }
+    const podCountryPrefix = podCode.trim().toUpperCase().slice(0, 2);
+    const fpodCountryPrefix = fpodCode.trim().toUpperCase().slice(0, 2);
+    if (podCountryPrefix && fpodCountryPrefix && podCountryPrefix !== fpodCountryPrefix) {
+      const okCross = window.confirm(
+        `Routing Warning (H2): POD (${podCode}) country prefix (${podCountryPrefix}) differs from FPOD (${fpodCode}) country prefix (${fpodCountryPrefix}). Confirm intentional transhipment/on-carriage?`
+      );
+      if (!okCross) return;
+    }
 
     // Consume sequence number from configurable numbering engine
     const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
@@ -670,6 +678,14 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                   </select>
                 </div>
                 <div className="col-span-2">
+                  {podCode.trim().length >= 2 && fpodCode.trim().length >= 2 && podCode.trim().toUpperCase().slice(0, 2) !== fpodCode.trim().toUpperCase().slice(0, 2) && (
+                    <div className="mb-2 p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px] flex items-center gap-2">
+                      <AlertCircle className="w-4 h-4 text-amber-400 shrink-0" />
+                      <span>
+                        <strong>Cross-Country POD / FPOD Mismatch ({podCode.toUpperCase()} → {fpodCode.toUpperCase()}):</strong> Verify transhipment / on-carriage routing before issuing HBL.
+                      </span>
+                    </div>
+                  )}
                   <label className="block text-emerald-400 font-semibold mb-1">Destination Delivery Agent (Party Master — Required to Issue Original HBL)</label>
                   <select value={selectedDestAgentId} onChange={e => setSelectedDestAgentId(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
                     <option value="">-- Select Overseas Destination Agent --</option>

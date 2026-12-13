@@ -2726,7 +2726,7 @@ export const PrintModal: React.FC = () => {
                     <p className="text-zinc-700 mt-1">
                       <strong>Attn:</strong> {data.shipperContactName || 'Export Desk'}{data.shipperContactRole ? ` (${data.shipperContactRole})` : ''}
                     </p>
-                    <p className="text-zinc-600">{data.customerEmail || 'exports@client.in'} &bull; {data.customerPhone || '+91 98250 88214'}</p>
+                    <p className="text-zinc-600">{data.customerEmail || '—'}{data.customerPhone ? ` • ${data.customerPhone}` : ''}</p>
                   </div>
                   <div>
                     <span className="text-[9px] font-bold text-zinc-500 uppercase">Consignee:</span>
@@ -3730,29 +3730,29 @@ export const PrintModal: React.FC = () => {
                       OPEN CARGO COVER
                     </span>
                     <h2 className="text-base font-black font-serif text-zinc-950 uppercase">MARINE CARGO INSURANCE COVER NOTE</h2>
-                    <p className="text-[9.5px] font-mono text-zinc-600">Policy Ref: <strong>MAPS/MCI/2026/0419</strong></p>
+                    <p className="text-[9.5px] font-mono text-zinc-600">Policy Ref: <strong>{data.policyNo || data.coverNoteNumber || '—'}</strong></p>
                   </div>
                 </div>
 
                 <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 p-3 text-[10px]">
                   <div className="pr-3 border-r-2 border-zinc-900">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Underwriting Insurer:</span>
-                    <p className="font-bold text-zinc-950 text-xs">THE NEW INDIA ASSURANCE CO. LTD</p>
-                    <p className="text-zinc-700 text-[10px]">Gandhidham Divisional Office, Kutch, Gujarat</p>
-                    <p className="font-mono text-[9px] text-zinc-600 mt-1">Open Cover Policy No: 140200/21/26/00000412</p>
+                    <p className="font-bold text-zinc-950 text-xs">{data.insurer || '—'}</p>
+                    {data.insurerOffice && <p className="text-zinc-700 text-[10px]">{data.insurerOffice}</p>}
+                    <p className="font-mono text-[9px] text-zinc-600 mt-1">Open Cover Policy No: {data.openCoverNo || data.policyNo || '—'}</p>
                   </div>
                   <div className="pl-3">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Insured Exporter / Consignee:</span>
-                    <p className="font-bold text-zinc-950 text-xs">{data.shipperName || 'KRISHNA CERAMICS & TILES PVT LTD'}</p>
-                    <p className="text-zinc-700 text-[10px]">Destination Consignee: {data.consigneeName || 'MUELLER GMBH, GERMANY'}</p>
+                    <p className="font-bold text-zinc-950 text-xs">{data.shipperName || '—'}</p>
+                    <p className="text-zinc-700 text-[10px]">Destination Consignee: {data.consigneeName || '—'}</p>
                   </div>
                 </div>
 
                 <div className="border-x-2 border-b-2 border-zinc-900 p-3 text-[10px] space-y-2">
                   <div className="grid grid-cols-3 gap-2 bg-zinc-50 p-2.5 rounded border border-zinc-300 font-mono">
-                    <div><span className="text-zinc-500 font-sans block text-[9px]">Sum Insured (CIF + 10%):</span> <strong className="text-emerald-800 text-xs">₹32,50,000 ($38,720)</strong></div>
-                    <div><span className="text-zinc-500 font-sans block text-[9px]">Voyage:</span> <strong className="text-zinc-900 text-xs">Mundra (INMUN) &rarr; Hamburg (DEHAM)</strong></div>
-                    <div><span className="text-zinc-500 font-sans block text-[9px]">Vessel:</span> <strong className="text-zinc-900 text-xs">{data.vesselName || 'MSC JADE'} 437W</strong></div>
+                    <div><span className="text-zinc-500 font-sans block text-[9px]">Sum Insured:</span> <strong className="text-emerald-800 text-xs">{data.sumInsured ? `₹${Number(data.sumInsured).toLocaleString('en-IN')}` : '—'}</strong></div>
+                    <div><span className="text-zinc-500 font-sans block text-[9px]">Voyage:</span> <strong className="text-zinc-900 text-xs">{data.polName || data.polCode || '—'} &rarr; {data.podName || data.podCode || '—'}</strong></div>
+                    <div><span className="text-zinc-500 font-sans block text-[9px]">Vessel:</span> <strong className="text-zinc-900 text-xs">{data.vesselName ? `${data.vesselName}${data.voyageNumber ? ` ${data.voyageNumber}` : ''}` : '—'}</strong></div>
                   </div>
 
                   <div className="space-y-1">
@@ -3768,8 +3768,8 @@ export const PrintModal: React.FC = () => {
 
                 <div className="border-x-2 border-b-2 border-zinc-900 p-3 flex justify-between items-end text-[9px] text-zinc-600 bg-white">
                   <div>
-                    <span>Survey & Claims Settling Agent: <strong>WK WEBSTER & CO, HAMBURG</strong></span><br />
-                    <span>Certificate Validity: <strong>From Port Gate-in until Final Delivery at Hamburg CFS</strong></span>
+                    <span>Survey & Claims Settling Agent: <strong>{data.surveyAgent || 'As per open policy endorsement'}</strong></span><br />
+                    <span>Certificate Validity: <strong>From Port Gate-in until Final Delivery</strong></span>
                   </div>
                   <div className="text-right">
                     <p className="font-bold text-zinc-950 uppercase">{firmDetails.legalName}</p>
@@ -3797,7 +3797,7 @@ export const PrintModal: React.FC = () => {
                     <h2 className="text-lg font-black font-serif text-zinc-950 uppercase">
                       {type === 'CREDIT_NOTE' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE'}
                     </h2>
-                    <p className="text-[9.5px] font-mono text-zinc-600">Note No: <strong>{data.creditNoteNumber || data.debitNoteNumber || 'MAPS/CN/24-25/0014'}</strong></p>
+                    <p className="text-[9.5px] font-mono text-zinc-600">Note No: <strong>{data.creditNoteNumber || data.debitNoteNumber || '—'}</strong></p>
                     <p className="text-[9px] text-zinc-500">Date: {formatDateStandard(getSystemDate())}</p>
                   </div>
                 </div>

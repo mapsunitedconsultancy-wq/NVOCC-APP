@@ -166,8 +166,8 @@ export const QuotationPipelinePage: React.FC = () => {
         shipperAddress: quote.shipperAddress || matchedParty?.address || '',
         shipperGstin: quote.shipperGstin || matchedParty?.gstin || '',
         shipperIec: quote.shipperIec || matchedParty?.iec || '',
-        customerEmail: quote.shipperContact?.email || matchedParty?.email || 'exports@client.in',
-        customerPhone: quote.shipperContact?.phone || matchedParty?.phone || '+91 98250 88214',
+        customerEmail: quote.shipperContact?.email || matchedParty?.email || '',
+        customerPhone: quote.shipperContact?.phone || matchedParty?.phone || '',
         shipperContactName: quote.shipperContact?.name || matchedParty?.primaryContactName || '',
         shipperContactRole: quote.shipperContact?.role || 'Export Coordinator',
         consigneeName: quote.consigneeName || 'TO ORDER',
@@ -194,7 +194,7 @@ export const QuotationPipelinePage: React.FC = () => {
         packingGroup: quote.packingGroup,
         flashPoint: quote.flashPoint,
         properShippingName: quote.properShippingName,
-        carrierName: quote.selectedCarrier || preferredCarrier?.carrier || 'Maersk',
+        carrierName: quote.selectedCarrier || preferredCarrier?.carrier || '',
         vesselName: quote.vesselName || '',
         voyageNo: quote.voyageNo || '',
         etd: quote.etd || '',
@@ -241,7 +241,7 @@ export const QuotationPipelinePage: React.FC = () => {
       p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
     );
     const canonical = getCanonicalQuoteTotals(quote);
-    setEmailTo(quote.shipperContact?.email || matchedParty?.email || 'exports@client.in');
+    setEmailTo(quote.shipperContact?.email || matchedParty?.email || '');
     setEmailSubject(`Freight Quotation ${quote.quoteNumber} — ${getPortDisplayName(quote.pol)} to ${getPortDisplayName(quote.pod)}`);
     setEmailBody(
       `Dear ${quote.shipperContact?.name || quote.customerName},\n\n` +
@@ -1029,7 +1029,7 @@ export const QuotationPipelinePage: React.FC = () => {
                   <div>
                     <span className="text-[#A8A299] block text-[10px] uppercase">Shipper Contact</span>
                     <strong className="text-[#F4EFE6] block">{detailQuote.shipperContact?.name || linkedParty?.primaryContactName || 'Export Desk'}</strong>
-                    <span className="text-[10px] text-[#A8A299]">{detailQuote.shipperContact?.email || linkedParty?.email || 'exports@client.in'}</span>
+                    <span className="text-[10px] text-[#A8A299]">{detailQuote.shipperContact?.email || linkedParty?.email || '—'}</span>
                   </div>
                   <div>
                     <span className="text-[#A8A299] block text-[10px] uppercase">Consignee &amp; VAT/EORI</span>
@@ -1062,17 +1062,32 @@ export const QuotationPipelinePage: React.FC = () => {
                       </thead>
                       <tbody className="divide-y divide-[#1C2D4A]">
                         {(detailQuote.carrierOptions || []).map((opt, idx) => {
-                          const unitMarginUsd = detailQuote.offeredRateUSD - opt.totalUSD;
+                          const canon = getCanonicalQuoteTotals(detailQuote);
+                          const hasChargeBuyLines = (detailQuote.chargeLines || []).some(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0);
+                          const lineBuyPerCtrUsd = hasChargeBuyLines
+                            ? Math.round(
+                                (detailQuote.chargeLines || [])
+                                  .filter(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0)
+                                  .reduce((s, l) => s + Number(l.buyRate || 0), 0)
+                              )
+                            : opt.totalUSD;
+                          const isSelectedCarrierRow =
+                            !detailQuote.selectedCarrier ||
+                            opt.carrier.toLowerCase() === detailQuote.selectedCarrier.toLowerCase() ||
+                            idx === 0;
+                          const effectiveBuyUsd = isSelectedCarrierRow ? lineBuyPerCtrUsd : opt.totalUSD;
+                          const effectiveSellUsd = canon.perContainerUsd || detailQuote.offeredRateUSD;
+                          const unitMarginUsd = effectiveSellUsd - effectiveBuyUsd;
                           return (
                             <tr key={idx} className="hover:bg-[#16263F]/40">
                               <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{opt.carrier}</td>
                               <td className="p-2.5 text-[#A8A299]">{opt.transitDays} days</td>
                               <td className="p-2.5 font-sans text-[#A8A299]">{opt.frequency}</td>
-                              {canViewMargin && <td className="p-2.5 text-right text-amber-300">${opt.totalUSD}</td>}
-                              <td className="p-2.5 text-right text-sky-300 font-bold">${detailQuote.offeredRateUSD}</td>
+                              {canViewMargin && <td className="p-2.5 text-right text-amber-300">${effectiveBuyUsd.toLocaleString()}</td>}
+                              <td className="p-2.5 text-right text-sky-300 font-bold">${effectiveSellUsd.toLocaleString()}</td>
                               {canViewMargin && (
                                 <td className={`p-2.5 text-right font-bold ${unitMarginUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd} (₹{Math.round(unitMarginUsd * 84.25).toLocaleString('en-IN')})
+                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd.toLocaleString()} (₹{Math.round(unitMarginUsd * (detailQuote.fxRates?.USD || 84.25)).toLocaleString('en-IN')})
                                 </td>
                               )}
                             </tr>
@@ -2188,7 +2203,7 @@ export const QuotationPipelinePage: React.FC = () => {
           isOpen={Boolean(waModalQuote)}
           onClose={() => setWaModalQuote(null)}
           recipientName={waModalQuote.shipperContact?.name || waModalQuote.customerName}
-          phoneNumber={waModalQuote.shipperContact?.phone || parties.find(p => p.id === waModalQuote.customerId)?.phone || '+91 98250 88214'}
+          phoneNumber={waModalQuote.shipperContact?.phone || parties.find(p => p.id === waModalQuote.customerId)?.phone || ''}
           shipmentId={waModalQuote.quoteNumber}
           docTitle={`${waModalQuote.quoteNumber.replace(/\//g, '-')}.pdf`}
           defaultMessage={

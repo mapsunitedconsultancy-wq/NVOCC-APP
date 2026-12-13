@@ -206,8 +206,8 @@ export const SettingsPage: React.FC = () => {
   });
 
   const exportAuditCsv = () => {
-    const headers = 'Timestamp,User,Action,Module,EntityID,Details\n';
-    const rows = filteredLogs.map(l => `"${l.timestamp}","${l.user}","${l.action}","${l.module}","${l.entityId}","${l.details.replace(/"/g, '""')}"`).join('\n');
+    const headers = 'Timestamp,User,Action,Module,EntityID,Details,OldValue,NewValue\n';
+    const rows = filteredLogs.map(l => `"${l.timestamp}","${l.user}","${l.action}","${l.module}","${l.entityId}","${l.details.replace(/"/g, '""')}","${(l.oldValue || '').replace(/"/g, '""')}","${(l.newValue || '').replace(/"/g, '""')}"`).join('\n');
     const blob = new Blob([headers + rows], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -989,10 +989,10 @@ export const SettingsPage: React.FC = () => {
                     </td>
                     <td className="p-3 font-sans font-medium text-[#F4EFE6]">{log.action}</td>
                     <td className="p-3 text-[#E88B2A] font-bold">{log.entityId}</td>
-                    <td className="p-3 font-sans text-[#A8A299] max-w-xs">
-                      <span className="block truncate">{log.details}</span>
+                    <td className="p-3 font-sans text-[#A8A299] max-w-md whitespace-normal break-words">
+                      <span className="block">{log.details}</span>
                       {(log.oldValue || log.newValue) && (
-                        <span className="block text-[10px] font-mono text-amber-300 mt-0.5">
+                        <span className="block text-[10px] font-mono text-amber-300 mt-0.5 break-all">
                           {log.oldValue || '—'} → {log.newValue || '—'}
                         </span>
                       )}

@@ -198,8 +198,83 @@ export function deriveTrackingStatus(shipment: {
 
   if (shipment.status === 'delivered' || hasDeliveredEvent) return 'delivered';
   if (shipment.status === 'discharged' || hasDischargedEvent) return 'discharged';
-  if (hasSailedEvent && ['booked', 'at_cfs', 'customs_cleared', 'at_port'].includes(shipment.status)) return 'sailed';
+  if (hasSailedEvent && ['booked', 'at_cfs', 'customs_cleared', 'at_port', 'loaded'].includes(shipment.status)) return 'sailed';
   return shipment.status;
+}
+
+/**
+ * Validates that every operational cutoff (CY, SI, VGM, Doc) occurs on or before voyage ETD (G1).
+ */
+export function validateCutoffsBeforeEtd(
+  etd: string | undefined,
+  cutoffs: { cyCutoff?: string; siCutoff?: string; vgmCutoff?: string; docCutoff?: string }
+): string[] {
+  if (!etd || !etd.trim()) return [];
+  const etdDate = parseStandardDate(etd);
+  if (isNaN(etdDate.getTime())) return [];
+  const etdIso = formatDateStandard(etdDate);
+
+  const violations: string[] = [];
+  const entries: Array<[string, string | undefined]> = [
+    ['CY Gate-In Cutoff', cutoffs.cyCutoff],
+    ['SI Cutoff', cutoffs.siCutoff],
+    ['VGM Cutoff', cutoffs.vgmCutoff],
+    ['Doc Cutoff', cutoffs.docCutoff],
+  ];
+  for (const [label, val] of entries) {
+    if (!val || !val.trim()) continue;
+    const cutoffDt = parseCutoffDateTime(val) || parseStandardDate(val);
+    if (!isNaN(cutoffDt.getTime()) && daysBetween(cutoffDt, etdDate) < 0) {
+      violations.push(`${label} (${val}) falls after voyage ETD (${etdIso})`);
+    }
+  }
+  return violations;
+}
+
+/**
+ * Detects jobs whose status has fallen behind the linked sailing/vessel departure (G1).
+ */
+export function isJobStatusBehindVoyage(
+  shipment: {
+    status: string;
+    atd?: string;
+    etd?: string;
+    vesselName?: string;
+    voyageNumber?: string;
+    events?: Array<{ title: string; description?: string }>;
+  },
+  sailings: Array<{ vesselName?: string; voyageNo?: string; atd?: string; etd?: string; status?: string }> = []
+): boolean {
+  const preSailStatuses = ['booked', 'at_cfs', 'customs_cleared', 'at_port', 'loaded'];
+  if (!preSailStatuses.includes((shipment.status || '').toLowerCase())) return false;
+
+  const matchingSailing = sailings.find(
+    s =>
+      s.vesselName &&
+      shipment.vesselName &&
+      s.vesselName.trim().toUpperCase() === shipment.vesselName.trim().toUpperCase() &&
+      (!s.voyageNo || !shipment.voyageNumber || s.voyageNo.trim().toUpperCase() === shipment.voyageNumber.trim().toUpperCase())
+  );
+
+  const effectiveAtd = shipment.atd || matchingSailing?.atd;
+  if (effectiveAtd && effectiveAtd.trim()) return true;
+
+  if (matchingSailing && String(matchingSailing.status || '').toUpperCase() === 'SAILED') return true;
+
+  const hasSailedMilestone = (shipment.events || []).some(e =>
+    /sailed|vessel departed|onboard|loaded on/i.test(`${e.title} ${e.description || ''}`)
+  );
+  if (hasSailedMilestone) {
+    const rawEtd = matchingSailing?.etd || shipment.etd;
+    if (rawEtd && rawEtd.trim()) {
+      const etdDate = parseStandardDate(rawEtd);
+      if (!isNaN(etdDate.getTime()) && daysBetween(getToday(), etdDate) < 0) {
+        return true;
+      }
+    }
+  }
+
+  return false;
 }
 
 export {

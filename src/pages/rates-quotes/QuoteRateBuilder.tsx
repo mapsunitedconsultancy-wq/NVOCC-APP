@@ -20,6 +20,7 @@ import {
 } from '../../utils/quotationHelpers';
 import { addDays, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { findMatchingSailing } from '../../lib/voyageReadiness';
+import { checkCarrierVesselMatch } from '../../lib/iso6346';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import {
@@ -126,18 +127,28 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     quote.signatoryRole || users[0]?.title || currentUser.title
   );
 
-  // Sync local builder when switching between quote cards (reading voyage ETD/ETA from Sailing Hub)
+  // Sync local builder when switching between quote cards (match corridor/carrier/vessel, never unrelated lane)
   useEffect(() => {
+    const extractLoc = (val?: string) => (val || '').match(/\(([A-Z]{5})\)/)?.[1]?.toUpperCase() || '';
+    const qPol = quote.polCode || extractLoc(quote.pol);
+    const qPod = quote.podCode || extractLoc(quote.pod);
+    const qPrefCarrier = (quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || '').trim();
     const matched =
       findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
-      sailings.find(s => s.status !== 'CLOSED' && s.status !== 'SAILED') ||
-      sailings[0];
-    const carrier = quote.selectedCarrier || matched?.carrierName || quote.carrierOptions?.[0]?.carrier || '';
+      sailings.find(s =>
+        (!qPol || s.polCode === qPol) &&
+        (!qPod || s.podCode === qPod) &&
+        (!qPrefCarrier || s.carrierName.toUpperCase().includes(qPrefCarrier.toUpperCase()) || qPrefCarrier.toUpperCase().includes(s.carrierName.toUpperCase())) &&
+        s.status !== 'CLOSED'
+      ) ||
+      sailings.find(s => (!qPol || s.polCode === qPol) && (!qPod || s.podCode === qPod));
+
+    const carrier = quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || matched?.carrierName || '';
     setSelectedCarrier(carrier);
     setVesselName(quote.vesselName || matched?.vesselName || '');
     setVoyageNo(quote.voyageNo || matched?.voyageNo || '');
-    setEtd(matched && quote.vesselName ? matched.etd : quote.etd || matched?.etd || '');
-    setEta(matched && quote.vesselName ? matched.eta : quote.eta || matched?.eta || '');
+    setEtd(matched && (quote.vesselName || !quote.etd) ? matched.etd : quote.etd || '');
+    setEta(matched && (quote.vesselName || !quote.eta) ? matched.eta : quote.eta || '');
     setFreeDaysPod(quote.freeDaysPod ?? getCarrierDefaultFreeDays(carrier));
     setFxRates(quote.fxRates || DEFAULT_FX_RATES);
     setChargeLines(hydrateQuoteChargeLines(quote));
@@ -261,6 +272,35 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
   };
 
   const handleSaveRateBuilder = () => {
+    // Q1: Refuse saving if selected carrier conflicts with chosen sailing/vessel corridor
+    const chosenSailing = findMatchingSailing(sailings, vesselName, voyageNo);
+    if (chosenSailing) {
+      const qPod = quote.podCode || (quote.pod.match(/\(([A-Z]{5})\)/)?.[1] || '');
+      if (qPod && chosenSailing.podCode && qPod.toUpperCase() !== chosenSailing.podCode.toUpperCase()) {
+        onShowToast(
+          'error',
+          'Sailing Route Mismatch (Q1)',
+          `Vessel ${chosenSailing.vesselName} / ${chosenSailing.voyageNo} calls ${chosenSailing.podName} (${chosenSailing.podCode}), which does not match quote POD ${quote.pod}.`
+        );
+        return;
+      }
+    }
+    if (selectedCarrier && vesselName.trim()) {
+      const scacGuess =
+        /maersk/i.test(selectedCarrier) ? 'MAEU' :
+        /msc/i.test(selectedCarrier) ? 'MSCU' :
+        /hapag/i.test(selectedCarrier) ? 'HLCU' :
+        /cma/i.test(selectedCarrier) ? 'CMDU' :
+        /one/i.test(selectedCarrier) ? 'ONEY' : '';
+      if (scacGuess) {
+        const vesselChk = checkCarrierVesselMatch(scacGuess, `${vesselName}/${voyageNo}`, '');
+        if (!vesselChk.ok) {
+          onShowToast('error', 'Carrier / Vessel Mismatch (Q1)', vesselChk.warnings[0]);
+          return;
+        }
+      }
+    }
+
     const containerQty = Math.max(1, quote.containerCount || 1);
     const originInr = Math.round(
       chargeLines
@@ -268,6 +308,26 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
         .reduce((sum, l) => sum + l.amount, 0)
     );
     const perUnitOfferUsd = Math.round(financials.offeredRateUSD / containerQty);
+    const freightBuyUsdPerCtr = Math.round(
+      chargeLines
+        .filter(l => l.currency === 'USD' && typeof l.buyRate === 'number' && l.buyRate > 0)
+        .reduce((s, l) => s + Number(l.buyRate || 0), 0)
+    );
+    const nextCarrierOptions =
+      quote.carrierOptions && quote.carrierOptions.length > 0
+        ? quote.carrierOptions.map((opt, idx) =>
+            idx === 0 || (selectedCarrier && opt.carrier.toLowerCase() === selectedCarrier.toLowerCase())
+              ? {
+                  ...opt,
+                  carrier: selectedCarrier || opt.carrier,
+                  totalUSD: freightBuyUsdPerCtr > 0 ? freightBuyUsdPerCtr : opt.totalUSD,
+                }
+              : opt
+          )
+        : selectedCarrier && freightBuyUsdPerCtr > 0
+        ? [{ carrier: selectedCarrier, transitDays: transitDays || 21, baseFreightUSD: freightBuyUsdPerCtr, surchargesUSD: 0, totalUSD: freightBuyUsdPerCtr, validTill: quote.validTill, frequency: 'Weekly' }]
+        : quote.carrierOptions;
+
     onSave({
       selectedCarrier,
       vesselName,
@@ -278,6 +338,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       freeDaysPod,
       fxRates,
       chargeLines,
+      carrierOptions: nextCarrierOptions,
       offeredRateUSD: perUnitOfferUsd || quote.offeredRateUSD,
       marginINR: financials.marginINR,
       originChargesINR: originInr || quote.originChargesINR,
