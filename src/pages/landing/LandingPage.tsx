@@ -115,7 +115,7 @@ export const LandingPage: React.FC<LandingPageProps> = ({ onEnterApp }) => {
               <span className="w-3 h-3 rounded-full bg-rose-500"></span>
               <span className="w-3 h-3 rounded-full bg-amber-500"></span>
               <span className="w-3 h-3 rounded-full bg-emerald-500"></span>
-              <span className="font-mono text-[#A8A299] ml-2">app.mapsfreight.com — Command Center</span>
+              <span className="font-mono text-[#A8A299] ml-2">nvocc.mapsai.in — Command Center</span>
             </div>
             <span className="text-emerald-400 font-mono">Live Sync Active</span>
           </div>

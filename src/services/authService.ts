@@ -967,6 +967,7 @@ export async function signOutUser(): Promise<AuthResult> {
     localStorage.removeItem('maps_supabase_session');
     localStorage.removeItem('maps_current_user');
     localStorage.removeItem('maps_onboarding_completed');
+    localStorage.removeItem('maps_demo_mode');
     sessionStorage.removeItem('maps_staged_reg');
   } catch {}
 
@@ -978,7 +979,7 @@ export async function signOutUser(): Promise<AuthResult> {
  */
 export function formatSupabaseUser(authUser: any): User {
   const meta = authUser?.user_metadata || {};
-  const email = authUser?.email || 'admin@mapsfreight.com';
+  const email = authUser?.email || '';
   const rawRole = meta.role;
   const role: UserRole =
     rawRole === 'operations' || rawRole === 'finance' || rawRole === 'sales' || rawRole === 'customer' || rawRole === 'super_admin'

@@ -5,6 +5,7 @@ import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
 import { getCurrentFinancialYear } from '../../utils/systemClock';
 import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbox } from '../../utils/validators';
+import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import {
   uploadBrandingAsset,
@@ -391,9 +392,14 @@ export const SettingsPage: React.FC = () => {
                 type="text"
                 value={cin}
                 onChange={e => setCin(e.target.value.toUpperCase())}
-                placeholder="CIN issued by MCA (optional)"
+                placeholder="21-char CIN issued by MCA (required for official docs)"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
               />
+              {!cin.trim() && (
+                <p className="text-[10px] text-amber-400 mt-0.5">
+                  CIN is required before printing customer-facing Quotes, Invoices, HBLs, or Delivery Orders.
+                </p>
+              )}
             </div>
 
             <div>
@@ -1065,8 +1071,11 @@ export const SettingsPage: React.FC = () => {
                 const baseList = editingBankId
                   ? firmDetails.bankAccounts.map(b => (b.id === editingBankId ? entry : b))
                   : [...firmDetails.bankAccounts, entry];
-                const normalized = bIsPrimary
-                  ? [entry, ...baseList.filter(b => b.id !== entry.id).map(b => ({ ...b, isPrimary: false }))]
+                const normalized = bIsPrimary || baseList.length === 1
+                  ? [
+                      { ...entry, isPrimary: true },
+                      ...baseList.filter(b => b.id !== entry.id).map(b => ({ ...b, isPrimary: false })),
+                    ]
                   : baseList;
                 updateFirmDetails({ bankAccounts: normalized });
                 setShowBankForm(false);
@@ -1096,6 +1105,13 @@ export const SettingsPage: React.FC = () => {
                 <button type="submit" className="px-4 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold">Save Bank Account</button>
               </div>
             </form>
+          )}
+
+          {getPrimaryBankNameMismatch(firmDetails) && (
+            <div className="p-3 rounded-xl bg-amber-950/50 border border-amber-500/60 text-amber-200 text-xs flex items-center justify-between gap-2">
+              <span>{getPrimaryBankNameMismatch(firmDetails)}</span>
+              <span className="text-[10px] font-bold uppercase text-amber-400 shrink-0">Account Name Check</span>
+            </div>
           )}
 
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -1586,7 +1602,7 @@ export const SettingsPage: React.FC = () => {
               { name: 'Tally Prime (XML/ODBC Sync)', desc: 'Voucher export ready via GST CSV / Journal Export', status: 'Manual Export', badge: 'bg-sky-950 text-sky-300 border-sky-800' },
               { name: 'AiSensy WhatsApp Business API', desc: 'Configure API Key to enable live WhatsApp dispatch', status: 'Not Connected', badge: 'bg-amber-950 text-amber-300 border-amber-800' },
               { name: 'ICEGATE Customs EDI Portal', desc: 'Manual SB / EGM CSV download ready for ICEGATE upload', status: 'Manual Portal', badge: 'bg-sky-950 text-sky-300 border-sky-800' },
-              { name: 'UPI QR Remittance Link', desc: 'Generates upi:// QR from Primary Bank Account VPA', status: firmDetails.bankAccounts?.[0]?.upiId ? 'Configured' : 'Set UPI in Bank Tab', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
+              { name: 'UPI QR Remittance Link', desc: 'Generates upi:// QR from Primary Bank Account VPA', status: getPrimaryBankAccount(firmDetails)?.upiId ? 'Configured' : 'Set UPI in Bank Tab', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
             ].map((conn, idx) => (
               <div key={idx} className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg flex items-center justify-between">
                 <div>

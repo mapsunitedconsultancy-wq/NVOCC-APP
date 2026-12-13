@@ -318,6 +318,8 @@ export interface DangerousGoodsItem {
   approvedAt?: string;
   containerNumber?: string;
   containerType?: string;
+  vesselName?: string;
+  voyageNo?: string;
   netQuantityKg: number;
   grossWeightKg: number;
   packageType: string;

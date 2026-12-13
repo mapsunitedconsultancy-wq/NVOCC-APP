@@ -1221,7 +1221,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       required
                       value={registeredAddress}
                       onChange={e => setRegisteredAddress(e.target.value)}
-                      placeholder="e.g. Plot 20, Sector 10, Port Commerce Zone"
+                      placeholder="e.g. Suite 402, Harbor Business Center, Port Zone"
                       className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl px-3 py-2 text-xs text-[#F4EFE6] focus:outline-hidden"
                     />
                   </div>

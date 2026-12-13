@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { ContainerControlInvoice } from '../../data/container-control';
 import { X, Printer, Download, ShieldCheck, QrCode, FileText, CheckCircle2 } from 'lucide-react';
 import { formatINR, numberToWordsINR } from '../../utils/formatters';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 
 interface ContainerInvoiceModalProps {
   invoice: ContainerControlInvoice | null;
@@ -204,15 +205,20 @@ export const ContainerInvoiceModal: React.FC<ContainerInvoiceModalProps> = ({
                 </div>
 
                 {/* Bank Account Details */}
-                <div className="mt-4 pt-2 border-t border-zinc-300 text-[10px] space-y-0.5">
-                  <span className="font-bold text-zinc-900 block text-[9px] uppercase">Bank Remittance Particulars:</span>
-                  <p className="font-mono text-zinc-800">
-                    Bank: <strong>{firmDetails.bankAccounts?.[0]?.bankName || '—'}</strong>{firmDetails.bankAccounts?.[0]?.branch ? `, ${firmDetails.bankAccounts[0].branch}` : ''}<br />
-                    Account Name: <strong>{firmDetails.bankAccounts?.[0]?.accountName || firmDetails.legalName || '—'}</strong><br />
-                    Account No: <strong>{firmDetails.bankAccounts?.[0]?.accountNumber || '—'}</strong> • IFSC: <strong>{firmDetails.bankAccounts?.[0]?.ifsc || '—'}</strong><br />
-                    UPI ID: <strong>{firmDetails.bankAccounts?.[0]?.upiId || '—'}</strong>
-                  </p>
-                </div>
+                {(() => {
+                  const primaryBank = getPrimaryBankAccount(firmDetails);
+                  return (
+                    <div className="mt-4 pt-2 border-t border-zinc-300 text-[10px] space-y-0.5">
+                      <span className="font-bold text-zinc-900 block text-[9px] uppercase">Bank Remittance Particulars:</span>
+                      <p className="font-mono text-zinc-800">
+                        Bank: <strong>{primaryBank?.bankName || '—'}</strong>{primaryBank?.branch ? `, ${primaryBank.branch}` : ''}<br />
+                        Account Name: <strong>{primaryBank?.accountName || firmDetails.legalName || '—'}</strong><br />
+                        Account No: <strong>{primaryBank?.accountNumber || '—'}</strong> • IFSC: <strong>{primaryBank?.ifsc || '—'}</strong><br />
+                        UPI ID: <strong>{primaryBank?.upiId || '—'}</strong>
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
 
               <div className="col-span-5 p-3 font-mono text-[11px] space-y-1.5 bg-white">

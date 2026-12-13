@@ -620,7 +620,7 @@ export async function sendShipmentNoticeEmail(payload: {
 }): Promise<{ success: boolean; messageId: string }> {
   const start = Date.now();
   const endpoint = 'https://api.resend.com/emails';
-  const messageId = `msg_${Date.now()}@mapsfreight.in`;
+  const messageId = `msg_${Date.now()}@nvocc.mapsai.in`;
   saveIntegrationLog({
     service: 'EMAIL',
     endpoint,
@@ -645,7 +645,7 @@ export async function sendPasswordResetConfirmationEmail(payload: {
 }): Promise<{ success: boolean; messageId: string }> {
   const start = Date.now();
   const endpoint = 'https://api.resend.com/emails';
-  const messageId = `reset_conf_${Date.now()}@mapsfreight.in`;
+  const messageId = `reset_conf_${Date.now()}@nvocc.mapsai.in`;
   const subject = 'Security Notice: Your MAPS NVOCC PRO Password Has Been Reset';
 
   saveIntegrationLog({

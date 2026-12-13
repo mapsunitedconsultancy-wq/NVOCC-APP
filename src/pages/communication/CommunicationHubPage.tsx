@@ -61,6 +61,7 @@ export const CommunicationHubPage: React.FC = () => {
 
   const resolveFirmVars = (raw: string) =>
     raw
+      .replace(/\{\{firm\.legal_name\}\}/g, firmDetails?.legalName?.trim() || '{{firm.legal_name}}')
       .replace(/\{\{firm\.upi\}\}/g, firmUpi)
       .replace(/\{\{firm\.address\}\}/g, firmAddress)
       .replace(/\{\{firm\.tracking_url\}\}/g, firmTrackBase);
@@ -202,7 +203,9 @@ export const CommunicationHubPage: React.FC = () => {
             </div>
 
             <div className="space-y-2.5 max-h-[500px] overflow-y-auto pr-1">
-              {communications.map(msg => (
+              {communications
+                .filter(msg => !/\[SIMULAT(?:ION|ED)/i.test(msg.body || ''))
+                .map(msg => (
                 <div
                   key={msg.id}
                   className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1.5"
@@ -216,7 +219,7 @@ export const CommunicationHubPage: React.FC = () => {
                     </span>
                     <span className="text-[10px] font-mono text-[#6E6A64]">{msg.timestamp}</span>
                   </div>
-                  <p className="text-zinc-200 leading-relaxed">{msg.body}</p>
+                  <p className="text-zinc-200 leading-relaxed whitespace-pre-line">{resolveFirmVars(msg.body)}</p>
                   <div className="flex items-center justify-between text-[10px] text-[#6E6A64] pt-1 border-t border-[#1C2D4A]">
                     <span>To: {msg.recipient}</span>
                     <span className="text-emerald-400 font-bold uppercase">{msg.status}</span>

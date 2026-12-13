@@ -18,10 +18,12 @@ import {
   parseStandardDate,
 } from '../../utils/systemClock';
 import { daysBetween } from '../../lib/time';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import {
   computeChargeFinancials,
   DEFAULT_FX_RATES,
   formatEquipmentSummary,
+  getCanonicalQuoteTotals,
   getCarrierDefaultFreeDays,
   hydrateQuoteChargeLines,
   ICC_2020_INCOTERMS,
@@ -146,9 +148,8 @@ export const QuotationPipelinePage: React.FC = () => {
     const matchedParty = parties.find(
       p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
     );
-    const hydratedLines = hydrateQuoteChargeLines(quote);
+    const { chargeLines: hydratedLines, financials: fin, totalUsdDisplay, totalSellINR } = getCanonicalQuoteTotals(quote);
     const fx = quote.fxRates || DEFAULT_FX_RATES;
-    const fin = computeChargeFinancials(hydratedLines, fx);
     const preferredCarrier = quote.carrierOptions?.[0];
 
     setActivePrintDoc({
@@ -199,16 +200,16 @@ export const QuotationPipelinePage: React.FC = () => {
         chargeLines: hydratedLines.map(({ buyRate: _omitBuy, ...customerLine }) => customerLine),
         fxRates: fx,
         currencyTotals: fin.currencyTotals,
-        baseFreightUSD: (preferredCarrier?.baseFreightUSD ?? Math.round(quote.offeredRateUSD * 0.88)) * quote.containerCount,
-        surchargesUSD: (preferredCarrier?.surchargesUSD ?? Math.round(quote.offeredRateUSD * 0.12)) * quote.containerCount,
+        baseFreightUSD: totalUsdDisplay,
+        surchargesUSD: 0,
         localChargesINR: quote.originChargesINR ?? 18500,
         destinationChargesINR: quote.destinationChargesINR ?? 0,
-        totalPriceINR: fin.sellTotalINR,
+        totalPriceINR: totalSellINR,
         paymentTerms: quote.paymentTerms || 'Credit 15 Days from B/L Date',
         termsConditions: quote.termsConditions,
         signatoryName: quote.signatoryName || users[0]?.name || currentUser.name,
         signatoryRole: quote.signatoryRole || users[0]?.title || currentUser.title,
-        upiId: (quote.upiId && quote.upiId !== 'mapsfreight@hdfcbank' ? quote.upiId : '') || firmDetails.bankAccounts?.[0]?.upiId || '',
+        upiId: (quote.upiId && quote.upiId !== 'mapsfreight@hdfcbank' ? quote.upiId : '') || getPrimaryBankAccount(firmDetails)?.upiId || '',
       },
     });
   };
@@ -227,7 +228,7 @@ export const QuotationPipelinePage: React.FC = () => {
     const matchedParty = parties.find(
       p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
     );
-    const fin = computeChargeFinancials(hydrateQuoteChargeLines(quote), quote.fxRates || DEFAULT_FX_RATES);
+    const canonical = getCanonicalQuoteTotals(quote);
     setEmailTo(quote.shipperContact?.email || matchedParty?.email || 'exports@client.in');
     setEmailSubject(`Freight Quotation ${quote.quoteNumber} — ${getPortDisplayName(quote.pol)} to ${getPortDisplayName(quote.pod)}`);
     setEmailBody(
@@ -235,10 +236,10 @@ export const QuotationPipelinePage: React.FC = () => {
       `Please find our commercial offer ${quote.quoteNumber} (${quote.incoterm || 'CIF'} · ${quote.serviceType || 'FCL'}):\n` +
       `• Equipment: ${formatEquipmentSummary(quote)} | Commodity: ${quote.commodity}${quote.hsCode ? ` (HS ${quote.hsCode})` : ''}\n` +
       `• Carrier / Schedule: ${quote.selectedCarrier || 'Maersk'} ${quote.vesselName ? `(${quote.vesselName} ${quote.voyageNo || ''})` : ''} · Free Days POD: ${quote.freeDaysPod ?? 14}\n` +
-      `• Total Quote Value (INR Eqv.): ₹${fin.sellTotalINR.toLocaleString('en-IN')}\n` +
+      `• Total Quote Value (INR Eqv.): ₹${canonical.totalSellINR.toLocaleString('en-IN')}\n` +
       `• Payment Terms: ${quote.paymentTerms}\n` +
       `• Valid Until: ${quote.validTill}\n\n` +
-      `${firmDetails.bankAccounts?.[0]?.upiId ? `UPI Advance Remittance ID: ${firmDetails.bankAccounts[0].upiId}\n\n` : ''}` +
+      `${getPrimaryBankAccount(firmDetails)?.upiId ? `UPI Advance Remittance ID: ${getPrimaryBankAccount(firmDetails)!.upiId}\n\n` : ''}` +
       `Regards,\n${quote.signatoryName || currentUser.name}\n${firmDetails.legalName}`
     );
     setEmailModalQuote(quote);
@@ -568,7 +569,7 @@ export const QuotationPipelinePage: React.FC = () => {
       termsTemplate: TERMS_TEMPLATES[0].label,
       signatoryName: currentUser.name,
       signatoryRole: currentUser.title,
-      upiId: firmDetails.bankAccounts?.[0]?.upiId || '',
+      upiId: getPrimaryBankAccount(firmDetails)?.upiId || '',
       incoterm: rfqIncoterm,
       cargoWeightKg,
       volumeCbm: cargoVolumeCbm,
@@ -970,8 +971,20 @@ export const QuotationPipelinePage: React.FC = () => {
                     <strong className="font-mono text-[#F4EFE6]">{formatEquipmentSummary(detailQuote)}</strong>
                   </div>
                   <div>
-                    <span className="text-[#A8A299] block text-[10px] uppercase">Offered Sell Rate</span>
-                    <strong className="font-mono text-emerald-400">${detailQuote.offeredRateUSD.toLocaleString()} / unit</strong>
+                    <span className="text-[#A8A299] block text-[10px] uppercase">Total Quote Value</span>
+                    {(() => {
+                      const canon = getCanonicalQuoteTotals(detailQuote);
+                      return (
+                        <>
+                          <strong className="font-mono text-emerald-400 block">
+                            ₹{canon.totalSellINR.toLocaleString('en-IN')}
+                          </strong>
+                          <span className="font-mono text-[10px] text-[#A8A299]">
+                            ${canon.totalUsdDisplay.toLocaleString()} freight (${canon.perContainerUsd.toLocaleString()}/unit)
+                          </span>
+                        </>
+                      );
+                    })()}
                   </div>
                   {canViewMargin && (
                     <div>
@@ -1215,8 +1228,8 @@ export const QuotationPipelinePage: React.FC = () => {
                                 <span className="font-mono text-[#F4EFE6] font-bold truncate max-w-[110px]">
                                   {formatEquipmentSummary(quote)}
                                 </span>
-                                <span className="font-mono font-bold text-emerald-400">
-                                  ${(quote.offeredRateUSD * quote.containerCount).toLocaleString()}
+                                <span className="font-mono font-bold text-emerald-400" title="Total Quote Value (INR Eqv.)">
+                                  ₹{getCanonicalQuoteTotals(quote).totalSellINR.toLocaleString('en-IN')}
                                 </span>
                               </div>
 
@@ -1366,7 +1379,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         </p>
                       </div>
                       <span className="px-2 py-0.5 rounded bg-[#16263F] border border-[#26395A] text-[10px] font-mono text-emerald-400 shrink-0">
-                        UPI: {firmDetails.bankAccounts?.[0]?.upiId || 'Not Configured'}
+                        UPI: {getPrimaryBankAccount(firmDetails)?.upiId || 'Not Configured'}
                       </span>
                     </div>
                   </div>
@@ -2153,8 +2166,8 @@ export const QuotationPipelinePage: React.FC = () => {
           defaultMessage={
             `Dear ${waModalQuote.shipperContact?.name || waModalQuote.customerName}, please find Quotation *${waModalQuote.quoteNumber}* ` +
             `(${getPortDisplayName(waModalQuote.pol)} -> ${getPortDisplayName(waModalQuote.pod)}, ${formatEquipmentSummary(waModalQuote)}). ` +
-            `Offer Value: ₹${computeChargeFinancials(hydrateQuoteChargeLines(waModalQuote), waModalQuote.fxRates || DEFAULT_FX_RATES).sellTotalINR.toLocaleString('en-IN')}. ` +
-            `Valid Until: ${waModalQuote.validTill}.${firmDetails.bankAccounts?.[0]?.upiId ? ` Booking advance UPI: ${firmDetails.bankAccounts[0].upiId}.` : ''}`
+            `Offer Value: ₹${getCanonicalQuoteTotals(waModalQuote).totalSellINR.toLocaleString('en-IN')}. ` +
+            `Valid Until: ${waModalQuote.validTill}.${getPrimaryBankAccount(firmDetails)?.upiId ? ` Booking advance UPI: ${getPrimaryBankAccount(firmDetails)!.upiId}.` : ''}`
           }
         />
       )}

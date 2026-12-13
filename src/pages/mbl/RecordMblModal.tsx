@@ -5,7 +5,7 @@ import { MOCK_PORTS } from '../../data/mockData';
 import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar, Upload, AlertTriangle } from 'lucide-react';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { validateISO6346 } from '../../utils/validators';
-import { findActiveContainerConflicts, checkCarrierVesselMatch } from '../../lib/iso6346';
+import { findActiveContainerConflicts, checkCarrierVesselMatch, reconcileMblRecord, validateContainerLoadCapacity } from '../../lib/iso6346';
 
 interface RecordMblModalProps {
   isOpen: boolean;
@@ -119,7 +119,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       return;
     }
 
-    // MBL2: Route & Vessel validation against linked HBLs (POL, POD & Vessel must match)
+    // MBL2: Route, Vessel, Capacity & Total Weight validation against linked HBLs
     const linkedObjs = hbls.filter(h => selectedHbls.includes(h.hblNumber));
     const normPort = (s: string) => s.toUpperCase().replace(/\s*\([^)]*\)/g, '').trim();
     const extractLoc = (s: string) => (s.match(/\(([A-Z]{5})\)/)?.[1] || '').toUpperCase();
@@ -152,12 +152,29 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       }
     }
 
-    const vesselCheck = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber);
-    if (!vesselCheck.ok && !window.confirm(`${vesselCheck.warnings.join('\n')}\n\nContinue saving MBL anyway?`)) {
+    const totalLinkedHblWeight = linkedObjs.reduce((s, h) => s + (Number(h.grossWeightKg) || 0), 0);
+    if (Number(totalWeightKg) > 0 && totalLinkedHblWeight > Number(totalWeightKg)) {
+      showToast('error', 'Linked HBL Weight Exceeds MBL Weight', `Linked HBLs total ${totalLinkedHblWeight.toLocaleString()} KG > MBL declared ${Number(totalWeightKg).toLocaleString()} KG.`);
       return;
     }
 
-    const newMbl: MBL = {
+    const eqCapacityCheck = validateContainerLoadCapacity(
+      containers.length > 0 && Number(totalTeu) <= containers.length ? "20'GP" : "40'HC",
+      containers.length,
+      Number(totalWeightKg) || 0
+    );
+    if (!eqCapacityCheck.valid && eqCapacityCheck.error) {
+      showToast('error', 'MBL Payload Exceeds Container Capacity', eqCapacityCheck.error);
+      return;
+    }
+
+    const vesselCheck = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber);
+    if (!vesselCheck.ok) {
+      showToast('error', 'MBL SCAC / Vessel Carrier Mismatch (BRD2)', vesselCheck.warnings[0]);
+      return;
+    }
+
+    const tempMbl: MBL = {
       id: `mbl-${Date.now()}`,
       mblNumber: mblNumber.trim().toUpperCase(),
       carrierName: selectedCarrier.name,
@@ -176,7 +193,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       linkedHbls: selectedHbls,
       freightAmountUSD: Number(freightAmountUSD) || 0,
       paymentStatus,
-      reconciled: uploadedCopyName.length > 0,
+      reconciled: false,
       uploadedCopyName: uploadedCopyName || undefined,
       uploadedCopyUrl: uploadedCopyUrl || undefined,
       shipperName: (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase(),
@@ -184,6 +201,8 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       dateOfIssue: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
       placeOfIssue: firmDetails?.city || pol.trim()
     };
+    const reconCheck = reconcileMblRecord(tempMbl, hbls, mbls);
+    const newMbl: MBL = { ...tempMbl, reconciled: reconCheck.isReconciled };
 
     addMBL(newMbl);
     onClose();

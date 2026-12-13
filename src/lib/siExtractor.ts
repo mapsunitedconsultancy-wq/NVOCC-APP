@@ -1,4 +1,4 @@
-import { validateContainerNo } from './iso6346';
+import { validateContainerLoadCapacity, validateContainerNo } from './iso6346';
 
 /**
  * Deterministic Source-Only Shipping Instruction & Manifest Extractor (Group 5e: SI1, IGM2)
@@ -35,6 +35,13 @@ export interface SiExtractionResult {
     isoValid: boolean;
     isoMessage: string;
   }>;
+  weightCapacityCheck: {
+    valid: boolean;
+    error?: string;
+    warning?: string;
+    containerCount: number;
+    equipmentType: string;
+  };
   overallConfidence: number;
 }
 
@@ -151,6 +158,11 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
   const sumConf = trackedFields.reduce((acc, f) => acc + f.confidence, 0);
   const overallConfidence = Math.round(sumConf / trackedFields.length);
 
+  const qtyMatch = equipmentSummary.value.match(/(\d+)\s*x/i);
+  const parsedCount = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : Math.max(1, containers.length);
+  const inferredEqType = equipmentSummary.value.includes('20') ? "20'GP" : "40'HC";
+  const capRes = validateContainerLoadCapacity(inferredEqType, parsedCount, grossWeightKg.value || 0);
+
   return {
     fields: {
       shipperName,
@@ -167,6 +179,13 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
       bookingRef,
     },
     containers,
+    weightCapacityCheck: {
+      valid: capRes.valid,
+      error: capRes.error,
+      warning: capRes.warning,
+      containerCount: parsedCount,
+      equipmentType: inferredEqType,
+    },
     overallConfidence,
   };
 }

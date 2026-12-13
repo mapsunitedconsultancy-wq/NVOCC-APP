@@ -210,3 +210,33 @@ export function checkDgSegregation(unA: string, unB: string): {
     message: `COMPATIBLE (per IMDG 7.2.4 general stowage): ${a.unNumber} (Class ${a.imdgClass}) and ${b.unNumber} (Class ${b.imdgClass}) have no Table 7.2.4 conflict.`,
   };
 }
+
+/**
+ * Group 5d (DG2): Ensure DGD never prints 'TBD' or '—' when linked job/HBL/MBL fields are missing.
+ */
+export function validateDgdRequiredFields(ctx: {
+  shipperName?: string;
+  consigneeName?: string;
+  pol?: string;
+  pod?: string;
+  vesselName?: string;
+  voyageNumber?: string;
+  containerNumber?: string;
+  sealNumber?: string;
+  carrierName?: string;
+}): string[] {
+  const missing: string[] = [];
+  const blank = (v?: string) => {
+    const t = (v || '').trim();
+    return !t || t === '—' || /TBD/i.test(t);
+  };
+  if (blank(ctx.shipperName)) missing.push('Shipper');
+  if (blank(ctx.consigneeName)) missing.push('Consignee');
+  if (blank(ctx.pol)) missing.push('Port of Loading (POL)');
+  if (blank(ctx.pod)) missing.push('Port of Discharge (POD)');
+  if (blank(ctx.vesselName) || blank(ctx.voyageNumber)) missing.push('Vessel & Voyage');
+  if (blank(ctx.containerNumber)) missing.push('Container Number');
+  if (blank(ctx.sealNumber)) missing.push('Container Seal Number');
+  if (blank(ctx.carrierName)) missing.push('Carrier (MBL Shipping Line)');
+  return missing;
+}

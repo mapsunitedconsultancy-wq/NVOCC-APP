@@ -9,6 +9,7 @@ import { calculateInvoiceAging, formatDateStandard, getSystemDateISO } from '../
 import { validateGSTIN } from '../../utils/validators';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -828,7 +829,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           onClose={() => setWaReminderInvoice(null)}
           recipientName={waReminderInvoice.billToPartyName}
           phoneNumber=""
-          defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}.${firmDetails?.bankAccounts?.[0]?.upiId ? ` Pay via UPI: ${firmDetails.bankAccounts[0].upiId}` : ''}${firmDetails?.bankAccounts?.[0]?.bankName ? ` or ${firmDetails.bankAccounts[0].bankName} RTGS.` : '.'}\n\n${firmDetails?.legalName || firmDetails?.tradeName || ''}`}
+          defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}.${getPrimaryBankAccount(firmDetails)?.upiId ? ` Pay via UPI: ${getPrimaryBankAccount(firmDetails)!.upiId}` : ''}${getPrimaryBankAccount(firmDetails)?.bankName ? ` or ${getPrimaryBankAccount(firmDetails)!.bankName} RTGS.` : '.'}\n\n${firmDetails?.legalName || firmDetails?.tradeName || ''}`}
           shipmentId={waReminderInvoice.shipmentId}
           docTitle={`Tax Invoice ${waReminderInvoice.invoiceNumber}`}
         />

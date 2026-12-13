@@ -1270,7 +1270,7 @@ export const MOCK_SHIPMENTS: Shipment[] = [
     siCutoff: `${addDaysFormatted(getSystemDate(), -8)} 12:00`,
     vgmCutoff: `${addDaysFormatted(getSystemDate(), -7)} 14:30`,
     docCutoff: `${addDaysFormatted(getSystemDate(), -8)} 17:00`,
-    cargoDescription: '1100 BAGS VITRIFIED CERAMIC TILES (600x600mm Double Charged)',
+    cargoDescription: '1,100 BAGS VITRIFIED CERAMIC FLOOR TILES (600x600mm, POLISHED GLAZED)',
     hsCode: '69089090',
     packagesCount: 1100,
     packageType: 'Bags on Pallets',
@@ -2451,8 +2451,8 @@ CLEAN ON BOARD · FREIGHT PREPAID`,
     status: 'Issued',
     shippersLoadCountSeal: true,
     saidToContain: true,
-    carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
-    asAgentsCarrier: 'MAPS FREIGHT SOLUTIONS PVT LTD as Carrier',
+    carrierName: 'Tenant / Carrier',
+    asAgentsCarrier: 'As Agents for Carrier',
     signatoryName: 'Authorized Signatory'
   },
 
@@ -2493,7 +2493,7 @@ CLEAN ON BOARD · FREIGHT PREPAID`,
     shippersLoadCountSeal: true,
     saidToContain: true,
     carrierName: 'MAPS NVOCC CONSOLIDATION SERVICE',
-    asAgentsCarrier: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+    asAgentsCarrier: 'AS AGENTS FOR CARRIER',
     signatoryName: 'Authorized Signatory'
   },
   {
@@ -2530,7 +2530,7 @@ CLEAN ON BOARD · FREIGHT PREPAID`,
     shippersLoadCountSeal: true,
     saidToContain: true,
     carrierName: 'MAPS NVOCC CONSOLIDATION SERVICE',
-    asAgentsCarrier: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+    asAgentsCarrier: 'AS AGENTS FOR CARRIER',
     signatoryName: 'Authorized Signatory'
   },
   {
@@ -2567,7 +2567,7 @@ CLEAN ON BOARD · FREIGHT PREPAID`,
     shippersLoadCountSeal: true,
     saidToContain: true,
     carrierName: 'MAPS NVOCC CONSOLIDATION SERVICE',
-    asAgentsCarrier: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+    asAgentsCarrier: 'AS AGENTS FOR CARRIER',
     signatoryName: 'Authorized Signatory'
   },
 
@@ -2608,7 +2608,7 @@ CLEAN ON BOARD · FREIGHT PREPAID`,
     shippersLoadCountSeal: true,
     saidToContain: true,
     carrierName: 'MAERSK LINE',
-    asAgentsCarrier: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+    asAgentsCarrier: 'AS AGENTS FOR CARRIER',
     signatoryName: 'Authorized Signatory'
   },
   {
@@ -2674,7 +2674,7 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     status: 'Draft',
     shippersLoadCountSeal: true,
     saidToContain: true,
-    carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+    carrierName: 'Tenant / Carrier',
     asAgentsCarrier: 'MAPS NVOCC PRO',
     signatoryName: 'Authorized Signatory',
     containers: [
@@ -2709,7 +2709,7 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     marksAndNumbers: 'KC / HAM / 240342\nHS CODE: 690890\nEXPORT INVOICE: KC/EXP/24-25/118\nDATED: 02.10.2026',
     containerAndSeals: '1 x 40\'HC Container\nMSKU2345671 / Seal: KL789412\nTare: 3,880 KGS | VGM: 29,360 KGS',
     packageCountAndType: '1,100 BAGS ON WOODEN PALLETS',
-    cargoDescription: 'INDIAN VITRIFIED CERAMIC TILES (DOUBLE CHARGED)\n600x600 MM HIGH GLOSS FINISH\nSHIPPER\'S LOAD, COUNT AND SEAL\nSAID TO CONTAIN',
+    cargoDescription: 'INDIAN VITRIFIED CERAMIC TILES (POLISHED GLAZED)\n600x600 MM HIGH GLOSS FINISH\nSHIPPER\'S LOAD, COUNT AND SEAL\nSAID TO CONTAIN',
     grossWeightKg: 25480,
     measurementCbm: 67.0,
     freightPayableAt: 'Origin (Gandhidham, India)',
@@ -2726,7 +2726,7 @@ SHIPPER'S LOAD, STOW, COUNT & CUSTOM SEALED. ALL DESTINATION CHARGES INCLUDING G
     status: 'Issued',
     shippersLoadCountSeal: true,
     saidToContain: true,
-    carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+    carrierName: 'Tenant / Carrier',
     signatoryName: 'MAPS NVOCC App (Authorized Signatory)'
   },
   {
@@ -2844,7 +2844,7 @@ for (let i = 2; i < 22; i++) {
     status: i < 6 ? 'Issued' : i < 12 ? 'Original Released' : i < 18 ? 'Draft' : 'Surrendered',
     shippersLoadCountSeal: true,
     saidToContain: true,
-    carrierName: 'MAPS FREIGHT SOLUTIONS PVT LTD',
+    carrierName: 'Tenant / Carrier',
     signatoryName: 'MAPS NVOCC App (Authorized Signatory)'
   });
 }
@@ -3057,7 +3057,7 @@ export const MOCK_INVOICES: Invoice[] = [
     balanceDue: 0,
     status: 'Paid',
     paymentTerms: '30 Days Net from Sailing Date',
-    upiPaymentLink: 'upi://pay?pa=mapsfreight@hdfcbank&pn=MAPS%20Freight&am=269240&tr=INV938',
+    upiPaymentLink: '',
     notes: 'Export ocean freight zero-rated under LUT: AD240324001928K. Origin THC and Doc fee taxed at 18% (9% CGST + 9% SGST).'
   },
   // 1. Paid Invoice
@@ -3132,7 +3132,7 @@ export const MOCK_INVOICES: Invoice[] = [
     balanceDue: 0,
     status: 'Paid',
     paymentTerms: '15 Days from Invoice Date',
-    upiPaymentLink: 'upi://pay?pa=mapsfreight@hdfcbank&pn=MAPS%20Freight&am=275317&tr=INV042',
+    upiPaymentLink: '',
     notes: 'Thank you for your business. Payment received in full via HDFC RTGS.'
   },
 
@@ -3194,7 +3194,7 @@ export const MOCK_INVOICES: Invoice[] = [
     balanceDue: 50107,
     status: 'Issued',
     paymentTerms: '15 Days from Invoice Date',
-    upiPaymentLink: 'upi://pay?pa=mapsfreight@hdfcbank&pn=MAPS%20Freight&am=50107&tr=INV043'
+    upiPaymentLink: ''
   },
 
   // 3. Overdue 30+ Days
@@ -4138,7 +4138,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     channel: 'WhatsApp',
     direction: 'Outbound',
     recipient: '+91 98250 11223',
-    body: `Dear Rajesh ji, Container MSKU2345671 for shipment MAPS-240342 has successfully loaded on vessel MSC JADE 437W at Mundra Port. Sailed on ${addDaysFormatted(getSystemDate(), -5)}. Expected arrival Hamburg: ${addDaysFormatted(getSystemDate(), 28)}. Track live here: https://mapsfreight.com/track/MAPS-240342 - MAPS NVOCC Pro`,
+    body: `Dear Rajesh ji, Container MSKU2345671 for shipment MAPS-240342 has successfully loaded on vessel MSC JADE 437W at Mundra Port. Sailed on ${addDaysFormatted(getSystemDate(), -5)}. Expected arrival Hamburg: ${addDaysFormatted(getSystemDate(), 28)}. Track live here: {{firm.tracking_url}}/MAPS-240342`,
     timestamp: `${addDaysFormatted(getSystemDate(), -5)} 07:15`,
     status: 'Read'
   },
@@ -4161,7 +4161,7 @@ export const MOCK_COMMUNICATIONS: CommunicationMessage[] = [
     direction: 'Outbound',
     recipient: 'export@krishnaceramics.com',
     subject: 'House Bill of Lading & Tax Invoice Issued: MAPS-240342 (MSC JADE)',
-    body: 'Dear Rajesh,\n\nPlease find attached the official House Bill of Lading (MAPS-HBL-240342-01) and Tax Invoice MAPS/24-25/INV/042 for your shipment of 1,100 bags vitrified tiles to Hamburg.\n\n3 Original Bs/L have been dispatched to your Morbi office via BlueDart courier AWB #781920391.\n\nWarm regards,\nMAPS NVOCC App\n2nd Floor, Gurukul City Center, Plot 20, Sector 10, Gandhidham, Kutch, Gujarat 370201',
+    body: 'Dear Rajesh,\n\nPlease find attached the official House Bill of Lading (MAPS-HBL-240342-01) and Tax Invoice MAPS/24-25/INV/042 for your shipment of 1,100 bags vitrified tiles to Hamburg.\n\n3 Original Bs/L have been dispatched to your Morbi office via BlueDart courier AWB #781920391.\n\nWarm regards,\n{{firm.legal_name}}\n{{firm.address}}',
     timestamp: `${addDaysFormatted(getSystemDate(), -5)} 08:30`,
     status: 'Delivered',
     attachments: ['MAPS-HBL-240342-01.pdf', 'INV-042.pdf']

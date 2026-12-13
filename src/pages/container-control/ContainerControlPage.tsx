@@ -53,6 +53,7 @@ import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
 import { computeDnD, DD_TARIFFS } from '../../lib/ddTariffs';
+import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
@@ -75,7 +76,8 @@ export const ContainerControlPage: React.FC = () => {
     setViewParam,
     showToast,
     currentUser,
-    setActivePrintDoc
+    setActivePrintDoc,
+    mbls
   } = useApp();
 
   // Active top-level sub-module tab
@@ -540,6 +542,39 @@ export const ContainerControlPage: React.FC = () => {
          ══════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'fleet' && (
         <div className="space-y-4">
+          {(() => {
+            const { invalidContainers, duplicateOpenContainers } = auditContainerFleetAnomalies(shipments, managedContainers, mbls);
+            if (invalidContainers.length === 0 && duplicateOpenContainers.length === 0) return null;
+            return (
+              <div className="p-3.5 rounded-xl bg-rose-950/35 border border-rose-700/60 space-y-2 text-xs">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="font-bold text-rose-200 flex items-center gap-1.5">
+                    <AlertTriangle className="w-4 h-4 text-rose-400" />
+                    Containers Requiring Fix ({invalidContainers.length} Invalid ISO 6346, {duplicateOpenContainers.length} Active Duplicate{duplicateOpenContainers.length === 1 ? '' : 's'})
+                  </span>
+                </div>
+                {invalidContainers.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {invalidContainers.map((item, idx) => (
+                      <span key={idx} className="px-2 py-0.5 rounded bg-[#0F1D33] border border-rose-800/70 text-[11px] font-mono text-rose-200" title={item.reason}>
+                        {item.containerNumber} ({item.source}) — {item.reason}
+                      </span>
+                    ))}
+                  </div>
+                )}
+                {duplicateOpenContainers.length > 0 && (
+                  <div className="flex flex-wrap gap-1.5">
+                    {duplicateOpenContainers.map((dup, idx) => (
+                      <span key={idx} className="px-2 py-0.5 rounded bg-[#0F1D33] border border-amber-700/70 text-[11px] font-mono text-amber-200">
+                        {dup.containerNumber} active on {dup.openJobs.length > 1 ? `jobs ${dup.openJobs.join(', ')}` : `MBLs ${dup.openMbls.join(', ')}`}
+                      </span>
+                    ))}
+                  </div>
+                )}
+              </div>
+            );
+          })()}
+
           {/* Controls Bar: Search, Filters & View Toggles */}
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-3 shadow-sm">
             <div className="flex flex-col md:flex-row items-center justify-between gap-3">

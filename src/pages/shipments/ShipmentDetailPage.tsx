@@ -16,6 +16,7 @@ import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, forma
 import { computeDnD } from '../../lib/ddTariffs';
 import { daysBetween, getToday } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
+import { getPortDisplayName } from '../../utils/portUtils';
 import {
   ArrowLeft,
   Ship,
@@ -160,23 +161,30 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       return;
     }
 
-    // 2. Export SOLAS VGM Loading Gate (B-6 & T-18): Export shipment cannot reach LOADED / ON_VESSEL without verified VGM per container
-    if (!isImport && (newStatus === 'loaded' || newStatus === 'on_vessel')) {
+    // 2. Export SOLAS VGM Gate (VGM1): Block Gate-In (at_port) & Vessel Loading without Acknowledged VGM unless override reason is logged
+    if (!isImport && (newStatus === 'at_port' || newStatus === 'loaded' || newStatus === 'on_vessel')) {
       const missingVgmContainers = (shipment.containers || []).filter(c => {
         const filing = vgmDeclarations.find(
-          v => v.containerNumber === c.containerNumber && v.shipmentId === shipment.id
+          v => v.containerNumber.toUpperCase() === c.containerNumber.toUpperCase() && (!v.shipmentId || v.shipmentId === shipment.id)
         );
-        const hasFilingOk = filing && (filing.status === 'Verified' || filing.status === 'Submitted to Line' || filing.status === 'Acknowledged');
-        const hasValidEmbeddedVgm = c.vgmWeight > (c.tareWeight || 2250);
-        return !hasFilingOk && !hasValidEmbeddedVgm;
+        return !filing || filing.status !== 'Acknowledged';
       });
 
       if (missingVgmContainers.length > 0) {
         const missingList = missingVgmContainers.map(c => c.containerNumber).join(', ');
-        const msg = `SOLAS VGM Gate Violation: Shipment ${shipment.id} CANNOT load onto vessel until Verified Gross Mass (VGM) is filed & verified for container(s): ${missingList}.`;
-        setLeoAlert(msg);
-        showToast('error', 'Loading Blocked — Missing SOLAS VGM', `VGM required for: ${missingList}`);
-        return;
+        const msg = `SOLAS VGM Gate-In Block: Container(s) ${missingList} have no Acknowledged VGM. Acknowledge VGM first or enter an audited override reason.`;
+        const overrideReason = window.prompt(`${msg}\n\nEnter mandatory VGM override reason (logged to Audit Log), or Cancel to keep blocked:`);
+        if (!overrideReason || !overrideReason.trim()) {
+          setLeoAlert(msg);
+          showToast('error', 'Gate-In / Loading Blocked — Acknowledged VGM Required', `Acknowledged VGM required for: ${missingList}`);
+          return;
+        }
+        addAuditLog(
+          'GATE_IN_VGM_OVERRIDE',
+          'Shipments',
+          shipment.id,
+          `Stage -> ${newStatus} with VGM override (${missingList}): ${overrideReason.trim()}`
+        );
       }
     }
 
@@ -214,6 +222,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (!sbNumVal.trim() || !leoDateVal.trim()) {
       showToast('error', 'Missing Customs Data', 'Enter both 7-digit Shipping Bill number and LEO date.');
       return;
+    }
+    const leoObj = parseStandardDate(leoDateVal.trim());
+    if (shipment.shippingBillDate) {
+      const sbObj = parseStandardDate(shipment.shippingBillDate);
+      if (!isNaN(leoObj.getTime()) && !isNaN(sbObj.getTime()) && daysBetween(sbObj, leoObj) < 0) {
+        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${leoDateVal}) cannot be earlier than Shipping Bill date (${shipment.shippingBillDate}).`);
+        return;
+      }
+    }
+    if (shipment.atd) {
+      const atdObj = parseStandardDate(shipment.atd);
+      if (!isNaN(leoObj.getTime()) && !isNaN(atdObj.getTime()) && daysBetween(leoObj, atdObj) < 0) {
+        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${leoDateVal}) cannot be after vessel ATD (${shipment.atd}).`);
+        return;
+      }
     }
     updateShipment(shipment.id, {
       leoDate: leoDateVal.trim(),
@@ -254,8 +277,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         containerNumber: shipment.containers[0]?.containerNumber || '',
         vessel: `${shipment.vesselName} ${shipment.voyageNumber}`,
         voyage: shipment.voyageNumber,
-        portOfLoading: `${shipment.polName} (${shipment.polCode})`,
-        portOfDischarge: `${shipment.podName} (${shipment.podCode})`,
+        portOfLoading: getPortDisplayName(shipment.polName, shipment.polCode),
+        portOfDischarge: getPortDisplayName(shipment.podName, shipment.podCode),
         seal: shipment.containers[0]?.sealNumber || '',
         utilization: '100%',
         totalWeight: `${shipment.grossWeight.toLocaleString()} KG`,
@@ -424,7 +447,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span className="font-bold text-[#A8A299]">Import Customs &amp; DO Gate:</span>
             <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
               <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
-              IGM: {linkedIgm ? `${linkedIgm.lineIgmNumber} (${linkedIgm.status})` : 'Filed & Verified'}
+              IGM: {linkedIgm ? `${linkedIgm.lineIgmNumber} (${linkedIgm.status})` : 'Pending IGM Filing'}
             </span>
             <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold">
               Duty / BoE: Assessed (OOC)

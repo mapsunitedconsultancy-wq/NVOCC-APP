@@ -1,10 +1,11 @@
-import { HBL, HblContainerItem, Party, Sailing } from '../types';
+import { HBL, HblContainerItem, MBL, Party, Sailing } from '../types';
 import { getEquipmentSpec } from './equipmentMaster';
 import { validateISO6346 } from './validators';
 import { XlsxCell, XlsxSheetSpec, buildXlsxBytes, buildZipBlob, ZipEntry } from './xlsxExporter';
 import {
   checkVoyage,
   getNormalizedHblContainers,
+  getVoyageActiveDgItems,
   resolveConsigneeBlock,
   resolveHblFreeDaysClause,
   VoyageReadinessState,
@@ -87,24 +88,35 @@ export function validateTdrExport(
 export function buildTdrRows(
   sailing: Sailing,
   hbls: HBL[],
-  options?: { sanitizeForAgent?: boolean; dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> }
+  options?: {
+    sanitizeForAgent?: boolean;
+    dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string; packingGroup?: string; containerNumber?: string; containerType?: string; grossWeightKg?: number; properShippingName?: string; vesselName?: string; voyageNo?: string }>;
+    mbls?: MBL[];
+    lclContainers?: Array<{ containerNumber: string; equipmentType?: string; portOfLoading?: string; portOfDischarge?: string; totalWeightKg?: number; vesselVoyage?: string }>;
+  }
 ): { rows: TdrRow[]; totalTeu: number; totalGrossKg: number } {
   const rawRows: Omit<TdrRow, 'srNo'>[] = [];
   const sanitize = options?.sanitizeForAgent !== false;
+  const seenCntrs = new Set<string>();
+  const seenDgKeys = new Set<string>();
 
   for (const hbl of hbls) {
     const cntrs = getHblContainersNormalized(hbl);
     const matchingDg = (options?.dgItems || []).find(
       d => (d.hblNumber && d.hblNumber === hbl.hblNumber) || (d.shipmentId && d.shipmentId === hbl.shipmentId)
     );
+    if (matchingDg) {
+      seenDgKeys.add(`${matchingDg.hblNumber || ''}::${matchingDg.unNumber || ''}`);
+    }
     const isHaz = hbl.commodityClass === 'HAZARDOUS' || Boolean(matchingDg);
     const dcLabel = matchingDg
-      ? `IMDG ${matchingDg.imdgClass || ''} / ${matchingDg.unNumber || ''}`.trim()
+      ? `IMDG ${matchingDg.imdgClass || ''} / ${matchingDg.unNumber || ''}${matchingDg.packingGroup ? ` / PG ${matchingDg.packingGroup}` : ''}`.trim()
       : isHaz
       ? 'IMDG'
       : '-';
 
     for (const c of cntrs) {
+      if (c.containerNumber) seenCntrs.add(c.containerNumber.toUpperCase());
       const spec = getEquipmentSpec(c.containerType || c.isoSizeType || "40'HC");
       const addrClean = sanitize ? sanitizeShipperForAgent(hbl.shipperAddress) : hbl.shipperAddress;
       const shipperBlock = [hbl.shipperName, addrClean].filter(Boolean).join('\n').trim();
@@ -126,6 +138,57 @@ export function buildTdrRows(
     }
   }
 
+  // Include DG bookings linked to this voyage even when HBL/container row is standalone (DG3)
+  const activeDg = getVoyageActiveDgItems(sailing, hbls, { dgShipments: options?.dgItems as any });
+  for (const dg of activeDg) {
+    const dgKey = `${dg.hblNumber || ''}::${dg.unNumber || ''}`;
+    if (seenDgKeys.has(dgKey)) continue;
+    const cntrNo = (dg.containerNumber || 'CONTAINER TBA').toUpperCase();
+    if (dg.containerNumber) seenCntrs.add(cntrNo);
+    const spec = getEquipmentSpec(dg.containerType || "20'GP");
+    rawRows.push({
+      blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
+      containerNo: cntrNo,
+      sizeShorthand: spec.tradeShorthand,
+      dc: `IMDG ${dg.imdgClass} / ${dg.unNumber}${dg.packingGroup ? ` / PG ${dg.packingGroup}` : ''}`,
+      grossWeightKg: Number(dg.grossWeightKg || 0),
+      commClass: 'HAZARDOUS',
+      polName: (sailing.polName || sailing.polCode || '').toUpperCase(),
+      podName: (sailing.podName || sailing.podCode || '').toUpperCase(),
+      fpodName: (sailing.podName || sailing.podCode || '').toUpperCase(),
+      shipperCustomerBlock: `${dg.unNumber} · ${dg.properShippingName}`,
+      freeDaysText: 'DG BOOKING',
+      teu: spec.teu,
+    });
+  }
+
+  // Include unrepresented MBL containers on this voyage (DG3 / voyage completeness)
+  const sVsl = sailing.vesselName.toUpperCase();
+  const sVoy = sailing.voyageNo.toUpperCase();
+  for (const mbl of options?.mbls || []) {
+    const vv = (mbl.vesselVoyage || '').toUpperCase();
+    if (!vv.includes(sVsl) || !vv.includes(sVoy)) continue;
+    for (const rawC of mbl.containerNumbers || []) {
+      const cNo = rawC.trim().toUpperCase();
+      if (!cNo || seenCntrs.has(cNo)) continue;
+      seenCntrs.add(cNo);
+      rawRows.push({
+        blNumber: mbl.mblNumber,
+        containerNo: cNo,
+        sizeShorthand: '40HC',
+        dc: '-',
+        grossWeightKg: Math.round((mbl.totalWeightKg || 0) / Math.max(1, (mbl.containerNumbers || []).length)),
+        commClass: 'GENERAL',
+        polName: mbl.pol.toUpperCase(),
+        podName: mbl.pod.toUpperCase(),
+        fpodName: mbl.pod.toUpperCase(),
+        shipperCustomerBlock: mbl.shipperName || mbl.carrierName,
+        freeDaysText: 'MBL SLOT',
+        teu: 2,
+      });
+    }
+  }
+
   // Sort by B/L No then Container No (Part D-3)
   rawRows.sort((a, b) => a.blNumber.localeCompare(b.blNumber) || a.containerNo.localeCompare(b.containerNo));
 
@@ -143,7 +206,11 @@ export function buildTdrXlsxSpec(
   sailing: Sailing,
   hbls: HBL[],
   firmLegalName: string,
-  options?: { sanitizeForAgent?: boolean; dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> }
+  options?: {
+    sanitizeForAgent?: boolean;
+    dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string; packingGroup?: string; containerNumber?: string; containerType?: string; grossWeightKg?: number; properShippingName?: string; vesselName?: string; voyageNo?: string }>;
+    mbls?: MBL[];
+  }
 ): XlsxSheetSpec {
   const { rows, totalTeu, totalGrossKg } = buildTdrRows(sailing, hbls, options);
   const cells: XlsxCell[] = [
@@ -312,18 +379,24 @@ export function buildCargoManifestRows(
   sailing: Sailing,
   hbls: HBL[],
   overrides: Record<string, string> = {},
-  dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> = [],
+  dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string; packingGroup?: string; containerNumber?: string; containerType?: string; grossWeightKg?: number; properShippingName?: string; vesselName?: string; voyageNo?: string }> = [],
   parties: Party[] = []
 ): CargoManifestRow[] {
   const rows: CargoManifestRow[] = [];
   const sorted = [...hbls].sort((a, b) => a.hblNumber.localeCompare(b.hblNumber));
+  const coveredDg = new Set<string>();
 
   for (const hbl of sorted) {
     const cntrs = [...getHblContainersNormalized(hbl)].sort((a, b) => a.containerNumber.localeCompare(b.containerNumber));
     const dgMatch = dgItems.find(
       d => (d.hblNumber && d.hblNumber === hbl.hblNumber) || (d.shipmentId && d.shipmentId === hbl.shipmentId)
     );
-    const dgTag = dgMatch ? `\n[HAZMAT: IMDG Class ${dgMatch.imdgClass || ''} · ${dgMatch.unNumber || ''}]` : '';
+    if (dgMatch) {
+      coveredDg.add(`${dgMatch.hblNumber || ''}::${dgMatch.unNumber || ''}`);
+    }
+    const dgTag = dgMatch
+      ? `\n[HAZMAT: IMDG Class ${dgMatch.imdgClass || ''} · ${dgMatch.unNumber || ''}${dgMatch.packingGroup ? ` · PG ${dgMatch.packingGroup}` : ''}]`
+      : '';
 
     for (const c of cntrs) {
       const overrideKey = `${hbl.hblNumber}::${c.containerNumber}`;
@@ -350,6 +423,34 @@ export function buildCargoManifestRows(
       });
     }
   }
+
+  // Emit standalone DG booking lines for this voyage (DG3: ensure UN3077/UN1263/UN1230 never omitted)
+  const voyageDgs = getVoyageActiveDgItems(sailing, hbls, { dgShipments: dgItems as any });
+  for (const dg of voyageDgs) {
+    const k = `${dg.hblNumber || ''}::${dg.unNumber || ''}`;
+    if (coveredDg.has(k)) continue;
+    const spec = getEquipmentSpec(dg.containerType || "20'GP");
+    rows.push({
+      blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
+      vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
+      polLocode: (sailing.polCode || 'INMUN').toUpperCase(),
+      podName: (sailing.podName || sailing.podCode || '').toUpperCase(),
+      fpodName: (sailing.podName || sailing.podCode || '').toUpperCase(),
+      containerNo: (dg.containerNumber || 'CONTAINER TBA').toUpperCase(),
+      containerSize: spec.tradeShorthand,
+      sealNumber: '',
+      packageCountAndType: dg.packageType || 'HAZARDOUS PACKAGES',
+      grossWeightKg: Number(dg.grossWeightKg || 0),
+      hsCode: '',
+      cargoDescriptionBlock: `[HAZMAT: IMDG Class ${dg.imdgClass} · ${dg.unNumber}${dg.packingGroup ? ` · PG ${dg.packingGroup}` : ''}]\n${dg.properShippingName}`,
+      usesOfProduct: 'INDUSTRIAL CHEMICAL / HAZMAT',
+      usedInIndustry: 'HAZARDOUS CARGO',
+      shipperBlock: dg.shipmentId || dg.hblNumber || 'DG BOOKING',
+      consigneeBlock: 'LINK TO CONSIGNEE IN HBL',
+      notifyBlock: '',
+    });
+  }
+
   return rows;
 }
 

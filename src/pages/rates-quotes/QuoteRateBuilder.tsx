@@ -20,6 +20,7 @@ import {
 } from '../../utils/quotationHelpers';
 import { addDays, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { canViewFinancialMetrics } from '../../utils/rbac';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import {
   BookmarkPlus,
   Calculator,
@@ -45,6 +46,7 @@ interface QuoteRateBuilderProps {
     legalName: string;
     signatureUrl?: string;
     bankAccounts?: Array<{
+      isPrimary?: boolean;
       bankName: string;
       accountNumber: string;
       ifsc: string;
@@ -66,7 +68,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
   onShowToast,
 }) => {
   const canViewMargin = canViewFinancialMetrics(currentUser.role);
-  const primaryBank = firmDetails.bankAccounts?.[0];
+  const primaryBank = getPrimaryBankAccount(firmDetails);
 
   const [savedTemplates, setSavedTemplates] = useState<LaneChargeTemplate[]>(() => {
     try {

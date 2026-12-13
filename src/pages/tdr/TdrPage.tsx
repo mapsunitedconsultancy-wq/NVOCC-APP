@@ -45,7 +45,7 @@ export const TdrPage: React.FC = () => {
     : [];
 
   const { rows, totalTeu, totalGrossKg } = activeSailing
-    ? buildTdrRows(activeSailing, linkedHbls, { sanitizeForAgent: true, dgItems: dgShipments })
+    ? buildTdrRows(activeSailing, linkedHbls, { sanitizeForAgent: true, dgItems: dgShipments, mbls })
     : { rows: [], totalTeu: 0, totalGrossKg: 0 };
 
   const validation = activeSailing
@@ -63,7 +63,7 @@ export const TdrPage: React.FC = () => {
       showToast('error', 'TDR Export Blocked', 'Fix all validation offenders before exporting TDR.');
       return;
     }
-    const spec = buildTdrXlsxSpec(activeSailing, linkedHbls, firmDetails.legalName, { sanitizeForAgent: true, dgItems: dgShipments });
+    const spec = buildTdrXlsxSpec(activeSailing, linkedHbls, firmDetails.legalName, { sanitizeForAgent: true, dgItems: dgShipments, mbls });
     const filename = `TDR - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`;
     downloadXlsx(spec, filename);
     addAuditLog('Exported TDR (.xlsx)', 'TDR Onboard List', activeSailing.id, `Exported ONBOARD LIST (${rows.length} containers, ${totalTeu} TEU)`);
@@ -233,8 +233,10 @@ export const TdrPage: React.FC = () => {
                   <td className="p-3 text-sky-400">{totalTeu} TEU</td>
                   <td colSpan={2}></td>
                   <td className="p-3 text-right text-emerald-400">{totalGrossKg.toLocaleString()} KG</td>
-                  <td colSpan={6} className="p-3 text-right text-[10px] font-sans text-[#A8A299]">
-                    SheetJS / OOXML Verified Geometry • Ready for Destination Agent
+                  <td colSpan={6} className={`p-3 text-right text-[10px] font-sans font-bold ${validation.isValid ? 'text-emerald-400' : 'text-rose-300'}`}>
+                    {validation.isValid
+                      ? 'Ready for destination agent'
+                      : `Blocked: ${validation.errors.length} problem${validation.errors.length === 1 ? '' : 's'}`}
                   </td>
                 </tr>
               </tfoot>

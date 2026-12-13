@@ -69,15 +69,21 @@ export const ChaTrackerPage: React.FC = () => {
       showToast('error', 'Select Customs Status', 'Choose a milestone stage from the dropdown before logging.');
       return;
     }
+    if ((manualStage === 'LEO' || manualStage === 'Loaded') && !job.shippingBillNumber?.trim()) {
+      showToast('error', 'Shipping Bill Required (G5)', 'Shipping Bill number must be logged before recording Customs LEO.');
+      return;
+    }
     const timeStr = formatSystemTimestamp();
+    const todayIso = new Date().toISOString().slice(0, 10);
     const nextStatus = manualIcegateNote.trim() || (manualStage === 'LEO' ? 'LEO Granted (Operator Logged from ICEGATE Receipt)' : manualStage === 'Loaded' ? 'Sailed / EGM Filed (Operator Logged)' : `${manualStage} (Operator Logged)`);
     updateChaJob(job.id, {
       icegateStatus: nextStatus,
       currentStage: manualStage,
+      ...(manualStage === 'LEO' && !job.leoDate ? { leoDate: todayIso } : {}),
       lastCheckedIcegateAt: timeStr
     });
     if (selectedJob && selectedJob.id === job.id) {
-      setSelectedJob(prev => prev ? { ...prev, currentStage: manualStage, lastCheckedIcegateAt: timeStr, icegateStatus: nextStatus } : null);
+      setSelectedJob(prev => prev ? { ...prev, currentStage: manualStage, ...(manualStage === 'LEO' && !prev.leoDate ? { leoDate: todayIso } : {}), lastCheckedIcegateAt: timeStr, icegateStatus: nextStatus } : null);
     }
     setManualIcegateNote('');
     setManualStage('');
