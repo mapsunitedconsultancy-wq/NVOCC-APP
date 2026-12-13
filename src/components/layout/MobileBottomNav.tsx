@@ -11,6 +11,8 @@ import {
   Menu
 } from 'lucide-react';
 
+import { getOpenReceivables } from '../../lib/invoiceOverdue';
+
 interface MobileBottomNavProps {
   onOpenMenu: () => void;
 }
@@ -19,7 +21,7 @@ export const MobileBottomNav: React.FC<MobileBottomNavProps> = ({ onOpenMenu }) 
   const { activeView, setActiveView, setViewParam, shipments, invoices, currentUser } = useApp();
 
   const { activeShipmentsCount } = getActiveTelemetry(shipments);
-  const pendingInvoicesCount = invoices.filter(i => i.status === 'Issued' || i.status === 'Overdue').length;
+  const pendingInvoicesCount = getOpenReceivables(invoices).length;
 
   const tabs = [
     { id: 'dashboard', label: 'Command', icon: LayoutDashboard },

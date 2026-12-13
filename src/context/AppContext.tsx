@@ -53,6 +53,7 @@ import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
 import { findActiveContainerConflicts, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
+import { buildSeriesNumber, nextSeriesSeq, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -391,6 +392,7 @@ interface AppContextType {
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
   allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  peekNextDocNumber: (docType: 'INVOICE' | 'CN') => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
   sailings: Sailing[];
@@ -2245,6 +2247,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addInvoice = (invoice: Invoice) => {
     const normalized = normalizeInvoiceRecord(invoice);
+    // I5: number must be in this financial year's series (credit notes in their own series) and never used before
+    {
+      const isCn = normalized.invoiceType === 'Credit Note';
+      const usedNumbers = invoices.map(i => i.invoiceNumber);
+      const errCurrent = validateSeriesNumber(normalized.invoiceNumber, { prefix: numberingConfig.invoicePrefix, fy: getCurrentFinancialYear(), isCreditNote: isCn }, usedNumbers);
+      const errDateFy = validateSeriesNumber(normalized.invoiceNumber, { prefix: numberingConfig.invoicePrefix, fy: getCurrentFinancialYear(normalized.invoiceDate), isCreditNote: isCn }, usedNumbers);
+      if (errCurrent && errDateFy) {
+        showToast('error', 'Invoice Number Not Accepted', errCurrent);
+        addAuditLog('Blocked Invoice Number', 'Invoicing', normalized.invoiceNumber || '(blank)', errCurrent);
+        return;
+      }
+    }
     if (normalized.invoiceType !== 'Credit Note') {
       const gstCheck = validateInvoiceGstOverrides(
         normalized.lineItems || [],
@@ -2273,8 +2287,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const revCheck = computeInvoiceVsPlannedRevenue(linkedJob, [normalized, ...invoices]);
       if (revCheck.exceeds105Pct) {
         const directorReason = ((normalized as any).overBillingReason || '').trim();
-        if (!directorReason) {
-          const msg = `Blocked issuing ${normalized.invoiceNumber}: Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%). Enter a Director override reason or raise a Credit Note first.`;
+        // I4: only a Director (super admin) may override, and the reason is logged
+        if (!directorReason || currentUser.role !== 'super_admin') {
+          const msg = `Blocked issuing ${normalized.invoiceNumber}: Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%). A Director must enter an override reason, or raise a Credit Note first.`;
           addAuditLog('Blocked Over-Billing >105%', 'Invoicing', normalized.invoiceNumber, msg);
           showToast('error', `Issuing Blocked on ${linkedJob.id} (>105%)`, msg);
           return;
@@ -3559,6 +3574,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Numbering Series Updated', 'Next generated documents will use your new custom series.');
   };
 
+  // Next free number in the series (numbers already used - even by cancelled invoices - are never handed out again)
+  const peekSeq = (isCn: boolean): number =>
+    nextSeriesSeq(
+      invoices.map(i => i.invoiceNumber),
+      numberingConfig.invoicePrefix,
+      getCurrentFinancialYear(),
+      isCn,
+      isCn ? numberingConfig.cnNextSeq : numberingConfig.invoiceNextSeq,
+      isCn ? numberingConfig.cnSeqFy : numberingConfig.invoiceSeqFy
+    );
+
+  const peekNextDocNumber = (docType: 'INVOICE' | 'CN'): string =>
+    buildSeriesNumber(numberingConfig.invoicePrefix, getCurrentFinancialYear(), peekSeq(docType === 'CN'), docType === 'CN');
+
   const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
     const fy = getCurrentFinancialYear();
     const yr = String(new Date().getFullYear()).slice(-2);
@@ -3576,19 +3605,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setNumberingConfig(prev => ({ ...prev, hblNextSeq: prev.hblNextSeq + 1 }));
       return num;
     }
-    if (docType === 'INVOICE') {
-      const seq = numberingConfig.invoiceNextSeq;
-      const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
-      setNumberingConfig(prev => ({ ...prev, invoiceNextSeq: prev.invoiceNextSeq + 1 }));
-      allocateDocNumberRpc((firmDetailsRef.current as any)?.tenantId || 'INMUN1', 'INVOICE', fy, prefix).catch(() => {});
-      return `${prefix}/${fy}/${String(seq).padStart(4, '0')}`;
-    }
-    if (docType === 'CN') {
-      const seq = numberingConfig.cnNextSeq ?? 1;
-      const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
-      setNumberingConfig(prev => ({ ...prev, cnNextSeq: seq + 1 }));
-      allocateDocNumberRpc((firmDetailsRef.current as any)?.tenantId || 'INMUN1', 'CREDIT_NOTE', fy, prefix).catch(() => {});
-      return `${prefix}/${fy}/CN/${String(seq).padStart(4, '0')}`;
+    if (docType === 'INVOICE' || docType === 'CN') {
+      // I5: one series per financial year per tenant; credit notes have their own series. Same function as the preview.
+      const isCn = docType === 'CN';
+      const prefix = seriesPrefix(numberingConfig.invoicePrefix);
+      const seq = peekSeq(isCn);
+      setNumberingConfig(prev => (isCn
+        ? { ...prev, cnNextSeq: seq + 1, cnSeqFy: fy }
+        : { ...prev, invoiceNextSeq: seq + 1, invoiceSeqFy: fy }));
+      allocateDocNumberRpc((firmDetailsRef.current as any)?.tenantId || 'INMUN1', isCn ? 'CREDIT_NOTE' : 'INVOICE', fy, prefix).catch(() => {});
+      return buildSeriesNumber(prefix, fy, seq, isCn);
     }
     if (docType === 'QUOTE') {
       const seq = numberingConfig.quoteNextSeq;
@@ -3980,6 +4006,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         numberingConfig,
         updateNumberingConfig,
         allocateNextDocNumber,
+        peekNextDocNumber,
         sailings,
         selectedSailingId,
         setSelectedSailingId,

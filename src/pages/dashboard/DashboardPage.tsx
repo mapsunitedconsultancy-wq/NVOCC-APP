@@ -32,6 +32,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, isJobStatusBehindVoyage, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import {
@@ -108,8 +109,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
-  const pendingInvoices = invoices.filter(i => i.status === 'Issued' || i.status === 'Overdue');
-  const pendingInvoicesTotal = pendingInvoices.reduce((sum, i) => sum + i.balanceDue, 0);
+  // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
+  const receivables = summarizeReceivables(invoices);
+  const pendingInvoices = receivables.openInvoices;
+  const pendingInvoicesTotal = receivables.openTotal;
   const totalTeu = shipments.reduce((acc, s) => {
     return acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0);
   }, 0);
@@ -360,7 +363,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       });
     }
 
-    const overdueInvoicesList = invoices.filter(i => i.status === 'Overdue' && i.balanceDue > 0);
+    const overdueInvoicesList = receivables.overdueInvoices;
     if (overdueInvoicesList.length > 0) {
       const overdueSum = overdueInvoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
       items.push({
@@ -697,7 +700,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               {formatINR(pendingInvoicesTotal)}
             </span>
           </div>
-          <p className="text-[9.5px] text-[#6E6A64] mt-1">Issued &amp; overdue receivables</p>
+          <p className="text-[9.5px] text-[#6E6A64] mt-1">
+            Issued &amp; overdue receivables · {receivables.overdueCount} overdue ({formatINR(receivables.overdueTotal)})
+          </p>
         </div>
         )}
 

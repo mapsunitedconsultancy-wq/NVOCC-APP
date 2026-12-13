@@ -10,6 +10,7 @@ import { validateGSTIN } from '../../utils/validators';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -31,7 +32,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   React.useEffect(() => {
     if (viewParam) {
       if (viewParam === 'filter:pending') {
-        setStatusFilter('Issued');
+        setStatusFilter('pending');
       } else if (viewParam === 'filter:overdue') {
         setStatusFilter('Overdue');
       } else if (!viewParam.startsWith('filter:') && !exactInvoiceMatch) {
@@ -62,11 +63,13 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
       inv.billToPartyName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       (inv.shipmentId && inv.shipmentId.toLowerCase().includes(searchTerm.toLowerCase()));
     const invAging = getInvAging(inv);
-    const derivedOverdue = inv.status === 'Overdue' || (inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && invAging.daysOverdue > 0);
+    // Same overdue/pending rule as the Dashboard (src/lib/invoiceOverdue.ts)
+    const derivedOverdue = isInvoiceOverdue(inv);
     const matchStatus =
       statusFilter === 'all' ||
-      inv.status.toLowerCase() === statusFilter.toLowerCase() ||
-      (statusFilter.toLowerCase() === 'overdue' && derivedOverdue);
+      (statusFilter.toLowerCase() === 'pending' && isOpenReceivable(inv)) ||
+      (statusFilter.toLowerCase() === 'overdue' && derivedOverdue) ||
+      (statusFilter.toLowerCase() !== 'pending' && statusFilter.toLowerCase() !== 'overdue' && inv.status.toLowerCase() === statusFilter.toLowerCase());
     return matchSearch && matchStatus;
   });
 
@@ -76,11 +79,10 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   );
   const totalReceivables = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.balanceDue || 0), 0);
   const totalCollected = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.amountPaid || 0), 0);
-  const overdueInvoices = activeNonCnInvoices.filter(
-    inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid' && getInvAging(inv).daysOverdue > 0
-  );
-  const totalOverdueAmount = overdueInvoices.reduce((sum, inv) => sum + Math.max(0, inv.balanceDue || 0), 0);
-  const overdueAccountCount = new Set(overdueInvoices.map(inv => inv.billToPartyName)).size;
+  const receivables = summarizeReceivables(invoices);
+  const overdueInvoices = receivables.overdueInvoices;
+  const totalOverdueAmount = receivables.overdueTotal;
+  const overdueAccountCount = receivables.overdueAccountCount;
 
   const handleOpenPayment = (inv: Invoice) => {
     setSelectedInvoice(inv);
@@ -458,6 +460,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
           >
             <option value="all">All Statuses</option>
+            <option value="pending">Pending (all open)</option>
             <option value="issued">Issued / Unpaid</option>
             <option value="overdue">Overdue</option>
             <option value="partially paid">Partially Paid</option>
@@ -648,12 +651,12 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           ? 'bg-purple-950 text-purple-300 border border-purple-800'
                           : inv.status === 'Paid'
                           ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                          : inv.status === 'Overdue'
+                          : isInvoiceOverdue(inv)
                           ? 'bg-rose-950 text-rose-300 border border-rose-800'
                           : 'bg-amber-950 text-amber-300 border border-amber-800'
                       }`}
                     >
-                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status}
+                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
                     </span>
                   </td>
                   <td onClick={e => e.stopPropagation()} className="p-3 text-right font-sans">
