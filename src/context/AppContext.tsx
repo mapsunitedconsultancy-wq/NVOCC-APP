@@ -53,7 +53,14 @@ import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
 import { findActiveContainerConflicts, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
-import { getNow, getToday } from '../lib/time';
+import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
+import {
+  allocateDocNumberRpc,
+  fetchWorkspaceSnapshotFromSupabase,
+  saveWorkspaceSnapshotToSupabase,
+  syncPartyToSupabase,
+  writeAuditLogToSupabase,
+} from '../services/supabaseSyncService';
 import {
   EgmFiling,
   IgmRecord,
@@ -253,7 +260,7 @@ interface AppContextType {
   sendMessage: (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => void;
 
   auditLogs: AuditLogItem[];
-  addAuditLog: (action: string, module: string, entityId: string, details: string) => void;
+  addAuditLog: (action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string) => void;
 
   // Toasts
   toasts: ToastMessage[];
@@ -594,7 +601,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       newValue,
     };
     setAuditLogs(prev => [item, ...prev]);
-  }, [currentUser?.name]);
+    writeAuditLogToSupabase({
+      tenantId: (firmDetailsRef.current as any)?.tenantId || 'INMUN1',
+      userId: currentUser?.id,
+      userName: item.user,
+      userRole: currentUser?.role,
+      module,
+      entityId,
+      action,
+      details,
+      oldValue,
+      newValue,
+    }).catch(() => {});
+  }, [currentUser?.name, currentUser?.id, currentUser?.role]);
 
   // ══════════════════════════════════════════════════════════════════════════
   // ROUTING & BROWSER URL SYNCHRONIZATION (HTML5 History API)
@@ -1341,6 +1360,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               }
             })
             .catch(() => {});
+
+          // Hydrate persisted multi-module workspace snapshot from Supabase when present
+          fetchWorkspaceSnapshotFromSupabase((firmDetailsRef.current as any)?.tenantId || 'INMUN1')
+            .then((snap) => {
+              if (!isMounted || !snap) return;
+              if (Array.isArray(snap.shipments) && snap.shipments.length > 0) setShipments(snap.shipments);
+              if (Array.isArray(snap.hbls) && snap.hbls.length > 0) setHbls(snap.hbls);
+              if (Array.isArray(snap.mbls) && snap.mbls.length > 0) setMbls(snap.mbls);
+              if (Array.isArray(snap.invoices) && snap.invoices.length > 0) setInvoices(backfillInvoicesList(snap.invoices));
+              if (Array.isArray(snap.vendorBills) && snap.vendorBills.length > 0) setVendorBills(snap.vendorBills);
+              if (Array.isArray(snap.salesQuotations) && snap.salesQuotations.length > 0) setSalesQuotations(snap.salesQuotations);
+              if (Array.isArray(snap.parties) && snap.parties.length > 0) setParties(snap.parties);
+              if (Array.isArray(snap.managedContainers) && snap.managedContainers.length > 0) setManagedContainers(snap.managedContainers);
+              if (Array.isArray(snap.vgmDeclarations) && snap.vgmDeclarations.length > 0) setVgmDeclarations(snap.vgmDeclarations);
+              if (Array.isArray(snap.dgShipments) && snap.dgShipments.length > 0) setDgShipments(snap.dgShipments);
+              if (Array.isArray(snap.chaJobs) && snap.chaJobs.length > 0) setChaJobs(snap.chaJobs);
+              if (Array.isArray(snap.igmRecords) && snap.igmRecords.length > 0) setIgmRecords(snap.igmRecords);
+              if (Array.isArray(snap.shippingInstructions) && snap.shippingInstructions.length > 0) setShippingInstructions(snap.shippingInstructions);
+              if (Array.isArray(snap.deliveryOrders) && snap.deliveryOrders.length > 0) setDeliveryOrders(snap.deliveryOrders);
+              if (Array.isArray(snap.arrivalNotices) && snap.arrivalNotices.length > 0) setArrivalNotices(snap.arrivalNotices);
+              if (Array.isArray(snap.approvalRequests)) setApprovalRequests(snap.approvalRequests);
+              if (Array.isArray(snap.auditLogs) && snap.auditLogs.length > 0) setAuditLogs(snap.auditLogs);
+              if (Array.isArray(snap.sailings) && snap.sailings.length > 0) setSailings(snap.sailings);
+              if (Array.isArray(snap.documents) && snap.documents.length > 0) setDocuments(snap.documents);
+              if (Array.isArray(snap.chargeMaster) && snap.chargeMaster.length > 0) setChargeMaster(snap.chargeMaster);
+              if (snap.numberingConfig) setNumberingConfig(prev => ({ ...prev, ...snap.numberingConfig }));
+            })
+            .catch(() => {});
         } else {
           clearAuthenticatedSession();
         }
@@ -1938,7 +1985,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
     }
-    const synced = syncShipmentWithSailing(shipment, sailings);
+    const cutoffViolations = validateCutoffsBeforeEtd(shipment.etd, shipment);
+    if (cutoffViolations.length > 0) {
+      showToast('error', 'Cutoff After Sailing ETD Blocked (G1)', cutoffViolations[0]);
+      return;
+    }
+    const syncedBase = syncShipmentWithSailing(shipment, sailings);
+    const synced = isJobStatusBehindVoyage(syncedBase, sailings)
+      ? { ...syncedBase, status: 'sailed' as const, statusLabel: 'Sailed' }
+      : syncedBase;
     const cleanPnl = computeUnifiedShipmentPnL(synced, vendorBills, invoices);
     const enrichedShipment: Shipment = {
       ...synced,
@@ -2004,6 +2059,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         if (!cap.valid && cap.error) {
           showToast('error', 'Container Max Payload Exceeded', cap.error);
+          return;
+        }
+      }
+    }
+    if (existing) {
+      const nextEtd = updates.etd ?? existing.etd;
+      const nextCutoffs = {
+        cyCutoff: updates.cyCutoff ?? existing.cyCutoff,
+        siCutoff: updates.siCutoff ?? existing.siCutoff,
+        vgmCutoff: updates.vgmCutoff ?? existing.vgmCutoff,
+        docCutoff: updates.docCutoff ?? existing.docCutoff,
+      };
+      const hasDateChange = updates.etd !== undefined || updates.cyCutoff !== undefined || updates.siCutoff !== undefined || updates.vgmCutoff !== undefined || updates.docCutoff !== undefined;
+      if (hasDateChange) {
+        const cutoffViolations = validateCutoffsBeforeEtd(nextEtd, nextCutoffs);
+        if (cutoffViolations.length > 0) {
+          showToast('error', 'Cutoff Cannot Exceed ETD (G1)', cutoffViolations[0]);
           return;
         }
       }
@@ -2614,6 +2686,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       )
     );
 
+    setVendorBills(prev =>
+      prev.map(vb =>
+        vb.vendorName?.trim().toLowerCase() === dupNameLower
+          ? { ...vb, vendorName: survivor.name }
+          : vb
+      )
+    );
+
     setQuotations(prev =>
       prev.map(q =>
         q.customerId === duplicate.id || q.customerName.trim().toLowerCase() === dupNameLower
@@ -2630,6 +2710,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : p
       )
     );
+    syncPartyToSupabase((firmDetailsRef.current as any)?.tenantId || 'INMUN1', { ...duplicate, deleted_at: archivedAt }).catch(() => {});
 
     addAuditLog(
       'Merged Parties',
@@ -3499,12 +3580,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const seq = numberingConfig.invoiceNextSeq;
       const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
       setNumberingConfig(prev => ({ ...prev, invoiceNextSeq: prev.invoiceNextSeq + 1 }));
+      allocateDocNumberRpc((firmDetailsRef.current as any)?.tenantId || 'INMUN1', 'INVOICE', fy, prefix).catch(() => {});
       return `${prefix}/${fy}/${String(seq).padStart(4, '0')}`;
     }
     if (docType === 'CN') {
       const seq = numberingConfig.cnNextSeq ?? 1;
       const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
       setNumberingConfig(prev => ({ ...prev, cnNextSeq: seq + 1 }));
+      allocateDocNumberRpc((firmDetailsRef.current as any)?.tenantId || 'INMUN1', 'CREDIT_NOTE', fy, prefix).catch(() => {});
       return `${prefix}/${fy}/CN/${String(seq).padStart(4, '0')}`;
     }
     if (docType === 'QUOTE') {
@@ -3548,14 +3631,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setShipments(prev => {
       let changed = false;
       const next = prev.map(shp => {
-        const synced = syncShipmentWithSailing(shp, sailings);
+        const syncedBase = syncShipmentWithSailing(shp, sailings);
+        const behind = isJobStatusBehindVoyage(syncedBase, sailings);
+        const synced = behind ? { ...syncedBase, status: 'sailed' as const, statusLabel: 'Sailed' } : syncedBase;
         if (
           synced.etd !== shp.etd ||
           synced.atd !== shp.atd ||
           synced.eta !== shp.eta ||
           synced.cyCutoff !== shp.cyCutoff ||
           synced.vgmCutoff !== shp.vgmCutoff ||
-          synced.docCutoff !== shp.docCutoff
+          synced.docCutoff !== shp.docCutoff ||
+          synced.status !== shp.status
         ) {
           changed = true;
           return synced;
@@ -3678,6 +3764,65 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try { localStorage.setItem('maps_an_clauses', JSON.stringify(clauses)); } catch {}
     showToast('success', 'Arrival Notice Clauses Saved', 'Legal notice paragraphs updated for all future notices.');
   };
+
+  // Debounced cross-module workspace sync to Supabase (`tenant_workspace_state`)
+  useEffect(() => {
+    if (!isAuthenticated || !isSupabaseConfigured || !supabase) return;
+    const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
+    if (isDemo) return;
+    const tenantKey = (firmDetailsRef.current as any)?.tenantId || 'INMUN1';
+    const timer = window.setTimeout(() => {
+      saveWorkspaceSnapshotToSupabase(tenantKey, {
+        shipments,
+        hbls,
+        mbls,
+        invoices,
+        vendorBills,
+        salesQuotations,
+        parties,
+        managedContainers,
+        vgmDeclarations,
+        dgShipments,
+        chaJobs,
+        igmRecords,
+        shippingInstructions,
+        deliveryOrders,
+        arrivalNotices,
+        approvalRequests,
+        auditLogs,
+        sailings,
+        documents,
+        chargeMaster,
+        numberingConfig,
+        communications,
+      }).catch(() => {});
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [
+    isAuthenticated,
+    shipments,
+    hbls,
+    mbls,
+    invoices,
+    vendorBills,
+    salesQuotations,
+    parties,
+    managedContainers,
+    vgmDeclarations,
+    dgShipments,
+    chaJobs,
+    igmRecords,
+    shippingInstructions,
+    deliveryOrders,
+    arrivalNotices,
+    approvalRequests,
+    auditLogs,
+    sailings,
+    documents,
+    chargeMaster,
+    numberingConfig,
+    communications,
+  ]);
 
   return (
     <AppContext.Provider

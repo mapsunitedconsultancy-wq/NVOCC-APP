@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getToday, getNow, daysBetween, parseCutoffDateTime, formatCutoffCountdown, formatEtaDisplay, deriveTrackingStatus } from './time.ts';
+import { getToday, getNow, daysBetween, parseCutoffDateTime, formatCutoffCountdown, formatEtaDisplay, deriveTrackingStatus, validateCutoffsBeforeEtd, isJobStatusBehindVoyage } from './time.ts';
 import { getPortDisplayName, sanitizePortText } from '../utils/portUtils.ts';
 import { computeDdStatus, computeDnD } from './ddTariffs.ts';
 import { MOCK_SHIPMENTS } from '../data/mockData.ts';
@@ -746,4 +746,36 @@ test('R5-G5e: IGM evaluates line-by-line match & flags per-box weight overload i
   );
   assert.equal(igmOverload.weightCapacityCheck.valid, false);
   assert.equal(igmOverload.weightCapacityCheck.containerCount, 10);
+});
+
+test('R6-All: Cutoffs > ETD rejected, behind-voyage pre-sail flagged, and Loaded+ATD advances tracking to Sailed', () => {
+  // G1: SI Cutoff after vessel ETD must be blocked across all 4 cutoff fields
+  const cutoffErrors = validateCutoffsBeforeEtd('2026-12-05', {
+    cyCutoff: '2026-12-03 14:00',
+    siCutoff: '2026-12-13 18:00',
+    vgmCutoff: '2026-12-04 12:00',
+    docCutoff: '2026-12-06 10:00',
+  });
+  assert.equal(cutoffErrors.length, 2);
+  assert.ok(cutoffErrors.some(e => e.includes('SI Cutoff')));
+  assert.ok(cutoffErrors.some(e => e.includes('Doc Cutoff')));
+
+  // G1: Job at pre-sail status linked to a SAILED voyage must be flagged behind voyage
+  const mockSailings = [
+    { vesselName: 'MAERSK KYOTO', voyageNo: '449W', status: 'SAILED', etd: '2026-11-28', atd: '2026-11-28' },
+  ];
+  assert.equal(
+    isJobStatusBehindVoyage({ status: 'at_cfs', vesselName: 'MAERSK KYOTO', voyageNumber: '449W' }, mockSailings),
+    true
+  );
+  assert.equal(
+    isJobStatusBehindVoyage({ status: 'sailed', vesselName: 'MAERSK KYOTO', voyageNumber: '449W' }, mockSailings),
+    false
+  );
+
+  // T2: Loaded job with recorded ATD advances public tracking status to sailed
+  assert.equal(
+    deriveTrackingStatus({ status: 'loaded', atd: '2026-12-01' }),
+    'sailed'
+  );
 });

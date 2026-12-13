@@ -18,7 +18,7 @@ import { getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { lookupDdTariff } from '../../lib/ddTariffs';
-import { daysBetween, getToday } from '../../lib/time';
+import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 
@@ -350,11 +350,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       showToast('error', 'Invalid Job Dates (AL3)', `ETA (${eta}) is earlier than ETD (${etd}).`);
       return;
     }
-    if (jobType === 'Export' && cyCutoff && !isNaN(etdDateObj.getTime())) {
-      const cyDateObj = parseStandardDate(cyCutoff);
-      if (!isNaN(cyDateObj.getTime()) && daysBetween(cyDateObj, etdDateObj) < 0) {
-        setStepError(`CY Gate-In cutoff (${cyCutoff}) cannot be after ETD (${etd}) on an Export job.`);
-        showToast('error', 'Invalid Export Date Order (AL3)', 'Gate-in cutoff cannot be after ETD.');
+    if (jobType === 'Export' && !isNaN(etdDateObj.getTime())) {
+      const cutoffViolations = validateCutoffsBeforeEtd(etd, { cyCutoff, siCutoff, vgmCutoff, docCutoff });
+      if (cutoffViolations.length > 0) {
+        setStepError(cutoffViolations[0]);
+        showToast('error', 'Cutoff After ETD Blocked (G1)', cutoffViolations[0]);
         return;
       }
     }
@@ -909,7 +909,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   <option value="SAME_AS_CONSIGNEE">Same as Consignee</option>
-                  {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => (
+                  {parties.filter(p => !p.deleted_at && !isSelfFirmParty(p)).map(p => (
                     <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
                   ))}
                 </select>

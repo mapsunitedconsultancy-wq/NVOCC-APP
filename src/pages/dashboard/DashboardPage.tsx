@@ -32,7 +32,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, parseCutoffDateTime } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, isJobStatusBehindVoyage, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import {
   getTimeOfDayGreeting,
@@ -66,6 +66,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     sailings,
     invoices,
     vendorBills,
+    lcRecords,
+    marinePolicies,
     managedContainers,
     auditLogs,
     setActiveView,
@@ -273,12 +275,52 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       };
     });
 
-  // Expiry Alerts for Insurance / LC
+  // Live Expiry Alerts derived from Insurance Policies & LCs (no demo placeholders)
+  const todayIso = getToday();
   const expiryAlerts = [
-    { type: 'Cargo Insurance', title: 'ICICI Lombard Marine Policy #IC-MUN-9921', shipmentId: 'MAPS-240345', expiry: `in 4 days (${formatShortFutureDate(4)})`, risk: 'Critical', party: 'Kutch Chemicals Industries' },
-    { type: 'Letter of Credit (LC)', title: 'LC #LC-MORBI-992 (Deutsche Bank)', shipmentId: 'MAPS-240338', expiry: `in 6 days (${formatShortFutureDate(6)})`, risk: 'Urgent', party: 'Saurashtra Minerals Pvt Ltd' },
-    { type: 'Carrier Contract', title: 'Maersk Service Agreement ME-2401', shipmentId: 'Contract #MAEU-MUN-01', expiry: `in 7 days (${formatShortFutureDate(7)})`, risk: 'Scheduled', party: 'Maersk Line India' }
-  ];
+    ...marinePolicies
+      .filter(p => p.status === 'Active' && Boolean(p.issueDate))
+      .map(p => {
+        const linkedJob = shipments.find(s => s.id === p.shipmentId);
+        const daysSinceIssue = daysBetween(p.issueDate, todayIso);
+        const daysLeft = 365 - daysSinceIssue;
+        return {
+          type: 'Cargo Insurance',
+          title: `${p.insurer || 'Marine Policy'} #${p.policyNumber}`,
+          shipmentId: p.shipmentId || 'Open Policy',
+          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago` : `in ${daysLeft}d (${p.issueDate} + 1y)`,
+          daysLeft,
+          risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
+          party: linkedJob?.shipperName || p.insurer || 'Policy Holder',
+        };
+      })
+      .filter(item => item.daysLeft <= 14),
+    ...lcRecords
+      .filter(lc => lc.status !== 'Realized' && Boolean(lc.expiryDate))
+      .map(lc => {
+        const linkedJob = shipments.find(s => s.id === lc.shipmentId);
+        const daysLeft = daysBetween(todayIso, lc.expiryDate);
+        return {
+          type: 'Letter of Credit (LC)',
+          title: `LC #${lc.lcNumber} (${lc.issuingBank || 'Bank'})`,
+          shipmentId: lc.shipmentId || 'Unlinked',
+          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago (${lc.expiryDate})` : `in ${daysLeft}d (${lc.expiryDate})`,
+          daysLeft,
+          risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
+          party: linkedJob?.shipperName || lc.issuingBank || 'LC Applicant',
+        };
+      })
+      .filter(item => item.daysLeft <= 14),
+  ].sort((a, b) => a.daysLeft - b.daysLeft);
+
+  const behindVoyageJobs = activeShipmentsList.filter(s => isJobStatusBehindVoyage(s, sailings));
+  const pendingLeoShipments = activeShipmentsList.filter(
+    s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate
+  );
+  const delayedShipments = activeShipmentsList.filter(s => s.status === 'delayed');
+  const cutoffViolationJobs = activeShipmentsList.filter(
+    s => validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, siCutoff: s.siCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff }).length > 0
+  );
 
   // Live Activity Summary Card
   const last24hSummary = {
@@ -290,45 +332,63 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     newBookings: activeShipmentsCount
   };
 
-  // Rotating AI Insights
-  const aiInsights = [
-    {
-      category: 'Rate Arbitrage & Margin Opportunity',
-      badge: 'PROFIT OPTIMIZER',
-      title: 'Spot freight drop on Mundra → Hamburg via CMA CGM',
-      text: 'Carrier spot rate dropped $120/TEU on CMA CGM Columba (0MSK1W). Booking 4 unassigned FEUs on this vessel captures ₹84,000 in immediate gross margin gain.',
-      impact: '+₹84,000 Margin Gain',
-      action: 'Open Quotation Pipeline',
-      view: 'quotation_pipeline'
-    },
-    {
-      category: 'Detention Risk Prevention',
-      badge: 'FREE-TIME RISK',
-      title: 'Container MRKU8891235 free time expires in 18h at Hamburg',
-      text: 'Consignee Mueller GmbH has not submitted customs release PIN. Auto-dispatch reminder to consignee accounts team to avert ₹8,500/day detention penalty.',
-      impact: 'Avert ₹8,500/day Penal D&D',
-      action: 'Send Consignee WhatsApp Alert',
-      view: 'communication'
-    },
-    {
-      category: 'Port Congestion Intelligence',
-      badge: 'ROUTING ADVISORY',
-      title: 'Jebel Ali berth congestion warning — 36h wait time',
-      text: 'Adani Mundra port advisory reports 36-hour waiting time at DP World Jebel Ali. Recommend routing urgent Dubai reefer shipments via Salalah feeder.',
-      impact: 'Save 48h Transit Time',
-      action: 'Open Sailing Hub',
-      view: 'sailing_hub'
-    },
-    {
-      category: 'GST & Compliance Alert',
-      badge: 'ITC RECOVERY',
-      title: '3 CHA invoices missing Reverse Charge Mechanism (RCM) tag',
-      text: 'Unclaimed Input Tax Credit of ₹38,400 identified on local CFS handling vouchers. Reclassify under SAC 9965 before GSTR-3B monthly filing deadline.',
-      impact: '₹38,400 ITC Recoverable',
-      action: 'Reconcile RCM Invoices',
-      view: 'invoicing'
+  // Live Operational Insights derived strictly from database records
+  const aiInsights = (() => {
+    const items: Array<{ category: string; badge: string; title: string; text: string; impact: string; action: string; view: string }> = [];
+
+    if (behindVoyageJobs.length > 0) {
+      items.push({
+        category: 'Voyage Schedule Alignment',
+        badge: 'VOYAGE SYNC',
+        title: `${behindVoyageJobs.length} active job(s) still pre-sail on a departed voyage`,
+        text: `${behindVoyageJobs.map(j => j.id).slice(0, 3).join(', ')} show pre-sail status while their assigned vessel/voyage already departed. Open each job to sync Sailed status & ATD.`,
+        impact: `${behindVoyageJobs.length} Job(s) Need Sync`,
+        action: 'Review Shipments',
+        view: 'shipments',
+      });
     }
-  ];
+
+    if (cutoffViolationJobs.length > 0) {
+      items.push({
+        category: 'Cut-Off Chronology Check',
+        badge: 'SCHEDULE GUARD',
+        title: `${cutoffViolationJobs.length} shipment(s) have cut-off timestamps later than ETD`,
+        text: `Verify CY, SI, VGM, or Doc cutoff dates against vessel ETD on ${cutoffViolationJobs.map(j => j.id).slice(0, 3).join(', ')}.`,
+        impact: `${cutoffViolationJobs.length} Date Conflict(s)`,
+        action: 'Inspect Bookings',
+        view: 'shipments',
+      });
+    }
+
+    const overdueInvoicesList = invoices.filter(i => i.status === 'Overdue' && i.balanceDue > 0);
+    if (overdueInvoicesList.length > 0) {
+      const overdueSum = overdueInvoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
+      items.push({
+        category: 'Receivables & Working Capital',
+        badge: 'OVERDUE AR',
+        title: `${overdueInvoicesList.length} overdue tax invoice(s) awaiting customer settlement`,
+        text: `Outstanding receivables across ${overdueInvoicesList.map(i => i.billToPartyName).slice(0, 2).join(', ')}. Send ledger reminders from Invoicing or Comms.`,
+        impact: `${formatINR(overdueSum)} Due`,
+        action: 'Open Invoicing',
+        view: 'invoicing',
+      });
+    }
+
+    items.push({
+      category: 'Live Fleet Telemetry',
+      badge: 'PORTFOLIO PULSE',
+      title: `${activeShipmentsCount} active shipments managing ${activeBoxesCount} live containers`,
+      text: `${pendingInvoices.length} issued/overdue invoices totaling ${formatINR(pendingInvoicesTotal)} receivable across ${sailings.filter(s => s.status !== 'CLOSED').length} active sailings.`,
+      impact: `${formatINR(totalRevenue)} Revenue`,
+      action: 'Open Shipment Register',
+      view: 'shipments',
+    });
+
+    return items;
+  })();
+
+  const safeAiIndex = aiInsights.length > 0 ? aiCardIndex % aiInsights.length : 0;
+  const activeInsight = aiInsights[safeAiIndex];
 
   // Helper functions for shipment card badges
   const getCarrierBadge = (carrierName: string) => {
@@ -491,24 +551,36 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             );
           })()}
 
-          {/* Priority 2: Pending LEO */}
+          {/* Priority 2: Pending LEO (Live) */}
           <div 
             onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('filter:active'); } }}
             className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
             <FileCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span className="text-[#F4EFE6] font-semibold">3 Customs LEO Pending:</span>
-            <span className="text-sky-300 font-mono">Mundra Berth 2</span>
+            <span className="text-[#F4EFE6] font-semibold">
+              {pendingLeoShipments.length} Customs LEO Pending:
+            </span>
+            <span className="text-sky-300 font-mono">
+              {pendingLeoShipments.length > 0 ? pendingLeoShipments[0].polName || pendingLeoShipments[0].id : 'All Cleared'}
+            </span>
           </div>
 
-          {/* Priority 3: Delayed Vessel */}
+          {/* Priority 3: Delayed / Behind-Voyage Alert (Live) */}
           <div 
-            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('filter:delayed'); } }}
+            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam(delayedShipments.length > 0 ? 'filter:delayed' : 'filter:active'); } }}
             className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
           >
             <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="text-[#F4EFE6] font-semibold">Vessel Delay:</span>
-            <span className="text-amber-300 font-mono font-bold">MAERSK SEOUL (+3d)</span>
+            <span className="text-[#F4EFE6] font-semibold">
+              {behindVoyageJobs.length > 0 ? 'Behind Voyage:' : 'Vessel Delay:'}
+            </span>
+            <span className="text-amber-300 font-mono font-bold">
+              {behindVoyageJobs.length > 0
+                ? `${behindVoyageJobs[0].id} (Voyage Sailed)`
+                : delayedShipments.length > 0
+                ? `${delayedShipments[0].vesselName || delayedShipments[0].id} (${delayedShipments.length} delayed)`
+                : 'On Schedule'}
+            </span>
           </div>
         </div>
       </div>
@@ -1087,29 +1159,35 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
 
             <div className="space-y-3">
-              {expiryAlerts.map((alert, idx) => (
-                <div key={idx} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 text-xs">
-                  <div className="flex flex-wrap items-center justify-between gap-1">
-                    <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 uppercase">
-                      {alert.type}
-                    </span>
-                    <span className="font-mono text-rose-400 font-bold text-[10px]">
-                      Expires {alert.expiry}
-                    </span>
-                  </div>
-                  <h4 className="font-semibold text-[#F4EFE6] text-[11px] break-words">{alert.title}</h4>
-                  <p className="text-[10px] text-[#A8A299] line-clamp-1">{alert.party}</p>
-                  <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
-                    <span className="font-mono text-[#E88B2A]">{alert.shipmentId}</span>
-                    <button
-                      onClick={() => showToast('info', 'Renewal Queued', `Extension notice prepared for ${alert.party}`)}
-                      className="px-2 py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-sky-400 hover:text-sky-300 border border-sky-700/50 font-semibold transition-colors"
-                    >
-                      Renew / Extend →
-                    </button>
-                  </div>
+              {expiryAlerts.length === 0 ? (
+                <div className="p-4 rounded-lg bg-[#16263F] border border-[#26395A] text-center text-xs text-[#A8A299]">
+                  No LCs or marine insurance policies expiring within 14 days.
                 </div>
-              ))}
+              ) : (
+                expiryAlerts.map((alert, idx) => (
+                  <div key={idx} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-1">
+                      <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 uppercase">
+                        {alert.type}
+                      </span>
+                      <span className="font-mono text-rose-400 font-bold text-[10px]">
+                        Expires {alert.expiry}
+                      </span>
+                    </div>
+                    <h4 className="font-semibold text-[#F4EFE6] text-[11px] break-words">{alert.title}</h4>
+                    <p className="text-[10px] text-[#A8A299] line-clamp-1">{alert.party}</p>
+                    <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
+                      <span className="font-mono text-[#E88B2A]">{alert.shipmentId}</span>
+                      <button
+                        onClick={() => showToast('info', 'Renewal Queued', `Extension notice prepared for ${alert.party}`)}
+                        className="px-2 py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-sky-400 hover:text-sky-300 border border-sky-700/50 font-semibold transition-colors"
+                      >
+                        Renew / Extend →
+                      </button>
+                    </div>
+                  </div>
+                ))
+              )}
             </div>
           </div>
 
@@ -1264,11 +1342,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           <div className="flex items-center gap-2 shrink-0">
             <span className="text-[10px] text-[#A8A299] font-mono hidden sm:inline">
-              Insight {aiCardIndex + 1} of {aiInsights.length}
+              Insight {safeAiIndex + 1} of {aiInsights.length}
             </span>
             <div className="flex items-center gap-1">
               <button
-                onClick={() => setAiCardIndex(prev => (prev === 0 ? aiInsights.length - 1 : prev - 1))}
+                onClick={() => setAiCardIndex(prev => (prev <= 0 ? aiInsights.length - 1 : (prev - 1) % aiInsights.length))}
                 className="p-1 rounded-md bg-[#16263F] hover:bg-[#1E3558] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
                 title="Previous insight"
               >
@@ -1286,50 +1364,52 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         </div>
 
         {/* Active AI Insight Card */}
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-center animate-fade-in">
-          <div className="md:col-span-3 space-y-2 min-w-0">
-            <div className="flex flex-wrap items-center gap-2">
-              <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[10px] font-bold border border-emerald-800">
-                {aiInsights[aiCardIndex].badge}
-              </span>
-              <span className="text-xs font-semibold text-[#A8A299]">
-                {aiInsights[aiCardIndex].category}
-              </span>
+        {activeInsight && (
+          <div className="grid grid-cols-1 md:grid-cols-4 gap-4 items-center animate-fade-in">
+            <div className="md:col-span-3 space-y-2 min-w-0">
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[10px] font-bold border border-emerald-800">
+                  {activeInsight.badge}
+                </span>
+                <span className="text-xs font-semibold text-[#A8A299]">
+                  {activeInsight.category}
+                </span>
+              </div>
+
+              <h4 className="text-base font-bold text-[#F4EFE6]">
+                {activeInsight.title}
+              </h4>
+
+              <p className="text-xs text-[#A8A299] leading-relaxed">
+                {activeInsight.text}
+              </p>
             </div>
 
-            <h4 className="text-base font-bold text-[#F4EFE6]">
-              {aiInsights[aiCardIndex].title}
-            </h4>
+            <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-3.5 flex flex-col justify-between gap-3 text-center">
+              <div>
+                <span className="text-[10px] text-[#A8A299] uppercase tracking-wider block font-semibold">
+                  Projected Impact
+                </span>
+                <span className="font-mono text-base font-black text-emerald-400 block mt-0.5">
+                  {activeInsight.impact}
+                </span>
+              </div>
 
-            <p className="text-xs text-[#A8A299] leading-relaxed">
-              {aiInsights[aiCardIndex].text}
-            </p>
-          </div>
-
-          <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-3.5 flex flex-col justify-between gap-3 text-center">
-            <div>
-              <span className="text-[10px] text-[#A8A299] uppercase tracking-wider block font-semibold">
-                Projected Impact
-              </span>
-              <span className="font-mono text-base font-black text-emerald-400 block mt-0.5">
-                {aiInsights[aiCardIndex].impact}
-              </span>
+              {canAccessModule(currentUser.role, activeInsight.view) && (
+                <button
+                  onClick={() => {
+                    setActiveView(activeInsight.view);
+                    showToast('success', 'Insight Action Triggered', activeInsight.title);
+                  }}
+                  className="w-full py-1.5 px-3 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md flex items-center justify-center gap-1.5"
+                >
+                  <span>{activeInsight.action}</span>
+                  <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              )}
             </div>
-
-            {canAccessModule(currentUser.role, aiInsights[aiCardIndex].view) && (
-              <button
-                onClick={() => {
-                  setActiveView(aiInsights[aiCardIndex].view);
-                  showToast('success', 'Insight Action Triggered', aiInsights[aiCardIndex].title);
-                }}
-                className="w-full py-1.5 px-3 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md flex items-center justify-center gap-1.5"
-              >
-                <span>{aiInsights[aiCardIndex].action}</span>
-                <ArrowRight className="w-3.5 h-3.5" />
-              </button>
-            )}
           </div>
-        </div>
+        )}
 
         {/* Carousel indicators */}
         <div className="flex items-center justify-center gap-1.5 mt-4">
@@ -1338,7 +1418,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               key={idx}
               onClick={() => setAiCardIndex(idx)}
               className={`h-1.5 rounded-full transition-all ${
-                aiCardIndex === idx ? 'w-6 bg-[#E88B2A]' : 'w-2 bg-[#26395A] hover:bg-[#A8A299]'
+                safeAiIndex === idx ? 'w-6 bg-[#E88B2A]' : 'w-2 bg-[#26395A] hover:bg-[#A8A299]'
               }`}
             />
           ))}

@@ -76,6 +76,34 @@ export const PartyMasterPage: React.FC = () => {
   const activePartiesCount = parties.filter(p => !p.deleted_at).length;
   const archivedPartiesCount = parties.filter(p => Boolean(p.deleted_at)).length;
   const { invalidGstinParties, duplicateGstinGroups } = React.useMemo(() => findPartyGstinIssues(parties), [parties]);
+  const nearDuplicateNamePairs = React.useMemo(() => {
+    const active = parties.filter(p => !p.deleted_at && !p.isSelf);
+    const normalizeStem = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .split(/\s+/)
+        .filter(Boolean)
+        .map(w => (w.length > 4 && w.endsWith('s') ? w.slice(0, -1) : w))
+        .join(' ');
+    const pairs: Array<{ a: Party; b: Party }> = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < active.length; i++) {
+      const sA = normalizeStem(active[i].name);
+      if (!sA) continue;
+      for (let j = i + 1; j < active.length; j++) {
+        const sB = normalizeStem(active[j].name);
+        if (sA === sB) {
+          const key = [active[i].id, active[j].id].sort().join('::');
+          if (!seen.has(key)) {
+            seen.add(key);
+            pairs.push({ a: active[i], b: active[j] });
+          }
+        }
+      }
+    }
+    return pairs;
+  }, [parties]);
 
   const filteredParties = parties.filter(p => {
     const isArchived = Boolean(p.deleted_at);
@@ -636,14 +664,14 @@ export const PartyMasterPage: React.FC = () => {
         </div>
       </div>
 
-      {/* "Fix These" Panel for Invalid Mod-36 GSTINs or Duplicate GSTINs */}
-      {archiveFilter === 'active' && (invalidGstinParties.length > 0 || duplicateGstinGroups.length > 0) && (
+      {/* "Fix These" Panel for Invalid Mod-36 GSTINs, Duplicate GSTINs or Near-Duplicate Names */}
+      {archiveFilter === 'active' && (invalidGstinParties.length > 0 || duplicateGstinGroups.length > 0 || nearDuplicateNamePairs.length > 0) && (
         <div className="p-3.5 rounded-xl bg-amber-950/35 border border-amber-500/50 space-y-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
               <ShieldAlert className="w-4 h-4 text-amber-400 shrink-0" />
               <span className="text-xs font-bold text-amber-200">
-                Fix These — GSTIN Integrity Check ({invalidGstinParties.length} Invalid Checksum, {duplicateGstinGroups.length} Duplicate Group{duplicateGstinGroups.length === 1 ? '' : 's'})
+                Fix These — Party Integrity Check ({invalidGstinParties.length} Invalid Checksum, {duplicateGstinGroups.length} Duplicate GSTIN{duplicateGstinGroups.length === 1 ? '' : 's'}, {nearDuplicateNamePairs.length} Near-Duplicate Name{nearDuplicateNamePairs.length === 1 ? '' : 's'})
               </span>
             </div>
             <span className="text-[10px] text-amber-300/80">
@@ -697,6 +725,33 @@ export const PartyMasterPage: React.FC = () => {
                   >
                     <GitMerge className="w-3 h-3" />
                     Merge Duplicate
+                  </button>
+                </div>
+              ))}
+            </div>
+          )}
+
+          {nearDuplicateNamePairs.length > 0 && (
+            <div className="space-y-1.5">
+              {nearDuplicateNamePairs.map(({ a, b }) => (
+                <div key={`${a.id}-${b.id}`} className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1D33]/90 border border-amber-700/50 rounded-lg px-2.5 py-1.5">
+                  <div className="min-w-0 text-[11px]">
+                    <span className="font-bold text-amber-300">Near-Duplicate Names:</span>
+                    <span className="ml-2 text-[#F4EFE6]">{a.name} ({a.code})</span>
+                    <span className="mx-1.5 text-[#A8A299]">vs</span>
+                    <span className="text-[#F4EFE6]">{b.name} ({b.code})</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setMergeSurvivorId(a.id);
+                      setMergeDuplicateId(b.id);
+                      setShowMergeModal(true);
+                    }}
+                    className="px-2.5 py-1 rounded bg-amber-500/20 hover:bg-amber-500/30 border border-amber-400/50 text-amber-200 text-[11px] font-bold shrink-0 flex items-center gap-1"
+                  >
+                    <GitMerge className="w-3 h-3" />
+                    Merge Near-Duplicate
                   </button>
                 </div>
               ))}

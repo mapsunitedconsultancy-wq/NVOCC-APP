@@ -1,106 +1,112 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
-import { Activity, TrendingUp, AlertTriangle, ArrowRight, ShieldCheck, DollarSign, Ship } from 'lucide-react';
+import { Activity, ArrowRight } from 'lucide-react';
+import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../../lib/time';
+import { computeDnD } from '../../lib/ddTariffs';
+import { formatINR } from '../../utils/formatters';
 
 export const IntelligencePage: React.FC = () => {
-  const { setActiveView, setViewParam, showToast } = useApp();
+  const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails } = useApp();
+
+  const { activeShipments, activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
+  const behindVoyage = activeShipments.filter(s => isJobStatusBehindVoyage(s, sailings));
+  const overdueInvoices = invoices.filter(i => i.status === 'Overdue' && i.balanceDue > 0);
+  const overdueAmount = overdueInvoices.reduce((s, i) => s + i.balanceDue, 0);
+  const cutoffConflicts = activeShipments.filter(
+    s => validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, siCutoff: s.siCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff }).length > 0
+  );
+  const dndRisks = activeShipments
+    .map(s => ({ job: s, dd: computeDnD(s.id, { shipments }) }))
+    .filter(x => x.dd.accruedChargesINR > 0 || x.dd.status === 'WATCH' || x.dd.status === 'CRITICAL');
+
+  const livePnlTotals = shipments.reduce(
+    (acc, s) => {
+      const p = computeJobPnl(s, invoices, vendorBills);
+      return { rev: acc.rev + p.totalRevenueINR, margin: acc.margin + p.marginINR };
+    },
+    { rev: 0, margin: 0 }
+  );
 
   const insights = [
+    ...(behindVoyage.length > 0
+      ? [{
+          id: 'ins-voyage-sync',
+          type: 'Voyage Schedule Sync',
+          severity: 'critical' as const,
+          title: `${behindVoyage.length} active job(s) show pre-sail status after linked voyage departure`,
+          description: `Jobs ${behindVoyage.map(j => j.id).join(', ')} are still in pre-sail stage even though their assigned vessel/voyage has departed. Sync status to Sailed and record ATD.`,
+          action: 'Open Affected Job',
+          targetView: 'shipments',
+          targetParam: behindVoyage[0].id
+        }]
+      : []),
+    ...(dndRisks.length > 0
+      ? [{
+          id: 'ins-dnd-risk',
+          type: 'Demurrage & Detention Watch',
+          severity: 'critical' as const,
+          title: `${dndRisks.length} active shipment(s) approaching or accruing destination D&D`,
+          description: `${dndRisks[0].job.id} (${dndRisks[0].job.podName || dndRisks[0].job.podCode}) currently computes ${formatINR(dndRisks[0].dd.accruedChargesINR)} in accrued exposure under tariff schedule.`,
+          action: 'Inspect Container Control',
+          targetView: 'container_control',
+          targetParam: undefined
+        }]
+      : []),
+    ...(overdueInvoices.length > 0
+      ? [{
+          id: 'ins-ar-overdue',
+          type: 'Receivables Compliance',
+          severity: 'warning' as const,
+          title: `${overdueInvoices.length} Overdue Tax Invoice(s) — ${formatINR(overdueAmount)} Pending`,
+          description: `Follow up with ${overdueInvoices.map(i => i.billToPartyName).slice(0, 3).join(', ')} for GST receivable realization.`,
+          action: 'Open Invoicing Desk',
+          targetView: 'invoicing',
+          targetParam: undefined
+        }]
+      : []),
+    ...(cutoffConflicts.length > 0
+      ? [{
+          id: 'ins-cutoff-guard',
+          type: 'Schedule Integrity',
+          severity: 'warning' as const,
+          title: `${cutoffConflicts.length} Shipment(s) with Cutoff Timestamp After ETD`,
+          description: `Check CY/SI/VGM/Doc cutoff times vs ETD on ${cutoffConflicts.map(c => c.id).join(', ')}.`,
+          action: 'Inspect Bookings',
+          targetView: 'shipments',
+          targetParam: cutoffConflicts[0].id
+        }]
+      : []),
     {
-      id: 'ins-1',
-      type: 'Risk Alert',
-      severity: 'critical',
-      title: 'Free Time Expiry Warning: Eurogate Hamburg Terminal',
-      description: 'Container MRKU8891235 (Shipment MAPS-240338) has only 18 hours of destination free time remaining. Consignee has not submitted the final Delivery Order (DO). Demurrage will commence at €95 (₹8,500)/day.',
-      action: 'View Container & Dispatch Urgent Notice',
-      targetView: 'shipments',
-      targetParam: 'MAPS-240338'
-    },
-    {
-      id: 'ins-2',
-      type: 'Margin Optimization',
-      severity: 'success',
-      title: 'Carrier Margin Arbitrage: CMA CGM vs Maersk on Mundra-Hamburg',
-      description: 'Your realized gross margin on CMA CGM bookings is 18.2% (average ₹48,000/container) compared to 13.4% on Maersk Line on the identical Mundra-Hamburg lane. Shifting 4 monthly bookings will increase net margin by ₹1,40,000.',
-      action: 'Review Margin in Pipeline',
-      targetView: 'quotation_pipeline'
-    },
-    {
-      id: 'ins-3',
-      type: 'Client Re-engagement',
-      severity: 'warning',
-      title: 'Morbi Exporter Volume Drop: Krishna Ceramics',
-      description: 'Krishna Ceramics export bookings to Northern Europe dropped 20% compared to Q3. Recent quotes were viewed but unbooked. Propose revised volume rebate under Credit Note framework to capture November ceramic runs.',
-      action: 'Create Volume Quote',
-      targetView: 'quotation_pipeline'
-    },
-    {
-      id: 'ins-4',
-      type: 'Carrier Reliability Alert',
-      severity: 'warning',
-      title: 'Carrier Schedule Reliability Drop: Hapag-Lloyd IOS Service',
-      description: 'Hapag-Lloyd schedule reliability has dipped from 91% to 77% over the last 30 days due to Cape of Good Hope re-routings. Average transit delay is +6.2 days. Adjust customer ETAs accordingly.',
-      action: 'Review Carrier Performance MIS',
-      targetView: 'reports'
-    },
-    {
-      id: 'ins-5',
-      type: 'Compliance Risk',
-      severity: 'critical',
-      title: 'Missing EGM Filing: Saled Vessels Approaching ICEGATE 7-Day Deadline',
-      description: '2 Export General Manifests (EGM) for vessels MSC JADE (437W) and MAERSK SEOUL have pending custom errors. Section 41 Customs Act penal exposure of ₹50,000 applies if not reconciled within 48h.',
-      action: 'Open EGM Filing Desk',
-      targetView: 'export_manifest'
-    },
-    {
-      id: 'ins-6',
-      type: 'Cash Flow Projection',
-      severity: 'warning',
-      title: 'Overseas Agent Net Settlement Deficit: Hamburg Port Partner',
-      description: 'Net balance with Hamburg Shipping Services GmbH stands at €14,800 debit. Realized collection lag on 3 import D/Os will cause an FX variance of ₹42,000 if not settled before RBI monthly reset.',
-      action: 'Reconcile Agent Ledger',
-      targetView: 'agent_accounting'
-    },
-    {
-      id: 'ins-7',
-      type: 'Demand Forecast',
-      severity: 'success',
-      title: 'Morbi Ceramic Festival Surge: November Reefer & Heavy Equipment',
-      description: 'Q4 ceramic export bookings projected to surge +28% based on won RFQs in Quotation Pipeline. Recommend pre-booking 45 x 20\' Heavy Dry slots with MSC and ONE at current base rates of $950/TEU.',
-      action: 'View Quotation Pipeline Funnel',
-      targetView: 'quotation_pipeline'
-    },
-    {
-      id: 'ins-8',
-      type: 'Container Anomaly Detection',
-      severity: 'critical',
-      title: 'VGM Weight Variance & Dwell Anomaly: APSEZ CT-2 Mundra',
-      description: 'Container MRKU9981246 registered a 1.8 MT variance between shipper declared packing slip (24,800 KG) and port weighbridge VGM (26,600 KG). Solas convention SM1 certificate requires instant re-validation.',
-      action: 'Inspect Container Telemetry',
-      targetView: 'container_control'
+      id: 'ins-portfolio-live',
+      type: 'Live Portfolio Telemetry',
+      severity: 'success' as const,
+      title: `${activeShipmentsCount} Active Jobs • ${activeContainersCount} Containers • ${sailings.filter(s => s.status !== 'CLOSED').length} Open Sailings`,
+      description: `Cumulative portfolio revenue is ${formatINR(livePnlTotals.rev)} with net margin of ${formatINR(livePnlTotals.margin)} computed via shared computeJobPnl telemetry.`,
+      action: 'Open Financial MIS',
+      targetView: 'reports',
+      targetParam: undefined
     }
   ];
 
   return (
     <div className="space-y-4 text-xs">
-      {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
           <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
             <Activity className="w-6 h-6 text-[#E88B2A]" />
-            MAPS AI Logistics Intelligence & Actionable Insights
+            {firmDetails.brandName || firmDetails.legalName || 'Operational'} Logistics Intelligence
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Continuous automated telemetry analysis across container tracking, carrier reliability, and profit margins
+            Live database-driven anomaly detection across container telemetry, schedules, D&D tariffs, and receivables
           </p>
         </div>
 
         <span className="px-3 py-1 rounded-full font-mono text-emerald-400 font-bold bg-emerald-950 border border-emerald-800">
-          ● Engine Active: Mundra Hub
+          ● Live Telemetry Active ({firmDetails.gstin ? `State ${firmDetails.gstin.slice(0, 2)}` : 'Live'})
         </span>
       </div>
 
-      {/* Insights Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
         {insights.map(item => (
           <div
@@ -126,7 +132,7 @@ export const IntelligencePage: React.FC = () => {
                 >
                   {item.type}
                 </span>
-                <span className="text-[10px] text-[#A8A299] font-mono">Real-time Telemetry</span>
+                <span className="text-[10px] text-[#A8A299] font-mono">Live DB Signal</span>
               </div>
 
               <h3 className="font-bold text-sm text-[#F4EFE6] mt-2 leading-snug">{item.title}</h3>

@@ -47,14 +47,14 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
       ocrExtracted: doc.ocrExtracted || parsedMeta,
     };
     setOcrModalDoc(nextDoc);
-    addAuditLog('Retried Document Metadata Scan', 'Vault', doc.title, `Prepared ${doc.fileName} for manual verification`);
+    addAuditLog('Retried Document Metadata Scan', 'Vault', doc.title, `Prepared ${doc.fileName} for manual verification`, doc.status, 'Pending');
     showToast('info', 'Ready for Human Review', `Inspect ${doc.fileName} and click "Confirm Human Verified" to verify.`);
   };
 
   const handleMarkHumanVerified = (doc: DocumentItem) => {
     updateDocument(doc.id, { status: 'Verified', ocrError: undefined });
     setOcrModalDoc(prev => (prev && prev.id === doc.id ? { ...prev, status: 'Verified', ocrError: undefined } : prev));
-    addAuditLog('Human Verified Document', 'Vault', doc.title, `Manually verified ${doc.fileName} by ${currentUser.name}`);
+    addAuditLog('Human Verified Document', 'Vault', doc.title, `Manually verified ${doc.fileName} by ${currentUser.name}`, doc.status, 'Verified');
     showToast('success', 'Document Verified', `${doc.fileName} marked Verified after operator review.`);
   };
 
