@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { ManagedContainer } from '../../data/container-control';
 import { formatDateStandard } from '../../utils/systemClock';
@@ -74,7 +75,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 Container {container.containerNumber}
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Shipment {container.shipmentId} • Carrier: {container.carrierName} ({container.carrierScac})
+                Shipment {container.shipmentId} • Carrier: {formatCarrierLabel(container.carrierName, container.carrierScac)}
               </p>
             </div>
           </div>

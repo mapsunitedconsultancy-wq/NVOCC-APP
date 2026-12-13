@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
 import { MOCK_PORTS } from '../../data/mockData';
@@ -13,7 +14,7 @@ interface RecordMblModalProps {
 }
 
 export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose }) => {
-  const { addMBL, mbls, hbls, shipments, firmDetails, showToast } = useApp();
+  const { addMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser } = useApp();
 
   const carriers = [
     { name: 'Mediterranean Shipping Company (MSC)', scac: 'MSCU', prefix: 'MEDU' },
@@ -204,7 +205,20 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     const reconCheck = reconcileMblRecord(tempMbl, hbls, mbls);
     const newMbl: MBL = { ...tempMbl, reconciled: reconCheck.isReconciled };
 
-    addMBL(newMbl);
+    // MBL2: a listed issue (carrier vs vessel, POD, weight ...) needs a Director's logged reason - same prompt the MBL page already uses
+    const listedIssues = reconCheck.issues.filter(i => !/^No HBLs linked/i.test(i));
+    let directorReason: string | undefined;
+    if (listedIssues.length > 0) {
+      if (currentUser?.role !== 'super_admin') {
+        showToast('error', `MBL has ${listedIssues.length} issue(s)`, `${listedIssues[0]} Fix it, or ask a Director to save it with a reason.`);
+        return;
+      }
+      const reason = window.prompt(`MBL ${newMbl.mblNumber} has ${listedIssues.length} issue(s):\n- ${listedIssues.join('\n- ')}\n\nEnter Director Override Reason (logged) to save anyway, or Cancel:`);
+      if (!reason || reason.trim().length < 5) return;
+      directorReason = reason.trim();
+    }
+
+    addMBL(newMbl, directorReason);
     onClose();
   };
 
@@ -248,7 +262,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
               >
                 {carriers.map(c => (
                   <option key={c.scac} value={c.name}>
-                    {c.name} ({c.scac})
+                    {formatCarrierLabel(c.name, c.scac)}
                   </option>
                 ))}
               </select>

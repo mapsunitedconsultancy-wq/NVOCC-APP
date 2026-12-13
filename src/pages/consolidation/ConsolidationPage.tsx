@@ -211,6 +211,10 @@ export const ConsolidationPage: React.FC = () => {
 
   const handleAddConsignment = (e: React.FormEvent) => {
     e.preventDefault();
+    if (containerNumber.trim() && !validateISO6346(containerNumber).isValid) {
+      showToast('error', 'Invalid Container ISO 6346', `Container ${containerNumber} fails ISO 6346 check digit. Correct it before adding consignments.`);
+      return;
+    }
     const hblCode = newHblNumber.trim();
     if (!hblCode || !newShipper.trim()) {
       showToast('error', 'Missing Fields', 'HBL Number and Shipper Name are required.');

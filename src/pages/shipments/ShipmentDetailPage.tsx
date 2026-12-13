@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
@@ -750,7 +751,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="space-y-2 font-mono">
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">Carrier:</span>
-                <span className="font-bold text-[#F4EFE6]">{shipment.carrierName} ({shipment.carrierScac})</span>
+                <span className="font-bold text-[#F4EFE6]">{formatCarrierLabel(shipment.carrierName, shipment.carrierScac)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">Vessel / Voy:</span>
