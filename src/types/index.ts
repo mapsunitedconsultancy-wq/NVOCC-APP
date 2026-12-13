@@ -969,6 +969,7 @@ export interface ArrivalNoticeRecord {
   blDate: string;
   mblNumber: string;
   lineIgmNumber?: string;
+  lineIgmDate?: string;
   itemNumber?: string;
   vesselName: string;
   voyageNo: string;
