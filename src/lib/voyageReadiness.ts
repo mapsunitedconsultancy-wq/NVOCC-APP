@@ -186,10 +186,15 @@ export function getVoyageActiveDgItems(
       .filter(s => s.status !== 'cancelled' && norm(s.vesselName) === sVessel && norm(s.voyageNumber) === sVoy)
       .map(s => s.id)
   );
+  const explicitSailingHbls = new Set((sailing.hblIds || []).map(norm));
 
   return (state.dgShipments || []).filter(dg => {
+    const dgVessel = norm((dg as any).vesselName);
+    const dgVoy = norm((dg as any).voyageNo);
+    const matchesVessel = Boolean(dgVessel && dgVessel === sVessel && (!dgVoy || dgVoy === sVoy));
     return (
-      (dg.hblNumber && linkedHblNums.has(norm(dg.hblNumber))) ||
+      matchesVessel ||
+      (dg.hblNumber && (linkedHblNums.has(norm(dg.hblNumber)) || explicitSailingHbls.has(norm(dg.hblNumber)))) ||
       (dg.shipmentId && (linkedShipIds.has(dg.shipmentId) || activeVoyageShipIds.has(dg.shipmentId)))
     );
   });

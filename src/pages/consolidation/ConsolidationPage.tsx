@@ -96,8 +96,8 @@ export const ConsolidationPage: React.FC = () => {
   const [newConsigneeName, setNewConsigneeName] = useState('');
   const [newConsigneeAddress, setNewConsigneeAddress] = useState('');
   const [newPkgs, setNewPkgs] = useState('');
-  const [newCbm, setNewCbm] = useState(12.5);
-  const [newWeight, setNewWeight] = useState(5200);
+  const [newCbm, setNewCbm] = useState<string>('');
+  const [newWeight, setNewWeight] = useState<string>('');
   const [newDest, setNewDest] = useState(activeBox.portOfDischarge || 'Jebel Ali');
 
   // Allocation Method
@@ -233,14 +233,24 @@ export const ConsolidationPage: React.FC = () => {
       return;
     }
     // LCL1: Weight & CBM capacity enforcement
-    const addedWeight = Number(newWeight) || 0;
-    const addedCbm = Number(newCbm) || 0;
-    if (totalWeight + addedWeight > maxWeightKg) {
-      showToast('error', 'Container Max Weight Exceeded', `Adding ${addedWeight} KG brings total to ${totalWeight + addedWeight} KG > ${maxWeightKg} KG max payload.`);
+    const addedWeight = Number(newWeight);
+    const addedCbm = Number(newCbm);
+    if (!Number.isFinite(addedWeight) || addedWeight <= 0) {
+      showToast('error', 'Weight Required', 'Enter valid consignment weight (KG) > 0.');
       return;
     }
-    if (totalCbm + addedCbm > maxCbm) {
-      showToast('error', 'Container CBM Capacity Exceeded', `Adding ${addedCbm} CBM brings total to ${(totalCbm + addedCbm).toFixed(1)} CBM > ${maxCbm} CBM capacity.`);
+    if (!Number.isFinite(addedCbm) || addedCbm <= 0) {
+      showToast('error', 'CBM Volume Required', 'Enter valid consignment volume (CBM) > 0.');
+      return;
+    }
+    const remWeight = Math.max(0, maxWeightKg - totalWeight);
+    const remCbm = Math.max(0, Number((maxCbm - totalCbm).toFixed(1)));
+    if (addedWeight > remWeight) {
+      showToast('error', 'Container Max Weight Exceeded', `Entered ${addedWeight.toLocaleString()} KG exceeds remaining capacity (${remWeight.toLocaleString()} KG left of ${maxWeightKg.toLocaleString()} KG).`);
+      return;
+    }
+    if (addedCbm > remCbm) {
+      showToast('error', 'Container CBM Capacity Exceeded', `Entered ${addedCbm} CBM exceeds remaining volume (${remCbm} CBM left of ${maxCbm} CBM).`);
       return;
     }
 
@@ -269,6 +279,8 @@ export const ConsolidationPage: React.FC = () => {
     setNewConsigneeName('');
     setNewConsigneeAddress('');
     setNewPkgs('');
+    setNewCbm('');
+    setNewWeight('');
   };
 
   return (
@@ -287,7 +299,11 @@ export const ConsolidationPage: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => setShowAddModal(true)}
+            onClick={() => {
+              setNewCbm('');
+              setNewWeight('');
+              setShowAddModal(true);
+            }}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
           >
             <Plus className="w-3.5 h-3.5 text-[#E88B2A]" />
@@ -592,8 +608,8 @@ export const ConsolidationPage: React.FC = () => {
                       setNewConsigneeName(matchedParty?.name || selected.consigneeText?.split('\n')[0] || '');
                       setNewConsigneeAddress(matchedParty?.address || selected.consigneeText?.split('\n').slice(1).join(', ') || '');
                       setNewPkgs(selected.packageCountAndType || selected.cargoDescription);
-                      setNewCbm(selected.measurementCbm || 14.0);
-                      setNewWeight(selected.grossWeightKg || 6000);
+                      setNewCbm(selected.measurementCbm ? String(selected.measurementCbm) : '');
+                      setNewWeight(selected.grossWeightKg ? String(selected.grossWeightKg) : '');
                       setNewDest(selected.portOfDischarge || activeBox.portOfDischarge);
                     }
                   }}
@@ -653,26 +669,36 @@ export const ConsolidationPage: React.FC = () => {
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="block text-[#A8A299] font-bold text-[10px] uppercase mb-1">Volume (CBM)</label>
+              <label className="block text-[#A8A299] font-bold text-[10px] uppercase mb-1">
+                Volume (CBM) * <span className="text-sky-400">({Math.max(0, Number((maxCbm - totalCbm).toFixed(1)))} left)</span>
+              </label>
               <input
                 type="number"
                 step="0.1"
                 min="0.1"
                 required
+                placeholder="Enter CBM"
                 value={newCbm}
-                onChange={e => setNewCbm(parseFloat(e.target.value) || 0)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono"
+                onChange={e => setNewCbm(e.target.value)}
+                className={`w-full bg-[#16263F] border rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono ${
+                  newCbm && Number(newCbm) > Math.max(0, Number((maxCbm - totalCbm).toFixed(1))) ? 'border-rose-500' : 'border-[#26395A]'
+                }`}
               />
             </div>
             <div>
-              <label className="block text-[#A8A299] font-bold text-[10px] uppercase mb-1">Weight (KG)</label>
+              <label className="block text-[#A8A299] font-bold text-[10px] uppercase mb-1">
+                Weight (KG) * <span className="text-amber-400">({Math.max(0, maxWeightKg - totalWeight).toLocaleString()} left)</span>
+              </label>
               <input
                 type="number"
                 min="1"
                 required
+                placeholder="Enter KG"
                 value={newWeight}
-                onChange={e => setNewWeight(parseInt(e.target.value) || 0)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono"
+                onChange={e => setNewWeight(e.target.value)}
+                className={`w-full bg-[#16263F] border rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono ${
+                  newWeight && Number(newWeight) > Math.max(0, maxWeightKg - totalWeight) ? 'border-rose-500' : 'border-[#26395A]'
+                }`}
               />
             </div>
             <div>

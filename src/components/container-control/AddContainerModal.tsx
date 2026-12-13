@@ -1,7 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { validateISO6346 } from '../../utils/formatters';
-import { findActiveContainerConflicts } from '../../lib/iso6346';
+import { findActiveContainerConflicts, validateContainerLoadCapacity } from '../../lib/iso6346';
 import { CFS_TARIFF_MASTER } from '../../data/container-control';
 import { X, Boxes, ShieldCheck, AlertCircle, Plus, Check } from 'lucide-react';
 
@@ -13,9 +13,9 @@ interface AddContainerModalProps {
 export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, onClose }) => {
   const { shipments, mbls, addContainer, showToast } = useApp();
 
-  const [containerNumber, setContainerNumber] = useState('MSKU');
-  const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || 'MAPS-240342');
-  const [shipperName, setShipperName] = useState('Krishna Ceramics Pvt Ltd');
+  const [containerNumber, setContainerNumber] = useState('');
+  const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
+  const [shipperName, setShipperName] = useState('');
   const [carrierName, setCarrierName] = useState('Maersk Line');
   const [equipmentType, setEquipmentType] = useState<any>("40'HC");
   const [cargoType, setCargoType] = useState<any>('General Cargo');
@@ -23,8 +23,8 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
   const [currentStage, setCurrentStage] = useState<any>('AT CFS');
   const [cfsId, setCfsId] = useState('cfs-allcargo-mun');
   const [freeTimeDays, setFreeTimeDays] = useState(7);
-  const [sealNumber, setSealNumber] = useState(`SEAL-${Math.floor(100000 + Math.random() * 900000)}`);
-  const [grossWeightKg, setGrossWeightKg] = useState(26500);
+  const [sealNumber, setSealNumber] = useState('');
+  const [grossWeightKg, setGrossWeightKg] = useState<number>(0);
 
   if (!isOpen) return null;
 
@@ -33,6 +33,10 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
 
+    if (!selectedShipmentId.trim() || !shipperName.trim()) {
+      showToast('error', 'Required Fields Missing', 'Linked Shipment and Shipper Name are required.');
+      return;
+    }
     if (!isoValidation.isValid) {
       showToast('warning', 'Invalid ISO 6346 Container', isoValidation.message);
       return;
@@ -40,6 +44,11 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
     const dupCheck = findActiveContainerConflicts(containerNumber, undefined, shipments, mbls);
     if (dupCheck.hasConflict) {
       showToast('error', 'Container Already Active', dupCheck.message);
+      return;
+    }
+    const capCheck = validateContainerLoadCapacity(equipmentType, 1, Number(grossWeightKg) || 0);
+    if (!capCheck.valid && capCheck.error) {
+      showToast('error', 'Max Container Payload Exceeded', capCheck.error);
       return;
     }
 

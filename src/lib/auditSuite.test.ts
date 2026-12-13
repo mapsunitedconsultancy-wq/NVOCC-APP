@@ -17,9 +17,10 @@ import {
   isActiveShipment,
 } from './jobPnl.ts';
 import { classifyGstr1Invoice, formatPlaceOfSupply, validateGstr1Invoices } from './gstCompliance.ts';
-import { findActiveContainerConflicts, validateContainerLoadCapacity, validateContainerNo } from './iso6346.ts';
+import { auditContainerFleetAnomalies, findActiveContainerConflicts, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from './iso6346.ts';
 import { checkVoyage, getVoyageLinkedHbls, resolveHblFreeDaysClause, validateCleanGoodsText } from './voyageReadiness.ts';
-import { checkDgSegregation, resolveDgFlashPoint, resolveDgHandlingNote } from './dgMaster.ts';
+import { checkDgSegregation, resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from './dgMaster.ts';
+import { getCanonicalQuoteTotals } from '../utils/quotationHelpers.ts';
 import { extractIgmDraftFromText, extractShippingInstructionFromText } from './siExtractor.ts';
 import {
   buildRouteChargeDescription,
@@ -50,8 +51,8 @@ test('AL3: D&D tariff engine keeps slab schedule aligned with free days', () => 
 });
 
 test('TS1 / G3: tenant print gate blocks missing legal entity details and never leaks mapsfreight.in', () => {
-  const missing = getMissingFirmIdentityFields({ legalName: '', gstin: 'BAD', registeredAddress: '', bankAccounts: [] });
-  assert.equal(missing.length, 4);
+  const missing = getMissingFirmIdentityFields({ legalName: '', gstin: 'BAD', cin: '', email: 'ops@gmail.com', registeredAddress: '', bankAccounts: [] });
+  assert.equal(missing.length, 6);
   const url = buildTrackingUrl({ website: 'https://shipping.example.com' }, 'MAPS-HBL-1');
   assert.equal(url, 'https://shipping.example.com/tracking/MAPS-HBL-1');
   assert.ok(!url.includes('mapsfreight'));
@@ -390,4 +391,93 @@ test('R3C-Item1/3/4/5: Route descriptions, GST override reason blocking, party G
   ]);
   assert.equal(legacyZero.length, 1);
   assert.equal(legacyZero[0].id, 'i1');
+});
+
+test('R3D-5a: reconcileMblRecord detects bad ISO containers, SCAC/vessel mismatch, HBL route/weight exceedance & fleet anomalies', () => {
+  const recon = reconcileMblRecord(
+    {
+      id: 'm1',
+      mblNumber: 'MEDUMUN347584',
+      carrierScac: 'MSCU',
+      carrierName: 'MSC',
+      vesselVoyage: 'MSC JADE / 437W',
+      pol: 'Mundra (INMUN)',
+      pod: 'Hamburg (DEHAM)',
+      containerNumbers: ['MSCU4492104'], // bad ISO check digit
+      totalWeightKg: 26400,
+      linkedHbls: ['HBL-QINGDAO'],
+      status: 'Issued',
+    },
+    [
+      {
+        hblNumber: 'HBL-QINGDAO',
+        shipperName: 'Bad Cargo Ltd',
+        portOfLoading: 'Mundra (INMUN)',
+        portOfDischarge: 'Qingdao (CNTAO)', // POD mismatch!
+        oceanVessel: 'MSC JADE',
+        grossWeightKg: 275000, // exceeds MBL weight!
+      },
+    ],
+    []
+  );
+  assert.equal(recon.isReconciled, false);
+  assert.ok(recon.issues.some(i => i.includes('ISO') || i.includes('Check digit')));
+  assert.ok(recon.issues.some(i => i.includes('POD mismatch')));
+  assert.ok(recon.issues.some(i => i.includes('exceeds MBL weight')));
+
+  const anomalies = auditContainerFleetAnomalies(
+    [
+      { id: 'J1', status: 'booked', containers: [{ containerNumber: 'MSKU2345619' }, { containerNumber: 'MSKU8010972' }] },
+      { id: 'J2', status: 'sailed', containers: [{ containerNumber: 'MSKU2345619' }] },
+    ],
+    [],
+    []
+  );
+  assert.equal(anomalies.invalidContainers.length, 1);
+  assert.equal(anomalies.invalidContainers[0].containerNumber, 'MSKU8010972');
+  assert.equal(anomalies.duplicateOpenContainers.length, 1);
+  assert.equal(anomalies.duplicateOpenContainers[0].containerNumber, 'MSKU2345619');
+});
+
+test('R3E-5b/5d/6: DGD missing linked fields block, Q1 canonical quote totals agreement & port sanitization', () => {
+  // 5d: Never allow TBD/blank fields on DGD
+  const missingDgd = validateDgdRequiredFields({
+    shipperName: '',
+    consigneeName: 'Client GmbH',
+    pol: 'INMUN',
+    pod: 'DEHAM',
+    vesselName: 'MSC JADE',
+    voyageNumber: '437W',
+    containerNumber: '—',
+    sealNumber: '',
+    carrierName: 'OCEAN CARRIER TBD',
+  });
+  assert.ok(missingDgd.includes('Shipper'));
+  assert.ok(missingDgd.includes('Container Number'));
+  assert.ok(missingDgd.includes('Container Seal Number'));
+  assert.ok(missingDgd.includes('Carrier (MBL Shipping Line)'));
+
+  // 6 (Q1): Kanban/Detail/PDF all agree on Q-2026-1042 (25 x $690 = $17,250 USD freight, not $2,500)
+  const canon = getCanonicalQuoteTotals({
+    id: 'quote-pipe-02',
+    quoteNumber: 'Q-2026-1042',
+    customerId: 'p-002',
+    customerName: 'Saurashtra Minerals',
+    pol: 'Kandla (INIXY)',
+    pod: 'Qingdao (CNTAO)',
+    containerType: '20GP',
+    containerCount: 25,
+    commodity: 'Bauxite',
+    offeredRateUSD: 690,
+    marginINR: 88000,
+    validTill: '2026-12-30',
+    requiredByDate: '2026-12-20',
+    salesPerson: 'Commercial Desk',
+    stage: 'Sent to Customer',
+    ageDays: 2,
+    paymentTerms: 'CAD',
+    createdAt: '2026-12-10',
+  } as any);
+  assert.equal(canon.totalUsdDisplay, 17250);
+  assert.equal(canon.perContainerUsd, 690);
 });

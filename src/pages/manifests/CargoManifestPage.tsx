@@ -383,6 +383,18 @@ export const CargoManifestPage: React.FC = () => {
                 </tr>
               )}
             </tbody>
+            <tfoot className="bg-[#16263F] border-t-2 border-[#26395A] font-mono font-bold text-xs">
+              <tr>
+                <td colSpan={9} className="p-3 text-[#E88B2A]">
+                  TOTAL: {rows.length} MANIFEST LINE{rows.length === 1 ? '' : 'S'}
+                </td>
+                <td colSpan={8} className={`p-3 text-right text-[10px] font-sans font-bold ${validation.isValid ? 'text-emerald-400' : 'text-rose-300'}`}>
+                  {validation.isValid
+                    ? 'Ready for destination agent'
+                    : `Blocked: ${validation.errors.length} problem${validation.errors.length === 1 ? '' : 's'}`}
+                </td>
+              </tr>
+            </tfoot>
           </table>
         </div>
       </div>

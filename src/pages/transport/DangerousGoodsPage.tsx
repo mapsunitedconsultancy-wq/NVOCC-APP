@@ -7,7 +7,9 @@ import {
   getDgSubstanceSpec,
   resolveDgFlashPoint,
   resolveDgHandlingNote,
+  validateDgdRequiredFields,
 } from '../../lib/dgMaster';
+import { getPortDisplayName } from '../../utils/portUtils';
 import { CONTAINER_TYPES, validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { formatLocalDateTimeISO } from '../../lib/time';
 import {
@@ -102,8 +104,8 @@ export const DangerousGoodsPage: React.FC = () => {
       consigneeName: linkedShip?.consigneeName || linkedHbl?.consigneeText?.split('\n')[0] || consigneeParty?.name || '',
       consigneeAddress: linkedHbl?.consigneeText || consigneeParty?.address || '',
       carrierName: resolvedCarrier,
-      pol: linkedHbl ? `${linkedHbl.portOfLoading} (${linkedHbl.polCode || ''})` : linkedShip ? `${linkedShip.polName} (${linkedShip.polCode})` : '',
-      pod: linkedHbl ? `${linkedHbl.portOfDischarge} (${linkedHbl.podCode || ''})` : linkedShip ? `${linkedShip.podName} (${linkedShip.podCode})` : '',
+      pol: linkedHbl ? getPortDisplayName(linkedHbl.portOfLoading, linkedHbl.polCode) : linkedShip ? getPortDisplayName(linkedShip.polName, linkedShip.polCode) : '',
+      pod: linkedHbl ? getPortDisplayName(linkedHbl.portOfDischarge, linkedHbl.podCode) : linkedShip ? getPortDisplayName(linkedShip.podName, linkedShip.podCode) : '',
       vesselName: linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || '',
       voyageNumber: linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || '',
       containerNumber: resolvedCntrNo,
@@ -154,6 +156,37 @@ export const DangerousGoodsPage: React.FC = () => {
     }
     const spec = getDgSubstanceSpec(cleanUn);
     const linkedHbl = hbls.find(h => h.hblNumber.toUpperCase() === hblNumber.trim().toUpperCase());
+    const linkedShip = shipments.find(s => s.id === linkedHbl?.shipmentId || (hblNumber.trim() && s.hblNo === hblNumber.trim()));
+    if (!linkedHbl && !linkedShip) {
+      showToast('error', 'DGD Blocked — Link Job / HBL First', 'Link a valid HBL or Shipment before generating a Dangerous Goods Declaration.');
+      return;
+    }
+    const previewDraft = resolveDgdContext({
+      id: 'preview',
+      shipmentId: linkedShip?.id || linkedHbl?.shipmentId || '',
+      hblNumber: linkedHbl?.hblNumber || hblNumber.trim(),
+      containerNumber: containerNumber.trim().toUpperCase() || undefined,
+      containerType,
+      unNumber: cleanUn,
+      properShippingName: properShippingName.trim(),
+      imdgClass: imdgClass.trim(),
+      packingGroup,
+      flashPoint,
+      marinePollutant: spec?.marinePollutant ?? false,
+      segregationGroup: spec?.segregationGroup || 'None',
+      emsNumber: spec?.ems || 'F-E, S-D',
+      status: 'DGD Submitted',
+      netQuantityKg: Number(netQuantityKg),
+      grossWeightKg: Number(grossWeightInputKg),
+      packageType: 'PACKAGES',
+      emergencyContact,
+      consigneeNotice: ''
+    });
+    const missingDgd = validateDgdRequiredFields(previewDraft);
+    if (missingDgd.length > 0) {
+      showToast('error', 'DGD Blocked — Missing Shipment Particulars', `Missing on linked job/HBL/MBL: ${missingDgd.join(', ')}`);
+      return;
+    }
     const newDg: DangerousGoodsItem = {
       id: 'dg-' + Date.now(),
       shipmentId: linkedHbl?.shipmentId || '',
@@ -434,7 +467,15 @@ export const DangerousGoodsPage: React.FC = () => {
                       )}
 
                       <button
-                        onClick={() => setActivePrintDoc({ type: 'DGD', data: resolveDgdContext(item) })}
+                        onClick={() => {
+                          const ctx = resolveDgdContext(item);
+                          const missingDgd = validateDgdRequiredFields(ctx);
+                          if (missingDgd.length > 0) {
+                            showToast('error', 'Cannot Generate DGD (DG2)', `Link job/HBL/MBL and complete: ${missingDgd.join(', ')}`);
+                            return;
+                          }
+                          setActivePrintDoc({ type: 'DGD', data: ctx });
+                        }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors shadow-sm"
                         title="Generate and print official IMO Dangerous Goods Declaration"
                       >

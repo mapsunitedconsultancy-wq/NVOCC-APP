@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
-import { validateContainerNo } from '../../lib/iso6346';
+import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
 import {
   FileText,
@@ -185,6 +185,14 @@ export const ShippingInstructionsPage: React.FC = () => {
       if (!iso.valid) {
         errors.push(`Container ${c}: ${iso.message}`);
       }
+    }
+    const eqSummary = draftReviewModal.equipmentSummary || '';
+    const eqQtyMatch = eqSummary.match(/(\d+)\s*x/i);
+    const eqCount = Math.max(rawCntrTokens.length, eqQtyMatch ? Number(eqQtyMatch[1]) : 1);
+    const eqType = eqSummary.includes('20') ? "20'GP" : "40'HC";
+    const capCheck = validateContainerLoadCapacity(eqType, eqCount, Number(draftReviewModal.grossWeightKg) || 0);
+    if (!capCheck.valid && capCheck.error) {
+      errors.push(capCheck.error);
     }
 
     if (errors.length > 0) {

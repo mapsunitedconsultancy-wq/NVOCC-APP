@@ -23,6 +23,7 @@ import {
   getCurrentFinancialYear,
   getSystemDate
 } from './systemClock';
+import { getPortDisplayName } from './portUtils';
 import { DEFAULT_SYSTEM_ROE } from '../lib/jobPnl';
 
 export interface AutomationResult {
@@ -76,8 +77,8 @@ export function executeShipmentCreationChain(
     placeOfReceipt: shipment.placeOfReceipt,
     oceanVessel: shipment.vesselName,
     voyageNo: shipment.voyageNumber,
-    portOfLoading: `${shipment.polName} (${shipment.polCode})`,
-    portOfDischarge: `${shipment.podName} (${shipment.podCode})`,
+    portOfLoading: getPortDisplayName(shipment.polName, shipment.polCode),
+    portOfDischarge: getPortDisplayName(shipment.podName, shipment.podCode),
     placeOfDelivery: shipment.placeOfDelivery,
     marksAndNumbers: shipment.marksAndNumbers || `${shipment.shipperName.slice(0, 3).toUpperCase()}/${shipment.podCode}/1-${shipment.packagesCount}`,
     containerAndSeals: shipment.containers.map(c => `${c.containerNumber} / SEAL ${c.sealNumber}`).join('; '),
@@ -103,7 +104,7 @@ export function executeShipmentCreationChain(
     shippersLoadCountSeal: true,
     saidToContain: true,
     carrierName: shipment.carrierName,
-    signatoryName: 'For MAPS Freight Solutions Pvt Ltd (As Agents)'
+    signatoryName: 'As Agents / Carrier'
   };
   actions.push(`2. Draft HBL ${hblNumber} auto-generated with 95% shipment fields pre-filled`);
 
@@ -415,7 +416,7 @@ export function executePaymentReceivedChain(
     channel: 'WhatsApp',
     direction: 'Outbound',
     recipient: invoice.billToPartyName,
-    body: `✅ *Payment Received — MAPS Freight Solutions*\nDear Accounts Team at ${invoice.billToPartyName}, we have received ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref}) against Invoice ${invoice.invoiceNumber}. Remaining balance: ₹${newBalance.toLocaleString('en-IN')}. Thank you!`,
+    body: `✅ *Payment Received*\nDear Accounts Team at ${invoice.billToPartyName}, we have received ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref}) against Invoice ${invoice.invoiceNumber}. Remaining balance: ₹${newBalance.toLocaleString('en-IN')}. Thank you!`,
     timestamp,
     status: 'Sent'
   };

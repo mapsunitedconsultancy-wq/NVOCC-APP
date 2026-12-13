@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
+import { getPortDisplayName } from '../../utils/portUtils';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -160,14 +161,14 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-[#16263F] border border-[#26395A]">
             <div>
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Loading</span>
-              <p className="text-base font-bold text-[#F4EFE6] mt-0.5">{shipment.polName}</p>
+              <p className="text-base font-bold text-[#F4EFE6] mt-0.5">{getPortDisplayName(shipment.polName, shipment.polCode)}</p>
               <p className="text-xs text-[#A8A299]">
                 {shipment.atd ? `Sailed (ATD): ${shipment.atd}` : `Scheduled ETD: ${shipment.etd || '—'}`}
               </p>
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Discharge</span>
-              <p className="text-base font-bold text-sky-400 mt-0.5">{shipment.podName}</p>
+              <p className="text-base font-bold text-sky-400 mt-0.5">{getPortDisplayName(shipment.podName, shipment.podCode)}</p>
               {(() => {
                 const etaInfo = formatEtaDisplay(shipment.eta, derivedStatus, shipment.actualArrival);
                 return (

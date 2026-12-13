@@ -32,6 +32,7 @@ import { getPortDisplayName } from '../../utils/portUtils';
 import { RecordMblModal } from './RecordMblModal';
 import { formatSystemTimestamp } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
+import { reconcileMblRecord } from '../../lib/iso6346';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
 export const MblPage: React.FC = () => {
@@ -50,6 +51,16 @@ export const MblPage: React.FC = () => {
   const detailMbl = viewParam && !viewParam.startsWith('filter:')
     ? mbls.find(m => m.id === viewParam || m.mblNumber === viewParam)
     : null;
+
+  const mblReconMap = React.useMemo(() => {
+    const map = new Map<string, ReturnType<typeof reconcileMblRecord>>();
+    mbls.forEach(item => {
+      map.set(item.id, reconcileMblRecord(item, hbls, mbls));
+    });
+    return map;
+  }, [mbls, hbls]);
+
+  const reconciledMblsCount = mbls.filter(m => mblReconMap.get(m.id)?.isReconciled).length;
 
   // Filtered MBL list
   const filteredMbls = mbls.filter(m => {
@@ -282,8 +293,14 @@ export const MblPage: React.FC = () => {
               <Layers className="w-6 h-6 text-[#E88B2A]" />
               Master Bill of Lading (MBL) Carrier Operations
             </h1>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800 hidden sm:inline-block">
-              100% RECONCILED
+            <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border hidden sm:inline-block ${
+              mbls.length > 0 && reconciledMblsCount === mbls.length
+                ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
+                : 'bg-amber-950 text-amber-300 border-amber-700'
+            }`}>
+              {mbls.length > 0 && reconciledMblsCount === mbls.length
+                ? '100% RECONCILED'
+                : `${reconciledMblsCount}/${mbls.length} RECONCILED · CHECK ISSUES`}
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
@@ -428,9 +445,27 @@ export const MblPage: React.FC = () => {
                     </span>
                     {getCarrierBadge(mbl.carrierName)}
                   </div>
-                  <span className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase ${getStatusBadge(mbl.status)}`}>
-                    {mbl.status}
-                  </span>
+                  <div className="flex items-center gap-1.5">
+                    {(() => {
+                      const rec = mblReconMap.get(mbl.id);
+                      const ok = rec?.isReconciled;
+                      return (
+                        <span
+                          className={`text-[9px] font-bold px-1.5 py-0.5 rounded border uppercase ${
+                            ok
+                              ? 'bg-emerald-950/70 text-emerald-300 border-emerald-800'
+                              : 'bg-rose-950/70 text-rose-300 border-rose-800'
+                          }`}
+                          title={ok ? 'All HBLs, ports, containers & weights match' : rec?.issues.join(' | ')}
+                        >
+                          {ok ? 'Reconciled' : `${rec?.issues.length || 1} Issue${(rec?.issues.length || 1) === 1 ? '' : 's'}`}
+                        </span>
+                      );
+                    })()}
+                    <span className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase ${getStatusBadge(mbl.status)}`}>
+                      {mbl.status}
+                    </span>
+                  </div>
                 </div>
 
                 {/* Details */}
@@ -706,40 +741,74 @@ export const MblPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Reconciliation Comparison Table */}
-            <div className="space-y-1.5">
-              <span className="text-[11px] font-bold text-[#A8A299] uppercase tracking-wider block">
-                Audited Linked House Bills of Lading:
-              </span>
-              <div className="border border-[#26395A] rounded-xl overflow-hidden">
-                <table className="w-full text-left text-xs">
-                  <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A]">
-                    <tr>
-                      <th className="p-2.5">HBL Number</th>
-                      <th className="p-2.5">Shipper</th>
-                      <th className="p-2.5 text-right">Declared Wt</th>
-                      <th className="p-2.5 text-center">Variance</th>
-                      <th className="p-2.5 text-center">Status</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                    {reconcileMbl.linkedHbls.map((hblNo, rIdx) => (
-                      <tr key={`${hblNo}-${rIdx}`} className="hover:bg-[#16263F]/50">
-                        <td className="p-2.5 text-[#E88B2A] font-bold">{hblNo}</td>
-                        <td className="p-2.5 font-sans">Krishna Ceramics</td>
-                        <td className="p-2.5 text-right font-bold text-[#F4EFE6]">{reconcileMbl.totalWeightKg.toLocaleString()} KG</td>
-                        <td className="p-2.5 text-center text-emerald-400 font-bold">0 KG (0.0%)</td>
-                        <td className="p-2.5 text-center font-sans">
-                          <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 text-[10px] font-bold border border-emerald-800">
-                            Reconciled ✓
-                          </span>
-                        </td>
-                      </tr>
+            {(() => {
+              const rec = mblReconMap.get(reconcileMbl.id) || reconcileMblRecord(reconcileMbl, hbls, mbls);
+              return (
+                <>
+                  <div className={`p-3 rounded-xl border text-xs space-y-1 ${
+                    rec.isReconciled
+                      ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200'
+                      : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+                  }`}>
+                    <div className="font-bold">
+                      {rec.isReconciled
+                        ? `100% Reconciled — Total HBL Weight ${rec.totalLinkedHblWeightKg.toLocaleString()} KG <= ${reconcileMbl.totalWeightKg.toLocaleString()} KG`
+                        : `Reconciliation Blocked (${rec.issues.length} issue${rec.issues.length === 1 ? '' : 's'})`}
+                    </div>
+                    {rec.issues.map((iss, i) => (
+                      <div key={i} className="text-[11px] font-mono">• {iss}</div>
                     ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+                  </div>
+
+                  {/* Reconciliation Comparison Table */}
+                  <div className="space-y-1.5">
+                    <span className="text-[11px] font-bold text-[#A8A299] uppercase tracking-wider block">
+                      Audited Linked House Bills of Lading ({rec.totalLinkedHblWeightKg.toLocaleString()} / {reconcileMbl.totalWeightKg.toLocaleString()} KG):
+                    </span>
+                    <div className="border border-[#26395A] rounded-xl overflow-hidden">
+                      <table className="w-full text-left text-xs">
+                        <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A]">
+                          <tr>
+                            <th className="p-2.5">HBL Number</th>
+                            <th className="p-2.5">Shipper</th>
+                            <th className="p-2.5 text-right">Declared Wt</th>
+                            <th className="p-2.5 text-center">Checks</th>
+                            <th className="p-2.5 text-center">Status</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                          {rec.hblBreakdowns.length === 0 ? (
+                            <tr>
+                              <td colSpan={5} className="p-4 text-center font-sans text-amber-300">
+                                No linked HBLs attached to this MBL.
+                              </td>
+                            </tr>
+                          ) : rec.hblBreakdowns.map((hb, rIdx) => (
+                            <tr key={`${hb.hblNumber}-${rIdx}`} className="hover:bg-[#16263F]/50">
+                              <td className="p-2.5 text-[#E88B2A] font-bold">{hb.hblNumber}</td>
+                              <td className="p-2.5 font-sans">{hb.shipperName}</td>
+                              <td className="p-2.5 text-right font-bold text-[#F4EFE6]">{hb.declaredWeightKg.toLocaleString()} KG</td>
+                              <td className="p-2.5 text-center font-sans text-[11px] text-[#A8A299]">
+                                {hb.issues.length === 0 ? 'POL / POD / Vessel OK' : hb.issues.join('; ')}
+                              </td>
+                              <td className="p-2.5 text-center font-sans">
+                                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
+                                  hb.issues.length === 0 && hb.linkedFound
+                                    ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                                    : 'bg-rose-950 text-rose-300 border-rose-800'
+                                }`}>
+                                  {hb.issues.length === 0 && hb.linkedFound ? 'Matched' : 'Mismatch'}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
 
             <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
               <button

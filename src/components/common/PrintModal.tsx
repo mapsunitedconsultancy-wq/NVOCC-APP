@@ -5,7 +5,8 @@ import { formatINR, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { readCachedBrandingAsset } from '../../services/brandingService';
 import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
-import { resolveDgFlashPoint, resolveDgHandlingNote } from '../../lib/dgMaster';
+import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
+import { getPortDisplayName } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize } from '../../utils/equipmentMaster';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
@@ -13,7 +14,7 @@ import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -1098,8 +1099,8 @@ export const PrintModal: React.FC = () => {
 
               const placeOfAcceptance = data.placeOfReceipt || data.placeOfAcceptance || linkedHblShp?.placeOfReceipt || 'MUNDRA';
               const preCarriageBy = data.preCarriageBy || linkedHblShp?.preCarriageBy || 'ROAD TRANSPORT / FACTORY STUFFING';
-              const portOfLoading = data.portOfLoading || linkedHblShp?.polName || 'MUNDRA';
-              const portOfDischarge = data.portOfDischarge || linkedHblShp?.podName || 'JEBEL ALI';
+              const portOfLoading = getPortDisplayName(data.portOfLoading || linkedHblShp?.polName, data.polCode || linkedHblShp?.polCode) || '—';
+              const portOfDischarge = getPortDisplayName(data.portOfDischarge || linkedHblShp?.podName, data.podCode || linkedHblShp?.podCode) || '—';
 
               const rawDelivery = data.deliveryContact || data.destinationAgent || '';
               const agentDeliveryFallback = linkedDestAgent
@@ -3039,32 +3040,57 @@ export const PrintModal: React.FC = () => {
                   p.name.toUpperCase() === (data.consigneeName || linkedShip?.consigneeName || '').toUpperCase()
               );
 
-              const dgdShipperName = data.shipperName || linkedHbl?.shipperName || linkedShip?.shipperName || shipperParty?.name || '—';
-              const dgdShipperAddr = data.shipperAddress || linkedHbl?.shipperAddress || shipperParty?.address || '—';
-              const dgdConsigneeName = data.consigneeName || linkedShip?.consigneeName || linkedHbl?.consigneeText?.split('\n')[0] || consigneeParty?.name || '—';
+              const dgdShipperName = data.shipperName || linkedHbl?.shipperName || linkedShip?.shipperName || shipperParty?.name || '';
+              const dgdShipperAddr = data.shipperAddress || linkedHbl?.shipperAddress || shipperParty?.address || '';
+              const dgdConsigneeName = data.consigneeName || linkedShip?.consigneeName || linkedHbl?.consigneeText?.split('\n')[0] || consigneeParty?.name || '';
               const dgdConsigneeAddr = data.consigneeAddress || linkedHbl?.consigneeText || consigneeParty?.address || '';
               const dgdCarrier =
-                data.carrierName ||
                 linkedMbl?.carrierName ||
+                data.carrierName ||
                 linkedShip?.carrierName ||
                 linkedHbl?.carrierName ||
-                'OCEAN CARRIER TBD';
+                '';
               const dgdPol =
                 data.pol ||
-                (linkedHbl ? `${linkedHbl.portOfLoading} (${linkedHbl.polCode || 'INMUN'})` : linkedShip ? `${linkedShip.polName} (${linkedShip.polCode})` : '—');
+                (linkedHbl ? getPortDisplayName(linkedHbl.portOfLoading, linkedHbl.polCode) : linkedShip ? getPortDisplayName(linkedShip.polName, linkedShip.polCode) : '');
               const dgdPod =
                 data.pod ||
-                (linkedHbl ? `${linkedHbl.portOfDischarge} (${linkedHbl.podCode || ''})` : linkedShip ? `${linkedShip.podName} (${linkedShip.podCode})` : '—');
+                (linkedHbl ? getPortDisplayName(linkedHbl.portOfDischarge, linkedHbl.podCode) : linkedShip ? getPortDisplayName(linkedShip.podName, linkedShip.podCode) : '');
               const mblVslParts = (linkedMbl?.vesselVoyage || '').split('/').map(s => s.trim());
-              const dgdVessel = data.vesselName || linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || '—';
-              const dgdVoyage = data.voyageNumber || linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || '—';
+              const dgdVessel = data.vesselName || linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || '';
+              const dgdVoyage = data.voyageNumber || linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || '';
               const firstCntr = linkedHbl?.containers?.[0] || linkedShip?.containers?.[0];
-              const dgdCntrNo = data.containerNumber || firstCntr?.containerNumber || '—';
-              const dgdCntrType = data.containerType || (firstCntr as any)?.containerType || (firstCntr as any)?.size || '—';
-              const dgdSealNo = data.sealNumber || (firstCntr as any)?.sealNumber || '—';
+              const dgdCntrNo = data.containerNumber || firstCntr?.containerNumber || '';
+              const dgdCntrType = data.containerType || (firstCntr as any)?.containerType || (firstCntr as any)?.size || '';
+              const dgdSealNo = data.sealNumber || (firstCntr as any)?.sealNumber || '';
               const dgdFlashPoint = resolveDgFlashPoint(data.unNumber, data.flashPoint, data.imdgClass);
               const dgdHandling = resolveDgHandlingNote(data.unNumber, data.imdgClass, data.marinePollutant);
               const dgdAmendment = firmDetails?.imdgAmendment || '42-24';
+              const missingDgdFields = validateDgdRequiredFields({
+                shipperName: dgdShipperName,
+                consigneeName: dgdConsigneeName,
+                pol: dgdPol,
+                pod: dgdPod,
+                vesselName: dgdVessel,
+                voyageNumber: dgdVoyage,
+                containerNumber: dgdCntrNo,
+                sealNumber: dgdSealNo,
+                carrierName: dgdCarrier,
+              });
+
+              if (missingDgdFields.length > 0) {
+                return (
+                  <div className="p-6 bg-rose-50 border-2 border-rose-700 rounded-xl text-rose-950 space-y-2">
+                    <div className="font-bold text-sm uppercase tracking-wider">DGD Generation Blocked — Missing Linked Shipment Fields</div>
+                    <p className="text-xs">
+                      Link this DG declaration to an active Job / HBL / MBL with complete booking details before printing or downloading:
+                    </p>
+                    <ul className="list-disc pl-5 text-xs font-mono font-bold">
+                      {missingDgdFields.map(f => <li key={f}>{f}</li>)}
+                    </ul>
+                  </div>
+                );
+              }
 
               return (
               <div className="font-sans text-xs bg-white text-zinc-950">
@@ -3228,6 +3254,13 @@ export const PrintModal: React.FC = () => {
               const vesselVoy = data.vesselName && data.voyageNo
                 ? `${data.vesselName} / ${data.voyageNo}`
                 : (data.vesselVoyage || 'MSC JADE / 439W');
+              const linkedIgmRecord = igmRecords.find(
+                r =>
+                  (data.vesselName && r.vesselName.toUpperCase() === String(data.vesselName).toUpperCase() && (!data.voyageNo || r.voyageNumber.toUpperCase() === String(data.voyageNo).toUpperCase())) ||
+                  r.consignments.some(c => c.hblNumber.toUpperCase() === String(data.hblNumber || '').toUpperCase())
+              );
+              const liveIgmNumber = linkedIgmRecord?.lineIgmNumber || data.lineIgmNumber || '—';
+              const liveIgmDate = linkedIgmRecord?.lineIgmDate || data.lineIgmDate || '—';
 
               const formatPdfContainerSize = (raw: string): string => {
                 const s = (raw || '20GP').trim().toUpperCase();
@@ -3424,6 +3457,10 @@ export const PrintModal: React.FC = () => {
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">VESSEL/VOYAGE:</td>
                                 <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{vesselVoy}</td>
+                              </tr>
+                              <tr>
+                                <td className="w-[46%] py-[2px] pr-2 align-top uppercase">IGM NO. / DATE:</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{liveIgmNumber}{liveIgmDate && liveIgmDate !== '—' ? ` / ${liveIgmDate}` : ''}</td>
                               </tr>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">ESTIMATED TIME OF ARRIVAL:</td>

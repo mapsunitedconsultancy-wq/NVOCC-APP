@@ -314,6 +314,13 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       }
 
       const { user, session, isOnboardingComplete } = result.data;
+      try {
+        if (email.trim().toLowerCase().endsWith('@mapsfreight.com')) {
+          localStorage.setItem('maps_demo_mode', 'true');
+        } else {
+          localStorage.removeItem('maps_demo_mode');
+        }
+      } catch {}
       setAuthSession(session, user);
 
       if (!isOnboardingComplete) {
@@ -430,7 +437,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                   required
                   value={email}
                   onChange={e => setEmail(e.target.value)}
-                  placeholder="ops@mapsfreight.com"
+                  placeholder="ops@company.com"
                   autoComplete="email"
                   className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl pl-10 pr-3 py-2.5 text-xs text-[#F4EFE6] placeholder-[#556379] focus:outline-hidden transition-colors"
                 />
@@ -651,7 +658,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
                       required
                       value={forgotEmail}
                       onChange={e => setForgotEmail(e.target.value)}
-                      placeholder="ops@mapsfreight.com"
+                      placeholder="ops@company.com"
                       className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl pl-10 pr-3 py-2.5 text-xs text-[#F4EFE6] placeholder-[#556379] focus:outline-hidden"
                     />
                   </div>
@@ -926,7 +933,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
 
       {/* Footer */}
       <footer className="px-6 py-4 border-t border-[#15233C]/80 text-center text-xs text-[#6E6A64]">
-        <span>© 2026 MAPS Freight Solutions Pvt Ltd • Mundra • Gandhidham • Kandla • Nhava Sheva</span>
+        <span>© 2026 MAPS NVOCC Pro • Maritime Operations Cloud</span>
       </footer>
     </div>
   );

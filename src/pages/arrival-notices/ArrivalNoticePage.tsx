@@ -5,6 +5,7 @@ import { DEFAULT_ARRIVAL_NOTICE_CLAUSES } from '../../data/phase3MockData';
 import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import {
   Bell,
   Mail,
@@ -162,8 +163,8 @@ export const ArrivalNoticePage: React.FC = () => {
             { description: 'CFS De-stuffing / Terminal Pass-thru', amountINR: 16500, gstRate: 18, gstAmountINR: 2970, totalINR: 19470 }
           ],
           totalPayableINR: c.chargesEstimateINR || 41890,
-          upiPaymentLink: firmDetails?.bankAccounts?.[0]?.upiId
-            ? `upi://pay?pa=${encodeURIComponent(firmDetails.bankAccounts[0].upiId)}&pn=${encodeURIComponent(firmDetails.tradeName || firmDetails.legalName)}&am=${c.chargesEstimateINR || 41890}&tn=${c.hblNumber}`
+          upiPaymentLink: getPrimaryBankAccount(firmDetails)?.upiId
+            ? `upi://pay?pa=${encodeURIComponent(getPrimaryBankAccount(firmDetails)!.upiId!)}&pn=${encodeURIComponent(firmDetails.tradeName || firmDetails.legalName)}&am=${c.chargesEstimateINR || 41890}&tn=${c.hblNumber}`
             : '',
           status: 'DRAFT',
           dispatchLogs: []
@@ -353,6 +354,12 @@ export const ArrivalNoticePage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
               {filteredNotices.map(an => {
+                const liveIgm = igmRecords.find(
+                  r =>
+                    (an.vesselName && r.vesselName.toUpperCase() === an.vesselName.toUpperCase() && (!an.voyageNo || r.voyageNumber.toUpperCase() === an.voyageNo.toUpperCase())) ||
+                    r.consignments.some(c => c.hblNumber.toUpperCase() === an.hblNumber.toUpperCase())
+                );
+                const resolvedIgmNo = liveIgm?.lineIgmNumber || an.lineIgmNumber;
                 const etaFlag = getEtaAlertStatus(an.eta, an.status);
                 const notifyLabel =
                   !an.notifyPartyName ||
@@ -366,8 +373,10 @@ export const ArrivalNoticePage: React.FC = () => {
                     <td className="p-3 font-mono">
                       <span className="font-bold text-[#E88B2A] block">{an.hblNumber}</span>
                       <span className="text-[10px] text-[#A8A299]">Notice: {an.noticeDate}</span>
-                      {an.lineIgmNumber && (
-                        <span className="text-[10px] text-[#A8A299] block">IGM: {an.lineIgmNumber}</span>
+                      {resolvedIgmNo && (
+                        <span className="text-[10px] text-[#A8A299] block">
+                          IGM: {resolvedIgmNo}{liveIgm?.lineIgmDate ? ` (${liveIgm.lineIgmDate})` : ''}
+                        </span>
                       )}
                     </td>
 

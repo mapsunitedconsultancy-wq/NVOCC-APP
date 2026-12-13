@@ -23,7 +23,7 @@ export const CustomerPortalPage: React.FC = () => {
   const openBalanceTotal = customerInvoices.reduce((sum, inv) => sum + (inv.balanceDue || 0), 0);
 
   // L29: Portal Document Upload & UPI Pay Modal state
-  const [uploadShipmentId, setUploadShipmentId] = useState(customerShipments[0]?.id || 'MAPS-240342');
+  const [uploadShipmentId, setUploadShipmentId] = useState(customerShipments[0]?.id || '');
   const [uploadCategory, setUploadCategory] = useState<DocumentItem['category']>('Commercial Invoice');
   const [uploadTitle, setUploadTitle] = useState('');
   const [uploadFileName, setUploadFileName] = useState('');

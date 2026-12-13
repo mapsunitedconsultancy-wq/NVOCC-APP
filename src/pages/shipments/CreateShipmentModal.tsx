@@ -100,7 +100,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       const m = label.match(/\(([A-Z]{5})\)/);
       return m ? m[1] : fallback;
     };
-    setStep(1);
+    const resolvedShipper = parties.find(
+      p => !p.deleted_at && !p.isSelf && (p.id === initialQuote.customerId || p.name.toLowerCase() === initialQuote.customerName.toLowerCase())
+    );
+    const resolvedConsignee = parties.find(
+      p => !p.deleted_at && !p.isSelf && (p.id === initialQuote.consigneeId || (initialQuote.consigneeName && p.name.toLowerCase() === initialQuote.consigneeName.toLowerCase()))
+    );
+    setStep(resolvedShipper && resolvedConsignee ? 7 : 2);
     setStepError(null);
     setJobType('Export');
     setMode(initialQuote.serviceType === 'Air' ? 'Air' : 'Ocean');
@@ -329,9 +335,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       return;
     }
 
-    // AL3: Validate chronological job dates (block gate-in/cutoffs after ETD on Export, and ETA before ETD)
+    // Q2 & AL3: Parse ETD/ETA and block past ETD or inverted schedule dates
     const etdDateObj = parseStandardDate(etd);
     const etaDateObj = parseStandardDate(eta);
+    if (!isNaN(etdDateObj.getTime()) && daysBetween(getToday(), etdDateObj) < 0) {
+      setStepError(`ETD (${etd}) cannot be in the past. Update ETD to today or a future sailing date.`);
+      showToast('error', 'Future ETD Required (Q2)', `ETD (${etd}) is in the past.`);
+      return;
+    }
     if (!isNaN(etdDateObj.getTime()) && !isNaN(etaDateObj.getTime()) && daysBetween(etdDateObj, etaDateObj) < 0) {
       setStepError(`ETA (${eta}) cannot be earlier than ETD (${etd}). Fix voyage schedule dates.`);
       showToast('error', 'Invalid Job Dates (AL3)', `ETA (${eta}) is earlier than ETD (${etd}).`);
@@ -379,6 +390,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const pol = MOCK_PORTS.find(p => p.code === polCode) || MOCK_PORTS[0];
     const pod = MOCK_PORTS.find(p => p.code === podCode) || MOCK_PORTS[6];
     const fpod = MOCK_PORTS.find(p => p.code === fpodCode) || pod;
+
+    if (pod.code !== fpod.code && (pod.country || '').toLowerCase() !== (fpod.country || '').toLowerCase()) {
+      const confirmSplit = window.confirm(
+        `Routing Warning (H2): POD ${pod.name} (${pod.country}) and FPOD ${fpod.name} (${fpod.country}) are in different countries.\n\nConfirm this is an intentional feeder / transhipment route?`
+      );
+      if (!confirmSplit) {
+        setStep(3);
+        setStepError(`Verify FPOD (${fpod.name}, ${fpod.country}) matches POD country (${pod.country}) or intentional transhipment.`);
+        return;
+      }
+    }
 
     // W1: Resolve overseas destination agent from Party Master matching FPOD country/city instead of hardcoding Hamburg
     const matchedAgent = parties.find(
@@ -533,9 +555,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         oceanVessel: vesselName,
         voyageNo: voyageNumber,
         polCode: pol.code,
-        portOfLoading: `${pol.name} (${pol.code})`,
+        portOfLoading: getPortDisplayName(pol.name, pol.code),
         podCode: pod.code,
-        portOfDischarge: `${pod.name} (${pod.code})`,
+        portOfDischarge: getPortDisplayName(pod.name, pod.code),
         fpodCode: fpod.code,
         fpodName: `${fpod.name}, ${fpod.country}`,
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,

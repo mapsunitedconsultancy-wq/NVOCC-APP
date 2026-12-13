@@ -234,3 +234,220 @@ export function checkCarrierVesselMatch(
   return { ok: warnings.length === 0, warnings };
 }
 
+export interface MblHblBreakdown {
+  hblNumber: string;
+  shipperName: string;
+  declaredWeightKg: number;
+  weightVarianceKg: number;
+  issues: string[];
+  linkedFound: boolean;
+}
+
+export interface MblReconciliationResult {
+  isReconciled: boolean;
+  issues: string[];
+  hblBreakdowns: MblHblBreakdown[];
+  totalLinkedHblWeightKg: number;
+}
+
+function normPortToken(val?: string): string {
+  return (val || '').toUpperCase().replace(/\s*\([^)]*\)/g, '').trim();
+}
+
+function extractLocode5(val?: string): string {
+  return ((val || '').match(/\(([A-Z]{5})\)/)?.[1] || '').toUpperCase();
+}
+
+/**
+ * Single source of truth for MBL Reconciliation (Group 5a: MBL2, BRD2, S1, S2):
+ * checks ISO 6346 containers, duplicate open MBL containers, carrier/vessel SCAC match,
+ * and linked HBL POL/POD/Vessel/total weight <= MBL weight.
+ */
+export function reconcileMblRecord(
+  mbl: {
+    id: string;
+    mblNumber: string;
+    carrierScac?: string;
+    carrierName?: string;
+    vesselVoyage: string;
+    pol: string;
+    pod: string;
+    containerNumbers: string[];
+    totalWeightKg: number;
+    linkedHbls: string[];
+    status: string;
+  },
+  hbls: Array<{
+    hblNumber: string;
+    mblNumber?: string;
+    shipperName: string;
+    portOfLoading: string;
+    portOfDischarge: string;
+    polCode?: string;
+    podCode?: string;
+    oceanVessel?: string;
+    grossWeightKg: number;
+  }>,
+  allMbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = []
+): MblReconciliationResult {
+  const issues: string[] = [];
+
+  for (const c of mbl.containerNumbers || []) {
+    const iso = validateContainerNo(c);
+    if (!iso.valid) {
+      issues.push(`Container ${c || '(blank)'}: ${iso.message}`);
+    }
+    const dup = findActiveContainerConflicts(c, mbl.id, [], allMbls);
+    if (dup.mblConflicts.length > 0) {
+      issues.push(`Container ${c} duplicated on open MBL(s): ${dup.mblConflicts.join(', ')}`);
+    }
+  }
+
+  const scac = (mbl.carrierScac || mbl.mblNumber?.slice(0, 4) || '').toUpperCase();
+  const cvCheck = checkCarrierVesselMatch(scac, mbl.vesselVoyage, mbl.mblNumber);
+  issues.push(...cvCheck.warnings);
+
+  const mPolCode = extractLocode5(mbl.pol);
+  const mPodCode = extractLocode5(mbl.pod);
+  const mVessel = (mbl.vesselVoyage || '').split('/')[0].trim().toUpperCase();
+
+  const hblBreakdowns: MblHblBreakdown[] = [];
+  let totalLinkedHblWeightKg = 0;
+
+  if (!mbl.linkedHbls || mbl.linkedHbls.length === 0) {
+    issues.push('No HBLs linked to this MBL');
+  }
+
+  for (const hblNo of mbl.linkedHbls || []) {
+    const h = hbls.find(item => item.hblNumber === hblNo);
+    if (!h) {
+      hblBreakdowns.push({
+        hblNumber: hblNo,
+        shipperName: 'Missing HBL Record',
+        declaredWeightKg: 0,
+        weightVarianceKg: mbl.totalWeightKg || 0,
+        issues: ['Linked HBL not found in registry'],
+        linkedFound: false,
+      });
+      issues.push(`Linked HBL ${hblNo} missing from HBL registry`);
+      continue;
+    }
+
+    const hIssues: string[] = [];
+    const hPolCode = (h.polCode || extractLocode5(h.portOfLoading)).toUpperCase();
+    const polOk = (mPolCode && hPolCode)
+      ? mPolCode === hPolCode
+      : normPortToken(mbl.pol).includes(normPortToken(h.portOfLoading).slice(0, 5)) ||
+        normPortToken(h.portOfLoading).includes(normPortToken(mbl.pol).slice(0, 5));
+    if (!polOk) hIssues.push(`POL mismatch (${h.portOfLoading} vs ${mbl.pol})`);
+
+    const hPodCode = (h.podCode || extractLocode5(h.portOfDischarge)).toUpperCase();
+    const podOk = (mPodCode && hPodCode)
+      ? mPodCode === hPodCode
+      : normPortToken(mbl.pod).includes(normPortToken(h.portOfDischarge).slice(0, 5)) ||
+        normPortToken(h.portOfDischarge).includes(normPortToken(mbl.pod).slice(0, 5));
+    if (!podOk) hIssues.push(`POD mismatch (${h.portOfDischarge} vs ${mbl.pod})`);
+
+    const hVessel = (h.oceanVessel || '').trim().toUpperCase();
+    if (mVessel && hVessel && !mVessel.includes(hVessel) && !hVessel.includes(mVessel)) {
+      hIssues.push(`Vessel mismatch (${h.oceanVessel} vs ${mbl.vesselVoyage})`);
+    }
+
+    const declaredWt = Number(h.grossWeightKg || 0);
+    totalLinkedHblWeightKg += declaredWt;
+
+    hIssues.forEach(msg => issues.push(`${hblNo}: ${msg}`));
+    hblBreakdowns.push({
+      hblNumber: hblNo,
+      shipperName: h.shipperName,
+      declaredWeightKg: declaredWt,
+      weightVarianceKg: declaredWt - Number(mbl.totalWeightKg || 0),
+      issues: hIssues,
+      linkedFound: true,
+    });
+  }
+
+  if (Number(mbl.totalWeightKg || 0) > 0 && totalLinkedHblWeightKg > Number(mbl.totalWeightKg || 0)) {
+    issues.push(
+      `Total linked HBL weight (${totalLinkedHblWeightKg.toLocaleString()} KG) exceeds MBL weight (${Number(mbl.totalWeightKg).toLocaleString()} KG)`
+    );
+  }
+
+  return {
+    isReconciled: issues.length === 0,
+    issues,
+    hblBreakdowns,
+    totalLinkedHblWeightKg,
+  };
+}
+
+export function auditContainerFleetAnomalies(
+  shipments: Array<{ id: string; status: string; equipmentType?: string; grossWeight?: number; containers?: Array<{ containerNumber: string; equipmentType?: string; grossWeight?: number }> }>,
+  managedContainers: Array<{ containerNumber: string; shipmentId: string; equipmentType?: string; grossWeightKg?: number }> = [],
+  mbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = []
+): {
+  invalidContainers: Array<{ source: string; containerNumber: string; reason: string }>;
+  duplicateOpenContainers: Array<{ containerNumber: string; openJobs: string[]; openMbls: string[] }>;
+} {
+  const invalidContainers: Array<{ source: string; containerNumber: string; reason: string }> = [];
+  const seenInvalid = new Set<string>();
+  const jobMap = new Map<string, Set<string>>();
+
+  for (const s of shipments) {
+    const isClosed = s.status === 'delivered' || s.status === 'cancelled';
+    for (const c of s.containers || []) {
+      const no = (c.containerNumber || '').trim().toUpperCase();
+      if (!no) continue;
+      const iso = validateContainerNo(no);
+      if (!iso.valid && !seenInvalid.has(`${s.id}:${no}`)) {
+        seenInvalid.add(`${s.id}:${no}`);
+        invalidContainers.push({ source: `Job ${s.id}`, containerNumber: no, reason: iso.message });
+      }
+      if (!isClosed) {
+        const set = jobMap.get(no) || new Set<string>();
+        set.add(s.id);
+        jobMap.set(no, set);
+      }
+    }
+  }
+
+  for (const mc of managedContainers) {
+    const no = (mc.containerNumber || '').trim().toUpperCase();
+    if (!no) continue;
+    const iso = validateContainerNo(no);
+    if (!iso.valid && !seenInvalid.has(`${mc.shipmentId}:${no}`)) {
+      seenInvalid.add(`${mc.shipmentId}:${no}`);
+      invalidContainers.push({ source: `Fleet ${mc.shipmentId}`, containerNumber: no, reason: iso.message });
+    }
+  }
+
+  const mblMap = new Map<string, Set<string>>();
+  for (const m of mbls) {
+    if (m.status === 'Surrendered') continue;
+    for (const rawNo of m.containerNumbers || []) {
+      const no = (rawNo || '').trim().toUpperCase();
+      if (!no) continue;
+      const iso = validateContainerNo(no);
+      if (!iso.valid && !seenInvalid.has(`MBL:${m.mblNumber}:${no}`)) {
+        seenInvalid.add(`MBL:${m.mblNumber}:${no}`);
+        invalidContainers.push({ source: `MBL ${m.mblNumber}`, containerNumber: no, reason: iso.message });
+      }
+      const set = mblMap.get(no) || new Set<string>();
+      set.add(m.mblNumber);
+      mblMap.set(no, set);
+    }
+  }
+
+  const allKeys = new Set([...jobMap.keys(), ...mblMap.keys()]);
+  const duplicateOpenContainers: Array<{ containerNumber: string; openJobs: string[]; openMbls: string[] }> = [];
+  allKeys.forEach(no => {
+    const openJobs = Array.from(jobMap.get(no) || []);
+    const openMbls = Array.from(mblMap.get(no) || []);
+    if (openJobs.length > 1 || openMbls.length > 1) {
+      duplicateOpenContainers.push({ containerNumber: no, openJobs, openMbls });
+    }
+  });
+
+  return { invalidContainers, duplicateOpenContainers };
+}
+

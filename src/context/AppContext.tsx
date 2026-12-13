@@ -50,6 +50,8 @@ import {
 } from '../utils/systemClock';
 import { computeDnD } from '../lib/ddTariffs';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
+import { findActiveContainerConflicts, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
+import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { getNow, getToday } from '../lib/time';
 import {
   EgmFiling,
@@ -548,6 +550,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try { localStorage.setItem('maps_audit', JSON.stringify(auditLogs)); } catch {}
   }, [auditLogs]);
 
+  const formatAuditDiff = (prevObj: Record<string, any> | undefined, updates: Record<string, any>) => {
+    const keys = Object.keys(updates).filter(k => k !== 'firmUpdatedAt' && updates[k] !== undefined);
+    const oldParts: string[] = [];
+    const newParts: string[] = [];
+    const summarize = (val: any): string => {
+      if (val === undefined || val === null || val === '') return '—';
+      if (typeof val === 'string') {
+        if (val.startsWith('data:image')) return '[image]';
+        return val.length > 48 ? `${val.slice(0, 45)}...` : val;
+      }
+      if (Array.isArray(val)) return `[${val.length} items]`;
+      if (typeof val === 'object') return JSON.stringify(val).slice(0, 48);
+      return String(val);
+    };
+    for (const k of keys) {
+      const before = prevObj ? prevObj[k] : undefined;
+      const after = updates[k];
+      if (JSON.stringify(before) !== JSON.stringify(after)) {
+        oldParts.push(`${k}: ${summarize(before)}`);
+        newParts.push(`${k}: ${summarize(after)}`);
+      }
+    }
+    return {
+      keys,
+      oldValue: oldParts.join(' | ') || undefined,
+      newValue: newParts.join(' | ') || undefined,
+    };
+  };
+
   const addAuditLog = useCallback((action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string) => {
     const formatted = formatSystemTimestamp();
     const item: AuditLogItem = {
@@ -789,13 +820,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const isDemoWorkspace =
     typeof window !== 'undefined' &&
-    (localStorage.getItem('maps_demo_mode') === 'true' || !isSupabaseConfigured);
+    localStorage.getItem('maps_demo_mode') === 'true';
   const canSwitchRoles = isDemoWorkspace && authenticatedRoleRef.current === 'super_admin';
 
   const switchUserRole = (role: UserRole) => {
-    if (!canSwitchRoles && role === 'super_admin') {
-      addAuditLog('Blocked Role Escalation', 'RBAC', currentUser.id, `Blocked attempt by ${currentUser.role} to switch to super_admin`);
-      showToast('error', 'Permission Denied', 'Only authenticated Super Admin accounts may switch into Super Admin.');
+    if (!canSwitchRoles) {
+      addAuditLog('Blocked Role Switch', 'RBAC', currentUser.id, `Blocked production role switch attempt (${currentUser.role} -> ${role})`, currentUser.role, role);
+      showToast('error', 'Role Switching Disabled', 'Workspace role is controlled by authenticated user profile in production.');
       return;
     }
     const match = users.find(u => u.role === role) || users[0];
@@ -836,8 +867,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateUser = (id: string, updates: Partial<User>) => {
+    const existing = users.find(u => u.id === id);
+    const diff = formatAuditDiff(existing as any, updates as any);
     setUsers(prev => prev.map(u => u.id === id ? { ...u, ...updates } : u));
-    addAuditLog('Updated Staff User', 'Tenant Settings', id, `Updated user fields: ${Object.keys(updates).join(', ')}`);
+    addAuditLog('Updated Staff User', 'Tenant Settings', id, `Updated user fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', 'User Permissions Updated', 'Role / branch permissions saved.');
   };
 
@@ -849,7 +882,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>) => {
+    const existing = chargeMaster.find(c => c.id === id);
+    const diff = formatAuditDiff(existing as any, updates as any);
     setChargeMaster(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
+    addAuditLog('Updated Charge Code', 'Charge Master', existing?.code || id, `Updated charge rule: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', 'Charge Master Updated', 'Saved SAC / GST rate update.');
   };
 
@@ -1005,8 +1041,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>, _userFullName?: string) => {
+    const prevFirm = firmDetailsRef.current;
+    const diff = formatAuditDiff(prevFirm as any, updates as any);
     const merged = sanitizeFirmForDocuments({
-      ...firmDetailsRef.current,
+      ...prevFirm,
       ...updates,
       firmUpdatedAt: (updates as any).firmUpdatedAt || new Date().toISOString(),
     } as any);
@@ -1014,6 +1052,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Persist synchronously BEFORE React batches state updates or triggers async Supabase sync
     persistFirmSnapshot(merged);
     setFirmDetails(merged);
+    if (diff.oldValue || diff.newValue) {
+      addAuditLog('Updated Firm Settings', 'Tenant Settings', 'FIRM_PROFILE', `Updated settings: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    }
   };
 
   const isDefaultFirmName = (val?: string): boolean => {
@@ -1674,6 +1715,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addContainer = (containerData: Partial<ManagedContainer>) => {
+    const cleanNo = (containerData.containerNumber || '').trim().toUpperCase();
+    const iso = validateContainerNo(cleanNo);
+    if (!iso.valid) {
+      showToast('error', 'Invalid Container ISO 6346', iso.message);
+      return;
+    }
+    const dup = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
+    if (dup.hasConflict) {
+      showToast('error', 'Duplicate Active Container', dup.message);
+      return;
+    }
+    const cap = validateContainerLoadCapacity(containerData.equipmentType || "40'HC", 1, Number(containerData.grossWeightKg) || 0);
+    if (!cap.valid && cap.error) {
+      showToast('error', 'Container Max Payload Exceeded', cap.error);
+      return;
+    }
     const newId = `cntr-manual-${Date.now()}`;
     const nowDate = getSystemDate();
     const nowLocalStr = formatLocalDateTimeISO(nowDate).replace('T', ' ');
@@ -1681,7 +1738,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const freeEndLocalStr = formatLocalDateTimeISO(addDays(nowDate, freeDays)).replace('T', ' ');
     const newCntr: ManagedContainer = {
       id: newId,
-      containerNumber: containerData.containerNumber || 'MSKU9999993',
+      containerNumber: cleanNo,
       shipmentId: containerData.shipmentId || 'MAPS-MANUAL',
       shipperName: containerData.shipperName || 'Direct Shipper',
       consigneeName: containerData.consigneeName || 'Direct Consignee',
@@ -1856,6 +1913,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Actions
   // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
   const addShipment = (shipment: Shipment) => {
+    for (const c of shipment.containers || []) {
+      const iso = validateContainerNo(c.containerNumber);
+      if (!iso.valid) {
+        showToast('error', 'Invalid ISO 6346 Container', `${c.containerNumber || '(blank)'}: ${iso.message}`);
+        return;
+      }
+      const dup = findActiveContainerConflicts(c.containerNumber, shipment.id, shipments, mbls);
+      if (dup.hasConflict) {
+        showToast('error', 'Duplicate Container Across Open Jobs', dup.message);
+        return;
+      }
+    }
+    if ((shipment.containers || []).length > 0 && Number(shipment.grossWeight) > 0) {
+      const cap = validateContainerLoadCapacity(
+        shipment.containers[0]?.equipmentType || "40'HC",
+        Math.max(1, shipment.containers.length),
+        Number(shipment.grossWeight),
+        Number(shipment.volumeCbm) || undefined
+      );
+      if (!cap.valid && cap.error) {
+        showToast('error', 'Container Max Payload Exceeded', cap.error);
+        return;
+      }
+    }
     const cleanPnl = computeUnifiedShipmentPnL(shipment, vendorBills, invoices);
     const enrichedShipment: Shipment = {
       ...shipment,
@@ -1870,8 +1951,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateShipment = (id: string, updates: Partial<Shipment>) => {
+    const existing = shipments.find(s => s.id === id);
+    const diff = formatAuditDiff(existing as any, updates as any);
     setShipments(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
-    addAuditLog('Updated Shipment', 'Shipments', id, `Updated fields: ${Object.keys(updates).join(', ')}`);
+    addAuditLog('Updated Shipment', 'Shipments', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', `Shipment ${id} Updated`, 'Changes saved successfully.');
   };
 
@@ -1888,6 +1971,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addHBL = (hbl: HBL) => {
+    for (const c of hbl.containers || []) {
+      const iso = validateContainerNo(c.containerNumber);
+      if (!iso.valid) {
+        showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
+        return;
+      }
+      if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
+        showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber}: Net weight cannot exceed gross weight.`);
+        return;
+      }
+      const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
+      if (!cap.valid && cap.error) {
+        showToast('error', 'HBL Container Payload Exceeded', cap.error);
+        return;
+      }
+    }
     setHbls(prev => {
       const exists = prev.some(h => h.id === hbl.id || h.hblNumber === hbl.hblNumber);
       if (exists) {
@@ -1904,12 +2003,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateHBL = (id: string, updates: Partial<HBL>) => {
+    const existing = hbls.find(h => h.id === id);
+    const diff = formatAuditDiff(existing as any, updates as any);
     setHbls(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
-    addAuditLog('Updated HBL', 'HBL', id, `Updated HBL status/fields: ${Object.keys(updates).join(', ')}`);
-    showToast('info', `HBL ${id} Updated`, 'Status updated.');
+    addAuditLog(
+      'Updated HBL',
+      'HBL',
+      existing?.hblNumber || id,
+      `Updated HBL fields: ${diff.keys.join(', ') || Object.keys(updates).join(', ')}`,
+      diff.oldValue,
+      diff.newValue
+    );
+    showToast('info', `HBL ${existing?.hblNumber || id} Updated`, 'Status updated.');
   };
 
   const addMBL = (mbl: MBL) => {
+    for (const c of mbl.containerNumbers || []) {
+      const iso = validateContainerNo(c);
+      if (!iso.valid) {
+        showToast('error', 'Invalid MBL Container ISO 6346', `${c}: ${iso.message}`);
+        return;
+      }
+      const dup = findActiveContainerConflicts(c, mbl.id, [], mbls);
+      if (dup.mblConflicts.length > 0) {
+        showToast('error', 'Duplicate Container Across MBLs', dup.message);
+        return;
+      }
+    }
     setMbls(prev => {
       const exists = prev.some(m => m.id === mbl.id || m.mblNumber === mbl.mblNumber);
       if (exists) {
@@ -1922,9 +2042,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateMBL = (id: string, updates: Partial<MBL>) => {
+    const existing = mbls.find(m => m.id === id);
+    const diff = formatAuditDiff(existing as any, updates as any);
     setMbls(prev => prev.map(m => m.id === id ? { ...m, ...updates } : m));
-    addAuditLog('Updated MBL', 'MBL', id, `Updated MBL status/fields: ${Object.keys(updates).join(', ')}`);
-    showToast('info', `MBL ${id} Updated`, 'Status updated.');
+    addAuditLog(
+      'Updated MBL',
+      'MBL',
+      existing?.mblNumber || id,
+      `Updated MBL fields: ${diff.keys.join(', ') || Object.keys(updates).join(', ')}`,
+      diff.oldValue,
+      diff.newValue
+    );
+    showToast('info', `MBL ${existing?.mblNumber || id} Updated`, 'Status updated.');
   };
 
   const deleteMBL = (id: string) => {
@@ -2255,8 +2384,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       updates = { ...updates, gstin: cleanGstin || undefined };
     }
+    const existing = parties.find(p => p.id === id);
+    const diff = formatAuditDiff(existing as any, updates as any);
     setParties(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
-    addAuditLog('Updated Party', 'CRM', id, `Updated fields: ${Object.keys(updates).join(', ')}`);
+    addAuditLog('Updated Party', 'CRM', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', `Party Updated`, 'Record updated successfully.');
   };
 
@@ -2604,25 +2735,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Arrival Notices Dispatched', `WhatsApp & Email arrival notices sent to ${target.consignments.length} consignees.`);
   };
 
+  const hydrateAndAutoParseSi = (si: ShippingInstruction): ShippingInstruction => {
+    if ((si.status !== 'Unparsed' && si.status !== 'New') || !(si.rawContent || '').trim()) {
+      return si;
+    }
+    const report = extractShippingInstructionFromText(si.rawContent || '');
+    const parsedData: NonNullable<ShippingInstruction['parsedData']> = {
+      shipperName: report.fields.shipperName.value || si.parsedData?.shipperName || undefined,
+      consigneeName: report.fields.consigneeName.value || si.parsedData?.consigneeName || undefined,
+      notifyParty: report.fields.notifyParty.value || si.parsedData?.notifyParty || undefined,
+      pol: report.fields.pol.value || si.parsedData?.pol || undefined,
+      pod: report.fields.pod.value || si.parsedData?.pod || undefined,
+      cargoDescription: report.fields.cargoDescription.value || si.parsedData?.cargoDescription || undefined,
+      hsCode: report.fields.hsCode.value || undefined,
+      packageCount: report.fields.packageCount.value || si.parsedData?.packageCount || undefined,
+      equipmentSummary: report.fields.equipmentSummary.value || si.parsedData?.equipmentSummary || undefined,
+      vesselVoyage: report.fields.vesselVoyage.value || si.parsedData?.vesselVoyage || undefined,
+      grossWeightKg: report.fields.grossWeightKg.value > 0 ? report.fields.grossWeightKg.value : undefined,
+      containers: report.containers.length > 0
+        ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
+        : undefined,
+    };
+    const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
+    return {
+      ...si,
+      status: populatedFields >= 3 ? 'Parsed' : si.status,
+      parsingConfidence: report.overallConfidence,
+      parsedData,
+    };
+  };
+
   const [shippingInstructions, setShippingInstructions] = useState<ShippingInstruction[]>(() => {
     try {
       const local = localStorage.getItem('maps_shipping_instructions');
       if (local) {
         const parsed: ShippingInstruction[] = JSON.parse(local);
-        // SI1: strip hallucinated si-002 pre-fill if still Unparsed in cache
-        return parsed.map(s =>
-          s.id === 'si-002' && s.status === 'Unparsed' && s.parsedData?.hsCode === '26060010'
-            ? { ...s, parsedData: {}, parsingConfidence: 0 }
-            : s
-        );
+        return parsed.map(hydrateAndAutoParseSi);
       }
     } catch {}
-    return MOCK_SHIPPING_INSTRUCTIONS;
+    return MOCK_SHIPPING_INSTRUCTIONS.map(hydrateAndAutoParseSi);
   });
 
   const addShippingInstruction = (si: ShippingInstruction) => {
-    setShippingInstructions(prev => [si, ...prev]);
-    showToast('success', 'Shipping Instruction Received', `Logged via ${si.channel} from ${si.senderName}`);
+    const autoParsed = hydrateAndAutoParseSi(si);
+    setShippingInstructions(prev => [autoParsed, ...prev]);
+    showToast('success', 'Shipping Instruction Received', `Logged via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% auto-parsed)`);
   };
 
   const updateShippingInstruction = (id: string, updates: Partial<ShippingInstruction>) => {
@@ -3172,8 +3329,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [numberingConfig]);
 
   const updateNumberingConfig = (updates: Partial<DocumentNumberingConfig>) => {
+    const diff = formatAuditDiff(numberingConfig as any, updates as any);
     setNumberingConfig(prev => ({ ...prev, ...updates }));
-    addAuditLog('Updated Numbering Series', 'Settings', 'DOC-NUM', `Updated series config: ${Object.keys(updates).join(', ')}`);
+    addAuditLog('Updated Numbering Series', 'Settings', 'DOC-NUM', `Updated series config: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('success', 'Numbering Series Updated', 'Next generated documents will use your new custom series.');
   };
 

@@ -257,7 +257,8 @@ export function hydrateQuoteChargeLines(quote: SalesQuotation): QuotationChargeL
     }));
   }
   const qty = Math.max(1, quote.containerCount || 1);
-  const baseFreightPerBox = Math.max(100, Math.round((quote.offeredRateUSD || 1800) / qty));
+  // Q1: offeredRateUSD is strictly the per-container sell freight rate (never divide by qty)
+  const baseFreightPerBox = Math.max(100, Math.round(quote.offeredRateUSD || 1800));
   const originINR = quote.originChargesINR || 18500;
   const lines: QuotationChargeLine[] = [
     {
@@ -298,6 +299,33 @@ export function hydrateQuoteChargeLines(quote: SalesQuotation): QuotationChargeL
     },
   ];
   return lines;
+}
+
+/**
+ * Single source of truth for Quotation Totals (Q1):
+ * List/Kanban cards, Quote Detail, and Quote PDF all read from this helper.
+ */
+export function getCanonicalQuoteTotals(quote: SalesQuotation): {
+  chargeLines: QuotationChargeLine[];
+  financials: ReturnType<typeof computeChargeFinancials>;
+  totalUsdDisplay: number;
+  totalSellINR: number;
+  perContainerUsd: number;
+} {
+  const chargeLines = hydrateQuoteChargeLines(quote);
+  const financials = computeChargeFinancials(chargeLines, quote.fxRates || DEFAULT_FX_RATES);
+  const qty = Math.max(1, quote.containerCount || 1);
+  const oftUsd = chargeLines
+    .filter(l => l.currency === 'USD')
+    .reduce((sum, l) => sum + (Number(l.qty) || 0) * (Number(l.rate) || 0), 0);
+  const totalUsdDisplay = Math.round(oftUsd > 0 ? oftUsd : financials.offeredRateUSD);
+  return {
+    chargeLines,
+    financials,
+    totalUsdDisplay,
+    totalSellINR: financials.sellTotalINR,
+    perContainerUsd: Math.round(totalUsdDisplay / qty),
+  };
 }
 
 export function formatEquipmentSummary(quote: SalesQuotation): string {

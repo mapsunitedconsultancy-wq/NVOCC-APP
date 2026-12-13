@@ -441,21 +441,23 @@ export const Header: React.FC<HeaderProps> = ({
                 </div>
               </div>
 
-              {/* Role Switcher Drawer Accordion & Sign Out */}
+              {/* Role Switcher Drawer Accordion & Sign Out (RB1: View-As strictly restricted to DEMO tenant) */}
               <div className="pt-2 mt-2 border-t border-[#1C2D4A] space-y-1.5">
-                <button
-                  onClick={() => {
-                    setShowAccountMenu(false);
-                    setShowRoleMenu(true);
-                  }}
-                  className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-amber-300 bg-amber-950/30 hover:bg-amber-950/50 border border-amber-900/50 transition-colors cursor-pointer"
-                >
-                  <span className="flex items-center gap-2 font-semibold">
-                    <Shield className="w-3.5 h-3.5" />
-                    <span>Switch Active Role (RBAC)</span>
-                  </span>
-                  <ChevronDown className="w-3.5 h-3.5" />
-                </button>
+                {canSwitchRoles && (
+                  <button
+                    onClick={() => {
+                      setShowAccountMenu(false);
+                      setShowRoleMenu(true);
+                    }}
+                    className="w-full flex items-center justify-between px-3 py-2 rounded-lg text-xs text-amber-300 bg-amber-950/30 hover:bg-amber-950/50 border border-amber-900/50 transition-colors cursor-pointer"
+                  >
+                    <span className="flex items-center gap-2 font-semibold">
+                      <Shield className="w-3.5 h-3.5" />
+                      <span>View as Role (DEMO Tenant)</span>
+                    </span>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                )}
 
                 <button
                   onClick={() => {

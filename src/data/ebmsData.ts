@@ -230,7 +230,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-001',
     srrNumber: 'SRR-2026-0891',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Commercial Desk',
     bookingParty: 'ALL-WAYS LOGISTICS INDIA PVT LTD',
     shipper: 'ALL-WAYS LOGISTICS INDIA PVT LTD',
@@ -284,7 +284,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-002',
     srrNumber: 'SRR-2026-0892',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Commercial Desk',
     bookingParty: 'KRISHNA CERAMICS & TILES PVT LTD',
     shipper: 'KRISHNA CERAMICS & TILES PVT LTD',
@@ -333,7 +333,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-003',
     srrNumber: 'SRR-2026-0893',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Vikram Joshi',
     bookingParty: 'SAURASHTRA MINERALS PVT LTD',
     shipper: 'SAURASHTRA MINERALS PVT LTD',
@@ -382,7 +382,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-004',
     srrNumber: 'SRR-2026-0894',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Commercial Desk',
     bookingParty: 'KUTCH CHEMICALS INDUSTRIES LTD',
     shipper: 'KUTCH CHEMICALS INDUSTRIES LTD',
@@ -430,7 +430,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-005',
     srrNumber: 'SRR-2026-0895',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Vikram Joshi',
     bookingParty: 'GUJARAT AGRI EXPORTS CO',
     shipper: 'GUJARAT AGRI EXPORTS CO',
@@ -478,7 +478,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-006',
     srrNumber: 'SRR-2026-0896',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Commercial Desk',
     bookingParty: 'ANANTA METAL RECYCLING PRIVATE LIMITED',
     shipper: 'ANANTA METAL RECYCLING PRIVATE LIMITED',
@@ -513,7 +513,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
         totalWeight: 77190,
         weightUnit: 'KGS',
         switchBlRequired: false,
-        destinationAgent: 'MAPS FREIGHT SOLUTIONS GANDHIDHAM',
+        destinationAgent: 'DEMO DESTINATION AGENT',
         commodity: 'Aluminium Heavy Scrap Wire & Extrusions',
         chargeCode: 'BAS',
         accountCode: '4001-REV-OCEAN',
@@ -527,7 +527,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-007',
     srrNumber: 'SRR-2026-0897',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Vikram Joshi',
     bookingParty: 'PRAGATI CERAMICS PVT LTD',
     shipper: 'PRAGATI CERAMICS PVT LTD',
@@ -572,7 +572,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-008',
     srrNumber: 'SRR-2026-0898',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Commercial Desk',
     bookingParty: 'WESTERN MARINE SUPPLY CO',
     shipper: 'WESTERN MARINE SUPPLY CO',
@@ -620,7 +620,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-009',
     srrNumber: 'SRR-2026-0899',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Vikram Joshi',
     bookingParty: 'RELIANCE POLYMERS TRADING',
     shipper: 'RELIANCE POLYMERS TRADING',
@@ -667,7 +667,7 @@ export const MOCK_SRRS: SpecialRateRequest[] = [
   {
     id: 'srr-010',
     srrNumber: 'SRR-2026-0900',
-    principal: 'MAPS Freight Solutions Pvt Ltd',
+    principal: 'Demo NVOCC Principal',
     salesPerson: 'Commercial Desk',
     bookingParty: 'MORBI FLOORINGS LTD',
     shipper: 'MORBI FLOORINGS LTD',

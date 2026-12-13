@@ -151,7 +151,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [shippingBills, setShippingBills] = useState<HblShippingBill[]>(
     shipment?.shippingBills && shipment.shippingBills.length > 0
       ? shipment.shippingBills
-      : [{ sbNo: shipment?.shippingBillNo || '7891234', sbDate: shipment?.shippingBillDate || formatDateStandard(getSystemDate()), leoDate: shipment?.leoDate || '', scheme: 'RoDTEP' }]
+      : [{ sbNo: shipment?.shippingBillNo || '', sbDate: shipment?.shippingBillDate || formatDateStandard(getSystemDate()), leoDate: shipment?.leoDate || '', scheme: 'RoDTEP' }]
   );
 
   const [commercialInvoices, setCommercialInvoices] = useState<HblCommercialInvoice[]>(

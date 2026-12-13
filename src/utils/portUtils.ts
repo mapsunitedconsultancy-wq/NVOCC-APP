@@ -32,12 +32,24 @@ export const PORT_LOCODE_MAP: Record<string, string> = {
   yokohama: 'JPYOK',
 };
 
+export function sanitizePortText(raw?: string): string {
+  let clean = (raw || '').trim();
+  if (!clean) return '';
+  // Collapse duplicated trailing UN/LOCODE like "MUNDRA (INMUN) (INMUN)" or truncated "(ROTTE)"
+  clean = clean
+    .replace(/\(([A-Z]{5})\)\s*\(\1\)/gi, '($1)')
+    .replace(/\(\s*Rotte[a-z]*\s*\)/gi, '(NLRTM)')
+    .replace(/\s{2,}/g, ' ')
+    .trim();
+  return clean;
+}
+
 /**
  * Resolves a human-readable port display string with optional UN/LOCODE,
- * preserving full multi-word port names (never calling .split(' ')[0]).
+ * preserving full multi-word port names (never calling .split(' ')[0]) and preventing doubled codes.
  */
 export function getPortDisplayName(portName?: string, portCode?: string): string {
-  const cleanName = (portName || '').trim();
+  const cleanName = sanitizePortText(portName);
   const cleanCode = (portCode || '').trim().toUpperCase();
 
   if (!cleanName) {

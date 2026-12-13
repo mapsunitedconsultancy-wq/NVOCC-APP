@@ -4,7 +4,7 @@ import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
 import { parseStandardDate } from '../../utils/systemClock';
 import { extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
-import { validateContainerNo } from '../../lib/iso6346';
+import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import {
   Anchor,
   Upload,
@@ -45,13 +45,19 @@ export const ImportManifestPage: React.FC = () => {
       return { hblCount: 0, matchPercentage: 0, matchedCount: 0 };
     }
     const matchedCount = items.filter(c => {
-      const mblHit = Boolean(c.mblNumber && mbls.some(m => m.mblNumber.toUpperCase() === c.mblNumber.toUpperCase()));
-      const hblHit = Boolean(c.hblNumber && hbls.some(h => h.hblNumber.toUpperCase() === c.hblNumber.toUpperCase()));
-      const anHit = Boolean(
-        r.lineIgmNumber &&
-        arrivalNotices.some(a => a.lineIgmNumber === r.lineIgmNumber && a.hblNumber.toUpperCase() === c.hblNumber.toUpperCase())
-      );
-      return mblHit || hblHit || anHit || c.lineMatched;
+      const mblObj = c.mblNumber
+        ? mbls.find(m => m.mblNumber.toUpperCase() === c.mblNumber.toUpperCase())
+        : undefined;
+      const hblObj = c.hblNumber
+        ? hbls.find(h => h.hblNumber.toUpperCase() === c.hblNumber.toUpperCase())
+        : undefined;
+      if (!mblObj || !hblObj) return false;
+      const cleanCntr = (c.containerNumber || '').trim().toUpperCase();
+      if (!cleanCntr) return false;
+      const cntrOnMbl = (mblObj.containerNumbers || []).some(cn => cn.trim().toUpperCase() === cleanCntr);
+      const cntrOnHbl = (hblObj.containers || []).some(hc => hc.containerNumber.trim().toUpperCase() === cleanCntr) ||
+        (hblObj.containerAndSeals || '').toUpperCase().includes(cleanCntr);
+      return cntrOnMbl && cntrOnHbl;
     }).length;
     return {
       hblCount: total,
@@ -67,9 +73,23 @@ export const ImportManifestPage: React.FC = () => {
       ...r,
       hblCount: metrics.hblCount,
       matchPercentage: metrics.matchPercentage,
-      status: metrics.hblCount > 0 && metrics.matchPercentage === 100 ? 'Reconciled' as const : r.status,
+      status: metrics.hblCount > 0 && metrics.matchPercentage === 100
+        ? ('Reconciled' as const)
+        : metrics.matchedCount > 0
+        ? ('Partial' as const)
+        : ('Pending Review' as const),
     };
   });
+
+  const isWithinNext30Days = (r: IgmRecord) => {
+    const today = getToday();
+    const etaDate = parseStandardDate(r.eta);
+    if (isNaN(etaDate.getTime())) return false;
+    const diff = daysBetween(today, etaDate);
+    return diff >= 0 && diff <= 30;
+  };
+
+  const next30DaysCount = enrichedRecords.filter(isWithinNext30Days).length;
 
   const filteredRecords = enrichedRecords.filter(r => {
     const matchesSearch =
@@ -78,11 +98,7 @@ export const ImportManifestPage: React.FC = () => {
       r.lineIgmNumber.toLowerCase().includes(searchQuery.toLowerCase());
     if (!matchesSearch) return false;
     if (!onlyNext30Days) return true;
-    const today = getToday();
-    const etaDate = parseStandardDate(r.eta);
-    if (isNaN(etaDate.getTime())) return false;
-    const diff = daysBetween(today, etaDate);
-    return diff >= 0 && diff <= 30;
+    return isWithinNext30Days(r);
   });
 
   // Dynamic KPIs derived directly from consignments vs MBL/HBL/AN master
@@ -131,6 +147,16 @@ export const ImportManifestPage: React.FC = () => {
         'Invalid ISO 6346 Container #',
         `${badCntrs[0].containerNumber}: ${badCntrs[0].isoMessage}. Correct container number in preview before saving.`
       );
+      return;
+    }
+
+    const capCheck = validateContainerLoadCapacity(
+      "40'HC",
+      Math.max(1, parsedDraft.containers.length),
+      Number(parsedDraft.grossWeightKg.value) || 0
+    );
+    if (!capCheck.valid && capCheck.error) {
+      showToast('error', 'Container Capacity Exceeded (IGM2)', capCheck.error);
       return;
     }
 
@@ -262,8 +288,12 @@ export const ImportManifestPage: React.FC = () => {
               <Anchor className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-[#F4EFE6] font-mono">{igmRecords.length}</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">Mundra & Kandla ETA schedule</span>
+          <span className="text-2xl font-black text-[#F4EFE6] font-mono">
+            {onlyNext30Days ? filteredRecords.length : next30DaysCount}
+          </span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">
+            {onlyNext30Days ? 'Matches 30-day list below' : `Next 30d (${enrichedRecords.length} total)`}
+          </span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
