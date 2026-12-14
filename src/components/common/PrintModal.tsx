@@ -1,3 +1,4 @@
+import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, QrCode, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
@@ -3257,11 +3258,7 @@ export const PrintModal: React.FC = () => {
               const vesselVoy = data.vesselName && data.voyageNo
                 ? `${data.vesselName} / ${data.voyageNo}`
                 : (data.vesselVoyage || '—');
-              const linkedIgmRecord = igmRecords.find(
-                r =>
-                  (data.vesselName && r.vesselName.toUpperCase() === String(data.vesselName).toUpperCase() && (!data.voyageNo || r.voyageNumber.toUpperCase() === String(data.voyageNo).toUpperCase())) ||
-                  r.consignments.some(c => c.hblNumber.toUpperCase() === String(data.hblNumber || '').toUpperCase())
-              );
+              const linkedIgmRecord = findIgmForNotice(igmRecords, { hblNumber: data.hblNumber, vesselName: data.vesselName, voyageNo: data.voyageNo });
               const liveIgmNumber = linkedIgmRecord?.lineIgmNumber || data.lineIgmNumber || '—';
               const liveIgmDate = linkedIgmRecord?.lineIgmDate || data.lineIgmDate || '—';
 

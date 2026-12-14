@@ -51,9 +51,11 @@ import {
 } from '../utils/systemClock';
 import { computeDnD } from '../lib/ddTariffs';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
-import { findActiveContainerConflicts, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
+import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
+import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
+import { buildSeriesNumber, nextSeriesSeq, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -224,7 +226,7 @@ interface AppContextType {
   updateHBL: (id: string, updates: Partial<HBL>) => void;
 
   mbls: MBL[];
-  addMBL: (mbl: MBL) => void;
+  addMBL: (mbl: MBL, directorOverrideReason?: string) => void;
   updateMBL: (id: string, updates: Partial<MBL>) => void;
   deleteMBL: (id: string) => void;
 
@@ -392,6 +394,7 @@ interface AppContextType {
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
   allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  peekNextDocNumber: (docType: 'INVOICE' | 'CN') => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
   sailings: Sailing[];
@@ -1807,6 +1810,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  // S1: one gate used by every record that carries container numbers - a wrong ISO 6346 check digit can never be saved
+  const blockBadContainers = (record: unknown, what: string): boolean => {
+    const msg = firstInvalidContainerMessage(record);
+    if (!msg) return false;
+    showToast('error', `Invalid Container ISO 6346 (${what})`, msg);
+    return true;
+  };
+
   const addContainer = (containerData: Partial<ManagedContainer>) => {
     const cleanNo = (containerData.containerNumber || '').trim().toUpperCase();
     const iso = validateContainerNo(cleanNo);
@@ -2006,6 +2017,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Actions
   // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
   const addShipment = (shipment: Shipment) => {
+    const sealCheck = findSealConflicts(shipment.containers || [], shipment.id, shipments);
+    if (sealCheck.hasConflict) {
+      showToast('error', 'Duplicate Seal Number', sealCheck.message);
+      return;
+    }
     for (const c of shipment.containers || []) {
       const iso = validateContainerNo(c.containerNumber);
       if (!iso.valid) {
@@ -2082,6 +2098,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     if (updates.containers) {
+      const sealCheck = findSealConflicts(updates.containers, id, shipments, existing?.containers || []);
+      if (sealCheck.hasConflict) {
+        showToast('error', 'Duplicate Seal Number', sealCheck.message);
+        return;
+      }
       for (const c of updates.containers) {
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
@@ -2110,11 +2131,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (existing) {
       const nextEtd = updates.etd ?? existing.etd;
+      // New rule applies to new saves only: when the ETD is not being changed, check just the cut-offs being saved,
+      // so an old record with an already-late cut-off can still be edited for other reasons.
+      const etdChanging = updates.etd !== undefined;
       const nextCutoffs = {
-        cyCutoff: updates.cyCutoff ?? existing.cyCutoff,
-        siCutoff: updates.siCutoff ?? existing.siCutoff,
-        vgmCutoff: updates.vgmCutoff ?? existing.vgmCutoff,
-        docCutoff: updates.docCutoff ?? existing.docCutoff,
+        cyCutoff: etdChanging ? (updates.cyCutoff ?? existing.cyCutoff) : updates.cyCutoff,
+        siCutoff: etdChanging ? (updates.siCutoff ?? existing.siCutoff) : updates.siCutoff,
+        vgmCutoff: etdChanging ? (updates.vgmCutoff ?? existing.vgmCutoff) : updates.vgmCutoff,
+        docCutoff: etdChanging ? (updates.docCutoff ?? existing.docCutoff) : updates.docCutoff,
       };
       const hasDateChange = updates.etd !== undefined || updates.cyCutoff !== undefined || updates.siCutoff !== undefined || updates.vgmCutoff !== undefined || updates.docCutoff !== undefined;
       if (hasDateChange) {
@@ -2145,6 +2169,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addHBL = (hbl: HBL) => {
+    const hblSealCheck = findSealConflicts(hbl.containers || [], hbl.shipmentId, shipments);
+    if (hblSealCheck.hasConflict) {
+      showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
+      return;
+    }
     for (const c of hbl.containers || []) {
       const iso = validateContainerNo(c.containerNumber);
       if (!iso.valid) {
@@ -2168,9 +2197,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return [hbl, ...prev];
     });
+    // MBL2: keep the parent MBL's HBL list in step with this HBL
+    setMbls(prev => applyHblParent(prev, hbl.hblNumber, hbl.mblNumber));
     // update linked shipment's hblNo if not set
     if (hbl.shipmentId) {
       updateShipment(hbl.shipmentId, { hblNo: hbl.hblNumber });
+    }
+    // BRD2: warn (does not block) when another open HBL has the same shipper, weight, vessel and MBL
+    const twin = findDuplicateOpenHbl(hbl, hbls);
+    if (twin) {
+      showToast('warning', 'Possible Duplicate HBL', `${twin.hblNumber} already has the same shipper, weight, vessel and MBL as ${hbl.hblNumber}. Check this is not a double entry.`);
+      addAuditLog('Possible Duplicate HBL', 'HBL', hbl.hblNumber, `Same shipper, weight, vessel and MBL as ${twin.hblNumber}`);
     }
     addAuditLog('Created HBL', 'HBL', hbl.hblNumber, `Generated House B/L for ${hbl.shipperName}`);
     showToast('success', `HBL ${hbl.hblNumber} Created`, '3 Originals ready for issuance and print.');
@@ -2179,6 +2216,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateHBL = (id: string, updates: Partial<HBL>) => {
     const existing = hbls.find(h => h.id === id);
     if (updates.containers) {
+      const hblSealCheck = findSealConflicts(updates.containers, existing?.shipmentId, shipments, existing?.containers || []);
+      if (hblSealCheck.hasConflict) {
+        showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
+        return;
+      }
       for (const c of updates.containers) {
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
@@ -2198,6 +2240,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const diff = formatAuditDiff(existing as any, updates as any);
     setHbls(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
+    // MBL2: if the parent MBL changed, move this HBL between the MBLs' lists
+    if (existing && updates.mblNumber !== undefined && updates.mblNumber !== existing.mblNumber) {
+      setMbls(prev => applyHblParent(prev, existing.hblNumber, updates.mblNumber || ''));
+    }
+    if (existing) {
+      const merged = { ...existing, ...updates } as HBL;
+      const twin = findDuplicateOpenHbl(merged, hbls);
+      if (twin && (updates.shipperName !== undefined || updates.grossWeightKg !== undefined || updates.oceanVessel !== undefined || updates.mblNumber !== undefined)) {
+        showToast('warning', 'Possible Duplicate HBL', `${twin.hblNumber} already has the same shipper, weight, vessel and MBL as ${merged.hblNumber}.`);
+      }
+    }
     addAuditLog(
       'Updated HBL',
       'HBL',
@@ -2209,7 +2262,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', `HBL ${existing?.hblNumber || id} Updated`, 'Status updated.');
   };
 
-  const addMBL = (mbl: MBL) => {
+  const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
+    // MBL2: an MBL with a listed issue (carrier vs vessel, POD, weight ...) needs a Director's logged reason
+    const alreadySaved = mbls.some(m => m.id === mbl.id || m.mblNumber === mbl.mblNumber);
+    if (!alreadySaved) {
+      const rec = reconcileMblRecord(mbl, hbls, mbls);
+      const listedIssues = rec.issues.filter(i => !/^No HBLs linked/i.test(i));
+      if (listedIssues.length > 0) {
+        const reason = (directorOverrideReason || '').trim();
+        if (!(currentUser.role === 'super_admin' && reason.length >= 5)) {
+          showToast('error', `MBL ${mbl.mblNumber} Not Saved (${listedIssues.length} Issue${listedIssues.length === 1 ? '' : 's'})`, `${listedIssues[0]} Fix the issue, or a Director must enter a reason.`);
+          addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: ${listedIssues.join(' | ')}`);
+          return;
+        }
+        addAuditLog('Director Override on MBL', 'MBL', mbl.mblNumber, `Saved with ${listedIssues.length} issue(s). Director Reason: ${reason}`, listedIssues.join(' | '), 'saved');
+      }
+    }
     for (const c of mbl.containerNumbers || []) {
       const iso = validateContainerNo(c);
       if (!iso.valid) {
@@ -2229,12 +2297,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return [mbl, ...prev];
     });
+    // MBL2: every HBL listed on this MBL points back to it
+    const linked = applyMblChildren(mbls, hbls, mbl.mblNumber, mbl.linkedHbls || []);
+    setHbls(linked.hbls);
     addAuditLog('Logged MBL', 'MBL', mbl.mblNumber, `Carrier MBL recorded for ${mbl.carrierName}`);
     showToast('success', `MBL ${mbl.mblNumber} Saved`, 'Reconciliation and container linked.');
   };
 
   const updateMBL = (id: string, updates: Partial<MBL> & { directorOverrideReason?: string }) => {
     const existing = mbls.find(m => m.id === id);
+    if (updates.containerNumbers && blockBadContainers({ containerNumbers: updates.containerNumbers }, 'MBL')) return;
     if (existing) {
       const { directorOverrideReason, ...cleanUpdates } = updates;
       const candidate: MBL = { ...existing, ...cleanUpdates };
@@ -2247,7 +2319,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updates.containerNumbers !== undefined ||
         updates.linkedHbls !== undefined ||
         updates.totalWeightKg !== undefined ||
-        updates.carrierScac !== undefined;
+        updates.carrierScac !== undefined ||
+        updates.carrierName !== undefined ||
+        updates.vesselVoyage !== undefined ||
+        updates.pol !== undefined ||
+        updates.pod !== undefined;
       if (!rec.isReconciled && (isReleaseStatus || touchesStructure)) {
         const overrideTxt = (directorOverrideReason || '').trim();
         if (!(currentUser.role === 'super_admin' && overrideTxt.length >= 5)) {
@@ -2272,6 +2348,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const diff = formatAuditDiff(existing as any, updates as any);
     setMbls(prev => prev.map(m => m.id === id ? { ...m, ...updates } : m));
+    // MBL2: when the HBL list changes, every HBL's parent MBL is updated to match
+    if (existing && updates.linkedHbls) {
+      const linked = applyMblChildren(mbls, hbls, existing.mblNumber, updates.linkedHbls);
+      setHbls(linked.hbls);
+      setMbls(prev => prev.map(m => (m.id === id ? { ...m, ...updates } : linked.mbls.find(x => x.id === m.id) || m)));
+    }
     addAuditLog(
       'Updated MBL',
       'MBL',
@@ -2285,6 +2367,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteMBL = (id: string) => {
     const existing = mbls.find(m => m.id === id);
+    if (existing) setHbls(prev => prev.map(h => (h.mblNumber === existing.mblNumber ? { ...h, mblNumber: '' } : h)));
     setMbls(prev => prev.filter(m => m.id !== id));
     addAuditLog('Deleted MBL', 'MBL', id, 'Deleted carrier MBL record', snapshotForAudit(existing), 'deleted');
     showToast('warning', `MBL ${id} Removed`, 'Record deleted from carrier ledger.');
@@ -2292,6 +2375,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addInvoice = (invoice: Invoice) => {
     const normalized = normalizeInvoiceRecord(invoice);
+    // I5: number must be in this financial year's series (credit notes in their own series) and never used before
+    {
+      const isCn = normalized.invoiceType === 'Credit Note';
+      const usedNumbers = invoices.map(i => i.invoiceNumber);
+      const errCurrent = validateSeriesNumber(normalized.invoiceNumber, { prefix: numberingConfig.invoicePrefix, fy: getCurrentFinancialYear(), isCreditNote: isCn }, usedNumbers);
+      const errDateFy = validateSeriesNumber(normalized.invoiceNumber, { prefix: numberingConfig.invoicePrefix, fy: getCurrentFinancialYear(normalized.invoiceDate), isCreditNote: isCn }, usedNumbers);
+      if (errCurrent && errDateFy) {
+        showToast('error', 'Invoice Number Not Accepted', errCurrent);
+        addAuditLog('Blocked Invoice Number', 'Invoicing', normalized.invoiceNumber || '(blank)', errCurrent);
+        return;
+      }
+    }
     if (normalized.invoiceType !== 'Credit Note') {
       const gstCheck = validateInvoiceGstOverrides(
         normalized.lineItems || [],
@@ -2320,8 +2415,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const revCheck = computeInvoiceVsPlannedRevenue(linkedJob, [normalized, ...invoices]);
       if (revCheck.exceeds105Pct) {
         const directorReason = ((normalized as any).overBillingReason || '').trim();
-        if (!directorReason) {
-          const msg = `Blocked issuing ${normalized.invoiceNumber}: Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%). Enter a Director override reason or raise a Credit Note first.`;
+        // I4: only a Director (super admin) may override, and the reason is logged
+        if (!directorReason || currentUser.role !== 'super_admin') {
+          const msg = `Blocked issuing ${normalized.invoiceNumber}: Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%). A Director must enter an override reason, or raise a Credit Note first.`;
           addAuditLog('Blocked Over-Billing >105%', 'Invoicing', normalized.invoiceNumber, msg);
           showToast('error', `Issuing Blocked on ${linkedJob.id} (>105%)`, msg);
           return;
@@ -2957,6 +3053,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const addIgmRecord = (record: IgmRecord) => {
+    if (blockBadContainers(record, 'Import manifest')) return;
     setIgmRecords(prev => [record, ...prev]);
     showToast('success', 'Inward Manifest Added', `${record.vesselVoyage} added with ${record.hblCount} HBLs.`);
   };
@@ -3326,12 +3423,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const addDgShipment = (item: DangerousGoodsItem) => {
+    if (blockBadContainers(item, 'Dangerous goods')) return;
     setDgShipments(prev => [item, ...prev]);
     const unLabel = item.unNumber.toUpperCase().startsWith('UN') ? item.unNumber.toUpperCase() : `UN${item.unNumber}`;
     showToast('warning', 'Dangerous Goods Manifested', `${unLabel} (${item.properShippingName}) recorded.`);
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
+    if (blockBadContainers(updates, 'Dangerous goods')) return;
     setDgShipments(prev => prev.map(d => d.id === id ? { ...d, ...updates } : d));
   };
 
@@ -3503,6 +3602,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateVgmDeclaration = (id: string, updates: Partial<VgmDeclaration>) => {
+    if (blockBadContainers(updates, 'VGM')) return;
     const vgmDiff = formatAuditDiff(vgmDeclarations.find(v => v.id === id) as any, updates as any);
     setVgmDeclarations(prev => prev.map(v => v.id === id ? { ...v, ...updates } : v));
     addAuditLog('Updated VGM', 'SOLAS VGM', id, `Updated VGM status/details: ${Object.keys(updates).join(', ')}`, vgmDiff.oldValue, vgmDiff.newValue);
@@ -3613,6 +3713,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Numbering Series Updated', 'Next generated documents will use your new custom series.');
   };
 
+  // Next free number in the series (numbers already used - even by cancelled invoices - are never handed out again)
+  const peekSeq = (isCn: boolean): number =>
+    nextSeriesSeq(
+      invoices.map(i => i.invoiceNumber),
+      numberingConfig.invoicePrefix,
+      getCurrentFinancialYear(),
+      isCn,
+      isCn ? numberingConfig.cnNextSeq : numberingConfig.invoiceNextSeq,
+      isCn ? numberingConfig.cnSeqFy : numberingConfig.invoiceSeqFy
+    );
+
+  const peekNextDocNumber = (docType: 'INVOICE' | 'CN'): string =>
+    buildSeriesNumber(numberingConfig.invoicePrefix, getCurrentFinancialYear(), peekSeq(docType === 'CN'), docType === 'CN');
+
   const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
     const fy = getCurrentFinancialYear();
     const yr = String(new Date().getFullYear()).slice(-2);
@@ -3630,19 +3744,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setNumberingConfig(prev => ({ ...prev, hblNextSeq: prev.hblNextSeq + 1 }));
       return num;
     }
-    if (docType === 'INVOICE') {
-      const seq = numberingConfig.invoiceNextSeq;
-      const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
-      setNumberingConfig(prev => ({ ...prev, invoiceNextSeq: prev.invoiceNextSeq + 1 }));
-      allocateDocNumberRpc(resolveTenantKey(firmDetailsRef.current as any), 'INVOICE', fy, prefix).catch(() => {});
-      return `${prefix}/${fy}/${String(seq).padStart(4, '0')}`;
-    }
-    if (docType === 'CN') {
-      const seq = numberingConfig.cnNextSeq ?? 1;
-      const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
-      setNumberingConfig(prev => ({ ...prev, cnNextSeq: seq + 1 }));
-      allocateDocNumberRpc(resolveTenantKey(firmDetailsRef.current as any), 'CREDIT_NOTE', fy, prefix).catch(() => {});
-      return `${prefix}/${fy}/CN/${String(seq).padStart(4, '0')}`;
+    if (docType === 'INVOICE' || docType === 'CN') {
+      // I5: one series per financial year per tenant; credit notes have their own series. Same function as the preview.
+      const isCn = docType === 'CN';
+      const prefix = seriesPrefix(numberingConfig.invoicePrefix);
+      const seq = peekSeq(isCn);
+      setNumberingConfig(prev => (isCn
+        ? { ...prev, cnNextSeq: seq + 1, cnSeqFy: fy }
+        : { ...prev, invoiceNextSeq: seq + 1, invoiceSeqFy: fy }));
+      allocateDocNumberRpc(resolveTenantKey(firmDetailsRef.current as any), isCn ? 'CREDIT_NOTE' : 'INVOICE', fy, prefix).catch(() => {});
+      return buildSeriesNumber(prefix, fy, seq, isCn);
     }
     if (docType === 'QUOTE') {
       const seq = numberingConfig.quoteNextSeq;
@@ -3733,6 +3844,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [sailings]);
 
   const addSailing = (s: Sailing) => {
+    const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
+    if (sailingCutoffErrors.length > 0) {
+      showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
+      return;
+    }
     setSailings(prev => [s, ...prev]);
     addAuditLog('Created Sailing', 'Sailing Hub', s.id, `${s.vesselName} - ${s.voyageNo} (${s.polCode} -> ${s.podCode})`);
     showToast('success', `Sailing Added (${s.vesselName})`, `Voyage ${s.voyageNo} registered in Sailing Hub.`);
@@ -3740,6 +3856,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateSailing = (id: string, updates: Partial<Sailing>) => {
     const existing = sailings.find(s => s.id === id);
+    if (existing) {
+      // G1: SI/VGM/Doc/CY cut-off can never be later than the voyage ETD (checks only what is being saved, unless the ETD itself moves)
+      const etdMoving = updates.etd !== undefined;
+      const sailingCutoffErrors = validateCutoffsBeforeEtd(updates.etd ?? existing.etd, {
+        cyCutoff: etdMoving ? (updates.cyCutoff ?? existing.cyCutoff) : updates.cyCutoff,
+        vgmCutoff: etdMoving ? (updates.vgmCutoff ?? existing.vgmCutoff) : updates.vgmCutoff,
+        docCutoff: etdMoving ? (updates.docCutoff ?? existing.docCutoff) : updates.docCutoff,
+      });
+      if (sailingCutoffErrors.length > 0) {
+        showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
+        return;
+      }
+    }
     const diff = formatAuditDiff(existing as any, updates as any);
     setSailings(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
     if (diff.keys.length > 0) {
@@ -4034,6 +4163,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         numberingConfig,
         updateNumberingConfig,
         allocateNextDocNumber,
+        peekNextDocNumber,
         sailings,
         selectedSailingId,
         setSelectedSailingId,

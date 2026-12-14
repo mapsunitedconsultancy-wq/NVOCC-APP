@@ -1,3 +1,4 @@
+import { findIgmForNotice, isImportJobForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ArrivalNoticeRecord } from '../../types';
@@ -66,6 +67,8 @@ export const ArrivalNoticePage: React.FC = () => {
     arrivalNoticeClauses,
     updateArrivalNoticeClauses,
     igmRecords,
+    hbls,
+    shipments,
     firmDetails,
     setActivePrintDoc,
     showToast
@@ -116,10 +119,15 @@ export const ArrivalNoticePage: React.FC = () => {
   const handleBulkGenerateFromIgm = () => {
     const existingHbls = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
     let createdCount = 0;
+    let skippedNonImport = 0;
 
     igmRecords.forEach(igm => {
       igm.consignments.forEach((c, idx) => {
         if (existingHbls.has(c.hblNumber.toUpperCase())) return;
+        if (!isImportJobForNotice(c.hblNumber, hbls, shipments)) {
+          skippedNonImport++;
+          return;
+        }
         existingHbls.add(c.hblNumber.toUpperCase());
 
         const newNotice: ArrivalNoticeRecord = {
@@ -129,6 +137,7 @@ export const ArrivalNoticePage: React.FC = () => {
           blDate: igm.eta,
           mblNumber: c.mblNumber,
           lineIgmNumber: igm.lineIgmNumber,
+          lineIgmDate: igm.lineIgmDate,
           itemNumber: igm.itemNumber,
           vesselName: igm.vesselName,
           voyageNo: igm.vesselVoyage.split('/').pop()?.trim() || '439W',
@@ -174,6 +183,9 @@ export const ArrivalNoticePage: React.FC = () => {
       });
     });
 
+    if (skippedNonImport > 0) {
+      showToast('info', 'Export Jobs Skipped', `${skippedNonImport} line(s) belong to export jobs. Arrival notices are only for import jobs.`);
+    }
     if (createdCount === 0) {
       showToast('info', 'All IGM Consignments Covered', 'Every HBL in active IGM records already has an Import Arrival Notice.');
     } else {
@@ -354,11 +366,7 @@ export const ArrivalNoticePage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
               {filteredNotices.map(an => {
-                const liveIgm = igmRecords.find(
-                  r =>
-                    (an.vesselName && r.vesselName.toUpperCase() === an.vesselName.toUpperCase() && (!an.voyageNo || r.voyageNumber.toUpperCase() === an.voyageNo.toUpperCase())) ||
-                    r.consignments.some(c => c.hblNumber.toUpperCase() === an.hblNumber.toUpperCase())
-                );
+                const liveIgm = findIgmForNotice(igmRecords, an);
                 const resolvedIgmNo = liveIgm?.lineIgmNumber || an.lineIgmNumber;
                 const etaFlag = getEtaAlertStatus(an.eta, an.status);
                 const notifyLabel =
@@ -375,7 +383,7 @@ export const ArrivalNoticePage: React.FC = () => {
                       <span className="text-[10px] text-[#A8A299]">Notice: {an.noticeDate}</span>
                       {resolvedIgmNo && (
                         <span className="text-[10px] text-[#A8A299] block">
-                          IGM: {resolvedIgmNo}{liveIgm?.lineIgmDate ? ` (${liveIgm.lineIgmDate})` : ''}
+                          IGM: {resolvedIgmNo}{(liveIgm?.lineIgmDate || an.lineIgmDate) ? ` (${liveIgm?.lineIgmDate || an.lineIgmDate})` : ''}
                         </span>
                       )}
                     </td>

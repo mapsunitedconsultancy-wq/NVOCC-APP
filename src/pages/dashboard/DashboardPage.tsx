@@ -33,7 +33,8 @@ import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, isJobStatusBehindVoyage, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
+import { summarizeReceivables } from '../../lib/invoiceOverdue';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import {
   getTimeOfDayGreeting,
@@ -64,6 +65,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     currentUser,
     firmDetails,
     shipments,
+    mbls,
     sailings,
     invoices,
     vendorBills,
@@ -109,8 +111,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
-  const pendingInvoices = invoices.filter(i => i.status === 'Issued' || i.status === 'Overdue');
-  const pendingInvoicesTotal = pendingInvoices.reduce((sum, i) => sum + i.balanceDue, 0);
+  // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
+  const receivables = summarizeReceivables(invoices);
+  const pendingInvoices = receivables.openInvoices;
+  const pendingInvoicesTotal = receivables.openTotal;
   const totalTeu = shipments.reduce((acc, s) => {
     return acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0);
   }, 0);
@@ -311,7 +315,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       .filter(item => item.daysLeft <= 14),
   ].sort((a, b) => a.daysLeft - b.daysLeft);
 
-  const behindVoyageJobs = activeShipmentsList.filter(s => isJobStatusBehindVoyage(s, sailings));
+  const behindVoyageJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).behindVoyage);
+  const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).arrivalNotUpdated);
   const pendingLeoShipments = activeShipmentsList.filter(
     s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate
   );
@@ -344,6 +349,18 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       });
     }
 
+    if (arrivalNotUpdatedJobs.length > 0) {
+      items.push({
+        category: 'Voyage Schedule Alignment',
+        badge: 'ARRIVAL SYNC',
+        title: `${arrivalNotUpdatedJobs.length} active job(s) past voyage ETA with arrival not updated`,
+        text: `${arrivalNotUpdatedJobs.map(j => j.id).slice(0, 3).join(', ')} are past the voyage ETA but no arrival is recorded. Open each job to update the arrival.`,
+        impact: `${arrivalNotUpdatedJobs.length} Job(s) Need Arrival Update`,
+        action: 'Review Shipments',
+        view: 'shipments',
+      });
+    }
+
     if (cutoffViolationJobs.length > 0) {
       items.push({
         category: 'Cut-Off Chronology Check',
@@ -356,7 +373,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       });
     }
 
-    const overdueInvoicesList = invoices.filter(i => i.status === 'Overdue' && i.balanceDue > 0);
+    const overdueInvoicesList = receivables.overdueInvoices;
     if (overdueInvoicesList.length > 0) {
       const overdueSum = overdueInvoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
       items.push({
@@ -688,7 +705,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               {formatINR(pendingInvoicesTotal)}
             </span>
           </div>
-          <p className="text-[9.5px] text-[#6E6A64] mt-1">Issued &amp; overdue receivables</p>
+          <p className="text-[9.5px] text-[#6E6A64] mt-1">
+            Issued &amp; overdue receivables · {receivables.overdueCount} overdue ({formatINR(receivables.overdueTotal)})
+          </p>
         </div>
         )}
 
@@ -747,9 +766,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           {/* Shipment Cards Grid — Full Height, Unclipped Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-3.5">
             {displayedFeed.map(shipment => {
-              const carrierBadge = getCarrierBadge(shipment.carrierName);
+              // The carrier shown on the dashboard card comes from the job's MBL (the carrier's own document) when one is linked
+              const mblCarrierName = mbls.find(m => m.mblNumber && m.mblNumber === shipment.mblNo)?.carrierName || shipment.carrierName;
+              const carrierBadge = getCarrierBadge(mblCarrierName);
               const shipperHealth = getShipperHealth(shipment.shipperName);
-              const carrierRel = getCarrierReliability(shipment.carrierName);
+              const carrierRel = getCarrierReliability(mblCarrierName);
               const docComp = getDocCompleteness(shipment.id);
               const jobPnl = computeJobPnl(shipment, invoices, vendorBills);
               const profitBadge = getProfitabilityBadge(jobPnl.marginINR, jobPnl.marginPercent);

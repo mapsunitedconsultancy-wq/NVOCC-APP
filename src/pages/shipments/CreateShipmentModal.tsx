@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
@@ -892,7 +893,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
                   {carriers.map(cr => (
-                    <option key={cr.id} value={cr.id}>{cr.name} ({cr.code})</option>
+                    <option key={cr.id} value={cr.id}>{formatCarrierLabel(cr.name, cr.code)}</option>
                   ))}
                 </select>
                 <p className="text-[10px] text-[#6E6A64] mt-1">Liner contract & SCAC identifier</p>

@@ -5,6 +5,7 @@ import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR } from '../../utils/formatters';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getActiveTelemetry } from '../../lib/jobPnl';
+import { getVoyageDateFlags } from '../../lib/time';
 import {
   Ship,
   Plus,
@@ -38,7 +39,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   onOpenNewShipment,
   onSelectShipment
 }) => {
-  const { shipments, deleteShipment, togglePinShipment, showToast, currentUser, viewParam } = useApp();
+  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam } = useApp();
   const { activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
 
   const [viewMode, setViewMode] = useState<'table' | 'kanban' | 'timeline' | 'map'>('table');
@@ -359,6 +360,20 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       </td>
                       <td className="p-3 font-sans">
                         <StatusPill status={shipment.status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+                        {(() => {
+                          // G1: voyage dates drive these flags (ETD passed => status behind voyage, ETA passed => arrival not updated)
+                          const flags = getVoyageDateFlags(shipment, sailings);
+                          return (
+                            <>
+                              {flags.behindVoyage && (
+                                <span className="block mt-1 text-[9px] font-bold text-amber-300">Status behind voyage</span>
+                              )}
+                              {flags.arrivalNotUpdated && (
+                                <span className="block mt-1 text-[9px] font-bold text-rose-300">Arrival not updated</span>
+                              )}
+                            </>
+                          );
+                        })()}
                       </td>
                       <td className="p-3 font-sans font-medium text-[#F4EFE6]">
                         {shipment.shipperName}

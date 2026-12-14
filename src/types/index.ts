@@ -183,6 +183,8 @@ export interface DocumentNumberingConfig {
   invoicePrefix: string;
   invoiceNextSeq: number;
   cnNextSeq?: number;
+  invoiceSeqFy?: string; // financial year the invoice counter belongs to (new FY restarts at 0001)
+  cnSeqFy?: string; // same, for the credit-note series
   quotePrefix: string;
   quoteNextSeq: number;
   doPrefix: string;
@@ -969,6 +971,7 @@ export interface ArrivalNoticeRecord {
   blDate: string;
   mblNumber: string;
   lineIgmNumber?: string;
+  lineIgmDate?: string;
   itemNumber?: string;
   vesselName: string;
   voyageNo: string;
