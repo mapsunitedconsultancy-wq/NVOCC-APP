@@ -2916,6 +2916,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         supabase
           .from('parties')
           .update({ deleted_at: deletedAt, updated_at: deletedAt })
+          .eq('tenant_id', OWNER_AT_MOUNT) // only THIS company's party, never another company's with the same code
           .eq('party_code', target.code)
           .then(() => {});
       } catch {}
@@ -2937,6 +2938,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         supabase
           .from('parties')
           .update({ deleted_at: null, updated_at: new Date().toISOString() })
+          .eq('tenant_id', OWNER_AT_MOUNT)
           .eq('party_code', target.code)
           .then(() => {});
       } catch {}

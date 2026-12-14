@@ -347,8 +347,11 @@ export async function saveFirmIdentityToSupabase(firmPatch: Record<string, any>)
 export async function uploadBrandingAsset(
   file: File,
   kind: BrandingAssetKind,
-  tenantKey = 'default-firm'
+  tenantKeyArg = ''
 ): Promise<BrandingUploadResult> {
+  // Each company stores its branding under its OWN key (never the shared "default-firm" folder of the demo company)
+  const ownerKey = getStoredWorkspaceOwner();
+  const tenantKey = tenantKeyArg || (ownerKey !== DEMO_TENANT_KEY ? ownerKey : 'default-firm');
   const dataUrl = await processImageFile(file, kind === 'letterhead' ? 1400 : 900, 480, 0.88);
 
   try {
@@ -411,10 +414,11 @@ export async function uploadBrandingAsset(
     if (cloudUrl && (kind === 'logo' || kind === 'letterhead')) {
       const column = kind === 'logo' ? 'logo_url' : 'letterhead_url';
       try {
-        await supabase
+        const logoUpdate = supabase
           .from('tenants')
-          .update({ [column]: cloudUrl, updated_at: new Date().toISOString() })
-          .eq('code', tenantKey);
+          .update({ [column]: cloudUrl, updated_at: new Date().toISOString() });
+        // A company only ever updates its OWN tenant row
+        await (ownerKey !== DEMO_TENANT_KEY ? logoUpdate.eq('id', ownerKey) : logoUpdate.eq('code', tenantKey));
       } catch {
         // Non-blocking if tenant uses metadata
       }
