@@ -3072,6 +3072,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }))
     } : r));
 
+    // Keep the Arrival Notices page in step: every notice of this IGM becomes "Sent" with a dispatch log
+    const igmHbls = new Set(target.consignments.map(c => (c.hblNumber || '').trim().toUpperCase()));
+    setArrivalNotices(prev => prev.map(an => {
+      if (!igmHbls.has((an.hblNumber || '').trim().toUpperCase())) return an;
+      if (an.status === 'SENT' || an.status === 'ACKNOWLEDGED') return an;
+      const log: ArrivalNoticeDispatchLog = {
+        id: `dl-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+        channel: 'WhatsApp',
+        recipient: an.consigneeName,
+        sentAt: formatLocalDateTimeISO().replace('T', ' '),
+        sentBy: currentUser.name,
+        status: 'Sent'
+      };
+      return { ...an, status: 'SENT', dispatchLogs: [log, ...(an.dispatchLogs || [])] };
+    }));
+
     target.consignments.forEach(c => {
       sendMessage({
         shipmentId: c.hblNumber,
