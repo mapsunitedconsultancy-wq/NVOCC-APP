@@ -55,7 +55,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber } = useApp();
+  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, currentUser, hbls, invoices, addAuditLog } = useApp();
 
   const initialShipment = shipments.find(s => s.id === preSelectedShipmentId) || shipments[0];
 
@@ -203,6 +203,74 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     });
   };
 
+  // ── Release gates: only a Super Admin can waive a gate (Settings > Approval Chains:
+  // "Delivery Order (DO) Release Waiver — Super Admin Only"). Everyone else can only clear a
+  // gate when the company's own records prove it (HBL surrendered / invoices fully paid).
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const gateJobId = selectedShipmentId || initialShipment?.id || '';
+  const recordHblCleared = hbls.some(
+    h => (h.shipmentId === gateJobId || (blNumber && h.hblNumber === blNumber)) && (h.status === 'Surrendered' || h.status === 'Telex Released')
+  );
+  const jobInvoices = invoices.filter(
+    i => i.shipmentId === gateJobId && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma'
+  );
+  const recordPaymentCleared = jobInvoices.length > 0 && jobInvoices.every(i => (Number(i.balanceDue) || 0) <= 0);
+
+  const logWaiver = (gate: string) => {
+    addAuditLog(
+      'DO_RELEASE_WAIVER',
+      'DELIVERY_ORDERS',
+      gateJobId || blNumber || 'NEW_DO',
+      `${gate} waived by ${currentUser?.name || 'Unknown'} (${currentUser?.role || 'unknown'}) without a matching record. DO Release Waiver is Super Admin only.`
+    );
+  };
+  const denyWaiver = (gate: string) => {
+    const msg = `${gate} cannot be marked done: no record shows it is cleared. Only a Super Admin can waive this gate.`;
+    setGateBlockReason(msg);
+    showToast('error', 'Super Admin Only', msg);
+  };
+  const toggleHblGate = () => {
+    if (hblSurrenderStatus !== 'Pending') {
+      setHblSurrenderStatus('Pending');
+      setGateBlockReason(null);
+      return;
+    }
+    if (recordHblCleared) {
+      setHblSurrenderStatus('Telex Released');
+      setGateBlockReason(null);
+      return;
+    }
+    if (!isSuperAdmin) { denyWaiver('Gate 1 (HBL surrender)'); return; }
+    logWaiver('Gate 1 (HBL surrender)');
+    setHblSurrenderStatus('Telex Released');
+    setGateBlockReason(null);
+  };
+  const togglePaymentGate = () => {
+    if (paymentCleared) {
+      setPaymentCleared(false);
+      setGateBlockReason(null);
+      return;
+    }
+    if (recordPaymentCleared) {
+      setPaymentCleared(true);
+      setGateBlockReason(null);
+      return;
+    }
+    if (!isSuperAdmin) { denyWaiver('Gate 2 (payment)'); return; }
+    logWaiver('Gate 2 (payment)');
+    setPaymentCleared(true);
+    setGateBlockReason(null);
+  };
+  const passAllGates = () => {
+    if (!isSuperAdmin) { denyWaiver('Both gates'); return; }
+    if (hblSurrenderStatus === 'Pending' && !recordHblCleared) logWaiver('Gate 1 (HBL surrender)');
+    if (!paymentCleared && !recordPaymentCleared) logWaiver('Gate 2 (payment)');
+    setHblSurrenderStatus('Telex Released');
+    setPaymentCleared(true);
+    setGateBlockReason(null);
+    showToast('success', 'Gates Cleared', 'Cleared by Super Admin. The waiver is recorded in the audit log.');
+  };
+
   const removeContainerRow = (idx: number) => {
     if (containers.length <= 1) return;
     setContainers(prev => prev.filter((_, i) => i !== idx));
@@ -300,12 +368,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setHblSurrenderStatus('Telex Released');
-                  setPaymentCleared(true);
-                  setGateBlockReason(null);
-                  showToast('success', 'Gates Cleared', 'HBL marked Telex-Released & charges marked Paid.');
-                }}
+                onClick={passAllGates}
+                title={isSuperAdmin ? 'Super Admin: clear both gates (logged in the audit log)' : 'Super Admin only'}
                 className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 hover:bg-emerald-900"
               >
                 Pass All Gates
@@ -324,10 +388,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setHblSurrenderStatus(hblSurrenderStatus === 'Pending' ? 'Telex Released' : 'Pending');
-                  setGateBlockReason(null);
-                }}
+                onClick={toggleHblGate}
                 className={`text-[10px] px-2 py-1 rounded font-bold transition-colors ${
                   hblSurrenderStatus !== 'Pending' ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
                 }`}
@@ -346,10 +407,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setPaymentCleared(!paymentCleared);
-                  setGateBlockReason(null);
-                }}
+                onClick={togglePaymentGate}
                 className={`text-[10px] px-2 py-1 rounded font-bold transition-colors ${
                   paymentCleared ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
                 }`}

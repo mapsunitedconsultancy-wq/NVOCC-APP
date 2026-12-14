@@ -158,7 +158,7 @@ export const SettingsPage: React.FC = () => {
     } else if (kind === 'seal') {
       await removeBrandingAsset('seal');
       setCompanySeal(null);
-      showToast('info', 'Seal Reset', 'Default official carrier seal restored for HBL.');
+      showToast('info', 'Seal Reset', 'Seal removed. HBLs will print without a stamp until you upload one.');
     } else if (kind === 'signature') {
       await removeBrandingAsset('signature', firmDetails.signatureStoragePath);
       setSignaturePreview(null);
@@ -174,6 +174,12 @@ export const SettingsPage: React.FC = () => {
   const [pan, setPan] = useState(firmDetails.pan || '');
   const [cin, setCin] = useState((firmDetails as any).cin || '');
   const [iec, setIec] = useState(firmDetails.iec);
+  const [wipeConfirmOpen, setWipeConfirmOpen] = useState(false);
+  const [wipeConfirmText, setWipeConfirmText] = useState('');
+  const wipeCompanyName = (firmDetails.tradeName || firmDetails.legalName || '').trim();
+  const wipeConfirmMatches =
+    wipeConfirmText.trim().toUpperCase() === 'WIPE' ||
+    (wipeCompanyName !== '' && wipeConfirmText.trim().toLowerCase() === wipeCompanyName.toLowerCase());
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
@@ -1636,13 +1642,47 @@ export const SettingsPage: React.FC = () => {
                 <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>
                 <p className="text-[10px] text-rose-300/80">Clears sample Shipments, HBLs, MBLs, Invoices, Vendor Bills, and Vault demo records while preserving your Tenant Identity &amp; Bank Settings.</p>
               </div>
-              <button
-                type="button"
-                onClick={wipeDemoSeedData}
-                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
-              >
-                Wipe Sample Demo Data
-              </button>
+              {!wipeConfirmOpen ? (
+                <button
+                  type="button"
+                  onClick={() => { setWipeConfirmText(''); setWipeConfirmOpen(true); }}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+                >
+                  Wipe Sample Demo Data
+                </button>
+              ) : (
+                <div className="w-full space-y-2">
+                  <p className="text-[11px] text-rose-200">
+                    This clears the records of <strong>your company only</strong> ({wipeCompanyName || 'this company'}). It cannot be undone.
+                    Type <strong className="font-mono">WIPE</strong>{wipeCompanyName ? <> or your company name (<strong>{wipeCompanyName}</strong>)</> : null} to confirm.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={wipeConfirmText}
+                      onChange={e => setWipeConfirmText(e.target.value)}
+                      placeholder="Type WIPE to confirm"
+                      autoComplete="off"
+                      className="px-2 py-1.5 rounded-lg bg-[#0F1D33] border border-rose-700/60 text-[#F4EFE6] text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!wipeConfirmMatches}
+                      onClick={() => { wipeDemoSeedData(); setWipeConfirmOpen(false); setWipeConfirmText(''); }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs"
+                    >
+                      Confirm Wipe
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setWipeConfirmOpen(false); setWipeConfirmText(''); }}
+                      className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] text-xs"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>

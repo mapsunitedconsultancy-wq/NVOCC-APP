@@ -239,7 +239,7 @@ export const AgentAccountingPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Live FX Conversion Rate (to INR)</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">FX Conversion Rate (to INR) — default rate, edit if needed</label>
               <input
                 type="number"
                 step="0.01"

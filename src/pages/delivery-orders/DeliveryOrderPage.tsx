@@ -109,7 +109,8 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleManagerOverride = (doItem: DeliveryOrderItem) => {
-    const isApprover = currentUser.role === 'super_admin' || currentUser.role === 'finance';
+    // DO Release Waiver is Super Admin only (Settings > Approval Chains)
+    const isApprover = currentUser.role === 'super_admin';
     const approvedReq = approvalRequests.some(
       r => r.entityType === 'DO_RELEASE_UNPAID' && (r.entityId === doItem.doNumber || r.entityId === doItem.id) && r.status === 'Approved'
     );
@@ -125,12 +126,12 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           entityId: doItem.doNumber,
           entityReference: `DO ${doItem.doNumber} (${doItem.consigneeName})`,
           requestedBy: `${currentUser.name} (${currentUser.role})`,
-          requiredRole: 'finance',
+          requiredRole: 'super_admin',
           amountOrPercent: doItem.securityDepositINR || 0,
           reason: `Requested DO override for ${doItem.blNumber} with unpaid charges.`,
         });
       }
-      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until Finance or Super Admin approves.`);
+      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until a Super Admin approves.`);
       return;
     }
     updateDeliveryOrder(doItem.id, {
@@ -141,7 +142,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
       'MANAGER_CREDIT_OVERRIDE_DO',
       'DELIVERY_ORDERS',
       doItem.doNumber,
-      `Manager Credit Override granted by ${currentUser.name} (${currentUser.role}). Delivery Order released.`
+      `DO Release Waiver used by ${currentUser.name} (${currentUser.role}). Delivery Order released without payment clearance.`
     );
     showToast('success', 'Credit Override Approved', `Delivery Order ${doItem.doNumber} released under Manager Credit Override.`);
     setBlockedDoModal(null);

@@ -316,12 +316,12 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                         </span>
                       ) : (
                         <span className="text-[10px] px-1.5 py-0.2 rounded bg-sky-950 text-sky-400 border border-sky-800 font-normal">
-                          Default Carrier Seal
+                          No seal uploaded
                         </span>
                       )}
                     </span>
                     <span className="text-[11px] text-[#A8A299]">
-                      Printed in the designated Carrier Seal box on all HBL documents.
+                      Printed in the Carrier Seal box on HBL documents. If no seal is uploaded, HBLs print without a stamp.
                     </span>
                   </div>
                 </div>
@@ -377,7 +377,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                     ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
                     : 'bg-sky-950 text-sky-400 border-sky-800'
                 }`}>
-                  {companySeal ? '✓ Custom Seal Linked' : '★ Default Carrier Seal'}
+                  {companySeal ? '✓ Custom Seal Linked' : 'No seal uploaded'}
                 </span>
               </div>
 

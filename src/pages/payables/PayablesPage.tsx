@@ -64,7 +64,7 @@ export const PayablesPage: React.FC = () => {
   const [fxRate, setFxRate] = useState<number>(1);
   const [billLines, setBillLines] = useState<VendorBillLineItem[]>([]);
   const [gstRate, setGstRate] = useState<number>(18);
-  const [tdsSection, setTdsSection] = useState<VendorBill['tdsSection']>('194C');
+  const [tdsSection, setTdsSection] = useState<VendorBill['tdsSection']>('None');
 
   const selectedJob = shipments.find(s => s.id === shipmentId);
   const selectedJobRoe = getEffectiveJobRoe(selectedJob, DEFAULT_SYSTEM_ROE);

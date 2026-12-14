@@ -55,7 +55,7 @@ import { getToday } from '../../lib/time';
 import { computeDnD, DD_TARIFFS } from '../../lib/ddTariffs';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
-import { demoOnly } from '../../lib/tenantWorkspace';
+import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
@@ -1076,7 +1076,7 @@ export const ContainerControlPage: React.FC = () => {
                     Interactive Liner Demurrage & Detention Calculator
                   </h2>
                   <p className="text-[11px] text-[#A8A299]">
-                    10 Carrier rules, graduated penal slabs, and USD to INR live conversion (@ ₹{USD_TO_INR_RATE}/USD)
+                    10 Carrier rules, graduated penal slabs, and USD to INR conversion at the default rate (₹{USD_TO_INR_RATE}/USD, not fetched live)
                   </p>
                 </div>
               </div>
@@ -1311,6 +1311,7 @@ export const ContainerControlPage: React.FC = () => {
                 </div>
 
                 {/* Baseline 5-Day Test Button */}
+                {!isNewTenantWorkspace() && (
                 <button
                   onClick={() => {
                     setSelectedCfsId('cfs-allcargo-mun');
@@ -1324,6 +1325,7 @@ export const ContainerControlPage: React.FC = () => {
                 >
                   Load Allcargo 5-Day Test (₹45,626)
                 </button>
+                )}
               </div>
 
               {/* Step 1: Pick CFS (12 CFS Grid) */}

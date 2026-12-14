@@ -1428,7 +1428,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         <strong className="text-[#F4EFE6] uppercase">{firmDetails.legalName}</strong>
                         <p className="text-[#A8A299] text-[10px]">{firmDetails.registeredAddress}</p>
                         <p className="text-[#A8A299] font-mono text-[10px]">
-                          GSTIN: {firmDetails.gstin} &bull; IEC: {firmDetails.iec} &bull; {firmDetails.phone}
+                          {[firmDetails.gstin && `GSTIN: ${firmDetails.gstin}`, firmDetails.iec && `IEC: ${firmDetails.iec}`, firmDetails.phone].filter(Boolean).join(' • ')}
                         </p>
                       </div>
                       <span className="px-2 py-0.5 rounded bg-[#16263F] border border-[#26395A] text-[10px] font-mono text-emerald-400 shrink-0">
