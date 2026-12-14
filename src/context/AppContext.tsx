@@ -51,7 +51,8 @@ import {
 } from '../utils/systemClock';
 import { computeDnD } from '../lib/ddTariffs';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
-import { findActiveContainerConflicts, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
+import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
+import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
@@ -224,7 +225,7 @@ interface AppContextType {
   updateHBL: (id: string, updates: Partial<HBL>) => void;
 
   mbls: MBL[];
-  addMBL: (mbl: MBL) => void;
+  addMBL: (mbl: MBL, directorOverrideReason?: string) => void;
   updateMBL: (id: string, updates: Partial<MBL>) => void;
   deleteMBL: (id: string) => void;
 
@@ -1807,6 +1808,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  // S1: one gate used by every record that carries container numbers - a wrong ISO 6346 check digit can never be saved
+  const blockBadContainers = (record: unknown, what: string): boolean => {
+    const msg = firstInvalidContainerMessage(record);
+    if (!msg) return false;
+    showToast('error', `Invalid Container ISO 6346 (${what})`, msg);
+    return true;
+  };
+
   const addContainer = (containerData: Partial<ManagedContainer>) => {
     const cleanNo = (containerData.containerNumber || '').trim().toUpperCase();
     const iso = validateContainerNo(cleanNo);
@@ -2006,6 +2015,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Actions
   // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
   const addShipment = (shipment: Shipment) => {
+    const sealCheck = findSealConflicts(shipment.containers || [], shipment.id, shipments);
+    if (sealCheck.hasConflict) {
+      showToast('error', 'Duplicate Seal Number', sealCheck.message);
+      return;
+    }
     for (const c of shipment.containers || []) {
       const iso = validateContainerNo(c.containerNumber);
       if (!iso.valid) {
@@ -2082,6 +2096,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     if (updates.containers) {
+      const sealCheck = findSealConflicts(updates.containers, id, shipments, existing?.containers || []);
+      if (sealCheck.hasConflict) {
+        showToast('error', 'Duplicate Seal Number', sealCheck.message);
+        return;
+      }
       for (const c of updates.containers) {
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
@@ -2148,6 +2167,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addHBL = (hbl: HBL) => {
+    const hblSealCheck = findSealConflicts(hbl.containers || [], hbl.shipmentId, shipments);
+    if (hblSealCheck.hasConflict) {
+      showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
+      return;
+    }
     for (const c of hbl.containers || []) {
       const iso = validateContainerNo(c.containerNumber);
       if (!iso.valid) {
@@ -2171,9 +2195,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return [hbl, ...prev];
     });
+    // MBL2: keep the parent MBL's HBL list in step with this HBL
+    setMbls(prev => applyHblParent(prev, hbl.hblNumber, hbl.mblNumber));
     // update linked shipment's hblNo if not set
     if (hbl.shipmentId) {
       updateShipment(hbl.shipmentId, { hblNo: hbl.hblNumber });
+    }
+    // BRD2: warn (does not block) when another open HBL has the same shipper, weight, vessel and MBL
+    const twin = findDuplicateOpenHbl(hbl, hbls);
+    if (twin) {
+      showToast('warning', 'Possible Duplicate HBL', `${twin.hblNumber} already has the same shipper, weight, vessel and MBL as ${hbl.hblNumber}. Check this is not a double entry.`);
+      addAuditLog('Possible Duplicate HBL', 'HBL', hbl.hblNumber, `Same shipper, weight, vessel and MBL as ${twin.hblNumber}`);
     }
     addAuditLog('Created HBL', 'HBL', hbl.hblNumber, `Generated House B/L for ${hbl.shipperName}`);
     showToast('success', `HBL ${hbl.hblNumber} Created`, '3 Originals ready for issuance and print.');
@@ -2182,6 +2214,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateHBL = (id: string, updates: Partial<HBL>) => {
     const existing = hbls.find(h => h.id === id);
     if (updates.containers) {
+      const hblSealCheck = findSealConflicts(updates.containers, existing?.shipmentId, shipments, existing?.containers || []);
+      if (hblSealCheck.hasConflict) {
+        showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
+        return;
+      }
       for (const c of updates.containers) {
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
@@ -2201,6 +2238,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const diff = formatAuditDiff(existing as any, updates as any);
     setHbls(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
+    // MBL2: if the parent MBL changed, move this HBL between the MBLs' lists
+    if (existing && updates.mblNumber !== undefined && updates.mblNumber !== existing.mblNumber) {
+      setMbls(prev => applyHblParent(prev, existing.hblNumber, updates.mblNumber || ''));
+    }
+    if (existing) {
+      const merged = { ...existing, ...updates } as HBL;
+      const twin = findDuplicateOpenHbl(merged, hbls);
+      if (twin && (updates.shipperName !== undefined || updates.grossWeightKg !== undefined || updates.oceanVessel !== undefined || updates.mblNumber !== undefined)) {
+        showToast('warning', 'Possible Duplicate HBL', `${twin.hblNumber} already has the same shipper, weight, vessel and MBL as ${merged.hblNumber}.`);
+      }
+    }
     addAuditLog(
       'Updated HBL',
       'HBL',
@@ -2212,7 +2260,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', `HBL ${existing?.hblNumber || id} Updated`, 'Status updated.');
   };
 
-  const addMBL = (mbl: MBL) => {
+  const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
+    // MBL2: an MBL with a listed issue (carrier vs vessel, POD, weight ...) needs a Director's logged reason
+    const alreadySaved = mbls.some(m => m.id === mbl.id || m.mblNumber === mbl.mblNumber);
+    if (!alreadySaved) {
+      const rec = reconcileMblRecord(mbl, hbls, mbls);
+      const listedIssues = rec.issues.filter(i => !/^No HBLs linked/i.test(i));
+      if (listedIssues.length > 0) {
+        const reason = (directorOverrideReason || '').trim();
+        if (!(currentUser.role === 'super_admin' && reason.length >= 5)) {
+          showToast('error', `MBL ${mbl.mblNumber} Not Saved (${listedIssues.length} Issue${listedIssues.length === 1 ? '' : 's'})`, `${listedIssues[0]} Fix the issue, or a Director must enter a reason.`);
+          addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: ${listedIssues.join(' | ')}`);
+          return;
+        }
+        addAuditLog('Director Override on MBL', 'MBL', mbl.mblNumber, `Saved with ${listedIssues.length} issue(s). Director Reason: ${reason}`, listedIssues.join(' | '), 'saved');
+      }
+    }
     for (const c of mbl.containerNumbers || []) {
       const iso = validateContainerNo(c);
       if (!iso.valid) {
@@ -2232,12 +2295,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return [mbl, ...prev];
     });
+    // MBL2: every HBL listed on this MBL points back to it
+    const linked = applyMblChildren(mbls, hbls, mbl.mblNumber, mbl.linkedHbls || []);
+    setHbls(linked.hbls);
     addAuditLog('Logged MBL', 'MBL', mbl.mblNumber, `Carrier MBL recorded for ${mbl.carrierName}`);
     showToast('success', `MBL ${mbl.mblNumber} Saved`, 'Reconciliation and container linked.');
   };
 
   const updateMBL = (id: string, updates: Partial<MBL> & { directorOverrideReason?: string }) => {
     const existing = mbls.find(m => m.id === id);
+    if (updates.containerNumbers && blockBadContainers({ containerNumbers: updates.containerNumbers }, 'MBL')) return;
     if (existing) {
       const { directorOverrideReason, ...cleanUpdates } = updates;
       const candidate: MBL = { ...existing, ...cleanUpdates };
@@ -2250,7 +2317,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updates.containerNumbers !== undefined ||
         updates.linkedHbls !== undefined ||
         updates.totalWeightKg !== undefined ||
-        updates.carrierScac !== undefined;
+        updates.carrierScac !== undefined ||
+        updates.carrierName !== undefined ||
+        updates.vesselVoyage !== undefined ||
+        updates.pol !== undefined ||
+        updates.pod !== undefined;
       if (!rec.isReconciled && (isReleaseStatus || touchesStructure)) {
         const overrideTxt = (directorOverrideReason || '').trim();
         if (!(currentUser.role === 'super_admin' && overrideTxt.length >= 5)) {
@@ -2275,6 +2346,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const diff = formatAuditDiff(existing as any, updates as any);
     setMbls(prev => prev.map(m => m.id === id ? { ...m, ...updates } : m));
+    // MBL2: when the HBL list changes, every HBL's parent MBL is updated to match
+    if (existing && updates.linkedHbls) {
+      const linked = applyMblChildren(mbls, hbls, existing.mblNumber, updates.linkedHbls);
+      setHbls(linked.hbls);
+      setMbls(prev => prev.map(m => (m.id === id ? { ...m, ...updates } : linked.mbls.find(x => x.id === m.id) || m)));
+    }
     addAuditLog(
       'Updated MBL',
       'MBL',
@@ -2288,6 +2365,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteMBL = (id: string) => {
     const existing = mbls.find(m => m.id === id);
+    if (existing) setHbls(prev => prev.map(h => (h.mblNumber === existing.mblNumber ? { ...h, mblNumber: '' } : h)));
     setMbls(prev => prev.filter(m => m.id !== id));
     addAuditLog('Deleted MBL', 'MBL', id, 'Deleted carrier MBL record', snapshotForAudit(existing), 'deleted');
     showToast('warning', `MBL ${id} Removed`, 'Record deleted from carrier ledger.');
@@ -2960,6 +3038,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const addIgmRecord = (record: IgmRecord) => {
+    if (blockBadContainers(record, 'Import manifest')) return;
     setIgmRecords(prev => [record, ...prev]);
     showToast('success', 'Inward Manifest Added', `${record.vesselVoyage} added with ${record.hblCount} HBLs.`);
   };
@@ -3329,12 +3408,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const addDgShipment = (item: DangerousGoodsItem) => {
+    if (blockBadContainers(item, 'Dangerous goods')) return;
     setDgShipments(prev => [item, ...prev]);
     const unLabel = item.unNumber.toUpperCase().startsWith('UN') ? item.unNumber.toUpperCase() : `UN${item.unNumber}`;
     showToast('warning', 'Dangerous Goods Manifested', `${unLabel} (${item.properShippingName}) recorded.`);
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
+    if (blockBadContainers(updates, 'Dangerous goods')) return;
     setDgShipments(prev => prev.map(d => d.id === id ? { ...d, ...updates } : d));
   };
 
@@ -3506,6 +3587,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateVgmDeclaration = (id: string, updates: Partial<VgmDeclaration>) => {
+    if (blockBadContainers(updates, 'VGM')) return;
     const vgmDiff = formatAuditDiff(vgmDeclarations.find(v => v.id === id) as any, updates as any);
     setVgmDeclarations(prev => prev.map(v => v.id === id ? { ...v, ...updates } : v));
     addAuditLog('Updated VGM', 'SOLAS VGM', id, `Updated VGM status/details: ${Object.keys(updates).join(', ')}`, vgmDiff.oldValue, vgmDiff.newValue);

@@ -64,6 +64,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     currentUser,
     firmDetails,
     shipments,
+    mbls,
     sailings,
     invoices,
     vendorBills,
@@ -760,9 +761,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           {/* Shipment Cards Grid — Full Height, Unclipped Cards */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-3.5">
             {displayedFeed.map(shipment => {
-              const carrierBadge = getCarrierBadge(shipment.carrierName);
+              // The carrier shown on the dashboard card comes from the job's MBL (the carrier's own document) when one is linked
+              const mblCarrierName = mbls.find(m => m.mblNumber && m.mblNumber === shipment.mblNo)?.carrierName || shipment.carrierName;
+              const carrierBadge = getCarrierBadge(mblCarrierName);
               const shipperHealth = getShipperHealth(shipment.shipperName);
-              const carrierRel = getCarrierReliability(shipment.carrierName);
+              const carrierRel = getCarrierReliability(mblCarrierName);
               const docComp = getDocCompleteness(shipment.id);
               const jobPnl = computeJobPnl(shipment, invoices, vendorBills);
               const profitBadge = getProfitabilityBadge(jobPnl.marginINR, jobPnl.marginPercent);

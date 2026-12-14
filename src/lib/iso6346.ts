@@ -451,3 +451,96 @@ export function auditContainerFleetAnomalies(
   return { invalidContainers, duplicateOpenContainers };
 }
 
+
+/**
+ * Collects every container number found anywhere inside a record (keys named
+ * containerNumber / containerNo / containerNumbers). Blank entries are ignored.
+ * Used by the central "block bad check digit" gate so no screen can slip a bad number through.
+ */
+export function collectContainerNumbers(record: unknown, depth = 0): string[] {
+  const out: string[] = [];
+  if (!record || depth > 5) return out;
+  if (Array.isArray(record)) {
+    for (const item of record) out.push(...collectContainerNumbers(item, depth + 1));
+    return out;
+  }
+  if (typeof record !== 'object') return out;
+  for (const [key, value] of Object.entries(record as Record<string, unknown>)) {
+    if ((key === 'containerNumber' || key === 'containerNo') && typeof value === 'string') {
+      if (value.trim()) out.push(value);
+    } else if (key === 'containerNumbers' && Array.isArray(value)) {
+      value.forEach(v => { if (typeof v === 'string' && v.trim()) out.push(v); });
+    } else if (value && typeof value === 'object') {
+      out.push(...collectContainerNumbers(value, depth + 1));
+    }
+  }
+  return out;
+}
+
+/** Returns a message for the first container number whose ISO 6346 check digit is wrong, else null. */
+export function firstInvalidContainerMessage(record: unknown): string | null {
+  for (const raw of collectContainerNumbers(record)) {
+    const res = validateContainerNo(raw);
+    if (!res.valid) return `${raw}: ${res.message}`;
+  }
+  return null;
+}
+
+/**
+ * S2: one seal number per container on open jobs.
+ * Only seals that are NEW or CHANGED compared with `previous` are checked, so old records are never re-judged.
+ */
+export function findSealConflicts(
+  containers: Array<{ containerNumber?: string; sealNumber?: string }>,
+  excludeEntityId: string | undefined,
+  shipments: Array<{ id: string; status: string; containers?: Array<{ containerNumber: string; sealNumber?: string }> }>,
+  previous: Array<{ containerNumber?: string; sealNumber?: string }> = []
+): { hasConflict: boolean; message: string } {
+  const norm = (v?: string) => (v || '').trim().toUpperCase();
+  const prevSeal = new Map(previous.map(c => [norm(c.containerNumber), norm(c.sealNumber)]));
+  const seenInRecord = new Map<string, string>();
+  for (const c of containers) {
+    const seal = norm(c.sealNumber);
+    const cn = norm(c.containerNumber);
+    if (!seal) continue;
+    const other = seenInRecord.get(seal);
+    if (other && other !== cn) {
+      return { hasConflict: true, message: `Seal ${seal} is used on both ${other} and ${cn}. Each container needs its own seal number.` };
+    }
+    seenInRecord.set(seal, cn);
+    if (prevSeal.get(cn) === seal) continue; // unchanged old value: leave it alone
+    const clash = shipments.find(
+      s =>
+        s.id !== excludeEntityId &&
+        s.status !== 'delivered' &&
+        s.status !== 'cancelled' &&
+        (s.containers || []).some(x => norm(x.sealNumber) === seal && norm(x.containerNumber) !== cn)
+    );
+    if (clash) {
+      return { hasConflict: true, message: `Seal ${seal} is already used on another container in open job ${clash.id}.` };
+    }
+  }
+  return { hasConflict: false, message: '' };
+}
+
+/**
+ * BRD2: finds another open HBL with the same shipper, gross weight, vessel and MBL.
+ */
+export function findDuplicateOpenHbl(
+  hbl: { id: string; hblNumber: string; shipperName: string; grossWeightKg: number; oceanVessel: string; mblNumber: string },
+  allHbls: Array<{ id: string; hblNumber: string; shipperName: string; grossWeightKg: number; oceanVessel: string; mblNumber: string; status: string }>
+) {
+  const norm = (v?: string) => (v || '').trim().toUpperCase();
+  return allHbls.find(
+    h =>
+      h.id !== hbl.id &&
+      h.hblNumber !== hbl.hblNumber &&
+      h.status !== 'Cancelled' &&
+      h.status !== 'Surrendered' &&
+      norm(h.shipperName) === norm(hbl.shipperName) &&
+      Number(h.grossWeightKg || 0) === Number(hbl.grossWeightKg || 0) &&
+      norm(h.oceanVessel) === norm(hbl.oceanVessel) &&
+      norm(h.mblNumber) === norm(hbl.mblNumber) &&
+      norm(hbl.shipperName) !== '' && norm(hbl.mblNumber) !== ''
+  );
+}
