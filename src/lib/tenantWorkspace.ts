@@ -65,7 +65,7 @@ export function isWorkspaceReloading(): boolean {
 }
 
 /** Browser keys that hold business records of ONE workspace. */
-const WORKSPACE_DATA_KEYS = [
+export const WORKSPACE_DATA_KEYS = [
   'maps_agent_tx', 'maps_an_clauses', 'maps_approval_requests', 'maps_arrival_notices', 'maps_audit',
   'maps_cc_invoices', 'maps_cha_jobs', 'maps_charge_master_v1', 'maps_comms', 'maps_delivery_orders',
   'maps_dg_shipments', 'maps_docs', 'maps_egm_filings', 'maps_hbls', 'maps_igm_records', 'maps_invoices_v3',
@@ -73,8 +73,63 @@ const WORKSPACE_DATA_KEYS = [
   'maps_parties', 'maps_quotes', 'maps_rates', 'maps_sailings', 'maps_sales_quotations', 'maps_shipments',
   'maps_shipping_instructions', 'maps_srrs', 'maps_trucking_trips', 'maps_users_v1', 'maps_vendor_bills',
   'maps_vgm_declarations', 'maps_wa_optouts', 'maps_company_seal', 'maps_firm_logo', 'maps_firm_letterhead',
-  'maps_firm_signature',
+  'maps_firm_signature', 'maps_firm_details', 'maps_firm_identity',
 ];
+
+/** Stamp saved next to the workspace data: which company this browser data belongs to. */
+export const WORKSPACE_DATA_STAMP_KEY = 'maps_workspace_data_owner';
+const FIRM_IDB_NAME = 'maps_nvocc_firm_db';
+
+let writeGuardInstalled = false;
+let originalSetItem: ((k: string, v: string) => void) | null = null;
+/**
+ * Safety net for the browser copy of the data:
+ *  - while the page is switching to another company, nothing is written to the browser store (the old company's
+ *    screens could otherwise write their records back after they were cleared);
+ *  - every write of company data is stamped with the company it belongs to.
+ */
+export function installWorkspaceWriteGuard(): void {
+  if (!isBrowser || writeGuardInstalled) return;
+  writeGuardInstalled = true;
+  try {
+    const proto = Object.getPrototypeOf(localStorage) as Storage;
+    const original = proto.setItem;
+    originalSetItem = (k: string, v: string) => original.call(localStorage, k, v);
+    const keys = new Set(WORKSPACE_DATA_KEYS);
+    proto.setItem = function (this: Storage, key: string, value: string) {
+      if (this === localStorage && keys.has(key)) {
+        if (workspaceReloading) return; // dropped on purpose
+        original.call(this, WORKSPACE_DATA_STAMP_KEY, getStoredWorkspaceOwner());
+      }
+      return original.call(this, key, value);
+    };
+  } catch {}
+}
+
+/** Remove the saved company data from this browser only (nothing in the database is touched). */
+export function clearWorkspaceBrowserData(): void {
+  if (!isBrowser) return;
+  try { WORKSPACE_DATA_KEYS.forEach(k => localStorage.removeItem(k)); } catch {}
+  try { sessionStorage.removeItem('maps_firm_identity'); } catch {}
+  try { window.indexedDB?.deleteDatabase(FIRM_IDB_NAME); } catch {}
+}
+
+/**
+ * Run once before the app builds its state. If the data saved in this browser was written for a different company
+ * than the one that is open now, it is thrown away so a company can never start with another company's records.
+ * The demo workspace (INMUN1) is never purged here (browsers that predate the stamp are demo browsers).
+ */
+export function purgeForeignWorkspaceData(): boolean {
+  if (!isBrowser) return false;
+  const owner = getStoredWorkspaceOwner();
+  if (owner === DEMO_TENANT_KEY) return false;
+  let stamp: string | null = null;
+  try { stamp = localStorage.getItem(WORKSPACE_DATA_STAMP_KEY); } catch {}
+  if (stamp === owner) return false;
+  clearWorkspaceBrowserData();
+  try { localStorage.setItem(WORKSPACE_DATA_STAMP_KEY, owner); } catch {}
+  return true;
+}
 
 /**
  * Called right after sign-in. If the data saved in this browser belongs to a different workspace,
@@ -91,16 +146,24 @@ export function reconcileWorkspaceOwner(authUser: any): boolean {
     return false;
   }
   try {
-    WORKSPACE_DATA_KEYS.forEach(k => localStorage.removeItem(k));
-    const firmRaw = localStorage.getItem('maps_firm_details');
-    const keepFirm = (() => {
-      try { return (JSON.parse(firmRaw || '{}').tenantId || prevOwner) === nextOwner; } catch { return false; }
-    })();
-    if (!keepFirm) {
-      localStorage.removeItem('maps_firm_details');
-      localStorage.removeItem('maps_firm_identity');
-    }
+    // Everything saved in this browser belongs to the previous company: clear it ALL (including the company
+    // profile copies in IndexedDB / session storage), then stop any further writes until the page reloads.
+    // The company profile that belongs to the NEW company (just registered) is kept; nothing else survives.
+    let keepFirm: string | null = null;
+    let keepIdentity: string | null = null;
+    try {
+      const firmRaw = localStorage.getItem('maps_firm_details');
+      if (firmRaw && (JSON.parse(firmRaw).tenantId || '') === nextOwner) {
+        keepFirm = firmRaw;
+        keepIdentity = localStorage.getItem('maps_firm_identity');
+      }
+    } catch {}
+    clearWorkspaceBrowserData();
     localStorage.setItem(WORKSPACE_OWNER_KEY, nextOwner);
+    localStorage.setItem(WORKSPACE_DATA_STAMP_KEY, nextOwner);
+    const put = originalSetItem || ((k: string, v: string) => localStorage.setItem(k, v));
+    if (keepFirm) put('maps_firm_details', keepFirm);
+    if (keepIdentity) put('maps_firm_identity', keepIdentity);
     window.location.reload();
     return true;
   } catch {

@@ -1,5 +1,6 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
+import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
+import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
   UserRole,
@@ -417,6 +418,8 @@ const AppContext = createContext<AppContextType | undefined>(undefined);
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   // New (non-demo) tenants must start completely empty: built-in sample records are only for the INMUN1 demo workspace.
   const NEW_TENANT = isNewTenantWorkspace();
+  // The company this page was opened for. Records are only ever saved to / loaded from THIS company's row.
+  const OWNER_AT_MOUNT = useRef(getStoredWorkspaceOwner()).current;
   const seed = <T,>(demoRecords: T[]): T[] => (NEW_TENANT ? [] : demoRecords);
 
   // Theme state for dashboard workspace (persisted per workstation)
@@ -1410,9 +1413,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .catch(() => {});
 
           // Hydrate persisted multi-module workspace snapshot from Supabase when present
-          fetchWorkspaceSnapshotFromSupabase(resolveTenantKey(firmDetailsRef.current as any))
-            .then((snap) => {
-              if (!isMounted || !snap) return;
+          fetchWorkspaceSnapshotFromSupabase(OWNER_AT_MOUNT)
+            .then((rawSnap) => {
+              if (!isMounted || !rawSnap || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
+              // A new company never loads built-in demo records, even if some were saved into its row earlier
+              const snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? rawSnap : stripDemoRecordsFromSnapshot(rawSnap);
               if (Array.isArray(snap.shipments) && snap.shipments.length > 0) setShipments(snap.shipments);
               if (Array.isArray(snap.hbls) && snap.hbls.length > 0) setHbls(snap.hbls);
               if (Array.isArray(snap.mbls) && snap.mbls.length > 0) setMbls(snap.mbls);
@@ -3969,8 +3974,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isAuthenticated || !isSupabaseConfigured || !supabase) return;
     const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
     if (isDemo || isWorkspaceReloading()) return;
-    const tenantKey = resolveTenantKey(firmDetailsRef.current as any);
+    const tenantKey = OWNER_AT_MOUNT;
     const timer = window.setTimeout(() => {
+      // Never save a page that was opened for one company into another company's row
+      if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
       saveWorkspaceSnapshotToSupabase(tenantKey, {
         shipments,
         hbls,

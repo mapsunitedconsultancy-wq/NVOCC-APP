@@ -106,7 +106,7 @@ function idbWriteFirmIdentity(identity: Record<string, any>): void {
       try {
         const db = req.result;
         const tx = db.transaction(FIRM_IDB_STORE, 'readwrite');
-        tx.objectStore(FIRM_IDB_STORE).put(identity, FIRM_IDENTITY_STORAGE_KEY);
+        tx.objectStore(FIRM_IDB_STORE).put({ ...identity, __workspaceOwner: getStoredWorkspaceOwner() }, FIRM_IDENTITY_STORAGE_KEY);
         tx.oncomplete = () => db.close();
       } catch {}
     };
@@ -137,7 +137,9 @@ export async function readFirmIdentityFromIndexedDB(): Promise<Record<string, an
           getReq.onsuccess = () => {
             const val = getReq.result;
             db.close();
-            resolve(val && typeof val === 'object' ? val : null);
+            // A saved company profile is only used for the company it was saved for (older copies = demo company)
+            const okOwner = val && typeof val === 'object' && (val.__workspaceOwner || DEMO_TENANT_KEY) === getStoredWorkspaceOwner();
+            resolve(okOwner ? val : null);
           };
           getReq.onerror = () => {
             db.close();
