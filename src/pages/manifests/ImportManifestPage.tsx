@@ -1,3 +1,4 @@
+import { getIssueDoBlockReason, isArrivalNoticeSentForHbl } from '../../lib/arrivalNoticeRules';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
@@ -96,7 +97,7 @@ export const ImportManifestPage: React.FC = () => {
     0
   );
   const noticesDispatchedCount = enrichedRecords.reduce(
-    (s, r) => s + (r.consignments || []).filter(c => c.arrivalNoticeSent).length,
+    (s, r) => s + (r.consignments || []).filter(c => isArrivalNoticeSentForHbl(c.hblNumber, arrivalNotices, c.arrivalNoticeSent)).length,
     0
   );
 
@@ -666,7 +667,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
 
                       <td className="p-3">
-                        {c.arrivalNoticeSent ? (
+                        {isArrivalNoticeSentForHbl(c.hblNumber, arrivalNotices, c.arrivalNoticeSent) ? (
                           <span className="text-emerald-400 font-semibold text-[11px] flex items-center gap-1">
                             <CheckCircle2 className="w-3.5 h-3.5" /> Sent via WhatsApp
                           </span>
@@ -688,7 +689,16 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-950 text-teal-300 border border-teal-800">
                             DO ISSUED
                           </span>
-                        ) : (
+                        ) : (() => {
+                          const doBlock = getIssueDoBlockReason(c, evaluateIgmConsignmentMatch(c, mbls, hbls));
+                          return doBlock ? (
+                            <span
+                              title={doBlock}
+                              className="inline-block max-w-[170px] text-[10px] leading-snug text-amber-300/90 text-right"
+                            >
+                              DO blocked: {doBlock}
+                            </span>
+                          ) : (
                           <button
                             onClick={() => {
                               setActiveView('delivery_orders');
@@ -698,7 +708,8 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                           >
                             Issue DO
                           </button>
-                        )}
+                          );
+                        })()}
                       </td>
                     </tr>
                   ))}

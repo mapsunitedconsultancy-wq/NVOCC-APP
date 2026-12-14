@@ -13,7 +13,10 @@ const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 function validDate(raw?: string): Date | null {
   if (!raw || !String(raw).trim()) return null;
   const d = parseStandardDate(raw);
-  return isNaN(d.getTime()) ? null : d;
+  if (!isNaN(d.getTime())) return d;
+  // Dates saved with a time and "IST" (e.g. "04 Dec 2026 10:15 IST") are still real dates
+  const withTime = parseCutoffDateTime(String(raw));
+  return withTime && !isNaN(withTime.getTime()) ? withTime : null;
 }
 
 /** % change from previous to current; null when there is no previous figure to compare with. */
@@ -45,21 +48,32 @@ function teuOf(s: Shipment): number {
   return (s.containers || []).reduce((acc, c) => acc + ((c.equipmentType || '').includes('40') ? 2 : 1), 0);
 }
 
+/** TEU of jobs created in ONE calendar month (month 0-11), split into FCL and LCL. Same rule for the card and the MoM %. */
+export function teuInMonth(shipments: Shipment[], year: number, month: number): { total: number; fcl: number; lcl: number } {
+  let total = 0;
+  let fcl = 0;
+  for (const s of shipments) {
+    const created = validDate(s.createdDate);
+    if (!created || created.getMonth() !== month || created.getFullYear() !== year) continue;
+    const t = teuOf(s);
+    total += t;
+    if (s.serviceType !== 'LCL') fcl += t;
+  }
+  return { total, fcl, lcl: Math.max(0, total - fcl) };
+}
+
+/** TEU of the CURRENT calendar month (IST) - used by the "TEU This Month" card. */
+export function teuThisMonth(shipments: Shipment[], today: Date = getToday()) {
+  return teuInMonth(shipments, today.getFullYear(), today.getMonth());
+}
+
 /** TEU of jobs created this calendar month compared with last calendar month. */
 export function teuGrowthMonthOnMonth(shipments: Shipment[], today: Date = getToday()): number | null {
   const cm = today.getMonth();
   const cy = today.getFullYear();
   const pm = (cm + 11) % 12;
   const py = cm === 0 ? cy - 1 : cy;
-  let cur = 0;
-  let prev = 0;
-  for (const s of shipments) {
-    const created = validDate(s.createdDate);
-    if (!created) continue;
-    if (created.getMonth() === cm && created.getFullYear() === cy) cur += teuOf(s);
-    else if (created.getMonth() === pm && created.getFullYear() === py) prev += teuOf(s);
-  }
-  return percentChange(cur, prev);
+  return percentChange(teuInMonth(shipments, cy, cm).total, teuInMonth(shipments, py, pm).total);
 }
 
 export interface RevenueMonth {
@@ -89,6 +103,17 @@ export function monthlyRevenueTrend(
     if (idx >= 0) buckets[idx].valueINR += computeJobPnl(s, invoices, vendorBills).totalRevenueINR || 0;
   }
   return buckets;
+}
+
+/** Revenue of the CURRENT calendar month (IST): the last bar of the trend chart. The revenue card uses this too. */
+export function currentMonthRevenue(
+  shipments: Shipment[],
+  invoices: Invoice[],
+  vendorBills: VendorBill[],
+  today: Date = getToday()
+): number {
+  const months = monthlyRevenueTrend(shipments, invoices, vendorBills, today, 6);
+  return months[months.length - 1]?.valueINR || 0;
 }
 
 /** Short Indian money label, e.g. 5,50,000 -> "5.5L". */

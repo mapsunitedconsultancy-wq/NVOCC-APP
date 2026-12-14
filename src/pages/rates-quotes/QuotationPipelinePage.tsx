@@ -1,3 +1,4 @@
+import { quoteHasBooking } from '../../lib/quoteBooking';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -78,6 +79,7 @@ const STAGES: Array<SalesQuotation['stage']> = [
 export const QuotationPipelinePage: React.FC = () => {
   const {
     salesQuotations,
+    shipments,
     addSalesQuotation,
     updateSalesQuotation,
     setActiveView,
@@ -868,7 +870,7 @@ export const QuotationPipelinePage: React.FC = () => {
                 >
                   <Printer className="w-3.5 h-3.5 shrink-0" /> <span>Generate Quote PDF</span>
                 </button>
-                {detailQuote.stage === 'Won' && (
+                {detailQuote.stage === 'Won' && !quoteHasBooking(detailQuote, shipments) && (
                   <button
                     type="button"
                     disabled={expired}
@@ -1319,7 +1321,7 @@ export const QuotationPipelinePage: React.FC = () => {
                                       </button>
                                     </div>
                                   )}
-                                  {stage === 'Won' && (
+                                  {stage === 'Won' && !quoteHasBooking(quote, shipments) && (
                                     <button
                                       onClick={() => handleConvertToBooking(quote)}
                                       className="py-1 px-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-[10px] flex items-center gap-1 shadow-sm"

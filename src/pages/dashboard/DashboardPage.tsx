@@ -32,9 +32,10 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
+import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth } from '../../lib/dashboardMetrics';
+import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import {
   getTimeOfDayGreeting,
@@ -110,18 +111,15 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     activeContainersCount: activeBoxesCount,
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
+  // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
+  const containerRisk = countContainerRisk(buildActiveFleetContainers(activeShipmentsList, managedContainers), shipments);
   const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
   const receivables = summarizeReceivables(invoices);
   const pendingInvoices = receivables.openInvoices;
   const pendingInvoicesTotal = receivables.openTotal;
-  const totalTeu = shipments.reduce((acc, s) => {
-    return acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0);
-  }, 0);
-  const fclTeu = shipments
-    .filter(s => s.serviceType !== 'LCL')
-    .reduce((acc, s) => acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0), 0);
-  const lclTeu = Math.max(0, totalTeu - fclTeu);
+  // Current calendar month only (IST), same rule as the MoM % next to it
+  const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
 
   // Filtered live feed
   const filteredFeed = shipments.filter(s => {
@@ -137,6 +135,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   const displayedFeed = showAllFeed ? filteredFeed : filteredFeed.slice(0, 4);
 
+  // The revenue card and the trend chart's last bar both come from monthlyRevenueTrend (one calculation)
+  const monthRevenue = currentMonthRevenue(shipments, invoices, vendorBills);
   const revenueTrendBars = (() => {
     const months = monthlyRevenueTrend(shipments, invoices, vendorBills);
     const maxVal = Math.max(...months.map(m => m.valueINR), 0);
@@ -200,8 +200,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         }
       });
 
-    // Fallback to active Sailings if no pre-sail shipment cutoffs match
-    if (candidates.length === 0) {
+    // Fallback to active Sailings if no upcoming shipment cutoffs match
+    if (pickUpcomingCutoffs(candidates).length === 0) {
       sailings
         .filter(sal => sal.status !== 'CLOSED' && sal.status !== 'SAILED')
         .forEach(sal => {
@@ -230,9 +230,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         });
     }
 
-    const upcoming = candidates.filter(c => !c.isPast).sort((a, b) => a.diffMs - b.diffMs);
-    const past = candidates.filter(c => c.isPast).sort((a, b) => b.diffMs - a.diffMs);
-    return [...upcoming, ...past].slice(0, 3);
+    return pickUpcomingCutoffs(candidates, 3);
   })();
 
   // Top lanes volume derived from live shipments
@@ -638,7 +636,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           {canViewFinance && (
             <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono">
               <span className="text-amber-400 font-semibold">
-                {managedContainers.filter(c => c.riskLevel === 'Overdue' || c.riskLevel === 'Critical').length} Critical/Overdue
+                {containerRisk.urgent} Urgent
+              </span>
+              <span className="text-rose-400 font-semibold">
+                {containerRisk.overdue} Overdue
               </span>
             </div>
           )}
@@ -679,7 +680,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6] break-words">
-              {formatINR(totalRevenue)}
+              {formatINR(monthRevenue)}
             </span>
           </div>
           <div className="mt-1 w-full bg-[#16263F] h-1.5 rounded-full overflow-hidden">
@@ -1008,6 +1009,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
 
             <div className="space-y-2.5">
+              {next3Cutoffs.length === 0 && (
+                <p className="text-[11px] text-[#A8A299] py-2">No upcoming cutoffs</p>
+              )}
               {next3Cutoffs.map((item, idx) => (
                 <div
                   key={idx}

@@ -1,3 +1,4 @@
+import { DEMO_TENANT_KEY, workspaceOwnerForUser } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { User, UserRole } from '../types';
 import { validateGSTIN, validatePAN, validatePhoneIN, validateEmail, normalizePhoneIN } from '../utils/validators';
@@ -501,10 +502,19 @@ export async function saveFirmDetails(
     gstin: firm.gstin.trim().toUpperCase(),
     phone: phoneCheck.normalized || firmPhone,
   };
-  // Every NEW sign-up gets its own private tenant id. Existing accounts (no stagedReg) keep theirs unchanged.
-  if (stagedReg && !(normalizedPayload as any).tenantId) {
-    (normalizedPayload as any).tenantId =
-      typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : undefined;
+  // Every NEW sign-up owns its own private company. Its tenant id is its own sign-in id (same key the app has
+  // used since the moment it signed up), unless one is already saved. Older accounts keep theirs unchanged.
+  let signedInUser: any = null;
+  if (isSupabaseConfigured && supabase) {
+    try { signedInUser = (await supabase.auth.getUser()).data?.user || null; } catch {}
+  }
+  if (!(normalizedPayload as any).tenantId) {
+    const ownerKey = signedInUser ? workspaceOwnerForUser(signedInUser) : '';
+    if (ownerKey && ownerKey !== DEMO_TENANT_KEY) {
+      (normalizedPayload as any).tenantId = ownerKey;
+    } else if (stagedReg && typeof crypto !== 'undefined' && 'randomUUID' in crypto) {
+      (normalizedPayload as any).tenantId = crypto.randomUUID();
+    }
   }
 
   try {
@@ -514,6 +524,7 @@ export async function saveFirmDetails(
         await supabase.auth.updateUser({
           data: {
             firm: normalizedPayload,
+            ...((normalizedPayload as any).tenantId ? { tenantId: (normalizedPayload as any).tenantId } : {}),
             onboardingCompleted: true, // EXPLICITLY MARKED COMPLETE ONLY HERE AT STEP 4
             full_name: userMetadata?.fullName || stagedReg?.fullName,
             phone: normalizedPayload.phone,
@@ -584,7 +595,14 @@ export async function syncUserToDatabase(
 
     // 1. Identify target tenant ID (lookup existing tenant or fallback to DEFAULT_TENANT_ID)
     let activeTenantId = DEFAULT_TENANT_ID;
-    const ownTenantId: string | undefined = typeof firm?.tenantId === 'string' && firm.tenantId ? firm.tenantId : undefined;
+    // A new sign-up always has its own company, even before the firm form is filled (never the first/demo company).
+    const ownerKey = workspaceOwnerForUser(user);
+    const ownTenantId: string | undefined =
+      typeof firm?.tenantId === 'string' && firm.tenantId
+        ? firm.tenantId
+        : ownerKey !== DEMO_TENANT_KEY
+        ? ownerKey
+        : undefined;
 
     // New sign-up with its own tenant id: create ONLY its own tenant row. Never read or change another tenant's row.
     if (ownTenantId) {

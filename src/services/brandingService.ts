@@ -1,3 +1,4 @@
+import { DEMO_TENANT_KEY, getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured, persistAuthSession, readStoredAuthSession } from './supabase';
 import { processImageFile } from '../utils/imageUtils';
 
@@ -258,10 +259,11 @@ export function readFirmIdentityBackup(): Record<string, any> | null {
 export async function readFirmIdentityFromTenants(): Promise<Record<string, any> | null> {
   if (!isSupabaseConfigured || !supabase) return null;
   try {
-    const { data: tenants, error } = await supabase
-      .from('tenants')
-      .select('legal_name, trade_name, gstin, pan, iec, updated_at')
-      .limit(1);
+    // A new sign-up has its own company row; only the old shared (demo) workspace reads the first row.
+    const owner = getStoredWorkspaceOwner();
+    let query = supabase.from('tenants').select('legal_name, trade_name, gstin, pan, iec, updated_at');
+    if (owner !== DEMO_TENANT_KEY) query = query.eq('id', owner);
+    const { data: tenants, error } = await query.limit(1);
     if (error || !tenants || tenants.length === 0) return null;
     const t = tenants[0] as any;
     if (!t.legal_name && !t.trade_name) return null;
@@ -307,7 +309,10 @@ export async function saveFirmIdentityToSupabase(firmPatch: Record<string, any>)
 
     let tenantUpdated = false;
     try {
-      const { data: tenants } = await supabase.from('tenants').select('id').limit(1);
+      const owner = getStoredWorkspaceOwner();
+      let tenantQuery = supabase.from('tenants').select('id');
+      if (owner !== DEMO_TENANT_KEY) tenantQuery = tenantQuery.eq('id', owner);
+      const { data: tenants } = await tenantQuery.limit(1);
       if (tenants && tenants.length > 0) {
         const { error: tenantError } = await supabase
           .from('tenants')

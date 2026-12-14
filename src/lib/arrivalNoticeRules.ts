@@ -38,3 +38,32 @@ export function isImportJobForNotice(
   if (job.direction) return job.direction === 'IMPORT';
   return job.jobType === 'Import';
 }
+
+/**
+ * Why "Issue DO" must NOT be offered on an IGM line. Returns null when the line is fine.
+ * A line is blocked when its MBL / HBL / container do not match the records, or when the importer's IEC is missing / not verified.
+ */
+export function getIssueDoBlockReason(
+  line: { isIecVerified?: boolean; consigneeIec?: string },
+  matchResult: { matched: boolean; reason: string }
+): string | null {
+  if (!matchResult.matched) return `Line does not match: ${matchResult.reason}`;
+  if (!line.isIecVerified || !(line.consigneeIec || '').trim()) return 'Importer IEC is missing or not verified';
+  return null;
+}
+
+/**
+ * ONE answer to "has the arrival notice for this HBL been sent?", used by the IGM page AND the Arrival Notices page.
+ * The Arrival Notice record is the source of truth (its status). Only when no notice record exists yet for the HBL
+ * do we fall back to the "sent" flag saved on the IGM line.
+ */
+export function isArrivalNoticeSentForHbl(
+  hblNumber: string,
+  notices: Array<{ hblNumber: string; status: string }>,
+  igmLineSentFlag?: boolean
+): boolean {
+  const key = (hblNumber || '').trim().toUpperCase();
+  const notice = notices.find(n => (n.hblNumber || '').trim().toUpperCase() === key);
+  if (notice) return notice.status === 'SENT' || notice.status === 'ACKNOWLEDGED';
+  return Boolean(igmLineSentFlag);
+}
