@@ -13,7 +13,10 @@ const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Se
 function validDate(raw?: string): Date | null {
   if (!raw || !String(raw).trim()) return null;
   const d = parseStandardDate(raw);
-  return isNaN(d.getTime()) ? null : d;
+  if (!isNaN(d.getTime())) return d;
+  // Dates saved with a time and "IST" (e.g. "04 Dec 2026 10:15 IST") are still real dates
+  const withTime = parseCutoffDateTime(String(raw));
+  return withTime && !isNaN(withTime.getTime()) ? withTime : null;
 }
 
 /** % change from previous to current; null when there is no previous figure to compare with. */
@@ -89,6 +92,17 @@ export function monthlyRevenueTrend(
     if (idx >= 0) buckets[idx].valueINR += computeJobPnl(s, invoices, vendorBills).totalRevenueINR || 0;
   }
   return buckets;
+}
+
+/** Revenue of the CURRENT calendar month (IST): the last bar of the trend chart. The revenue card uses this too. */
+export function currentMonthRevenue(
+  shipments: Shipment[],
+  invoices: Invoice[],
+  vendorBills: VendorBill[],
+  today: Date = getToday()
+): number {
+  const months = monthlyRevenueTrend(shipments, invoices, vendorBills, today, 6);
+  return months[months.length - 1]?.valueINR || 0;
 }
 
 /** Short Indian money label, e.g. 5,50,000 -> "5.5L". */

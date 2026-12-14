@@ -32,7 +32,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
+import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -140,6 +140,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   const displayedFeed = showAllFeed ? filteredFeed : filteredFeed.slice(0, 4);
 
+  // The revenue card and the trend chart's last bar both come from monthlyRevenueTrend (one calculation)
+  const monthRevenue = currentMonthRevenue(shipments, invoices, vendorBills);
   const revenueTrendBars = (() => {
     const months = monthlyRevenueTrend(shipments, invoices, vendorBills);
     const maxVal = Math.max(...months.map(m => m.valueINR), 0);
@@ -685,7 +687,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6] break-words">
-              {formatINR(totalRevenue)}
+              {formatINR(monthRevenue)}
             </span>
           </div>
           <div className="mt-1 w-full bg-[#16263F] h-1.5 rounded-full overflow-hidden">
