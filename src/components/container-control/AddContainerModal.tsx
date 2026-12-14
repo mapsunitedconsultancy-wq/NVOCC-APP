@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { validateISO6346 } from '../../utils/formatters';
 import { findActiveContainerConflicts, validateContainerLoadCapacity } from '../../lib/iso6346';
 import { CFS_TARIFF_MASTER } from '../../data/container-control';
+import { computeDnD } from '../../lib/ddTariffs';
 import { X, Boxes, ShieldCheck, AlertCircle, Plus, Check } from 'lucide-react';
 
 interface AddContainerModalProps {
@@ -14,9 +15,9 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
   const { shipments, mbls, addContainer, showToast } = useApp();
 
   const [containerNumber, setContainerNumber] = useState('');
-  const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
+  const [selectedShipmentId, setSelectedShipmentId] = useState('');
   const [shipperName, setShipperName] = useState('');
-  const [carrierName, setCarrierName] = useState('Maersk Line');
+  const [carrierName, setCarrierName] = useState('');
   const [equipmentType, setEquipmentType] = useState<any>("40'HC");
   const [cargoType, setCargoType] = useState<any>('General Cargo');
   const [direction, setDirection] = useState<'Import' | 'Export'>('Import');
@@ -28,6 +29,19 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
 
   if (!isOpen) return null;
 
+  // Only jobs of the signed-in company are offered (the app only holds this company's jobs); the user must pick one
+  const selectableJobs = shipments.filter(s => s.status !== 'cancelled');
+  const handlePickJob = (jobId: string) => {
+    setSelectedShipmentId(jobId);
+    const job = shipments.find(s => s.id === jobId);
+    if (!job) return;
+    // Everything below comes from the chosen job's own settings (still editable)
+    setShipperName(job.shipperName || '');
+    setCarrierName(job.carrierName || '');
+    setDirection(job.jobType === 'Import' ? 'Import' : 'Export');
+    setFreeTimeDays(computeDnD(job.id, { shipments: [job] }).freeDays);
+  };
+
   const isoValidation = validateISO6346(containerNumber);
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -35,6 +49,10 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
 
     if (!selectedShipmentId.trim() || !shipperName.trim()) {
       showToast('error', 'Required Fields Missing', 'Linked Shipment and Shipper Name are required.');
+      return;
+    }
+    if (!selectableJobs.some(j => j.id === selectedShipmentId)) {
+      showToast('error', 'Pick one of your jobs', 'The container can only be linked to a job of your own company.');
       return;
     }
     if (!isoValidation.isValid) {
@@ -58,9 +76,9 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
       containerNumber: containerNumber.trim().toUpperCase(),
       shipmentId: selectedShipmentId,
       shipperName,
-      consigneeName: 'Overseas Consignee',
+      consigneeName: shipments.find(j => j.id === selectedShipmentId)?.consigneeName || '',
       carrierName,
-      carrierScac: carrierName.slice(0, 4).toUpperCase(),
+      carrierScac: shipments.find(j => j.id === selectedShipmentId)?.carrierScac || carrierName.slice(0, 4).toUpperCase(),
       equipmentType,
       cargoType,
       sealNumber,
@@ -126,6 +144,23 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
                 <span>Owner: <strong>{isoValidation.ownerCode}</strong> • Category: <strong>{isoValidation.equipmentCategory}</strong> • Serial: <strong>{isoValidation.serialNumber}</strong> • Check: <strong>{isoValidation.checkDigit}</strong></span>
               </div>
             )}
+          </div>
+
+          <div>
+            <label className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block mb-1">
+              Linked Job (required):
+            </label>
+            <select
+              value={selectedShipmentId}
+              onChange={e => handlePickJob(e.target.value)}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-semibold text-[#F4EFE6]"
+              required
+            >
+              <option value="">{selectableJobs.length === 0 ? 'No jobs yet - create a job first' : 'Select a job...'}</option>
+              {selectableJobs.map(j => (
+                <option key={j.id} value={j.id}>{j.id} - {j.shipperName || 'No shipper'}</option>
+              ))}
+            </select>
           </div>
 
           <div className="grid grid-cols-2 gap-3">

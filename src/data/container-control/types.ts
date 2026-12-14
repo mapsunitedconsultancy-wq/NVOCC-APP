@@ -73,6 +73,8 @@ export interface ManagedContainer {
   stageHistory: StageHistoryItem[];
   daysAtStage: number;
   freeTimeDays: number;
+  /** True when the free days were chosen by the user for this box; they then win over the carrier tariff */
+  freeTimeDaysManual?: boolean;
   freeTimeStart: string;
   freeTimeEnd: string;
   freeTimeHoursRemaining: number;

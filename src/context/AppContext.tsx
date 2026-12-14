@@ -1840,54 +1840,74 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Container Max Payload Exceeded', cap.error);
       return;
     }
+    // The container must belong to a job of THIS company (the list only ever holds this company's jobs)
+    const linkedJob = shipments.find(s => s.id === containerData.shipmentId);
+    if (!linkedJob) {
+      showToast('error', 'Pick a job', 'Choose one of your own jobs to link this container to.');
+      return;
+    }
     const newId = `cntr-manual-${Date.now()}`;
     const nowDate = getSystemDate();
     const nowLocalStr = formatLocalDateTimeISO(nowDate).replace('T', ' ');
-    const freeDays = containerData.freeTimeDays || 7;
+    // Free days come from what the user set for this box (pre-filled from the job / line settings)
+    const freeDays = Number(containerData.freeTimeDays) > 0 ? Number(containerData.freeTimeDays) : computeDnD(linkedJob.id, { shipments: [linkedJob] }).freeDays;
     const freeEndLocalStr = formatLocalDateTimeISO(addDays(nowDate, freeDays)).replace('T', ' ');
     const newCntr: ManagedContainer = {
       id: newId,
       containerNumber: cleanNo,
-      shipmentId: containerData.shipmentId || 'MAPS-MANUAL',
-      shipperName: containerData.shipperName || 'Direct Shipper',
-      consigneeName: containerData.consigneeName || 'Direct Consignee',
-      carrierName: containerData.carrierName || 'Maersk Line',
-      carrierScac: containerData.carrierScac || 'MSKU',
+      shipmentId: linkedJob.id,
+      shipperName: containerData.shipperName || linkedJob.shipperName || '',
+      consigneeName: containerData.consigneeName || linkedJob.consigneeName || '',
+      carrierName: containerData.carrierName || linkedJob.carrierName || '',
+      carrierScac: containerData.carrierScac || linkedJob.carrierScac || '',
       equipmentType: containerData.equipmentType || "40'HC",
       cargoType: containerData.cargoType || 'General Cargo',
-      sealNumber: containerData.sealNumber || `SEAL-${Math.floor(100000 + Math.random() * 900000)}`,
+      sealNumber: containerData.sealNumber || '',
       direction: containerData.direction || 'Import',
       currentStage: containerData.currentStage || 'AT CFS',
       stageHistory: [
         {
           stage: containerData.currentStage || 'AT CFS',
           timestamp: nowLocalStr,
-          location: containerData.cfsName || 'Allcargo Logistics CFS, Mundra',
+          location: containerData.cfsName || '',
           updatedBy: currentUser.name
         }
       ],
       daysAtStage: 1,
       freeTimeDays: freeDays,
+      freeTimeDaysManual: true,
       freeTimeStart: nowLocalStr,
       freeTimeEnd: freeEndLocalStr,
       freeTimeHoursRemaining: freeDays * 24,
       riskLevel: 'Safe',
-      demurragePerDayINR: 7515,
-      detentionPerDayINR: 4175,
+      demurragePerDayINR: 0,
+      detentionPerDayINR: 0,
       totalDemurrageAccruedINR: 0,
-      cfsName: containerData.cfsName || 'Allcargo Logistics CFS, Mundra',
-      cfsLocation: containerData.cfsLocation || 'Mundra Port, SEZ Zone',
+      cfsName: containerData.cfsName || '',
+      cfsLocation: containerData.cfsLocation || '',
       cfsEntryDate: nowLocalStr,
       cfsDays: 1,
-      cfsChargesAccruedINR: 11200,
-      cfsChargesBreakdown: { groundRent: 300, handling: 5500, documentation: 850, forklift: 2400, weighment: 550, specialSurcharges: 0, subtotal: 9600, gst18: 1728, total: 11328 },
+      // Day 1 is inside the free days, so no storage / handling charge has accrued yet
+      cfsChargesAccruedINR: 0,
+      cfsChargesBreakdown: { groundRent: 0, handling: 0, documentation: 0, forklift: 0, weighment: 0, specialSurcharges: 0, subtotal: 0, gst18: 0, total: 0 },
       publicTrackingToken: `cct-${containerData.containerNumber}-${Date.now()}`,
       qrCodeUrl: `/ccontrol/${containerData.containerNumber}`,
       alertsSent: [],
-      grossWeightKg: containerData.grossWeightKg || 25000,
-      vgmWeightKg: containerData.vgmWeightKg || 25000,
-      ...containerData
+      grossWeightKg: containerData.grossWeightKg || 0,
+      vgmWeightKg: containerData.vgmWeightKg || 0,
+      ...containerData,
     };
+    newCntr.freeTimeDays = freeDays;
+    newCntr.freeTimeDaysManual = true;
+    // Rates / risk straight from the one D&D calculation
+    {
+      const dd = computeDnD(linkedJob.id, { shipments, managedContainers: [newCntr] });
+      newCntr.demurragePerDayINR = dd.currentDailyRateINR;
+      newCntr.detentionPerDayINR = dd.currentDailyRateINR;
+      newCntr.riskLevel = dd.riskLevel;
+      newCntr.freeTimeHoursRemaining = dd.hoursRemaining;
+      newCntr.totalDemurrageAccruedINR = dd.accruedChargesINR;
+    }
 
     setManagedContainers(prev => [newCntr, ...prev]);
     addAuditLog('REGISTER_CONTAINER', 'Container Control', newCntr.containerNumber, `Registered container ${newCntr.containerNumber}`);
