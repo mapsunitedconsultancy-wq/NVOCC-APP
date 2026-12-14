@@ -32,7 +32,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
+import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -118,13 +118,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const receivables = summarizeReceivables(invoices);
   const pendingInvoices = receivables.openInvoices;
   const pendingInvoicesTotal = receivables.openTotal;
-  const totalTeu = shipments.reduce((acc, s) => {
-    return acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0);
-  }, 0);
-  const fclTeu = shipments
-    .filter(s => s.serviceType !== 'LCL')
-    .reduce((acc, s) => acc + s.containers.reduce((cntrAcc, c) => cntrAcc + (c.equipmentType.includes('40') ? 2 : 1), 0), 0);
-  const lclTeu = Math.max(0, totalTeu - fclTeu);
+  // Current calendar month only (IST), same rule as the MoM % next to it
+  const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
 
   // Filtered live feed
   const filteredFeed = shipments.filter(s => {
