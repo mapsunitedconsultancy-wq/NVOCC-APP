@@ -501,6 +501,11 @@ export async function saveFirmDetails(
     gstin: firm.gstin.trim().toUpperCase(),
     phone: phoneCheck.normalized || firmPhone,
   };
+  // Every NEW sign-up gets its own private tenant id. Existing accounts (no stagedReg) keep theirs unchanged.
+  if (stagedReg && !(normalizedPayload as any).tenantId) {
+    (normalizedPayload as any).tenantId =
+      typeof crypto !== 'undefined' && 'randomUUID' in crypto ? crypto.randomUUID() : undefined;
+  }
 
   try {
     // 1. Update user auth metadata with firm details and completed status
@@ -579,10 +584,36 @@ export async function syncUserToDatabase(
 
     // 1. Identify target tenant ID (lookup existing tenant or fallback to DEFAULT_TENANT_ID)
     let activeTenantId = DEFAULT_TENANT_ID;
-    const { data: existingTenants, error: tenantQueryErr } = await supabase
-      .from('tenants')
-      .select('id, code')
-      .limit(1);
+    const ownTenantId: string | undefined = typeof firm?.tenantId === 'string' && firm.tenantId ? firm.tenantId : undefined;
+
+    // New sign-up with its own tenant id: create ONLY its own tenant row. Never read or change another tenant's row.
+    if (ownTenantId) {
+      activeTenantId = ownTenantId;
+      const { error: ownTenantErr } = await supabase.from('tenants').upsert(
+        {
+          id: ownTenantId,
+          code: `${(cleanTradeName || cleanLegalName || 'MAPS').replace(/[^A-Za-z0-9]/g, '').slice(0, 8).toUpperCase() || 'MAPS'}-${ownTenantId.slice(0, 6).toUpperCase()}`,
+          legal_name: cleanLegalName,
+          trade_name: cleanTradeName,
+          gstin: firm?.gstin || null,
+          pan: firm?.pan || (firm?.gstin ? firm.gstin.slice(2, 12) : null),
+          iec: firm?.iec || null,
+          base_currency: 'INR',
+          is_active: true,
+        },
+        { onConflict: 'id' }
+      );
+      if (ownTenantErr) {
+        console.warn('Own tenant upsert notice:', ownTenantErr.message);
+      }
+    }
+
+    const { data: existingTenants, error: tenantQueryErr } = ownTenantId
+      ? { data: null as any, error: null as any }
+      : await supabase
+          .from('tenants')
+          .select('id, code')
+          .limit(1);
 
     if (tenantQueryErr) {
       console.warn('Tenants query notice:', tenantQueryErr.message);
@@ -608,7 +639,7 @@ export async function syncUserToDatabase(
           console.warn('Tenant update notice:', updateTenantErr.message);
         }
       }
-    } else {
+    } else if (!ownTenantId) {
       // Create primary tenant
       const tenantCode = (cleanTradeName || cleanLegalName || 'MAPS')
         .replace(/[^A-Za-z0-9]/g, '')
@@ -621,9 +652,9 @@ export async function syncUserToDatabase(
           code: tenantCode,
           legal_name: cleanLegalName,
           trade_name: cleanTradeName,
-          gstin: firm?.gstin || '24AARCM6698J1ZK',
-          pan: firm?.pan || (firm?.gstin ? firm.gstin.slice(2, 12) : 'AARCM6698J'),
-          iec: firm?.iec || 'AARCM6698J',
+          gstin: firm?.gstin || null,
+          pan: firm?.pan || (firm?.gstin ? firm.gstin.slice(2, 12) : null),
+          iec: firm?.iec || null,
           base_currency: 'INR',
           is_active: true,
         },

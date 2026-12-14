@@ -1,4 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import { isNewTenantWorkspace, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
   UserRole,
@@ -411,6 +412,10 @@ interface AppContextType {
 const AppContext = createContext<AppContextType | undefined>(undefined);
 
 export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
+  // New (non-demo) tenants must start completely empty: built-in sample records are only for the INMUN1 demo workspace.
+  const NEW_TENANT = isNewTenantWorkspace();
+  const seed = <T,>(demoRecords: T[]): T[] => (NEW_TENANT ? [] : demoRecords);
+
   // Theme state for dashboard workspace (persisted per workstation)
   const [theme, setTheme] = useState<'dark' | 'light'>(() => {
     return (localStorage.getItem('maps_theme') as 'dark' | 'light') || 'dark';
@@ -457,7 +462,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const savedUsers = localStorage.getItem('maps_users_v1');
       if (savedUsers) return JSON.parse(savedUsers);
     } catch {}
-    return MOCK_USERS;
+    return NEW_TENANT ? [] : MOCK_USERS;
   });
 
   useEffect(() => {
@@ -550,7 +555,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     } catch {}
     return typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true'
-      ? MOCK_AUDIT_LOGS
+      ? seed(MOCK_AUDIT_LOGS)
       : [];
   });
 
@@ -568,7 +573,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (val.startsWith('data:image')) return '[image]';
         return val.length > 48 ? `${val.slice(0, 45)}...` : val;
       }
-      if (Array.isArray(val)) return `[${val.length} items]`;
+      if (Array.isArray(val)) {
+        // Bank accounts (or any list of records): show what is inside, with account numbers masked to the last 4 digits
+        if (val.length > 0 && typeof val[0] === 'object') {
+          const parts = val.map((it: any) => {
+            if (it && it.bankName !== undefined) {
+              const acct = String(it.accountNumber || '');
+              return `${it.bankName || 'Bank'} ****${acct.slice(-4)}${it.isPrimary ? ' (primary)' : ''} ${it.ifsc || ''}`.trim();
+            }
+            return String(it?.name || it?.code || it?.id || '[record]');
+          });
+          const joined = parts.join('; ');
+          return joined.length > 160 ? `${joined.slice(0, 157)}...` : joined;
+        }
+        return `[${val.length} items]`;
+      }
       if (typeof val === 'object') return JSON.stringify(val).slice(0, 48);
       return String(val);
     };
@@ -587,6 +606,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
   };
 
+  // Short readable snapshot of a record, stored as the "old value" when something is deleted
+  const snapshotForAudit = (rec: any): string | undefined => {
+    if (!rec) return undefined;
+    const parts: string[] = [];
+    for (const [k, v] of Object.entries(rec)) {
+      if (v === null || v === undefined || v === '' || typeof v === 'object') continue;
+      if (typeof v === 'string' && v.startsWith('data:')) continue;
+      parts.push(`${k}: ${String(v).slice(0, 40)}`);
+      if (parts.length >= 10) break;
+    }
+    return parts.join(' | ') || undefined;
+  };
+
   const addAuditLog = useCallback((action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string) => {
     const formatted = formatSystemTimestamp();
     const item: AuditLogItem = {
@@ -602,7 +634,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setAuditLogs(prev => [item, ...prev]);
     writeAuditLogToSupabase({
-      tenantId: (firmDetailsRef.current as any)?.tenantId || 'INMUN1',
+      tenantId: resolveTenantKey(firmDetailsRef.current as any),
       userId: currentUser?.id,
       userName: item.user,
       userRole: currentUser?.role,
@@ -614,6 +646,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       newValue,
     }).catch(() => {});
   }, [currentUser?.name, currentUser?.id, currentUser?.role]);
+
+  // A new tenant's team list starts with only the owner who signed up (never the demo staff)
+  useEffect(() => {
+    if (!NEW_TENANT || !isAuthenticated) return;
+    if (!currentUser?.email || /@mapsfreight\.com$/i.test(currentUser.email)) return;
+    setUsers(prev => (prev.some(u => u.email === currentUser.email) ? prev : [currentUser, ...prev]));
+  }, [NEW_TENANT, isAuthenticated, currentUser?.email]);
 
   // ══════════════════════════════════════════════════════════════════════════
   // ROUTING & BROWSER URL SYNCHRONIZATION (HTML5 History API)
@@ -882,7 +921,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       onboardingCompleted: true,
     };
     setUsers(prev => [newUser, ...prev]);
-    addAuditLog('Added Staff User', 'Tenant Settings', newUser.email, `Invited ${newUser.name} as ${newUser.role} (${newUser.branch || 'Mundra HQ'})`);
+    addAuditLog('Added Staff User', 'Tenant Settings', newUser.email, `Invited ${newUser.name} as ${newUser.role} (${newUser.branch || 'Mundra HQ'})`, undefined, `role: ${newUser.role} | name: ${newUser.name}`);
     showToast('success', 'Team Member Added', `${newUser.name} (${newUser.role}) can now be assigned.`);
   };
 
@@ -897,7 +936,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addChargeMasterItem = (item: Omit<ChargeMasterItem, 'id'>) => {
     const next: ChargeMasterItem = { ...item, id: `cm-${Date.now()}` };
     setChargeMaster(prev => [...prev, next]);
-    addAuditLog('Added Charge Code', 'Charge Master', next.code, `${next.name} (SAC ${next.sacCode}, GST ${next.gstRate}%)`);
+    addAuditLog('Added Charge Code', 'Charge Master', next.code, `${next.name} (SAC ${next.sacCode}, GST ${next.gstRate}%)`, undefined, snapshotForAudit(next));
     showToast('success', 'Charge Head Added', `${next.code} (${next.sacCode}) ready for Shipments & Invoicing.`);
   };
 
@@ -910,7 +949,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteChargeMasterItem = (id: string) => {
+    const existing = chargeMaster.find(c => c.id === id);
     setChargeMaster(prev => prev.filter(c => c.id !== id));
+    addAuditLog('Deleted Charge Code', 'Charge Master', existing?.code || id, 'Removed charge head from Charge Master', snapshotForAudit(existing), 'deleted');
     showToast('warning', 'Charge Head Removed', 'Deleted from Charge Master.');
   };
 
@@ -1221,6 +1262,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
         applyFirmAndBrandingFromAuthUser(authUser);
+        reconcileWorkspaceOwner(authUser);
       }
     } else {
       persistAuthSession(null);
@@ -1324,6 +1366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
         applyFirmAndBrandingFromAuthUser(session.user);
+        if (reconcileWorkspaceOwner(session.user)) return;
         syncUserToDatabase(session.user, firmDetailsRef.current || session.user.user_metadata?.firm).catch(() => {});
       }
     };
@@ -1349,6 +1392,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .then((tenantFirm) => {
               if (!isMounted || !tenantFirm) return;
               const current = firmDetailsRef.current;
+              // A tenant with its own id already carries its own firm profile: never copy the shared first tenant row into it
+              if ((current as any)?.tenantId) return;
               const hasLocalSave = Boolean((current as any)?.firmUpdatedAt) || !isDefaultFirmName(current.legalName) || !isDefaultFirmName(current.tradeName);
               if (hasLocalSave) return;
               const isTenantCustom = !isDefaultFirmName(tenantFirm.legalName) || !isDefaultFirmName(tenantFirm.tradeName);
@@ -1362,7 +1407,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             .catch(() => {});
 
           // Hydrate persisted multi-module workspace snapshot from Supabase when present
-          fetchWorkspaceSnapshotFromSupabase((firmDetailsRef.current as any)?.tenantId || 'INMUN1')
+          fetchWorkspaceSnapshotFromSupabase(resolveTenantKey(firmDetailsRef.current as any))
             .then((snap) => {
               if (!isMounted || !snap) return;
               if (Array.isArray(snap.shipments) && snap.shipments.length > 0) setShipments(snap.shipments);
@@ -1466,7 +1511,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Domain Datasets with local storage persistence fallback
   const [shipments, setShipments] = useState<Shipment[]>(() => {
     const local = localStorage.getItem('maps_shipments');
-    return local ? JSON.parse(local) : MOCK_SHIPMENTS;
+    return local ? JSON.parse(local) : seed(MOCK_SHIPMENTS);
   });
 
   const [hbls, setHbls] = useState<HBL[]>(() => {
@@ -1476,12 +1521,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           return JSON.parse(local);
         } catch {
-          return MOCK_HBLS;
+          return seed(MOCK_HBLS);
         }
       }
-      return [...MOCK_HBLS, ...PHASE3_SAILING_HBLS];
+      return [...seed(MOCK_HBLS), ...seed(PHASE3_SAILING_HBLS)];
     })();
-    const mergedRaw = [...(raw || []), ...PHASE3_SAILING_HBLS];
+    const mergedRaw = [...(raw || []), ...seed(PHASE3_SAILING_HBLS)];
     const seen = new Set<string>();
     return mergedRaw
       .filter((item: HBL) => {
@@ -1519,10 +1564,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           return true;
         });
       } catch {
-        return MOCK_MBLS;
+        return seed(MOCK_MBLS);
       }
     }
-    return MOCK_MBLS;
+    return seed(MOCK_MBLS);
   });
 
   const [invoices, setInvoices] = useState<Invoice[]>(() => {
@@ -1538,43 +1583,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
         return backfillInvoicesList(deduped);
       } catch {
-        return backfillInvoicesList(MOCK_INVOICES);
+        return backfillInvoicesList(seed(MOCK_INVOICES));
       }
     }
-    return backfillInvoicesList(MOCK_INVOICES);
+    return backfillInvoicesList(seed(MOCK_INVOICES));
   });
 
   const [parties, setParties] = useState<Party[]>(() => {
     const local = localStorage.getItem('maps_parties');
-    const base: Party[] = local ? JSON.parse(local) : MOCK_PARTIES;
+    const base: Party[] = local ? JSON.parse(local) : seed(MOCK_PARTIES);
     const existingIds = new Set(base.map(p => p.id));
-    const additions = EXTRA_PARTIES_B8.filter(ep => !existingIds.has(ep.id));
+    const additions = seed(EXTRA_PARTIES_B8).filter(ep => !existingIds.has(ep.id));
     return [...base, ...additions];
   });
 
   const [carrierRates, setCarrierRates] = useState<CarrierRate[]>(() => {
     const local = localStorage.getItem('maps_rates');
-    return local ? JSON.parse(local) : MOCK_CARRIER_RATES;
+    return local ? JSON.parse(local) : seed(MOCK_CARRIER_RATES);
   });
 
   const [quotations, setQuotations] = useState<Quotation[]>(() => {
     const local = localStorage.getItem('maps_quotes');
-    return local ? JSON.parse(local) : MOCK_QUOTATIONS;
+    return local ? JSON.parse(local) : seed(MOCK_QUOTATIONS);
   });
 
   const [agentTransactions, setAgentTransactions] = useState<AgentTransaction[]>(() => {
     const local = localStorage.getItem('maps_agent_tx');
-    return local ? JSON.parse(local) : MOCK_AGENT_TRANSACTIONS;
+    return local ? JSON.parse(local) : seed(MOCK_AGENT_TRANSACTIONS);
   });
 
   const [documents, setDocuments] = useState<DocumentItem[]>(() => {
     const local = localStorage.getItem('maps_docs');
-    return local ? JSON.parse(local) : MOCK_DOCUMENTS;
+    return local ? JSON.parse(local) : seed(MOCK_DOCUMENTS);
   });
 
   const [communications, setCommunications] = useState<CommunicationMessage[]>(() => {
     const local = localStorage.getItem('maps_comms');
-    return local ? JSON.parse(local) : MOCK_COMMUNICATIONS;
+    return local ? JSON.parse(local) : seed(MOCK_COMMUNICATIONS);
   });
 
   // Container Control State (Module 16) — always re-evaluate live via single canonical computeDnD
@@ -1601,15 +1646,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
     } catch {}
-    return MOCK_MANAGED_CONTAINERS;
+    return seed(MOCK_MANAGED_CONTAINERS);
   });
 
   const [containerControlInvoices, setContainerControlInvoices] = useState<ContainerControlInvoice[]>(() => {
     const local = localStorage.getItem('maps_cc_invoices');
-    return local ? JSON.parse(local) : MOCK_CONTAINER_CONTROL_INVOICES;
+    return local ? JSON.parse(local) : seed(MOCK_CONTAINER_CONTROL_INVOICES);
   });
 
-  const [customerLedgers, setCustomerLedgers] = useState<CustomerLedger[]>(MOCK_CUSTOMER_LEDGERS);
+  const [customerLedgers, setCustomerLedgers] = useState<CustomerLedger[]>(seed(MOCK_CUSTOMER_LEDGERS));
 
   useEffect(() => {
     localStorage.setItem('maps_managed_containers_v2', JSON.stringify(managedContainers));
@@ -1622,7 +1667,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Delivery Orders, SRRs, Export Manifests State
   const [deliveryOrders, setDeliveryOrders] = useState<DeliveryOrderItem[]>(() => {
     const local = localStorage.getItem('maps_delivery_orders');
-    if (!local) return MOCK_DELIVERY_ORDERS;
+    if (!local) return seed(MOCK_DELIVERY_ORDERS);
     try {
       const parsed: DeliveryOrderItem[] = JSON.parse(local);
       const now = getSystemDate();
@@ -1638,18 +1683,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return item;
       });
     } catch {
-      return MOCK_DELIVERY_ORDERS;
+      return seed(MOCK_DELIVERY_ORDERS);
     }
   });
 
   const [srrs, setSrrs] = useState<SpecialRateRequest[]>(() => {
     const local = localStorage.getItem('maps_srrs');
-    return local ? JSON.parse(local) : MOCK_SRRS;
+    return local ? JSON.parse(local) : seed(MOCK_SRRS);
   });
 
   const [exportManifests, setExportManifests] = useState<ExportManifest[]>(() => {
     const local = localStorage.getItem('maps_manifests');
-    return local ? JSON.parse(local) : MOCK_EXPORT_MANIFESTS;
+    return local ? JSON.parse(local) : seed(MOCK_EXPORT_MANIFESTS);
   });
 
   useEffect(() => {
@@ -2087,8 +2132,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteShipment = (id: string) => {
+    const existing = shipments.find(s => s.id === id);
     setShipments(prev => prev.filter(s => s.id !== id));
-    addAuditLog('Deleted Shipment', 'Shipments', id, `Removed shipment from active registry`);
+    addAuditLog('Deleted Shipment', 'Shipments', id, `Removed shipment from active registry`, snapshotForAudit(existing), 'deleted');
     showToast('warning', `Shipment ${id} Deleted`, 'Shipment record deleted.');
   };
 
@@ -2238,8 +2284,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteMBL = (id: string) => {
+    const existing = mbls.find(m => m.id === id);
     setMbls(prev => prev.filter(m => m.id !== id));
-    addAuditLog('Deleted MBL', 'MBL', id, 'Deleted carrier MBL record');
+    addAuditLog('Deleted MBL', 'MBL', id, 'Deleted carrier MBL record', snapshotForAudit(existing), 'deleted');
     showToast('warning', `MBL ${id} Removed`, 'Record deleted from carrier ledger.');
   };
 
@@ -2710,7 +2757,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : p
       )
     );
-    syncPartyToSupabase((firmDetailsRef.current as any)?.tenantId || 'INMUN1', { ...duplicate, deleted_at: archivedAt }).catch(() => {});
+    syncPartyToSupabase(resolveTenantKey(firmDetailsRef.current as any), { ...duplicate, deleted_at: archivedAt }).catch(() => {});
 
     addAuditLog(
       'Merged Parties',
@@ -2870,7 +2917,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [egmFilings, setEgmFilings] = useState<EgmFiling[]>(() => {
     const local = localStorage.getItem('maps_egm_filings');
-    return local ? JSON.parse(local) : MOCK_EGM_FILINGS;
+    return local ? JSON.parse(local) : seed(MOCK_EGM_FILINGS);
   });
 
   useEffect(() => {
@@ -2906,7 +2953,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [igmRecords, setIgmRecords] = useState<IgmRecord[]>(() => {
     const local = localStorage.getItem('maps_igm_records');
-    return local ? JSON.parse(local) : MOCK_IGM_RECORDS;
+    return local ? JSON.parse(local) : seed(MOCK_IGM_RECORDS);
   });
 
   const addIgmRecord = (record: IgmRecord) => {
@@ -2982,7 +3029,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return parsed.map(hydrateAndAutoParseSi);
       }
     } catch {}
-    return MOCK_SHIPPING_INSTRUCTIONS.map(hydrateAndAutoParseSi);
+    return seed(MOCK_SHIPPING_INSTRUCTIONS).map(hydrateAndAutoParseSi);
   });
 
   const addShippingInstruction = (si: ShippingInstruction) => {
@@ -3142,7 +3189,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return parsed.map(ensureQuoteValidity);
       }
     } catch {}
-    return MOCK_SALES_QUOTATIONS.map(ensureQuoteValidity);
+    return seed(MOCK_SALES_QUOTATIONS).map(ensureQuoteValidity);
   });
 
   const addSalesQuotation = (q: SalesQuotation) => {
@@ -3180,7 +3227,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
     } catch {}
-    return MOCK_CHA_JOBS;
+    return seed(MOCK_CHA_JOBS);
   });
 
   const addChaJob = (job: ChaJob) => {
@@ -3230,7 +3277,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [truckingTrips, setTruckingTrips] = useState<TruckingTrip[]>(() => {
     const local = localStorage.getItem('maps_trucking_trips');
-    return local ? JSON.parse(local) : MOCK_TRUCKING_TRIPS;
+    return local ? JSON.parse(local) : seed(MOCK_TRUCKING_TRIPS);
   });
 
   const addTruckingTrip = (trip: TruckingTrip) => {
@@ -3275,7 +3322,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [dgShipments, setDgShipments] = useState<DangerousGoodsItem[]>(() => {
     const local = localStorage.getItem('maps_dg_shipments');
-    return local ? JSON.parse(local) : MOCK_DG_SHIPMENTS;
+    return local ? JSON.parse(local) : seed(MOCK_DG_SHIPMENTS);
   });
 
   const addDgShipment = (item: DangerousGoodsItem) => {
@@ -3298,7 +3345,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     } catch {}
     return typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true'
-      ? MOCK_APPROVAL_REQUESTS
+      ? seed(MOCK_APPROVAL_REQUESTS)
       : [];
   });
 
@@ -3343,37 +3390,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
-  const [lcRecords, setLcRecords] = useState<LetterOfCredit[]>(MOCK_LC_RECORDS);
+  const [lcRecords, setLcRecords] = useState<LetterOfCredit[]>(seed(MOCK_LC_RECORDS));
   const addLcRecord = (lc: LetterOfCredit) => {
     setLcRecords(prev => [lc, ...prev]);
     showToast('success', 'Letter of Credit Registered', `LC ${lc.lcNumber} recorded.`);
   };
 
-  const [marinePolicies, setMarinePolicies] = useState<MarineInsurancePolicy[]>(MOCK_MARINE_POLICIES);
+  const [marinePolicies, setMarinePolicies] = useState<MarineInsurancePolicy[]>(seed(MOCK_MARINE_POLICIES));
   const addMarinePolicy = (p: MarineInsurancePolicy) => {
     setMarinePolicies(prev => [p, ...prev]);
     showToast('success', 'Marine Insurance Bound', `Policy ${p.policyNumber} created.`);
   };
 
-  const [advanceFilings, setAdvanceFilings] = useState<AdvanceFiling[]>(MOCK_ADVANCE_FILINGS);
+  const [advanceFilings, setAdvanceFilings] = useState<AdvanceFiling[]>(seed(MOCK_ADVANCE_FILINGS));
   const addAdvanceFiling = (f: AdvanceFiling) => {
     setAdvanceFilings(prev => [f, ...prev]);
     showToast('success', 'Advance Filing Lodged', `${f.country} filing submitted.`);
   };
 
-  const [blTemplates, setBlTemplates] = useState<BlTemplate[]>(MOCK_BL_TEMPLATES);
+  const [blTemplates, setBlTemplates] = useState<BlTemplate[]>(seed(MOCK_BL_TEMPLATES));
   const addBlTemplate = (t: BlTemplate) => {
     setBlTemplates(prev => [t, ...prev]);
     showToast('success', 'BL Template Saved', `${t.name} created.`);
   };
 
-  const [repositioningJobs, setRepositioningJobs] = useState<ContainerRepositioningJob[]>(MOCK_REPOSITIONING_JOBS);
+  const [repositioningJobs, setRepositioningJobs] = useState<ContainerRepositioningJob[]>(seed(MOCK_REPOSITIONING_JOBS));
   const addRepositioningJob = (j: ContainerRepositioningJob) => {
     setRepositioningJobs(prev => [j, ...prev]);
     showToast('success', 'Repositioning Job Scheduled', `${j.containerCount} containers from ${j.fromDepot}`);
   };
 
-  const [eirRecords, setEirRecords] = useState<EirRecord[]>(MOCK_EIR_RECORDS);
+  const [eirRecords, setEirRecords] = useState<EirRecord[]>(seed(MOCK_EIR_RECORDS));
   const addEirRecord = (e: EirRecord) => {
     setEirRecords(prev => [e, ...prev]);
     showToast('success', 'EIR Created & Signed', `${e.eirType} for ${e.containerNumber}`);
@@ -3432,7 +3479,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const local = localStorage.getItem('maps_vgm_declarations');
       if (local) return JSON.parse(local);
     } catch {}
-    return MOCK_VGM_DECLARATIONS;
+    return seed(MOCK_VGM_DECLARATIONS);
   });
 
   useEffect(() => {
@@ -3456,12 +3503,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateVgmDeclaration = (id: string, updates: Partial<VgmDeclaration>) => {
+    const vgmDiff = formatAuditDiff(vgmDeclarations.find(v => v.id === id) as any, updates as any);
     setVgmDeclarations(prev => prev.map(v => v.id === id ? { ...v, ...updates } : v));
-    addAuditLog('Updated VGM', 'SOLAS VGM', id, `Updated VGM status/details: ${Object.keys(updates).join(', ')}`);
+    addAuditLog('Updated VGM', 'SOLAS VGM', id, `Updated VGM status/details: ${Object.keys(updates).join(', ')}`, vgmDiff.oldValue, vgmDiff.newValue);
   };
 
   const deleteVgmDeclaration = (id: string) => {
+    const existing = vgmDeclarations.find(v => v.id === id);
     setVgmDeclarations(prev => prev.filter(v => v.id !== id));
+    addAuditLog('Deleted VGM', 'SOLAS VGM', id, 'Deleted VGM declaration', snapshotForAudit(existing), 'deleted');
     showToast('info', 'VGM Record Removed', `Deleted declaration ${id}`);
   };
 
@@ -3470,7 +3520,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const local = localStorage.getItem('maps_vendor_bills');
       if (local) return JSON.parse(local);
     } catch {}
-    return MOCK_VENDOR_BILLS;
+    return seed(MOCK_VENDOR_BILLS);
   });
 
   useEffect(() => {
@@ -3531,6 +3581,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteVendorBill = (id: string) => {
+    addAuditLog('Deleted Vendor Bill', 'Payables', id, 'Deleted vendor bill', snapshotForAudit(vendorBills.find(b => b.id === id)), 'deleted');
     setVendorBills(prev => {
       const target = prev.find(b => b.id === id);
       const updated = prev.filter(b => b.id !== id);
@@ -3545,7 +3596,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const local = localStorage.getItem('maps_numbering_config');
       if (local) return { ...DEFAULT_NUMBERING_CONFIG, ...JSON.parse(local) };
     } catch {}
-    return DEFAULT_NUMBERING_CONFIG;
+    // A new tenant's number series start at 1 (the demo's higher starting numbers are demo-only)
+    return NEW_TENANT
+      ? { ...DEFAULT_NUMBERING_CONFIG, hblNextSeq: 1, invoiceNextSeq: 1, cnNextSeq: 1, quoteNextSeq: 1, doNextSeq: 1 }
+      : DEFAULT_NUMBERING_CONFIG;
   });
 
   useEffect(() => {
@@ -3580,14 +3634,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const seq = numberingConfig.invoiceNextSeq;
       const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
       setNumberingConfig(prev => ({ ...prev, invoiceNextSeq: prev.invoiceNextSeq + 1 }));
-      allocateDocNumberRpc((firmDetailsRef.current as any)?.tenantId || 'INMUN1', 'INVOICE', fy, prefix).catch(() => {});
+      allocateDocNumberRpc(resolveTenantKey(firmDetailsRef.current as any), 'INVOICE', fy, prefix).catch(() => {});
       return `${prefix}/${fy}/${String(seq).padStart(4, '0')}`;
     }
     if (docType === 'CN') {
       const seq = numberingConfig.cnNextSeq ?? 1;
       const prefix = numberingConfig.invoicePrefix.replace(/\/+$/, '') || 'MAPS';
       setNumberingConfig(prev => ({ ...prev, cnNextSeq: seq + 1 }));
-      allocateDocNumberRpc((firmDetailsRef.current as any)?.tenantId || 'INMUN1', 'CREDIT_NOTE', fy, prefix).catch(() => {});
+      allocateDocNumberRpc(resolveTenantKey(firmDetailsRef.current as any), 'CREDIT_NOTE', fy, prefix).catch(() => {});
       return `${prefix}/${fy}/CN/${String(seq).padStart(4, '0')}`;
     }
     if (docType === 'QUOTE') {
@@ -3619,10 +3673,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         });
       }
     } catch {}
-    return MOCK_SAILINGS;
+    return seed(MOCK_SAILINGS);
   });
 
-  const [selectedSailingId, setSelectedSailingId] = useState<string>(MOCK_SAILINGS[0]?.id || 'SAIL-FHS-2604');
+  const [selectedSailingId, setSelectedSailingId] = useState<string>(seed(MOCK_SAILINGS)[0]?.id || '');
 
   useEffect(() => {
     try { localStorage.setItem('maps_sailings', JSON.stringify(sailings)); } catch {}
@@ -3698,7 +3752,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const local = localStorage.getItem('maps_arrival_notices');
       if (local) return JSON.parse(local);
     } catch {}
-    return MOCK_ARRIVAL_NOTICES;
+    return seed(MOCK_ARRIVAL_NOTICES);
   });
 
   useEffect(() => {
@@ -3770,7 +3824,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!isAuthenticated || !isSupabaseConfigured || !supabase) return;
     const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
     if (isDemo) return;
-    const tenantKey = (firmDetailsRef.current as any)?.tenantId || 'INMUN1';
+    const tenantKey = resolveTenantKey(firmDetailsRef.current as any);
     const timer = window.setTimeout(() => {
       saveWorkspaceSnapshotToSupabase(tenantKey, {
         shipments,
