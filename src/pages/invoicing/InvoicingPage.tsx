@@ -355,7 +355,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">Total Open Receivables</span>
           <p className="text-xl font-bold font-mono text-[#F4EFE6] mt-1">{formatINR(totalReceivables)}</p>
-          <p className="text-[10px] text-amber-400 mt-0.5">Pending collection from Morbi/Kutch shippers</p>
+          <p className="text-[10px] text-amber-400 mt-0.5">Pending collection from your customers</p>
         </div>
 
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-rose-800/50">

@@ -32,8 +32,8 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth } from '../../lib/dashboardMetrics';
-import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
+import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
+import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
@@ -113,6 +113,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
   const containerRisk = countContainerRisk(buildActiveFleetContainers(activeShipmentsList, managedContainers), shipments);
+  const exposureINR = sumContainerExposureINR(buildActiveFleetContainers(activeShipmentsList, managedContainers), shipments);
   const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
   const receivables = summarizeReceivables(invoices);
@@ -147,6 +148,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       active: i === months.length - 1
     }));
   })();
+  const statusMix = shipmentStatusMix(shipments);
+  const topShippers = topShippersByRevenue(shipments, invoices, vendorBills);
   const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
   const teuGrowthLabel = formatPercentChange(teuGrowthMonthOnMonth(shipments));
 
@@ -523,7 +526,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>Today's Priority</span>
           </div>
-          <span className="text-[11px] text-[#A8A299] hidden sm:inline">• Mundra port queue & compliance checks</span>
+          <span className="text-[11px] text-[#A8A299] hidden sm:inline">• {(firmDetails as any).primaryPort ? `${(firmDetails as any).primaryPort} port queue & ` : ''}compliance checks</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
@@ -651,7 +654,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1">
-            <span className="text-[10px] font-mono font-bold text-rose-400">₹4,25,000 at risk</span>
+            <span className="text-[10px] font-mono font-bold text-rose-400">{exposureINR > 0 ? `₹${exposureINR.toLocaleString('en-IN')} at risk` : '— nothing at risk'}</span>
             <span className="text-[9px] text-[#A8A299]">Penal</span>
           </div>
           <p className="text-[9.5px] text-rose-300/70 mt-0.5">Click for Critical risk</p>
@@ -1078,7 +1081,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
       {/* 5. Middle Grid: Vessel ETA Tracker (Item 7) & Insurance/LC Expiry Alerts (Item 14) */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
-        {/* Item 7: Vessel ETA Tracker — Mundra Arrivals This Week (2 Cols) */}
+        {/* Item 7: Vessel ETA Tracker — Arrivals This Week (2 Cols) */}
         <div className="xl:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm min-w-0">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1C2D4A]">
             <div>
@@ -1091,7 +1094,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               </p>
             </div>
             <span className="text-[10px] text-sky-300 font-mono bg-sky-950 px-2 py-0.5 rounded border border-sky-800">
-              5 Vessels Scheduled
+              {mundraArrivalsThisWeek.length} {mundraArrivalsThisWeek.length === 1 ? 'Vessel' : 'Vessels'} Scheduled
             </span>
           </div>
 
@@ -1108,6 +1111,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {mundraArrivalsThisWeek.length === 0 && (
+                  <tr><td colSpan={6} className="p-4 text-center text-[11px] text-[#6E6A64] font-sans">No vessels scheduled yet. They appear here when your jobs have a vessel and ETA.</td></tr>
+                )}
                 {mundraArrivalsThisWeek.map((v, i) => (
                   <tr key={i} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-2.5 font-bold text-[#F4EFE6]">
@@ -1218,10 +1224,15 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <div className="relative w-24 h-24 shrink-0">
               <svg viewBox="0 0 36 36" className="w-full h-full -rotate-90">
                 <circle cx="18" cy="18" r="14" fill="none" stroke="#16263F" strokeWidth="4" />
-                <circle cx="18" cy="18" r="14" fill="none" stroke="#E88B2A" strokeWidth="4" strokeDasharray="32 100" strokeDashoffset="0" />
-                <circle cx="18" cy="18" r="14" fill="none" stroke="#4FBDA3" strokeWidth="4" strokeDasharray="24 100" strokeDashoffset="-32" />
-                <circle cx="18" cy="18" r="14" fill="none" stroke="#5BA3D4" strokeWidth="4" strokeDasharray="24 100" strokeDashoffset="-56" />
-                <circle cx="18" cy="18" r="14" fill="none" stroke="#E85A4F" strokeWidth="4" strokeDasharray="20 100" strokeDashoffset="-80" />
+                {(() => {
+                  const colors: Record<string, string> = { on_vessel: '#E88B2A', delivered: '#4FBDA3', at_port: '#5BA3D4', delayed: '#E85A4F', other: '#6E6A64' };
+                  let offset = 0;
+                  return statusMix.map(sl => {
+                    const el = <circle key={sl.key} cx="18" cy="18" r="14" fill="none" stroke={colors[sl.key]} strokeWidth="4" strokeDasharray={`${sl.pct} 100`} strokeDashoffset={-offset} />;
+                    offset += sl.pct;
+                    return el;
+                  });
+                })()}
               </svg>
               <div className="absolute inset-0 flex flex-col items-center justify-center text-center">
                 <span className="text-base font-bold font-mono text-[#F4EFE6]">{activeShipmentsCount}</span>
@@ -1230,10 +1241,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
 
             <div className="space-y-1 text-[11px]">
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#E88B2A] shrink-0"></span><span>On Vessel (32%)</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#4FBDA3] shrink-0"></span><span>Delivered (24%)</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#5BA3D4] shrink-0"></span><span>At Port/CFS (24%)</span></div>
-              <div className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-sm bg-[#E85A4F] shrink-0"></span><span>Delayed (20%)</span></div>
+              {statusMix.length === 0 && <span className="text-[#6E6A64]">No jobs yet</span>}
+              {statusMix.map(sl => (
+                <div key={sl.key} className="flex items-center gap-1.5">
+                  <span className="w-2.5 h-2.5 rounded-sm shrink-0" style={{ background: ({ on_vessel: '#E88B2A', delivered: '#4FBDA3', at_port: '#5BA3D4', delayed: '#E85A4F', other: '#6E6A64' } as Record<string, string>)[sl.key] }}></span>
+                  <span>{sl.label} ({sl.pct}%)</span>
+                </div>
+              ))}
             </div>
           </div>
         </div>
@@ -1275,24 +1289,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Top Shippers by Volume
             </h3>
-            <p className="text-[10px] text-[#A8A299]">Morbi & Kutch exporters</p>
+            <p className="text-[10px] text-[#A8A299]">By job revenue</p>
           </div>
 
           <div className="space-y-2 mt-2">
-            {[
-              { name: 'Krishna Ceramics', val: '₹14.2L', pct: '85%' },
-              { name: 'Saurashtra Minerals', val: '₹12.5L', pct: '74%' },
-              { name: 'Western Marine', val: '₹9.4L', pct: '56%' },
-              { name: 'Kutch Chemicals', val: '₹7.8L', pct: '48%' },
-              { name: 'Pragati Ceramics', val: '₹6.5L', pct: '40%' }
-            ].map((s, idx) => (
+            {topShippers.length === 0 && <p className="text-[11px] text-[#6E6A64] py-2">— No shipper revenue yet.</p>}
+            {topShippers.map((s, idx) => (
               <div key={idx} className="space-y-0.5">
                 <div className="flex justify-between text-[11px]">
                   <span className="text-[#F4EFE6] font-medium truncate">{s.name}</span>
-                  <span className="font-mono text-[#E88B2A] font-semibold">{s.val}</span>
+                  <span className="font-mono text-[#E88B2A] font-semibold">{formatLakhShort(s.revenueINR)}</span>
                 </div>
                 <div className="w-full bg-[#16263F] h-1.5 rounded-full overflow-hidden">
-                  <div style={{ width: s.pct }} className="bg-[#E88B2A] h-full rounded-full"></div>
+                  <div style={{ width: `${s.pct}%` }} className="bg-[#E88B2A] h-full rounded-full"></div>
                 </div>
               </div>
             ))}
@@ -1305,7 +1314,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Top Trade Lanes (TEU)
             </h3>
-            <p className="text-[10px] text-[#A8A299]">Mundra container throughput</p>
+            <p className="text-[10px] text-[#A8A299]">Container throughput this month</p>
           </div>
 
           <div className="space-y-2 mt-2 text-xs">

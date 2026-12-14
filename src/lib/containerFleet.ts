@@ -105,3 +105,31 @@ export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipmen
   }
   return counts;
 }
+
+/** Money already accruing (demurrage/detention) on boxes that are Critical or Overdue. 0 when there are none. */
+export function sumContainerExposureINR(fleet: ManagedContainer[], shipments: Shipment[]): number {
+  let total = 0;
+  for (const c of fleet) {
+    const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c] });
+    const level = dd.riskLevel || c.riskLevel;
+    if (level === 'Overdue' || level === 'Critical') total += Number(dd.accruedChargesINR || 0);
+  }
+  return total;
+}
+
+export interface CfsDwellRow { cfsName: string; boxes: number; avgDays: number; maxDays: number }
+
+/** Average days boxes have been at each CFS, from the company's own container records. Empty when none. */
+export function cfsDwellStats(containers: ManagedContainer[]): CfsDwellRow[] {
+  const map = new Map<string, number[]>();
+  for (const c of containers) {
+    const name = (c.cfsName || '').trim();
+    if (!name || !Number.isFinite(c.cfsDays) || c.cfsDays <= 0) continue;
+    map.set(name, [...(map.get(name) || []), c.cfsDays]);
+  }
+  return Array.from(map.entries()).map(([cfsName, d]) => ({
+    cfsName, boxes: d.length,
+    avgDays: Math.round((d.reduce((a, b) => a + b, 0) / d.length) * 10) / 10,
+    maxDays: Math.max(...d),
+  })).sort((a, b) => b.avgDays - a.avgDays);
+}

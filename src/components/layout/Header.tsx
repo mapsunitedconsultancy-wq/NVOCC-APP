@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 
 import { NotificationsCenter } from '../common/NotificationsCenter';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
 import { canAccessModule } from '../../utils/rbac';
 
@@ -119,7 +120,7 @@ export const Header: React.FC<HeaderProps> = ({
     { role: 'operations', label: 'Operations', desc: 'Shipments, HBLs, manifests & container ops' },
     { role: 'finance', label: 'Finance', desc: 'Tax invoices, agent ledgers & payments' },
     { role: 'sales', label: 'Sales', desc: 'Quotes, tariffs, CRM & commercial pipeline' },
-    { role: 'customer', label: 'Customer (Krishna Ceramics)', desc: 'External shipper self-service portal' }
+    { role: 'customer', label: isNewTenantWorkspace() ? 'Customer' : 'Customer (Krishna Ceramics)', desc: 'External shipper self-service portal' }
   ];
 
   return (
@@ -293,7 +294,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Operational Alerts"
           >
             <Bell className="w-4 h-4" />
-            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#E88B2A] animate-pulse"></span>
+            {!isNewTenantWorkspace() && <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#E88B2A] animate-pulse"></span>}
           </button>
 
           <NotificationsCenter

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { cfsDwellStats } from '../../lib/containerFleet';
 import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
@@ -15,7 +16,8 @@ import { getNow } from '../../lib/time';
 import { validateGSTIN } from '../../utils/validators';
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers } = useApp();
+  const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
   const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell'>('dsr');
@@ -262,12 +264,8 @@ export const ReportsPage: React.FC = () => {
         r.costSource === 'Actual' ? 'Actual (Vendor Bills)' : r.costSource === 'Mixed' ? 'Actual + Est. Heads' : 'Rate Card Estimate'
       ]);
     } else {
-      headers = ['Terminal / Facility', 'Dwell Time', 'Benchmark Target'];
-      rows = [
-        ['Adani CFS Mundra', '1.8 Days', '2.5 Days'],
-        ['Concor CFS Gandhidham', '2.4 Days', '3.0 Days'],
-        ['Port Gate to Berthing', '14 Hours', '24 Hours']
-      ];
+      headers = ['CFS / Facility', 'Containers', 'Average Days at CFS', 'Longest Stay (Days)'];
+      rows = dwellRows.map(d => [d.cfsName, d.boxes, d.avgDays, d.maxDays]);
     }
 
     const csvContent = [
@@ -720,22 +718,15 @@ export const ReportsPage: React.FC = () => {
           <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
             CFS Dwell Time & Port Gate-In Turnaround Performance
           </span>
+          {dwellRows.length === 0 && <p className="text-[11px] text-[#6E6A64]">No data yet. Dwell time appears here once containers are recorded at a CFS.</p>}
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            <div className="p-3 bg-[#16263F] rounded border border-[#26395A]">
-              <span className="text-[10px] text-[#A8A299]">Adani CFS Mundra</span>
-              <p className="text-xl font-bold font-mono text-[#F4EFE6] mt-1">1.8 Days</p>
-              <p className="text-[10px] text-emerald-400 mt-0.5">Under 2.5d target benchmark</p>
-            </div>
-            <div className="p-3 bg-[#16263F] rounded border border-[#26395A]">
-              <span className="text-[10px] text-[#A8A299]">Concor CFS Gandhidham</span>
-              <p className="text-xl font-bold font-mono text-[#F4EFE6] mt-1">2.4 Days</p>
-              <p className="text-[10px] text-emerald-400 mt-0.5">Customs appraising on schedule</p>
-            </div>
-            <div className="p-3 bg-[#16263F] rounded border border-[#26395A]">
-              <span className="text-[10px] text-[#A8A299]">Port Gate to Berthing</span>
-              <p className="text-xl font-bold font-mono text-emerald-400 mt-1">14 Hours</p>
-              <p className="text-[10px] text-zinc-400 mt-0.5">Within CY Cutoff window</p>
-            </div>
+            {dwellRows.map(d => (
+              <div key={d.cfsName} className="p-3 bg-[#16263F] rounded border border-[#26395A]">
+                <span className="text-[10px] text-[#A8A299]">{d.cfsName}</span>
+                <p className="text-xl font-bold font-mono text-[#F4EFE6] mt-1">{d.avgDays} Days</p>
+                <p className="text-[10px] text-zinc-400 mt-0.5">{d.boxes} {d.boxes === 1 ? 'container' : 'containers'} • longest {d.maxDays} days</p>
+              </div>
+            ))}
           </div>
         </div>
       )}

@@ -1782,8 +1782,9 @@ export const ContainerControlPage: React.FC = () => {
       {activeTab === 'billing' && (
         <div className="space-y-4">
           {/* Pricing Models Comparison Strip */}
+          {/* MAPS's own price list is only shown on the demo company. Customer companies never see it. */}
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-            {CONTAINER_CONTROL_PRICING_PLANS.map(plan => (
+            {demoOnly(CONTAINER_CONTROL_PRICING_PLANS).map(plan => (
               <div
                 key={plan.id}
                 className={`bg-[#0F1D33] border rounded-xl p-4 shadow-sm flex flex-col justify-between ${
@@ -1824,13 +1825,17 @@ export const ContainerControlPage: React.FC = () => {
                   Container Control Monthly Invoices (GST SAC 996611 @ 18%)
                 </h3>
                 <p className="text-[10px] text-[#A8A299]">
-                  Automatic consolidated pass-through billing with HDFC bank QR remittance
+                  Automatic consolidated pass-through billing with your bank QR remittance
                 </p>
               </div>
 
               <button
                 onClick={() => {
-                  showToast('success', 'Auto-Billing Complete', '1st of month billing executed. 8 GST invoices generated & queued.');
+                  if (containerControlInvoices.length === 0) {
+                    showToast('info', 'Nothing to bill yet', 'There are no container charges to invoice yet.');
+                    return;
+                  }
+                  showToast('success', 'Auto-Billing Complete', `1st of month billing executed for ${containerControlInvoices.length} invoice(s).`);
                 }}
                 className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow"
               >
@@ -1854,6 +1859,9 @@ export const ContainerControlPage: React.FC = () => {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                  {containerControlInvoices.length === 0 && (
+                    <tr><td colSpan={9} className="p-4 text-center font-sans text-[11px] text-[#6E6A64]">No container invoices yet.</td></tr>
+                  )}
                   {containerControlInvoices.map(inv => (
                     <tr key={inv.id} className="hover:bg-[#16263F]/40 transition-colors">
                       <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
@@ -1906,6 +1914,11 @@ export const ContainerControlPage: React.FC = () => {
          ══════════════════════════════════════════════════════════════════════════ */}
       {activeTab === 'ledger' && (
         <div className="space-y-4">
+          {customerLedgers.length === 0 && (
+            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-6 text-center text-[11px] text-[#6E6A64]">
+              No party ledgers yet. A ledger appears here once a customer has container invoices or payments.
+            </div>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
             {customerLedgers.map(led => (
               <div key={led.customerId} className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm space-y-3 flex flex-col justify-between">

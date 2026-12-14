@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { portThroughput, voyageRangeLabel } from '../../lib/dashboardMetrics';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ShipmentStatus } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
@@ -41,6 +42,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 }) => {
   const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam } = useApp();
   const { activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
+  const portRows = portThroughput(shipments);
 
   const [viewMode, setViewMode] = useState<'table' | 'kanban' | 'timeline' | 'map'>('table');
   const [searchTerm, setSearchTerm] = useState('');
@@ -71,7 +73,8 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
       s.consigneeName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       s.vesselName.toLowerCase().includes(searchTerm.toLowerCase()) ||
       s.containers.some(c => c.containerNumber.toLowerCase().includes(searchTerm.toLowerCase())) ||
-      (s.hblNo && s.hblNo.toLowerCase().includes(searchTerm.toLowerCase()));
+      (s.hblNo && s.hblNo.toLowerCase().includes(searchTerm.toLowerCase())) ||
+      (s.podCode || '').toLowerCase() === searchTerm.trim().toLowerCase();
 
     const matchesStatus = statusFilter === 'all' || s.status === statusFilter;
     const matchesCarrier = carrierFilter === 'all' || s.carrierName.toLowerCase().includes(carrierFilter.toLowerCase());
@@ -321,7 +324,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                   </th>
                   <th className="p-3">Job ID</th>
                   <th className="p-3">Status</th>
-                  <th className="p-3">Shipper (Morbi/Kutch)</th>
+                  <th className="p-3">Shipper</th>
                   <th className="p-3">Consignee</th>
                   <th className="p-3">POL → POD</th>
                   <th className="p-3">Container (ISO 6346)</th>
@@ -501,12 +504,13 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs">
           <div className="pb-2 border-b border-[#1C2D4A] flex justify-between items-center">
             <span className="font-bold text-sm text-[#F4EFE6]">
-              Voyage Lifecycle Gantt Tracker (October - November 2026)
+              Voyage Lifecycle Gantt Tracker{voyageRangeLabel(filteredShipments.slice(0, 8)) ? ` (${voyageRangeLabel(filteredShipments.slice(0, 8))})` : ''}
             </span>
             <span className="text-[10px] text-[#A8A299]">X-Axis: Days in transit</span>
           </div>
 
           <div className="space-y-3">
+            {filteredShipments.length === 0 && <p className="text-[#6E6A64]">No data yet</p>}
             {filteredShipments.slice(0, 8).map(s => (
               <div key={s.id} onClick={() => onSelectShipment(s.id)} className="cursor-pointer group">
                 <div className="flex justify-between items-center mb-1 text-[11px]">
@@ -538,32 +542,26 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 text-xs space-y-4">
           <div className="pb-2 border-b border-[#1C2D4A] flex justify-between items-center">
             <span className="font-bold text-sm text-[#F4EFE6]">
-              Global Destination Network Throughput (Origin: Mundra / Kandla)
+              Global Destination Network Throughput
             </span>
-            <span className="text-emerald-400 font-mono">15 Global Trade Lanes Active</span>
+            <span className="text-emerald-400 font-mono">{portRows.length} Trade {portRows.length === 1 ? 'Lane' : 'Lanes'} Active</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {[
-              { port: 'Hamburg (DEHAM), Germany', active: 7, teu: 14, carrier: 'MSC / Maersk' },
-              { port: 'Jebel Ali (AEJEA), UAE', active: 6, teu: 12, carrier: 'CMA CGM / MSC' },
-              { port: 'Los Angeles (USLAX), USA', active: 4, teu: 8, carrier: 'ONE / CMA CGM' },
-              { port: 'Rotterdam (NLRTM), Netherlands', active: 3, teu: 6, carrier: 'Hapag-Lloyd' },
-              { port: 'Yokohama (JPYOK), Japan', active: 3, teu: 6, carrier: 'ONE / Maersk' },
-              { port: 'Barcelona (ESBCN), Spain', active: 2, teu: 4, carrier: 'MSC' }
-            ].map((p, idx) => (
+            {portRows.length === 0 && <p className="text-[#6E6A64] sm:col-span-3">No data yet</p>}
+            {portRows.map((p, idx) => (
               <div
                 key={idx}
                 className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg hover:border-[#E88B2A]/50 transition-colors"
               >
                 <div className="flex items-center justify-between">
                   <h4 className="font-bold text-sm text-[#F4EFE6]">{p.port}</h4>
-                  <span className="font-mono text-[#E88B2A] font-bold">{p.active} Jobs</span>
+                  <span className="font-mono text-[#E88B2A] font-bold">{p.jobs} Jobs</span>
                 </div>
-                <p className="text-[10px] text-[#A8A299] mt-1">{p.teu} TEU Volume • Preferred: {p.carrier}</p>
+                <p className="text-[10px] text-[#A8A299] mt-1">{p.teu} TEU Volume{p.carriers.length ? ` • Carriers: ${p.carriers.join(' / ')}` : ''}</p>
                 <div className="mt-2 pt-2 border-t border-[#1C2D4A] flex justify-between items-center text-[10px]">
-                  <span className="text-emerald-400">Regular Feeder & Mother Vessel</span>
-                  <span className="underline text-sky-400 cursor-pointer">Filter Port</span>
+                  <span className="text-emerald-400">{p.portCode}</span>
+                  <span className="underline text-sky-400 cursor-pointer" onClick={() => { setSearchTerm(p.portCode); setViewMode('table'); }}>Filter Port</span>
                 </div>
               </div>
             ))}

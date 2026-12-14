@@ -259,7 +259,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
-          { id: 'subscription', label: 'Subscription Plan (Growth)' }
+          { id: 'subscription', label: isNewTenantWorkspace() ? 'Subscription Plan' : 'Subscription Plan (Growth)' }
         ].map(t => (
           <button
             key={t.id}
@@ -1653,16 +1653,16 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Current Plan: MAPS Growth Plan</span>
-              <p className="text-[11px] text-[#A8A299]">Active subscription billed monthly</p>
+              <span className="font-bold text-sm text-[#F4EFE6]">Current Plan: {isNewTenantWorkspace() ? 'No plan set' : 'MAPS Growth Plan'}</span>
+              <p className="text-[11px] text-[#A8A299]">{isNewTenantWorkspace() ? 'No subscription has been set for this company yet' : 'Active subscription billed monthly'}</p>
             </div>
-            <span className="text-xl font-bold font-mono text-[#E88B2A]">₹25,000 / month</span>
+            <span className="text-xl font-bold font-mono text-[#E88B2A]">{isNewTenantWorkspace() ? '—' : '₹25,000 / month'}</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2">
             {[
               { title: 'Starter Plan', price: '₹5,000/mo', sub: '1-3 Users • 50 Shipments', active: false },
-              { title: 'Growth Plan', price: '₹25,000/mo', sub: '5-10 Users • 200 Shipments', active: true, tag: 'MOST POPULAR' },
+              { title: 'Growth Plan', price: '₹25,000/mo', sub: '5-10 Users • 200 Shipments', active: !isNewTenantWorkspace(), tag: 'MOST POPULAR' },
               { title: 'Pro Plan', price: '₹40,000/mo', sub: '10-30 Users • Unlimited Jobs', active: false },
               { title: 'Enterprise', price: 'Custom', sub: '30+ Users • Dedicated Support', active: false }
             ].map((p, i) => (
