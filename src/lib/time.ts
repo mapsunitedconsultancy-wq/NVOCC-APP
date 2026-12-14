@@ -337,3 +337,14 @@ export {
   calculateJourneyProgress,
   calculateInvoiceAging,
 };
+
+/**
+ * "Next cutoffs" rule for the Dashboard: ONLY cutoffs that are still in the future (compared in IST, as exact
+ * moments), soonest first. A cutoff that has already passed is never listed.
+ */
+export function pickUpcomingCutoffs<T extends { diffMs: number; isPast: boolean }>(candidates: T[], limit = 3): T[] {
+  return candidates
+    .filter(c => !c.isPast && c.diffMs > 0)
+    .sort((a, b) => a.diffMs - b.diffMs)
+    .slice(0, limit);
+}

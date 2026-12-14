@@ -35,7 +35,7 @@ import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import {
   getTimeOfDayGreeting,
@@ -205,8 +205,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         }
       });
 
-    // Fallback to active Sailings if no pre-sail shipment cutoffs match
-    if (candidates.length === 0) {
+    // Fallback to active Sailings if no upcoming shipment cutoffs match
+    if (pickUpcomingCutoffs(candidates).length === 0) {
       sailings
         .filter(sal => sal.status !== 'CLOSED' && sal.status !== 'SAILED')
         .forEach(sal => {
@@ -235,9 +235,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         });
     }
 
-    const upcoming = candidates.filter(c => !c.isPast).sort((a, b) => a.diffMs - b.diffMs);
-    const past = candidates.filter(c => c.isPast).sort((a, b) => b.diffMs - a.diffMs);
-    return [...upcoming, ...past].slice(0, 3);
+    return pickUpcomingCutoffs(candidates, 3);
   })();
 
   // Top lanes volume derived from live shipments
@@ -1016,6 +1014,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
 
             <div className="space-y-2.5">
+              {next3Cutoffs.length === 0 && (
+                <p className="text-[11px] text-[#A8A299] py-2">No upcoming cutoffs</p>
+              )}
               {next3Cutoffs.map((item, idx) => (
                 <div
                   key={idx}
