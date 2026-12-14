@@ -1,3 +1,4 @@
+import { getWorkspaceLabel } from '../../lib/tenantWorkspace';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { canAccessModule, getDefaultViewForRole } from '../../utils/rbac';
@@ -78,8 +79,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
     shippingInstructions,
     shipments,
     approvalRequests,
+    firmDetails,
     theme
   } = useApp();
+  const workspaceLabel = getWorkspaceLabel(firmDetails as any);
 
   const isLight = theme === 'light';
 
@@ -517,7 +520,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                   </div>
                   <div className="flex items-center gap-1.5 text-[10px] text-[#A8A299] truncate mt-0.5 font-medium">
                     <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shrink-0"></span>
-                    <span className="truncate">Mundra Hub (INMUN1)</span>
+                    <span className="truncate">{workspaceLabel.title}</span>
                   </div>
                 </div>
               )}
@@ -711,7 +714,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 </span>
               </div>
               <span className="text-[10px] font-mono text-[#6E6A64]">
-                INMUN1
+                {workspaceLabel.code}
               </span>
             </div>
           ) : (

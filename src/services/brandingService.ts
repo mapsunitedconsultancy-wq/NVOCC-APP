@@ -106,7 +106,7 @@ function idbWriteFirmIdentity(identity: Record<string, any>): void {
       try {
         const db = req.result;
         const tx = db.transaction(FIRM_IDB_STORE, 'readwrite');
-        tx.objectStore(FIRM_IDB_STORE).put(identity, FIRM_IDENTITY_STORAGE_KEY);
+        tx.objectStore(FIRM_IDB_STORE).put({ ...identity, __workspaceOwner: getStoredWorkspaceOwner() }, FIRM_IDENTITY_STORAGE_KEY);
         tx.oncomplete = () => db.close();
       } catch {}
     };
@@ -137,7 +137,9 @@ export async function readFirmIdentityFromIndexedDB(): Promise<Record<string, an
           getReq.onsuccess = () => {
             const val = getReq.result;
             db.close();
-            resolve(val && typeof val === 'object' ? val : null);
+            // A saved company profile is only used for the company it was saved for (older copies = demo company)
+            const okOwner = val && typeof val === 'object' && (val.__workspaceOwner || DEMO_TENANT_KEY) === getStoredWorkspaceOwner();
+            resolve(okOwner ? val : null);
           };
           getReq.onerror = () => {
             db.close();
@@ -345,8 +347,11 @@ export async function saveFirmIdentityToSupabase(firmPatch: Record<string, any>)
 export async function uploadBrandingAsset(
   file: File,
   kind: BrandingAssetKind,
-  tenantKey = 'default-firm'
+  tenantKeyArg = ''
 ): Promise<BrandingUploadResult> {
+  // Each company stores its branding under its OWN key (never the shared "default-firm" folder of the demo company)
+  const ownerKey = getStoredWorkspaceOwner();
+  const tenantKey = tenantKeyArg || (ownerKey !== DEMO_TENANT_KEY ? ownerKey : 'default-firm');
   const dataUrl = await processImageFile(file, kind === 'letterhead' ? 1400 : 900, 480, 0.88);
 
   try {
@@ -409,10 +414,11 @@ export async function uploadBrandingAsset(
     if (cloudUrl && (kind === 'logo' || kind === 'letterhead')) {
       const column = kind === 'logo' ? 'logo_url' : 'letterhead_url';
       try {
-        await supabase
+        const logoUpdate = supabase
           .from('tenants')
-          .update({ [column]: cloudUrl, updated_at: new Date().toISOString() })
-          .eq('code', tenantKey);
+          .update({ [column]: cloudUrl, updated_at: new Date().toISOString() });
+        // A company only ever updates its OWN tenant row
+        await (ownerKey !== DEMO_TENANT_KEY ? logoUpdate.eq('id', ownerKey) : logoUpdate.eq('code', tenantKey));
       } catch {
         // Non-blocking if tenant uses metadata
       }

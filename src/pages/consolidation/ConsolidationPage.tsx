@@ -6,6 +6,7 @@ import { formatUSD, formatINR } from '../../utils/formatters';
 import { getContainerCapacitySpec } from '../../lib/iso6346';
 import { validateISO6346 } from '../../utils/validators';
 import { MOCK_PORTS } from '../../data/mockData';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 
 interface LclBoxItem {
   id: string;
@@ -32,7 +33,20 @@ interface LclConsolidationBox {
   items: LclBoxItem[];
 }
 
-const DEFAULT_LCL_BOXES: LclConsolidationBox[] = [
+// One empty box for every company except the demo company (which keeps its sample consolidation)
+const BLANK_LCL_BOX: LclConsolidationBox = {
+  id: 'lcl-box-1',
+  containerNumber: '',
+  equipmentType: "40'HC",
+  portOfLoading: '',
+  portOfDischarge: '',
+  sealNumber: '',
+  mblNumber: '',
+  status: 'DRAFT',
+  items: [],
+};
+
+const DEMO_LCL_BOXES: LclConsolidationBox[] = [
   {
     id: 'lcl-box-1',
     containerNumber: 'GESU5522039',
@@ -62,7 +76,7 @@ export const ConsolidationPage: React.FC = () => {
         if (Array.isArray(parsed) && parsed.length > 0) return parsed;
       }
     } catch { /* ignore */ }
-    return DEFAULT_LCL_BOXES;
+    return isNewTenantWorkspace() ? [BLANK_LCL_BOX] : DEMO_LCL_BOXES;
   });
   const [activeBoxId, setActiveBoxId] = useState<string>(() => boxes[0]?.id || 'lcl-box-1');
 
@@ -98,7 +112,7 @@ export const ConsolidationPage: React.FC = () => {
   const [newPkgs, setNewPkgs] = useState('');
   const [newCbm, setNewCbm] = useState<string>('');
   const [newWeight, setNewWeight] = useState<string>('');
-  const [newDest, setNewDest] = useState(activeBox.portOfDischarge || 'Jebel Ali');
+  const [newDest, setNewDest] = useState(activeBox.portOfDischarge || '');
 
   // Allocation Method
   const [allocationMethod, setAllocationMethod] = useState<'weight' | 'volume' | 'equal'>('volume');

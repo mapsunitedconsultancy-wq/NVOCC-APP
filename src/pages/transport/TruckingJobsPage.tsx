@@ -1,3 +1,4 @@
+import { demoOnly } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { TruckingTrip, TransporterRateMatrix } from '../../types/v4Types';
@@ -23,6 +24,8 @@ import {
 } from 'lucide-react';
 
 export const TruckingJobsPage: React.FC = () => {
+  // Sample transporter rate cards belong to the demo company only
+  const transporterRates = demoOnly(MOCK_TRANSPORTER_RATES);
   const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast } = useApp();
 
   const [activeTab, setActiveTab] = useState<'trips' | 'rate_cards' | 'new_trip'>('trips');
@@ -384,7 +387,7 @@ export const TruckingJobsPage: React.FC = () => {
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
-                {MOCK_TRANSPORTER_RATES.map(r => (
+                {transporterRates.map(r => (
                   <tr key={r.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3.5 font-bold text-[#F4EFE6]">{r.transporterName}</td>
                     <td className="p-3.5 font-semibold text-sky-400">{r.origin} &rarr; {r.destination}</td>
@@ -394,6 +397,11 @@ export const TruckingJobsPage: React.FC = () => {
                     <td className="p-3.5 text-[#A8A299]">{r.freeWaitingHours} hrs free &bull; ₹{r.waitingPerHourINR}/hr thereafter</td>
                   </tr>
                 ))}
+                {transporterRates.length === 0 && (
+                  <tr>
+                    <td colSpan={6} className="p-6 text-center text-[#6E6A64] italic">No transporter rate cards yet.</td>
+                  </tr>
+                )}
               </tbody>
             </table>
           </div>

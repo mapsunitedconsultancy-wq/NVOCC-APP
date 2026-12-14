@@ -1,3 +1,4 @@
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -17,6 +18,14 @@ import {
   BRANDING_STORAGE_BUCKET,
   BrandingAssetKind,
 } from '../../services/brandingService';
+
+// Sample branch offices belong to the demo company only. Any other company lists only the branches saved on its own profile.
+const DEMO_BRANCHES = (firm: { registeredAddress?: string; gstin?: string }) => [
+  { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Financial HQ', address: firm.registeredAddress || 'Plot 45-48, Sector 9, Gandhidham, Gujarat - 370201', ops: 'Head Office', gstin: firm.gstin || '—' },
+  { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: firm.gstin || '—' },
+  { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: firm.gstin || '—' },
+  { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: firm.gstin || '—' }
+];
 
 export const SettingsPage: React.FC = () => {
   const {
@@ -197,6 +206,10 @@ export const SettingsPage: React.FC = () => {
     if ((firmDetails as any).lawJurisdiction) setLawJurisdiction((firmDetails as any).lawJurisdiction);
   }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
 
+  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string }> = isNewTenantWorkspace()
+    ? (((firmDetails as any).branches as any[]) || [])
+    : DEMO_BRANCHES(firmDetails);
+
   const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
       log.details.toLowerCase().includes(auditSearch.toLowerCase()) ||
@@ -244,7 +257,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
           { id: 'numbering', label: 'Document Numbering Series' },
           { id: 'integrations', label: 'Integrations & System' },
-          { id: 'branches', label: 'Branch Management (4)' },
+          { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
           { id: 'subscription', label: 'Subscription Plan (Growth)' }
         ].map(t => (
@@ -1691,7 +1704,7 @@ export const SettingsPage: React.FC = () => {
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6]">Operational Port Branches & Terminal Offices</span>
-              <p className="text-[11px] text-[#A8A299]">4 active regional branches in Western India maritime corridor</p>
+              <p className="text-[11px] text-[#A8A299]">{branches.length} active branch{branches.length === 1 ? '' : 'es'}</p>
             </div>
             <button
               onClick={() => showToast('success', 'Branch Added', 'New branch location created.')}
@@ -1702,12 +1715,10 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {[
-              { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Financial HQ', address: firmDetails.registeredAddress || 'Plot 45-48, Sector 9, Gandhidham, Gujarat - 370201', ops: 'Head Office', gstin: firmDetails.gstin || '—' },
-              { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: firmDetails.gstin || '—' },
-              { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: firmDetails.gstin || '—' },
-              { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: firmDetails.gstin || '—' }
-            ].map(b => (
+            {branches.length === 0 && (
+              <p className="text-[11px] text-[#6E6A64] italic col-span-full">No branch offices added yet.</p>
+            )}
+            {branches.map(b => (
               <div key={b.code} className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2">
                 <div className="flex items-center justify-between">
                   <span className="font-mono font-bold text-[#E88B2A] text-xs">{b.code}</span>

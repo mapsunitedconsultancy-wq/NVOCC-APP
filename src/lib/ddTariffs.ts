@@ -295,6 +295,8 @@ export function computeDnD(
       ? job.freeDaysQty
       : primaryJobCntr?.freeTimeDays && primaryJobCntr.freeTimeDays > 0
       ? primaryJobCntr.freeTimeDays
+      : cntr?.freeTimeDaysManual && cntr.freeTimeDays > 0
+      ? cntr.freeTimeDays
       : undefined;
   const freeDays = explicitFreeDays ?? tariff.freeDays;
 

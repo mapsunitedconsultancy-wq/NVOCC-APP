@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { DeliveryOrderItem } from '../../types';
@@ -705,8 +706,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                         </td>
                         <td className="p-2">
                           <input
-                            type="text"
+                            {...PLAIN_TEXT_INPUT_PROPS}
                             value={c.sealNumber}
+                            name="sealNumber"
                             onChange={e => updateContainerRow(idx, 'sealNumber', e.target.value)}
                             className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] w-full"
                           />

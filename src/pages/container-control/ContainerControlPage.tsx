@@ -55,6 +55,7 @@ import { getToday } from '../../lib/time';
 import { computeDnD, DD_TARIFFS } from '../../lib/ddTariffs';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
+import { demoOnly } from '../../lib/tenantWorkspace';
 import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
@@ -91,6 +92,8 @@ export const ContainerControlPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [directionFilter, setDirectionFilter] = useState<'ALL' | 'Import' | 'Export'>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
+  // Sample alert log belongs to the demo company only
+  const alertHistory = demoOnly(MOCK_ALERT_HISTORY);
   const [riskFilter, setRiskFilter] = useState<'ALL' | 'Safe' | 'Watch' | 'Critical' | 'Overdue'>('ALL');
   const [cfsFilter, setCfsFilter] = useState<string>('ALL');
   const [carrierFilter, setCarrierFilter] = useState<string>('ALL');
@@ -1689,7 +1692,7 @@ export const ContainerControlPage: React.FC = () => {
               <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex items-center justify-between">
                 <div>
                   <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">
-                    Recent D&D Alert Logs & Delivery Receipts ({MOCK_ALERT_HISTORY.length} Records)
+                    Recent D&D Alert Logs & Delivery Receipts ({alertHistory.length} Records)
                   </h3>
                   <p className="text-[10px] text-[#A8A299]">
                     Monitored response rate: 94.2% opened / acted within 4 hours
@@ -1709,7 +1712,7 @@ export const ContainerControlPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#1C2D4A] font-mono text-[11px]">
-                    {MOCK_ALERT_HISTORY.slice(0, 15).map(alt => (
+                    {alertHistory.slice(0, 15).map(alt => (
                       <tr key={alt.id} className="hover:bg-[#16263F]/40">
                         <td className="p-2.5 text-[#A8A299]">{alt.timestamp}</td>
                         <td className="p-2.5 font-bold text-[#E88B2A]">{alt.type}</td>
