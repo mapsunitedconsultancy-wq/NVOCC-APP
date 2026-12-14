@@ -92,12 +92,13 @@ test('booking wizard: step tabs go through the same checks and Save re-checks ev
   assert.match(src, /Pending — select a shipper/);
 });
 
-test('delivery order gates: waiver is Super Admin only and is logged', () => {
+test('delivery order gates: waiver is Finance or Super Admin only and is logged', () => {
   const src = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
-  assert.match(src, /currentUser\?\.role === 'super_admin'/);
+  assert.match(src, /currentUser\?\.role === 'super_admin' \|\| currentUser\?\.role === 'finance'/);
   assert.match(src, /DO_RELEASE_WAIVER/);
   const page = read('../pages/delivery-orders/DeliveryOrderPage.tsx');
-  assert.match(page, /const isApprover = currentUser\.role === 'super_admin';/);
+  assert.match(page, /const isApprover = currentUser\.role === 'super_admin' \|\| currentUser\.role === 'finance';/);
+  assert.match(read('../pages/settings/SettingsPage.tsx'), /Finance or Super Admin/);
 });
 
 test('wipe sample data needs a typed confirmation; vault no longer opens an empty wizard', () => {
@@ -119,4 +120,11 @@ test('letterhead shows only the company\'s own saved details (no fixed IEC or ph
   const src = read('../pages/rates-quotes/QuotationPipelinePage.tsx');
   assert.ok(!/AARCM6698J|8160024858/.test(src));
   assert.match(src, /firmDetails\.iec && `IEC:/);
+});
+
+test('invoicing: open-receivables subtext is a real count, not fixed text', () => {
+  const src = read('../pages/invoicing/InvoicingPage.tsx');
+  assert.ok(!/Morbi|Kutch shippers/.test(src));
+  assert.match(src, /unpaid invoice\(s\) from/);
+  assert.match(src, /unpaidInvoices\.length > 0 &&/);
 });

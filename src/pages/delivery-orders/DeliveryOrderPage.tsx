@@ -109,8 +109,8 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleManagerOverride = (doItem: DeliveryOrderItem) => {
-    // DO Release Waiver is Super Admin only (Settings > Approval Chains)
-    const isApprover = currentUser.role === 'super_admin';
+    // DO Release Waiver: Finance or Super Admin (Settings > Approval Chains)
+    const isApprover = currentUser.role === 'super_admin' || currentUser.role === 'finance';
     const approvedReq = approvalRequests.some(
       r => r.entityType === 'DO_RELEASE_UNPAID' && (r.entityId === doItem.doNumber || r.entityId === doItem.id) && r.status === 'Approved'
     );
@@ -126,12 +126,12 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           entityId: doItem.doNumber,
           entityReference: `DO ${doItem.doNumber} (${doItem.consigneeName})`,
           requestedBy: `${currentUser.name} (${currentUser.role})`,
-          requiredRole: 'super_admin',
+          requiredRole: 'finance',
           amountOrPercent: doItem.securityDepositINR || 0,
           reason: `Requested DO override for ${doItem.blNumber} with unpaid charges.`,
         });
       }
-      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until a Super Admin approves.`);
+      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until Finance or Super Admin approves.`);
       return;
     }
     updateDeliveryOrder(doItem.id, {

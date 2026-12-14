@@ -1797,7 +1797,7 @@ export const SettingsPage: React.FC = () => {
           <div className="space-y-3">
             {[
               { title: 'Credit Limit Exception Approval', desc: 'Required when shipper booking value exceeds established trade credit threshold (>₹10,00,000)', approver: 'Super Admin or Finance Director', defaultAuto: false },
-              { title: 'Delivery Order (DO) Release Waiver', desc: 'Allows releasing DO without ocean freight invoice clearance or unendorsed HBL', approver: 'Super Admin Only (Legal Lock)', defaultAuto: false },
+              { title: 'Delivery Order (DO) Release Waiver', desc: 'Allows releasing DO without ocean freight invoice clearance or unendorsed HBL', approver: 'Finance or Super Admin', defaultAuto: false },
               { title: 'Carrier Demurrage & Detention Tariff Discount', desc: 'Discounts on accrued container detention exceeding 15% of standard carrier daily slab', approver: 'Operations Head', defaultAuto: false },
               { title: 'Dangerous Goods (IMDG) Port Gate-In Clearance', desc: 'Mandatory verification of signed IMO Dangerous Goods Declaration prior to terminal gate pass', approver: 'Hazmat Compliance Officer', defaultAuto: true }
             ].map((chain, idx) => (

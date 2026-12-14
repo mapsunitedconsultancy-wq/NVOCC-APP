@@ -78,6 +78,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     inv => inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note'
   );
   const totalReceivables = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.balanceDue || 0), 0);
+  // Real count behind the "Total Open Receivables" card: the company's own unpaid invoices
+  const unpaidInvoices = activeNonCnInvoices.filter(inv => (inv.balanceDue || 0) > 0);
+  const unpaidCustomerCount = new Set(unpaidInvoices.map(inv => inv.billToPartyName)).size;
   const totalCollected = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.amountPaid || 0), 0);
   const receivables = summarizeReceivables(invoices);
   const overdueInvoices = receivables.overdueInvoices;
@@ -355,7 +358,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">Total Open Receivables</span>
           <p className="text-xl font-bold font-mono text-[#F4EFE6] mt-1">{formatINR(totalReceivables)}</p>
-          <p className="text-[10px] text-amber-400 mt-0.5">Pending collection from your customers</p>
+          {unpaidInvoices.length > 0 && (
+            <p className="text-[10px] text-amber-400 mt-0.5">
+              {unpaidInvoices.length} unpaid invoice(s) from {unpaidCustomerCount} customer(s)
+            </p>
+          )}
         </div>
 
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-rose-800/50">

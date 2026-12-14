@@ -203,10 +203,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     });
   };
 
-  // ── Release gates: only a Super Admin can waive a gate (Settings > Approval Chains:
-  // "Delivery Order (DO) Release Waiver — Super Admin Only"). Everyone else can only clear a
+  // ── Release gates: only Finance or a Super Admin can waive a gate (Settings > Approval Chains:
+  // "Delivery Order (DO) Release Waiver — Finance or Super Admin"). Everyone else can only clear a
   // gate when the company's own records prove it (HBL surrendered / invoices fully paid).
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  // Every waiver is written to the audit log with who used it.
+  const canWaiveGate = currentUser?.role === 'super_admin' || currentUser?.role === 'finance';
   const gateJobId = selectedShipmentId || initialShipment?.id || '';
   const recordHblCleared = hbls.some(
     h => (h.shipmentId === gateJobId || (blNumber && h.hblNumber === blNumber)) && (h.status === 'Surrendered' || h.status === 'Telex Released')
@@ -221,13 +222,13 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       'DO_RELEASE_WAIVER',
       'DELIVERY_ORDERS',
       gateJobId || blNumber || 'NEW_DO',
-      `${gate} waived by ${currentUser?.name || 'Unknown'} (${currentUser?.role || 'unknown'}) without a matching record. DO Release Waiver is Super Admin only.`
+      `${gate} waived by ${currentUser?.name || 'Unknown'} (${currentUser?.role || 'unknown'}) without a matching record. DO Release Waiver is for Finance or Super Admin only.`
     );
   };
   const denyWaiver = (gate: string) => {
-    const msg = `${gate} cannot be marked done: no record shows it is cleared. Only a Super Admin can waive this gate.`;
+    const msg = `${gate} cannot be marked done: no record shows it is cleared. Only Finance or a Super Admin can waive this gate.`;
     setGateBlockReason(msg);
-    showToast('error', 'Super Admin Only', msg);
+    showToast('error', 'Finance or Super Admin Only', msg);
   };
   const toggleHblGate = () => {
     if (hblSurrenderStatus !== 'Pending') {
@@ -240,7 +241,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       setGateBlockReason(null);
       return;
     }
-    if (!isSuperAdmin) { denyWaiver('Gate 1 (HBL surrender)'); return; }
+    if (!canWaiveGate) { denyWaiver('Gate 1 (HBL surrender)'); return; }
     logWaiver('Gate 1 (HBL surrender)');
     setHblSurrenderStatus('Telex Released');
     setGateBlockReason(null);
@@ -256,19 +257,19 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       setGateBlockReason(null);
       return;
     }
-    if (!isSuperAdmin) { denyWaiver('Gate 2 (payment)'); return; }
+    if (!canWaiveGate) { denyWaiver('Gate 2 (payment)'); return; }
     logWaiver('Gate 2 (payment)');
     setPaymentCleared(true);
     setGateBlockReason(null);
   };
   const passAllGates = () => {
-    if (!isSuperAdmin) { denyWaiver('Both gates'); return; }
+    if (!canWaiveGate) { denyWaiver('Both gates'); return; }
     if (hblSurrenderStatus === 'Pending' && !recordHblCleared) logWaiver('Gate 1 (HBL surrender)');
     if (!paymentCleared && !recordPaymentCleared) logWaiver('Gate 2 (payment)');
     setHblSurrenderStatus('Telex Released');
     setPaymentCleared(true);
     setGateBlockReason(null);
-    showToast('success', 'Gates Cleared', 'Cleared by Super Admin. The waiver is recorded in the audit log.');
+    showToast('success', 'Gates Cleared', 'Cleared by Finance / Super Admin. The waiver is recorded in the audit log.');
   };
 
   const removeContainerRow = (idx: number) => {
@@ -369,7 +370,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               <button
                 type="button"
                 onClick={passAllGates}
-                title={isSuperAdmin ? 'Super Admin: clear both gates (logged in the audit log)' : 'Super Admin only'}
+                title={canWaiveGate ? 'Finance / Super Admin: clear both gates (logged in the audit log)' : 'Finance or Super Admin only'}
                 className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 hover:bg-emerald-900"
               >
                 Pass All Gates
