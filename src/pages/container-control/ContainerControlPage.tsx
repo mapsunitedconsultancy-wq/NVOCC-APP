@@ -55,6 +55,7 @@ import { getToday } from '../../lib/time';
 import { computeDnD, DD_TARIFFS } from '../../lib/ddTariffs';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
+import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
@@ -142,79 +143,10 @@ export const ContainerControlPage: React.FC = () => {
     exportActiveContainersCount,
   } = useMemo(() => getActiveTelemetry(shipments), [shipments]);
 
-  const activeFleetContainers: ManagedContainer[] = useMemo(() => {
-    return activeShipments.flatMap(shp =>
-      (shp.containers || []).map((cntr, idx) => {
-        const existing = managedContainers.find(
-          m =>
-            m.containerNumber.toUpperCase() === cntr.containerNumber.toUpperCase() ||
-            (m.shipmentId.toUpperCase() === shp.id.toUpperCase() && idx === 0)
-        );
-        const dd = computeDnD(shp.id, {
-          shipments: [shp],
-          managedContainers: existing ? [existing] : undefined,
-        });
-        if (existing) {
-          return {
-            ...existing,
-            shipmentId: shp.id,
-            freeTimeDays: dd.freeDays,
-            freeTimeEnd: dd.expiryDateISO,
-            demurragePerDayINR: dd.currentDailyRateINR,
-            freeTimeHoursRemaining: dd.hoursRemaining,
-            riskLevel: dd.riskLevel,
-            totalDemurrageAccruedINR: dd.accruedChargesINR,
-          };
-        }
-        return {
-          id: cntr.id || `${shp.id}-${cntr.containerNumber}`,
-          containerNumber: cntr.containerNumber,
-          shipmentId: shp.id,
-          shipperName: shp.shipperName,
-          consigneeName: shp.consigneeName,
-          carrierName: shp.carrierName,
-          carrierScac: shp.carrierScac,
-          equipmentType: (cntr.equipmentType === "45'HC" ? "40'HC" : cntr.equipmentType) as ManagedContainer['equipmentType'],
-          cargoType: shp.isHazardous ? 'Hazardous / DG' : shp.isTempControlled ? 'Reefer' : 'General Cargo',
-          sealNumber: cntr.sealNumber || '—',
-          direction: shp.jobType === 'Import' ? 'Import' : 'Export',
-          currentStage:
-            shp.status === 'discharged' ? 'DISCHARGED'
-            : shp.status === 'at_cfs' ? 'AT CFS'
-            : shp.status === 'on_vessel' || shp.status === 'sailed' ? 'IN TRANSIT'
-            : shp.status === 'loaded' ? 'LEO/LOADED'
-            : 'ARRIVED',
-          stageHistory: shp.events.map(e => ({
-            stage: (shp.jobType === 'Import' ? 'ARRIVED' : 'IN TRANSIT') as any,
-            timestamp: e.timestamp,
-            location: e.location,
-            updatedBy: e.user || e.source,
-            notes: e.description,
-          })),
-          daysAtStage: 1,
-          freeTimeDays: dd.freeDays,
-          freeTimeStart: dd.startDateFormatted,
-          freeTimeEnd: dd.expiryDateISO,
-          freeTimeHoursRemaining: dd.hoursRemaining,
-          riskLevel: dd.riskLevel,
-          demurragePerDayINR: dd.currentDailyRateINR,
-          detentionPerDayINR: dd.currentDailyRateINR,
-          totalDemurrageAccruedINR: dd.accruedChargesINR,
-          cfsName: shp.cfsName || `${shp.polName || 'Mundra'} CFS`,
-          cfsLocation: shp.placeOfReceipt || shp.polName || 'Mundra',
-          cfsEntryDate: shp.cfsGateInDate || shp.etd || '',
-          cfsDays: 1,
-          cfsChargesAccruedINR: 0,
-          cfsChargesBreakdown: { groundRent: 0, handling: 0, documentation: 0, forklift: 0, weighment: 0, specialSurcharges: 0, subtotal: 0, gst18: 0, total: 0 },
-          publicTrackingToken: `cct-${cntr.containerNumber}`,
-          qrCodeUrl: '',
-          alertsSent: [],
-          grossWeightKg: cntr.grossWeight || shp.grossWeight || 0,
-          vgmWeightKg: cntr.vgmWeight || cntr.grossWeight || 0,
-        };
-      })
-    );
-  }, [activeShipments, managedContainers]);
+  const activeFleetContainers: ManagedContainer[] = useMemo(
+    () => buildActiveFleetContainers(activeShipments, managedContainers),
+    [activeShipments, managedContainers]
+  );
 
   const dndByContainerId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeDnD>>();
@@ -228,10 +160,12 @@ export const ContainerControlPage: React.FC = () => {
   const importCount = importActiveContainersCount;
   const exportCount = exportActiveContainersCount;
 
-  const safeCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Safe').length;
-  const watchCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Watch').length;
-  const criticalCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Critical').length;
-  const overdueCount = activeFleetContainers.filter(c => (dndByContainerId.get(c.id)?.riskLevel || c.riskLevel) === 'Overdue').length;
+  // Same function as the Dashboard: one rule for Safe / Watch / Urgent / Overdue
+  const riskCounts = useMemo(() => countContainerRisk(activeFleetContainers, shipments), [activeFleetContainers, shipments]);
+  const safeCount = riskCounts.safe;
+  const watchCount = riskCounts.watch;
+  const criticalCount = riskCounts.urgent;
+  const overdueCount = riskCounts.overdue;
 
   const totalDemurrageExposureINR = activeFleetContainers.reduce((sum, c) => {
     const dd = dndByContainerId.get(c.id);

@@ -33,6 +33,7 @@ import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth } from '../../lib/dashboardMetrics';
+import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
@@ -110,6 +111,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     activeContainersCount: activeBoxesCount,
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
+  // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
+  const containerRisk = countContainerRisk(buildActiveFleetContainers(activeShipmentsList, managedContainers), shipments);
   const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
   const receivables = summarizeReceivables(invoices);
@@ -638,7 +641,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           {canViewFinance && (
             <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1 text-[10px] font-mono">
               <span className="text-amber-400 font-semibold">
-                {managedContainers.filter(c => c.riskLevel === 'Overdue' || c.riskLevel === 'Critical').length} Critical/Overdue
+                {containerRisk.urgent} Urgent
+              </span>
+              <span className="text-rose-400 font-semibold">
+                {containerRisk.overdue} Overdue
               </span>
             </div>
           )}
