@@ -8,7 +8,7 @@ import { Building2, Plus } from 'lucide-react';
 interface QuickTradePartyModalProps {
   isOpen: boolean;
   onClose: () => void;
-  defaultType?: 'Shipper' | 'Consignee';
+  defaultType?: 'Shipper' | 'Consignee' | 'Carrier';
   onPartyCreated: (party: Party) => void;
   addParty: (party: Party) => void;
 }
@@ -22,9 +22,9 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
 }) => {
   const { parties, showToast } = useApp();
   const [name, setName] = useState('');
-  const [type, setType] = useState<'Shipper' | 'Consignee'>(defaultType);
-  const [country, setCountry] = useState(defaultType === 'Shipper' ? 'India' : 'Germany');
-  const [city, setCity] = useState(defaultType === 'Shipper' ? 'Morbi' : 'Hamburg');
+  const [type, setType] = useState<'Shipper' | 'Consignee' | 'Carrier'>(defaultType);
+  const [country, setCountry] = useState(defaultType === 'Shipper' ? 'India' : '');
+  const [city, setCity] = useState('');
   const [address, setAddress] = useState('');
   const [gstin, setGstin] = useState('');
   const [gstinError, setGstinError] = useState('');
@@ -54,21 +54,21 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
       }
     }
     setGstinError('');
-    const prefix = type === 'Shipper' ? 'SHP' : 'CNG';
+    const prefix = type === 'Shipper' ? 'SHP' : type === 'Carrier' ? 'CAR' : 'CNG';
     const newParty: Party = {
       id: `party-${Date.now()}`,
       name: name.trim(),
       code: `${prefix}-${Math.floor(100 + Math.random() * 900)}`,
       type,
-      country: country.trim() || 'India',
-      city: city.trim() || 'Mundra',
-      address: address.trim() || `${city.trim() || 'Industrial Area'}, ${country.trim() || 'India'}`,
+      country: country.trim(),
+      city: city.trim(),
+      address: address.trim() || [city.trim(), country.trim()].filter(Boolean).join(', '),
       gstin: cleanGstin || undefined,
       iec: iec.trim() || undefined,
       vatTaxId: vatTaxId.trim() || undefined,
-      primaryContactName: contactName.trim() || 'Export Desk',
-      email: email.trim() || 'exports@tradeclient.com',
-      phone: phone.trim() || '+91 98250 00000',
+      primaryContactName: contactName.trim(),
+      email: email.trim(),
+      phone: phone.trim(),
       creditTermsDays: 15,
       creditLimitINR: 1500000,
       outstandingBalanceINR: 0,
@@ -108,11 +108,12 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
             <label className="text-[#A8A299] block mb-1">Party Role *</label>
             <select
               value={type}
-              onChange={e => setType(e.target.value as 'Shipper' | 'Consignee')}
+              onChange={e => setType(e.target.value as 'Shipper' | 'Consignee' | 'Carrier')}
               className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
             >
               <option value="Shipper">Shipper / Exporter</option>
               <option value="Consignee">Consignee / Buyer</option>
+              {defaultType === 'Carrier' && <option value="Carrier">Shipping Line (Carrier)</option>}
             </select>
           </div>
         </div>

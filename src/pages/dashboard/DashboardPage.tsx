@@ -32,7 +32,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth } from '../../lib/dashboardMetrics';
+import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -233,24 +233,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     return pickUpcomingCutoffs(candidates, 3);
   })();
 
-  // Top lanes volume derived from live shipments
-  const topLanes = (() => {
-    const laneMap = new Map<string, { lane: string; teu: number; revenue: number }>();
-    shipments.filter(s => s.status !== 'cancelled').forEach(s => {
-      const key = `${s.polCode || 'INMUN'} → ${s.podCode || 'POD'}`;
-      const label = `${getFullPortLabel(s.polName, s.polCode)} (${s.polCode}) → ${getFullPortLabel(s.podName, s.podCode)} (${s.podCode})`;
-      const teu = (s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0);
-      const rev = computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
-      const cur = laneMap.get(key) || { lane: label, teu: 0, revenue: 0 };
-      cur.teu += teu;
-      cur.revenue += rev;
-      laneMap.set(key, cur);
-    });
-    return Array.from(laneMap.values())
-      .sort((a, b) => b.teu - a.teu)
-      .slice(0, 5)
-      .map(l => ({ ...l, trend: `${l.teu} TEU` }));
-  })();
+  // Top lanes: only jobs of the CURRENT calendar month (IST), same month rule as the TEU This Month card
+  const topLanes = topLanesThisMonth(shipments, invoices, vendorBills, getToday()).map(l => ({
+    lane: `${getFullPortLabel(l.polName, l.polCode)} (${l.polCode}) → ${getFullPortLabel(l.podName, l.podCode)} (${l.podCode})`,
+    teu: l.teu,
+    revenue: l.revenue,
+    trend: `${l.teu} TEU`,
+  }));
 
   // Vessel ETA Tracker derived live from shipments
   const mundraArrivalsThisWeek = shipments
@@ -1320,6 +1309,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
 
           <div className="space-y-2 mt-2 text-xs">
+            {topLanes.length === 0 && (
+              <p className="text-[11px] text-[#6E6A64] py-2">— No jobs created this month yet.</p>
+            )}
             {topLanes.slice(0, 4).map((l, i) => (
               <div key={i} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">

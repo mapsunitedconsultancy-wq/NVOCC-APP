@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
@@ -22,6 +23,8 @@ import { lookupDdTariff } from '../../lib/ddTariffs';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { QuickTradePartyModal } from '../rates-quotes/QuickTradePartyModal';
 
 interface CreateShipmentModalProps {
   isOpen: boolean;
@@ -30,7 +33,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber } = useApp();
 
   const [step, setStep] = useState(1);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -52,6 +55,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const slotOperators = parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && (p.type === 'Slot Operator' || p.type === 'Carrier'));
   const coloaders = parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
 
+  // "+ New party" inside the party pickers: which picker asked for it (null = closed)
+  const NEW_PARTY_VALUE = '__new_party__';
+  const [newPartyFor, setNewPartyFor] = useState<null | 'Shipper' | 'Consignee' | 'Carrier' | 'Notify'>(null);
   const [selectedShipperId, setSelectedShipperId] = useState('');
   const [selectedConsigneeId, setSelectedConsigneeId] = useState('');
   const [notifyPartyMode, setNotifyPartyMode] = useState<'SAME_AS_CONSIGNEE' | string>('SAME_AS_CONSIGNEE');
@@ -146,7 +152,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const fpodObj = SEARCHABLE_PORTS_REF(resolvedFpod) || initialQuote.fpod || initialQuote.pod || '';
     setPlaceOfDelivery(fpodObj);
 
-    setCargoDesc(initialQuote.commodity || 'Vitrified Ceramic Floor Tiles');
+    setCargoDesc(initialQuote.commodity || (isNewTenantWorkspace() ? '' : 'Vitrified Ceramic Floor Tiles'));
     if (initialQuote.hsCode) setHsCode(initialQuote.hsCode);
     if (initialQuote.cargoWeightKg) setGrossWeight(initialQuote.cargoWeightKg);
     if (initialQuote.volumeCbm) setVolumeCbm(initialQuote.volumeCbm);
@@ -237,14 +243,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
   // Step 5: Vessel & Cutoffs (Dynamic System Dates)
   const sysNow = getSystemDate();
-  const [vesselName, setVesselName] = useState('MSC JADE');
-  const [voyageNumber, setVoyageNumber] = useState('437W');
-  const [etd, setEtd] = useState(() => addDaysFormatted(sysNow, 5));
-  const [eta, setEta] = useState(() => addDaysFormatted(sysNow, 26));
-  const [cyCutoff, setCyCutoff] = useState(() => `${addDaysFormatted(sysNow, 3)} 18:00`);
-  const [siCutoff, setSiCutoff] = useState(() => `${addDaysFormatted(sysNow, 2)} 12:00`);
-  const [vgmCutoff, setVgmCutoff] = useState(() => `${addDaysFormatted(sysNow, 3)} 10:00`);
-  const [docCutoff, setDocCutoff] = useState(() => `${addDaysFormatted(sysNow, 2)} 17:00`);
+  // A brand-new company starts with a blank vessel, blank dates and blank charges.
+  // Only the demo company keeps the sample vessel / dates / charges.
+  const isNewCompany = isNewTenantWorkspace();
+  const [vesselName, setVesselName] = useState(isNewCompany ? '' : 'MSC JADE');
+  const [voyageNumber, setVoyageNumber] = useState(isNewCompany ? '' : '437W');
+  const [etd, setEtd] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 5)));
+  const [eta, setEta] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 26)));
+  const [cyCutoff, setCyCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 3)} 18:00`));
+  const [siCutoff, setSiCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 2)} 12:00`));
+  const [vgmCutoff, setVgmCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 3)} 10:00`));
+  const [docCutoff, setDocCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 2)} 17:00`));
 
   // Step 6: Dynamic Multi-Line Charges (L3)
   interface BookingChargeLine {
@@ -259,29 +268,35 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   }
 
   const FX_USD_INR = DEFAULT_SYSTEM_ROE;
-  const [chargeLines, setChargeLines] = useState<BookingChargeLine[]>([
+  const [chargeLines, setChargeLines] = useState<BookingChargeLine[]>(isNewCompany ? [
+    { id: 'bchg-1', chargeCode: '', chargeName: '', category: 'Ocean Freight', currency: 'USD', sellAmount: 0, buyCostAmount: 0, paymentTerm: 'Prepaid' },
+  ] : [
     { id: 'bchg-1', chargeCode: 'BAS', chargeName: 'Ocean Freight (40HC)', category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
     { id: 'bchg-2', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
     { id: 'bchg-3', chargeCode: 'DOC', chargeName: 'Bill of Lading & Documentation Fee', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
     { id: 'bchg-4', chargeCode: 'VGM', chargeName: 'SOLAS VGM & Weighbridge Admin', category: 'VGM', currency: 'INR', sellAmount: 2000, buyCostAmount: 950, paymentTerm: 'Prepaid' },
   ]);
 
+  // For a new company the template only fills the charge names; the money amounts stay 0 so nothing from the demo company is copied.
+  const setTemplateLines = (lines: BookingChargeLine[]) =>
+    setChargeLines(isNewCompany ? lines.map(l => ({ ...l, sellAmount: 0, buyCostAmount: 0 })) : lines);
+
   const applyLaneChargeTemplate = (preset: 'europe_fcl' | 'gulf_fcl' | 'lcl_cfs') => {
     if (preset === 'europe_fcl') {
-      setChargeLines([
+      setTemplateLines([
         { id: 'tpl-1', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
         { id: 'tpl-2', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 15500, buyCostAmount: 13200, paymentTerm: 'Prepaid' },
         { id: 'tpl-3', chargeCode: 'DOC', chargeName: 'HBL Issuance & EDI Filing', category: 'Documentation', currency: 'INR', sellAmount: 4500, buyCostAmount: 1200, paymentTerm: 'Prepaid' },
         { id: 'tpl-4', chargeCode: 'SLF', chargeName: 'Bolt Seal & Gate Handling', category: 'CFS', currency: 'INR', sellAmount: 1500, buyCostAmount: 650, paymentTerm: 'Prepaid' },
       ]);
     } else if (preset === 'gulf_fcl') {
-      setChargeLines([
+      setTemplateLines([
         { id: 'tpl-5', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 780, buyCostAmount: 610, paymentTerm: 'Prepaid' },
         { id: 'tpl-6', chargeCode: 'THC', chargeName: `Origin Terminal Handling (${polCode})`, category: 'THC', currency: 'INR', sellAmount: 11800, buyCostAmount: 9800, paymentTerm: 'Prepaid' },
         { id: 'tpl-7', chargeCode: 'DOC', chargeName: 'B/L Documentation & Telex Release', category: 'Documentation', currency: 'INR', sellAmount: 3500, buyCostAmount: 900, paymentTerm: 'Prepaid' },
       ]);
     } else {
-      setChargeLines([
+      setTemplateLines([
         { id: 'tpl-8', chargeCode: 'LCL', chargeName: 'LCL Consolidation Ocean Freight (per CBM)', category: 'Ocean Freight', currency: 'USD', sellAmount: 420, buyCostAmount: 310, paymentTerm: 'Prepaid' },
         { id: 'tpl-9', chargeCode: 'CFS', chargeName: 'CFS Carting, Stuffing & Palletization', category: 'CFS', currency: 'INR', sellAmount: 9500, buyCostAmount: 7200, paymentTerm: 'Prepaid' },
         { id: 'tpl-10', chargeCode: 'DOC', chargeName: 'House B/L & EGM Filing Fee', category: 'Documentation', currency: 'INR', sellAmount: 3500, buyCostAmount: 1000, paymentTerm: 'Prepaid' },
@@ -335,6 +350,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (!shipper || !consignee) {
       setStepError('Select both Shipper and Consignee in Step 2 before creating a booking.');
       showToast('error', 'Missing Trade Parties', 'Please select Shipper and Consignee.');
+      return;
+    }
+
+    if (!carrier) {
+      setStepError('Select the Shipping Line (Carrier) in Step 2 before creating a booking.');
+      showToast('error', 'Missing Shipping Line', 'Please select a Shipping Line.');
       return;
     }
 
@@ -618,6 +639,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         showToast('error', 'Missing Trade Parties', 'Select Shipper and Consignee.');
         return;
       }
+      if (!parties.find(p => p.id === selectedCarrierId) && !carriers[0]) {
+        setStepError('Please select the Shipping Line (Carrier) before continuing.');
+        showToast('error', 'Missing Shipping Line', 'Select a Shipping Line.');
+        return;
+      }
       const cParty = consignees.find(c => c.id === selectedConsigneeId);
       if (cParty && /to\s*order/i.test(cParty.name) && notifyPartyMode === 'SAME_AS_CONSIGNEE') {
         setStepError('Notify Party is mandatory when Consignee is To-Order. Please pick a dedicated Notify Party.');
@@ -680,6 +706,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       }
     }
     if (step === 5) {
+      if (!etd.trim()) {
+        setStepError('Enter the ETD (sailing date) before continuing.');
+        showToast('error', 'ETD Required', 'Enter the sailing date.');
+        return;
+      }
       const etdParsed = parseStandardDate(etd);
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
@@ -858,15 +889,18 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <select
                   value={selectedShipperId}
                   onChange={e => {
+                    if (e.target.value === NEW_PARTY_VALUE) { setNewPartyFor('Shipper'); return; }
                     setSelectedShipperId(e.target.value);
                     setCreditResolution('NONE');
                     setStepError(null);
                   }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
+                  {!selectedShipperId && <option value="">Select shipper…</option>}
                   {shippers.map(s => (
-                    <option key={s.id} value={s.id}>{s.name} ({s.city})</option>
+                    <option key={s.id} value={s.id}>{s.name}{s.city ? ` (${s.city})` : ''}</option>
                   ))}
+                  <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
                 <p className="text-[10px] text-[#6E6A64] mt-1">Auto-populates GSTIN & Morbi/Bhuj address</p>
               </div>
@@ -875,12 +909,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Consignee (Buyer)</label>
                 <select
                   value={selectedConsigneeId}
-                  onChange={e => setSelectedConsigneeId(e.target.value)}
+                  onChange={e => {
+                    if (e.target.value === NEW_PARTY_VALUE) { setNewPartyFor('Consignee'); return; }
+                    setSelectedConsigneeId(e.target.value);
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
+                  {!selectedConsigneeId && <option value="">Select consignee…</option>}
                   {consignees.map(c => (
-                    <option key={c.id} value={c.id}>{c.name} ({c.country})</option>
+                    <option key={c.id} value={c.id}>{c.name}{c.country ? ` (${c.country})` : ''}</option>
                   ))}
+                  <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
                 <p className="text-[10px] text-[#6E6A64] mt-1">Overseas importer & delivery address</p>
               </div>
@@ -889,12 +928,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Shipping Line (Carrier)</label>
                 <select
                   value={selectedCarrierId}
-                  onChange={e => setSelectedCarrierId(e.target.value)}
+                  onChange={e => {
+                    if (e.target.value === NEW_PARTY_VALUE) { setNewPartyFor('Carrier'); return; }
+                    setSelectedCarrierId(e.target.value);
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
+                  {!selectedCarrierId && <option value="">Select shipping line…</option>}
                   {carriers.map(cr => (
                     <option key={cr.id} value={cr.id}>{formatCarrierLabel(cr.name, cr.code)}</option>
                   ))}
+                  <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
                 <p className="text-[10px] text-[#6E6A64] mt-1">Liner contract & SCAC identifier</p>
               </div>
@@ -906,13 +950,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Notify Party (Optional)</label>
                 <select
                   value={notifyPartyMode}
-                  onChange={e => setNotifyPartyMode(e.target.value)}
+                  onChange={e => {
+                    if (e.target.value === NEW_PARTY_VALUE) { setNewPartyFor('Notify'); return; }
+                    setNotifyPartyMode(e.target.value);
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   <option value="SAME_AS_CONSIGNEE">Same as Consignee</option>
                   {parties.filter(p => !p.deleted_at && !isSelfFirmParty(p)).map(p => (
                     <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
                   ))}
+                  <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
               </div>
               <div>
@@ -1190,8 +1238,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                         <div className="sm:col-span-2">
                           <label className="block text-[#A8A299] mb-1 text-[10px] font-medium">Seal #</label>
                           <input
-                            type="text"
+                            {...PLAIN_TEXT_INPUT_PROPS}
                             value={cDraft.sealNumber}
+                            name="sealNumber"
                             onChange={e => setContainersList(prev => prev.map((row, rIdx) => rIdx === idx ? { ...row, sealNumber: e.target.value } : row))}
                             className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6] font-mono text-xs"
                           />
@@ -1690,6 +1739,22 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         )}
       </div>
     </Modal>
+
+    <QuickTradePartyModal
+      key={newPartyFor || 'closed'}
+      isOpen={newPartyFor !== null}
+      onClose={() => setNewPartyFor(null)}
+      defaultType={newPartyFor === 'Carrier' ? 'Carrier' : newPartyFor === 'Shipper' ? 'Shipper' : 'Consignee'}
+      addParty={addParty}
+      onPartyCreated={created => {
+        // The party is saved in the user's own company (same Add Party function as Party Master), then picked here.
+        if (newPartyFor === 'Notify') setNotifyPartyMode(created.id);
+        else if (created.type === 'Shipper') { setSelectedShipperId(created.id); setCreditResolution('NONE'); }
+        else if (created.type === 'Carrier') setSelectedCarrierId(created.id);
+        else setSelectedConsigneeId(created.id);
+        setStepError(null);
+      }}
+    />
 
     <BarcodeScannerModal
       isOpen={showBarcodeScanner}

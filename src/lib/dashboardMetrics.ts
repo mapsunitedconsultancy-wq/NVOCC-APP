@@ -67,6 +67,43 @@ export function teuThisMonth(shipments: Shipment[], today: Date = getToday()) {
   return teuInMonth(shipments, today.getFullYear(), today.getMonth());
 }
 
+export interface TradeLane {
+  key: string;
+  polCode: string;
+  podCode: string;
+  polName?: string;
+  podName?: string;
+  teu: number;
+  revenue: number;
+}
+
+/**
+ * Busiest trade lanes of the CURRENT calendar month (IST).
+ * Same month rule as the "TEU This Month" card (job created date), so both cards always agree.
+ */
+export function topLanesThisMonth(
+  shipments: Shipment[],
+  invoices: Invoice[],
+  vendorBills: VendorBill[],
+  today: Date = getToday(),
+  limit = 5
+): TradeLane[] {
+  const lanes = new Map<string, TradeLane>();
+  for (const s of shipments) {
+    if (s.status === 'cancelled') continue;
+    const created = validDate(s.createdDate);
+    if (!created || created.getMonth() !== today.getMonth() || created.getFullYear() !== today.getFullYear()) continue;
+    const polCode = s.polCode || '';
+    const podCode = s.podCode || '';
+    const key = `${polCode} → ${podCode}`;
+    const cur = lanes.get(key) || { key, polCode, podCode, polName: s.polName, podName: s.podName, teu: 0, revenue: 0 };
+    cur.teu += teuOf(s);
+    cur.revenue += computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
+    lanes.set(key, cur);
+  }
+  return Array.from(lanes.values()).sort((a, b) => b.teu - a.teu).slice(0, limit);
+}
+
 /** TEU of jobs created this calendar month compared with last calendar month. */
 export function teuGrowthMonthOnMonth(shipments: Shipment[], today: Date = getToday()): number | null {
   const cm = today.getMonth();

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import {
@@ -754,8 +755,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                       <div>
                         <label className="text-[10px] text-[#A8A299] block mb-0.5">Seal No</label>
                         <input
-                          type="text"
+                          {...PLAIN_TEXT_INPUT_PROPS}
                           value={c.sealNumber}
+                            name="sealNumber"
                           onChange={e => updateContainerRow(idx, { sealNumber: e.target.value.toUpperCase() })}
                           className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]"
                         />
