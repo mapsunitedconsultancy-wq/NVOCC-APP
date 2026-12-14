@@ -2110,11 +2110,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (existing) {
       const nextEtd = updates.etd ?? existing.etd;
+      // New rule applies to new saves only: when the ETD is not being changed, check just the cut-offs being saved,
+      // so an old record with an already-late cut-off can still be edited for other reasons.
+      const etdChanging = updates.etd !== undefined;
       const nextCutoffs = {
-        cyCutoff: updates.cyCutoff ?? existing.cyCutoff,
-        siCutoff: updates.siCutoff ?? existing.siCutoff,
-        vgmCutoff: updates.vgmCutoff ?? existing.vgmCutoff,
-        docCutoff: updates.docCutoff ?? existing.docCutoff,
+        cyCutoff: etdChanging ? (updates.cyCutoff ?? existing.cyCutoff) : updates.cyCutoff,
+        siCutoff: etdChanging ? (updates.siCutoff ?? existing.siCutoff) : updates.siCutoff,
+        vgmCutoff: etdChanging ? (updates.vgmCutoff ?? existing.vgmCutoff) : updates.vgmCutoff,
+        docCutoff: etdChanging ? (updates.docCutoff ?? existing.docCutoff) : updates.docCutoff,
       };
       const hasDateChange = updates.etd !== undefined || updates.cyCutoff !== undefined || updates.siCutoff !== undefined || updates.vgmCutoff !== undefined || updates.docCutoff !== undefined;
       if (hasDateChange) {
@@ -3733,6 +3736,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [sailings]);
 
   const addSailing = (s: Sailing) => {
+    const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
+    if (sailingCutoffErrors.length > 0) {
+      showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
+      return;
+    }
     setSailings(prev => [s, ...prev]);
     addAuditLog('Created Sailing', 'Sailing Hub', s.id, `${s.vesselName} - ${s.voyageNo} (${s.polCode} -> ${s.podCode})`);
     showToast('success', `Sailing Added (${s.vesselName})`, `Voyage ${s.voyageNo} registered in Sailing Hub.`);
@@ -3740,6 +3748,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateSailing = (id: string, updates: Partial<Sailing>) => {
     const existing = sailings.find(s => s.id === id);
+    if (existing) {
+      // G1: SI/VGM/Doc/CY cut-off can never be later than the voyage ETD (checks only what is being saved, unless the ETD itself moves)
+      const etdMoving = updates.etd !== undefined;
+      const sailingCutoffErrors = validateCutoffsBeforeEtd(updates.etd ?? existing.etd, {
+        cyCutoff: etdMoving ? (updates.cyCutoff ?? existing.cyCutoff) : updates.cyCutoff,
+        vgmCutoff: etdMoving ? (updates.vgmCutoff ?? existing.vgmCutoff) : updates.vgmCutoff,
+        docCutoff: etdMoving ? (updates.docCutoff ?? existing.docCutoff) : updates.docCutoff,
+      });
+      if (sailingCutoffErrors.length > 0) {
+        showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
+        return;
+      }
+    }
     const diff = formatAuditDiff(existing as any, updates as any);
     setSailings(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
     if (diff.keys.length > 0) {

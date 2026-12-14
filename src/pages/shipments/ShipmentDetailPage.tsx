@@ -14,7 +14,7 @@ import {
 } from '../../lib/jobPnl';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
-import { daysBetween, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../../lib/time';
+import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { buildRouteChargeDescription } from '../../utils/invoiceUtils';
@@ -559,9 +559,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
       {/* Status Behind Voyage & Cutoff Order Warnings (G1) */}
       {(() => {
-        const behind = isJobStatusBehindVoyage(shipment, sailings);
+        const voyageFlags = getVoyageDateFlags(shipment, sailings);
+        const behind = voyageFlags.behindVoyage;
         const cutoffErrs = validateCutoffsBeforeEtd(shipment.etd, shipment);
-        if (!behind && cutoffErrs.length === 0) return null;
+        if (!behind && !voyageFlags.arrivalNotUpdated && cutoffErrs.length === 0) return null;
         return (
           <div className="p-3 bg-amber-950/60 border border-amber-500/70 rounded-xl text-amber-200 text-xs space-y-1">
             {behind && (
@@ -577,6 +578,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 >
                   Sync Status → Sailed
                 </button>
+              </div>
+            )}
+            {voyageFlags.arrivalNotUpdated && (
+              <div className="flex items-center gap-1.5 text-rose-200 font-semibold">
+                <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
+                <span>Arrival not updated: voyage ETA ({shipment.eta}) has passed but no arrival is recorded on this job.</span>
               </div>
             )}
             {cutoffErrs.map(err => (
