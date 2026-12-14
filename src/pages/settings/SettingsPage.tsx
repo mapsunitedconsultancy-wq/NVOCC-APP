@@ -1,4 +1,4 @@
-import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -1499,7 +1499,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'MAPS'}MUNJEA${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'MAPS'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
+                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'DOC'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'DOC'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
               </p>
             </div>
 
@@ -1529,7 +1529,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Invoice: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
+                Invoice: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
               </p>
               <label className="flex items-center gap-2 font-sans text-[11px] text-[#A8A299] cursor-pointer pt-1">
                 <input

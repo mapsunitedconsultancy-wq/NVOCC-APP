@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
@@ -58,30 +59,30 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [parentMblNumber, setParentMblNumber] = useState(shipment?.mblNo || '');
   const [placeOfIssue, setPlaceOfIssue] = useState(() => {
     const parts = (firmDetails?.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
-    return parts.length > 2 ? `${parts[parts.length - 2]}, India` : 'Gandhidham, Gujarat, India';
+    return parts.length > 2 ? `${parts[parts.length - 2]}, India` : demoSample('Gandhidham, Gujarat, India', '');
   });
 
-  const [shipperName, setShipperName] = useState(shipment?.shipperName || 'KRISHNA CERAMICS & TILES PVT LTD');
-  const [shipperAddress, setShipperAddress] = useState(shipment?.shipperAddress || 'Plot 48, GIDC Phase II, Morbi, Gujarat 363641, India');
+  const [shipperName, setShipperName] = useState(shipment?.shipperName || demoSample('KRISHNA CERAMICS & TILES PVT LTD', ''));
+  const [shipperAddress, setShipperAddress] = useState(shipment?.shipperAddress || demoSample('Plot 48, GIDC Phase II, Morbi, Gujarat 363641, India', ''));
   const [consigneeText, setConsigneeText] = useState(
-    shipment ? `TO ORDER OF DEUTSCHE BANK AG\n${shipment.consigneeAddress}` : 'TO ORDER OF DEUTSCHE BANK AG\nHamburg, Germany'
+    shipment ? `${demoSample('TO ORDER OF DEUTSCHE BANK AG', shipment.consigneeName)}\n${shipment.consigneeAddress}` : demoSample('TO ORDER OF DEUTSCHE BANK AG\nHamburg, Germany', '')
   );
   const [notifyParty, setNotifyParty] = useState(
-    shipment ? `${shipment.consigneeName}\n${shipment.consigneeAddress}` : 'SAME AS CONSIGNEE'
+    shipment ? `${shipment.consigneeName}\n${shipment.consigneeAddress}` : demoSample('SAME AS CONSIGNEE', '')
   );
 
-  const [vesselName, setVesselName] = useState(shipment?.vesselName || 'MSC JADE');
-  const [voyageNumber, setVoyageNumber] = useState(shipment?.voyageNumber || '437W');
-  const [placeOfReceipt, setPlaceOfReceipt] = useState(shipment?.placeOfReceipt || 'Morbi, Gujarat, India');
-  const [polCode, setPolCode] = useState(shipment?.polCode || 'INMUN');
-  const [polName, setPolName] = useState(getPortDisplayName(shipment?.polName, shipment?.polCode || 'INMUN'));
-  const [podCode, setPodCode] = useState(shipment?.podCode || 'DEHAM');
-  const [podName, setPodName] = useState(getPortDisplayName(shipment?.podName, shipment?.podCode || 'DEHAM'));
-  const [fpodCode, setFpodCode] = useState(shipment?.fpodCode || shipment?.podCode || 'DEHAM');
+  const [vesselName, setVesselName] = useState(shipment?.vesselName || demoSample('MSC JADE', ''));
+  const [voyageNumber, setVoyageNumber] = useState(shipment?.voyageNumber || demoSample('437W', ''));
+  const [placeOfReceipt, setPlaceOfReceipt] = useState(shipment?.placeOfReceipt || demoSample('Morbi, Gujarat, India', ''));
+  const [polCode, setPolCode] = useState(shipment?.polCode || demoSample('INMUN', ''));
+  const [polName, setPolName] = useState(getPortDisplayName(shipment?.polName, shipment?.polCode || demoSample('INMUN', '')));
+  const [podCode, setPodCode] = useState(shipment?.podCode || demoSample('DEHAM', ''));
+  const [podName, setPodName] = useState(getPortDisplayName(shipment?.podName, shipment?.podCode || demoSample('DEHAM', '')));
+  const [fpodCode, setFpodCode] = useState(shipment?.fpodCode || shipment?.podCode || demoSample('DEHAM', ''));
   const [fpodName, setFpodName] = useState(sanitizePortText(shipment?.fpodName || shipment?.placeOfDelivery || shipment?.podName || ''));
   const [placeOfDelivery, setPlaceOfDelivery] = useState(sanitizePortText(shipment?.placeOfDelivery || shipment?.fpodName || ''));
 
-  const [slotOperatorName, setSlotOperatorName] = useState(shipment?.slotOperatorName || slotOperators[0]?.name || 'Diamond Maritime FZC');
+  const [slotOperatorName, setSlotOperatorName] = useState(shipment?.slotOperatorName || slotOperators[0]?.name || demoSample('Diamond Maritime FZC', ''));
   const [coloadFromName, setColoadFromName] = useState(shipment?.coloadFromPartyName || '');
   const destAgents = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Overseas Agent' || p.type === 'Shipping Agent'));
   const [selectedDestAgentId, setSelectedDestAgentId] = useState<string>(shipment?.agentId || '');
@@ -90,8 +91,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [hblNumber, setHblNumber] = useState(() =>
     generateIndustryHblNumber({
       prefix: numberingConfig.hblPrefix,
-      polCode: shipment?.polCode || 'INMUN',
-      fpodCode: shipment?.fpodCode || shipment?.podCode || 'DEHAM',
+      polCode: shipment?.polCode || demoSample('INMUN', ''),
+      fpodCode: shipment?.fpodCode || shipment?.podCode || demoSample('DEHAM', ''),
       serial: numberingConfig.hblNextSeq,
       serialWidth: numberingConfig.hblSerialWidth,
       mode: numberingConfig.hblFormatMode
@@ -103,23 +104,33 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     if (shipment?.containers && shipment.containers.length > 0) {
       return shipment.containers.map((c, idx) => {
         const spec = getEquipmentSpec(c.equipmentType);
-        const gross = c.grossWeight || 24800;
+        const gross = c.grossWeight || demoSample(24800, 0);
         return {
           id: `cntr-row-${idx}`,
-          containerNumber: c.containerNumber || 'MSKU2345671',
+          containerNumber: c.containerNumber || demoSample('MSKU2345671', ''),
           isoSizeType: spec.isoCode,
           containerType: spec.type,
-          sealNumber: c.sealNumber || 'KL789412',
+          sealNumber: c.sealNumber || demoSample('KL789412', ''),
           tareKg: spec.tareKg,
-          packageCount: Math.round((shipment.packagesCount || 450) / shipment.containers.length),
-          packageDescription: (shipment.packageType || 'WOODEN CRATES').toUpperCase(),
+          packageCount: Math.round((shipment.packagesCount || demoSample(450, 0)) / shipment.containers.length),
+          packageDescription: (shipment.packageType || demoSample('WOODEN CRATES', '')).toUpperCase(),
           grossWeightKg: gross,
           netWeightKg: Math.round(gross * 0.96),
-          volumeCbm: spec.nominalCbm > 0 ? Number((spec.nominalCbm * 0.85).toFixed(1)) : 58.4,
+          volumeCbm: spec.nominalCbm > 0 ? Number((spec.nominalCbm * 0.85).toFixed(1)) : demoSample(58.4, 0),
           vgmKg: gross + spec.tareKg,
           vgmMethod: 'Method 1'
         };
       });
+    }
+    if (isNewTenantWorkspace()) {
+      // A new company starts with one empty container row (no sample box, weights or seal)
+      return [
+        {
+          id: 'cntr-row-0', containerNumber: '', isoSizeType: '45G1', containerType: "40'HC", sealNumber: '',
+          tareKg: 3950, packageCount: 0, packageDescription: '', grossWeightKg: 0, netWeightKg: 0, volumeCbm: 0,
+          vgmKg: 3950, vgmMethod: 'Method 1'
+        }
+      ];
     }
     return [
       {
@@ -141,14 +152,14 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   });
 
   // Cargo & Structured Facts (B-4 & B-9)
-  const [cargoDescription, setCargoDescription] = useState(shipment?.cargoDescription || 'POLISHED PORCELAIN CERAMIC TILES');
-  const [hsCodesInput, setHsCodesInput] = useState(shipment?.hsCodes?.join(', ') || shipment?.hsCode || '69089090');
-  const [usesOfProduct, setUsesOfProduct] = useState(shipment?.usesOfProduct || 'COMMERCIAL USE');
+  const [cargoDescription, setCargoDescription] = useState(shipment?.cargoDescription || demoSample('POLISHED PORCELAIN CERAMIC TILES', ''));
+  const [hsCodesInput, setHsCodesInput] = useState(shipment?.hsCodes?.join(', ') || shipment?.hsCode || demoSample('69089090', ''));
+  const [usesOfProduct, setUsesOfProduct] = useState(shipment?.usesOfProduct || demoSample('COMMERCIAL USE', ''));
   const [usedInIndustry, setUsedInIndustry] = useState(shipment?.usedInIndustry || '-');
   const [commodityClass, setCommodityClass] = useState<'GENERAL' | 'HAZARDOUS'>(
     shipment?.isHazardous ? 'HAZARDOUS' : (shipment?.commodityClass || 'GENERAL')
   );
-  const [marksAndNumbers, setMarksAndNumbers] = useState(shipment?.marksAndNumbers || 'KC / HAM / 2026\nMUNDRA-EXP\nAS PER INVOICE');
+  const [marksAndNumbers, setMarksAndNumbers] = useState(shipment?.marksAndNumbers || demoSample('KC / HAM / 2026\nMUNDRA-EXP\nAS PER INVOICE', ''));
 
   const [shippingBills, setShippingBills] = useState<HblShippingBill[]>(
     shipment?.shippingBills && shipment.shippingBills.length > 0
@@ -159,7 +170,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [commercialInvoices, setCommercialInvoices] = useState<HblCommercialInvoice[]>(
     shipment?.commercialInvoices && shipment.commercialInvoices.length > 0
       ? shipment.commercialInvoices
-      : [{ invoiceNo: 'EXP/26-27/101', invoiceDate: formatDateStandard(getSystemDate()), poNo: shipment?.referenceNo || 'PO-9289', poDate: '' }]
+      : [{ invoiceNo: demoSample('EXP/26-27/101', ''), invoiceDate: formatDateStandard(getSystemDate()), poNo: shipment?.referenceNo || demoSample('PO-9289', ''), poDate: '' }]
   );
 
   const [batchSpec, setBatchSpec] = useState<HblBatchSpec>({ batchNo: '', mfgDate: '', expiryDate: '', packingSpec: '' });
@@ -176,7 +187,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       }, 0)
     );
   };
-  const [freeDaysQty, setFreeDaysQty] = useState<number>(shipment?.freeDaysQty ?? 14);
+  const [freeDaysQty, setFreeDaysQty] = useState<number>(shipment?.freeDaysQty ?? demoSample(14, 0));
   const [freeDaysType, setFreeDaysType] = useState<FreeDaysType>(shipment?.freeDaysType || 'DETENTION_AT_DESTINATION');
   const [freightTerm, setFreightTerm] = useState<'Prepaid' | 'Collect'>('Prepaid');
   const [freightAmountUSD, setFreightAmountUSD] = useState<number>(() => deriveShipmentFreightUSD(shipment));
@@ -201,25 +212,25 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setVesselName(selected.vesselName);
       setVoyageNumber(selected.voyageNumber);
       setPlaceOfReceipt(selected.placeOfReceipt);
-      setPolCode(selected.polCode || 'INMUN');
-      setPolName(getPortDisplayName(selected.polName, selected.polCode || 'INMUN'));
-      setPodCode(selected.podCode || 'DEHAM');
-      setPodName(getPortDisplayName(selected.podName, selected.podCode || 'DEHAM'));
-      setFpodCode(selected.fpodCode || selected.podCode || 'DEHAM');
+      setPolCode(selected.polCode || demoSample('INMUN', ''));
+      setPolName(getPortDisplayName(selected.polName, selected.polCode || demoSample('INMUN', '')));
+      setPodCode(selected.podCode || demoSample('DEHAM', ''));
+      setPodName(getPortDisplayName(selected.podName, selected.podCode || demoSample('DEHAM', '')));
+      setFpodCode(selected.fpodCode || selected.podCode || demoSample('DEHAM', ''));
       setFpodName(sanitizePortText(selected.fpodName || selected.placeOfDelivery || selected.podName));
       setPlaceOfDelivery(sanitizePortText(selected.placeOfDelivery || selected.fpodName || selected.podName));
       setParentMblNumber(selected.mblNo || '');
-      setCargoDescription(selected.cargoDescription || 'GENERAL MERCHANDISE');
-      setHsCodesInput(selected.hsCodes?.join(', ') || selected.hsCode || '69089090');
-      setMarksAndNumbers(selected.marksAndNumbers || 'AS PER INVOICE');
+      setCargoDescription(selected.cargoDescription || demoSample('GENERAL MERCHANDISE', ''));
+      setHsCodesInput(selected.hsCodes?.join(', ') || selected.hsCode || demoSample('69089090', ''));
+      setMarksAndNumbers(selected.marksAndNumbers || demoSample('AS PER INVOICE', ''));
       setFreightAmountUSD(deriveShipmentFreightUSD(selected));
-      setFreeDaysQty(selected.freeDaysQty ?? 14);
+      setFreeDaysQty(selected.freeDaysQty ?? demoSample(14, 0));
       setFreeDaysType(selected.freeDaysType || 'DETENTION_AT_DESTINATION');
       setHblNumber(
         generateIndustryHblNumber({
           prefix: numberingConfig.hblPrefix,
-          polCode: selected.polCode || 'INMUN',
-          fpodCode: selected.fpodCode || selected.podCode || 'DEHAM',
+          polCode: selected.polCode || demoSample('INMUN', ''),
+          fpodCode: selected.fpodCode || selected.podCode || demoSample('DEHAM', ''),
           serial: numberingConfig.hblNextSeq,
           serialWidth: numberingConfig.hblSerialWidth,
           mode: numberingConfig.hblFormatMode
@@ -230,7 +241,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
         setHblContainers(
           selected.containers.map((c, idx) => {
             const spec = getEquipmentSpec(c.equipmentType);
-            const gross = c.grossWeight || 24000;
+            const gross = c.grossWeight || demoSample(24000, 0);
             return {
               id: `cntr-row-${idx}-${Date.now()}`,
               containerNumber: c.containerNumber,
@@ -238,11 +249,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               containerType: spec.type,
               sealNumber: c.sealNumber,
               tareKg: spec.tareKg,
-              packageCount: Math.round((selected.packagesCount || 450) / selected.containers.length),
+              packageCount: Math.round((selected.packagesCount || demoSample(450, 0)) / selected.containers.length),
               packageDescription: (selected.packageType || 'PACKAGES').toUpperCase(),
               grossWeightKg: gross,
               netWeightKg: Math.round(gross * 0.96),
-              volumeCbm: Number((selected.volumeCbm / selected.containers.length).toFixed(1)) || 50,
+              volumeCbm: Number((selected.volumeCbm / selected.containers.length).toFixed(1)) || demoSample(50, 0),
               vgmKg: gross + spec.tareKg,
               vgmMethod: 'Method 1'
             };

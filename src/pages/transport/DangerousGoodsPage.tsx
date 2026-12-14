@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
 import { DangerousGoodsItem, UnReferenceItem } from '../../types/v4Types';
 import { UN_DATABASE_LOOKUP } from '../../data/v4DemoData';
@@ -55,23 +56,23 @@ export const DangerousGoodsPage: React.FC = () => {
   const [approvalRefInput, setApprovalRefInput] = useState('');
 
   // Segregation checker inputs
-  const [itemA, setItemA] = useState('UN1789'); // Hydrochloric Acid (Class 8 Acid)
-  const [itemB, setItemB] = useState('UN1824'); // Sodium Hydroxide (Class 8 Alkali)
+  const [itemA, setItemA] = useState(demoSample('UN1789', '')); // sample: Hydrochloric Acid (demo company only)
+  const [itemB, setItemB] = useState(demoSample('UN1824', '')); // sample: Sodium Hydroxide (demo company only)
   const [segregationResult, setSegregationResult] = useState<string | null>(null);
 
   // DGD Builder form
   const [selectedHblNo, setSelectedHblNo] = useState('');
-  const [unNumber, setUnNumber] = useState('UN1230');
-  const [properShippingName, setProperShippingName] = useState('METHANOL');
-  const [imdgClass, setImdgClass] = useState('3 (6.1)');
+  const [unNumber, setUnNumber] = useState(demoSample('UN1230', ''));
+  const [properShippingName, setProperShippingName] = useState(demoSample('METHANOL', ''));
+  const [imdgClass, setImdgClass] = useState(demoSample('3 (6.1)', ''));
   const [packingGroup, setPackingGroup] = useState<'I' | 'II' | 'III'>('II');
-  const [flashPoint, setFlashPoint] = useState('11°C c.c.');
+  const [flashPoint, setFlashPoint] = useState(demoSample('11°C c.c.', ''));
   const [hblNumber, setHblNumber] = useState('');
   const [containerNumber, setContainerNumber] = useState('');
   const [containerType, setContainerType] = useState("20'GP");
-  const [netQuantityKg, setNetQuantityKg] = useState(18000);
-  const [grossWeightInputKg, setGrossWeightInputKg] = useState(19500);
-  const [emergencyContact, setEmergencyContact] = useState('Chemtrec / Dr. K. Mehta (+91 98250 99911)');
+  const [netQuantityKg, setNetQuantityKg] = useState(demoSample(18000, 0));
+  const [grossWeightInputKg, setGrossWeightInputKg] = useState(demoSample(19500, 0));
+  const [emergencyContact, setEmergencyContact] = useState(demoSample('Chemtrec / Dr. K. Mehta (+91 98250 99911)', ''));
 
   const resolveDgdContext = (item: DangerousGoodsItem) => {
     const linkedHbl = hbls.find(
@@ -135,6 +136,10 @@ export const DangerousGoodsPage: React.FC = () => {
   };
 
   const handleRunSegregation = () => {
+    if (!itemA || !itemB) {
+      setSegregationResult('Choose both UN numbers first.');
+      return;
+    }
     const res = checkDgSegregation(itemA, itemB);
     setSegregationResult(res.message);
   };
@@ -610,6 +615,7 @@ export const DangerousGoodsPage: React.FC = () => {
                   onChange={e => setItemA(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
                 >
+                  {!itemA && <option value="">Select UN number…</option>}
                   <option value="UN1263">UN1263 - Paint (Class 3 Flammable)</option>
                   <option value="UN1830">UN1830 - Sulphuric Acid (Class 8 Strong Acid)</option>
                   <option value="UN1789">UN1789 - Hydrochloric Acid (Class 8 Acid)</option>
@@ -627,6 +633,7 @@ export const DangerousGoodsPage: React.FC = () => {
                   onChange={e => setItemB(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
                 >
+                  {!itemB && <option value="">Select UN number…</option>}
                   <option value="UN1830">UN1830 - Sulphuric Acid (Class 8 Strong Acid)</option>
                   <option value="UN1263">UN1263 - Paint (Class 3 Flammable)</option>
                   <option value="UN1824">UN1824 - Sodium Hydroxide (Class 8 Alkali)</option>

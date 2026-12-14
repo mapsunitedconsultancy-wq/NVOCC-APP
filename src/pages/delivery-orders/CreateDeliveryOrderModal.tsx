@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
@@ -54,7 +55,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails } = useApp();
+  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber } = useApp();
 
   const initialShipment = shipments.find(s => s.id === preSelectedShipmentId) || shipments[0];
 
@@ -66,34 +67,34 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const defaultValidTillDate = formatDateDMY(addDays(getSystemDate(), 10));
 
   // DO Header Particulars - Point 06 Golden Import Defaults
-  const [doNumber, setDoNumber] = useState('LANDOMUN3632026');
+  const [doNumber, setDoNumber] = useState(demoSample('LANDOMUN3632026', ''));
   const [doDate, setDoDate] = useState(defaultDoDate);
-  const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || 'LCSOHMUNSOH2600163');
-  const [blDate, setBlDate] = useState(() => formatDateDMY(addDays(getSystemDate(), -43)));
-  const [vesselVoyage, setVesselVoyage] = useState(`${initialShipment?.vesselName || 'EUPHORIA'} / '${initialShipment?.voyageNumber || 'E603WMUN'}`);
-  const [arrivalDate, setArrivalDate] = useState(defaultArrivalDate);
-  const [loadPort, setLoadPort] = useState(getFullPortLabel(initialShipment?.polName, initialShipment?.polCode || 'SOHAR').toUpperCase());
-  const [dischargePort, setDischargePort] = useState(getFullPortLabel(initialShipment?.podName, initialShipment?.podCode || 'MUNDRA').toUpperCase());
-  const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState(getFullPortLabel(initialShipment?.placeOfDelivery || initialShipment?.podName, 'MUNDRA').toUpperCase());
+  const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || demoSample('LCSOHMUNSOH2600163', ''));
+  const [blDate, setBlDate] = useState(() => demoSample(formatDateDMY(addDays(getSystemDate(), -43)), ''));
+  const [vesselVoyage, setVesselVoyage] = useState(initialShipment ? `${initialShipment.vesselName || ''} / '${initialShipment.voyageNumber || ''}` : demoSample("EUPHORIA / 'E603WMUN", ''));
+  const [arrivalDate, setArrivalDate] = useState(demoSample(defaultArrivalDate, ''));
+  const [loadPort, setLoadPort] = useState(getFullPortLabel(initialShipment?.polName, initialShipment?.polCode || demoSample('SOHAR', '')).toUpperCase());
+  const [dischargePort, setDischargePort] = useState(getFullPortLabel(initialShipment?.podName, initialShipment?.podCode || demoSample('MUNDRA', '')).toUpperCase());
+  const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState(getFullPortLabel(initialShipment?.placeOfDelivery || initialShipment?.podName, demoSample('MUNDRA', '')).toUpperCase());
   const [destuffingType, setDestuffingType] = useState<'FACTORY DE-STUFF' | 'CFS DE-STUFF' | 'DOCK DE-STUFF'>('FACTORY DE-STUFF');
 
   // CFS / Terminal
-  const [cfsName, setCfsName] = useState('MUNDRA CFS, MUNDRA');
-  const [cfsAddress, setCfsAddress] = useState('Near Port Gate No. 2, Old Port Road, Mundra Kutch - 370421');
+  const [cfsName, setCfsName] = useState(demoSample('MUNDRA CFS, MUNDRA', ''));
+  const [cfsAddress, setCfsAddress] = useState(demoSample('Near Port Gate No. 2, Old Port Road, Mundra Kutch - 370421', ''));
 
   // Parties
-  const [consigneeName, setConsigneeName] = useState(initialShipment?.consigneeName || 'ANANTA METAL RECYCLING PRIVATE LIMITED');
+  const [consigneeName, setConsigneeName] = useState(initialShipment?.consigneeName || demoSample('ANANTA METAL RECYCLING PRIVATE LIMITED', ''));
   const [consigneeAddress, setConsigneeAddress] = useState(
-    initialShipment?.consigneeAddress || 'SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM\nROAD, VILL. HATDI MUNDRA INDIA 370410'
+    initialShipment?.consigneeAddress || demoSample('SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM\nROAD, VILL. HATDI MUNDRA INDIA 370410', '')
   );
-  const [notifyParty, setNotifyParty] = useState('SAME AS CONSIGNEE');
-  const [deliverToParty, setDeliverToParty] = useState('UNIQUE SPEDITORER PVT LTD or bearer ANANTA METAL RECYCLING PRIVATE LIMITED');
+  const [notifyParty, setNotifyParty] = useState(demoSample('SAME AS CONSIGNEE', ''));
+  const [deliverToParty, setDeliverToParty] = useState(demoSample('UNIQUE SPEDITORER PVT LTD or bearer ANANTA METAL RECYCLING PRIVATE LIMITED', ''));
 
   // Cargo & Weight
-  const [cargoDescription, setCargoDescription] = useState(initialShipment?.cargoDescription || 'ALUMINIUM SCRAP');
-  const [hsCode, setHsCode] = useState(initialShipment?.hsCode || '76020010');
-  const [packageCount, setPackageCount] = useState('1 LOT');
-  const [totalGrossWt, setTotalGrossWt] = useState('25.730 MT');
+  const [cargoDescription, setCargoDescription] = useState(initialShipment?.cargoDescription || demoSample('ALUMINIUM SCRAP', ''));
+  const [hsCode, setHsCode] = useState(initialShipment?.hsCode || demoSample('76020010', ''));
+  const [packageCount, setPackageCount] = useState(demoSample('1 LOT', ''));
+  const [totalGrossWt, setTotalGrossWt] = useState(demoSample('25.730 MT', ''));
 
   // Containers
   const [containers, setContainers] = useState<Array<{
@@ -102,7 +103,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     sizeType: string;
     doValidTill: string;
     selectedForDO?: boolean;
-  }>>([
+  }>>(isNewTenantWorkspace() ? [
+    { containerNumber: '', sealNumber: '', sizeType: '40HC', doValidTill: '', selectedForDO: true }
+  ] : [
     {
       containerNumber: 'MSCU6678413',
       sealNumber: 'MSK-789013',
@@ -111,19 +114,19 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       selectedForDO: true
     }
   ]);
-  const [totalContainersSummary, setTotalContainersSummary] = useState("01X40'HC");
+  const [totalContainersSummary, setTotalContainersSummary] = useState(demoSample("01X40'HC", ''));
 
   // Empty Return Depot
-  const [emptyReturnDepot, setEmptyReturnDepot] = useState('KDPP TERMINALS');
+  const [emptyReturnDepot, setEmptyReturnDepot] = useState(demoSample('KDPP TERMINALS', ''));
   const [emptyReturnAddress, setEmptyReturnAddress] = useState(
-    'Samagoga Survey no.120/1,- Near Borana yash water plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421'
+    demoSample('Samagoga Survey no.120/1,- Near Borana yash water plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421', '')
   );
-  const [emptyReturnContact, setEmptyReturnContact] = useState('8488006739');
-  const [emptyReturnEmail, setEmptyReturnEmail] = useState('docs.mundra@kdppcontainer.com');
+  const [emptyReturnContact, setEmptyReturnContact] = useState(demoSample('8488006739', ''));
+  const [emptyReturnEmail, setEmptyReturnEmail] = useState(demoSample('docs.mundra@kdppcontainer.com', ''));
 
   // Compliance Gates (Point 06)
   const [hblSurrenderStatus, setHblSurrenderStatus] = useState<'Pending' | 'Telex Released' | 'Original Surrendered'>('Pending');
-  const [securityDepositINR, setSecurityDepositINR] = useState(25000);
+  const [securityDepositINR, setSecurityDepositINR] = useState(demoSample(25000, 0));
   const [paymentCleared, setPaymentCleared] = useState(false);
   const [gateBlockReason, setGateBlockReason] = useState<string | null>(null);
 
@@ -142,7 +145,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     setConsigneeAddress(s.consigneeAddress);
     setDeliverToParty(`UNIQUE SPEDITORER PVT LTD or bearer ${s.consigneeName.toUpperCase()}`);
     setCargoDescription(s.cargoDescription.toUpperCase());
-    setHsCode(s.hsCode || '76020010');
+    setHsCode(s.hsCode || demoSample('76020010', ''));
     setTotalGrossWt(`${(s.grossWeight / 1000).toFixed(3)} MT`);
 
     if (s.containers && s.containers.length > 0) {
@@ -179,8 +182,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   };
 
   const addContainerRow = () => {
-    const nextCntr = `MSKU${Math.floor(2000000 + Math.random() * 8000000)}`;
-    const nextSeal = String(Math.floor(1100000 + Math.random() * 900000));
+    const nextCntr = isNewTenantWorkspace() ? '' : `MSKU${Math.floor(2000000 + Math.random() * 8000000)}`;
+    const nextSeal = isNewTenantWorkspace() ? '' : String(Math.floor(1100000 + Math.random() * 900000));
     setContainers(prev => [
       ...prev,
       {
@@ -216,18 +219,20 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
 
     // Point 06 DO Compliance Gate 2: Freight & Local Charges Cleared
     if (!paymentCleared) {
-      const err = 'DO Gate Violation: Ocean freight, THC, CFS charges, or mandatory container detention security deposit (₹25,000) have not been cleared by accounts.';
+      const err = 'DO Gate Violation: Ocean freight, THC, CFS charges, or mandatory container detention security deposit have not been cleared by accounts.';
       setGateBlockReason(err);
       showToast('error', 'DO Blocked (Gate 2)', 'Local charges and deposit must be marked paid.');
       return;
     }
 
+    // A blank DO number is taken from the company's own numbering series
+    const finalDoNumber = doNumber.trim() || allocateNextDocNumber('DO');
     const newDo: DeliveryOrderItem = {
       id: `do-${Date.now()}`,
-      doNumber,
+      doNumber: finalDoNumber,
       doDate,
-      shipmentId: selectedShipmentId || 'MAPS-IMP-260163',
-      mblNumber: initialShipment?.mblNo || 'MSKUSOH2600091',
+      shipmentId: selectedShipmentId || demoSample('MAPS-IMP-260163', ''),
+      mblNumber: initialShipment?.mblNo || demoSample('MSKUSOH2600091', ''),
       blNumber,
       blDate,
       vesselVoyage,
@@ -259,7 +264,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     };
 
     addDeliveryOrder(newDo);
-    showToast('success', `Delivery Order ${doNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
+    showToast('success', `Delivery Order ${finalDoNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
     onClose();
     // Open immediately in PrintModal so user can download PDF
     setActivePrintDoc({ type: 'DO', data: newDo });

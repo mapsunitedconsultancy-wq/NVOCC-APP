@@ -303,7 +303,7 @@ export function generateIndustryHblNumber(params: {
   serialWidth?: number;
   mode?: 'INDUSTRY' | 'SIMPLE';
 }): string {
-  const cleanPrefix = (params.prefix || 'MAPS').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 4) || 'MAPS';
+  const cleanPrefix = (params.prefix || 'DOC').replace(/[^A-Z0-9]/gi, '').toUpperCase().slice(0, 4) || 'DOC';
   const yr = (params.yearTwoDigit || String(new Date().getFullYear()).slice(-2)).slice(-2);
   const width = params.serialWidth || 4;
   const seqStr = String(params.serial).padStart(width, '0');
