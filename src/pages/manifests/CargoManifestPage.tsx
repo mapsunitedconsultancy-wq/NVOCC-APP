@@ -58,8 +58,8 @@ export const CargoManifestPage: React.FC = () => {
   }, [activeSailing, hbls, mbls, shipments]);
 
   const rows = useMemo(
-    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides, dgShipments, parties) : []),
-    [activeSailing, linkedHbls, overrides, dgShipments, parties]
+    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides, dgShipments, parties, { shipments, mbls }) : []),
+    [activeSailing, linkedHbls, overrides, dgShipments, parties, shipments, mbls]
   );
 
   // Build ordered key index matching buildCargoManifestRows order so every row maps to `${hblNumber}::${containerNo}`
@@ -86,7 +86,7 @@ export const CargoManifestPage: React.FC = () => {
 
   const handleExportXlsx = () => {
     if (!activeSailing || !validation.isValid) return;
-    const spec = buildCargoManifestXlsxSpec(activeSailing, linkedHbls, overrides, dgShipments, parties);
+    const spec = buildCargoManifestXlsxSpec(activeSailing, linkedHbls, overrides, dgShipments, parties, { shipments, mbls });
     const filename = `CARGO MANIFEST - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`;
     downloadXlsx(spec, filename);
     addAuditLog('Exported Cargo Manifest (.xlsx)', 'Cargo Manifest', activeSailing.id, `${rows.length} rows exported for ${activeSailing.vesselName}`);
@@ -112,7 +112,10 @@ export const CargoManifestPage: React.FC = () => {
       'Used in which industry',
       'Shipper Name & Address',
       'Consignee Name & Address',
-      'Notify Party Name & Address'
+      'Notify Party Name & Address',
+      'UN Number',
+      'IMDG Class',
+      'Packing Group'
     ];
     const esc = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
     const lines = [
@@ -136,7 +139,10 @@ export const CargoManifestPage: React.FC = () => {
           r.usedInIndustry,
           r.shipperBlock,
           r.consigneeBlock,
-          r.notifyBlock
+          r.notifyBlock,
+          r.unNumber,
+          r.imdgClass,
+          r.packingGroup
         ]
           .map(esc)
           .join(',')
@@ -311,6 +317,9 @@ export const CargoManifestPage: React.FC = () => {
                 <th className="p-2.5 min-w-[210px]">Shipper Name &amp; Address</th>
                 <th className="p-2.5 min-w-[210px]">Consignee Name &amp; Address</th>
                 <th className="p-2.5 min-w-[210px]">Notify Party Name &amp; Address</th>
+                <th className="p-2.5 whitespace-nowrap">UN Number</th>
+                <th className="p-2.5 whitespace-nowrap">IMDG Class</th>
+                <th className="p-2.5 whitespace-nowrap">Packing Group</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6] align-top">
@@ -363,13 +372,16 @@ export const CargoManifestPage: React.FC = () => {
                     <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.shipperBlock}</td>
                     <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.consigneeBlock}</td>
                     <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug text-teal-200">{r.notifyBlock}</td>
+                    <td className="p-2.5 font-mono whitespace-nowrap">{r.unNumber || '—'}</td>
+                    <td className="p-2.5 font-mono whitespace-nowrap">{r.imdgClass || '—'}</td>
+                    <td className="p-2.5 font-mono whitespace-nowrap">{r.packingGroup || '—'}</td>
                   </tr>
                 );
               })}
 
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={17} className="p-8 text-center text-[#A8A299]">
+                  <td colSpan={20} className="p-8 text-center text-[#A8A299]">
                     No container rows linked to this sailing. Link HBLs in Sailing Hub first.
                   </td>
                 </tr>

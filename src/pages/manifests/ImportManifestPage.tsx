@@ -160,9 +160,13 @@ export const ImportManifestPage: React.FC = () => {
 
     const mblParsed = parsedDraft.mblNumber.value;
     const hblParsed = parsedDraft.hblNumber.value;
-    const matchesMbl = Boolean(mblParsed && mbls.some(m => m.mblNumber.toUpperCase() === mblParsed.toUpperCase()));
-    const matchesHbl = Boolean(hblParsed && hbls.some(h => h.hblNumber.toUpperCase() === hblParsed.toUpperCase()));
-    const lineMatched = matchesMbl || matchesHbl;
+    // Same line-by-line check as the screen: MBL + HBL + container number must all agree
+    const lineCheck = evaluateIgmConsignmentMatch(
+      { mblNumber: mblParsed, hblNumber: hblParsed, containerNumber: parsedDraft.containers[0]?.containerNumber || '' },
+      mbls,
+      hbls
+    );
+    const lineMatched = lineCheck.matched;
     const matchPct = lineMatched ? 100 : 0;
 
     const newIgm: IgmRecord = {
@@ -215,7 +219,7 @@ export const ImportManifestPage: React.FC = () => {
       'Confirmed Inward IGM Saved',
       lineMatched
         ? 'Matched against recorded MBL/HBL master register.'
-        : 'Saved for manual Customs IGM & IEC review (no local MBL/HBL match).'
+        : `Saved for manual Customs IGM & IEC review: ${lineCheck.reason}.`
     );
   };
 
@@ -557,6 +561,29 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
               </button>
             </div>
           </div>
+
+          {/* Mismatch list: every line that does not agree with the MBL, HBL and container records */}
+          {(() => {
+            const mismatches = selectedIgm.consignments
+              .map(c => ({ c, res: evaluateIgmConsignmentMatch(c, mbls, hbls) }))
+              .filter(x => !x.res.matched);
+            if (mismatches.length === 0) return null;
+            return (
+              <div className="bg-amber-950/30 border border-amber-800 rounded-xl p-4 space-y-1.5">
+                <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider">
+                  Mismatches ({mismatches.length} of {selectedIgm.consignments.length} lines)
+                </h3>
+                <ul className="text-[11px] text-amber-100/90 space-y-0.5 list-disc pl-4">
+                  {mismatches.map(({ c, res }) => (
+                    <li key={c.id}>
+                      <span className="font-mono font-bold">{c.hblNumber || '(no HBL)'}</span>
+                      {c.containerNumber ? ` / ${c.containerNumber}` : ''}: {res.reason}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            );
+          })()}
 
           {/* Consignments Table */}
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">

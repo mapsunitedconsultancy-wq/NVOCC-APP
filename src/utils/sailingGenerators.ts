@@ -1,4 +1,4 @@
-import { HBL, HblContainerItem, MBL, Party, Sailing } from '../types';
+import { HBL, HblContainerItem, MBL, Party, Sailing, Shipment } from '../types';
 import { getEquipmentSpec } from './equipmentMaster';
 import { validateISO6346 } from './validators';
 import { XlsxCell, XlsxSheetSpec, buildXlsxBytes, buildZipBlob, ZipEntry } from './xlsxExporter';
@@ -373,6 +373,10 @@ export interface CargoManifestRow {
   shipperBlock: string;
   consigneeBlock: string;
   notifyBlock: string;
+  /** Hazardous cargo details, read from the DG booking (blank for general cargo) */
+  unNumber: string;
+  imdgClass: string;
+  packingGroup: string;
 }
 
 export function buildCargoManifestRows(
@@ -380,28 +384,30 @@ export function buildCargoManifestRows(
   hbls: HBL[],
   overrides: Record<string, string> = {},
   dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string; packingGroup?: string; containerNumber?: string; containerType?: string; grossWeightKg?: number; properShippingName?: string; vesselName?: string; voyageNo?: string }> = [],
-  parties: Party[] = []
+  parties: Party[] = [],
+  extra: { shipments?: Shipment[]; mbls?: MBL[] } = {}
 ): CargoManifestRow[] {
   const rows: CargoManifestRow[] = [];
+  const seenContainers = new Set<string>();
   const sorted = [...hbls].sort((a, b) => a.hblNumber.localeCompare(b.hblNumber));
   const coveredDg = new Set<string>();
 
   for (const hbl of sorted) {
     const cntrs = [...getHblContainersNormalized(hbl)].sort((a, b) => a.containerNumber.localeCompare(b.containerNumber));
-    const dgMatch = dgItems.find(
+    // Every DG booking of this HBL (not only the first one)
+    const dgMatches = dgItems.filter(
       d => (d.hblNumber && d.hblNumber === hbl.hblNumber) || (d.shipmentId && d.shipmentId === hbl.shipmentId)
     );
-    if (dgMatch) {
-      coveredDg.add(`${dgMatch.hblNumber || ''}::${dgMatch.unNumber || ''}`);
-    }
-    const dgTag = dgMatch
-      ? `\n[HAZMAT: IMDG Class ${dgMatch.imdgClass || ''} · ${dgMatch.unNumber || ''}${dgMatch.packingGroup ? ` · PG ${dgMatch.packingGroup}` : ''}]`
-      : '';
+    for (const d of dgMatches) coveredDg.add(`${d.hblNumber || ''}::${d.unNumber || ''}`);
+    const dgTag = dgMatches
+      .map(d => `\n[HAZMAT: IMDG Class ${d.imdgClass || ''} · ${d.unNumber || ''}${d.packingGroup ? ` · PG ${d.packingGroup}` : ''}]`)
+      .join('');
 
     for (const c of cntrs) {
       const overrideKey = `${hbl.hblNumber}::${c.containerNumber}`;
       const spec = getEquipmentSpec(c.containerType || c.isoSizeType || "40'HC");
       const baseDesc = assembleCargoDescriptionBlock(hbl, c, overrides[overrideKey]);
+      if (c.containerNumber) seenContainers.add(c.containerNumber.toUpperCase());
       rows.push({
         blNumber: hbl.hblNumber,
         vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
@@ -419,16 +425,20 @@ export function buildCargoManifestRows(
         usedInIndustry: hbl.usedInIndustry || '-',
         shipperBlock: [hbl.shipperName, sanitizeShipperForAgent(hbl.shipperAddress)].filter(Boolean).join('\n').trim(),
         consigneeBlock: resolveConsigneeBlock(hbl, parties),
-        notifyBlock: hbl.notifyPartyText.trim()
+        notifyBlock: hbl.notifyPartyText.trim(),
+        unNumber: dgMatches.map(d => d.unNumber || '').filter(Boolean).join(', '),
+        imdgClass: dgMatches.map(d => d.imdgClass || '').filter(Boolean).join(', '),
+        packingGroup: dgMatches.map(d => d.packingGroup || '').filter(Boolean).join(', '),
       });
     }
   }
 
   // Emit standalone DG booking lines for this voyage (DG3: ensure UN3077/UN1263/UN1230 never omitted)
-  const voyageDgs = getVoyageActiveDgItems(sailing, hbls, { dgShipments: dgItems as any });
+  const voyageDgs = getVoyageActiveDgItems(sailing, hbls, { dgShipments: dgItems as any, shipments: extra.shipments });
   for (const dg of voyageDgs) {
     const k = `${dg.hblNumber || ''}::${dg.unNumber || ''}`;
     if (coveredDg.has(k)) continue;
+    if (dg.containerNumber) seenContainers.add(dg.containerNumber.toUpperCase());
     const spec = getEquipmentSpec(dg.containerType || "20'GP");
     rows.push({
       blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
@@ -448,7 +458,45 @@ export function buildCargoManifestRows(
       shipperBlock: dg.shipmentId || dg.hblNumber || 'DG BOOKING',
       consigneeBlock: 'LINK TO CONSIGNEE IN HBL',
       notifyBlock: '',
+      unNumber: dg.unNumber || '',
+      imdgClass: dg.imdgClass || '',
+      packingGroup: dg.packingGroup || '',
     });
+  }
+
+  // Containers booked on this voyage's MBL that no HBL line carries yet — list them so none is left out
+  const sVsl = sailing.vesselName.toUpperCase();
+  const sVoy = sailing.voyageNo.toUpperCase();
+  for (const mbl of extra.mbls || []) {
+    const vv = (mbl.vesselVoyage || '').toUpperCase();
+    if (!vv.includes(sVsl) || !vv.includes(sVoy)) continue;
+    for (const raw of mbl.containerNumbers || []) {
+      const cNo = raw.trim().toUpperCase();
+      if (!cNo || seenContainers.has(cNo)) continue;
+      seenContainers.add(cNo);
+      rows.push({
+        blNumber: mbl.mblNumber,
+        vslVoy: `${sVsl} -${sVoy}`,
+        polLocode: (sailing.polCode || 'INMUN').toUpperCase(),
+        podName: (mbl.pod || sailing.podName || '').toUpperCase(),
+        fpodName: (mbl.pod || sailing.podName || '').toUpperCase(),
+        containerNo: cNo,
+        containerSize: '',
+        sealNumber: '',
+        packageCountAndType: '',
+        grossWeightKg: 0,
+        hsCode: '',
+        cargoDescriptionBlock: 'ON MBL - NO HBL LINE YET',
+        usesOfProduct: '',
+        usedInIndustry: '',
+        shipperBlock: mbl.shipperName || mbl.carrierName || '',
+        consigneeBlock: '',
+        notifyBlock: '',
+        unNumber: '',
+        imdgClass: '',
+        packingGroup: '',
+      });
+    }
   }
 
   return rows;
@@ -494,9 +542,10 @@ export function buildCargoManifestXlsxSpec(
   hbls: HBL[],
   overrides: Record<string, string> = {},
   dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> = [],
-  parties: Party[] = []
+  parties: Party[] = [],
+  extra: { shipments?: Shipment[]; mbls?: MBL[] } = {}
 ): XlsxSheetSpec {
-  const rows = buildCargoManifestRows(sailing, hbls, overrides, dgItems, parties);
+  const rows = buildCargoManifestRows(sailing, hbls, overrides, dgItems as any, parties, extra);
   const cells: XlsxCell[] = [
     { row: 2, col: 6, value: 'CARGO MANIFEST', style: 'title' },
     { row: 5, col: 2, value: 'Slot Operator', style: 'bold' },
@@ -520,7 +569,10 @@ export function buildCargoManifestXlsxSpec(
     'Used in which industry',
     'Shipper Name & Address',
     'Consignee Name & Address',
-    'Notify Party Name & Address'
+    'Notify Party Name & Address',
+    'UN Number',
+    'IMDG Class',
+    'Packing Group'
   ];
   headers.forEach((h, i) => cells.push({ row: 6, col: 2 + i, value: h, style: 'header' }));
 
@@ -543,7 +595,10 @@ export function buildCargoManifestXlsxSpec(
       { row: rowIdx, col: 15, value: r.usedInIndustry, style: 'default' },
       { row: rowIdx, col: 16, value: r.shipperBlock, style: 'wrap' },
       { row: rowIdx, col: 17, value: r.consigneeBlock, style: 'wrap' },
-      { row: rowIdx, col: 18, value: r.notifyBlock, style: 'wrap' }
+      { row: rowIdx, col: 18, value: r.notifyBlock, style: 'wrap' },
+      { row: rowIdx, col: 19, value: r.unNumber, style: 'default' },
+      { row: rowIdx, col: 20, value: r.imdgClass, style: 'default' },
+      { row: rowIdx, col: 21, value: r.packingGroup, style: 'default' }
     );
   });
 
@@ -568,7 +623,10 @@ export function buildCargoManifestXlsxSpec(
       15: 20,
       16: 38,
       17: 38,
-      18: 38
+      18: 38,
+      19: 12,
+      20: 12,
+      21: 12
     }
   };
 }
