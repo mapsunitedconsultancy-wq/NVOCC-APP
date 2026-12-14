@@ -4,10 +4,18 @@
  * - The DEMO workspace is "INMUN1". It is the only workspace that loads the built-in sample records.
  * - Every NEW sign-up gets its own tenant id (a UUID saved inside its firm profile when onboarding finishes).
  *   A workspace whose owner is not INMUN1 always starts completely empty.
- * - Accounts created before this change have no tenant id and keep working as INMUN1 (nothing moves).
+ * - Accounts created before the new-tenant rule went live (LEGACY_ACCOUNT_CUTOFF) have no tenant id and keep working
+ *   as INMUN1 (nothing moves).
+ * - Any account created AFTER that moment is a new sign-up. It always owns its own empty workspace, whose key is its
+ *   own sign-in id (or the tenant id saved on it). It does not wait for the last onboarding step, so a new sign-up
+ *   can never fall back to the demo workspace.
  */
 
 export const DEMO_TENANT_KEY = 'INMUN1';
+/** The demo company login(s). They always open the demo workspace. */
+export const DEMO_ACCOUNT_EMAILS = ['info@mapsai.in'];
+/** Moment the "every new sign-up gets its own company" rule went live (PR #27 merged). Older accounts are legacy. */
+export const LEGACY_ACCOUNT_CUTOFF = '2026-12-14T19:08:29+05:30';
 export const WORKSPACE_OWNER_KEY = 'maps_workspace_owner';
 
 const isBrowser = typeof window !== 'undefined' && typeof localStorage !== 'undefined';
@@ -29,14 +37,31 @@ export function isNewTenantWorkspace(): boolean {
 
 /** Single place that decides the tenant key used for Supabase saves, audit logs and number series. */
 export function resolveTenantKey(firm?: { tenantId?: string } | null): string {
-  return (firm && firm.tenantId) || DEMO_TENANT_KEY;
+  return (firm && firm.tenantId) || getStoredWorkspaceOwner();
+}
+
+/** True for accounts that existed before the new-tenant rule (they stay on the demo workspace). */
+export function isLegacyAccount(authUser: any): boolean {
+  const created = Date.parse(String(authUser?.created_at || ''));
+  if (isNaN(created)) return true; // cannot tell: never move an unknown account away from its data
+  return created < Date.parse(LEGACY_ACCOUNT_CUTOFF);
 }
 
 /** Owner of the workspace for a signed-in Supabase user. Demo logins (@mapsfreight.com) are always INMUN1. */
 export function workspaceOwnerForUser(authUser: any): string {
   const email = String(authUser?.email || '').toLowerCase();
-  if (email.endsWith('@mapsfreight.com')) return DEMO_TENANT_KEY;
-  return resolveTenantKey(authUser?.user_metadata?.firm);
+  if (email.endsWith('@mapsfreight.com') || DEMO_ACCOUNT_EMAILS.includes(email)) return DEMO_TENANT_KEY;
+  const meta = authUser?.user_metadata || {};
+  const saved = meta.tenantId || meta.firm?.tenantId;
+  if (saved) return String(saved);
+  if (isLegacyAccount(authUser)) return DEMO_TENANT_KEY;
+  return authUser?.id ? String(authUser.id) : DEMO_TENANT_KEY;
+}
+
+let workspaceReloading = false;
+/** True while the page is about to reload into a different workspace: nothing may be saved to the database then. */
+export function isWorkspaceReloading(): boolean {
+  return workspaceReloading;
 }
 
 /** Browser keys that hold business records of ONE workspace. */
@@ -60,6 +85,7 @@ export function reconcileWorkspaceOwner(authUser: any): boolean {
   if (!isBrowser || !authUser) return false;
   const nextOwner = workspaceOwnerForUser(authUser);
   const prevOwner = getStoredWorkspaceOwner();
+  if (nextOwner !== prevOwner) workspaceReloading = true;
   if (nextOwner === prevOwner) {
     try { localStorage.setItem(WORKSPACE_OWNER_KEY, nextOwner); } catch {}
     return false;
@@ -68,7 +94,7 @@ export function reconcileWorkspaceOwner(authUser: any): boolean {
     WORKSPACE_DATA_KEYS.forEach(k => localStorage.removeItem(k));
     const firmRaw = localStorage.getItem('maps_firm_details');
     const keepFirm = (() => {
-      try { return resolveTenantKey(JSON.parse(firmRaw || '{}')) === nextOwner; } catch { return false; }
+      try { return (JSON.parse(firmRaw || '{}').tenantId || prevOwner) === nextOwner; } catch { return false; }
     })();
     if (!keepFirm) {
       localStorage.removeItem('maps_firm_details');

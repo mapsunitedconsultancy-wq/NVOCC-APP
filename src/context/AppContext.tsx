@@ -1,5 +1,5 @@
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
-import { isNewTenantWorkspace, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
+import { isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
   UserRole,
@@ -1396,7 +1396,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (!isMounted || !tenantFirm) return;
               const current = firmDetailsRef.current;
               // A tenant with its own id already carries its own firm profile: never copy the shared first tenant row into it
-              if ((current as any)?.tenantId) return;
+              if ((current as any)?.tenantId || isNewTenantWorkspace()) return;
               const hasLocalSave = Boolean((current as any)?.firmUpdatedAt) || !isDefaultFirmName(current.legalName) || !isDefaultFirmName(current.tradeName);
               if (hasLocalSave) return;
               const isTenantCustom = !isDefaultFirmName(tenantFirm.legalName) || !isDefaultFirmName(tenantFirm.tradeName);
@@ -3952,7 +3952,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (!isAuthenticated || !isSupabaseConfigured || !supabase) return;
     const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
-    if (isDemo) return;
+    if (isDemo || isWorkspaceReloading()) return;
     const tenantKey = resolveTenantKey(firmDetailsRef.current as any);
     const timer = window.setTimeout(() => {
       saveWorkspaceSnapshotToSupabase(tenantKey, {

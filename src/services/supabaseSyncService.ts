@@ -1,3 +1,4 @@
+import { getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured } from './supabase';
 
 export interface WorkspaceSnapshot {
@@ -119,7 +120,7 @@ export async function writeAuditLogToSupabase(params: {
 
     // 2. Fallback compatible table (`audit_logs` from migration scripts)
     await supabase.from('audit_logs').insert({
-      tenant_id: params.tenantId || 'INMUN1',
+      tenant_id: params.tenantId || getStoredWorkspaceOwner(),
       table_name: params.module,
       record_id: params.entityId,
       action: params.action,
@@ -165,7 +166,7 @@ export async function syncPartyToSupabase(tenantId: string | undefined, party: a
   try {
     await supabase.from('parties').upsert({
       id: party.id,
-      tenant_id: tenantId || 'INMUN1',
+      tenant_id: tenantId || getStoredWorkspaceOwner(),
       name: party.name,
       party_code: party.code,
       legal_name: party.name,
