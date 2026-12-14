@@ -6,12 +6,14 @@ import { getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { computeDnD } from '../../lib/ddTariffs';
 import { formatINR } from '../../utils/formatters';
 
+import { getOverdueInvoices } from '../../lib/invoiceOverdue';
+
 export const IntelligencePage: React.FC = () => {
   const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails } = useApp();
 
   const { activeShipments, activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
   const behindVoyage = activeShipments.filter(s => getVoyageDateFlags(s, sailings).behindVoyage);
-  const overdueInvoices = invoices.filter(i => i.status === 'Overdue' && i.balanceDue > 0);
+  const overdueInvoices = getOverdueInvoices(invoices);
   const overdueAmount = overdueInvoices.reduce((s, i) => s + i.balanceDue, 0);
   const cutoffConflicts = activeShipments.filter(
     s => validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, siCutoff: s.siCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff }).length > 0

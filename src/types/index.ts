@@ -183,6 +183,8 @@ export interface DocumentNumberingConfig {
   invoicePrefix: string;
   invoiceNextSeq: number;
   cnNextSeq?: number;
+  invoiceSeqFy?: string; // financial year the invoice counter belongs to (new FY restarts at 0001)
+  cnSeqFy?: string; // same, for the credit-note series
   quotePrefix: string;
   quoteNextSeq: number;
   doPrefix: string;

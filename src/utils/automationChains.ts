@@ -4,6 +4,7 @@
  * Pure logic for 8 automated workflow chains, GST calculation, D&D rules, and AI analytics.
  */
 
+import { getOpenReceivables, getOverdueInvoices } from '../lib/invoiceOverdue';
 import type {
   Shipment,
   HBL,
@@ -627,7 +628,7 @@ export function processAIQuery(
 
   // 1. Overdue invoices query
   if (q.includes('overdue') || q.includes('pending invoice') || q.includes('unpaid')) {
-    const overdue = context.invoices.filter(i => i.status === 'Overdue' || i.balanceDue > 0);
+    const overdue = q.includes('overdue') ? getOverdueInvoices(context.invoices) : getOpenReceivables(context.invoices);
     const totalDue = overdue.reduce((sum, i) => sum + i.balanceDue, 0);
 
     return {

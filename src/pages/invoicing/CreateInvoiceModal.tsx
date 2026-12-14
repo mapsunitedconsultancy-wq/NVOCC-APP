@@ -65,7 +65,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, setActivePrintDoc, firmDetails, showToast } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser } = useApp();
 
   const today = getSystemDate();
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
@@ -77,10 +77,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   // 1. Invoice Metadata (Editable)
   const [invoiceType, setInvoiceType] = useState<Invoice['invoiceType']>('Tax Invoice');
-  const previewNumber =
-    invoiceType === 'Credit Note'
-      ? `${previewPrefix}/${previewFy}/CN/${String(numberingConfig.cnNextSeq ?? 1).padStart(4, '0')}`
-      : `${previewPrefix}/${previewFy}/${String(numberingConfig.invoiceNextSeq).padStart(4, '0')}`;
+  // Same function that hands out the number on save (one series per financial year; credit notes have their own series)
+  const previewNumber = peekNextDocNumber(invoiceType === 'Credit Note' ? 'CN' : 'INVOICE');
   const [copyLabel, setCopyLabel] = useState('ORIGINAL FOR RECIPIENT');
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
   const [gstOverrideError, setGstOverrideError] = useState<string | null>(null);
@@ -451,11 +449,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       );
       return;
     }
-    if (invoiceType !== 'Credit Note' && exceedsJobPlannedCap && !overBillingReason.trim()) {
+    if (invoiceType !== 'Credit Note' && exceedsJobPlannedCap && (!overBillingReason.trim() || currentUser?.role !== 'super_admin')) {
       showToast(
         'error',
         'Issuing Blocked (>105% Planned Revenue)',
-        `Total active invoicing (${formatINR(revenueCheck?.netInvoicedINR || 0)}) exceeds 105% of planned revenue (${formatINR(revenueCheck?.plannedRevenueINR || 0)}). Enter a Director override reason or issue a Credit Note first.`
+        `Total active invoicing (${formatINR(revenueCheck?.netInvoicedINR || 0)}) exceeds 105% of planned revenue (${formatINR(revenueCheck?.plannedRevenueINR || 0)}). A Director must enter an override reason, or issue a Credit Note first.`
       );
       return;
     }
