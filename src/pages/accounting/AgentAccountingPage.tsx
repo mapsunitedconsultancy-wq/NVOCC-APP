@@ -15,13 +15,15 @@ export const AgentAccountingPage: React.FC = () => {
   const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id || '');
 
   const agent = parties.find(p => p.id === selectedAgentId) || agents[0];
-  const agentTx = agentTransactions.filter(t => t.agentId === selectedAgentId);
+  const agentCode = (agent?.code || '').toUpperCase();
+  const agentCurrency = agentCode.includes('DE') ? 'EUR' : agentCode.includes('JP') ? 'JPY' : 'USD';
+  const agentTx = agent ? agentTransactions.filter(t => t.agentId === agent.id) : [];
 
   // Settlement Dialog
   const [showSettlement, setShowSettlement] = useState(false);
-  const [settleAmount, setSettleAmount] = useState<number>(1500);
+  const [settleAmount, setSettleAmount] = useState<number>(0);
   const [settleFx, setSettleFx] = useState<number>(DEFAULT_FX_RATES.EUR);
-  const [swiftRef, setSwiftRef] = useState(`SWIFT-HDFC-${Math.floor(100000 + Math.random() * 900000)}`);
+  const [swiftRef, setSwiftRef] = useState('');
 
   // Running balance
   const debits = agentTx.filter(t => t.type === 'Debit').reduce((sum, t) => sum + t.amount, 0);
@@ -29,11 +31,12 @@ export const AgentAccountingPage: React.FC = () => {
   const netBalance = credits - debits;
 
   const handlePrintStatement = () => {
+    if (!agent) return;
     setActivePrintDoc({
       type: 'STATEMENT',
       data: {
         agentName: agent.name,
-        currency: agent.code.includes('DE') ? 'EUR' : agent.code.includes('JP') ? 'JPY' : 'USD',
+        currency: agentCurrency,
         balance: `${netBalance.toFixed(2)} (${netBalance >= 0 ? 'Credit' : 'Debit'})`,
         transactions: agentTx
       }
@@ -41,13 +44,14 @@ export const AgentAccountingPage: React.FC = () => {
   };
 
   const handleConfirmSettlement = () => {
-    const isEUR = agent.code.includes('DE') || agent.code.includes('ES');
-    const currency = isEUR ? 'EUR' : agent.code.includes('JP') ? 'JPY' : 'USD';
+    if (!agent) return;
+    const isEUR = agentCode.includes('DE') || agentCode.includes('ES');
+    const currency = isEUR ? 'EUR' : agentCode.includes('JP') ? 'JPY' : 'USD';
     const amountINR = Math.round(settleAmount * settleFx);
 
     const newTx: AgentTransaction = {
       id: 'tx-' + Date.now(),
-      agentId: selectedAgentId,
+      agentId: agent.id,
       date: formatDateStandard(getToday()),
       type: 'Debit',
       description: `SWIFT Wire Settlement (Ref: ${swiftRef})`,
@@ -65,6 +69,27 @@ export const AgentAccountingPage: React.FC = () => {
     setShowSettlement(false);
     showToast('success', 'SWIFT Settlement Logged', `Transferred ${currency} ${settleAmount} (₹${amountINR.toLocaleString('en-IN')})`);
   };
+
+  // No overseas agent in this company yet: show a plain empty screen instead of failing
+  if (!agent) {
+    return (
+      <div className="space-y-4 text-xs">
+        <div className="pb-3 border-b border-[#1C2D4A]">
+          <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
+            <Coins className="w-6 h-6 text-[#E88B2A]" />
+            Multi-Currency Overseas Agent Accounting
+          </h1>
+          <p className="text-xs text-[#A8A299] mt-0.5">
+            Inter-company ledger reconciliation, freight profit splits, and SWIFT wire settlements
+          </p>
+        </div>
+        <div className="p-8 rounded-xl bg-[#0F1D33] border border-[#26395A] text-center text-[#A8A299]">
+          <p className="font-semibold text-[#F4EFE6]">No overseas agents yet</p>
+          <p className="mt-1 text-[11px]">Add a party of type &ldquo;Overseas Agent&rdquo; in Party Master and its ledger will appear here.</p>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="space-y-4 text-xs">
@@ -103,7 +128,7 @@ export const AgentAccountingPage: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">Select Partner Agent</span>
           <select
-            value={selectedAgentId}
+            value={agent.id}
             onChange={e => setSelectedAgentId(e.target.value)}
             className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] mt-2 font-semibold"
           >
@@ -116,7 +141,7 @@ export const AgentAccountingPage: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider">Ledger Net Position</span>
           <p className="text-xl font-bold font-mono text-emerald-400 mt-1">
-            {netBalance >= 0 ? '+' : ''}{netBalance.toFixed(2)} {agent.code.includes('DE') ? 'EUR' : agent.code.includes('JP') ? 'JPY' : 'USD'}
+            {netBalance >= 0 ? '+' : ''}{netBalance.toFixed(2)} {agentCurrency}
           </p>
           <p className="text-[10px] text-zinc-400 mt-0.5">
             Equivalent ~ {formatINR(Math.abs(Math.round(netBalance * DEFAULT_FX_RATES.EUR)))}
@@ -131,7 +156,7 @@ export const AgentAccountingPage: React.FC = () => {
               {agentTx.filter(t => t.status === 'Matched').length} / {agentTx.length} Reconciled
             </span>
           </div>
-          <p className="text-[10px] text-zinc-400 mt-0.5">1 pending confirmation from Hamburg</p>
+          <p className="text-[10px] text-zinc-400 mt-0.5">{agentTx.filter(t => t.status !== 'Matched').length} pending confirmation</p>
         </div>
       </div>
 
@@ -159,10 +184,10 @@ export const AgentAccountingPage: React.FC = () => {
                   <td className="p-3 font-sans font-medium text-[#F4EFE6]">{tx.description}</td>
                   <td className="p-3 text-[#E88B2A]">{tx.hblNo}</td>
                   <td className="p-3 text-right font-bold text-rose-400">
-                    {tx.type === 'Debit' ? `${tx.currency} ${tx.amount.toFixed(2)}` : '-'}
+                    {tx.type === 'Debit' ? `${tx.currency} ${Number(tx.amount || 0).toFixed(2)}` : '-'}
                   </td>
                   <td className="p-3 text-right font-bold text-emerald-400">
-                    {tx.type === 'Credit' ? `${tx.currency} ${tx.amount.toFixed(2)}` : '-'}
+                    {tx.type === 'Credit' ? `${tx.currency} ${Number(tx.amount || 0).toFixed(2)}` : '-'}
                   </td>
                   <td className="p-3 text-right text-zinc-400">{tx.fxRate}</td>
                   <td className="p-3 text-right font-bold text-[#F4EFE6]">{formatINR(tx.amountINR)}</td>
@@ -205,7 +230,7 @@ export const AgentAccountingPage: React.FC = () => {
         >
           <div className="space-y-3 text-xs">
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Settlement Amount ({agent.code.includes('DE') ? 'EUR' : 'USD'})</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Settlement Amount ({agentCode.includes('DE') ? 'EUR' : 'USD'})</label>
               <input
                 type="number"
                 value={settleAmount}

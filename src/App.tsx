@@ -269,7 +269,7 @@ const AppContent: React.FC = () => {
               ? activeView
               : getDefaultViewForRole(currentUser?.role);
             return (
-              <>
+              <ErrorBoundary key={effectiveView} fallbackTitle="This screen hit a problem. The rest of the app is fine." onReset={() => setActiveView('dashboard')}>
           {/* Module 1: Dashboard */}
           {effectiveView === 'dashboard' && (
             <DashboardPage
@@ -384,7 +384,7 @@ const AppContent: React.FC = () => {
           {effectiveView === 'tdr' && <TdrPage />}
           {effectiveView === 'arrival_notices' && <ArrivalNoticePage />}
           {effectiveView === 'cargo_manifest' && <CargoManifestPage />}
-              </>
+              </ErrorBoundary>
             );
           })()}
         </main>
