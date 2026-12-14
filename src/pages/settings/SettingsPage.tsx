@@ -1,3 +1,4 @@
+import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
@@ -196,7 +197,7 @@ export const SettingsPage: React.FC = () => {
     if ((firmDetails as any).lawJurisdiction) setLawJurisdiction((firmDetails as any).lawJurisdiction);
   }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
 
-  const filteredLogs = auditLogs.filter(log => {
+  const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
       log.details.toLowerCase().includes(auditSearch.toLowerCase()) ||
       log.user.toLowerCase().includes(auditSearch.toLowerCase()) ||

@@ -1,3 +1,4 @@
+import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
@@ -1564,7 +1565,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         const uniqueUsers = Array.from(new Set(mergedAuditEntries.map(e => e.user))).filter(Boolean);
         const uniqueActions = Array.from(new Set(mergedAuditEntries.map(e => e.actionType))).filter(Boolean);
 
-        const filteredAudit = mergedAuditEntries.filter(entry => {
+        const filteredAudit = sortAuditNewestFirst(mergedAuditEntries).filter(entry => {
           const matchUser = auditUserFilter === 'ALL' || entry.user === auditUserFilter;
           const matchAction = auditActionFilter === 'ALL' || entry.actionType === auditActionFilter;
           const q = auditSearch.trim().toLowerCase();
