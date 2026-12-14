@@ -170,3 +170,19 @@ export function reconcileWorkspaceOwner(authUser: any): boolean {
     return false;
   }
 }
+
+/**
+ * Text under the app name in the sidebar. The demo company keeps its Mundra hub label; every other company shows
+ * its OWN trade name (and its own primary port code when it chose one).
+ */
+export function getWorkspaceLabel(firm?: { tradeName?: string; legalName?: string; primaryPort?: string } | null, owner: string = getStoredWorkspaceOwner()): { title: string; code: string } {
+  if (owner === DEMO_TENANT_KEY) return { title: 'Mundra Hub (INMUN1)', code: 'INMUN1' };
+  const name = (firm?.tradeName || firm?.legalName || '').trim() || 'Your Company';
+  const port = (firm?.primaryPort || '').trim();
+  return { title: port ? `${name} (${port})` : name, code: port };
+}
+
+/** Built-in sample list for the demo company only; every other company gets an empty list. */
+export function demoOnly<T>(demoRecords: T[]): T[] {
+  return isNewTenantWorkspace() ? [] : demoRecords;
+}
