@@ -960,7 +960,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   ))}
                   <option value={NEW_PARTY_VALUE}>+ New party…</option>
                 </select>
-                <p className="text-[10px] text-[#6E6A64] mt-1">Auto-populates GSTIN & Morbi/Bhuj address</p>
+                <p className="text-[10px] text-[#6E6A64] mt-1">Auto-populates GSTIN & full address</p>
               </div>
 
               <div>

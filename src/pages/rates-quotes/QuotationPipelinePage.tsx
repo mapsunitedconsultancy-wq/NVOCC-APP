@@ -1,4 +1,5 @@
 import { quoteHasBooking } from '../../lib/quoteBooking';
+import { quoteDeskOptions } from '../../lib/quoteDesks';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -365,6 +366,8 @@ export const QuotationPipelinePage: React.FC = () => {
   const [paymentTerms, setPaymentTerms] = useState<string>(TERMS_TEMPLATES[0].paymentTerms);
   const [termsConditions, setTermsConditions] = useState<string>(TERMS_TEMPLATES[0].body);
   const [salesPerson, setSalesPerson] = useState<string>('Commercial Desk');
+  // Desks come from the company's own branches (demo company keeps its sample desks)
+  const deskOptions = quoteDeskOptions(isNewTenantWorkspace(), (firmDetails as any)?.branches, salesQuotations.map(q => q.salesPerson));
 
   const filteredShipperOptions = useMemo(() => {
     const q = shipperSearch.trim().toLowerCase();
@@ -420,16 +423,11 @@ export const QuotationPipelinePage: React.FC = () => {
 
   const handleCommodityChange = (val: string) => {
     setCommodity(val);
+    // Suggest an HS code only while the HS box is still empty, and only from a real match on the description
     const lower = val.trim().toLowerCase();
-    if (lower.length >= 3) {
-      const matched = MOCK_HS_CODES.find(h =>
-        h.desc.toLowerCase().includes(lower) ||
-        (lower.includes('tile') && h.code === '69089090') ||
-        (lower.includes('ceramic') && h.code === '69089090')
-      );
-      if (matched) {
-        setHsCode(matched.code);
-      }
+    if (lower.length >= 3 && !hsCode) {
+      const matched = MOCK_HS_CODES.find(h => h.desc.toLowerCase().includes(lower));
+      if (matched) setHsCode(matched.code);
     }
   };
 
@@ -482,6 +480,12 @@ export const QuotationPipelinePage: React.FC = () => {
       const err = `Valid Until (${validUntil || 'blank'}) must be on or after the Quote Issue Date (${issueDate}).`;
       setIntakeValidationError(err);
       showToast('error', 'Invalid Quote Validity Date', err);
+      return;
+    }
+    if (hsCode && hsCode.replace(/\D/g, '').length !== 8) {
+      const err = 'HS code must be exactly 8 digits (ITC-HS), or leave it blank.';
+      setIntakeValidationError(err);
+      showToast('error', 'Invalid HS Code', err);
       return;
     }
     const cbmErr = validateCbmAgainstContainers(equipmentRows, Number(cargoVolumeCbm));
@@ -1177,10 +1181,9 @@ export const QuotationPipelinePage: React.FC = () => {
                     className="bg-[#16263F] border border-[#26395A] text-xs text-[#F4EFE6] rounded-lg px-2.5 py-1"
                   >
                     <option value="ALL">All Desks</option>
-                    <option value="Commercial Desk">Commercial Desk</option>
-                    <option value="Mundra Export Desk">Mundra Export Desk</option>
-                    <option value="Kandla Trade Desk">Kandla Trade Desk</option>
-                    <option value="Company Owner">Company Owner</option>
+                    {deskOptions.map(d => (
+                      <option key={d} value={d}>{d}</option>
+                    ))}
                   </select>
                 </div>
 
@@ -1738,10 +1741,9 @@ export const QuotationPipelinePage: React.FC = () => {
                           onChange={e => setSalesPerson(e.target.value)}
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                         >
-                          <option value="Commercial Desk">Commercial Desk</option>
-                          <option value="Mundra Export Desk">Mundra Export Desk</option>
-                          <option value="Kandla Trade Desk">Kandla Trade Desk</option>
-                          <option value="Company Owner">Company Owner</option>
+                          {deskOptions.map(d => (
+                            <option key={d} value={d}>{d}</option>
+                          ))}
                         </select>
                       </div>
                     </div>
@@ -1839,17 +1841,21 @@ export const QuotationPipelinePage: React.FC = () => {
                       </div>
                       <div>
                         <label className="text-[#A8A299] block mb-1">HS / ITC-HS Code (8-digit)</label>
-                        <select
+                        <input
+                          type="text"
+                          inputMode="numeric"
+                          maxLength={8}
+                          list="quote-hs-codes"
                           value={hsCode}
-                          onChange={e => setHsCode(e.target.value)}
+                          onChange={e => setHsCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                          placeholder="Type any 8-digit HS code"
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                        >
+                        />
+                        <datalist id="quote-hs-codes">
                           {filteredHsCodes.map(h => (
-                            <option key={h.code} value={h.code}>
-                              {h.code} — {h.desc.slice(0, 34)} ({h.gst} GST)
-                            </option>
+                            <option key={h.code} value={h.code}>{h.desc.slice(0, 40)}</option>
                           ))}
-                        </select>
+                        </datalist>
                       </div>
                     </div>
 

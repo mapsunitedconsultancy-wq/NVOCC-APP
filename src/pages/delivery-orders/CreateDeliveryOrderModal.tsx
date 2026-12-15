@@ -840,6 +840,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   onChange={e => handleEmptyDepotChange(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-semibold focus:border-[#E88B2A] focus:outline-none"
                 >
+                  <option value="">Select empty return depot…</option>
                   {EMPTY_RETURN_DEPOTS.map(d => (
                     <option key={d.name} value={d.name}>{d.name}</option>
                   ))}

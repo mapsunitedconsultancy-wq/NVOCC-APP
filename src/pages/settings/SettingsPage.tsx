@@ -1392,7 +1392,7 @@ export const SettingsPage: React.FC = () => {
               <option value="sales">Sales</option>
               <option value="super_admin">Super Admin</option>
             </select>
-            <input type="text" placeholder="Branch (e.g. Mundra OPS)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            <input type="text" placeholder="Branch (e.g. Head Office)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
             <input type="text" placeholder="Title" value={uTitle} onChange={e => setUTitle(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
             <button type="submit" className="px-3 py-2 rounded bg-[#E88B2A] text-[#0A1628] font-bold">+ Add User</button>
           </form>
