@@ -557,6 +557,45 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
 
             <div className="flex items-center gap-2">
               <button
+                onClick={() => {
+                  const parts = (selectedIgm.vesselVoyage || '').split('/').map(s => s.trim());
+                  const lines = selectedIgm.consignments.map(c => ({
+                    lineIgmNumber: selectedIgm.lineIgmNumber || '',
+                    mblNumber: c.mblNumber,
+                    hblNumber: c.hblNumber,
+                    shipperName: c.shipper,
+                    consigneeName: c.consignee,
+                    consigneeIec: c.consigneeIec || '',
+                    iecValid: c.isIecVerified,
+                    containerNumber: c.containerNumber,
+                    sealNumber: c.sealNumber,
+                    sizeType: c.sizeType,
+                    grossWeightKg: c.grossWeightKg,
+                    packageCount: c.packageCount,
+                    cargoDescription: c.cargoDescription,
+                    hsCode: '',
+                  }));
+                  setActivePrintDoc({
+                    type: 'IGM',
+                    data: {
+                      serial: 1,
+                      vesselName: parts[0] || selectedIgm.vesselName,
+                      voyageNumber: parts[1] || selectedIgm.voyageNumber,
+                      eta: selectedIgm.eta,
+                      overseasAgentName: selectedIgm.agentOrigin,
+                      status: selectedIgm.status === 'Reconciled' || selectedIgm.status === 'Full' ? 'Filed' : 'Draft',
+                      lodgmentRef: selectedIgm.lineIgmNumber,
+                      filedAt: selectedIgm.lineIgmDate,
+                      arrivalNoticesSent: selectedIgm.consignments.filter(c => c.arrivalNoticeSent).length,
+                      lines,
+                    },
+                  });
+                }}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-sm"
+              >
+                <span>Print IGM</span>
+              </button>
+              <button
                 onClick={() => handleSendNotices(selectedIgm)}
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm"
               >

@@ -619,6 +619,48 @@ export const SettingsPage: React.FC = () => {
             />
           </div>
 
+          {/* Round 11b: Manifest formats approved — Super Admin only; default OFF */}
+          <div className="rounded-lg bg-[#16263F] border border-[#26395A] p-3">
+            <div className="flex items-start justify-between gap-3">
+              <div className="min-w-0">
+                <div className="text-[#F4EFE6] font-bold text-xs">Manifest formats approved</div>
+                <p className="text-[11px] text-[#A8A299] mt-0.5">
+                  When OFF (default), every VGM / EGM / IGM print carries a visible
+                  "DRAFT — check before filing" mark. Only Super Admin can switch it on,
+                  once a customs broker has reviewed the printed format.
+                </p>
+                <p className="text-[10px] text-[#6E6A64] mt-1">
+                  Status: <strong className={(firmDetails as any).manifestFormatsApproved ? 'text-emerald-400' : 'text-amber-300'}>
+                    {(firmDetails as any).manifestFormatsApproved ? 'Approved — DRAFT mark hidden' : 'Not approved — DRAFT mark shown'}
+                  </strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={!isSuperAdmin}
+                onClick={() => {
+                  const next = !(firmDetails as any).manifestFormatsApproved;
+                  updateFirmDetails({ manifestFormatsApproved: next } as any);
+                  showToast(
+                    next ? 'success' : 'info',
+                    next ? 'Manifest formats approved' : 'Manifest approval withdrawn',
+                    next
+                      ? 'VGM / EGM / IGM prints will no longer carry the DRAFT mark.'
+                      : 'VGM / EGM / IGM prints will again carry a visible DRAFT mark.'
+                  );
+                }}
+                className={`shrink-0 px-3 py-1.5 rounded-lg font-bold text-[11px] ${
+                  (firmDetails as any).manifestFormatsApproved
+                    ? 'bg-emerald-900 text-emerald-200 border border-emerald-700'
+                    : 'bg-amber-900/60 text-amber-200 border border-amber-700'
+                } ${!isSuperAdmin ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:brightness-110'}`}
+                title={isSuperAdmin ? 'Toggle manifest format approval' : 'Super Admin only'}
+              >
+                {(firmDetails as any).manifestFormatsApproved ? 'Switch Off' : 'Approve Formats'}
+              </button>
+            </div>
+          </div>
+
           <div className="flex justify-end pt-2">
             <button
               type="submit"

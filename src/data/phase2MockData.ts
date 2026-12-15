@@ -16,6 +16,9 @@ export const DEFAULT_NUMBERING_CONFIG: DocumentNumberingConfig = {
   quoteNextSeq: 305,
   doPrefix: 'LANDO',
   doNextSeq: 3632035,
+  vgmNextSeq: 1,
+  egmNextSeq: 1,
+  igmNextSeq: 1,
   resetYearly: true,
 };
 

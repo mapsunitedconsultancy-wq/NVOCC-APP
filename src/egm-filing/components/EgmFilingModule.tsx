@@ -27,6 +27,7 @@ export interface EgmFilingModuleProps {
   onToast?: (type: 'success' | 'error' | 'warning' | 'info', title: string, desc?: string) => void;
   onDownloadPackage?: () => void;
   onFilingsChange?: (filings: EgmFiling[]) => void;
+  onPrintEgm?: (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => void;
   className?: string;
 }
 
@@ -38,6 +39,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
   onToast,
   onDownloadPackage,
   onFilingsChange,
+  onPrintEgm,
   className = ''
 }) => {
   const {
@@ -202,6 +204,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
           onExportCsv={exportCsv}
           onOpenIemModal={() => setShowIemModal(true)}
           onOpenAmendModal={() => setShowAmendModal(true)}
+          onPrintEgm={onPrintEgm ? (f) => onPrintEgm(f, consignments) : undefined}
         />
       ) : (
         <EgmManifestList

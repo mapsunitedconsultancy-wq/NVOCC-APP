@@ -189,6 +189,10 @@ export interface DocumentNumberingConfig {
   quoteNextSeq: number;
   doPrefix: string;
   doNextSeq: number;
+  // Round 11b: VGM / EGM / IGM manifest numbering counters per company.
+  vgmNextSeq?: number;
+  egmNextSeq?: number;
+  igmNextSeq?: number;
   resetYearly: boolean;
 }
 

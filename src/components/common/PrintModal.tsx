@@ -10,13 +10,15 @@ import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFiel
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate } from '../../utils/systemClock';
-import { formatContainerSummaryBySize } from '../../utils/equipmentMaster';
+import { formatContainerSummaryBySize, getEquipmentSpec } from '../../utils/equipmentMaster';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
+import { buildManifestNumber, cleanPrefix } from '../../lib/manifestNumbering';
+import { formatPortLabel } from '../../lib/manifestPorts';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, vgmDeclarations } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -622,6 +624,8 @@ export const PrintModal: React.FC = () => {
       type === 'DGD' ? `${data.unNumber || 'UN'}_${data.hblNumber || 'DGD'}` :
       type === 'ARRIVAL_NOTICE' ? (data.hblNumber || data.lineIgmNumber || 'ARRIVAL') :
       type === 'VGM' ? (data.containerNumber || data.id || 'VGM') :
+      type === 'EGM' ? (data.egmNumber || data.vesselVoyage || data.id || 'EGM') :
+      type === 'IGM' ? (data.igmNumber || data.vesselVoyage || data.id || 'IGM') :
       type === 'COVER_NOTE' ? (data.policyNumber || data.id || 'COVER_NOTE') :
       type === 'CREDIT_NOTE' ? (data.creditNoteNumber || 'CREDIT_NOTE') :
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
@@ -696,6 +700,8 @@ export const PrintModal: React.FC = () => {
     if (type === 'DGD') return 'IMO DANGEROUS GOODS DECLARATION';
     if (type === 'ARRIVAL_NOTICE') return 'CARGO ARRIVAL ADVICE';
     if (type === 'VGM') return 'SOLAS VGM VERIFIED GROSS MASS';
+    if (type === 'EGM') return 'EXPORT GENERAL MANIFEST';
+    if (type === 'IGM') return 'IMPORT GENERAL MANIFEST';
     if (type === 'COVER_NOTE') return 'MARINE INSURANCE COVER NOTE';
     if (type === 'CREDIT_NOTE') return 'GST CREDIT NOTE';
     if (type === 'DEBIT_NOTE') return 'GST DEBIT NOTE';
@@ -730,6 +736,8 @@ export const PrintModal: React.FC = () => {
                type === 'DGD' ? 'IMO DANGEROUS GOODS' :
                type === 'ARRIVAL_NOTICE' ? 'ARRIVAL NOTICE' :
                type === 'VGM' ? 'SOLAS VGM CERTIFICATE' :
+               type === 'EGM' ? 'EXPORT GENERAL MANIFEST' :
+               type === 'IGM' ? 'IMPORT GENERAL MANIFEST' :
                type === 'COVER_NOTE' ? 'MARINE INSURANCE' :
                type === 'CREDIT_NOTE' ? 'CREDIT NOTE' :
                type === 'DEBIT_NOTE' ? 'DEBIT NOTE' :
@@ -745,6 +753,8 @@ export const PrintModal: React.FC = () => {
                  type === 'DGD' ? `IMO DGD ${data.unNumber} (${data.hblNumber || 'Hazmat'})` :
                  type === 'ARRIVAL_NOTICE' ? `Arrival Notice ${data.hblNumber || data.vesselVoyage || ''}` :
                  type === 'VGM' ? `VGM Declaration ${data.containerNumber || ''}` :
+                 type === 'EGM' ? `EGM ${data.egmNumber || ''}` :
+                 type === 'IGM' ? `IGM ${data.igmNumber || ''}` :
                  type === 'COVER_NOTE' ? `Marine Policy ${data.policyNumber || 'MAPS/MCI/2026'}` :
                  type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || 'MAPS/CN/24-25'}` :
                  type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || 'MAPS/DN/24-25'}` :
@@ -802,6 +812,8 @@ export const PrintModal: React.FC = () => {
                      type === 'DGD' ? 'Download DGD (PDF)' :
                      type === 'ARRIVAL_NOTICE' ? 'Download Arrival Notice (PDF)' :
                      type === 'VGM' ? 'Download VGM Certificate (PDF)' :
+                     type === 'EGM' ? 'Download EGM (PDF)' :
+                     type === 'IGM' ? 'Download IGM (PDF)' :
                      type === 'COVER_NOTE' ? 'Download Cover Note (PDF)' :
                      type === 'CREDIT_NOTE' ? 'Download Credit Note (PDF)' :
                      type === 'DEBIT_NOTE' ? 'Download Debit Note (PDF)' :
@@ -3589,124 +3601,872 @@ export const PrintModal: React.FC = () => {
             })()}
 
             {/* ══════════════════════════════════════════════════════════════════════════
-               9. SOLAS VERIFIED GROSS MASS (VGM) DECLARATION
+               9. SOLAS VERIFIED GROSS MASS (VGM) DECLARATION  — Round 11b format
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'VGM' && (() => {
-              const cntrNo = data.containerNumber || data.containers?.[0]?.containerNumber || '—';
-              const tareKg = data.tareWeightKg ?? data.containers?.[0]?.tareWeight ?? 3950;
-              const cargoMass = (data.cargoWeightKg ?? data.containers?.[0]?.grossWeight ?? 0) + (data.packingWeightKg || 0) + (data.dunnageWeightKg || 0);
-              const totalVgmKg = data.vgmWeightKg || (cargoMass + tareKg);
+              const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
+              const regLine = (firmDetails as any)?.letterheadTagline || 'NVOCC · SOLAS AUTHORISED SHIPPER';
+              const vgmSerial = Number(data.vgmSerial ?? data.serial ?? numberingConfig?.vgmNextSeq ?? 1);
+              const vgmNumber = data.vgmNumber || buildManifestNumber('VGM', numberingConfig?.hblPrefix, vgmSerial);
+              const cntrNo = (data.containerNumber || data.containers?.[0]?.containerNumber || '').trim();
+              const equipmentType = data.equipmentType || data.containers?.[0]?.equipmentType || "40'HC";
+              const eqSpec = getEquipmentSpec(equipmentType as any);
+              const tareKg = data.tareWeightKg ?? data.containers?.[0]?.tareWeight ?? eqSpec.tareKg;
+              const cargoKg = Number(data.cargoWeightKg ?? data.containers?.[0]?.grossWeight ?? 0);
+              const packingKg = Number(data.packingWeightKg || 0);
+              const dunnageKg = Number(data.dunnageWeightKg || 0);
+              const totalVgmKg = Number(data.vgmWeightKg || (cargoKg + packingKg + dunnageKg + tareKg));
+              const maxGrossKg = Number(data.maxGrossKg || eqSpec.maxGrossKg);
+              const maxPayloadKg = Number(eqSpec.maxPayloadKg);
+              const exceedsMax = totalVgmKg > maxGrossKg;
+              const kgToLb = (kg: number) => Math.round(kg * 2.20462);
               const isM2 = data.method === 'METHOD_2' || data.containers?.[0]?.vgmMethod === 'SM2' || data.containers?.[0]?.vgmMethod === 'Method 2';
-              const isAcknowledgedVgm = data.status === 'Acknowledged' && Boolean(data.lineAckRef);
+              const sealNo = (data.sealNumber || data.containers?.[0]?.sealNumber || '').trim();
+              const isoCode = (data.isoCode || eqSpec.isoCode || '').trim();
+              const shipperName = (data.shipperName || '').trim();
+              const shipperAddress = (data.shipperAddress || '').trim();
+              const shipperIec = (data.shipperIec || '').trim();
+              const shipperGstin = (data.shipperGstin || '').trim();
               const rawAuthPerson = (data.shipperAuthorizedPerson || data.signatoryName || '').trim();
-              const authPerson = rawAuthPerson && !/maps\s*nvocc|utsav\s*panchal/i.test(rawAuthPerson) ? rawAuthPerson : 'Authorised Shipper Representative';
+              const isDemoName = /maps\s*nvocc|utsav\s*panchal/i.test(rawAuthPerson);
+              const authPerson = rawAuthPerson && !isDemoName ? rawAuthPerson : 'Authorised Shipper Representative';
+              const weighbridgeName = (data.weighbridgeName || '').trim();
+              const weighbridgeSlipNo = (data.weighbridgeSlipNo || '').trim();
+              const weighbridgeDate = data.weighbridgeDate || data.signedAt || formatDateStandard(getSystemDate());
+              const vgmCutoff = (data.vgmCutoff || '').trim();
+              const vesselName = (data.vesselName || '').trim();
+              const voyageNumber = (data.voyageNumber || '').trim();
+              const imo = (data.imoNumber || '').trim();
+              const bookingRef = (data.bookingRef || data.shipmentId || '').trim();
+              const hblNumber = (data.hblNumber || data.hblNo || '').trim();
+              const formatsApproved = Boolean((firmDetails as any)?.manifestFormatsApproved);
+              const isAcknowledged = data.status === 'Acknowledged' && Boolean(data.lineAckRef);
+              const showDraft = !formatsApproved || !isAcknowledged;
+
               return (
-              <div className="relative font-sans text-xs bg-white text-zinc-950">
-                {!isAcknowledgedVgm && (
-                  <div className="pointer-events-none fixed inset-0 flex items-center justify-center opacity-15 z-20">
-                    <span className="text-6xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-8 py-4 -rotate-12 uppercase">
-                      DRAFT — NOT VALID
+              <div className="relative font-sans text-[9.5px] bg-white text-zinc-950">
+                {/* Diagonal draft watermark until Manifest formats approved + VERMAS acknowledged */}
+                {showDraft && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.12] z-10">
+                    <span className="text-5xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-6 py-3 -rotate-[28deg] uppercase text-center">
+                      DRAFT — CHECK BEFORE FILING
                     </span>
                   </div>
                 )}
-                <div className="border-2 border-zinc-900 p-4 pb-3 flex justify-between items-start bg-zinc-50">
-                  <div>
-                    <h1 className="font-bold text-base uppercase text-zinc-950 tracking-wider">{firmDetails.legalName}</h1>
-                    <p className="text-[10px] text-zinc-600">{firmDetails.registeredAddress}</p>
-                    <p className="text-[9.5px] font-mono text-zinc-700 mt-0.5">GST NO: {firmDetails.gstin} &nbsp; PAN: {firmDetails.pan}</p>
+
+                {/* Top navy band */}
+                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    {effectiveLogoUrl ? (
+                      <img src={effectiveLogoUrl} alt="Company logo" className="max-h-10 max-w-[70px] object-contain bg-white/10 rounded p-0.5" crossOrigin="anonymous" />
+                    ) : null}
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold tracking-wide truncate">{companyName || '—'}</div>
+                      <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299] mt-0.5">{regLine}</div>
+                    </div>
                   </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-0.5 bg-emerald-900 text-white font-bold text-[9px] rounded uppercase tracking-wider mb-1">
-                      SOLAS CHAPTER VI REG 2
+                  <div className="text-right shrink-0">
+                    <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299]">SOLAS COMPLIANCE CERTIFICATE</div>
+                    <div className="text-[18px] font-black font-serif leading-tight">VERIFIED GROSS MASS</div>
+                    <div className="text-[8px] text-[#A8A299]">SOLAS Ch.VI Reg.2 · 2016 Amendment · DGS Order 02/2016</div>
+                  </div>
+                </div>
+
+                {/* Compliance strip */}
+                <div className="relative z-20 border-b border-zinc-300 px-4 py-1 bg-white flex justify-between items-center text-[8.5px] uppercase tracking-wider">
+                  <span>COMPLIANCE · <strong className="text-[#E88B2A]">SOLAS MANDATORY</strong></span>
+                  <span>VGM NO · <strong className="font-mono">{vgmNumber}</strong></span>
+                  <span>PAGE · 1 / 1</span>
+                  <span>ISSUED · <strong>{weighbridgeDate}</strong></span>
+                </div>
+
+                {/* Status banner: cut-off / exceeded */}
+                <div className={`relative z-20 border border-zinc-300 mx-4 mt-3 p-2 rounded flex items-start justify-between gap-2 ${exceedsMax ? 'bg-rose-50 border-rose-300' : isAcknowledged ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+                  <div className="text-[9.5px]">
+                    {exceedsMax ? (
+                      <>
+                        <div className="font-bold uppercase text-rose-900">BLOCKED · VGM exceeds container max gross</div>
+                        <div className="text-rose-800">
+                          VGM {totalVgmKg.toLocaleString('en-IN')} KG &gt; Max Gross {maxGrossKg.toLocaleString('en-IN')} KG — container cannot be loaded.
+                        </div>
+                      </>
+                    ) : isAcknowledged ? (
+                      <>
+                        <div className="font-bold uppercase text-emerald-900">✓ VGM TRANSMITTED — LOADING AUTHORISED</div>
+                        <div className="text-emerald-800">VERMAS Ack: <strong className="font-mono">{data.lineAckRef}</strong>{vgmCutoff && <> · Cut-off: {vgmCutoff}</>}</div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="font-bold uppercase text-amber-900">⚠ CUT-OFF PENDING · VGM NOT YET TRANSMITTED</div>
+                        <div className="text-amber-800">{vgmCutoff ? `Carrier VGM cut-off: ${vgmCutoff}` : 'Transmit to carrier before vessel VGM cut-off.'}</div>
+                      </>
+                    )}
+                  </div>
+                </div>
+
+                {/* Dark container identity panel */}
+                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] mx-4 mt-3 rounded p-3 grid grid-cols-3 gap-3">
+                  <div>
+                    <div className="text-[8px] uppercase tracking-widest text-[#A8A299]">CONTAINER NUMBER (ISO 6346)</div>
+                    <div className="font-mono text-[18px] font-black tracking-wider mt-0.5">{cntrNo || '—'}</div>
+                  </div>
+                  <div className="text-center border-l border-[#1C2D4A] pl-3">
+                    <div className="text-[8px] uppercase tracking-widest text-[#A8A299]">SIZE · TYPE</div>
+                    <div className="font-bold text-[14px] mt-0.5">{equipmentType}</div>
+                    <div className="text-[8.5px] text-[#A8A299] font-mono">ISO {isoCode}</div>
+                  </div>
+                  <div className="text-right border-l border-[#1C2D4A] pl-3">
+                    <div className="text-[8px] uppercase tracking-widest text-[#A8A299]">SEAL NO.</div>
+                    <div className="font-mono text-[14px] font-black mt-0.5">{sealNo || '—'}</div>
+                    <div className="text-[8px] text-[#A8A299]">ISO 17712:2013 Class H Bolt Seal</div>
+                  </div>
+                </div>
+
+                {/* BOX 1 – Method of weighing */}
+                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded">
+                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 1 · METHOD OF WEIGHING (SOLAS CH VI REG 2.4)</span>
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">1</span>
+                  </div>
+                  <div className="p-3 grid grid-cols-2 gap-3 text-[9.5px]">
+                    <div className={`rounded border p-2 ${!isM2 ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-zinc-200 opacity-60'}`}>
+                      <div className="text-[9px] font-bold uppercase text-emerald-800">{!isM2 ? '✓ ' : '○ '}METHOD 1 — WEIGHBRIDGE</div>
+                      <div className="font-semibold text-zinc-900 mt-0.5">Weighing packed container on a calibrated road weighbridge</div>
+                      {!isM2 && (
+                        <>
+                          <div className="text-[9px] text-zinc-700 mt-1">Weighbridge: <strong>{weighbridgeName || '—'}</strong></div>
+                          <div className="text-[9px] text-zinc-700">Ticket No: <strong className="font-mono">{weighbridgeSlipNo || '—'}</strong></div>
+                        </>
+                      )}
+                    </div>
+                    <div className={`rounded border p-2 ${isM2 ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-zinc-200 opacity-60'}`}>
+                      <div className="text-[9px] font-bold uppercase text-emerald-800">{isM2 ? '✓ ' : '○ '}METHOD 2 — CALCULATED</div>
+                      <div className="font-semibold text-zinc-900 mt-0.5">Sum of individual cargo items + dunnage + tare</div>
+                      <div className="text-[9px] text-zinc-600 mt-1">Requires SOLAS Method 2 certification by Directorate General of Shipping (DGS). Permissible only for shippers with M2 certification.</div>
+                    </div>
+                  </div>
+                </div>
+
+                {/* BOX 2 — Weight breakdown */}
+                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded">
+                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 2 · VERIFIED GROSS MASS CALCULATION</span>
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">2</span>
+                  </div>
+                  <table className="w-full text-[9.5px]">
+                    <thead className="bg-zinc-50 text-[8.5px] uppercase tracking-wider text-zinc-600">
+                      <tr>
+                        <th className="p-2 text-left">Weight Component</th>
+                        <th className="p-2 text-right">Weight (KG)</th>
+                        <th className="p-2 text-right">Weight (LB)</th>
+                        <th className="p-2 text-left">Source · Verification</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200">
+                      <tr>
+                        <td className="p-2"><strong>Cargo Gross Weight</strong><div className="text-[8.5px] text-zinc-500">All cargo items inside the container</div></td>
+                        <td className="p-2 text-right font-mono">{cargoKg.toLocaleString('en-IN')}</td>
+                        <td className="p-2 text-right font-mono">{kgToLb(cargoKg).toLocaleString('en-IN')}</td>
+                        <td className="p-2 text-[8.5px]">Packing list / stuffing report</td>
+                      </tr>
+                      {(isM2 || packingKg > 0 || dunnageKg > 0) && (
+                        <tr>
+                          <td className="p-2"><strong>Dunnage, Lashing & Securing</strong><div className="text-[8.5px] text-zinc-500">Wooden planks, airbags, straps, blocks</div></td>
+                          <td className="p-2 text-right font-mono">{(packingKg + dunnageKg).toLocaleString('en-IN')}</td>
+                          <td className="p-2 text-right font-mono">{kgToLb(packingKg + dunnageKg).toLocaleString('en-IN')}</td>
+                          <td className="p-2 text-[8.5px]">Standard pattern — stuffing report</td>
+                        </tr>
+                      )}
+                      <tr>
+                        <td className="p-2"><strong>Container Tare Weight</strong><div className="text-[8.5px] text-zinc-500">ISO plate declared empty weight</div></td>
+                        <td className="p-2 text-right font-mono">{tareKg.toLocaleString('en-IN')}</td>
+                        <td className="p-2 text-right font-mono">{kgToLb(tareKg).toLocaleString('en-IN')}</td>
+                        <td className="p-2 text-[8.5px]">ISO plate · Container master</td>
+                      </tr>
+                      <tr className="bg-[#0A1628] text-[#F4EFE6]">
+                        <td className="p-2 font-bold uppercase">VERIFIED GROSS MASS (VGM)</td>
+                        <td className="p-2 text-right font-mono font-black text-[12px]">{totalVgmKg.toLocaleString('en-IN')}</td>
+                        <td className="p-2 text-right font-mono font-black text-[12px]">{kgToLb(totalVgmKg).toLocaleString('en-IN')}</td>
+                        <td className="p-2 text-[9px]">{isM2 ? 'Method 2 · Calculated' : 'Method 1 · Weighbridge'}</td>
+                      </tr>
+                      <tr>
+                        <td className="p-2">Container Max Gross Mass — reference</td>
+                        <td className="p-2 text-right font-mono">{maxGrossKg.toLocaleString('en-IN')}</td>
+                        <td className="p-2 text-right font-mono">{kgToLb(maxGrossKg).toLocaleString('en-IN')}</td>
+                        <td className={`p-2 text-[9px] font-bold ${exceedsMax ? 'text-rose-700' : 'text-emerald-700'}`}>
+                          {exceedsMax ? 'EXCEEDED' : `Not exceeded ✓ · Headroom ${(maxGrossKg - totalVgmKg).toLocaleString('en-IN')} KG`}
+                        </td>
+                      </tr>
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* BOX 3,4,5 row */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-3 gap-3 text-[9.5px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 3 · Weighing timestamp</div>
+                    <div className="font-mono mt-0.5">{weighbridgeDate}</div>
+                    {weighbridgeSlipNo && !isM2 && <div className="text-[8.5px] text-zinc-600">Ticket No: <strong>{weighbridgeSlipNo}</strong></div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 4 · Vessel · voyage · booking · HBL</div>
+                    <div className="font-bold">{vesselName || '—'}</div>
+                    <div className="text-[9px]">Voy {voyageNumber || '—'}{imo && <> · IMO {imo}</>}</div>
+                    <div className="text-[8.5px] font-mono text-zinc-700">Booking: {bookingRef || '—'}{hblNumber && <> · HBL: {hblNumber}</>}</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 5 · VGM cut-off vs transmit</div>
+                    <div className="font-semibold">{isAcknowledged ? 'Transmitted' : 'Pending transmission'}</div>
+                    <div className="text-[8.5px] text-zinc-700">Cut-off: <strong>{vgmCutoff || '—'}</strong></div>
+                  </div>
+                </div>
+
+                {/* BOX 6,7 row */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-2 gap-3 text-[9.5px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 6 · SOLAS Shipper (party responsible for VGM)</div>
+                    <div className="font-bold">{shipperName || '—'}</div>
+                    {shipperAddress && <div className="text-[9px] whitespace-pre-line text-zinc-700">{shipperAddress}</div>}
+                    <div className="text-[8.5px] font-mono text-zinc-700 mt-1">
+                      {shipperIec && <>IEC: <strong>{shipperIec}</strong> · </>}
+                      {shipperGstin && <>GSTIN: <strong>{shipperGstin}</strong></>}
+                    </div>
+                    <div className="text-[8.5px] mt-1">Representative: <strong>{authPerson}</strong></div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 7 · Carrier acknowledgement (VERMAS)</div>
+                    <div className="font-mono text-[9.5px]">{data.lineAckRef || '— PENDING TRANSMISSION —'}</div>
+                    <div className="text-[8.5px] text-zinc-700 mt-0.5">No ICEGATE/VERMAS transmission in this round.</div>
+                  </div>
+                </div>
+
+                {/* BOX 8: Fixed SOLAS declaration */}
+                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded p-2 text-[9px] leading-snug text-zinc-800">
+                  <div className="text-[8.5px] font-bold uppercase text-zinc-500 mb-0.5">BOX 8 · Shipper's SOLAS declaration</div>
+                  <p>
+                    I hereby certify that the above Verified Gross Mass (VGM) of the packed container has been obtained by the method indicated,
+                    that the weighing equipment used meets the accuracy requirements of SOLAS Chapter VI, Regulation 2 as amended in 2016 and
+                    the Directorate General of Shipping Order No. 02 of 2016, and that this VGM has been determined prior to the carrier's VGM
+                    cut-off time. I accept liability under the SOLAS Convention for any error in this declaration, and I understand that the
+                    container will not be loaded onto any seagoing vessel without a verified VGM certificate.
+                  </p>
+                </div>
+
+                {/* BOX 9 & 10: Signatures */}
+                <div className="relative z-20 mx-4 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 9 · Shipper / authorised representative</div>
+                    <div className="font-bold mt-0.5">{authPerson}</div>
+                    <div>For: {shipperName || '—'}</div>
+                    {data.dgApprovalNo && <div className="text-[8.5px] font-mono">DG Approval: {data.dgApprovalNo}{data.dgApprovalValidTill ? ` · Valid: ${data.dgApprovalValidTill}` : ''}</div>}
+                    <div className="h-6 border-b border-zinc-300 mt-3" />
+                    <div className="text-[8.5px] mt-1">Signature & Firm Stamp</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 10 · Issued by</div>
+                    <div className="font-bold mt-0.5">{companyName || '—'}</div>
+                    {firmDetails?.registeredAddress && <div className="text-[8.5px] text-zinc-700">{firmDetails.registeredAddress}</div>}
+                    <div className="text-[8.5px] font-mono text-zinc-700 mt-0.5">
+                      {firmDetails?.iec && <>IEC: {firmDetails.iec}</>}
+                      {firmDetails?.gstin && <> · GSTIN: {firmDetails.gstin}</>}
+                    </div>
+                    <div className="text-[8.5px] mt-1">Date: {weighbridgeDate}</div>
+                  </div>
+                </div>
+
+                {/* Bottom DOC ID strip */}
+                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-1.5 text-[8.5px] flex justify-between">
+                  <span>DOC ID <strong className="font-mono">{vgmNumber}</strong></span>
+                  <span>Max Payload (reference): {maxPayloadKg.toLocaleString('en-IN')} KG</span>
+                  <span>PAGE 1 / 1</span>
+                </div>
+              </div>
+              );
+            })()}
+
+            {/* ══════════════════════════════════════════════════════════════════════════
+               9b. EXPORT GENERAL MANIFEST (EGM) — Round 11b format
+               ══════════════════════════════════════════════════════════════════════════ */}
+            {type === 'EGM' && (() => {
+              const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
+              const regLine = (firmDetails as any)?.letterheadTagline || 'NVOCC · ICEGATE FILING AGENT';
+              const egmSerial = Number(data.egmSerial ?? data.serial ?? numberingConfig?.egmNextSeq ?? 1);
+              const egmNumber = data.egmNumber || buildManifestNumber('EGM', numberingConfig?.hblPrefix, egmSerial);
+              const carrierName = (data.carrierName || '').trim();
+              const carrierAgent = (data.carrierAgent || '').trim();
+              const vesselName = (data.vesselName || '').trim();
+              const voyageNumber = (data.voyageNumber || '').trim();
+              const imo = (data.imoNumber || '').trim();
+              const flag = (data.flag || '').trim();
+              const sailedDate = data.sailedDate || '';
+              const berth = (data.berth || '').trim();
+              const polCode = (data.polCode || '').trim();
+              const polName = data.polName || formatPortLabel(polCode);
+              const podCode = (data.podCode || '').trim();
+              const podName = data.podName || formatPortLabel(podCode);
+              const nextPort = (data.nextPort || data.fpod || '').trim();
+              const rotationNo = (data.rotationNo || '').trim();
+              const filedAt = data.filedAt || formatDateStandard(getSystemDate());
+
+              // Lines come only from the company's own real HBL/jobs on this sailing
+              const lines: Array<any> = Array.isArray(data.lines) ? data.lines : [];
+              const totalGrossKg = lines.reduce((s, l) => s + Number(l.grossWeightKg || 0), 0);
+              const totalContainers = lines.length;
+              const totalTeu = lines.reduce((s, l) => {
+                const sz = String(l.sizeType || '').toUpperCase();
+                if (sz.startsWith('40') || sz.includes('HC') || sz.includes("40'")) return s + 2;
+                return s + 1;
+              }, 0);
+              const allLeoCleared = lines.length > 0 && lines.every(l => l.leoDate);
+              const missingLeo = lines.filter(l => !l.leoDate).length;
+              const formatsApproved = Boolean((firmDetails as any)?.manifestFormatsApproved);
+              const isFiled = data.status === 'Filed' && Boolean(data.iemNumber);
+              const showDraft = !formatsApproved || !isFiled;
+
+              // Sailed date validation (cannot be in the future)
+              const parsedSailed = (() => {
+                if (!sailedDate) return null;
+                const m = String(sailedDate).match(/^(\d{2})-(\d{2})-(\d{4})/);
+                if (!m) return null;
+                return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+              })();
+              const sailedInFuture = parsedSailed ? parsedSailed.getTime() > getSystemDate().getTime() : false;
+
+              const filingDeadline = (() => {
+                if (!parsedSailed) return data.filingDeadline || '—';
+                const d = new Date(parsedSailed.getTime());
+                d.setDate(d.getDate() + 7);
+                return formatDateDMY(d);
+              })();
+
+              return (
+              <div className="relative font-sans text-[9.5px] bg-white text-zinc-950">
+                {showDraft && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.12] z-10">
+                    <span className="text-5xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-6 py-3 -rotate-[28deg] uppercase text-center">
+                      DRAFT — CHECK BEFORE FILING
                     </span>
-                    <h2 className="text-base font-black font-serif text-zinc-950 uppercase">VERIFIED GROSS MASS (VGM) CERTIFICATE</h2>
-                    <p className="text-[9.5px] font-mono text-zinc-600">DG Shipping MSN 04/2016 Compliant</p>
+                  </div>
+                )}
+
+                {/* Top navy band */}
+                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    {effectiveLogoUrl ? (
+                      <img src={effectiveLogoUrl} alt="Company logo" className="max-h-10 max-w-[70px] object-contain bg-white/10 rounded p-0.5" crossOrigin="anonymous" />
+                    ) : null}
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold tracking-wide truncate">{companyName || '—'}</div>
+                      <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299] mt-0.5">{regLine}</div>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299]">CARRIER AGENT FILING</div>
+                    <div className="text-[18px] font-black font-serif leading-tight">EXPORT GENERAL MANIFEST</div>
+                    <div className="text-[8px] text-[#A8A299]">Sec 41 Customs Act 1962 · ICEGATE EDI Format FGM</div>
                   </div>
                 </div>
 
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 p-3 text-[10px]">
-                  <div className="pr-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Shipper / Exporter:</span>
-                    <p className="font-bold text-zinc-950 text-xs">{data.shipperName || 'EXPORT SHIPPER'}</p>
-                    <p className="text-zinc-700 text-[10px]">{data.shipperGstin ? `GSTIN: ${data.shipperGstin}` : 'Registered Exporter'}</p>
+                <div className="relative z-20 border-b border-zinc-300 px-4 py-1 bg-white flex justify-between items-center text-[8.5px] uppercase tracking-wider">
+                  <span>COMPLIANCE · <strong className="text-[#E88B2A]">MANDATORY 7-DAY POST-SAILING</strong></span>
+                  <span>EGM NO · <strong className="font-mono">{egmNumber}</strong></span>
+                  <span>PAGE · 1 / 1</span>
+                  <span>FILED · <strong>{filedAt}</strong></span>
+                </div>
+
+                {/* Status banner: filing due */}
+                <div className={`relative z-20 border mx-4 mt-3 p-2 rounded flex items-start justify-between gap-2 ${sailedInFuture ? 'bg-rose-50 border-rose-300' : 'bg-amber-50 border-amber-300'}`}>
+                  <div className="text-[9.5px]">
+                    {sailedInFuture ? (
+                      <>
+                        <div className="font-bold uppercase text-rose-900">BLOCKED · sailed date in the future</div>
+                        <div className="text-rose-800">Correct the ATD before filing.</div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="font-bold uppercase text-amber-900">⚠ STATUTORY DEADLINE</div>
+                        <div className="text-amber-800">Filing Due: <strong>{filingDeadline}</strong></div>
+                      </>
+                    )}
                   </div>
-                  <div className="pl-3">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Shipment & Booking Reference:</span>
-                    <p className="font-mono text-zinc-900">Shipment ID: <strong>{data.shipmentId || data.id || 'MAPS-249289'}</strong></p>
-                    <p className="font-mono text-zinc-900">HBL No: <strong>{data.hblNumber || data.hblNo || '—'}</strong> • Eq Type: <strong>{data.equipmentType || data.containers?.[0]?.equipmentType || "40'HC"}</strong></p>
-                    <p className="text-zinc-600 text-[9px]">Vessel: {data.vesselName || 'MSC JADE'} / {data.voyageNumber || '437W'} • POL: {data.polCode || 'INMUN'}</p>
+                  <div className="text-right shrink-0">
+                    <div className="text-[9px] font-bold uppercase text-amber-900">7-DAY WINDOW</div>
+                    <div className="text-[8.5px] text-amber-800">ATD + 7 days</div>
                   </div>
                 </div>
 
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3">
-                  <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">Verified Gross Mass Weight Breakdown:</span>
-                  <div className="grid grid-cols-4 gap-3 bg-zinc-50 p-3 rounded border border-zinc-300 font-mono text-center">
-                    <div>
-                      <span className="text-[9px] text-zinc-500 font-sans block">Container No:</span>
-                      <strong className="text-zinc-950 text-xs">{cntrNo}</strong>
+                {/* BOX 1-4 Row */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-4 gap-3 text-[9.5px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 1 · Carrier / Line Operator</div>
+                    <div className="font-bold">{carrierName || '—'}</div>
+                    {carrierAgent && <div className="text-[8.5px] text-zinc-700">Agent: {carrierAgent}</div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 2 · Vessel & IMO No.</div>
+                    <div className="font-bold">{vesselName || '—'}</div>
+                    {imo && <div className="text-[8.5px] font-mono">IMO {imo}</div>}
+                    {flag && <div className="text-[8.5px]">Flag: {flag}</div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 3 · Voyage No.</div>
+                    <div className="font-bold font-mono">{voyageNumber || '—'}</div>
+                    {rotationNo && <div className="text-[8.5px] font-mono text-zinc-700">Rotation: {rotationNo}</div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 4 · Sailed (ATD)</div>
+                    <div className="font-bold">{sailedDate || '—'}</div>
+                    {berth && <div className="text-[8.5px] text-zinc-700">Berth: {berth}</div>}
+                  </div>
+                </div>
+
+                {/* BOX 5-7 Row */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-3 gap-3 text-[9.5px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 5 · Port of Loading (POL)</div>
+                    <div className="font-bold">{polName || '—'}</div>
+                    {polCode && <div className="text-[8.5px] font-mono text-zinc-700">{polCode}</div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 6 · Port of Discharge (POD)</div>
+                    <div className="font-bold">{podName || '—'}</div>
+                    {podCode && <div className="text-[8.5px] font-mono text-zinc-700">{podCode}</div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 7 · Next Port / Final Destination</div>
+                    <div className="font-bold">{nextPort || podName || '—'}</div>
+                  </div>
+                </div>
+
+                {/* Summary tiles */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-5 gap-2 text-center text-[9px]">
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">Total HBLs</div>
+                    <div className="font-black text-[14px]">{lines.length}</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">Containers</div>
+                    <div className="font-black text-[14px]">{totalContainers}</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">TEU</div>
+                    <div className="font-black text-[14px]">{totalTeu}</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">Total Gross (KG)</div>
+                    <div className="font-black text-[14px] font-mono">{totalGrossKg.toLocaleString('en-IN')}</div>
+                  </div>
+                  <div className={`border rounded p-1.5 ${isFiled ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+                    <div className="text-[8.5px] uppercase text-zinc-500">ICEGATE Status</div>
+                    <div className={`font-bold text-[10px] ${isFiled ? 'text-emerald-800' : 'text-amber-800'}`}>{isFiled ? 'FILED' : 'PENDING IEM'}</div>
+                  </div>
+                </div>
+
+                {/* BOX 8 · Line-by-line manifest */}
+                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded overflow-hidden">
+                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 8 · Export manifest — line-by-line consignments (ICEGATE Format FGM)</span>
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">8</span>
+                  </div>
+                  <table className="w-full text-[8.5px]">
+                    <thead className="bg-[#0A1628] text-[#F4EFE6] text-[8px] uppercase">
+                      <tr>
+                        <th className="p-1.5 text-left">SR</th>
+                        <th className="p-1.5 text-left">House B/L</th>
+                        <th className="p-1.5 text-left">Shipper / Consignee</th>
+                        <th className="p-1.5 text-left">Container · Seal</th>
+                        <th className="p-1.5 text-left">Size</th>
+                        <th className="p-1.5 text-right">Gross (KG)</th>
+                        <th className="p-1.5 text-left">Cargo · HS</th>
+                        <th className="p-1.5 text-left">SB · LEO</th>
+                        <th className="p-1.5 text-center">DG</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200">
+                      {lines.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="p-3 text-center text-zinc-500">
+                            No manifest lines yet — add HBLs from the company's own real jobs on this sailing.
+                          </td>
+                        </tr>
+                      ) : lines.map((l, i) => (
+                        <tr key={l.hblNumber || i}>
+                          <td className="p-1.5 font-mono">{i + 1}</td>
+                          <td className="p-1.5 font-mono font-bold text-[#E88B2A]">{l.hblNumber || '—'}</td>
+                          <td className="p-1.5">
+                            <div className="font-semibold">{l.shipperName || '—'}</div>
+                            <div className="text-[8px] text-zinc-500">Cnee: {l.consigneeName || '—'}</div>
+                          </td>
+                          <td className="p-1.5 font-mono">
+                            <div>{l.containerNumber || '—'}</div>
+                            <div className="text-[8px] text-zinc-500">Seal {l.sealNumber || '—'}</div>
+                          </td>
+                          <td className="p-1.5 font-mono">{l.sizeType || '—'}</td>
+                          <td className="p-1.5 text-right font-mono">{Number(l.grossWeightKg || 0).toLocaleString('en-IN')}</td>
+                          <td className="p-1.5">
+                            <div>{l.cargoDescription || '—'}</div>
+                            <div className="text-[8px] font-mono text-zinc-500">{l.hsCode || '—'}</div>
+                          </td>
+                          <td className="p-1.5">
+                            <div className="font-mono">{l.sbNumber || '—'}</div>
+                            {l.leoDate
+                              ? <div className="text-[8px] text-emerald-700 font-bold">LEO {l.leoDate}</div>
+                              : <div className="text-[8px] text-rose-700 font-bold">LEO pending</div>}
+                          </td>
+                          <td className="p-1.5 text-center">
+                            {l.isDg
+                              ? <span className="px-1 py-0.5 rounded bg-rose-100 text-rose-700 text-[8px] font-bold">DG</span>
+                              : <span className="text-[8px] text-zinc-400">—</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {lines.length > 0 && (
+                      <tfoot className="bg-[#0A1628] text-[#F4EFE6] text-[9px]">
+                        <tr>
+                          <td colSpan={5} className="p-1.5 font-bold uppercase">TOTAL · {lines.length} consignments · {totalContainers} containers</td>
+                          <td className="p-1.5 text-right font-mono font-black">{totalGrossKg.toLocaleString('en-IN')}</td>
+                          <td colSpan={3} className="p-1.5 text-right">
+                            {missingLeo > 0 ? (
+                              <span className="text-rose-200 font-bold">{missingLeo} LEO pending</span>
+                            ) : (
+                              <>
+                                {allLeoCleared && 'All LEO Cleared · '}
+                                {data.allVgmAccepted && 'SOLAS VGM Certified · '}
+                                ICEGATE Flat File Ready
+                              </>
+                            )}
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+
+                {/* BOX 9 & 10 */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-2 gap-3 text-[9px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 9 · ICEGATE IEM reference</div>
+                    <div className="font-mono mt-0.5">{data.iemNumber || '— PENDING LODGMENT —'}</div>
+                    <div className="text-[8.5px] text-zinc-600 mt-0.5">No ICEGATE transmission in this round.</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 10 · Carrier EDI transmission ID</div>
+                    <div className="font-mono mt-0.5">{data.carrierEdiRef || '—'}</div>
+                  </div>
+                </div>
+
+                {/* BOX 11: Fixed declaration */}
+                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded p-2 text-[9px] leading-snug text-zinc-800">
+                  <div className="text-[8.5px] font-bold uppercase text-zinc-500 mb-0.5">BOX 11 · Carrier / Agent declaration (Sec 41 Customs Act 1962)</div>
+                  <p>
+                    I/We hereby declare that the particulars given above are true, complete and correct, that each consignment listed carries a
+                    valid Shipping Bill with Let Export Order (LEO) granted, that all containers have been SOLAS VGM certified, and that this
+                    Export General Manifest is filed in compliance with Section 41 of the Customs Act 1962. I accept liability under Section 116
+                    of the Customs Act for any shortage, misdescription, or omission.
+                  </p>
+                </div>
+
+                {/* BOX 12 & 13: Signatures */}
+                <div className="relative z-20 mx-4 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 12 · For the carrier</div>
+                    <div className="font-bold mt-0.5">{carrierAgent || carrierName || '—'}</div>
+                    {data.carrierSignatory && <div className="text-[8.5px]">{data.carrierSignatory}</div>}
+                    <div className="h-6 border-b border-zinc-300 mt-3" />
+                    <div className="text-[8.5px] mt-1">Signature & Carrier Seal</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 13 · For {companyName || 'Filing agent'}</div>
+                    <div className="font-bold mt-0.5">{companyName || '—'}</div>
+                    {firmDetails?.registeredAddress && <div className="text-[8.5px] text-zinc-700">{firmDetails.registeredAddress}</div>}
+                    <div className="text-[8.5px] font-mono text-zinc-700 mt-0.5">
+                      {firmDetails?.iec && <>IEC: {firmDetails.iec}</>}
+                      {data.chaLicense && <> · CB License: {data.chaLicense}</>}
                     </div>
-                    <div>
-                      <span className="text-[9px] text-zinc-500 font-sans block">Container Tare (ISO):</span>
-                      <span className="text-zinc-800 text-xs font-bold">{tareKg.toLocaleString('en-IN')} KG</span>
+                    <div className="text-[8.5px] mt-1">Date: {filedAt}</div>
+                  </div>
+                </div>
+
+                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-1.5 text-[8.5px] flex justify-between">
+                  <span>DOC ID <strong className="font-mono">{egmNumber}</strong></span>
+                  <span>Filing deadline: {filingDeadline}</span>
+                  <span>PAGE 1 / 1</span>
+                </div>
+              </div>
+              );
+            })()}
+
+            {/* ══════════════════════════════════════════════════════════════════════════
+               9c. IMPORT GENERAL MANIFEST (IGM) — Round 11b format
+               ══════════════════════════════════════════════════════════════════════════ */}
+            {type === 'IGM' && (() => {
+              const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
+              const regLine = (firmDetails as any)?.letterheadTagline || 'NVOCC · ICEGATE FILING AGENT';
+              const igmSerial = Number(data.igmSerial ?? data.serial ?? numberingConfig?.igmNextSeq ?? 1);
+              const igmNumber = data.igmNumber || buildManifestNumber('IGM', numberingConfig?.hblPrefix, igmSerial);
+              const carrierName = (data.carrierName || '').trim();
+              const carrierAgent = (data.carrierAgent || '').trim();
+              const vesselName = (data.vesselName || '').trim();
+              const voyageNumber = (data.voyageNumber || '').trim();
+              const imo = (data.imoNumber || '').trim();
+              const flag = (data.flag || '').trim();
+              const rotationNo = (data.rotationNo || '').trim();
+              const eta = data.eta || '';
+              const berth = (data.berth || '').trim();
+              const polCode = (data.polCode || '').trim();
+              const polName = data.polName || formatPortLabel(polCode);
+              const podCode = (data.podCode || '').trim();
+              const podName = data.podName || formatPortLabel(podCode);
+              const overseasAgent = (data.overseasAgentName || '').trim();
+              const overseasAgentAddress = (data.overseasAgentAddress || '').trim();
+              const overseasAgentContact = (data.overseasAgentContact || '').trim();
+              const filedAt = data.filedAt || formatDateStandard(getSystemDate());
+
+              const lines: Array<any> = Array.isArray(data.lines) ? data.lines : [];
+              const totalGrossKg = lines.reduce((s, l) => s + Number(l.grossWeightKg || 0), 0);
+              const totalContainers = lines.length;
+              const matchedCount = lines.filter(l => l.iecValid).length;
+              const formatsApproved = Boolean((firmDetails as any)?.manifestFormatsApproved);
+              const isFiled = data.status === 'Filed' && Boolean(data.lodgmentRef);
+              const showDraft = !formatsApproved || !isFiled;
+
+              return (
+              <div className="relative font-sans text-[9.5px] bg-white text-zinc-950">
+                {showDraft && (
+                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.12] z-10">
+                    <span className="text-5xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-6 py-3 -rotate-[28deg] uppercase text-center">
+                      DRAFT — CHECK BEFORE FILING
+                    </span>
+                  </div>
+                )}
+
+                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-3 flex items-start justify-between gap-3">
+                  <div className="flex items-start gap-3 min-w-0">
+                    {effectiveLogoUrl ? (
+                      <img src={effectiveLogoUrl} alt="Company logo" className="max-h-10 max-w-[70px] object-contain bg-white/10 rounded p-0.5" crossOrigin="anonymous" />
+                    ) : null}
+                    <div className="min-w-0">
+                      <div className="text-[13px] font-bold tracking-wide truncate">{companyName || '—'}</div>
+                      <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299] mt-0.5">{regLine}</div>
                     </div>
-                    <div>
-                      <span className="text-[9px] text-zinc-500 font-sans block">Cargo + Packing + Dunnage:</span>
-                      <span className="text-zinc-800 text-xs font-bold">{cargoMass.toLocaleString('en-IN')} KG</span>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299]">CARRIER AGENT FILING</div>
+                    <div className="text-[18px] font-black font-serif leading-tight">IMPORT GENERAL MANIFEST</div>
+                    <div className="text-[8px] text-[#A8A299]">Sec 30 Customs Act 1962 · ICEGATE EDI Format IGM 1.6</div>
+                  </div>
+                </div>
+
+                <div className="relative z-20 border-b border-zinc-300 px-4 py-1 bg-white flex justify-between items-center text-[8.5px] uppercase tracking-wider">
+                  <span>COMPLIANCE · <strong className="text-[#E88B2A]">PRIOR TO VESSEL ARRIVAL</strong></span>
+                  <span>IGM NO · <strong className="font-mono">{igmNumber}</strong></span>
+                  <span>PAGE · 1 / 1</span>
+                  <span>FILED · <strong>{filedAt}</strong></span>
+                </div>
+
+                {/* Status banner: ETA */}
+                <div className={`relative z-20 border mx-4 mt-3 p-2 rounded flex items-start justify-between gap-2 ${isFiled ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+                  <div className="text-[9.5px]">
+                    <div className={`font-bold uppercase ${isFiled ? 'text-emerald-900' : 'text-amber-900'}`}>
+                      {isFiled ? '✓ FILED PRE-ARRIVAL' : '⚠ FILE BEFORE ARRIVAL'}
                     </div>
-                    <div className="bg-emerald-50 border border-emerald-300 rounded p-1">
-                      <span className="text-[9px] text-emerald-800 font-sans font-bold block">TOTAL VGM (KG):</span>
-                      <strong className="text-emerald-950 text-sm font-black">{totalVgmKg.toLocaleString('en-IN')} KG</strong>
+                    <div className={isFiled ? 'text-emerald-800' : 'text-amber-800'}>
+                      Vessel ETA {polName || podName}: <strong>{eta || '—'}</strong>
                     </div>
                   </div>
                 </div>
 
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3 text-[10px] space-y-2">
-                  <div className="grid grid-cols-2 gap-3">
-                    <div>
-                      <span className="font-bold text-zinc-900 block">Weighing Method Used:</span>
-                      <p className="font-semibold text-emerald-800">
-                        {isM2 ? 'Method 2 — Calculated Sum of Cargo, Packing, Dunnage & ISO Tare' : 'Method 1 — Calibrated Port Terminal Weighbridge'}
-                      </p>
-                      <p className="text-[9px] text-zinc-600">
-                        {isM2
-                          ? 'Calculated by weighing all packages, cargo, securing/dunnage materials + verified container tare mass'
-                          : (data.weighbridgeName || 'Calibrated Weighbridge Facility')}
-                      </p>
-                    </div>
-                    <div>
-                      <span className="font-bold text-zinc-900 block">
-                        {isM2 ? 'Calculation / Declaration Ref:' : 'Certificate / Weighbridge Slip:'}
-                      </span>
-                      <p className="font-mono text-zinc-800">Ref No: <strong>{data.weighbridgeSlipNo || data.id || 'VGM-DRAFT'}</strong></p>
-                      <p className="font-mono text-[9px] text-zinc-600">Date: {data.weighbridgeDate || data.signedAt || formatDateStandard(getSystemDate())}</p>
-                    </div>
+                {/* BOX 1-4 */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-4 gap-3 text-[9.5px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 1 · Carrier · Line Operator</div>
+                    <div className="font-bold">{carrierName || '—'}</div>
+                    {carrierAgent && <div className="text-[8.5px] text-zinc-700">Agent: {carrierAgent}</div>}
                   </div>
-                  {isAcknowledgedVgm ? (
-                    <div className="p-2 bg-zinc-100 rounded text-[8.5px] text-zinc-600 italic">
-                      "This is to certify that the gross mass of the container listed above has been verified in accordance with SOLAS regulation VI/2 and DG Shipping Merchant Shipping Notice 04/2016."
-                    </div>
-                  ) : (
-                    <div className="p-2 bg-amber-50 border border-amber-300 rounded text-[8.5px] text-amber-800 font-semibold">
-                      DRAFT DECLARATION — Certification statement withheld until VERMAS transmission and Carrier Acknowledgement are completed.
-                    </div>
-                  )}
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 2 · Vessel & IMO No.</div>
+                    <div className="font-bold">{vesselName || '—'}</div>
+                    {imo && <div className="text-[8.5px] font-mono">IMO {imo}</div>}
+                    {flag && <div className="text-[8.5px]">Flag: {flag}</div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 3 · Voyage · Rotation</div>
+                    <div className="font-bold font-mono">{voyageNumber || '—'}</div>
+                    {rotationNo && <div className="text-[8.5px] font-mono text-zinc-700">Rotation: {rotationNo}</div>}
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 4 · ETA</div>
+                    <div className="font-bold">{eta || '—'}</div>
+                    {berth && <div className="text-[8.5px] text-zinc-700">Berth: {berth}</div>}
+                  </div>
                 </div>
 
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3 flex justify-between items-end text-[9px] text-zinc-600 bg-white">
-                  <div>
-                    <span>Max Permissible Gross (ISO): <strong>{(data.maxGrossKg || 30480).toLocaleString('en-IN')} KG</strong></span><br />
-                    <span>Carrier EDI Ack (VERMAS): <strong>
-                      {isAcknowledgedVgm
-                        ? data.lineAckRef
-                        : 'DRAFT — NOT VALID (NOT TRANSMITTED TO CARRIER)'}
-                    </strong></span>
+                {/* BOX 5-7 */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-3 gap-3 text-[9.5px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 5 · Port of Loading (last foreign)</div>
+                    <div className="font-bold">{polName || '—'}</div>
+                    {polCode && <div className="text-[8.5px] font-mono text-zinc-700">{polCode}</div>}
                   </div>
-                  <div className="text-right">
-                    <p className="font-bold text-zinc-950 uppercase">{data.shipperName || 'SHIPPER NOT SPECIFIED'}</p>
-                    <p className="font-serif italic text-xs text-zinc-800">
-                      {authPerson} ({data.signatoryDesignation || 'Authorized Weighing Officer'})
-                    </p>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 6 · Port of Discharge · this call</div>
+                    <div className="font-bold">{podName || '—'}</div>
+                    {podCode && <div className="text-[8.5px] font-mono text-zinc-700">{podCode}</div>}
                   </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 7 · Overseas agent (pre-alert sender)</div>
+                    <div className="font-bold">{overseasAgent || '—'}</div>
+                    {overseasAgentAddress && <div className="text-[8.5px] text-zinc-700">{overseasAgentAddress}</div>}
+                    {overseasAgentContact && <div className="text-[8.5px] font-mono text-zinc-700">{overseasAgentContact}</div>}
+                  </div>
+                </div>
+
+                {/* Summary tiles */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-5 gap-2 text-center text-[9px]">
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">Total HBLs</div>
+                    <div className="font-black text-[14px]">{lines.length}</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">Containers</div>
+                    <div className="font-black text-[14px]">{totalContainers}</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">Total Gross (KG)</div>
+                    <div className="font-black text-[14px] font-mono">{totalGrossKg.toLocaleString('en-IN')}</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-1.5">
+                    <div className="text-[8.5px] uppercase text-zinc-500">IEC Matched</div>
+                    <div className="font-black text-[14px]">{matchedCount} / {lines.length}</div>
+                  </div>
+                  <div className={`border rounded p-1.5 ${isFiled ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
+                    <div className="text-[8.5px] uppercase text-zinc-500">ICEGATE Status</div>
+                    <div className={`font-bold text-[10px] ${isFiled ? 'text-emerald-800' : 'text-amber-800'}`}>{isFiled ? 'LODGED' : 'PENDING'}</div>
+                  </div>
+                </div>
+
+                {/* BOX 8: IGM lines */}
+                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded overflow-hidden">
+                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
+                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 8 · Import manifest — line-by-line consignments (ICEGATE IGM 1.6)</span>
+                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">8</span>
+                  </div>
+                  <table className="w-full text-[8.5px]">
+                    <thead className="bg-[#0A1628] text-[#F4EFE6] text-[8px] uppercase">
+                      <tr>
+                        <th className="p-1.5 text-left">SR</th>
+                        <th className="p-1.5 text-left">Line IGM</th>
+                        <th className="p-1.5 text-left">MBL / HBL</th>
+                        <th className="p-1.5 text-left">Shipper · Consignee + IEC</th>
+                        <th className="p-1.5 text-left">Container · Seal</th>
+                        <th className="p-1.5 text-right">Gross (KG)</th>
+                        <th className="p-1.5 text-left">Packages</th>
+                        <th className="p-1.5 text-left">Cargo · HS</th>
+                        <th className="p-1.5 text-center">IEC</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-zinc-200">
+                      {lines.length === 0 ? (
+                        <tr>
+                          <td colSpan={9} className="p-3 text-center text-zinc-500">
+                            No import lines yet — add HBLs from the company's own real import jobs on this sailing.
+                          </td>
+                        </tr>
+                      ) : lines.map((l, i) => (
+                        <tr key={l.hblNumber || i}>
+                          <td className="p-1.5 font-mono">{i + 1}</td>
+                          <td className="p-1.5 font-mono">{l.lineIgmNumber || '—'}</td>
+                          <td className="p-1.5 font-mono">
+                            <div className="text-[8.5px]">M: {l.mblNumber || '—'}</div>
+                            <div className="text-[9px] font-bold">H: {l.hblNumber || '—'}</div>
+                          </td>
+                          <td className="p-1.5">
+                            <div className="font-semibold text-[9px]">{l.shipperName || '—'}</div>
+                            <div className="text-[8px] text-zinc-500">Cnee: {l.consigneeName || '—'}</div>
+                            <div className="text-[8px] font-mono text-zinc-600">IEC: {l.consigneeIec || '—'}</div>
+                          </td>
+                          <td className="p-1.5 font-mono">
+                            <div>{l.containerNumber || '—'}</div>
+                            <div className="text-[8px] text-zinc-500">Seal {l.sealNumber || '—'}</div>
+                          </td>
+                          <td className="p-1.5 text-right font-mono">{Number(l.grossWeightKg || 0).toLocaleString('en-IN')}</td>
+                          <td className="p-1.5">{l.packageCount || '—'}</td>
+                          <td className="p-1.5">
+                            <div>{l.cargoDescription || '—'}</div>
+                            <div className="text-[8px] font-mono text-zinc-500">{l.hsCode || '—'}</div>
+                          </td>
+                          <td className="p-1.5 text-center">
+                            {l.iecValid
+                              ? <span className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[8px] font-bold">OK</span>
+                              : <span className="px-1 py-0.5 rounded bg-rose-100 text-rose-700 text-[8px] font-bold">FLAG</span>}
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                    {lines.length > 0 && (
+                      <tfoot className="bg-[#0A1628] text-[#F4EFE6] text-[9px]">
+                        <tr>
+                          <td colSpan={5} className="p-1.5 font-bold uppercase">TOTAL · {lines.length} HBLs · {totalContainers} containers</td>
+                          <td className="p-1.5 text-right font-mono font-black">{totalGrossKg.toLocaleString('en-IN')}</td>
+                          <td colSpan={3} className="p-1.5 text-right">
+                            {matchedCount}/{lines.length} MATCHED
+                          </td>
+                        </tr>
+                      </tfoot>
+                    )}
+                  </table>
+                </div>
+
+                {/* BOX 9 & 10 */}
+                <div className="relative z-20 mx-4 mt-3 grid grid-cols-2 gap-3 text-[9px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 9 · ICEGATE IGM lodgment reference</div>
+                    <div className="font-mono mt-0.5">{data.lodgmentRef || '—'}</div>
+                    <div className="text-[8.5px] text-zinc-600 mt-0.5">No ICEGATE transmission in this round.</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 10 · Arrival notices sent</div>
+                    <div className="font-mono mt-0.5">{data.arrivalNoticesSent ?? 0} / {lines.length}</div>
+                  </div>
+                </div>
+
+                {/* BOX 11: Fixed declaration */}
+                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded p-2 text-[9px] leading-snug text-zinc-800">
+                  <div className="text-[8.5px] font-bold uppercase text-zinc-500 mb-0.5">BOX 11 · Carrier agent declaration (Sec 30 Customs Act 1962)</div>
+                  <p>
+                    I/We hereby declare that the particulars given above are true, complete and correct to the best of our knowledge, based on
+                    the pre-alert manifest received from the overseas agent and the carrier's electronic Bay Plan. IEC numbers are verified
+                    against the DGFT database; any flagged consignment is held pending customs verification. We undertake to inform Customs
+                    forthwith of any variance detected on arrival survey.
+                  </p>
+                </div>
+
+                {/* BOX 12 & 13 */}
+                <div className="relative z-20 mx-4 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 12 · For the carrier</div>
+                    <div className="font-bold mt-0.5">{carrierAgent || carrierName || '—'}</div>
+                    {data.carrierSignatory && <div className="text-[8.5px]">{data.carrierSignatory}</div>}
+                    <div className="h-6 border-b border-zinc-300 mt-3" />
+                    <div className="text-[8.5px] mt-1">Signature & Carrier Seal</div>
+                  </div>
+                  <div className="border border-zinc-300 rounded p-2">
+                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 13 · For {companyName || 'Filing agent'}</div>
+                    <div className="font-bold mt-0.5">{companyName || '—'}</div>
+                    {firmDetails?.registeredAddress && <div className="text-[8.5px] text-zinc-700">{firmDetails.registeredAddress}</div>}
+                    <div className="text-[8.5px] font-mono text-zinc-700 mt-0.5">
+                      {firmDetails?.iec && <>IEC: {firmDetails.iec}</>}
+                      {data.chaLicense && <> · CB License: {data.chaLicense}</>}
+                    </div>
+                    <div className="text-[8.5px] mt-1">Date: {filedAt}</div>
+                  </div>
+                </div>
+
+                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-1.5 text-[8.5px] flex justify-between">
+                  <span>DOC ID <strong className="font-mono">{igmNumber}</strong></span>
+                  <span>ETA: {eta || '—'}</span>
+                  <span>PAGE 1 / 1</span>
                 </div>
               </div>
               );

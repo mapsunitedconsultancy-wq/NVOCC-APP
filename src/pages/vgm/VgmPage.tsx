@@ -329,8 +329,16 @@ export const VgmPage: React.FC = () => {
                               type: 'VGM',
                               data: {
                                 ...v,
-                                shipperName: shp?.shipperName || '',
+                                shipperName: shp?.shipperName || sp?.name || '',
+                                shipperAddress: shp?.shipperAddress || sp?.address || '',
+                                shipperIec: (sp as any)?.iec || (shp as any)?.shipperIec || '',
+                                shipperGstin: (sp as any)?.gstin || (shp as any)?.shipperGstin || '',
                                 shipperAuthorizedPerson: sp?.primaryContactName || v.signatoryName || '',
+                                vesselName: shp?.vesselName || '',
+                                voyageNumber: shp?.voyageNumber || '',
+                                polCode: shp?.polCode || '',
+                                isoCode: getEquipmentSpec(v.equipmentType).isoCode,
+                                sealNumber: shp?.containers?.find(c => c.containerNumber === v.containerNumber)?.sealNumber || '',
                               }
                             });
                           }}
