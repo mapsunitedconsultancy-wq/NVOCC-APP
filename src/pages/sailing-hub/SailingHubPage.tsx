@@ -53,6 +53,9 @@ export const SailingHubPage: React.FC = () => {
   const [delayDaysDelta, setDelayDaysDelta] = useState(0);
   const [vesselName, setVesselName] = useState('MSC ORION');
   const [voyageNo, setVoyageNo] = useState('502W');
+  // Round 11 fix 1 (B12): vessel IMO / flag are kept on the sailing so the VGM and EGM prints can show them (blank when unknown)
+  const [imoNumber, setImoNumber] = useState('');
+  const [vesselFlag, setVesselFlag] = useState('');
   const [slotOperatorName, setSlotOperatorName] = useState('DIAMOND MARITIME');
   const [polCode, setPolCode] = useState('INMUN');
   const [podCode, setPodCode] = useState('AEJEA');
@@ -145,6 +148,8 @@ export const SailingHubPage: React.FC = () => {
       id: `SAIL-${vesselName.slice(0, 3).toUpperCase()}-${voyageNo.toUpperCase()}`,
       vesselName: vesselName.toUpperCase(),
       voyageNo: voyageNo.toUpperCase(),
+      imoNumber: imoNumber.replace(/\D/g, '').slice(0, 7),
+      flag: vesselFlag.trim(),
       carrierName: slotOperatorName,
       slotOperatorName: slotOperatorName.toUpperCase(),
       polCode: polCode.toUpperCase(),
@@ -472,6 +477,14 @@ export const SailingHubPage: React.FC = () => {
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">Voyage No *</label>
               <input type="text" required value={voyageNo} onChange={e => setVoyageNo(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6] uppercase" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Vessel IMO No. (7 digits)</label>
+              <input type="text" inputMode="numeric" maxLength={7} value={imoNumber} onChange={e => setImoNumber(e.target.value.replace(/\D/g, ''))} placeholder="Optional" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Vessel Flag</label>
+              <input type="text" value={vesselFlag} onChange={e => setVesselFlag(e.target.value)} placeholder="Optional" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
             </div>
           </div>
           <div className="grid grid-cols-3 gap-3">

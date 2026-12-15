@@ -7,6 +7,8 @@ import { addDays, daysBetween, getToday } from '../../lib/time';
 import { parseStandardDate } from '../../utils/systemClock';
 import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
+import { resolveIgmHeader } from '../../lib/igmHeader';
+import { checkIec, isRealLodgmentRef, parseVesselLine } from '../../lib/manifestDocs';
 import {
   Anchor,
   Upload,
@@ -28,7 +30,7 @@ import {
 } from 'lucide-react';
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc } = useApp();
+  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc } = useApp();
 
   const [selectedIgm, setSelectedIgm] = useState<IgmRecord | null>(null);
   const [activeTab, setActiveTab] = useState<'vessels' | 'upload' | 'notices'>('vessels');
@@ -94,7 +96,7 @@ export const ImportManifestPage: React.FC = () => {
     ? Number((enrichedRecords.reduce((s, r) => s + r.matchPercentage, 0) / enrichedRecords.length).toFixed(1))
     : 0;
   const iecRedFlagCount = enrichedRecords.reduce(
-    (s, r) => s + (r.consignments || []).filter(c => !c.isIecVerified).length,
+    (s, r) => s + (r.consignments || []).filter(c => checkIec(c.consigneeIec).flagged).length,
     0
   );
   const noticesDispatchedCount = enrichedRecords.reduce(
@@ -171,13 +173,19 @@ export const ImportManifestPage: React.FC = () => {
     const lineMatched = lineCheck.matched;
     const matchPct = lineMatched ? 100 : 0;
 
+    // Round 11 fix 1 (B8): the vessel field may hold the whole pasted line; store vessel / voyage / ETA separately
+    const pastedVessel = parseVesselLine(parsedDraft.vesselVoyage.value || parsedDraft.vesselName);
+    const vesselOnly = pastedVessel.vessel || parseVesselLine(parsedDraft.vesselName).vessel || parsedDraft.vesselName;
+    const voyageOnly = pastedVessel.voyage || String(parsedDraft.voyageNumber || '').replace(/^V\.?\s*/i, '');
+    const etaOnly = parsedDraft.eta.value && parsedDraft.eta.value.toUpperCase() !== 'TBD' ? parsedDraft.eta.value : pastedVessel.eta;
+
     const newIgm: IgmRecord = {
       id: 'igm-' + Date.now(),
-      vesselVoyage: parsedDraft.vesselVoyage.value || `${parsedDraft.vesselName} / ${parsedDraft.voyageNumber || 'TBD'}`,
-      vesselName: parsedDraft.vesselName,
-      voyageNumber: parsedDraft.voyageNumber,
-      agentOrigin: 'Overseas Agent (Verified Entry)',
-      eta: parsedDraft.eta.value || 'TBD',
+      vesselVoyage: `${vesselOnly} / ${voyageOnly || 'TBD'}`,
+      vesselName: vesselOnly,
+      voyageNumber: voyageOnly,
+      agentOrigin: '',
+      eta: etaOnly || 'TBD',
       hblCount: 1,
       lineIgmNumber: igmNum || 'PENDING-IGM-NO',
       lineIgmDate: igmDt || '',
@@ -307,7 +315,7 @@ export const ImportManifestPage: React.FC = () => {
             </span>
           </div>
           <span className="text-2xl font-black text-rose-400 font-mono">{iecRedFlagCount}</span>
-          <span className="text-[11px] text-rose-300/80 block mt-1">Unverified importer IEC records</span>
+          <span className="text-[11px] text-rose-300/80 block mt-1">Importer IEC missing or wrongly formatted</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -550,7 +558,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin}</strong> &bull; ETA: <strong className="text-sky-400">{selectedIgm.eta}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
+                  Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{selectedIgm.eta}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
                 </p>
               </div>
             </div>
@@ -558,7 +566,9 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
             <div className="flex items-center gap-2">
               <button
                 onClick={() => {
-                  const parts = (selectedIgm.vesselVoyage || '').split('/').map(s => s.trim());
+                  // Round 11 fix 1 (B6/B7/B8): header from the import job / MBL, vessel name = vessel only,
+                  // "filed" only with a real lodgment reference, IEC judged on what is actually on the line.
+                  const header = resolveIgmHeader(selectedIgm, { mbls: mbls as any, shipments: shipments as any });
                   const lines = selectedIgm.consignments.map(c => ({
                     lineIgmNumber: selectedIgm.lineIgmNumber || '',
                     mblNumber: c.mblNumber,
@@ -566,7 +576,6 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                     shipperName: c.shipper,
                     consigneeName: c.consignee,
                     consigneeIec: c.consigneeIec || '',
-                    iecValid: c.isIecVerified,
                     containerNumber: c.containerNumber,
                     sealNumber: c.sealNumber,
                     sizeType: c.sizeType,
@@ -574,18 +583,25 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                     packageCount: c.packageCount,
                     cargoDescription: c.cargoDescription,
                     hsCode: '',
+                    lineMatched: evaluateIgmConsignmentMatch(c, mbls, hbls).matched,
                   }));
+                  const realRef = isRealLodgmentRef(selectedIgm.lineIgmNumber);
                   setActivePrintDoc({
                     type: 'IGM',
                     data: {
                       serial: 1,
-                      vesselName: parts[0] || selectedIgm.vesselName,
-                      voyageNumber: parts[1] || selectedIgm.voyageNumber,
-                      eta: selectedIgm.eta,
-                      overseasAgentName: selectedIgm.agentOrigin,
-                      status: selectedIgm.status === 'Reconciled' || selectedIgm.status === 'Full' ? 'Filed' : 'Draft',
-                      lodgmentRef: selectedIgm.lineIgmNumber,
-                      filedAt: selectedIgm.lineIgmDate,
+                      carrierName: header.carrierName,
+                      vesselName: header.vesselName,
+                      voyageNumber: header.voyageNumber,
+                      eta: header.eta,
+                      polCode: header.polCode,
+                      polName: header.polName,
+                      podCode: header.podCode,
+                      podName: header.podName,
+                      overseasAgentName: header.overseasAgentName,
+                      status: realRef ? 'Filed' : 'Draft',
+                      lodgmentRef: realRef ? selectedIgm.lineIgmNumber : '',
+                      filedAt: realRef ? selectedIgm.lineIgmDate : '',
                       arrivalNoticesSent: selectedIgm.consignments.filter(c => c.arrivalNoticeSent).length,
                       lines,
                     },
@@ -663,15 +679,19 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       <td className="p-3">
                         <span className="font-semibold block">{c.consignee}</span>
                         <div className="flex items-center gap-1.5 mt-0.5">
-                          {c.isIecVerified ? (
-                            <span className="text-[10px] text-emerald-400 flex items-center gap-1">
-                              <ShieldCheck className="w-3 h-3" /> IEC: {c.consigneeIec} (Active)
-                            </span>
-                          ) : (
-                            <span className="text-[10px] text-rose-400 font-bold flex items-center gap-1">
-                              <ShieldAlert className="w-3 h-3" /> Missing / Invalid IEC
-                            </span>
-                          )}
+                          {/* Round 11 fix 1 (B7): flag only an empty or wrongly formatted IEC */}
+                          {(() => {
+                            const iec = checkIec(c.consigneeIec);
+                            return !iec.flagged ? (
+                              <span className="text-[10px] text-emerald-400 flex items-center gap-1">
+                                <ShieldCheck className="w-3 h-3" /> IEC: {c.consigneeIec} (format OK)
+                              </span>
+                            ) : (
+                              <span className="text-[10px] text-rose-400 font-bold flex items-center gap-1">
+                                <ShieldAlert className="w-3 h-3" /> {iec.state === 'missing' ? 'IEC missing' : `IEC wrongly formatted (${c.consigneeIec})`}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </td>
 

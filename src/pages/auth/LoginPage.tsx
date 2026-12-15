@@ -270,7 +270,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
     if (result.data?.session) {
       setAuthSession(result.data.session, result.data.user);
     } else if (result.data?.user) {
-      updateCurrentUser(formatSupabaseUser(result.data.user));
+      updateCurrentUser(formatSupabaseUser(result.data.user), { system: true });
     }
     navigateToTargetRoute();
   };

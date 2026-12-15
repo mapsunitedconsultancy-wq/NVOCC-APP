@@ -17,7 +17,8 @@ import { EgmDetailView } from './EgmDetailView';
 import { IemLodgmentModal } from './IemLodgmentModal';
 import { SupplementaryAmendmentModal } from './SupplementaryAmendmentModal';
 import { NewManifestModal } from './NewManifestModal';
-import { getSailedDaysAgoLabel } from '../utils/icegateExport';
+import { bucketSailings } from '../../lib/manifestDocs';
+import { EgmLineSource, resolveEgmLines } from '../utils/egmLines';
 
 export interface EgmFilingModuleProps {
   initialFilings?: EgmFiling[];
@@ -28,6 +29,8 @@ export interface EgmFilingModuleProps {
   onDownloadPackage?: () => void;
   onFilingsChange?: (filings: EgmFiling[]) => void;
   onPrintEgm?: (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => void;
+  /** The company's own HBLs / jobs / VGMs. Manifest lines are built from these, never typed in. */
+  lineSource?: EgmLineSource;
   className?: string;
 }
 
@@ -40,9 +43,11 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
   onDownloadPackage,
   onFilingsChange,
   onPrintEgm,
+  lineSource,
   className = ''
 }) => {
   const {
+    filings,
     selectedFiling,
     setSelectedFilingId,
     activeTab,
@@ -140,15 +145,20 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
           </div>
           <span className="text-2xl font-black text-[#F4EFE6] font-mono">{pendingCount}</span>
           {(() => {
-            const recent7d = filteredFilings.filter(f => f.status === 'Draft' && getSailedDaysAgoLabel(f.sailedDate).withinLast7Days).length;
-            const olderPending = Math.max(0, pendingCount - recent7d);
+            // Round 11 fix 1 (B5): "older than 7 days" counts ONLY sailings more than 7 days in the past.
+            const pending = filings.filter(f => f.status === 'Draft');
+            const b = bucketSailings(pending.map(f => f.sailedDate));
+            const parts: string[] = [];
+            if (b.within7 > 0) parts.push(`${b.within7} sailed within last 7 days`);
+            if (b.olderThan7 > 0) parts.push(`${b.olderThan7} older (>7d)`);
+            if (b.notSailed > 0) parts.push(`${b.notSailed} not sailed yet`);
             return (
               <span className="text-[11px] text-[#A8A299] block mt-1">
                 {pendingCount === 0
                   ? 'No pending EGM filings'
-                  : recent7d === pendingCount
+                  : b.olderThan7 === 0 && b.notSailed === 0
                   ? 'All sailed within 7-day statutory window'
-                  : `${recent7d} sailed within last 7 days • ${olderPending} older (>7d)`}
+                  : parts.join(' • ')}
               </span>
             );
           })()}
@@ -200,8 +210,9 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
         <EgmDetailView
           filing={selectedFiling}
           consignments={consignments}
+          lineSource={lineSource}
           onBack={() => setSelectedFilingId(null)}
-          onExportCsv={exportCsv}
+          onExportCsv={f => exportCsv(f, lineSource ? resolveEgmLines(f, consignments, lineSource) : undefined)}
           onOpenIemModal={() => setShowIemModal(true)}
           onOpenAmendModal={() => setShowAmendModal(true)}
           onPrintEgm={onPrintEgm ? (f) => onPrintEgm(f, consignments) : undefined}
@@ -247,9 +258,12 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
 
       <NewManifestModal
         isOpen={showNewManifestModal}
+        lineSource={lineSource}
+        sailings={sailings}
         onClose={() => setShowNewManifestModal(false)}
         onSubmit={payload => {
           const created = addNewManifest(payload);
+          if (!created) return; // refused (e.g. future sailed date): keep the form open
           setShowNewManifestModal(false);
           setSelectedFilingId(created.id);
         }}

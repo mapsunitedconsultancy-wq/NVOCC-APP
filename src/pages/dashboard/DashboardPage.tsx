@@ -33,7 +33,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
+import { buildPortfolioPulse, bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -364,8 +364,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       });
     }
 
+    // Money insights (overdue receivables, revenue) are for Finance and Super Admin only. Operations never sees them.
     const overdueInvoicesList = receivables.overdueInvoices;
-    if (overdueInvoicesList.length > 0) {
+    if (canViewFinance && overdueInvoicesList.length > 0) {
       const overdueSum = overdueInvoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
       items.push({
         category: 'Receivables & Working Capital',
@@ -378,12 +379,21 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       });
     }
 
+    const pulse = buildPortfolioPulse({
+      canViewFinance,
+      activeShipments: activeShipmentsCount,
+      activeBoxes: activeBoxesCount,
+      activeSailings: sailings.filter(s => s.status !== 'CLOSED').length,
+      openInvoices: pendingInvoices.length,
+      openInvoicesTotalText: formatINR(pendingInvoicesTotal),
+      revenueText: formatINR(totalRevenue),
+    });
     items.push({
       category: 'Live Fleet Telemetry',
       badge: 'PORTFOLIO PULSE',
       title: `${activeShipmentsCount} active shipments managing ${activeBoxesCount} live containers`,
-      text: `${pendingInvoices.length} issued/overdue invoices totaling ${formatINR(pendingInvoicesTotal)} receivable across ${sailings.filter(s => s.status !== 'CLOSED').length} active sailings.`,
-      impact: `${formatINR(totalRevenue)} Revenue`,
+      text: pulse.text,
+      impact: pulse.impact,
       action: 'Open Shipment Register',
       view: 'shipments',
     });
@@ -655,7 +665,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </span>
           </div>
           <div className="mt-0.5 flex flex-wrap items-center justify-between gap-1">
-            <span className="text-[10px] font-mono font-bold text-rose-400">{exposureINR > 0 ? `₹${exposureINR.toLocaleString('en-IN')} at risk` : '— nothing at risk'}</span>
+            <span className="text-[10px] font-mono font-bold text-rose-400">
+              {canViewFinance
+                ? (exposureINR > 0 ? `₹${exposureINR.toLocaleString('en-IN')} at risk` : '— nothing at risk')
+                : (atRiskCount > 0 ? `${atRiskCount} job(s) need attention` : '— nothing at risk')}
+            </span>
             <span className="text-[9px] text-[#A8A299]">Penal</span>
           </div>
           <p className="text-[9.5px] text-rose-300/70 mt-0.5">Click for Critical risk</p>
@@ -1067,10 +1081,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 <span className="text-[10px] text-[#A8A299] block">Cutoffs Met</span>
                 <span className="font-mono font-bold text-sm sm:text-base text-emerald-400 break-words">{last24hSummary.cutoffsMetPercent === null ? '—' : `${last24hSummary.cutoffsMetPercent}% On-Time`}</span>
               </div>
+              {canViewFinance && (
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Invoiced & Billed</span>
                 <span className="font-mono font-bold text-sm sm:text-base text-[#E88B2A] break-words">{formatINR(last24hSummary.invoicedCollectedINR)}</span>
               </div>
+              )}
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">New Bookings</span>
                 <span className="font-mono font-bold text-sm sm:text-base text-sky-400 break-words">{last24hSummary.newBookings === null ? '—' : `+${last24hSummary.newBookings} Confirmed`}</span>
@@ -1284,7 +1300,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         </div>
         )}
 
-        {/* Chart 3: Top 5 Shippers by Revenue */}
+        {/* Chart 3: Top 5 Shippers by Revenue (Finance / Super Admin only: it ranks customers by revenue) */}
+        {canViewFinance && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between">
           <div className="pb-2 border-b border-[#1C2D4A]">
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
@@ -1308,6 +1325,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             ))}
           </div>
         </div>
+        )}
 
         {/* Chart 4: Top Trade Lanes */}
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between">

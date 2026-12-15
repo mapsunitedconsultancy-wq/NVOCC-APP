@@ -23,8 +23,10 @@ export function derivePrefixFromName(name?: string): string {
     .split(/\s+/)
     .filter(w => w && !['PVT', 'PRIVATE', 'LTD', 'LIMITED', 'LLP', 'INC', 'CO', 'COMPANY', 'THE'].includes(w));
   if (words.length === 0) return '';
-  if (words.length === 1) return words[0].slice(0, 4);
-  return words.map(w => w[0]).join('').slice(0, 4);
+  const raw = words.length === 1 ? words[0].slice(0, 4) : words.map(w => w[0]).join('').slice(0, 4);
+  // Round 11 fix 1: MAPS / LANDO belong to the demo company only ("Mapstesting" must not become MAPS).
+  if (['MAPS', 'LANDO'].includes(raw)) return words[0].slice(0, 3);
+  return raw;
 }
 
 /** The MAPS demo defaults. A new company must never start on these. */

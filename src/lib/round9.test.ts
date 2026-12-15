@@ -94,8 +94,10 @@ test('booking wizard: step tabs go through the same checks and Save re-checks ev
 
 test('delivery order gates: waiver is Finance or Super Admin only and is logged', () => {
   const src = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
-  assert.match(src, /currentUser\?\.role === 'super_admin' \|\| currentUser\?\.role === 'finance'/);
-  assert.match(src, /DO_RELEASE_WAIVER/);
+  // Round 11 fix 1 (A3): the role rule lives in doRelease.ts (canWaiveDoGate) and the audit row is written by the data layer
+  assert.match(src, /canWaiveDoGate\(currentUser\?\.role\)/);
+  assert.match(src, /requestDoGateOverride\(/);
+  assert.match(read('../context/AppContext.tsx'), /'DO_RELEASE_WAIVER'/);
   const page = read('../pages/delivery-orders/DeliveryOrderPage.tsx');
   assert.match(page, /const isApprover = currentUser\.role === 'super_admin' \|\| currentUser\.role === 'finance';/);
   assert.match(read('../pages/settings/SettingsPage.tsx'), /Finance or Super Admin/);

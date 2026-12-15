@@ -242,18 +242,20 @@ test('item 6: the data layer applies the rule and writes the audit rows with nam
   // the screens stop when the data layer says no
   assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /if \(!addDeliveryOrder\(newDo\)\) return;/);
   assert.match(read('../pages/delivery-orders/DeliveryOrderPage.tsx'), /if \(!released\) return;/);
-  // the buttons on the modal also log with name and role
+  // the buttons on the modal go through the data layer (Round 11 fix 1, A3), which logs with name and role
   const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
-  assert.match(modal, /DO_RELEASE_WAIVER/);
-  assert.match(modal, /\$\{currentUser\?\.name \|\| 'Unknown'\} \(\$\{currentUser\?\.role \|\| 'unknown'\}\)/);
+  assert.match(modal, /requestDoGateOverride\(/);
+  assert.match(ctx, /const requestDoGateOverride = [\s\S]{0,1200}'DO_RELEASE_WAIVER'[\s\S]{0,300}\$\{currentUser\.name\} \(\$\{currentUser\.role\}\)/);
 });
 
 test('item 6: Pass All Gates / Mark Released / Mark Paid check the role on the modal too', () => {
   const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
-  assert.match(modal, /const canWaiveGate = currentUser\?\.role === 'super_admin' \|\| currentUser\?\.role === 'finance';/);
-  assert.match(modal, /if \(!canWaiveGate\) \{ denyWaiver\('Gate 1 \(HBL surrender\)'\); return; \}/);
-  assert.match(modal, /if \(!canWaiveGate\) \{ denyWaiver\('Gate 2 \(payment\)'\); return; \}/);
-  assert.match(modal, /const passAllGates = \(\) => \{\s*if \(!canWaiveGate\)/);
+  // Round 11 fix 1 (A3): same rule, now in doRelease.ts; the buttons are greyed out and every press is checked in the data layer
+  assert.match(modal, /const canWaiveGate = canWaiveDoGate\(currentUser\?\.role\);/);
+  assert.match(modal, /if \(!requestDoGateOverride\('Gate 1 \(HBL surrender\)', gateRef\)\)/);
+  assert.match(modal, /if \(!requestDoGateOverride\('Gate 2 \(payment\)', gateRef\)\)/);
+  assert.match(modal, /const passAllGates = \(\) => \{\s*if \(!requestDoGateOverride\('Both gates \(Pass All Gates\)', gateRef\)\)/);
+  assert.match(modal, /disabled=\{!canWaiveGate\}/);
   assert.match(read('../pages/settings/SettingsPage.tsx'), /Finance or Super Admin/);
 });
 

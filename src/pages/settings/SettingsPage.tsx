@@ -11,7 +11,8 @@ import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbo
 import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
-import { canManageUsers, canRequestNewUser, suggestPassword } from '../../lib/userAdmin';
+import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin } from '../../lib/userAdmin';
+import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
 import {
   uploadBrandingAsset,
   removeBrandingAsset,
@@ -51,6 +52,8 @@ export const SettingsPage: React.FC = () => {
     users,
     createUserWithLogin,
     resetUserPassword,
+    createLoginForUser,
+    changeUserEmail,
     changeUserRole,
     changeUserBranch,
     setUserActive,
@@ -155,12 +158,23 @@ export const SettingsPage: React.FC = () => {
 
   const submitResetPassword = async (userId: string) => {
     const pw = resetDraft[userId] || '';
-    const res = await resetUserPassword(userId, pw);
+    const target = users.find(u => u.id === userId);
+    const noLogin = target ? !rosterHasLogin(target) : false;
+    // A user with no login yet gets one created (same company, role and branch); reset on such a row does the same.
+    const res = noLogin ? await createLoginForUser(userId, pw) : await resetUserPassword(userId, pw);
     if (res.ok) {
-      const target = users.find(u => u.id === userId);
       setResetDraft(prev => ({ ...prev, [userId]: '' }));
-      if (res.password) setRevealPw({ email: target?.email || '', password: res.password, heading: 'Password Reset' });
+      if (res.password) setRevealPw({ email: target?.email || '', password: res.password, heading: noLogin ? 'Login Created' : 'Password Reset' });
     }
+  };
+
+  // Super Admin: change a user's login email (through the admin-users Edge Function; never from My Profile)
+  const [emailDraft, setEmailDraft] = useState<Record<string, string>>({});
+  const submitEmailChange = async (userId: string) => {
+    const next = emailDraft[userId];
+    if (!next) return;
+    const res = await changeUserEmail(userId, next);
+    if (res.ok) setEmailDraft(prev => { const c = { ...prev }; delete c[userId]; return c; });
   };
 
   const approveRequest = async (requestId: string) => {
@@ -232,7 +246,7 @@ export const SettingsPage: React.FC = () => {
       await removeBrandingAsset('logo', firmDetails.logoStoragePath);
       setLogoPreview(null);
       updateFirmDetails({ logoUrl: '', logoStoragePath: '' });
-      showToast('info', 'Logo Removed', 'Restored default emblem on PDFs.');
+      showToast('info', 'Logo Removed', 'Prints now show your company name only.');
     } else if (kind === 'letterhead') {
       await removeBrandingAsset('letterhead', firmDetails.letterheadStoragePath);
       setLetterheadPreview(null);
@@ -257,6 +271,9 @@ export const SettingsPage: React.FC = () => {
   const [pan, setPan] = useState(firmDetails.pan || '');
   const [cin, setCin] = useState((firmDetails as any).cin || '');
   const [iec, setIec] = useState(firmDetails.iec);
+  const [customsBrokerLicence, setCustomsBrokerLicence] = useState((firmDetails as any).customsBrokerLicence || '');
+  const [vgmOfficerName, setVgmOfficerName] = useState((firmDetails as any).vgmOfficerName || '');
+  const [vgmOfficerDesignation, setVgmOfficerDesignation] = useState((firmDetails as any).vgmOfficerDesignation || '');
   const [wipeConfirmOpen, setWipeConfirmOpen] = useState(false);
   const [wipeConfirmText, setWipeConfirmText] = useState('');
   const wipeCompanyName = (firmDetails.tradeName || firmDetails.legalName || '').trim();
@@ -282,6 +299,9 @@ export const SettingsPage: React.FC = () => {
     setPan(firmDetails.pan || '');
     setCin((firmDetails as any).cin || '');
     setIec(firmDetails.iec || '');
+    setCustomsBrokerLicence((firmDetails as any).customsBrokerLicence || '');
+    setVgmOfficerName((firmDetails as any).vgmOfficerName || '');
+    setVgmOfficerDesignation((firmDetails as any).vgmOfficerDesignation || '');
     setRegisteredAddress(firmDetails.registeredAddress || '');
     setPhone(firmDetails.phone || '');
     setWhatsappNumber((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
@@ -393,6 +413,9 @@ export const SettingsPage: React.FC = () => {
               pan: cleanPan,
               cin: (cin || '').trim().toUpperCase(),
               iec: (iec || '').trim().toUpperCase(),
+              customsBrokerLicence: (customsBrokerLicence || '').trim().toUpperCase(),
+              vgmOfficerName: (vgmOfficerName || '').trim(),
+              vgmOfficerDesignation: (vgmOfficerDesignation || '').trim(),
               registeredAddress: (registeredAddress || '').trim(),
               phone: (phone || '').trim(),
               whatsappNumber: (whatsappNumber || '').trim(),
@@ -511,6 +534,39 @@ export const SettingsPage: React.FC = () => {
                 onChange={e => setIec(e.target.value.toUpperCase())}
                 placeholder="10-char DGFT IEC"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Customs Broker (CB) Licence No.</label>
+              <input
+                type="text"
+                value={customsBrokerLicence}
+                onChange={e => setCustomsBrokerLicence(e.target.value.toUpperCase())}
+                placeholder="Printed on EGM Box 13"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Named VGM Officer</label>
+              <input
+                type="text"
+                value={vgmOfficerName}
+                onChange={e => setVgmOfficerName(e.target.value)}
+                placeholder="Printed on VGM Box 6"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">VGM Officer Designation</label>
+              <input
+                type="text"
+                value={vgmOfficerDesignation}
+                onChange={e => setVgmOfficerDesignation(e.target.value)}
+                placeholder="e.g. Documentation Manager"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
             </div>
 
@@ -736,11 +792,7 @@ export const SettingsPage: React.FC = () => {
                       if (cached && cached !== logoPreview) setLogoPreview(cached);
                     }}
                   />
-                ) : (
-                  <div className="w-11 h-11 rounded-lg bg-[#D96B0C] text-white flex items-center justify-center font-black text-xs">
-                    MAPS
-                  </div>
-                )}
+                ) : null}
                 <div>
                   <div className="text-base font-bold text-slate-900 leading-tight">{firmDetails.legalName}</div>
                   <div className="text-[10px] font-bold tracking-[0.18em] text-[#C2640A] uppercase mt-0.5">
@@ -844,14 +896,9 @@ export const SettingsPage: React.FC = () => {
                   {logoPreview ? (
                     <img src={logoPreview} alt="Logo Preview" className="max-h-16 object-contain" crossOrigin="anonymous" />
                   ) : (
-                    <div className="flex items-center gap-2">
-                      <div className="w-10 h-10 rounded-lg bg-gradient-to-br from-[#E88B2A] to-[#B06010] flex items-center justify-center font-black text-slate-950 text-sm shadow">
-                        MAPS
-                      </div>
-                      <div className="text-left">
-                        <span className="font-bold text-xs text-slate-900 block">MAPS NVOCC</span>
-                        <span className="text-[9px] text-slate-500">Default Brand Mark</span>
-                      </div>
+                    <div className="text-center" data-doc="no-logo-note">
+                      <span className="font-bold text-xs text-slate-900 block">{firmDetails.tradeName || firmDetails.legalName || 'Your company name'}</span>
+                      <span className="text-[9px] text-slate-500">No logo uploaded — your company name is shown on prints</span>
                     </div>
                   )}
                 </div>
@@ -1491,9 +1538,9 @@ export const SettingsPage: React.FC = () => {
               onSubmit={e => { e.preventDefault(); submitAddUser(); }}
               className="grid grid-cols-1 sm:grid-cols-6 gap-2 p-3 rounded-xl bg-[#16263F] border border-[#26395A] items-end"
             >
-              <input type="text" required placeholder="Full Name" value={uName} onChange={e => setUName(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
-              <input type="email" required placeholder="Work Email" value={uEmail} onChange={e => setUEmail(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
-              <input type="tel" placeholder="Contact Number (optional)" value={uPhone} onChange={e => setUPhone(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              <input type="text" required autoComplete="off" name="new-user-name" placeholder="Full Name" value={uName} onChange={e => setUName(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              <input type="email" required autoComplete="off" name="new-user-email" placeholder="Work Email" value={uEmail} onChange={e => setUEmail(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              <input type="tel" autoComplete="off" name="new-user-phone" placeholder="Contact Number (optional)" value={uPhone} onChange={e => setUPhone(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
               <select value={uRole} onChange={e => setURole(e.target.value as any)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
                 <option value="operations">Operations</option>
                 <option value="finance">Finance</option>
@@ -1508,6 +1555,8 @@ export const SettingsPage: React.FC = () => {
                   <input
                     type="text"
                     required
+                    autoComplete="new-password"
+                    name="new-user-password"
                     placeholder="Password (min 8 chars) — shown once after save"
                     value={uPassword}
                     onChange={e => setUPassword(e.target.value)}
@@ -1582,8 +1631,35 @@ export const SettingsPage: React.FC = () => {
               <tbody className="divide-y divide-[#1C2D4A]">
                 {users.map(u => (
                   <tr key={u.id} className="hover:bg-[#16263F]/40">
-                    <td className="p-2.5 font-semibold text-[#F4EFE6]">{u.name}{u.id === currentUser.id && <span className="ml-1 text-[9px] text-[#A8A299]">(you)</span>}</td>
-                    <td className="p-2.5 font-mono text-[#A8A299]">{u.email}</td>
+                    <td className="p-2.5 font-semibold text-[#F4EFE6]">
+                      {u.name}{u.id === currentUser.id && <span className="ml-1 text-[9px] text-[#A8A299]">(you)</span>}
+                      {!rosterHasLogin(u) && (
+                        <span
+                          title="This user is only a list entry. Use Create login to give them a sign-in."
+                          className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-amber-950 text-amber-300 border border-amber-800"
+                        >
+                          No login yet
+                        </span>
+                      )}
+                    </td>
+                    <td className="p-2.5 font-mono text-[#A8A299]">
+                      {u.email}
+                      {isSuperAdmin && (
+                        <div className="flex gap-1 mt-1">
+                          <input
+                            type="email"
+                            autoComplete="off"
+                            placeholder="New email"
+                            value={emailDraft[u.id] || ''}
+                            onChange={e => setEmailDraft(prev => ({ ...prev, [u.id]: e.target.value }))}
+                            className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[10px] text-[#F4EFE6] w-36"
+                          />
+                          <button type="button" onClick={() => submitEmailChange(u.id)} disabled={!emailDraft[u.id]} className="px-1.5 py-0.5 rounded bg-[#0F1D33] border border-[#26395A] text-[10px] text-[#A8A299] hover:text-[#F4EFE6] disabled:opacity-40">
+                            Change
+                          </button>
+                        </div>
+                      )}
+                    </td>
                     <td className="p-2.5">
                       <select
                         value={u.role}
@@ -1613,13 +1689,22 @@ export const SettingsPage: React.FC = () => {
                         <div className="flex gap-1.5 items-center">
                           <input
                             type="text"
-                            placeholder="New password"
+                            placeholder={rosterHasLogin(u) ? 'New password' : 'Set a password'}
+                            autoComplete="new-password"
                             value={resetDraft[u.id] || ''}
                             onChange={e => setResetDraft(prev => ({ ...prev, [u.id]: e.target.value }))}
                             className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6] font-mono w-28"
                           />
-                          <button type="button" onClick={() => submitResetPassword(u.id)} className="px-2 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[10px] text-[#A8A299] hover:text-[#F4EFE6] font-semibold whitespace-nowrap">
-                            Reset
+                          <button
+                            type="button"
+                            onClick={() => submitResetPassword(u.id)}
+                            className={`px-2 py-1 rounded border text-[10px] font-semibold whitespace-nowrap ${
+                              rosterHasLogin(u)
+                                ? 'bg-[#0F1D33] border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6]'
+                                : 'bg-amber-950 border-amber-700 text-amber-200 hover:bg-amber-900'
+                            }`}
+                          >
+                            {rosterHasLogin(u) ? 'Reset' : 'Create login'}
                           </button>
                         </div>
                       </td>
@@ -1797,10 +1882,51 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Round 11 fix 1 (B11): the company's own prefix for VGM, EGM, IGM and its other documents */}
+          <div className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2.5 font-mono" data-doc="doc-prefix-card">
+            <span className="font-sans text-[11px] text-[#E88B2A] uppercase font-bold block">Document Prefix (VGM · EGM · IGM · other documents)</span>
+            <div className="flex flex-wrap items-end gap-3">
+              <div>
+                <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Your company prefix</label>
+                <input
+                  type="text"
+                  maxLength={6}
+                  value={numForm.docPrefix || ''}
+                  placeholder={suggestDocPrefix(firmDetails.tradeName || firmDetails.legalName) || 'Your short prefix'}
+                  onChange={e => setNumForm(prev => ({ ...prev, docPrefix: e.target.value.toUpperCase() }))}
+                  className="w-40 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#E88B2A] font-bold"
+                />
+              </div>
+              {!numForm.docPrefix && suggestDocPrefix(firmDetails.tradeName || firmDetails.legalName) && (
+                <button
+                  type="button"
+                  onClick={() => setNumForm(prev => ({ ...prev, docPrefix: suggestDocPrefix(firmDetails.tradeName || firmDetails.legalName) }))}
+                  className="px-2.5 py-1.5 rounded bg-[#0F1D33] border border-[#26395A] text-[11px] text-[#F4EFE6] font-sans"
+                >
+                  Use suggestion: {suggestDocPrefix(firmDetails.tradeName || firmDetails.legalName)}
+                </button>
+              )}
+            </div>
+            <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
+              Preview: {(numForm.docPrefix || 'PREFIX')}/VGM/{getCurrentFinancialYear()}/0001 · {(numForm.docPrefix || 'PREFIX')}/EGM/{getCurrentFinancialYear()}/0001 · {(numForm.docPrefix || 'PREFIX')}/IGM/{getCurrentFinancialYear()}/0001
+            </p>
+            {isNewTenantWorkspace() && (
+              <p className="font-sans text-[10px] text-[#A8A299]">MAPS and LANDO are reserved for the demo company and cannot be used here.</p>
+            )}
+          </div>
+
           <div className="flex justify-end pt-2 border-t border-[#1C2D4A]">
             <button
               type="button"
-              onClick={() => updateNumberingConfig(numForm)}
+              onClick={() => {
+                const typedDoc = (numForm.docPrefix || '').trim();
+                const cleanDoc = cleanDocPrefixInput(typedDoc, !isNewTenantWorkspace());
+                if (typedDoc && !cleanDoc) {
+                  showToast('error', 'Document Prefix Not Usable', 'Use 2 to 6 letters or numbers. MAPS and LANDO are reserved for the demo company.');
+                  return;
+                }
+                updateNumberingConfig({ ...numForm, docPrefix: cleanDoc });
+              }}
               className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-md"
             >
               <Check className="w-3.5 h-3.5 stroke-[3]" />

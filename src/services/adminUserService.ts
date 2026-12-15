@@ -82,3 +82,7 @@ export function adminUpdateBranch(userId: string, branch: string): Promise<Admin
 export function adminSetActive(userId: string, active: boolean): Promise<AdminApiResult> {
   return callAdmin({ action: 'set_active', userId, active });
 }
+
+export function adminUpdateEmail(userId: string, email: string): Promise<AdminApiResult<{ id: string; email: string }>> {
+  return callAdmin({ action: 'update_email', userId, email });
+}

@@ -52,6 +52,9 @@ export interface EgmFiling {
   containerCount: number;
   totalGrossWtKg: number;
   status: 'Draft' | 'Filed' | 'Amended';
+  imoNumber?: string; // Vessel IMO number (from the sailing/vessel record)
+  flag?: string; // Vessel flag state
+  berth?: string;
   iemNumber?: string; // ICEGATE Acknowledgement Number e.g. IEM-MUN-2026-881920
   filedAt?: string;
   filedBy?: string;
@@ -100,4 +103,7 @@ export interface NewManifestPayload {
   hblList: string[];
   containerCount: number;
   totalGrossWtKg: number;
+  imoNumber?: string;
+  flag?: string;
+  berth?: string;
 }

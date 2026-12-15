@@ -85,6 +85,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [dgClass, setDgClass] = useState('');
   const [packingGroup, setPackingGroup] = useState<'I' | 'II' | 'III'>('II');
   const [flashPoint, setFlashPoint] = useState('');
+  const [dgApprovalNo, setDgApprovalNo] = useState('');
+  const [dgApprovalValidTill, setDgApprovalValidTill] = useState('');
 
   // Multi-Container List (L8) — Starts blank on fresh booking (G6)
   interface BookingContainerDraft {
@@ -535,6 +537,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       marksAndNumbers: `MAPS / ${consignee.code} / ${newId}`,
       isHazardous,
       unNumber: isHazardous ? unNumber : undefined,
+      dgApprovalNo: isHazardous ? (dgApprovalNo.trim() || undefined) : undefined,
+      dgApprovalValidTill: isHazardous ? (dgApprovalValidTill.trim() || undefined) : undefined,
       dgClass: isHazardous ? `${dgClass} · PG ${packingGroup} · FP ${flashPoint}` : undefined,
       commodityClass: isHazardous ? 'HAZARDOUS' : 'GENERAL',
       isTempControlled: containersList.some(c => c.equipmentType.includes('RF')),
@@ -1475,6 +1479,26 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                         value={flashPoint}
                         onChange={e => setFlashPoint(e.target.value)}
                         placeholder="e.g. 23°C"
+                        className="w-full bg-[#0F1D33] border border-rose-800/60 rounded p-1.5 text-[#F4EFE6] font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-rose-200 mb-1 text-[10px] font-semibold">DG Approval No.</label>
+                      <input
+                        type="text"
+                        value={dgApprovalNo}
+                        onChange={e => setDgApprovalNo(e.target.value.toUpperCase())}
+                        placeholder="Carrier DG approval"
+                        className="w-full bg-[#0F1D33] border border-rose-800/60 rounded p-1.5 text-[#F4EFE6] font-mono text-xs"
+                      />
+                    </div>
+                    <div>
+                      <label className="block text-rose-200 mb-1 text-[10px] font-semibold">Approval Valid Till</label>
+                      <input
+                        type="text"
+                        value={dgApprovalValidTill}
+                        onChange={e => setDgApprovalValidTill(e.target.value)}
+                        placeholder="DD-MM-YYYY"
                         className="w-full bg-[#0F1D33] border border-rose-800/60 rounded p-1.5 text-[#F4EFE6] font-mono text-xs"
                       />
                     </div>

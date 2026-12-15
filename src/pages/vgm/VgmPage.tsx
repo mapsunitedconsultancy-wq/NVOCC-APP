@@ -1,4 +1,5 @@
 import { vgmVariance } from '../../lib/vgmChecks';
+import { resolveContainerLimits, computeVgmKg, checkVgmAgainstLimits } from '../../lib/vgmCalc';
 import React, { useState } from 'react';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
@@ -26,6 +27,7 @@ export const VgmPage: React.FC = () => {
     addVgmDeclaration,
     updateVgmDeclaration,
     shipments,
+    sailings,
     parties,
     currentUser,
     setActivePrintDoc,
@@ -58,23 +60,37 @@ export const VgmPage: React.FC = () => {
   const [signatoryDesignation, setSignatoryDesignation] = useState(demoSample('Authorized Weighing Signatory', ''));
 
   const eqSpec = getEquipmentSpec(equipmentType);
-  const tareWeightKg = eqSpec.tareKg;
-  const maxGrossKg = eqSpec.maxGrossKg;
+  // Round 11 fix 1 (B2): the container's own record values win; otherwise the ISO table for its type.
+  const activeContainerRecord = activeShipment?.containers?.find(c => c.containerNumber === containerNumber) || activeShipment?.containers?.[0];
+  const limits = resolveContainerLimits({
+    isoCode: eqSpec.isoCode,
+    equipmentType,
+    tareKg: (activeContainerRecord as any)?.tareWeight,
+    maxGrossKg: (activeContainerRecord as any)?.maxGrossKg,
+    maxPayloadKg: (activeContainerRecord as any)?.maxPayloadKg,
+  });
+  const tareWeightKg = limits.tareKg;
+  const maxGrossKg = limits.maxGrossKg;
 
-  const computedVgmKg =
-    method === 'METHOD_1'
-      ? Number(weighbridgeReadingKg) || 0
-      : (Number(cargoWeightKg) || 0) + (Number(packingWeightKg) || 0) + (Number(dunnageWeightKg) || 0) + tareWeightKg;
+  // VGM = cargo gross + dunnage + tare (Method 1 = the weighbridge reading itself).
+  const calculatedVgmKg = computeVgmKg({
+    cargoKg: Number(cargoWeightKg) || 0,
+    packingKg: method === 'METHOD_2' ? Number(packingWeightKg) || 0 : 0,
+    dunnageKg: Number(dunnageWeightKg) || 0,
+    tareKg: tareWeightKg,
+  });
+  const computedVgmKg = method === 'METHOD_1' ? Number(weighbridgeReadingKg) || 0 : calculatedVgmKg;
 
   const containerCheck = validateISO6346(containerNumber);
-  const exceedsMaxGross = computedVgmKg > maxGrossKg;
-  const belowTare = computedVgmKg <= tareWeightKg;
-  const expectedSum = (Number(cargoWeightKg) || 0) + tareWeightKg;
+  const limitCheck = checkVgmAgainstLimits(computedVgmKg, tareWeightKg, maxGrossKg);
+  const exceedsMaxGross = limitCheck.exceeds;
+  const belowTare = limitCheck.belowTare;
+  const expectedSum = (Number(cargoWeightKg) || 0) + (Number(dunnageWeightKg) || 0) + tareWeightKg;
   // No "differs by" warning until the weights are entered
   const { varianceKg, hasWarning: hasVarianceWarning } = vgmVariance({
     method,
     weighbridgeReadingKg: Number(weighbridgeReadingKg) || 0,
-    cargoWeightKg: Number(cargoWeightKg) || 0,
+    cargoWeightKg: (Number(cargoWeightKg) || 0) + (Number(dunnageWeightKg) || 0),
     tareWeightKg,
   });
 
@@ -84,10 +100,10 @@ export const VgmPage: React.FC = () => {
     if (shp) {
       const cntr = shp.containers?.[0];
       const spec = getEquipmentSpec(cntr?.equipmentType || "40'HC");
-      setContainerNumber(cntr?.containerNumber || 'MSKU2345619');
+      setContainerNumber(cntr?.containerNumber || '');
       setEquipmentType(spec.type);
-      setCargoWeightKg(shp.netWeight || shp.grossWeight || 22000);
-      setWeighbridgeReadingKg((shp.grossWeight || 22000) + spec.tareKg);
+      setCargoWeightKg(shp.grossWeight || shp.netWeight || 0);
+      setWeighbridgeReadingKg((shp.grossWeight || 0) + resolveContainerLimits({ isoCode: spec.isoCode, equipmentType: spec.type, tareKg: (cntr as any)?.tareWeight }).tareKg);
       const sp = parties.find(p => p.id === shp.shipperId || p.name.toLowerCase() === (shp.shipperName || '').toLowerCase());
       if (sp?.primaryContactName) setSignatoryName(sp.primaryContactName);
     }
@@ -115,9 +131,13 @@ export const VgmPage: React.FC = () => {
       containerNumber: containerNumber.toUpperCase(),
       equipmentType,
       method,
-      cargoWeightKg: Number(cargoWeightKg) || 0,
+      // Method 1: the weighbridge reading is the VGM; cargo gross is what is left after dunnage and tare,
+      // so cargo gross + dunnage + tare always equals the declared VGM exactly.
+      cargoWeightKg: method === 'METHOD_1'
+        ? Math.max(0, computedVgmKg - (Number(dunnageWeightKg) || 0) - tareWeightKg)
+        : Number(cargoWeightKg) || 0,
       packingWeightKg: method === 'METHOD_2' ? Number(packingWeightKg) || 0 : 0,
-      dunnageWeightKg: method === 'METHOD_2' ? Number(dunnageWeightKg) || 0 : 0,
+      dunnageWeightKg: Number(dunnageWeightKg) || 0,
       tareWeightKg,
       vgmWeightKg: computedVgmKg,
       maxGrossKg,
@@ -254,7 +274,7 @@ export const VgmPage: React.FC = () => {
                 <th className="p-3">Container &amp; Size</th>
                 <th className="p-3">Shipment / HBL</th>
                 <th className="p-3">SOLAS Method</th>
-                <th className="p-3 text-right">Cargo + Packing</th>
+                <th className="p-3 text-right">Cargo Gross</th>
                 <th className="p-3 text-right">ISO Tare</th>
                 <th className="p-3 text-right">Total VGM (KG)</th>
                 <th className="p-3">Status / Line Ack</th>
@@ -263,7 +283,7 @@ export const VgmPage: React.FC = () => {
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
               {filteredVgm.map(v => {
-                const cargoTotal = v.cargoWeightKg + (v.packingWeightKg || 0) + (v.dunnageWeightKg || 0);
+                const cargoTotal = v.cargoWeightKg + (v.packingWeightKg || 0); // cargo gross (dunnage is shown on the certificate)
                 return (
                   <tr key={v.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3">
@@ -295,7 +315,7 @@ export const VgmPage: React.FC = () => {
                       {v.tareWeightKg.toLocaleString()} KG
                     </td>
                     <td className="p-3 text-right font-bold text-emerald-400 text-sm">
-                      {v.vgmWeightKg.toLocaleString()} KG
+                      {computeVgmKg({ cargoKg: v.cargoWeightKg, packingKg: v.packingWeightKg, dunnageKg: v.dunnageWeightKg, tareKg: v.tareWeightKg }).toLocaleString()} KG
                     </td>
                     <td className="p-3 font-sans">
                       <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
@@ -325,10 +345,18 @@ export const VgmPage: React.FC = () => {
                           onClick={() => {
                             const shp = shipments.find(s => s.id === v.shipmentId);
                             const sp = shp ? parties.find(p => p.id === shp.shipperId || p.name.toLowerCase() === (shp.shipperName || '').toLowerCase()) : undefined;
+                            const norm = (x?: string) => (x || '').trim().toUpperCase();
+                            const sailing = shp ? sailings.find(sl => norm(sl.vesselName) === norm(shp.vesselName) && norm(sl.voyageNo) === norm(shp.voyageNumber)) : undefined;
                             setActivePrintDoc({
                               type: 'VGM',
                               data: {
                                 ...v,
+                                // Round 11 fix 1 (B12): vessel IMO from the sailing, booking ref and DG approval from the booking;
+                                // blank when the record has none
+                                imoNumber: sailing?.imoNumber || '',
+                                bookingRef: shp?.bookingNo || v.shipmentId,
+                                dgApprovalNo: shp?.dgApprovalNo || shp?.carrierApprovalRef || '',
+                                dgApprovalValidTill: shp?.dgApprovalValidTill || '',
                                 shipperName: shp?.shipperName || sp?.name || '',
                                 shipperAddress: shp?.shipperAddress || sp?.address || '',
                                 shipperIec: (sp as any)?.iec || (shp as any)?.shipperIec || '',
@@ -338,6 +366,8 @@ export const VgmPage: React.FC = () => {
                                 voyageNumber: shp?.voyageNumber || '',
                                 polCode: shp?.polCode || '',
                                 isoCode: getEquipmentSpec(v.equipmentType).isoCode,
+                                // The container's own record (tare / max gross / max payload when it has them) beats the ISO table
+                                containers: (shp?.containers || []).filter(c => c.containerNumber === v.containerNumber),
                                 sealNumber: shp?.containers?.find(c => c.containerNumber === v.containerNumber)?.sealNumber || '',
                               }
                             });
@@ -422,12 +452,12 @@ export const VgmPage: React.FC = () => {
               onClick={() => setMethod('METHOD_2')}
               className={`py-2 px-3 rounded-lg font-bold transition-colors ${method === 'METHOD_2' ? 'bg-[#E88B2A] text-[#0A1628]' : 'text-[#A8A299] hover:text-[#F4EFE6]'}`}
             >
-              Method 2 — Cargo + Packing + ISO Tare
+              Method 2 — Cargo Gross + Dunnage + Tare
             </button>
           </div>
 
           {method === 'METHOD_1' ? (
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
+            <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <div>
                 <label className="block text-[#A8A299] font-semibold mb-1">Weighbridge Reading (Total VGM KG)</label>
                 <input
@@ -455,11 +485,20 @@ export const VgmPage: React.FC = () => {
                   className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]"
                 />
               </div>
+              <div>
+                <label className="block text-[#A8A299] font-semibold mb-1">Dunnage / Lashing in reading (KG)</label>
+                <input
+                  type="number"
+                  value={dunnageWeightKg}
+                  onChange={e => setDunnageWeightKg(Number(e.target.value))}
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 font-mono text-[#F4EFE6]"
+                />
+              </div>
             </div>
           ) : (
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Net Cargo Weight (KG)</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Cargo Gross Weight (KG)</label>
                 <input
                   type="number"
                   value={cargoWeightKg}
@@ -468,7 +507,7 @@ export const VgmPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="block text-[#A8A299] font-semibold mb-1">Packing / Pallets (KG)</label>
+                <label className="block text-[#A8A299] font-semibold mb-1">Extra Packing / Pallets (KG, added to cargo gross)</label>
                 <input
                   type="number"
                   value={packingWeightKg}

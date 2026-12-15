@@ -1,19 +1,28 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { X, Ship, Plus, AlertCircle } from 'lucide-react';
 import { NewManifestPayload } from '../types';
+import { Sailing } from '../../types';
 import { demoSample } from '../../lib/tenantWorkspace';
+import { formatDateDMY } from '../../utils/systemClock';
+import { sailedDateProblem } from '../../lib/manifestDocs';
+import { EgmLineSource, listVoyageCandidates } from '../utils/egmLines';
 import { listIndianPols, listOverseasPorts, formatPortLabel } from '../../lib/manifestPorts';
 
 interface NewManifestModalProps {
   isOpen: boolean;
   onClose: () => void;
   onSubmit: (payload: NewManifestPayload) => void;
+  /** The company's own HBLs / jobs; lines are PICKED from them, never typed. */
+  lineSource?: Pick<EgmLineSource, 'hbls' | 'shipments'>;
+  sailings?: Sailing[];
 }
 
 export const NewManifestModal: React.FC<NewManifestModalProps> = ({
   isOpen,
   onClose,
-  onSubmit
+  onSubmit,
+  lineSource,
+  sailings = []
 }) => {
   const [vesselName, setVesselName] = useState('');
   const [voyageNumber, setVoyageNumber] = useState('');
@@ -24,10 +33,35 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
     const d = new Date();
     return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
   });
-  const [containerCount, setContainerCount] = useState(demoSample('16', ''));
-  const [totalGrossWtKg, setTotalGrossWtKg] = useState(demoSample('340000', ''));
-  const [hblInput, setHblInput] = useState(demoSample('LCMUNJEALMU2600407, MAPS-HBL-240342-01', ''));
+  const sailedProblem = sailedDateProblem(sailedDate);
+  const [imoNumber, setImoNumber] = useState('');
+  const [flag, setFlag] = useState('');
+  const [berth, setBerth] = useState('');
+  const [picked, setPicked] = useState<string[]>([]);
   const [error, setError] = useState('');
+
+  const candidates = useMemo(
+    () => listVoyageCandidates(vesselName, voyageNumber, lineSource || { hbls: [], shipments: [] }),
+    [vesselName, voyageNumber, lineSource]
+  );
+  const pickedLines = candidates.filter(c => picked.includes(c.hblNumber));
+  const pickedContainers = pickedLines.reduce((s, c) => s + c.containerCount, 0);
+  const pickedWeight = pickedLines.reduce((s, c) => s + c.grossWeightKg, 0);
+
+  const applySailing = (id: string) => {
+    const sl = sailings.find(x => x.id === id);
+    if (!sl) return;
+    setVesselName(sl.vesselName || '');
+    setVoyageNumber(sl.voyageNo || '');
+    if (sl.carrierName) setCarrierName(sl.carrierName);
+    if (sl.polName) setPol(sl.polName.includes('(') ? sl.polName : `${sl.polName} (${sl.polCode})`);
+    if (sl.podName) setPod(sl.podName.includes('(') ? sl.podName : `${sl.podName} (${sl.podCode})`);
+    if (sl.atd) setSailedDate(formatDateDMY(sl.atd));
+    setImoNumber(sl.imoNumber || '');
+    setFlag(sl.flag || '');
+    setBerth(sl.berth || '');
+    setPicked([]);
+  };
 
   if (!isOpen) return null;
 
@@ -41,18 +75,19 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
       setError('Please choose the Port of Loading and the Port of Discharge.');
       return;
     }
-    const hbls = hblInput
-      .split(',')
-      .map(s => s.trim())
-      .filter(Boolean);
-
-    if (hbls.length === 0) {
-      setError('Please provide at least one House Bill of Lading (HBL).');
+    // Round 11 fix 1 (B5): refuse a future (or invalid) sailed date
+    const dateProblem = sailedDateProblem(sailedDate);
+    if (dateProblem) {
+      setError(dateProblem);
       return;
     }
-
-    const cCount = parseInt(containerCount, 10) || 1;
-    const wt = parseInt(totalGrossWtKg, 10) || 20000;
+    // Round 11 fix 1 (B3): lines are the company's real HBLs on this vessel-voyage
+    if (picked.length === 0 || pickedLines.length === 0) {
+      setError(candidates.length === 0
+        ? 'No HBLs found for this vessel and voyage. Create the HBL against this voyage first.'
+        : 'Select at least one House Bill of Lading from the list.');
+      return;
+    }
 
     setError('');
     onSubmit({
@@ -62,9 +97,12 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
       pol,
       pod,
       sailedDate,
-      hblList: hbls,
-      containerCount: cCount,
-      totalGrossWtKg: wt
+      hblList: pickedLines.map(c => c.hblNumber),
+      containerCount: pickedContainers,
+      totalGrossWtKg: pickedWeight,
+      imoNumber: imoNumber.trim() || undefined,
+      flag: flag.trim() || undefined,
+      berth: berth.trim() || undefined,
     });
   };
 
@@ -93,6 +131,21 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
+          {sailings.length > 0 && (
+            <div>
+              <label className="text-[#A8A299] font-semibold block mb-1">Pick one of your sailings (optional)</label>
+              <select
+                defaultValue=""
+                onChange={e => applySailing(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
+              >
+                <option value="">Choose vessel / voyage…</option>
+                {sailings.map(sl => (
+                  <option key={sl.id} value={sl.id}>{sl.vesselName} / {sl.voyageNo}{sl.polCode ? ` · ${sl.polCode} → ${sl.podCode}` : ''}</option>
+                ))}
+              </select>
+            </div>
+          )}
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-[#A8A299] font-semibold block mb-1">Vessel Name *</label>
@@ -163,45 +216,66 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
 
           <div className="grid grid-cols-3 gap-3">
             <div>
-              <label className="text-[#A8A299] font-semibold block mb-1">Sailed Date</label>
+              <label className="text-[#A8A299] font-semibold block mb-1">Sailed Date (ATD)</label>
               <input
                 type="text"
                 placeholder="DD-MM-YYYY"
                 value={sailedDate}
                 onChange={e => setSailedDate(e.target.value)}
+                className={`w-full bg-[#16263F] border rounded-xl p-2.5 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A] ${sailedProblem ? 'border-rose-700' : 'border-[#26395A]'}`}
+              />
+              {sailedProblem && <span className="text-[10px] text-rose-300 block mt-1">{sailedProblem}</span>}
+            </div>
+            <div>
+              <label className="text-[#A8A299] font-semibold block mb-1">Vessel IMO No.</label>
+              <input
+                type="text"
+                value={imoNumber}
+                onChange={e => setImoNumber(e.target.value.replace(/[^0-9]/g, '').slice(0, 7))}
+                placeholder="7 digits"
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
               />
             </div>
             <div>
-              <label className="text-[#A8A299] font-semibold block mb-1">Containers</label>
+              <label className="text-[#A8A299] font-semibold block mb-1">Flag</label>
               <input
-                type="number"
-                value={containerCount}
-                onChange={e => setContainerCount(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
-              />
-            </div>
-            <div>
-              <label className="text-[#A8A299] font-semibold block mb-1">Gross Wt (KG)</label>
-              <input
-                type="number"
-                value={totalGrossWtKg}
-                onChange={e => setTotalGrossWtKg(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
+                type="text"
+                value={flag}
+                onChange={e => setFlag(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
               />
             </div>
           </div>
 
           <div>
             <label className="text-[#A8A299] font-semibold block mb-1">
-              House Bills of Lading (comma separated):
+              House Bills of Lading on this vessel / voyage ({picked.length} selected
+              {pickedLines.length > 0 ? ` · ${pickedContainers} container(s) · ${pickedWeight.toLocaleString()} KG` : ''})
             </label>
-            <input
-              type="text"
-              value={hblInput}
-              onChange={e => setHblInput(e.target.value)}
-              className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
-            />
+            <div className="max-h-40 overflow-y-auto rounded-xl border border-[#26395A] bg-[#16263F] divide-y divide-[#1C2D4A]">
+              {candidates.length === 0 ? (
+                <p className="p-3 text-[11px] text-[#A8A299]">
+                  {vesselName.trim() && voyageNumber.trim()
+                    ? 'No HBLs of yours are booked on this vessel and voyage yet. Create the HBL against this voyage, then add it here.'
+                    : 'Enter the vessel and voyage (or choose a sailing) to list your HBLs.'}
+                </p>
+              ) : candidates.map(c => (
+                <label key={c.hblNumber} className="flex items-start gap-2 p-2.5 cursor-pointer hover:bg-[#1D3251]">
+                  <input
+                    type="checkbox"
+                    checked={picked.includes(c.hblNumber)}
+                    onChange={e => setPicked(prev => e.target.checked ? [...prev, c.hblNumber] : prev.filter(x => x !== c.hblNumber))}
+                    className="mt-0.5"
+                  />
+                  <span className="min-w-0">
+                    <span className="font-mono font-bold text-[#E88B2A] block">{c.hblNumber}</span>
+                    <span className="text-[10px] text-[#A8A299] block truncate">
+                      {c.shipperName || '—'} → {c.consigneeName || '—'} · {c.containerCount} cntr · {c.grossWeightKg.toLocaleString()} KG
+                    </span>
+                  </span>
+                </label>
+              ))}
+            </div>
           </div>
 
           {error && (

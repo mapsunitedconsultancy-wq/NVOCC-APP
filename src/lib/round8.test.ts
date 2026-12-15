@@ -10,8 +10,11 @@ import { quoteHasBooking } from './quoteBooking.ts';
 test('Bug 1: new sign-ups never get the demo workspace', () => {
   const newUser = { id: 'aaaaaaaa-0000-4000-8000-000000000001', email: 'new@firm.com', created_at: '2026-12-15T10:00:00Z', user_metadata: {} };
   assert.equal(workspaceOwnerForUser(newUser), newUser.id);
-  const saved = { ...newUser, user_metadata: { firm: { tenantId: 'own-1' } } };
+  // Round 11 fix 1 (A2): the company is app_metadata.tenantId; a tenantId written into user_metadata is ignored
+  const saved = { ...newUser, app_metadata: { tenantId: 'own-1' } };
   assert.equal(workspaceOwnerForUser(saved), 'own-1');
+  const forged = { ...newUser, user_metadata: { firm: { tenantId: 'INMUN1' }, tenantId: 'own-1' } };
+  assert.equal(workspaceOwnerForUser(forged), newUser.id, 'a self-written user_metadata company is not trusted');
   const legacy = { id: 'x', email: 'old@firm.com', created_at: '2026-03-01T10:00:00Z', user_metadata: {} };
   assert.equal(workspaceOwnerForUser(legacy), DEMO_TENANT_KEY);
   const demo = { ...newUser, email: 'INFO@mapsai.in' };

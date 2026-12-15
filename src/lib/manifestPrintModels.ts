@@ -1,0 +1,461 @@
+/**
+ * Round 11 fix 1: view-models for the VGM / EGM / IGM prints.
+ *
+ * Every figure and wording rule that a print shows is worked out here (pure, no React), so the
+ * rules can be tested and the three prints cannot drift from the screens that feed them.
+ *
+ * Rule of thumb for all three: a value that is not on the company's own records stays BLANK.
+ * Nothing is defaulted to a MAPS / demo value.
+ */
+import { buildManifestNumber } from './manifestNumbering';
+import {
+  bucketSailings,
+  daysSinceSailed,
+  formatDocDate,
+  igmFilingView,
+  isFutureSailedDate,
+  isRealLodgmentRef,
+  checkIec,
+  parseManifestDate,
+  parseVesselLine,
+} from './manifestDocs';
+import { cargoGrossKg, computeVgmKg, resolveContainerLimits, vgmHeadroomKg } from './vgmCalc';
+import { formatPortLabel } from './manifestPorts';
+import { getEquipmentSpec } from '../utils/equipmentMaster';
+
+export interface PrintFirm {
+  tradeName?: string;
+  legalName?: string;
+  letterheadTagline?: string;
+  registeredAddress?: string;
+  iec?: string;
+  gstin?: string;
+  customsBrokerLicence?: string;
+  vgmOfficerName?: string;
+  vgmOfficerDesignation?: string;
+  manifestFormatsApproved?: boolean;
+}
+
+export interface PrintCtx {
+  firm: PrintFirm;
+  /** Uploaded company logo (Settings > Branding) or ''. With no logo the company name is shown alone. */
+  logoUrl: string;
+  /** Prefix resolved with resolveDocPrefix(); '' when the company has not set one yet. */
+  docPrefix: string;
+  fy: string;
+  /** Next serial per document kind (from the numbering settings). */
+  seqs?: Partial<Record<'VGM' | 'EGM' | 'IGM', number>>;
+  now: Date;
+}
+
+const str = (v: unknown) => String(v ?? '').trim();
+
+export function companyDisplayName(firm: PrintFirm): string {
+  return str(firm.tradeName || firm.legalName);
+}
+
+/** Header band content shared by all three prints (full-width navy band, logo + name left, title right). */
+export interface HeaderBandModel {
+  logoUrl: string;
+  /** Always the company's own name; never a MAPS default. */
+  companyName: string;
+  subLine: string;
+}
+
+export function headerBand(ctx: PrintCtx, fallbackSub: string): HeaderBandModel {
+  return {
+    logoUrl: str(ctx.logoUrl),
+    companyName: companyDisplayName(ctx.firm),
+    subLine: str(ctx.firm.letterheadTagline) || fallbackSub,
+  };
+}
+
+export function docNumber(kind: 'VGM' | 'EGM' | 'IGM', explicit: unknown, ctx: PrintCtx, serial: unknown): { number: string; prefixMissing: boolean } {
+  const given = str(explicit);
+  if (given) return { number: given, prefixMissing: false };
+  const seq = Number(serial ?? ctx.seqs?.[kind] ?? 1);
+  return {
+    number: buildManifestNumber(kind, ctx.docPrefix, seq, { fy: ctx.fy }),
+    prefixMissing: !ctx.docPrefix,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// VGM
+// ─────────────────────────────────────────────────────────────────────────────
+
+export function splitContainerNumber(raw: string): { owner: string; serial: string; check: string; ownerCode: string } {
+  const c = str(raw).replace(/\s+/g, '').toUpperCase();
+  if (/^[A-Z]{4}\d{7}$/.test(c)) {
+    return { owner: c.slice(0, 4), serial: c.slice(4, 10), check: c.slice(10), ownerCode: c.slice(0, 3) };
+  }
+  return { owner: c, serial: '', check: '', ownerCode: c.slice(0, 3) };
+}
+
+export interface VgmPrintModel {
+  header: HeaderBandModel;
+  vgmNumber: string;
+  prefixMissing: boolean;
+  containerNumber: string;
+  container: { owner: string; serial: string; check: string; ownerCode: string };
+  sizeType: string;
+  isoCode: string;
+  sealNumber: string;
+  method: 'METHOD_1' | 'METHOD_2';
+  /** Box 2 rows, dunnage ALWAYS present (0 when none). */
+  rows: Array<{ label: string; note: string; kg: number }>;
+  cargoGrossKg: number;
+  dunnageKg: number;
+  tareKg: number;
+  totalVgmKg: number;
+  maxGrossKg: number;
+  maxPayloadKg: number;
+  headroomKg: number;
+  exceedsMax: boolean;
+  weighbridgeName: string;
+  weighbridgeSlipNo: string;
+  weighbridgeDate: string;
+  vgmCutoff: string;
+  vesselName: string;
+  voyageNumber: string;
+  imoNumber: string;
+  bookingRef: string;
+  hblNumber: string;
+  shipper: { name: string; address: string; iec: string; gstin: string };
+  officerName: string;
+  officerDesignation: string;
+  dgApprovalNo: string;
+  dgApprovalValidTill: string;
+  lineAckRef: string;
+  isAcknowledged: boolean;
+  showDraft: boolean;
+}
+
+export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
+  const d = data || {};
+  const firstCntr = d.containers?.[0] || {};
+  const containerNumber = str(d.containerNumber || firstCntr.containerNumber).toUpperCase();
+  const equipmentType = str(d.equipmentType || firstCntr.equipmentType || firstCntr.containerType);
+  const spec = getEquipmentSpec(equipmentType || str(d.isoCode) || undefined);
+  // Container limits: the container's own record first, then the ISO table for its type (B2).
+  const limits = resolveContainerLimits({
+    isoCode: str(d.isoCode) || spec.isoCode,
+    equipmentType: equipmentType || undefined,
+    tareKg: d.tareWeightKg ?? firstCntr.tareWeight ?? firstCntr.tareKg,
+    maxGrossKg: firstCntr.maxGrossKg,
+    maxPayloadKg: firstCntr.maxPayloadKg,
+  });
+  const cargo = cargoGrossKg({
+    cargoKg: Number(d.cargoWeightKg ?? firstCntr.grossWeight ?? firstCntr.cargoWeight ?? 0),
+    packingKg: Number(d.packingWeightKg || 0),
+  });
+  const dunnage = Number(d.dunnageWeightKg || 0);
+  const tare = limits.tareKg;
+  // VGM = cargo gross + dunnage + tare, exactly. A stored total is never used (B1).
+  const total = computeVgmKg({ cargoKg: cargo, dunnageKg: dunnage, tareKg: tare });
+  const headroom = vgmHeadroomKg(limits.maxGrossKg, total);
+  const method: 'METHOD_1' | 'METHOD_2' =
+    d.method === 'METHOD_2' || firstCntr.vgmMethod === 'SM2' || firstCntr.vgmMethod === 'Method 2' ? 'METHOD_2' : 'METHOD_1';
+  const serial = d.vgmSerial ?? d.serial;
+  const num = docNumber('VGM', d.vgmNumber, ctx, serial);
+  const isAcknowledged = d.status === 'Acknowledged' && Boolean(str(d.lineAckRef));
+  const sizeType = str(d.equipmentType) || spec.type;
+
+  return {
+    header: headerBand(ctx, 'NVOCC · SOLAS AUTHORISED SHIPPER'),
+    vgmNumber: num.number,
+    prefixMissing: num.prefixMissing,
+    containerNumber,
+    container: splitContainerNumber(containerNumber),
+    sizeType,
+    isoCode: str(d.isoCode) || limits.isoCode || spec.isoCode,
+    sealNumber: str(d.sealNumber || firstCntr.sealNumber),
+    method,
+    rows: [
+      { label: 'Cargo Gross Weight', note: 'All cargo items inside the container (product + primary packaging)', kg: cargo },
+      { label: 'Dunnage, Lashing & Securing', note: 'Wooden planks, airbags, straps, corner blocks', kg: dunnage },
+      { label: 'Container Tare Weight', note: 'Container empty weight (ISO plate)', kg: tare },
+    ],
+    cargoGrossKg: cargo,
+    dunnageKg: dunnage,
+    tareKg: tare,
+    totalVgmKg: total,
+    maxGrossKg: limits.maxGrossKg,
+    maxPayloadKg: limits.maxPayloadKg,
+    headroomKg: headroom,
+    exceedsMax: total > limits.maxGrossKg,
+    // B14: only what is on the record; never a default weighbridge name
+    weighbridgeName: str(d.weighbridgeName),
+    weighbridgeSlipNo: str(d.weighbridgeSlipNo),
+    weighbridgeDate: str(d.weighbridgeDate || d.signedAt),
+    vgmCutoff: str(d.vgmCutoff),
+    vesselName: str(d.vesselName),
+    voyageNumber: str(d.voyageNumber),
+    imoNumber: str(d.imoNumber),
+    bookingRef: str(d.bookingRef || d.shipmentId),
+    hblNumber: str(d.hblNumber || d.hblNo),
+    shipper: {
+      name: str(d.shipperName),
+      address: str(d.shipperAddress),
+      iec: str(d.shipperIec),
+      gstin: str(d.shipperGstin),
+    },
+    // B12: the named VGM officer comes from the record, then the company settings; blank when unknown
+    officerName: str(d.vgmOfficerName || d.signatoryName || d.shipperAuthorizedPerson || ctx.firm.vgmOfficerName),
+    officerDesignation: str(d.signatoryDesignation || ctx.firm.vgmOfficerDesignation),
+    dgApprovalNo: str(d.dgApprovalNo),
+    dgApprovalValidTill: str(d.dgApprovalValidTill),
+    lineAckRef: str(d.lineAckRef),
+    isAcknowledged,
+    showDraft: !ctx.firm.manifestFormatsApproved || !isAcknowledged,
+  };
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// EGM
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface EgmPrintModel {
+  header: HeaderBandModel;
+  egmNumber: string;
+  prefixMissing: boolean;
+  carrierName: string;
+  vesselName: string;
+  voyageNumber: string;
+  imoNumber: string;
+  flag: string;
+  sailedDate: string;
+  sailedInFuture: boolean;
+  berth: string;
+  rotationNo: string;
+  polName: string;
+  polCode: string;
+  podName: string;
+  podCode: string;
+  nextPort: string;
+  filingDeadline: string;
+  hoursLabel: string;
+  lines: Array<any>;
+  totals: { hbls: number; containers: number; teu: number; grossKg: number };
+  missingLeo: number;
+  allLeoCleared: boolean;
+  /** Box 11 / "SOLAS VGM Certified" may only be shown when this is true. */
+  vgmAllAccepted: boolean;
+  vgmMissing: string[];
+  isFiled: boolean;
+  iemNumber: string;
+  filedAt: string;
+  chaLicense: string;
+  showDraft: boolean;
+}
+
+export function buildEgmPrintModel(data: any, ctx: PrintCtx): EgmPrintModel {
+  const d = data || {};
+  const lines: Array<any> = Array.isArray(d.lines) ? d.lines : [];
+  const num = docNumber('EGM', d.egmNumber, ctx, d.egmSerial ?? d.serial);
+
+  // One weight everywhere: the line's own gross weight (same value the builder shows)
+  const grossKg = lines.reduce((s, l) => s + (Number(l.grossWeightKg) || 0), 0);
+  const seen = new Set<string>();
+  let teu = 0;
+  for (const l of lines) {
+    const ctrs: Array<any> = Array.isArray(l.containers) && l.containers.length > 0
+      ? l.containers
+      : (l.containerNumber ? [{ containerNumber: l.containerNumber, sizeType: l.sizeType }] : []);
+    for (const c of ctrs) {
+      const key = str(c.containerNumber).toUpperCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      teu += c.teu ?? (c.sizeType ? getEquipmentSpec(c.sizeType).teu : 1);
+    }
+  }
+
+  const sailed = str(d.sailedDate);
+  const parsedSailed = parseManifestDate(sailed);
+  const deadline = (() => {
+    if (!parsedSailed) return str(d.filingDeadline) || '';
+    const dt = new Date(parsedSailed.getTime());
+    dt.setDate(dt.getDate() + 7);
+    return formatDocDate(dt);
+  })();
+  const missingLeo = lines.filter(l => !str(l.leoDate)).length;
+  const allVgm = d.allVgmAccepted === true && lines.length > 0;
+  const iemNumber = str(d.iemNumber);
+  const isFiled = d.status === 'Filed' && Boolean(iemNumber);
+  const days = daysSinceSailed(sailed, ctx.now);
+  const hoursLabel = days === null || days < 0 ? '' : days > 7 ? `OVERDUE by ${days - 7}d` : `${Math.max(0, 7 - days) * 24}h REMAINING`;
+
+  return {
+    header: headerBand(ctx, 'NVOCC · ICEGATE FILING AGENT'),
+    egmNumber: num.number,
+    prefixMissing: num.prefixMissing,
+    carrierName: str(d.carrierName),
+    vesselName: str(d.vesselName),
+    voyageNumber: str(d.voyageNumber),
+    imoNumber: str(d.imoNumber),
+    flag: str(d.flag),
+    sailedDate: sailed,
+    sailedInFuture: isFutureSailedDate(sailed, ctx.now),
+    berth: str(d.berth),
+    rotationNo: str(d.rotationNo),
+    polName: str(d.polName) || formatPortLabel(str(d.polCode)),
+    polCode: str(d.polCode),
+    podName: str(d.podName) || formatPortLabel(str(d.podCode)),
+    podCode: str(d.podCode),
+    nextPort: str(d.nextPort || d.fpod),
+    filingDeadline: deadline,
+    hoursLabel,
+    lines,
+    totals: { hbls: lines.length, containers: seen.size, teu, grossKg },
+    missingLeo,
+    allLeoCleared: lines.length > 0 && missingLeo === 0,
+    vgmAllAccepted: allVgm,
+    vgmMissing: Array.isArray(d.vgmMissing) ? d.vgmMissing : [],
+    isFiled,
+    iemNumber,
+    filedAt: str(d.filedAt),
+    chaLicense: str(d.chaLicense || ctx.firm.customsBrokerLicence),
+    showDraft: !ctx.firm.manifestFormatsApproved || !isFiled,
+  };
+}
+
+/** Box 11 wording: the SOLAS VGM clause is only included when every container has an accepted VGM. */
+export function egmDeclarationText(vgmAllAccepted: boolean): string {
+  const vgmClause = vgmAllAccepted ? ', that all containers have been SOLAS VGM certified' : '';
+  return (
+    'I/We hereby declare that the particulars given above are true, complete and correct, that each consignment listed carries a ' +
+    `valid Shipping Bill with Let Export Order (LEO) granted${vgmClause}, and that this ` +
+    'Export General Manifest is filed in compliance with Section 41 of the Customs Act 1962. I accept liability under Section 116 ' +
+    'of the Customs Act for any shortage, misdescription, or omission.'
+  );
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// IGM
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface IgmPrintLine {
+  lineIgmNumber: string;
+  mblNumber: string;
+  hblNumber: string;
+  shipperName: string;
+  consigneeName: string;
+  consigneeIec: string;
+  iec: ReturnType<typeof checkIec>;
+  containerNumber: string;
+  sealNumber: string;
+  sizeType: string;
+  grossWeightKg: number;
+  packageCount: string;
+  cargoDescription: string;
+  hsCode: string;
+  matched: boolean;
+}
+
+export interface IgmPrintModel {
+  header: HeaderBandModel;
+  igmNumber: string;
+  prefixMissing: boolean;
+  carrierName: string;
+  carrierAgent: string;
+  vesselName: string;
+  voyageNumber: string;
+  imoNumber: string;
+  flag: string;
+  rotationNo: string;
+  eta: string;
+  berth: string;
+  polName: string;
+  polCode: string;
+  podName: string;
+  podCode: string;
+  overseasAgent: string;
+  overseasAgentAddress: string;
+  overseasAgentContact: string;
+  lines: IgmPrintLine[];
+  totals: { lines: number; containers: number; grossKg: number; matchedPct: number; iecFlagged: number };
+  filing: ReturnType<typeof igmFilingView>;
+  lodgmentRef: string;
+  filedAt: string;
+  showDraft: boolean;
+}
+
+export function buildIgmPrintModel(data: any, ctx: PrintCtx): IgmPrintModel {
+  const d = data || {};
+  // B8: the vessel field may hold the whole pasted line; split it into vessel / voyage / ETA
+  const parsed = parseVesselLine(d.vesselName);
+  const vesselName = parsed.vessel || str(d.vesselName);
+  const rawVoyage = str(d.voyageNumber).replace(/^(?:VOYAGE|VOY\.?|V\.?)\s*/i, '').trim();
+  const voyageNumber = parsed.voyage || (/^[A-Z0-9][A-Z0-9-]{0,11}$/i.test(rawVoyage) ? rawVoyage.toUpperCase() : '');
+  const eta = str(d.eta) && str(d.eta).toUpperCase() !== 'TBD' ? normaliseEta(str(d.eta)) : parsed.eta;
+  const rawLines: Array<any> = Array.isArray(d.lines) ? d.lines : [];
+  const lines: IgmPrintLine[] = rawLines.map(l => {
+    const iec = checkIec(l.consigneeIec);
+    return {
+      lineIgmNumber: str(l.lineIgmNumber),
+      mblNumber: str(l.mblNumber),
+      hblNumber: str(l.hblNumber),
+      shipperName: str(l.shipperName),
+      consigneeName: str(l.consigneeName),
+      consigneeIec: str(l.consigneeIec),
+      iec,
+      containerNumber: str(l.containerNumber),
+      sealNumber: str(l.sealNumber),
+      sizeType: str(l.sizeType),
+      grossWeightKg: Number(l.grossWeightKg) || 0,
+      packageCount: str(l.packageCount),
+      cargoDescription: str(l.cargoDescription),
+      hsCode: str(l.hsCode),
+      matched: l.lineMatched === true || l.matched === true,
+    };
+  });
+  const lodgmentRef = isRealLodgmentRef(d.lodgmentRef) ? str(d.lodgmentRef) : '';
+  const etaDate = parseManifestDate(eta);
+  const arrived = etaDate ? etaDate.getTime() <= ctx.now.getTime() : false;
+  const filing = igmFilingView({ status: d.status, lodgmentRef, arrivedAlready: arrived });
+  const num = docNumber('IGM', d.igmNumber, ctx, d.igmSerial ?? d.serial);
+  const matched = lines.filter(l => l.matched).length;
+
+  return {
+    header: headerBand(ctx, 'NVOCC · ICEGATE FILING AGENT'),
+    igmNumber: num.number,
+    prefixMissing: num.prefixMissing,
+    carrierName: str(d.carrierName),
+    carrierAgent: str(d.carrierAgent),
+    vesselName,
+    voyageNumber,
+    imoNumber: str(d.imoNumber),
+    flag: str(d.flag),
+    rotationNo: str(d.rotationNo),
+    eta,
+    berth: str(d.berth),
+    polName: str(d.polName) || formatPortLabel(str(d.polCode)),
+    polCode: str(d.polCode),
+    podName: str(d.podName) || formatPortLabel(str(d.podCode)),
+    podCode: str(d.podCode),
+    overseasAgent: str(d.overseasAgentName),
+    overseasAgentAddress: str(d.overseasAgentAddress),
+    overseasAgentContact: str(d.overseasAgentContact),
+    lines,
+    totals: {
+      lines: lines.length,
+      containers: new Set(lines.map(l => l.containerNumber).filter(Boolean)).size,
+      grossKg: lines.reduce((s, l) => s + l.grossWeightKg, 0),
+      matchedPct: lines.length ? Math.round((matched / lines.length) * 100) : 0,
+      iecFlagged: lines.filter(l => l.iec.flagged).length,
+    },
+    filing,
+    lodgmentRef,
+    // Nothing was filed -> no filing date is printed
+    filedAt: filing.state === 'filed' ? str(d.filedAt) : '',
+    showDraft: !ctx.firm.manifestFormatsApproved || filing.state !== 'filed',
+  };
+}
+
+/** "19-DEC-2026" / "19/12/2026" -> "19-Dec-2026"; anything unparseable is returned as given. */
+export function normaliseEta(raw: string): string {
+  const d = parseManifestDate(raw);
+  return d ? formatDocDate(d) : raw;
+}
+
+export { bucketSailings };

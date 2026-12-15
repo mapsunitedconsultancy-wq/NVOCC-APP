@@ -56,8 +56,10 @@ import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, 
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
-import { evaluateDoRelease } from '../lib/doRelease';
+import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
+import { buildDoNumber } from '../lib/doJobPicker';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
+import { isReservedDemoPrefix } from '../lib/manifestDocs';
 import { buildSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
@@ -152,13 +154,14 @@ import {
   ensureFreshSupabaseSession,
   INTENDED_ROUTE_STORAGE_KEY
 } from '../services/supabase';
-import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
+import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase, loadTrustedAuthUser } from '../services/authService';
 import {
   canManageUsers, canRequestNewUser, validateNewUserForm, buildAdminCreatePayload, buildRosterUser,
   buildUserRequestApproval, userRequestToForm, canChangeRole, canDeactivateUser, validatePassword,
-  NewUserForm, AdminRole,
+  NewUserForm, AdminRole, isRealAuthId, rosterHasLogin, canCreateLoginForRoster, buildCreateLoginPayloadForRoster,
+  describeLoginCreated, sanitizeSelfProfileUpdate, canChangeCompanySettings, validateEmailChange,
 } from '../lib/userAdmin';
-import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, isAdminApiAvailable } from '../services/adminUserService';
+import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
 import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
@@ -201,7 +204,8 @@ interface AppContextType {
   firmDetails: typeof FIRM_DETAILS;
   updateFirmDetails: (updates: Partial<typeof FIRM_DETAILS>) => void;
   currentUser: User;
-  updateCurrentUser: (updates: Partial<User>) => void;
+  /** My Profile edits (name, phone, title, avatar). Email/role/status/company seal are refused unless `system` (sign-in / registration code only). */
+  updateCurrentUser: (updates: Partial<User>, opts?: { system?: boolean }) => void;
   switchUserRole: (role: UserRole) => void;
   canSwitchRoles: boolean;
   users: User[];
@@ -211,6 +215,10 @@ interface AppContextType {
   createUserWithLogin: (form: UserAdminForm) => Promise<UserAdminResult>;
   /** Super Admin: reset a user's password to a value they set; the password is revealed once. */
   resetUserPassword: (userId: string, newPassword: string) => Promise<UserAdminResult>;
+  /** Super Admin: create the sign-in login for a user who is only a list row ("No login yet"), same company, role and branch. */
+  createLoginForUser: (userId: string, password: string) => Promise<UserAdminResult>;
+  /** Super Admin only (through the admin-users Edge Function): change a user's login email. */
+  changeUserEmail: (userId: string, newEmail: string) => Promise<UserAdminResult>;
   /** Super Admin: change a user's role (blocked for the last active Super Admin). */
   changeUserRole: (userId: string, role: UserRole) => Promise<UserAdminResult>;
   /** Super Admin: change a user's branch. */
@@ -230,7 +238,8 @@ interface AppContextType {
   /** Clears the signed-in company's own sample/business records. Needs a typed confirmation and a Super Admin. */
   wipeDemoSeedData: (confirmText?: string) => void;
   companySeal: string | null;
-  setCompanySeal: (seal: string | null) => void;
+  /** Company-level setting: Super Admin only. Returns false (and tells the person) when refused. */
+  setCompanySeal: (seal: string | null) => boolean;
 
   // Supabase Authentication state
   isAuthenticated: boolean;
@@ -328,6 +337,8 @@ interface AppContextType {
   /** Both return false when the release rules block the change (see src/lib/doRelease.ts). */
   addDeliveryOrder: (doItem: DeliveryOrderItem) => boolean;
   updateDeliveryOrder: (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }) => boolean;
+  /** Mark Released / Mark Paid / Pass All Gates: refused here for anyone but Finance or Super Admin; allowed presses are audit-logged. */
+  requestDoGateOverride: (gate: string, jobRef: string) => boolean;
   srrs: SpecialRateRequest[];
   addSrr: (srr: SpecialRateRequest) => void;
   updateSrr: (id: string, updates: Partial<SpecialRateRequest>) => void;
@@ -903,7 +914,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const [universalSearch, setUniversalSearch] = useState<string>('');
 
-  const updateCurrentUser = (updates: Partial<User>) => {
+  const updateCurrentUser = (updates: Partial<User>, opts?: { system?: boolean }) => {
+    // My Profile can change a person's own name, phone, title, department and avatar. It can NEVER change the login
+    // email, role or status (only a Super Admin changes an email, through the admin-users Edge Function), and the
+    // company seal is a company-level setting (Super Admin only). `system` is for sign-in / registration code only.
+    if (!opts?.system) {
+      const { allowed, blocked } = sanitizeSelfProfileUpdate(currentUser.role, updates as Record<string, any>);
+      if (blocked.length > 0) {
+        addAuditLog('Blocked Profile Change', 'Users & Roles', currentUser.id, `${currentUser.name} (${currentUser.role}) tried to change ${blocked.join(', ')} from My Profile. Blocked.`);
+        showToast('warning', 'Some Changes Not Saved', `${blocked.join(', ')} cannot be changed from My Profile. A Super Admin manages logins and company settings.`);
+      }
+      updates = allowed as Partial<User>;
+    }
     setCurrentUser(prev => {
       const updated = { ...prev, ...updates };
       localStorage.setItem('maps_current_user', JSON.stringify(updated));
@@ -1015,7 +1037,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return localStorage.getItem('maps_company_seal') || currentUser?.companySeal || null;
   });
 
-  const setCompanySeal = (seal: string | null) => {
+  const setCompanySeal = (seal: string | null): boolean => {
+    // The company HBL seal is a company-level setting: Super Admin only, also enforced here (not only on the screen).
+    if (!canChangeCompanySettings(currentUser.role)) {
+      addAuditLog('Blocked Company Setting Change', 'Tenant Settings', 'COMPANY_SEAL', `${currentUser.name} (${currentUser.role}) tried to change the company HBL seal. Only a Super Admin can.`);
+      showToast('error', 'Super Admin Only', 'The company seal is a company-level setting. Ask a Super Admin to change it.');
+      return false;
+    }
     setCompanySealState(seal);
     if (seal) {
       try {
@@ -1035,6 +1063,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return updated;
     });
+    return true;
   };
 
   const sanitizeFirmForDocuments = (rawFirm: Partial<typeof FIRM_DETAILS>): typeof FIRM_DETAILS => {
@@ -1387,13 +1416,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     let isMounted = true;
     let lastKeepaliveAt = 0;
 
-    const applyAuthenticatedSession = (session: any) => {
-      if (!isMounted || !session) return;
-      persistAuthSession(session);
-      setAuthSessionState(session);
+    const applyAuthenticatedSession = async (rawSession: any) => {
+      if (!isMounted || !rawSession) return;
+      persistAuthSession(rawSession);
+      setAuthSessionState(rawSession);
       setIsAuthenticated(true);
       isAuthenticatedRef.current = true;
-      if (session.user) {
+      if (rawSession.user) {
+        // Role and company come from the company users table / app_metadata (never user_metadata).
+        const trustedUser = await loadTrustedAuthUser(rawSession.user);
+        if (!isMounted) return;
+        const session = { ...rawSession, user: trustedUser };
         const formatted = formatSupabaseUser(session.user);
         const storedRole = (() => {
           try {
@@ -1408,9 +1441,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           storedRole === 'finance' ||
           storedRole === 'sales' ||
           storedRole === 'customer';
+        // A role saved in this browser may only be the demo role switcher (demo workspace, real Super Admin).
+        // Anyone can edit browser storage, so in every other case it is ignored: it can never raise a person's access.
+        const canUseStoredRole = hasValidStoredRole && formatted.role === 'super_admin' && localStorage.getItem('maps_demo_mode') === 'true';
         const effectiveUser =
-          hasValidStoredRole && storedRole !== formatted.role
-            ? buildUserForRole(formatted, storedRole)
+          canUseStoredRole && storedRole !== formatted.role
+            ? buildUserForRole(formatted, storedRole as UserRole)
             : formatted;
         currentUserRoleRef.current = effectiveUser.role;
         setCurrentUser(effectiveUser);
@@ -1804,6 +1840,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'Delivery Order',
       doItem.doNumber,
       `DO ${doItem.doNumber} released by ${currentUser.name} (${currentUser.role}) without proof of: ${check.waivedGates.join(', ')}.`
+    );
+    return true;
+  };
+
+  const requestDoGateOverride = (gate: string, jobRef: string): boolean => {
+    const check = evaluateDoGateOverride(currentUser.role);
+    if (!check.allowed) {
+      addAuditLog(
+        'DO_GATE_OVERRIDE_BLOCKED',
+        'Delivery Order',
+        jobRef,
+        `${currentUser.name} (${currentUser.role}) tried to override ${gate}. Blocked: only Finance or Super Admin can.`
+      );
+      showToast('error', 'Finance or Super Admin Only', check.reason || 'You cannot override a DO gate.');
+      return false;
+    }
+    addAuditLog(
+      'DO_RELEASE_WAIVER',
+      'DELIVERY_ORDERS',
+      jobRef,
+      `${gate} waived by ${currentUser.name} (${currentUser.role}) without a matching record. DO Release Waiver is for Finance or Super Admin only.`
     );
     return true;
   };
@@ -3657,9 +3714,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // never stored in plain text here.
   // ══════════════════════════════════════════════════════════════════════════
 
-  /** A real Supabase Auth id is a UUID; mock/offline roster ids look like "user-1" or "user-1700000000". */
-  const isRealAuthId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '');
-
   const createUserWithLogin = async (form: UserAdminForm): Promise<UserAdminResult> => {
     if (!canManageUsers(currentUser.role)) {
       addAuditLog('Blocked Add User', 'Users & Roles', form.email || '(blank)', `${currentUser.name} (${currentUser.role}) tried to create a login. Only a Super Admin can.`);
@@ -3688,7 +3742,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const roster = buildRosterUser(form as NewUserForm, res.data.id) as unknown as User;
       setUsers(prev => [roster, ...prev.filter(u => u.email.toLowerCase() !== roster.email.toLowerCase())]);
-      addAuditLog('Created User Login', 'Users & Roles', roster.email, `Created a ${roster.role} login for ${roster.name} (branch ${roster.branch || 'Head Office'})`, undefined, `role: ${roster.role} | branch: ${roster.branch || 'Head Office'}`);
+      addAuditLog('Created User Login', 'Users & Roles', roster.email, describeLoginCreated(currentUser.name, roster.role, roster.name, roster.email), undefined, `role: ${roster.role} | branch: ${roster.branch || 'Head Office'}`);
       showToast('success', 'Login Created', `${roster.name} can now sign in with ${roster.email}.`);
       return { ok: true, password: form.password, loginCreated: true };
     }
@@ -3702,6 +3756,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, loginCreated: false };
   };
 
+  /**
+   * Create the sign-in login for a roster row that has none ("No login yet"). The server links the login to the
+   * Super Admin's own company; role and branch come from the row. When it cannot be done the reason is shown and
+   * nothing is pretended: no "password set" toast for a user who still cannot sign in.
+   */
+  const createLoginForUser = async (userId: string, password: string): Promise<UserAdminResult> => {
+    const target = users.find(u => u.id === userId);
+    const decision = canCreateLoginForRoster({
+      actorRole: currentUser.role,
+      adminApiAvailable: isAdminApiAvailable(),
+      actorHasRealSession: isRealAuthId(currentUser.id),
+      target: target || { id: userId },
+    });
+    if (!target) {
+      showToast('error', 'User Not Found', 'That user is no longer in the list.');
+      return { ok: false, error: 'User not found.' };
+    }
+    if (!decision.ok) {
+      addAuditLog('Blocked Create Login', 'Users & Roles', target.email, `${currentUser.name} could not create a login for ${target.name}: ${decision.reason}`);
+      showToast('error', 'Cannot Create Login', decision.reason);
+      return { ok: false, error: decision.reason };
+    }
+    const pw = validatePassword(password);
+    if (!pw.isValid) {
+      showToast('error', 'Weak Password', pw.message);
+      return { ok: false, error: pw.message };
+    }
+    const res = await adminCreateUser(buildCreateLoginPayloadForRoster(target, password));
+    if (!res.success || !res.data) {
+      const msg = res.error || 'The login could not be created.';
+      addAuditLog('Failed Create Login', 'Users & Roles', target.email, `Login creation failed for ${target.name}: ${msg}`);
+      showToast('error', 'Could Not Create Login', msg);
+      return { ok: false, error: msg };
+    }
+    // The same person keeps their row; it now points at the real login id.
+    setUsers(prev => prev.map(u => u.id === userId ? { ...u, id: res.data!.id, status: 'active', lastLogin: 'Login created' } : u));
+    addAuditLog('Created User Login', 'Users & Roles', target.email, describeLoginCreated(currentUser.name, target.role, target.name, target.email), undefined, `role: ${target.role} | branch: ${target.branch || 'Head Office'}`);
+    showToast('success', 'Login Created', `${target.name} can now sign in with ${target.email}.`);
+    return { ok: true, password, loginCreated: true };
+  };
+
   const resetUserPassword = async (userId: string, newPassword: string): Promise<UserAdminResult> => {
     if (!canManageUsers(currentUser.role)) {
       showToast('error', 'Not Allowed', 'Only a Super Admin can reset passwords.');
@@ -3713,17 +3808,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: pw.message };
     }
     const target = users.find(u => u.id === userId);
-    if (isAdminApiAvailable() && isRealAuthId(userId)) {
-      const res = await adminResetPassword(userId, newPassword);
-      if (!res.success) {
-        addAuditLog('Failed Password Reset', 'Users & Roles', target?.email || userId, `Reset failed: ${res.error || 'unknown error'}`);
-        showToast('error', 'Reset Failed', res.error || 'The password could not be reset.');
-        return { ok: false, error: res.error };
-      }
+    // A user added before logins existed has no login to reset: reset creates it (same company, role and branch).
+    if (target && !isRealAuthId(target.id) && !rosterHasLogin(target)) {
+      return createLoginForUser(userId, newPassword);
+    }
+    // The demo company's sample users, or the offline workspace: there is no login here that a password can be set on.
+    if (!isAdminApiAvailable() || !isRealAuthId(userId)) {
+      const msg = !isAdminApiAvailable()
+        ? 'Password reset needs the online workspace. It cannot be done offline.'
+        : 'This is a demo sample user, not a real login. Its password cannot be reset here.';
+      addAuditLog('Failed Password Reset', 'Users & Roles', target?.email || userId, `Reset not possible: ${msg}`);
+      showToast('error', 'Cannot Reset Password', msg);
+      return { ok: false, error: msg };
+    }
+    const res = await adminResetPassword(userId, newPassword);
+    if (!res.success) {
+      addAuditLog('Failed Password Reset', 'Users & Roles', target?.email || userId, `Reset failed: ${res.error || 'unknown error'}`);
+      showToast('error', 'Reset Failed', res.error || 'The password could not be reset.');
+      return { ok: false, error: res.error };
     }
     addAuditLog('Reset User Password', 'Users & Roles', target?.email || userId, `Password reset by ${currentUser.name} for ${target?.name || userId}`);
     showToast('success', 'Password Reset', `New password set for ${target?.name || 'the user'}. Share it securely.`);
-    return { ok: true, password: newPassword, loginCreated: isAdminApiAvailable() && isRealAuthId(userId) };
+    return { ok: true, password: newPassword, loginCreated: true };
+  };
+
+  /** Only a Super Admin changes a user's email, and only through the admin-users Edge Function (never from My Profile). */
+  const changeUserEmail = async (userId: string, newEmail: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      addAuditLog('Blocked Email Change', 'Users & Roles', userId, `${currentUser.name} (${currentUser.role}) tried to change a user's email. Only a Super Admin can.`);
+      showToast('error', 'Not Allowed', 'Only a Super Admin can change a user\'s email.');
+      return { ok: false, error: 'Only a Super Admin can change a user\'s email.' };
+    }
+    const target = users.find(u => u.id === userId);
+    if (!target) return { ok: false, error: 'User not found.' };
+    const check = validateEmailChange(newEmail, users.filter(u => u.id !== userId).map(u => u.email), target.email);
+    if (!check.ok) {
+      showToast('error', 'Check the Email', check.error || 'Enter a valid email.');
+      return { ok: false, error: check.error };
+    }
+    if (isRealAuthId(userId)) {
+      if (!isAdminApiAvailable()) {
+        showToast('error', 'Cannot Change Email', 'Changing a login email needs the online workspace.');
+        return { ok: false, error: 'Changing a login email needs the online workspace.' };
+      }
+      const res = await adminUpdateEmail(userId, check.email);
+      if (!res.success) {
+        showToast('error', 'Change Failed', res.error || 'The email could not be changed.');
+        return { ok: false, error: res.error };
+      }
+    }
+    setUsers(prev => prev.map(u => u.id === userId ? { ...u, email: check.email } : u));
+    addAuditLog('Changed User Email', 'Users & Roles', check.email, `${currentUser.name} changed the email of ${target.name} from ${target.email} to ${check.email}`, `email: ${target.email}`, `email: ${check.email}`);
+    showToast('success', 'Email Updated', `${target.name} now signs in with ${check.email}.`);
+    return { ok: true };
   };
 
   const changeUserRole = async (userId: string, role: UserRole): Promise<UserAdminResult> => {
@@ -4146,6 +4283,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         )
       );
     } catch {}
+    if (typed && isReservedDemoPrefix(typed)) {
+      showToast('error', 'Prefix Not Usable', 'MAPS and LANDO are reserved for the demo company. Choose your own 2 to 6 letter prefix.');
+      return false;
+    }
     if (!typed) {
       showToast('error', 'Numbering Prefix Needed', 'Enter a short company prefix (2 to 6 letters or numbers) to create numbered documents. You can also set it in Settings > Document Numbering Series.');
       return false;
@@ -4158,6 +4299,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       invoicePrefix: (prev.invoicePrefix || '').trim() ? prev.invoicePrefix : typed,
       quotePrefix: (prev.quotePrefix || '').trim() ? prev.quotePrefix : typed,
       doPrefix: (prev.doPrefix || '').trim() ? prev.doPrefix : `${typed}DO`,
+      docPrefix: (prev.docPrefix || '').trim() ? prev.docPrefix : typed,
     }));
     addAuditLog('Set Numbering Prefix', 'Settings', 'DOC-NUM', `Company numbering prefix set to ${typed} by ${currentUser.name}`);
     return true;
@@ -4213,9 +4355,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
     }
     const seq = cfg.doNextSeq;
-    const prefix = cfg.doPrefix || (NEW_TENANT ? 'DO' : 'LANDO');
     setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
-    return NEW_TENANT ? `${prefix}${seq}` : `${prefix}MUN${seq}`;
+    return buildDoNumber(cfg, NEW_TENANT, seq);
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -4474,6 +4615,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateUser,
         createUserWithLogin,
         resetUserPassword,
+        createLoginForUser,
+        changeUserEmail,
         changeUserRole,
         changeUserBranch,
         setUserActive,
@@ -4564,6 +4707,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deliveryOrders,
         addDeliveryOrder,
         updateDeliveryOrder,
+        requestDoGateOverride,
         srrs,
         addSrr,
         updateSrr,

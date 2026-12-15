@@ -296,3 +296,29 @@ export function voyageRangeLabel(shipments: Shipment[]): string {
   const fmt = (d: Date) => `${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`;
   return fmt(a) === fmt(b) ? fmt(a) : `${fmt(a)} - ${fmt(b)}`;
 }
+
+/**
+ * Round 11 fix 1 (item 4): the "Portfolio Pulse" card on the dashboard. Money (open invoices, revenue) is shown to
+ * Finance and Super Admin only. Everyone else (Operations, Sales, Customer) gets the same card with shipment and
+ * container counts and no rupee amount at all.
+ */
+export function buildPortfolioPulse(input: {
+  canViewFinance: boolean;
+  activeShipments: number;
+  activeBoxes: number;
+  activeSailings: number;
+  openInvoices: number;
+  openInvoicesTotalText: string;
+  revenueText: string;
+}): { text: string; impact: string } {
+  if (input.canViewFinance) {
+    return {
+      text: `${input.openInvoices} issued/overdue invoices totaling ${input.openInvoicesTotalText} receivable across ${input.activeSailings} active sailings.`,
+      impact: `${input.revenueText} Revenue`,
+    };
+  }
+  return {
+    text: `${input.activeShipments} active shipments and ${input.activeBoxes} live containers across ${input.activeSailings} active sailings.`,
+    impact: `${input.activeBoxes} live containers`,
+  };
+}

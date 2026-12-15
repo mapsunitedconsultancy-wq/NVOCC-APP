@@ -1,6 +1,7 @@
 import { EgmFiling, EgmConsignmentDetail } from '../types';
 import { MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
 import { daysBetween, getNow, getToday, parseStandardDate } from '../../lib/time';
+import type { EgmLine } from './egmLines';
 
 /**
  * Standard ICEGATE CSV Header definition for Indian Customs Export General Manifest (EGM)
@@ -31,22 +32,26 @@ export const ICEGATE_CSV_HEADERS = [
  */
 export function generateIcegateCsvContent(
   filing: EgmFiling,
-  customConsignments?: Record<string, EgmConsignmentDetail>
+  customConsignments?: Record<string, EgmConsignmentDetail>,
+  lines?: EgmLine[]
 ): string {
   const consignmentsDb = customConsignments || MOCK_EGM_CONSIGNMENTS;
 
   const rows = filing.hblList.map((hblNo, idx) => {
     const consignment = consignmentsDb[hblNo];
+    // Round 11 fix 1: when the company's own resolved lines are given, the file carries exactly what the
+    // builder and the print show. Unknown values stay blank - nothing is invented for a customs filing.
+    const line = lines?.find(l => l.hblNumber === hblNo);
     const customsHouseCode = consignment?.customsHouseCode || (filing.pol.includes('Mundra') ? 'INMUN1' : 'INNSA1');
-    const imoCode = '9234120'; // Standard IMO reference or dynamic
+    const imoCode = filing.imoNumber || (lines ? '' : '9234120');
     const lineNo = idx + 1;
     const subLineNo = 1;
     const hblDate = consignment?.hblDate || filing.sailedDate;
-    const containerNo = consignment?.containers?.[0]?.containerNumber || `FCIU${2316380 + idx}`;
-    const sealNo = consignment?.containers?.[0]?.sealNumber || `SEAL${1132930 + idx}`;
-    const pkgCount = consignment?.packageCountAndType || '1 LOT';
-    const grossWt = consignment?.grossWeightKg || Math.round(filing.totalGrossWtKg / Math.max(1, filing.hblList.length));
-    const commodity = (consignment?.cargoDescription || 'GENERAL MERCHANDISE EXPORT').replace(/"/g, '""').slice(0, 40);
+    const containerNo = line ? line.containerNumber : (consignment?.containers?.[0]?.containerNumber || `FCIU${2316380 + idx}`);
+    const sealNo = line ? line.sealNumber : (consignment?.containers?.[0]?.sealNumber || `SEAL${1132930 + idx}`);
+    const pkgCount = line ? line.packageCountAndType : (consignment?.packageCountAndType || '1 LOT');
+    const grossWt = line ? line.grossWeightKg : (consignment?.grossWeightKg || Math.round(filing.totalGrossWtKg / Math.max(1, filing.hblList.length)));
+    const commodity = (line ? line.cargoDescription : (consignment?.cargoDescription || 'GENERAL MERCHANDISE EXPORT')).replace(/"/g, '""').slice(0, 40);
     const polCode = filing.pol.split('(')[1]?.replace(')', '') || 'INMUN';
     const podCode = filing.pod.split('(')[1]?.replace(')', '') || 'AEJEA';
 
@@ -80,9 +85,10 @@ export function generateIcegateCsvContent(
  */
 export function downloadIcegateCsv(
   filing: EgmFiling,
-  customConsignments?: Record<string, EgmConsignmentDetail>
+  customConsignments?: Record<string, EgmConsignmentDetail>,
+  lines?: EgmLine[]
 ): string {
-  const content = generateIcegateCsvContent(filing, customConsignments);
+  const content = generateIcegateCsvContent(filing, customConsignments, lines);
   const blob = new Blob([content], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);
   const link = document.createElement('a');
