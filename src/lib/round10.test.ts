@@ -257,6 +257,18 @@ test('item 6: Pass All Gates / Mark Released / Mark Paid check the role on the m
   assert.match(read('../pages/settings/SettingsPage.tsx'), /Finance or Super Admin/);
 });
 
+test('follow-up: the wipe exists only for the demo company, on screen and in the data layer', () => {
+  assert.equal(wipe.isWipeAvailable(false), true, 'demo company: available');
+  assert.equal(wipe.isWipeAvailable(true), false, 'any other company: not available');
+  const settings = read('../pages/settings/SettingsPage.tsx');
+  assert.match(settings, /isWipeAvailable\(isNewTenantWorkspace\(\)\) && currentUser\.role === 'super_admin' && \(/);
+  const ctx = read('../context/AppContext.tsx');
+  const fn = ctx.slice(ctx.indexOf('const wipeDemoSeedData = (confirmText?: string) => {'));
+  const guard = fn.slice(0, fn.indexOf('setShipments([])'));
+  assert.match(guard, /if \(!isWipeAvailable\(NEW_TENANT\)\) \{[\s\S]*return;/);
+  assert.match(guard, /Blocked Data Wipe/);
+});
+
 test('item 6: wipe needs a typed confirm word, a Super Admin, and happens before anything is deleted', () => {
   assert.equal(wipe.isWipeConfirmed('WIPE', 'Acme'), true);
   assert.equal(wipe.isWipeConfirmed(' wipe ', ''), true);
@@ -268,8 +280,9 @@ test('item 6: wipe needs a typed confirm word, a Super Admin, and happens before
   const fn = ctx.slice(ctx.indexOf('const wipeDemoSeedData = (confirmText?: string) => {'));
   const confirmAt = fn.indexOf('isWipeConfirmed(confirmText');
   const roleAt = fn.indexOf("currentUser.role !== 'super_admin'");
+  const availableAt = fn.indexOf('isWipeAvailable(NEW_TENANT)');
   const firstDelete = fn.indexOf('setShipments([])');
-  assert.ok(roleAt > 0 && confirmAt > roleAt && firstDelete > confirmAt, 'checks come before the first delete');
+  assert.ok(availableAt > 0 && roleAt > availableAt && confirmAt > roleAt && firstDelete > confirmAt, 'checks come before the first delete');
   // it only clears this company's own state: no database call, no other workspace key, in the wipe itself
   const body = fn.slice(0, fn.indexOf('const [automationHistory'));
   assert.ok(!/supabase|\.from\(|localStorage|workspace_owner/i.test(body), 'wipe touches only the current in-app company state');

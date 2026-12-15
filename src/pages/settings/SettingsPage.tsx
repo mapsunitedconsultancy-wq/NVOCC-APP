@@ -1,7 +1,7 @@
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
-import { isWipeConfirmed } from '../../lib/wipeConfirm';
+import { isWipeAvailable, isWipeConfirmed } from '../../lib/wipeConfirm';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
@@ -1641,7 +1641,8 @@ export const SettingsPage: React.FC = () => {
             ))}
           </div>
 
-          {currentUser.role === 'super_admin' && (
+          {/* Demo company only: other companies have no sample data, so the wipe is not shown to them */}
+          {isWipeAvailable(isNewTenantWorkspace()) && currentUser.role === 'super_admin' && (
             <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-700/50 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>

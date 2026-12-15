@@ -57,7 +57,7 @@ import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease } from '../lib/doRelease';
-import { isWipeConfirmed } from '../lib/wipeConfirm';
+import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { buildSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
@@ -2057,8 +2057,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { try { localStorage.setItem('maps_comms', JSON.stringify(communications)); } catch {} }, [communications]);
 
   const wipeDemoSeedData = (confirmText?: string) => {
-    // Checked here as well as on the Settings screen: only a Super Admin who typed the confirm word can wipe,
-    // and it only ever clears this company's own workspace (no other company's data is reachable from here).
+    // Checked here as well as on the Settings screen. The wipe is for the demo company's sample data only:
+    // any other company is refused (its records are real, never sample data). On the demo company only a
+    // Super Admin who typed the confirm word can wipe, and it only clears this workspace.
+    if (!isWipeAvailable(NEW_TENANT)) {
+      addAuditLog('Blocked Data Wipe', 'Platform', 'TENANT', `${currentUser.name} (${currentUser.role}) tried to wipe company data. The wipe is only for the demo company's sample data.`);
+      showToast('error', 'Not Available', 'Wipe Sample Demo Data is only for the demo company. Your company has no sample data to wipe.');
+      return;
+    }
     if (currentUser.role !== 'super_admin') {
       addAuditLog('Blocked Data Wipe', 'Platform', 'TENANT', `${currentUser.name} (${currentUser.role}) tried to wipe company data. Only a Super Admin can do this.`);
       showToast('error', 'Super Admin Only', 'Only a Super Admin can wipe the company data.');
