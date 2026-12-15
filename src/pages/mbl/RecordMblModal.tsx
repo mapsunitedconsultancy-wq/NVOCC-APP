@@ -2,7 +2,10 @@ import React, { useState } from 'react';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
-import { MOCK_PORTS } from '../../data/mockData';
+import { PortSelect } from '../../components/common/PortSelect';
+import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
+import { portLabel, findPort, getAllPorts } from '../../lib/portList';
+import { findDuplicateMbl, duplicateMblMessage, suggestMblTotals } from '../../lib/mblForm';
 import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar, Upload, AlertTriangle } from 'lucide-react';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { validateISO6346 } from '../../utils/validators';
@@ -14,7 +17,7 @@ interface RecordMblModalProps {
 }
 
 export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose }) => {
-  const { addMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser } = useApp();
+  const { addMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser, customPorts } = useApp();
 
   const carriers = [
     { name: 'Mediterranean Shipping Company (MSC)', scac: 'MSCU', prefix: 'MEDU' },
@@ -28,6 +31,13 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
   const [selectedCarrier, setSelectedCarrier] = useState(carriers[0]);
   const [mblNumber, setMblNumber] = useState('');
   const [bookingRef, setBookingRef] = useState('');
+  // C11: the MBL is linked to a booking (job) of this company
+  const [linkedShipmentId, setLinkedShipmentId] = useState('');
+  // C11: figures the person typed are never overwritten by ticking an HBL
+  const [teuTouched, setTeuTouched] = useState(false);
+  const [weightTouched, setWeightTouched] = useState(false);
+  // C11: in-app director override (was a browser prompt)
+  const [overrideAsk, setOverrideAsk] = useState<{ mbl: MBL; issues: string[] } | null>(null);
   const [vesselVoyage, setVesselVoyage] = useState('');
   const [pol, setPol] = useState('');
   const [pod, setPod] = useState('');
@@ -56,7 +66,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       : [...selectedHbls, hblNo];
     setSelectedHbls(next);
 
-    // Sync empty particulars from first selected HBL
+    // Sync empty particulars from first selected HBL (only fields that are still empty)
     const matchedList = hbls.filter(h => next.includes(h.hblNumber));
     if (matchedList.length > 0) {
       const first = matchedList[0];
@@ -64,11 +74,32 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       if (!pol) setPol(first.portOfLoading);
       if (!pod) setPod(first.portOfDischarge);
       const cnts = Array.from(new Set(matchedList.flatMap(h => (h.containers || []).map(c => c.containerNumber))));
-      if (cnts.length > 0) setContainerInput(cnts.join(', '));
-      const wt = matchedList.reduce((s, h) => s + (h.grossWeightKg || 0), 0);
-      if (wt > 0) setTotalWeightKg(wt);
-      setTotalTeu(Math.max(1, cnts.length));
+      if (cnts.length > 0 && !containerInput.trim()) setContainerInput(cnts.join(', '));
     }
+    // TEU and weight: suggested only while the person has not typed their own figure
+    const sug = suggestMblTotals({
+      linkedHbls: matchedList as any,
+      teuTouched,
+      weightTouched,
+      currentTeu: Number(totalTeu) || 0,
+      currentWeightKg: Number(totalWeightKg) || 0,
+    });
+    if (sug.teu !== totalTeu) setTotalTeu(sug.teu);
+    if (sug.weightKg !== totalWeightKg) setTotalWeightKg(sug.weightKg);
+  };
+
+  const handleLinkBooking = (id: string) => {
+    setLinkedShipmentId(id);
+    const job = shipments.find(sh => sh.id === id);
+    if (!job) return;
+    if (!bookingRef.trim() && (job as any).bookingNo) setBookingRef(String((job as any).bookingNo));
+    if (!vesselVoyage.trim() && job.vesselName) setVesselVoyage(`${job.vesselName}${job.voyageNumber ? ` / ${job.voyageNumber}` : ''}`);
+    const polP = findPort(job.polCode || job.polName, getAllPorts(customPorts));
+    const podP = findPort(job.podCode || job.podName, getAllPorts(customPorts));
+    if (!pol && polP) setPol(portLabel(polP));
+    if (!pod && podP) setPod(portLabel(podP));
+    if (!etd.trim() && job.etd) setEtd(String(job.etd));
+    if (!eta.trim() && job.eta) setEta(String(job.eta));
   };
 
   const handleUploadCarrierPdf = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -87,6 +118,15 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
 
     if (!mblNumber.trim() || !vesselVoyage.trim() || !pol.trim() || !pod.trim()) {
       showToast('error', 'Missing MBL Details', 'MBL Number, Vessel/Voyage, POL, and POD are required.');
+      return;
+    }
+    if (!bookingRef.trim()) {
+      showToast('error', 'Carrier Booking Reference Required', 'Enter the carrier booking reference, or link the MBL to a booking that has one.');
+      return;
+    }
+    const dupMbl = findDuplicateMbl(mbls, mblNumber);
+    if (dupMbl) {
+      showToast('error', `Duplicate MBL ${mblNumber.trim().toUpperCase()}`, duplicateMblMessage(mblNumber, dupMbl));
       return;
     }
 
@@ -180,12 +220,13 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       mblNumber: mblNumber.trim().toUpperCase(),
       carrierName: selectedCarrier.name,
       carrierScac: selectedCarrier.scac,
-      carrierBookingRef: bookingRef.trim().toUpperCase() || `BKG-${mblNumber.trim().toUpperCase().slice(-6)}`,
+      carrierBookingRef: bookingRef.trim().toUpperCase(),
+      shipmentId: linkedShipmentId || undefined,
       vesselVoyage: vesselVoyage.trim(),
       pol: pol.trim(),
       pod: pod.trim(),
-      etd: etd.trim() || formatDateStandard(getSystemDate()),
-      eta: eta.trim() || formatDateStandard(getSystemDate()),
+      etd: etd.trim(),
+      eta: eta.trim(),
       status,
       containerNumbers: containers,
       totalContainers: containers.length,
@@ -209,13 +250,9 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     const listedIssues = reconCheck.issues.filter(i => !/^No HBLs linked/i.test(i));
     let directorReason: string | undefined;
     if (listedIssues.length > 0) {
-      if (currentUser?.role !== 'super_admin') {
-        showToast('error', `MBL has ${listedIssues.length} issue(s)`, `${listedIssues[0]} Fix it, or ask a Director to save it with a reason.`);
-        return;
-      }
-      const reason = window.prompt(`MBL ${newMbl.mblNumber} has ${listedIssues.length} issue(s):\n- ${listedIssues.join('\n- ')}\n\nEnter Director Override Reason (logged) to save anyway, or Cancel:`);
-      if (!reason || reason.trim().length < 5) return;
-      directorReason = reason.trim();
+      // C11: in-app form (role checked, reason required and logged) instead of the browser prompt
+      setOverrideAsk({ mbl: newMbl, issues: listedIssues });
+      return;
     }
 
     addMBL(newMbl, directorReason);
@@ -280,10 +317,27 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
             </div>
           </div>
 
+          {/* Link to a booking (job) of this company */}
+          <div>
+            <label className="block text-[#A8A299] mb-1 font-semibold">Link to Booking / Job</label>
+            <select
+              value={linkedShipmentId}
+              onChange={e => handleLinkBooking(e.target.value)}
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6]"
+            >
+              <option value="">— Not linked —</option>
+              {shipments.filter(sh => !(sh as any).deleted_at).map(sh => (
+                <option key={sh.id} value={sh.id}>
+                  {sh.id}{(sh as any).bookingNo ? ` · ${(sh as any).bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}
+                </option>
+              ))}
+            </select>
+          </div>
+
           {/* Booking & Vessel */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Carrier Booking Reference</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Carrier Booking Reference *</label>
               <input
                 type="text"
                 value={bookingRef}
@@ -309,42 +363,14 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
           <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Port of Loading (Port Master)</label>
-              <select
-                value={pol}
-                onChange={e => setPol(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-              >
-                <option value="">-- Select POL --</option>
-                {pol && !MOCK_PORTS.some(pt => `${pt.name} (${pt.code})` === pol) && (
-                  <option value={pol}>{pol}</option>
-                )}
-                {MOCK_PORTS.map(pt => (
-                  <option key={pt.code} value={`${pt.name} (${pt.code})`}>
-                    {pt.name} ({pt.code})
-                  </option>
-                ))}
-              </select>
+              <PortSelect value={pol} onChange={pt => setPol(portLabel(pt))} ariaLabel="Port of loading" />
             </div>
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Port of Discharge (Port Master)</label>
-              <select
-                value={pod}
-                onChange={e => setPod(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-              >
-                <option value="">-- Select POD --</option>
-                {pod && !MOCK_PORTS.some(pt => `${pt.name} (${pt.code})` === pod) && (
-                  <option value={pod}>{pod}</option>
-                )}
-                {MOCK_PORTS.map(pt => (
-                  <option key={pt.code} value={`${pt.name} (${pt.code})`}>
-                    {pt.name} ({pt.code})
-                  </option>
-                ))}
-              </select>
+              <PortSelect value={pod} onChange={pt => setPod(portLabel(pt))} ariaLabel="Port of discharge" />
             </div>
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">ETD Mundra</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">ETD (Port of Loading)</label>
               <input
                 type="text"
                 value={etd}
@@ -406,7 +432,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
                 <input
                   type="number"
                   value={totalTeu}
-                  onChange={e => setTotalTeu(Number(e.target.value))}
+                  onChange={e => { setTotalTeu(Number(e.target.value)); setTeuTouched(true); }}
                   min={1}
                   className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
@@ -416,7 +442,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
                 <input
                   type="number"
                   value={totalWeightKg}
-                  onChange={e => setTotalWeightKg(Number(e.target.value))}
+                  onChange={e => { setTotalWeightKg(Number(e.target.value)); setWeightTouched(true); }}
                   className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
               </div>
@@ -525,6 +551,19 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
           </div>
         </form>
       </div>
+      <OverrideReasonDialog
+        open={!!overrideAsk}
+        title={overrideAsk ? `MBL ${overrideAsk.mbl.mblNumber} has ${overrideAsk.issues.length} issue(s)` : ''}
+        issues={overrideAsk?.issues || []}
+        actionLabel="Save with Director override"
+        role={currentUser?.role}
+        onCancel={() => setOverrideAsk(null)}
+        onConfirm={reason => {
+          if (overrideAsk) addMBL(overrideAsk.mbl, reason);
+          setOverrideAsk(null);
+          onClose();
+        }}
+      />
     </div>
   );
 };

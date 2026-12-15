@@ -1,3 +1,4 @@
+import { buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useRef, useEffect } from 'react';
@@ -1901,31 +1902,14 @@ export const PrintModal: React.FC = () => {
                1D. DELIVERY ORDER (DO) — CLASSIC LETTERHEAD FORMAT
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'DO' && (() => {
-              // Format deliverToParty text
-              const rawDeliverTo = data.deliverToParty || '';
-              const consigneeName = data.consigneeName || 'ANANTA METAL RECYCLING PRIVATE LIMITED';
-              let deliverToText = rawDeliverTo;
-              if (!deliverToText) {
-                deliverToText = `UNIQUE SPEDITORER PVT LTD or bearer ${consigneeName}`;
-              } else if (!deliverToText.toLowerCase().includes('or bearer') && deliverToText !== consigneeName) {
-                deliverToText = `${deliverToText} or bearer ${consigneeName}`;
-              }
-
-              // CFS lines
-              const cfsParts = (data.cfsName || 'MUNDRA CFS, MUNDRA').split(',').map((s: string) => s.trim()).filter(Boolean);
-              const cfsLine1 = cfsParts[0] || 'MUNDRA CFS';
-              const cfsLine2 = cfsParts.slice(1).join(', ') || data.dischargePort || 'MUNDRA';
-
-              // Containers list
-              const fallbackDoValidTill = data.validTillDate || formatDateDMY(addDays(getSystemDate(), 10));
-              const containersList = (data.containers && data.containers.length > 0) ? data.containers : [
-                {
-                  containerNumber: 'FCIU2316385',
-                  sealNumber: '1132934',
-                  sizeType: '20GP',
-                  doValidTill: fallbackDoValidTill
-                }
-              ];
+              // Round 11c (C5): everything printed comes from the DO record; blank when unknown, never a sample value
+              const doView = buildDoPrintView(data);
+              const consigneeName = doView.consigneeName;
+              const deliverToText = doView.deliverTo;
+              const cfsLine1 = doView.cfsLine1;
+              const cfsLine2 = doView.cfsLine2;
+              const containersList = doView.containers;
+              const fallbackDoValidTill = doView.validTill;
 
               return (
                 <div id="delivery-order-doc" className="relative z-10 font-sans bg-white text-black border border-black text-[9.5px] leading-normal select-text w-full max-w-[760px] mx-auto">
@@ -2018,7 +2002,7 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[145px] shrink-0 text-black">HS CODE :</span>
-                          <span className="font-bold text-black uppercase">{data.hsCode || '76020010'}</span>
+                          <span className="font-bold text-black uppercase">{doView.hsCode}</span>
                         </div>
                       </div>
 
@@ -2038,7 +2022,7 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">Destuffing Type:</span>
-                          <span className="font-bold text-black uppercase">{data.destuffingType || 'FACTORY DE-STUFF'}</span>
+                          <span className="font-bold text-black uppercase">{doView.destuffing}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">BL Date:</span>
@@ -2046,12 +2030,30 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">No. of Packages:</span>
-                          <span className="font-bold text-black uppercase">{data.packageCount || '1 LOT'}</span>
+                          <span className="font-bold text-black uppercase">{doView.packages}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">Total Gross WT:</span>
-                          <span className="font-bold text-black uppercase">{data.totalGrossWt || '25.730 MT'}</span>
+                          <span className="font-bold text-black uppercase">{doView.grossWt}</span>
                         </div>
+                        {doView.netWt && (
+                          <div className="flex items-baseline">
+                            <span className="w-[120px] shrink-0 text-black">Total Net WT:</span>
+                            <span className="font-bold text-black uppercase">{doView.netWt}</span>
+                          </div>
+                        )}
+                        {doView.validTill && (
+                          <div className="flex items-baseline" data-do-validity>
+                            <span className="w-[120px] shrink-0 text-black">DO Valid Till:</span>
+                            <span className="font-bold text-black uppercase">{doView.validTill}</span>
+                          </div>
+                        )}
+                        {doView.depositText && (
+                          <div className="flex items-baseline" data-do-deposit>
+                            <span className="w-[120px] shrink-0 text-black">Security Deposit:</span>
+                            <span className="font-bold text-black uppercase">{doView.depositText}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2063,14 +2065,14 @@ export const PrintModal: React.FC = () => {
                       <div className="font-bold uppercase mb-0.5">CONSIGNEE:</div>
                       <div className="font-bold uppercase text-[10px] leading-snug">{consigneeName}</div>
                       <div className="text-black uppercase mt-0.5 leading-snug whitespace-pre-line text-[9px]">
-                        {data.consigneeAddress || 'SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM\nROAD, VILL. HATDI MUNDRA INDIA 370410'}
+                        {doView.consigneeAddress}
                       </div>
                     </div>
 
                     {/* Notify Party Column */}
                     <div className="px-4 py-2.5 min-h-[75px]">
                       <div className="font-bold uppercase mb-0.5">NOTIFY PARTY:</div>
-                      <div className="font-bold uppercase text-[10px]">{data.notifyParty || 'SAME AS CONSIGNEE'}</div>
+                      <div className="font-bold uppercase text-[10px]">{doView.notifyParty}</div>
                     </div>
                   </div>
 
@@ -2113,7 +2115,7 @@ export const PrintModal: React.FC = () => {
                                 {c.sealNumber}
                               </td>
                               <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
-                                {c.sizeType || '20GP'}
+                                {c.sizeType}
                               </td>
                               <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
                                 {c.doValidTill || fallbackDoValidTill}
@@ -2125,7 +2127,7 @@ export const PrintModal: React.FC = () => {
                               colSpan={4}
                               className="border-r border-b border-black py-1.5 px-3 font-bold text-center text-black uppercase leading-normal"
                             >
-                              TOTAL CONTAINERS: {data.totalContainersSummary || `${String(containersList.length).padStart(2, '0')}X20'`}
+                              TOTAL CONTAINERS: {data.totalContainersSummary || containerSummary(containersList)}
                             </td>
                           </tr>
                         </tbody>
@@ -2139,13 +2141,13 @@ export const PrintModal: React.FC = () => {
                       Empty Containers to be returned at below mentioned location within DO validity only.
                     </p>
                     <p className="font-bold text-black uppercase text-[10px]">
-                      {data.emptyReturnDepot || demoSample('KDPP TERMINALS', '')}
+                      {doView.depot.name}
                     </p>
                     <p className="text-black uppercase mt-0.5 leading-snug whitespace-pre-line text-[9px]">
-                      {data.emptyReturnAddress || demoSample('Samagoga Survey no.120/1,- Near Borana yash\nwater plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421', '')}
+                      {doView.depot.address}
                     </p>
                     <p className="font-bold text-black mt-1 text-[9.5px]">
-                      CONT: {data.emptyReturnContact || demoSample('8488006739', '')}/ MAIL ID : {data.emptyReturnEmail || demoSample('docs.mundra@kdppcontainer.com', '')}
+                      {doView.depot.contact || doView.depot.email ? `CONT: ${doView.depot.contact}${doView.depot.contact && doView.depot.email ? ' / ' : ''}${doView.depot.email ? `MAIL ID : ${doView.depot.email}` : ''}` : ''}
                     </p>
                   </div>
 

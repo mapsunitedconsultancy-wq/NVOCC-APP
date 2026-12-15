@@ -6,7 +6,8 @@ import { Boxes, Plus, Trash2, Printer, Check, AlertCircle, ArrowRight, X } from 
 import { formatUSD, formatINR } from '../../utils/formatters';
 import { getContainerCapacitySpec } from '../../lib/iso6346';
 import { validateISO6346 } from '../../utils/validators';
-import { MOCK_PORTS } from '../../data/mockData';
+import { PortSelect } from '../../components/common/PortSelect';
+import { portLabel } from '../../lib/portList';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 
 interface LclBoxItem {
@@ -446,18 +447,13 @@ export const ConsolidationPage: React.FC = () => {
 
         <div className="text-[11px] text-[#A8A299] flex items-center gap-2">
           <span>POD:</span>
-          <select
-            value={activeBox.portOfDischarge}
-            onChange={e => updateActiveBox(b => ({ ...b, portOfDischarge: e.target.value }))}
-            className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-semibold"
-          >
-            {!MOCK_PORTS.some(pt => `${pt.name} (${pt.code})` === activeBox.portOfDischarge) && (
-              <option value={activeBox.portOfDischarge}>{activeBox.portOfDischarge}</option>
-            )}
-            {MOCK_PORTS.map(pt => (
-              <option key={pt.code} value={`${pt.name} (${pt.code})`}>{pt.name} ({pt.code})</option>
-            ))}
-          </select>
+          <div className="w-64">
+            <PortSelect
+              value={activeBox.portOfDischarge}
+              onChange={pt => updateActiveBox(b => ({ ...b, portOfDischarge: portLabel(pt) }))}
+              ariaLabel="Port of discharge"
+            />
+          </div>
         </div>
       </div>
 

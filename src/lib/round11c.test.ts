@@ -376,3 +376,217 @@ test('B2/C1: the shared port list finds the ports the brief names, by name or co
   const codes = pl.getAllPorts().filter(p => p.code).map(p => `${p.code}|${p.kind}`);
   assert.equal(new Set(codes).size, codes.length, 'no duplicated code');
 });
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// PART C
+// ════════════════════════════════════════════════════════════════════════════════════════════
+
+const mf = await import('./mblForm.ts');
+const dof = await import('./doForm.ts');
+const hd = await import('./hblDuplicate.ts');
+const jm = await import('./jobMarginView.ts');
+
+test('C1: every screen that asks for a port uses the shared PortSelect, not a fixed list', () => {
+  for (const f of [
+    '../pages/shipments/CreateShipmentModal.tsx',
+    '../pages/rates-quotes/QuotationPipelinePage.tsx',
+    '../pages/mbl/RecordMblModal.tsx',
+    '../pages/consolidation/ConsolidationPage.tsx',
+    '../egm-filing/components/NewManifestModal.tsx',
+    '../pages/delivery-orders/CreateDeliveryOrderModal.tsx',
+  ]) {
+    const src = read(f);
+    assert.match(src, /PortSelect/, `${f} uses PortSelect`);
+    assert.doesNotMatch(src, /MOCK_PORTS/, `${f} no longer reads the 16-port list`);
+  }
+  assert.doesNotMatch(read('../utils/quotationHelpers.ts'), /MOCK_PORTS|SEARCHABLE_UN_PORTS = \[/);
+  assert.match(read('../components/common/PortSelect.tsx'), /excludeCountries/);
+});
+
+test('C1: an import booking never shows Mundra to Mundra: origin port must be overseas', () => {
+  const modal = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(modal, /originPortCode/);
+  assert.match(modal, /countries=\{jobType === 'Import' \? \['IN'\] : undefined\}/, 'an import discharges at an Indian port');
+  assert.match(modal, /countries=\{jobType === 'Export' \? \['IN'\] : undefined\}/, 'an export loads at an Indian port');
+  // search is limited by country
+  const overseas = pl.searchPorts('', pl.getAllPorts(), { excludeCountries: ['IN'], limit: 500 });
+  assert.ok(overseas.length > 50);
+  assert.ok(overseas.every(p => p.countryCode !== 'IN'));
+  const indian = pl.searchPorts('', pl.getAllPorts(), { countries: ['IN'], limit: 500 });
+  assert.ok(indian.every(p => p.countryCode === 'IN'));
+  assert.ok(indian.some(p => p.kind === 'ICD'));
+});
+
+test('C2: Invoice, VGM, MBL, DO and the top-bar HBL form open empty for a new record', () => {
+  const app = read('../App.tsx');
+  for (const m of ['showNewHblModal', 'showNewDoModal', 'showNewInvoiceModal', 'showNewShipmentModal']) {
+    assert.match(app, new RegExp(`\\{${m} && \\(`), `${m}: the form is mounted only while it is open, so it never keeps the last record`);
+  }
+  assert.match(read('../pages/mbl/MblPage.tsx'), /\{isRecordModalOpen && \(/);
+  const vgm = read('../pages/vgm/VgmPage.tsx');
+  assert.match(vgm, /const openCreateForm = \(\) =>/);
+  assert.match(vgm, /shipmentId: '',/, 'no first job is pre-selected');
+  assert.match(vgm, /onClick=\{openCreateForm\}/);
+  const hbl = read('../pages/hbl/CreateHblModal.tsx');
+  assert.match(hbl, /useState\(''\);\s*\n\s*const \[confirmSecondHbl/);
+  assert.ok(!/shipments\[0\]/.test(hbl), 'the HBL form no longer starts from the first job');
+  assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /const initialShipment = preSelectedShipmentId \?/);
+});
+
+test('C2: the HBL form warns on a second HBL for the same job / shipper / goods', () => {
+  const hbls = [
+    { id: 'h1', hblNumber: 'ACM/HBL/0001', shipmentId: 'S10', shipperName: 'Rao Exports', cargoDescription: 'Ceramic tiles', status: 'Issued' },
+    { id: 'h2', hblNumber: 'ACM/HBL/0002', shipmentId: 'S11', shipperName: 'Other Co', cargoDescription: 'Rice', status: 'Issued' },
+    { id: 'h3', hblNumber: 'ACM/HBL/0003', shipmentId: 'S12', shipperName: 'Rao Exports', cargoDescription: 'CERAMIC TILES', status: 'Cancelled' },
+  ];
+  const sameJob = hd.findExistingHbls(hbls, { shipmentId: 'S10', shipperName: 'Rao Exports', cargoDescription: 'Ceramic tiles' });
+  assert.equal(sameJob.length, 1);
+  assert.equal(sameJob[0].reason, 'same-job');
+  assert.match(hd.duplicateHblWarning(sameJob, 'S10'), /Job S10 already has HBL ACM\/HBL\/0001/);
+  const goods = hd.findExistingHbls(hbls, { shipmentId: 'S99', shipperName: 'rao exports', cargoDescription: 'ceramic  tiles' });
+  assert.equal(goods.length, 1, 'same shipper and goods on another job');
+  assert.equal(goods[0].reason, 'same-shipper-and-goods');
+  assert.equal(hd.findExistingHbls(hbls, { shipmentId: 'S20', shipperName: 'New Co', cargoDescription: 'Tea' }).length, 0);
+  assert.equal(hd.findExistingHbls(hbls, { shipmentId: 'S12', shipperName: 'Nobody', cargoDescription: 'x' }).length, 0, 'a cancelled HBL does not count');
+  const modal = read('../pages/hbl/CreateHblModal.tsx');
+  assert.match(modal, /findExistingHbls\(hbls/);
+  assert.match(modal, /data-hbl-duplicate-warning/);
+  assert.match(modal, /Tick the confirmation to continue/);
+});
+
+test('C3: True Job Margin says Estimate only when no real invoice or bill is behind it', () => {
+  assert.equal(jm.marginBasis({ costSourceSummary: 'Estimate' }, 0), 'Estimate');
+  assert.equal(jm.marginBasis({ costSourceSummary: 'Actual' }, 2), 'Actual');
+  assert.equal(jm.marginBasis({ costSourceSummary: 'Actual' }, 0), 'Mixed', 'bills but no invoice yet');
+  assert.equal(jm.marginBasis({ costSourceSummary: 'Estimate' }, 1), 'Mixed', 'invoice but no bill yet');
+  const src = read('../pages/payables/PayablesPage.tsx');
+  assert.match(src, /marginBasis\(pnl, jobInvoiceCount\)/);
+  assert.match(src, /Estimate \(no invoice yet\)/);
+});
+
+test('E6: margins above 40% or below 0% are flagged "check margin"', () => {
+  assert.equal(jm.marginNeedsCheck({ totalRevenueINR: 100000, marginINR: 41000, marginPercent: 41 }), true);
+  assert.equal(jm.marginNeedsCheck({ totalRevenueINR: 100000, marginINR: 40000, marginPercent: 40 }), false);
+  assert.equal(jm.marginNeedsCheck({ totalRevenueINR: 100000, marginINR: -1, marginPercent: -0.1 }), true);
+  assert.equal(jm.marginNeedsCheck({ totalRevenueINR: 100000, marginINR: 15000, marginPercent: 15 }), false);
+  assert.equal(jm.marginNeedsCheck({ totalRevenueINR: 0, marginINR: -5000, marginPercent: 0 }), true, 'cost with no revenue');
+  assert.equal(jm.marginNeedsCheck({ totalRevenueINR: 0, marginINR: 0, marginPercent: 0 }), false);
+  assert.match(read('../pages/payables/PayablesPage.tsx'), /check margin/);
+  assert.match(read('../pages/shipments/ShipmentDetailPage.tsx'), /check margin/);
+});
+
+test('C4: DO form - no demo hints or defaults; container type, weights and ports come from the job', () => {
+  const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
+  for (const hint of ['placeholder="LCSOHMUNSOH', "placeholder=\"EUPHORIA", 'placeholder="SOHAR"', 'placeholder="MUNDRA"', 'placeholder="UNIQUE', 'placeholder="ANANTA', 'placeholder="ALUMINIUM', 'placeholder="76020010"', '12-12-2026']) {
+    assert.ok(!modal.includes(hint), `the DO form no longer hints ${hint}`);
+  }
+  assert.doesNotMatch(modal, /defaultValidTillDate/);
+  assert.doesNotMatch(modal, /sizeType: '20GP'/);
+  assert.match(modal, /DEMO_DEPOT_LIST/);
+  assert.match(modal, /companyDepots\(parties/);
+  assert.match(modal, /totalNetWt/);
+  assert.match(modal, /sizeType: normaliseSizeType\(c\.equipmentType\)/);
+  // only the demo company is offered the sample depots / CFS
+  const parties = [
+    { name: 'Gateway Yard', type: 'CFS Operator', address: 'Plot 4', city: 'Mundra', pincode: '370421', phone: '9000000001', email: 'ops@gateway.example' },
+    { name: 'Some Shipper', type: 'Shipper' },
+    { name: 'Old Yard', type: 'CFS Operator', deleted_at: '2026-01-01' },
+  ];
+  const own = dof.companyDepots(parties as any, []);
+  assert.deepEqual(own.map(d => d.name), ['GATEWAY YARD']);
+  assert.equal(own[0].contact, '9000000001');
+  assert.equal(own[0].address, 'Plot 4, Mundra, 370421');
+  assert.ok(!JSON.stringify(own).includes('CONCOR'), 'no fixed CONCOR phone / e-mail');
+  // container sizes and weights
+  assert.equal(dof.normaliseSizeType("40'HC"), '40HC');
+  assert.equal(dof.normaliseSizeType('20 gp'), '20GP');
+  assert.equal(dof.normaliseSizeType('45HQ'), '45HC');
+  assert.equal(dof.normaliseSizeType(''), '');
+  assert.equal(dof.containerSummary([{ sizeType: '40HC', containerNumber: 'A' }, { sizeType: '40HC', containerNumber: 'B' }, { sizeType: '20GP', containerNumber: 'C' }]), "02X40'HC, 01X20'");
+  assert.equal(dof.formatWeightMt(25730), '25.730 MT');
+  assert.equal(dof.formatWeightMt(24900), '24.900 MT');
+  assert.equal(dof.formatWeightMt(0), '', 'no weight -> blank, never a sample figure');
+  assert.equal(dof.deliverToLine('', 'ACME TRADERS'), 'ACME TRADERS');
+  assert.equal(dof.deliverToLine('ABC CHA', 'ACME TRADERS'), 'ABC CHA or bearer ACME TRADERS');
+  assert.ok(!/UNIQUE/.test(dof.deliverToLine('', '')));
+});
+
+test('C5: an empty DO cannot be issued; the gates (or a logged waiver) decide', () => {
+  const empty = dof.doIssueReadiness({ jobSelected: false, blNumber: '', vesselVoyage: '', consigneeName: '', dischargePort: '', containers: [{ containerNumber: '', sealNumber: '', sizeType: '', doValidTill: '' }], hblGateCleared: false, paymentGateCleared: false });
+  assert.equal(empty.canIssue, false);
+  assert.equal(empty.formComplete, false);
+  assert.ok(empty.missing.length >= 6);
+  const form = { jobSelected: true, blNumber: 'HBL1', vesselVoyage: 'MSC ALPHA / 650W', consigneeName: 'ACME', dischargePort: 'MUNDRA', containers: [{ containerNumber: 'MSKU2345619', sealNumber: 'S1', sizeType: '40HC', doValidTill: '25-12-2026' }] };
+  const gatesPending = dof.doIssueReadiness({ ...form, hblGateCleared: false, paymentGateCleared: false });
+  assert.equal(gatesPending.canIssue, false);
+  assert.equal(gatesPending.formComplete, true);
+  assert.equal(gatesPending.missing.length, 2);
+  assert.equal(dof.doIssueReadiness({ ...form, hblGateCleared: true, paymentGateCleared: false }).canIssue, false);
+  assert.equal(dof.doIssueReadiness({ ...form, hblGateCleared: true, paymentGateCleared: true }).canIssue, true);
+  const noValidity = dof.doIssueReadiness({ ...form, containers: [{ ...form.containers[0], doValidTill: '' }], hblGateCleared: true, paymentGateCleared: true });
+  assert.equal(noValidity.canIssue, false, 'no default valid-till: it must be entered');
+  const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
+  assert.match(modal, /disabled=\{!issueReadiness\.canIssue\}/);
+  assert.match(modal, /data-do-missing/);
+  // issuing marks the job and uses the data layer's release check
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /doStatus: 'Issued'/);
+  assert.match(ctx, /if \(!guardDoRelease\(doItem, undefined\)\) return false;/);
+});
+
+test('C5: the DO PDF carries only the record\'s own details, validity and deposit - no sample values', () => {
+  const view = dof.buildDoPrintView({
+    doNumber: 'ACMDO1', consigneeName: 'ACME TRADERS', consigneeAddress: 'Plot 9, Pune', deliverToParty: '', cfsName: 'GATEWAY YARD, MUNDRA',
+    dischargePort: 'MUNDRA', containers: [{ containerNumber: 'MSKU2345619', sealNumber: 'S1', sizeType: '40HC', doValidTill: '25-12-2026' }],
+    validTillDate: '25-12-2026', securityDepositINR: 25000, totalGrossWt: '25.730 MT', totalNetWt: '24.900 MT',
+  });
+  assert.equal(view.deliverTo, 'ACME TRADERS');
+  assert.equal(view.validTill, '25-12-2026');
+  assert.equal(view.depositText, 'Rs 25,000');
+  assert.equal(view.netWt, '24.900 MT');
+  assert.equal(view.hsCode, '');
+  assert.equal(view.packages, '');
+  assert.equal(view.depot.name, '');
+  const blank = dof.buildDoPrintView({});
+  assert.equal(JSON.stringify(blank).match(/ANANTA|UNIQUE|KDPP|MUNDRA CFS|FCIU|76020010|25\.730|LOT/i), null);
+  const print = read('../components/common/PrintModal.tsx');
+  const doBlock = print.slice(print.indexOf("type === 'DO' && (() => {"), print.indexOf('2. MASTER BILL OF LADING'));
+  for (const demo of ['ANANTA METAL', 'UNIQUE SPEDITORER', 'FCIU2316385', 'KDPP TERMINALS', '76020010', "'1 LOT'", "'25.730 MT'", 'MUNDRA CFS']) {
+    assert.ok(!doBlock.includes(demo), `the DO print no longer falls back to ${demo}`);
+  }
+  assert.match(doBlock, /data-do-validity/);
+  assert.match(doBlock, /data-do-deposit/);
+});
+
+test('C11: MBL form - duplicate number is refused and named; ticking an HBL never overwrites typed figures; override is in-app', () => {
+  const mbls = [{ id: 'm1', mblNumber: 'MEDU1234567', carrierName: 'MSC', status: 'Issued' }];
+  const dup = mf.findDuplicateMbl(mbls, ' medu 1234567 ');
+  assert.equal(dup?.id, 'm1');
+  assert.equal(mf.findDuplicateMbl(mbls, 'MEDU1234567', 'm1'), undefined, 'editing the same MBL is not a duplicate');
+  assert.match(mf.duplicateMblMessage('medu1234567', dup), /MBL MEDU1234567 is already recorded/);
+  // TEU from real sizes, never reset to 1
+  assert.equal(mf.teuOfEquipment("40'HC"), 2);
+  assert.equal(mf.teuOfEquipment('20GP'), 1);
+  assert.equal(mf.teuOfEquipment(''), 0);
+  const hbl = { grossWeightKg: 19800, containers: [{ containerNumber: 'A', containerType: "40'HC" }, { containerNumber: 'B', containerType: "20'GP" }] };
+  const typed = mf.suggestMblTotals({ linkedHbls: [hbl], teuTouched: true, weightTouched: true, currentTeu: 6, currentWeightKg: 51234 });
+  assert.deepEqual(typed, { teu: 6, weightKg: 51234 }, 'figures the person typed are never overwritten');
+  const fresh = mf.suggestMblTotals({ linkedHbls: [hbl], teuTouched: false, weightTouched: false, currentTeu: 0, currentWeightKg: 0 });
+  assert.deepEqual(fresh, { teu: 3, weightKg: 19800 });
+  const unknown = mf.suggestMblTotals({ linkedHbls: [{ grossWeightKg: 0, containers: [{ containerNumber: 'Z' }] }], teuTouched: false, weightTouched: false, currentTeu: 4, currentWeightKg: 0 });
+  assert.equal(unknown.teu, 4, 'an unknown size leaves TEU alone (no reset to 1)');
+  // override: role + reason
+  assert.equal(mf.evaluateMblOverride('operations', 'a valid reason').ok, false);
+  assert.equal(mf.evaluateMblOverride('super_admin', 'abc').ok, false);
+  assert.equal(mf.evaluateMblOverride('super_admin', 'Carrier confirmed the vessel swap').ok, true);
+  const modal = read('../pages/mbl/RecordMblModal.tsx');
+  assert.doesNotMatch(modal, /window\.prompt/);
+  assert.doesNotMatch(read('../pages/mbl/MblPage.tsx'), /window\.prompt/);
+  assert.match(modal, /OverrideReasonDialog/);
+  assert.match(modal, /Carrier Booking Reference \*/);
+  assert.match(modal, /Link to Booking \/ Job/);
+  assert.doesNotMatch(modal, /ETD Mundra/);
+  assert.doesNotMatch(modal, /BKG-\$\{/, 'no invented booking reference');
+  assert.match(read('../context/AppContext.tsx'), /findDuplicateMbl\(mbls, mbl\.mblNumber, mbl\.id\)/);
+  assert.match(read('../components/common/OverrideReasonDialog.tsx'), /role === 'super_admin'/);
+});

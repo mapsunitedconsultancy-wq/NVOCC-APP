@@ -28,6 +28,7 @@ import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
+import { findExistingHbls, duplicateHblWarning } from '../../lib/hblDuplicate';
 
 interface CreateHblModalProps {
   isOpen: boolean;
@@ -37,6 +38,7 @@ interface CreateHblModalProps {
 export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose }) => {
   const {
     addHBL,
+    hbls,
     shipments,
     parties,
     currentUser,
@@ -51,9 +53,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
   const [step, setStep] = useState(1);
   const [creationMode, setCreationMode] = useState<'shipment' | 'custom'>('shipment');
-  const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
+  // Round 11c (C2): a new HBL opens EMPTY - no first job is pre-selected, no last record's data is carried over.
+  const [selectedShipmentId, setSelectedShipmentId] = useState('');
+  const [confirmSecondHbl, setConfirmSecondHbl] = useState(false);
 
-  const shipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
+  const shipment = shipments.find(s => s.id === selectedShipmentId);
   const slotOperators = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Slot Operator' || p.type === 'Carrier'));
   const coloaders = parties.filter(p => !p.deleted_at && !p.isSelf && (p.type === 'Co-Loader' || p.type === 'Overseas Agent'));
 
@@ -157,6 +161,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
   // Cargo & Structured Facts (B-4 & B-9)
   const [cargoDescription, setCargoDescription] = useState(shipment?.cargoDescription || demoSample('POLISHED PORCELAIN CERAMIC TILES', ''));
+  // Round 11c (C2): warn when the job, or the same shipper + goods, already has an HBL
+  const existingForJob = findExistingHbls(hbls, { shipmentId: creationMode === 'shipment' ? selectedShipmentId : '', shipperName, cargoDescription });
   const [hsCodesInput, setHsCodesInput] = useState(shipment?.hsCodes?.join(', ') || shipment?.hsCode || demoSample('69089090', ''));
   const [usesOfProduct, setUsesOfProduct] = useState(shipment?.usesOfProduct || demoSample('COMMERCIAL USE', ''));
   const [usedInIndustry, setUsedInIndustry] = useState(shipment?.usedInIndustry || '-');
@@ -362,6 +368,14 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   };
 
   const handleIssue = (shouldPrint = false, asDraft = false) => {
+    if (creationMode === 'shipment' && !shipment) {
+      showToast('error', 'Select the Booking', 'Choose the parent booking this HBL belongs to, or switch to a direct HBL.');
+      return;
+    }
+    if (existingForJob.length > 0 && !confirmSecondHbl) {
+      showToast('warning', 'Second HBL for the same job', `${duplicateHblWarning(existingForJob, selectedShipmentId)} Tick the confirmation to continue.`);
+      return;
+    }
     if (invalidContainers.length > 0) {
       showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber || '(blank)').join(', ')}`);
       return;
@@ -613,12 +627,23 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                   onChange={e => handleShipmentSelect(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-medium"
                 >
-                  {shipments.map(s => (
+                  <option value="">— Select the parent booking —</option>
+                  {shipments.filter(s => !(s as any).deleted_at).map(s => (
                     <option key={s.id} value={s.id}>
                       {s.id} — {s.shipperName} → {s.podName} ({s.containers.length} box)
                     </option>
                   ))}
                 </select>
+              </div>
+            )}
+
+            {existingForJob.length > 0 && (
+              <div className="p-2.5 rounded-lg bg-amber-950/60 border border-amber-600/60 text-amber-200 text-[11px] space-y-1.5" data-hbl-duplicate-warning>
+                <div className="font-semibold">{duplicateHblWarning(existingForJob, selectedShipmentId)}</div>
+                <label className="flex items-center gap-2 cursor-pointer">
+                  <input type="checkbox" checked={confirmSecondHbl} onChange={e => setConfirmSecondHbl(e.target.checked)} className="accent-[#E88B2A]" />
+                  <span>Yes, this is a separate HBL (split shipment / second consignee).</span>
+                </label>
               </div>
             )}
 

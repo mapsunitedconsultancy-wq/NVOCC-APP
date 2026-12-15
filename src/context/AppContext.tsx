@@ -1,3 +1,4 @@
+import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
@@ -1935,6 +1936,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addDeliveryOrder = (doItem: DeliveryOrderItem): boolean => {
     if (!guardDoRelease(doItem, undefined)) return false;
     setDeliveryOrders(prev => [doItem, ...prev]);
+    // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
+    if (doItem.shipmentId) {
+      setShipments(prev => prev.map(sh => sh.id === doItem.shipmentId
+        ? { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString() }
+        : sh));
+    }
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
     showToast('success', `DO ${doItem.doNumber} Issued`, 'Delivery Order ready for CFS release.');
     return true;
@@ -2527,6 +2534,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
     // MBL2: an MBL with a listed issue (carrier vs vessel, POD, weight ...) needs a Director's logged reason
+    // C11: a second MBL with the same number is refused and the warning names the number (it used to merge silently)
+    const dupMbl = findDuplicateMbl(mbls, mbl.mblNumber, mbl.id);
+    if (dupMbl) {
+      showToast('error', `Duplicate MBL ${String(mbl.mblNumber).toUpperCase()}`, duplicateMblMessage(mbl.mblNumber, dupMbl));
+      addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: MBL number ${mbl.mblNumber} already recorded`);
+      return;
+    }
     const alreadySaved = mbls.some(m => m.id === mbl.id || m.mblNumber === mbl.mblNumber);
     if (!alreadySaved) {
       const rec = reconcileMblRecord(mbl, hbls, mbls);

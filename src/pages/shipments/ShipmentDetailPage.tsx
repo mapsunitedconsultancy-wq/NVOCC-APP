@@ -1,3 +1,4 @@
+import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
@@ -142,6 +143,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const shipmentDocuments = documents.filter(d => d.shipmentId === shipment.id);
   const shipmentComms = communications.filter(c => c.shipmentId === shipment.id || (shipment.hblNo && c.shipmentId === shipment.hblNo));
   const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills);
+  // Round 11c (C3, E6): the margin says Estimate only when no real invoice / bill is behind it, and flags odd margins
+  const marginBasisNow = marginBasis(unifiedPnl, invoices.filter(i => i.shipmentId === shipment.id && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note').length);
+  const marginCheck = marginNeedsCheck(unifiedPnl);
 
   // Unified status progress pipeline (S3: covers sailed & transhipment consistently)
   const stages = [
@@ -1261,6 +1265,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <>
                   <span className={`font-mono font-bold text-sm ${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                     True Margin: {formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)
+                    {marginBasisNow !== 'Actual' && <span className="ml-1.5 text-[10px] font-sans font-semibold text-[#A8A299]">{marginBasisNow === 'Estimate' ? 'Estimate' : 'Part estimate'}</span>}
+                    {marginCheck && <span className="ml-1.5 text-[10px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
                   </span>
                   <button
                     type="button"

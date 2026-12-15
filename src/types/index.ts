@@ -253,6 +253,10 @@ export interface ChargeItem {
 export interface Shipment {
   id: string; // MAPS-240342
   referenceNo: string;
+  /** Set when a Delivery Order is issued for this (import) job. */
+  doNumber?: string;
+  doStatus?: 'Issued';
+  doIssuedAt?: string;
   bookingNo: string;
   mblNo?: string;
   hblNo?: string;
@@ -490,6 +494,8 @@ export interface MBL {
   carrierName: string;
   carrierScac?: string;
   carrierBookingRef: string;
+  /** The booking (job) this MBL is linked to. */
+  shipmentId?: string;
   vesselVoyage: string;
   pol: string;
   pod: string;
@@ -811,6 +817,7 @@ export interface DeliveryOrderItem {
   hsCode: string; // 76020010
   packageCount: string; // 1 LOT
   totalGrossWt: string; // 25.730 MT
+  totalNetWt?: string; // 24.900 MT
   containers: {
     containerNumber: string;
     sealNumber: string;

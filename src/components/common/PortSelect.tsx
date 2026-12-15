@@ -17,6 +17,8 @@ export interface PortSelectProps {
   kinds?: PortKind[];
   /** 2-letter country codes to limit the list to, e.g. ['IN']. */
   countries?: string[];
+  /** 2-letter country codes to leave out, e.g. ['IN'] for overseas ports only. */
+  excludeCountries?: string[];
   className?: string;
   disabled?: boolean;
   id?: string;
@@ -24,7 +26,7 @@ export interface PortSelectProps {
 }
 
 export const PortSelect: React.FC<PortSelectProps> = ({
-  value, onChange, onClear, placeholder = 'Type a port name or code…', kinds, countries, className, disabled, id, ariaLabel,
+  value, onChange, onClear, placeholder = 'Type a port name or code…', kinds, countries, excludeCountries, className, disabled, id, ariaLabel,
 }) => {
   const { customPorts } = useApp();
   const ports = useMemo(() => getAllPorts(customPorts), [customPorts]);
@@ -36,7 +38,7 @@ export const PortSelect: React.FC<PortSelectProps> = ({
   const [active, setActive] = useState(0);
   const wrapRef = useRef<HTMLDivElement>(null);
 
-  const results = useMemo(() => searchPorts(query, ports, { kinds, countries, limit: 50 }), [query, ports, kinds, countries]);
+  const results = useMemo(() => searchPorts(query, ports, { kinds, countries, excludeCountries, limit: 50 }), [query, ports, kinds, countries, excludeCountries]);
 
   useEffect(() => {
     if (!open) return;

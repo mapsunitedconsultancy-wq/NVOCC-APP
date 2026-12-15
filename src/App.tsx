@@ -391,29 +391,39 @@ const AppContent: React.FC = () => {
       </div>
 
       {/* Global Modals & Notifications */}
-      <CreateShipmentModal
-        isOpen={showNewShipmentModal}
-        initialQuote={quoteToBookingDraft}
-        onClose={() => {
-          setShowNewShipmentModal(false);
-          setQuoteToBookingDraft(null);
-        }}
-      />
+      {/* Round 11c (C2): a create form is mounted only while it is open, so every new record starts empty
+          (the form used to stay mounted and reopen with the last record's data). */}
+      {showNewShipmentModal && (
+        <CreateShipmentModal
+          isOpen={showNewShipmentModal}
+          initialQuote={quoteToBookingDraft}
+          onClose={() => {
+            setShowNewShipmentModal(false);
+            setQuoteToBookingDraft(null);
+          }}
+        />
+      )}
 
-      <CreateHblModal
-        isOpen={showNewHblModal}
-        onClose={() => setShowNewHblModal(false)}
-      />
+      {showNewHblModal && (
+        <CreateHblModal
+          isOpen={showNewHblModal}
+          onClose={() => setShowNewHblModal(false)}
+        />
+      )}
 
-      <CreateDeliveryOrderModal
-        isOpen={showNewDoModal}
-        onClose={() => setShowNewDoModal(false)}
-      />
+      {showNewDoModal && (
+        <CreateDeliveryOrderModal
+          isOpen={showNewDoModal}
+          onClose={() => setShowNewDoModal(false)}
+        />
+      )}
 
-      <CreateInvoiceModal
-        isOpen={showNewInvoiceModal}
-        onClose={() => setShowNewInvoiceModal(false)}
-      />
+      {showNewInvoiceModal && (
+        <CreateInvoiceModal
+          isOpen={showNewInvoiceModal}
+          onClose={() => setShowNewInvoiceModal(false)}
+        />
+      )}
 
       <GlobalSearchModal
         isOpen={showGlobalSearch}

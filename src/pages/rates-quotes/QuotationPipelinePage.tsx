@@ -11,6 +11,8 @@ import {
 import { Party } from '../../types';
 import { MOCK_HS_CODES } from '../../data/mockData';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { PortSelect } from '../../components/common/PortSelect';
+import { findPort, getAllPorts, portLabel } from '../../lib/portList';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import {
   addDays,
@@ -32,7 +34,6 @@ import {
   isQuoteExpired,
   PLACE_OF_RECEIPT_SUGGESTIONS,
   QUOTATION_EQUIPMENT_TYPES,
-  SEARCHABLE_UN_PORTS,
   TERMS_TEMPLATES,
   validateCbmAgainstContainers,
 } from '../../utils/quotationHelpers';
@@ -103,6 +104,7 @@ export const QuotationPipelinePage: React.FC = () => {
     createApprovalRequest,
     showToast,
     currentUser,
+    customPorts,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'funnel' | 'analytics' | 'intake'>('funnel');
@@ -330,7 +332,6 @@ export const QuotationPipelinePage: React.FC = () => {
 
   // Section 3: Routing, Service & Incoterm
   const [placeOfReceipt, setPlaceOfReceipt] = useState<string>('');
-  const [portFilter, setPortFilter] = useState<string>('');
   const [polCode, setPolCode] = useState<string>('');
   const [podCode, setPodCode] = useState<string>('');
   const [fpodSameAsPod, setFpodSameAsPod] = useState<boolean>(true);
@@ -376,14 +377,6 @@ export const QuotationPipelinePage: React.FC = () => {
       p => p.name.toLowerCase().includes(q) || (p.city || '').toLowerCase().includes(q) || (p.gstin || '').toLowerCase().includes(q)
     );
   }, [shipperParties, shipperSearch]);
-
-  const filteredPorts = useMemo(() => {
-    const q = portFilter.trim().toLowerCase();
-    if (!q) return SEARCHABLE_UN_PORTS;
-    return SEARCHABLE_UN_PORTS.filter(
-      p => p.code.toLowerCase().includes(q) || p.name.toLowerCase().includes(q) || p.country.toLowerCase().includes(q)
-    );
-  }, [portFilter]);
 
   const filteredHsCodes = useMemo(() => {
     const q = hsSearch.trim().toLowerCase();
@@ -432,8 +425,8 @@ export const QuotationPipelinePage: React.FC = () => {
   };
 
   const resolvePortLabel = (code: string) => {
-    const p = SEARCHABLE_UN_PORTS.find(pt => pt.code === code);
-    return p ? `${p.name} (${p.code})` : code;
+    const p = findPort(code, getAllPorts(customPorts));
+    return p ? portLabel(p) : code;
   };
 
   // Filtered pipeline cards
@@ -1606,13 +1599,6 @@ export const QuotationPipelinePage: React.FC = () => {
                       <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
                         Section 3 · Routing, UN/LOCODE, Service &amp; Incoterm
                       </span>
-                      <input
-                        type="text"
-                        value={portFilter}
-                        onChange={e => setPortFilter(e.target.value)}
-                        placeholder="Filter UN/LOCODE ports..."
-                        className="w-48 bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1 text-[11px] text-[#F4EFE6]"
-                      />
                     </div>
 
                     <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-4 gap-3">
@@ -1634,35 +1620,24 @@ export const QuotationPipelinePage: React.FC = () => {
 
                       <div>
                         <label className="text-[#A8A299] block mb-1">POL · UN/LOCODE *</label>
-                        <select
+                        <PortSelect
                           value={polCode}
-                          onChange={e => setPolCode(e.target.value)}
-                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-                        >
-                          {filteredPorts.map(p => (
-                            <option key={`pol-${p.code}`} value={p.code}>
-                              {p.name} ({p.code})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={pt => setPolCode(pt.code || pt.id)}
+                          ariaLabel="Port of loading"
+                        />
                       </div>
 
                       <div>
                         <label className="text-[#A8A299] block mb-1">POD · UN/LOCODE *</label>
-                        <select
+                        <PortSelect
                           value={podCode}
-                          onChange={e => {
-                            setPodCode(e.target.value);
-                            if (fpodSameAsPod) setFpodCode(e.target.value);
+                          onChange={pt => {
+                            const key = pt.code || pt.id;
+                            setPodCode(key);
+                            if (fpodSameAsPod) setFpodCode(key);
                           }}
-                          className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
-                        >
-                          {filteredPorts.map(p => (
-                            <option key={`pod-${p.code}`} value={p.code}>
-                              {p.name} ({p.code})
-                            </option>
-                          ))}
-                        </select>
+                          ariaLabel="Port of discharge"
+                        />
                       </div>
 
                       <div>
@@ -1680,18 +1655,12 @@ export const QuotationPipelinePage: React.FC = () => {
                             = POD
                           </label>
                         </label>
-                        <select
+                        <PortSelect
                           disabled={fpodSameAsPod}
                           value={fpodSameAsPod ? podCode : fpodCode}
-                          onChange={e => setFpodCode(e.target.value)}
-                          className="w-full bg-[#0F1D33] border border-[#26395A] disabled:opacity-60 rounded-lg p-2 text-[#F4EFE6]"
-                        >
-                          {SEARCHABLE_UN_PORTS.map(p => (
-                            <option key={`fpod-${p.code}`} value={p.code}>
-                              {p.name} ({p.code})
-                            </option>
-                          ))}
-                        </select>
+                          onChange={pt => setFpodCode(pt.code || pt.id)}
+                          ariaLabel="Final port of discharge"
+                        />
                       </div>
                     </div>
 

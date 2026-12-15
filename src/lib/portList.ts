@@ -71,6 +71,8 @@ export interface PortSearchOptions {
   kinds?: PortKind[];
   /** Only these country codes, e.g. ['IN']. */
   countries?: string[];
+  /** Leave these country codes out (for example ['IN'] when the question is about an overseas port). */
+  excludeCountries?: string[];
   limit?: number;
 }
 
@@ -83,6 +85,7 @@ export function searchPorts(query: string, ports: PortEntry[] = getAllPorts(), o
   let pool = ports;
   if (opts.kinds && opts.kinds.length) pool = pool.filter(p => opts.kinds!.includes(p.kind));
   if (opts.countries && opts.countries.length) pool = pool.filter(p => opts.countries!.includes(p.countryCode));
+  if (opts.excludeCountries && opts.excludeCountries.length) pool = pool.filter(p => !opts.excludeCountries!.includes(p.countryCode));
   const q = norm(query);
   const qCode = String(query || '').trim().toUpperCase();
   if (!q) {

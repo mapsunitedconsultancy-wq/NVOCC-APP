@@ -37,26 +37,56 @@ export const VgmPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState<string>('ALL');
   const [showCreateModal, setShowCreateModal] = useState(false);
 
-  // Form states
-  const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
-  const activeShipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
+  // Form states. Round 11c (C2): a new VGM opens EMPTY (no first job, no last record's figures). Only the demo company
+  // keeps its sample figures. Opening the form again resets everything.
+  const blankForm = () => ({
+    shipmentId: '',
+    container: demoSample('MSKU2345619', ''),
+    equipment: "40'HC" as EquipmentType,
+    reading: demoSample(29430, 0) as number,
+    wbName: demoSample('APSEZ Container Terminal Weighbridge #04, Mundra', ''),
+    wbSlip: demoSample(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`, ''),
+    cargo: demoSample(24900, 0) as number,
+    packing: demoSample(580, 0) as number,
+    signatory: '',
+    designation: demoSample('Authorized Weighing Signatory', ''),
+  });
+  const [selectedShipmentId, setSelectedShipmentId] = useState(() => blankForm().shipmentId);
+  const activeShipment = shipments.find(s => s.id === selectedShipmentId);
 
-  const [containerNumber, setContainerNumber] = useState(activeShipment?.containers?.[0]?.containerNumber || demoSample('MSKU2345619', ''));
-  const [equipmentType, setEquipmentType] = useState<EquipmentType>(activeShipment?.containers?.[0]?.equipmentType || "40'HC");
+  const [containerNumber, setContainerNumber] = useState(() => blankForm().container);
+  const [equipmentType, setEquipmentType] = useState<EquipmentType>(() => blankForm().equipment);
   const [method, setMethod] = useState<'METHOD_1' | 'METHOD_2'>('METHOD_1');
 
-  const [weighbridgeReadingKg, setWeighbridgeReadingKg] = useState<number>(demoSample(29430, 0));
-  const [weighbridgeName, setWeighbridgeName] = useState(demoSample('APSEZ Container Terminal Weighbridge #04, Mundra', ''));
-  const [weighbridgeSlipNo, setWeighbridgeSlipNo] = useState(demoSample(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`, ''));
+  const [weighbridgeReadingKg, setWeighbridgeReadingKg] = useState<number>(() => blankForm().reading);
+  const [weighbridgeName, setWeighbridgeName] = useState(() => blankForm().wbName);
+  const [weighbridgeSlipNo, setWeighbridgeSlipNo] = useState(() => blankForm().wbSlip);
 
   const activeShipperParty = activeShipment
     ? parties.find(p => p.id === activeShipment.shipperId || p.name.toLowerCase() === (activeShipment.shipperName || '').toLowerCase())
     : undefined;
-  const [cargoWeightKg, setCargoWeightKg] = useState<number>(activeShipment?.grossWeight || demoSample(24900, 0));
-  const [packingWeightKg, setPackingWeightKg] = useState<number>(demoSample(580, 0));
+  const [cargoWeightKg, setCargoWeightKg] = useState<number>(() => blankForm().cargo);
+  const [packingWeightKg, setPackingWeightKg] = useState<number>(() => blankForm().packing);
   const [dunnageWeightKg, setDunnageWeightKg] = useState<number>(0);
-  const [signatoryName, setSignatoryName] = useState(activeShipperParty?.primaryContactName || '');
-  const [signatoryDesignation, setSignatoryDesignation] = useState(demoSample('Authorized Weighing Signatory', ''));
+  const [signatoryName, setSignatoryName] = useState(() => blankForm().signatory);
+  const [signatoryDesignation, setSignatoryDesignation] = useState(() => blankForm().designation);
+
+  const openCreateForm = () => {
+    const f = blankForm();
+    setSelectedShipmentId(f.shipmentId);
+    setContainerNumber(f.container);
+    setEquipmentType(f.equipment);
+    setMethod('METHOD_1');
+    setWeighbridgeReadingKg(f.reading);
+    setWeighbridgeName(f.wbName);
+    setWeighbridgeSlipNo(f.wbSlip);
+    setCargoWeightKg(f.cargo);
+    setPackingWeightKg(f.packing);
+    setDunnageWeightKg(0);
+    setSignatoryName(f.signatory);
+    setSignatoryDesignation(f.designation);
+    setShowCreateModal(true);
+  };
 
   const eqSpec = getEquipmentSpec(equipmentType);
   // Round 11 fix 1 (B2): the container's own record values win; otherwise the ISO table for its type.
@@ -99,7 +129,7 @@ export const VgmPage: React.FC = () => {
       setContainerNumber(cntr?.containerNumber || '');
       setEquipmentType(spec.type);
       setCargoWeightKg(shp.grossWeight || shp.netWeight || 0);
-      setWeighbridgeReadingKg((shp.grossWeight || 0) + resolveContainerLimits({ isoCode: spec.isoCode, equipmentType: spec.type, tareKg: (cntr as any)?.tareWeight }).tareKg);
+      // The weighbridge reading is a measured figure: it is never pre-filled from cargo + tare (B5)
       const sp = parties.find(p => p.id === shp.shipperId || p.name.toLowerCase() === (shp.shipperName || '').toLowerCase());
       if (sp?.primaryContactName) setSignatoryName(sp.primaryContactName);
     }
@@ -107,6 +137,10 @@ export const VgmPage: React.FC = () => {
 
   const handleSubmitVgm = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!selectedShipmentId) {
+      showToast('error', 'Select the Shipment', 'Choose the job this VGM belongs to.');
+      return;
+    }
     if (!containerCheck.isValid) {
       showToast('error', 'Invalid Container Number', containerCheck.message);
       return;
@@ -195,7 +229,7 @@ export const VgmPage: React.FC = () => {
         </div>
 
         <button
-          onClick={() => setShowCreateModal(true)}
+          onClick={openCreateForm}
           className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
         >
           <Plus className="w-4 h-4 stroke-[3]" />
@@ -421,7 +455,8 @@ export const VgmPage: React.FC = () => {
                 onChange={e => handleShipmentChange(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
-                {shipments.map(s => (
+                <option value="">— Select the job / shipment —</option>
+                {shipments.filter(s => !(s as any).deleted_at).map(s => (
                   <option key={s.id} value={s.id}>{s.id} — {s.shipperName}</option>
                 ))}
               </select>

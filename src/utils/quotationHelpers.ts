@@ -5,7 +5,6 @@ import {
   QuotationEquipmentRow,
   SalesQuotation,
 } from '../types/v4Types';
-import { MOCK_PORTS } from '../data/mockData';
 import { DEFAULT_FX_RATES } from '../lib/jobPnl';
 
 export { DEFAULT_FX_RATES };
@@ -55,14 +54,7 @@ export const QUOTE_CARRIERS = [
   'ZIM',
 ] as const;
 
-export const SEARCHABLE_UN_PORTS = [
-  ...MOCK_PORTS,
-  { code: 'INNSA', name: 'Nhava Sheva (NSICT/JNPT)', country: 'India', region: 'Maharashtra', terminals: ['NSICT', 'BMCT', 'GTI'] },
-  { code: 'INMAA', name: 'Chennai', country: 'India', region: 'India West', terminals: ['CITPL', 'CCT'] },
-  { code: 'MYPKG', name: 'Port Klang', country: 'Malaysia', region: 'Asia', terminals: ['Westports', 'Northport'] },
-  { code: 'LKCMB', name: 'Colombo', country: 'Sri Lanka', region: 'Asia', terminals: ['CICT', 'SAGT'] },
-].filter((port, idx, arr) => arr.findIndex(p => p.code === port.code) === idx);
-
+// Round 11c (C1): the port list is shared (src/lib/portList.ts); the quote form uses <PortSelect>.
 export function getCarrierDefaultFreeDays(carrier?: string): number {
   const c = (carrier || '').toLowerCase();
   if (c.includes('msc')) return 10;

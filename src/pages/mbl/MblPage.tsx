@@ -31,6 +31,7 @@ import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { buildTrackingUrl } from '../../lib/tenantPrintGate';
 import { RecordMblModal } from './RecordMblModal';
+import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { formatSystemTimestamp } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
 import { reconcileMblRecord } from '../../lib/iso6346';
@@ -46,6 +47,7 @@ export const MblPage: React.FC = () => {
 
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [reconcileMbl, setReconcileMbl] = useState<MBL | null>(null);
+  const [overrideAsk, setOverrideAsk] = useState<{ mbl: MBL; issues: string[] } | null>(null);
   const [ediMbl, setEdiMbl] = useState<MBL | null>(null);
   const [selectedMblForWa, setSelectedMblForWa] = useState<MBL | null>(null);
 
@@ -820,20 +822,8 @@ export const MblPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               if (!recModal.isReconciled) {
-                                if (currentUser?.role === 'super_admin') {
-                                  const reason = window.prompt(
-                                    `MBL ${reconcileMbl.mblNumber} has ${recModal.issues.length} reconciliation issue(s):\n- ${recModal.issues.join('\n- ')}\n\nEnter Director Override Reason (logged) to mark Originals Received, or Cancel:`
-                                  );
-                                  if (!reason || !reason.trim()) return;
-                                  updateMBL(reconcileMbl.id, { status: 'Originals Received', directorOverrideReason: reason.trim() } as any);
-                                  setReconcileMbl(null);
-                                  return;
-                                }
-                                showToast(
-                                  'error',
-                                  'Originals Received Blocked',
-                                  `${reconcileMbl.mblNumber} has ${recModal.issues.length} unresolved issue(s): ${recModal.issues[0]}`
-                                );
+                                // C11: in-app form (role checked, reason required and logged) instead of the browser prompt
+                                setOverrideAsk({ mbl: reconcileMbl, issues: recModal.issues });
                                 return;
                               }
                               updateMBL(reconcileMbl.id, { status: 'Originals Received' });
@@ -921,9 +911,26 @@ export const MblPage: React.FC = () => {
       )}
 
       {/* Record MBL Modal */}
-      <RecordMblModal
-        isOpen={isRecordModalOpen}
-        onClose={() => setIsRecordModalOpen(false)}
+      {isRecordModalOpen && (
+        <RecordMblModal
+          isOpen={isRecordModalOpen}
+          onClose={() => setIsRecordModalOpen(false)}
+        />
+      )}
+
+      {/* C11: Director override as an in-app form (role checked, reason logged) */}
+      <OverrideReasonDialog
+        open={!!overrideAsk}
+        title={overrideAsk ? `MBL ${overrideAsk.mbl.mblNumber} has ${overrideAsk.issues.length} reconciliation issue(s)` : ''}
+        issues={overrideAsk?.issues || []}
+        actionLabel="Mark Originals Received"
+        role={currentUser?.role}
+        onCancel={() => setOverrideAsk(null)}
+        onConfirm={reason => {
+          if (overrideAsk) updateMBL(overrideAsk.mbl.id, { status: 'Originals Received', directorOverrideReason: reason } as any);
+          setOverrideAsk(null);
+          setReconcileMbl(null);
+        }}
       />
 
       {/* WhatsApp Preview Modal for MBL */}

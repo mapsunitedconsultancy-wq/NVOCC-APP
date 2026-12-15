@@ -1,3 +1,4 @@
+import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { VendorBill, VendorBillLineItem } from '../../types';
@@ -196,7 +197,13 @@ export const PayablesPage: React.FC = () => {
   const jobMarginRows = shipments.map(shp => {
     const billsForJob = vendorBills.filter(b => b.shipmentId === shp.id && isApprovedVendorBill(b));
     const pnl = computeJobPnl(shp, invoices, vendorBills);
+    // C3: invoices that really exist for this job (the revenue side), not the planned figure
+    const jobInvoiceCount = invoices.filter(inv => inv.shipmentId === shp.id && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note').length;
+    const basis = marginBasis(pnl, jobInvoiceCount);
     return {
+      invoiceCount: jobInvoiceCount,
+      basis,
+      check: marginNeedsCheck(pnl),
       shipment: shp,
       billsCount: billsForJob.length,
       bookedCost: pnl.actualBilledCostINR,
@@ -474,10 +481,15 @@ export const PayablesPage: React.FC = () => {
                         ))}
                       </div>
                     </td>
-                    <td className="p-3 text-right text-[#F4EFE6]">{formatINR(row.rev)}</td>
+                    <td className="p-3 text-right text-[#F4EFE6]">
+                      {formatINR(row.rev)}
+                      <span className="block text-[9px] text-[#A8A299] font-sans">{row.invoiceCount > 0 ? `${row.invoiceCount} invoice${row.invoiceCount === 1 ? '' : 's'}` : 'Estimate (no invoice yet)'}</span>
+                    </td>
                     <td className="p-3 text-right text-rose-300">{formatINR(row.effectiveCost)}</td>
                     <td className={`p-3 text-right font-bold ${row.margin >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                       {formatINR(row.margin)} ({row.marginPct}%)
+                      <span className="block text-[9px] font-sans font-semibold text-[#A8A299]">{row.basis === 'Actual' ? 'Actual' : row.basis === 'Mixed' ? 'Part estimate' : 'Estimate'}</span>
+                      {row.check && <span className="block text-[9px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
                     </td>
                   </tr>
                 ))}

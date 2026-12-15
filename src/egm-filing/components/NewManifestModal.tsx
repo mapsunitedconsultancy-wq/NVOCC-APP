@@ -6,7 +6,8 @@ import { demoSample } from '../../lib/tenantWorkspace';
 import { formatDateDMY } from '../../utils/systemClock';
 import { sailedDateProblem } from '../../lib/manifestDocs';
 import { EgmLineSource, listVoyageCandidates } from '../utils/egmLines';
-import { listIndianPols, listOverseasPorts, formatPortLabel } from '../../lib/manifestPorts';
+import { PortSelect } from '../../components/common/PortSelect';
+import { portLabel } from '../../lib/portList';
 
 interface NewManifestModalProps {
   isOpen: boolean;
@@ -184,33 +185,11 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="text-[#A8A299] font-semibold block mb-1">Port of Loading (POL)</label>
-              <select
-                value={pol}
-                onChange={e => setPol(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
-              >
-                {!pol && <option value="">Select port…</option>}
-                {listIndianPols().map(p => (
-                  <option key={p.code} value={formatPortLabel(p.code)}>
-                    {formatPortLabel(p.code)}
-                  </option>
-                ))}
-              </select>
+              <PortSelect value={pol} onChange={pt => setPol(portLabel(pt))} kinds={['Seaport']} countries={['IN']} ariaLabel="Port of loading" />
             </div>
             <div>
               <label className="text-[#A8A299] font-semibold block mb-1">Port of Discharge (POD)</label>
-              <select
-                value={pod}
-                onChange={e => setPod(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
-              >
-                {!pod && <option value="">Select port…</option>}
-                {listOverseasPorts().map(p => (
-                  <option key={p.code} value={formatPortLabel(p.code)}>
-                    {formatPortLabel(p.code)}
-                  </option>
-                ))}
-              </select>
+              <PortSelect value={pod} onChange={pt => setPod(portLabel(pt))} kinds={['Seaport']} excludeCountries={['IN']} ariaLabel="Port of discharge" />
             </div>
           </div>
 
