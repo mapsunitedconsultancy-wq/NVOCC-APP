@@ -1,3 +1,4 @@
+import { priorityStripText } from '../../lib/portNames';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
@@ -526,7 +527,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>Today's Priority</span>
           </div>
-          <span className="text-[11px] text-[#A8A299] hidden sm:inline">• {(firmDetails as any).primaryPort ? `${(firmDetails as any).primaryPort} port queue & ` : ''}compliance checks</span>
+          <span className="text-[11px] text-[#A8A299] hidden sm:inline">• {priorityStripText((firmDetails as any).primaryPort)}</span>
         </div>
 
         <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
