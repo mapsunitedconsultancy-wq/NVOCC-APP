@@ -62,6 +62,8 @@ export const Header: React.FC<HeaderProps> = ({
     setUniversalSearch,
     shipments,
     approvalRequests,
+    activeView,
+    viewParam,
     setActiveView,
     setViewParam,
     logout
@@ -85,6 +87,28 @@ export const Header: React.FC<HeaderProps> = ({
   const searchRef = useRef<HTMLDivElement>(null);
   const roleRef = useRef<HTMLDivElement>(null);
   const accountRef = useRef<HTMLDivElement>(null);
+  const notifRef = useRef<HTMLDivElement>(null);
+
+  // Alerts panel: close it when the user opens another screen, presses Escape, or clicks anywhere outside it
+  useEffect(() => {
+    setShowNotifications(false);
+  }, [activeView, viewParam]);
+
+  useEffect(() => {
+    if (!showNotifications) return;
+    const onMouseDown = (e: MouseEvent) => {
+      if (notifRef.current && !notifRef.current.contains(e.target as Node)) setShowNotifications(false);
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setShowNotifications(false);
+    };
+    document.addEventListener('mousedown', onMouseDown);
+    document.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onMouseDown);
+      document.removeEventListener('keydown', onKeyDown);
+    };
+  }, [showNotifications]);
 
   // Close popups on click outside
   useEffect(() => {
@@ -287,7 +311,7 @@ export const Header: React.FC<HeaderProps> = ({
         )}
 
         {/* Notifications Alert Dropdown */}
-        <div className="relative">
+        <div className="relative" ref={notifRef}>
           <button
             onClick={() => setShowNotifications(!showNotifications)}
             className="p-2 rounded-lg text-[#A8A299] hover:text-[#F4EFE6] hover:bg-[#16263F] relative transition-colors"
