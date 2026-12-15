@@ -56,6 +56,8 @@ import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, 
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
+import { evaluateDoRelease } from '../lib/doRelease';
+import { isWipeConfirmed } from '../lib/wipeConfirm';
 import { buildSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
@@ -182,7 +184,8 @@ interface AppContextType {
   addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
   updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => void;
   deleteChargeMasterItem: (id: string) => void;
-  wipeDemoSeedData: () => void;
+  /** Clears the signed-in company's own sample/business records. Needs a typed confirmation and a Super Admin. */
+  wipeDemoSeedData: (confirmText?: string) => void;
   companySeal: string | null;
   setCompanySeal: (seal: string | null) => void;
 
@@ -279,8 +282,9 @@ interface AppContextType {
 
   // Delivery Orders, SRRs, Manifests
   deliveryOrders: DeliveryOrderItem[];
-  addDeliveryOrder: (doItem: DeliveryOrderItem) => void;
-  updateDeliveryOrder: (id: string, updates: Partial<DeliveryOrderItem>) => void;
+  /** Both return false when the release rules block the change (see src/lib/doRelease.ts). */
+  addDeliveryOrder: (doItem: DeliveryOrderItem) => boolean;
+  updateDeliveryOrder: (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }) => boolean;
   srrs: SpecialRateRequest[];
   addSrr: (srr: SpecialRateRequest) => void;
   updateSrr: (id: string, updates: Partial<SpecialRateRequest>) => void;
@@ -1726,15 +1730,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try { localStorage.setItem('maps_manifests', JSON.stringify(exportManifests)); } catch {}
   }, [exportManifests]);
 
-  const addDeliveryOrder = (doItem: DeliveryOrderItem) => {
+  // DO release rules live here (the data layer), so no screen can skip them by hiding or showing a button.
+  // A release without proof of HBL surrender / payment is a waiver: Finance or Super Admin only, always audit-logged.
+  const guardDoRelease = (
+    doItem: DeliveryOrderItem,
+    previous: DeliveryOrderItem | undefined,
+    approvedByRequest?: boolean
+  ): boolean => {
+    const check = evaluateDoRelease({
+      role: currentUser.role,
+      doItem,
+      previous,
+      hbls,
+      invoices,
+      approvedByRequest,
+    });
+    if (!check.isRelease || check.waivedGates.length === 0) return true;
+    if (!check.allowed) {
+      addAuditLog(
+        'DO_RELEASE_BLOCKED',
+        'Delivery Order',
+        doItem.doNumber,
+        `${currentUser.name} (${currentUser.role}) tried to release DO ${doItem.doNumber} without proof of: ${check.waivedGates.join(', ')}. Blocked: only Finance or Super Admin can waive.`
+      );
+      showToast('error', 'DO Release Blocked', check.reason || 'Only Finance or a Super Admin can waive the DO release gates.');
+      return false;
+    }
+    addAuditLog(
+      'DO_RELEASE_WAIVER',
+      'Delivery Order',
+      doItem.doNumber,
+      `DO ${doItem.doNumber} released by ${currentUser.name} (${currentUser.role}) without proof of: ${check.waivedGates.join(', ')}.`
+    );
+    return true;
+  };
+
+  const addDeliveryOrder = (doItem: DeliveryOrderItem): boolean => {
+    if (!guardDoRelease(doItem, undefined)) return false;
     setDeliveryOrders(prev => [doItem, ...prev]);
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
     showToast('success', `DO ${doItem.doNumber} Issued`, 'Delivery Order ready for CFS release.');
+    return true;
   };
 
-  const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>) => {
+  const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
+    const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
+    if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
     setDeliveryOrders(prev => prev.map(d => d.id === id || d.doNumber === id ? { ...d, ...updates } : d));
     showToast('info', `DO Updated`, 'Delivery Order updated.');
+    return true;
   };
 
   const addSrr = (srr: SpecialRateRequest) => {
@@ -2012,7 +2056,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { try { localStorage.setItem('maps_docs', JSON.stringify(documents)); } catch {} }, [documents]);
   useEffect(() => { try { localStorage.setItem('maps_comms', JSON.stringify(communications)); } catch {} }, [communications]);
 
-  const wipeDemoSeedData = () => {
+  const wipeDemoSeedData = (confirmText?: string) => {
+    // Checked here as well as on the Settings screen: only a Super Admin who typed the confirm word can wipe,
+    // and it only ever clears this company's own workspace (no other company's data is reachable from here).
+    if (currentUser.role !== 'super_admin') {
+      addAuditLog('Blocked Data Wipe', 'Platform', 'TENANT', `${currentUser.name} (${currentUser.role}) tried to wipe company data. Only a Super Admin can do this.`);
+      showToast('error', 'Super Admin Only', 'Only a Super Admin can wipe the company data.');
+      return;
+    }
+    const companyName = firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName || '';
+    if (!isWipeConfirmed(confirmText, companyName)) {
+      showToast('error', 'Confirmation Needed', 'Type WIPE (or your company name) to confirm. Nothing was deleted.');
+      return;
+    }
     setShipments([]);
     setHbls([]);
     setMbls([]);
@@ -2042,7 +2098,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cnNextSeq: 1,
       quoteNextSeq: 1,
     }));
-    addAuditLog('Wiped Demo Seed Data', 'Platform', 'TENANT', 'Cleared sample/demo records, mock parties, demo users & October mock logs for clean production launch');
+    addAuditLog('Wiped Demo Seed Data', 'Platform', 'TENANT', `Wiped by ${currentUser.name} (${currentUser.role}): cleared sample/demo records, mock parties, demo users & October mock logs for clean production launch`);
     showToast('success', 'Production Tenant Cleaned', 'All demo seed shipments, invoices, parties, demo users, and mock logs cleared.');
   };
 

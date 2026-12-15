@@ -333,7 +333,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       securityDepositINR
     };
 
-    addDeliveryOrder(newDo);
+    // The data layer re-checks the release rules (Finance / Super Admin only for a waiver) and logs it
+    if (!addDeliveryOrder(newDo)) return;
     showToast('success', `Delivery Order ${finalDoNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
     onClose();
     // Open immediately in PrintModal so user can download PDF

@@ -1,6 +1,7 @@
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
+import { isWipeConfirmed } from '../../lib/wipeConfirm';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
@@ -179,9 +180,7 @@ export const SettingsPage: React.FC = () => {
   const [wipeConfirmOpen, setWipeConfirmOpen] = useState(false);
   const [wipeConfirmText, setWipeConfirmText] = useState('');
   const wipeCompanyName = (firmDetails.tradeName || firmDetails.legalName || '').trim();
-  const wipeConfirmMatches =
-    wipeConfirmText.trim().toUpperCase() === 'WIPE' ||
-    (wipeCompanyName !== '' && wipeConfirmText.trim().toLowerCase() === wipeCompanyName.toLowerCase());
+  const wipeConfirmMatches = isWipeConfirmed(wipeConfirmText, wipeCompanyName);
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
@@ -1674,7 +1673,7 @@ export const SettingsPage: React.FC = () => {
                     <button
                       type="button"
                       disabled={!wipeConfirmMatches}
-                      onClick={() => { wipeDemoSeedData(); setWipeConfirmOpen(false); setWipeConfirmText(''); }}
+                      onClick={() => { wipeDemoSeedData(wipeConfirmText); setWipeConfirmOpen(false); setWipeConfirmText(''); }}
                       className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs"
                     >
                       Confirm Wipe
