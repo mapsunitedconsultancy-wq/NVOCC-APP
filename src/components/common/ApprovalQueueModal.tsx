@@ -1,6 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ApprovalRequest } from '../../types/v4Types';
+import { suggestPassword } from '../../lib/userAdmin';
+import { PasswordRevealModal } from './PasswordRevealModal';
 import {
   ShieldAlert,
   CheckCircle2,
@@ -22,9 +24,11 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { approvalRequests, decideApprovalRequest, currentUser, showToast } = useApp();
+  const { approvalRequests, decideApprovalRequest, approveUserRequest, rejectUserRequest, currentUser, showToast } = useApp();
 
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
+  const [userPw, setUserPw] = useState<Record<string, string>>({});
+  const [revealPw, setRevealPw] = useState<{ email: string; password: string } | null>(null);
   const [filterRole, setFilterRole] = useState<'ALL' | 'MINE'>('MINE');
 
   if (!isOpen) return null;
@@ -48,6 +52,24 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
     }
     const notes = decisionNotes[req.id] || (status === 'Approved' ? 'Authorized per policy' : 'Rejected due to credit/pricing parameters');
     decideApprovalRequest(req.id, status, notes);
+  };
+
+  const handleUserRequest = async (req: ApprovalRequest, status: 'Approved' | 'Rejected') => {
+    if (currentUser.role !== 'super_admin') {
+      showToast('error', 'Super Admin Only', 'Only a Super Admin can decide a new-user request.');
+      return;
+    }
+    if (status === 'Rejected') {
+      rejectUserRequest(req.id, decisionNotes[req.id] || 'Rejected by Super Admin.');
+      return;
+    }
+    const res = await approveUserRequest(req.id, userPw[req.id] || '');
+    if (res.ok) {
+      setUserPw(prev => ({ ...prev, [req.id]: '' }));
+      if (res.loginCreated && res.password) {
+        setRevealPw({ email: req.requestedUser?.email || '', password: res.password });
+      }
+    }
   };
 
   return (
@@ -151,7 +173,43 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                 </p>
               </div>
 
-              {req.status === 'Pending' ? (
+              {req.status === 'Pending' && req.entityType === 'USER_REQUEST' ? (
+                <div className="pt-2 flex flex-col gap-2">
+                  <span className="text-[11px] text-[#A8A299]">Approving creates the login and sets this password (shown once). Only a Super Admin can decide.</span>
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="flex-1 flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Set password (min 8 characters)"
+                        value={userPw[req.id] || ''}
+                        onChange={e => setUserPw({ ...userPw, [req.id]: e.target.value })}
+                        className="flex-1 bg-[#0A1628] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] font-mono placeholder-[#6E6A64]"
+                      />
+                      <button
+                        onClick={() => setUserPw({ ...userPw, [req.id]: suggestPassword(12) })}
+                        className="px-2.5 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[10px] text-[#A8A299] hover:text-[#F4EFE6] font-semibold"
+                      >
+                        Generate
+                      </button>
+                    </div>
+                    <div className="flex items-center gap-2 self-end sm:self-auto">
+                      <button
+                        onClick={() => handleUserRequest(req, 'Rejected')}
+                        className="px-3.5 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold text-xs transition-colors"
+                      >
+                        Reject
+                      </button>
+                      <button
+                        onClick={() => handleUserRequest(req, 'Approved')}
+                        disabled={currentUser.role !== 'super_admin'}
+                        className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
+                      >
+                        Approve &amp; Create Login
+                      </button>
+                    </div>
+                  </div>
+                </div>
+              ) : req.status === 'Pending' ? (
                 <div className="pt-2 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                   <input
                     type="text"
@@ -201,6 +259,14 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
           </button>
         </div>
       </div>
+
+      <PasswordRevealModal
+        isOpen={!!revealPw}
+        onClose={() => setRevealPw(null)}
+        email={revealPw?.email || ''}
+        password={revealPw?.password || ''}
+        heading="Login Created"
+      />
     </div>
   );
 };

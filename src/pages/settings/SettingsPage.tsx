@@ -10,6 +10,8 @@ import { getCurrentFinancialYear } from '../../utils/systemClock';
 import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbox } from '../../utils/validators';
 import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
+import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
+import { canManageUsers, canRequestNewUser, suggestPassword } from '../../lib/userAdmin';
 import {
   uploadBrandingAsset,
   removeBrandingAsset,
@@ -47,8 +49,15 @@ export const SettingsPage: React.FC = () => {
     addChargeMasterItem,
     updateChargeMasterItem,
     users,
-    addUser,
-    updateUser,
+    createUserWithLogin,
+    resetUserPassword,
+    changeUserRole,
+    changeUserBranch,
+    setUserActive,
+    requestNewUser,
+    approveUserRequest,
+    rejectUserRequest,
+    approvalRequests,
     wipeDemoSeedData,
   } = useApp();
 
@@ -88,12 +97,83 @@ export const SettingsPage: React.FC = () => {
   const [cExportZeroRated, setCExportZeroRated] = useState(false);
   const [cCategory, setCCategory] = useState<ChargeMasterItem['category']>('THC');
 
-  // TS10: User management state
+  // TS10 / Round 11a: User management state
   const [uName, setUName] = useState('');
   const [uEmail, setUEmail] = useState('');
+  const [uPhone, setUPhone] = useState('');
   const [uRole, setURole] = useState<AppUser['role']>('operations');
-  const [uBranch, setUBranch] = useState('Gandhidham HO');
+  const [uBranch, setUBranch] = useState(isNewTenantWorkspace() ? 'Head Office' : 'Gandhidham HO');
   const [uTitle, setUTitle] = useState('');
+  const [uPassword, setUPassword] = useState('');
+  const [uBusy, setUBusy] = useState(false);
+  // One-time password reveal (login created / reset)
+  const [revealPw, setRevealPw] = useState<{ email: string; password: string; heading: string } | null>(null);
+  // Per-row password reset drafts { [userId]: newPassword }
+  const [resetDraft, setResetDraft] = useState<Record<string, string>>({});
+  // USER_REQUEST approval drafts { [requestId]: password }
+  const [approveDraft, setApproveDraft] = useState<Record<string, string>>({});
+  const [rejectDraft, setRejectDraft] = useState<Record<string, string>>({});
+  const isSuperAdmin = canManageUsers(currentUser.role);
+  const canRequest = canRequestNewUser(currentUser.role);
+  const pendingUserRequests = approvalRequests.filter(r => r.entityType === 'USER_REQUEST' && r.status === 'Pending');
+
+  const resetUserForm = () => {
+    setUName(''); setUEmail(''); setUPhone(''); setUTitle(''); setUPassword('');
+    setURole('operations');
+  };
+
+  const submitAddUser = async () => {
+    if (uBusy) return;
+    setUBusy(true);
+    try {
+      const form = {
+        name: uName.trim(),
+        email: uEmail.trim().toLowerCase(),
+        phone: uPhone.trim(),
+        role: uRole,
+        branch: uBranch.trim(),
+        title: uTitle.trim(),
+        password: uPassword,
+      };
+      if (isSuperAdmin) {
+        const res = await createUserWithLogin(form);
+        if (res.ok && res.loginCreated && res.password) {
+          setRevealPw({ email: form.email, password: res.password, heading: 'Login Created' });
+        }
+        if (res.ok) resetUserForm();
+      } else if (canRequest) {
+        const res = requestNewUser(form);
+        if (res.ok) {
+          resetUserForm();
+          showToast('success', 'Request Sent', 'Your new-user request was sent to the Approvals screen.');
+        }
+      }
+    } finally {
+      setUBusy(false);
+    }
+  };
+
+  const submitResetPassword = async (userId: string) => {
+    const pw = resetDraft[userId] || '';
+    const res = await resetUserPassword(userId, pw);
+    if (res.ok) {
+      const target = users.find(u => u.id === userId);
+      setResetDraft(prev => ({ ...prev, [userId]: '' }));
+      if (res.password) setRevealPw({ email: target?.email || '', password: res.password, heading: 'Password Reset' });
+    }
+  };
+
+  const approveRequest = async (requestId: string) => {
+    const pw = approveDraft[requestId] || '';
+    const req = pendingUserRequests.find(r => r.id === requestId);
+    const res = await approveUserRequest(requestId, pw);
+    if (res.ok) {
+      setApproveDraft(prev => ({ ...prev, [requestId]: '' }));
+      if (res.loginCreated && res.password) {
+        setRevealPw({ email: req?.requestedUser?.email || '', password: res.password, heading: 'Login Created' });
+      }
+    }
+  };
 
   // Keep Settings previews synced with AppContext / Supabase hydration
   useEffect(() => {
@@ -1353,48 +1433,97 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6] block">Operator Users &amp; RBAC Role Assignments</span>
-              <span className="text-[11px] text-[#A8A299]">Only Super Admin can invite operators or modify RBAC access roles</span>
+              <span className="font-bold text-sm text-[#F4EFE6] block">Users, Roles &amp; Logins</span>
+              <span className="text-[11px] text-[#A8A299]">
+                {isSuperAdmin
+                  ? 'Add a user to create a real login for this company. Change roles or branches, reset passwords, and deactivate users.'
+                  : canRequest
+                  ? 'Request a new user — a Super Admin approves and sets the password on the Approvals screen.'
+                  : 'Only staff users can request new users; Super Admins manage logins.'}
+              </span>
             </div>
           </div>
 
-          <form
-            onSubmit={e => {
-              e.preventDefault();
-              if (!uName.trim() || !uEmail.trim()) {
-                showToast('error', 'Missing User Details', 'Name and email are required.');
-                return;
-              }
-              addUser({
-                name: uName.trim(),
-                email: uEmail.trim().toLowerCase(),
-                phone: '',
-                role: uRole,
-                department: uRole.toUpperCase(),
-                branch: uBranch.trim(),
-                title: uTitle.trim() || uRole.replace('_', ' ').toUpperCase(),
-                status: 'active'
-              });
-              setUName('');
-              setUEmail('');
-              setUTitle('');
-            }}
-            className="grid grid-cols-1 sm:grid-cols-6 gap-2 p-3 rounded-xl bg-[#16263F] border border-[#26395A] items-end"
-          >
-            <input type="text" required placeholder="Full Name" value={uName} onChange={e => setUName(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
-            <input type="email" required placeholder="Work Email" value={uEmail} onChange={e => setUEmail(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
-            <select value={uRole} onChange={e => setURole(e.target.value as any)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
-              <option value="operations">Operations</option>
-              <option value="documentation">Documentation</option>
-              <option value="finance">Finance</option>
-              <option value="accounts">Accounts</option>
-              <option value="sales">Sales</option>
-              <option value="super_admin">Super Admin</option>
-            </select>
-            <input type="text" placeholder="Branch (e.g. Head Office)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
-            <input type="text" placeholder="Title" value={uTitle} onChange={e => setUTitle(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
-            <button type="submit" className="px-3 py-2 rounded bg-[#E88B2A] text-[#0A1628] font-bold">+ Add User</button>
-          </form>
+          {(isSuperAdmin || canRequest) && (
+            <form
+              onSubmit={e => { e.preventDefault(); submitAddUser(); }}
+              className="grid grid-cols-1 sm:grid-cols-6 gap-2 p-3 rounded-xl bg-[#16263F] border border-[#26395A] items-end"
+            >
+              <input type="text" required placeholder="Full Name" value={uName} onChange={e => setUName(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              <input type="email" required placeholder="Work Email" value={uEmail} onChange={e => setUEmail(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              <input type="tel" placeholder="Contact Number (optional)" value={uPhone} onChange={e => setUPhone(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              <select value={uRole} onChange={e => setURole(e.target.value as any)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
+                <option value="operations">Operations</option>
+                <option value="finance">Finance</option>
+                <option value="sales">Sales</option>
+                <option value="customer">Customer</option>
+                <option value="super_admin">Super Admin</option>
+              </select>
+              <input type="text" required placeholder="Branch (e.g. Head Office)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              <input type="text" placeholder="Title (optional)" value={uTitle} onChange={e => setUTitle(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+              {isSuperAdmin && (
+                <div className="sm:col-span-5 flex gap-2 items-center">
+                  <input
+                    type="text"
+                    required
+                    placeholder="Password (min 8 chars) — shown once after save"
+                    value={uPassword}
+                    onChange={e => setUPassword(e.target.value)}
+                    className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6] font-mono"
+                  />
+                  <button type="button" onClick={() => setUPassword(suggestPassword(12))} className="px-3 py-2 rounded bg-[#0F1D33] border border-[#26395A] text-[#A8A299] text-xs font-semibold hover:text-[#F4EFE6] whitespace-nowrap">
+                    Generate
+                  </button>
+                </div>
+              )}
+              <button type="submit" disabled={uBusy} className="px-3 py-2 rounded bg-[#E88B2A] text-[#0A1628] font-bold disabled:opacity-60 whitespace-nowrap">
+                {uBusy ? 'Working…' : isSuperAdmin ? '+ Add User' : 'Request New User'}
+              </button>
+            </form>
+          )}
+
+          {/* Pending new-user requests (Super Admin acts on them here or on the Approvals screen) */}
+          {isSuperAdmin && pendingUserRequests.length > 0 && (
+            <div className="border border-amber-800/60 bg-amber-950/20 rounded-xl p-3 space-y-3">
+              <span className="text-[11px] font-bold text-amber-300 uppercase tracking-wider">Pending New User Requests ({pendingUserRequests.length})</span>
+              {pendingUserRequests.map(req => (
+                <div key={req.id} className="p-3 rounded-lg bg-[#0F1D33] border border-[#26395A] space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                    <div>
+                      <span className="font-bold text-[#F4EFE6]">{req.requestedUser?.name}</span>
+                      <span className="font-mono text-[#A8A299] ml-2">{req.requestedUser?.email}</span>
+                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono text-[#E88B2A] bg-[#0A1628] border border-[#26395A]">{req.requestedUser?.role}</span>
+                      <span className="ml-1 text-[10px] text-[#A8A299]">{req.requestedUser?.branch || 'Head Office'}</span>
+                    </div>
+                    <span className="text-[10px] text-[#A8A299]">by {req.requestedBy}</span>
+                  </div>
+                  <div className="flex flex-col sm:flex-row gap-2">
+                    <div className="flex-1 flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Set password (min 8) — shown once"
+                        value={approveDraft[req.id] || ''}
+                        onChange={e => setApproveDraft(prev => ({ ...prev, [req.id]: e.target.value }))}
+                        className="flex-1 bg-[#0A1628] border border-[#26395A] rounded px-2 py-1.5 text-xs text-[#F4EFE6] font-mono"
+                      />
+                      <button type="button" onClick={() => setApproveDraft(prev => ({ ...prev, [req.id]: suggestPassword(12) }))} className="px-2 py-1 rounded bg-[#16263F] border border-[#26395A] text-[10px] text-[#A8A299] hover:text-[#F4EFE6]">Gen</button>
+                      <button type="button" onClick={() => approveRequest(req.id)} className="px-3 py-1.5 rounded bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-500">Approve</button>
+                    </div>
+                    <div className="flex gap-2">
+                      <input
+                        type="text"
+                        placeholder="Reject reason"
+                        value={rejectDraft[req.id] || ''}
+                        onChange={e => setRejectDraft(prev => ({ ...prev, [req.id]: e.target.value }))}
+                        className="bg-[#0A1628] border border-[#26395A] rounded px-2 py-1.5 text-xs text-[#F4EFE6]"
+                      />
+                      <button type="button" onClick={() => { rejectUserRequest(req.id, rejectDraft[req.id] || ''); setRejectDraft(prev => ({ ...prev, [req.id]: '' })); }} className="px-3 py-1.5 rounded bg-rose-950 border border-rose-800 text-rose-300 text-xs font-bold hover:bg-rose-900">Reject</button>
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="border border-[#26395A] rounded-xl overflow-x-auto">
             <table className="w-full text-left text-xs">
@@ -1404,43 +1533,67 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5">Email</th>
                   <th className="p-2.5">Assigned Role</th>
                   <th className="p-2.5">Branch</th>
+                  {isSuperAdmin && <th className="p-2.5">Reset Password</th>}
                   <th className="p-2.5 text-right">Status</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
                 {users.map(u => (
                   <tr key={u.id} className="hover:bg-[#16263F]/40">
-                    <td className="p-2.5 font-semibold text-[#F4EFE6]">{u.name}</td>
+                    <td className="p-2.5 font-semibold text-[#F4EFE6]">{u.name}{u.id === currentUser.id && <span className="ml-1 text-[9px] text-[#A8A299]">(you)</span>}</td>
                     <td className="p-2.5 font-mono text-[#A8A299]">{u.email}</td>
                     <td className="p-2.5">
                       <select
                         value={u.role}
-                        disabled={currentUser.role !== 'super_admin'}
-                        onChange={e => updateUser(u.id, { role: e.target.value as any })}
+                        disabled={!isSuperAdmin}
+                        onChange={e => changeUserRole(u.id, e.target.value as any)}
                         className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-[#E88B2A] disabled:opacity-60"
                       >
                         <option value="super_admin">super_admin</option>
                         <option value="operations">operations</option>
-                        <option value="documentation">documentation</option>
                         <option value="finance">finance</option>
-                        <option value="accounts">accounts</option>
                         <option value="sales">sales</option>
                         <option value="customer">customer</option>
                       </select>
                     </td>
-                    <td className="p-2.5 text-[#A8A299]">{u.branch || 'Head Office'}</td>
+                    <td className="p-2.5 text-[#A8A299]">
+                      {isSuperAdmin ? (
+                        <input
+                          type="text"
+                          defaultValue={u.branch || 'Head Office'}
+                          onBlur={e => { const v = e.target.value.trim(); if (v && v !== (u.branch || 'Head Office')) changeUserBranch(u.id, v); }}
+                          className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6] w-32"
+                        />
+                      ) : (u.branch || 'Head Office')}
+                    </td>
+                    {isSuperAdmin && (
+                      <td className="p-2.5">
+                        <div className="flex gap-1.5 items-center">
+                          <input
+                            type="text"
+                            placeholder="New password"
+                            value={resetDraft[u.id] || ''}
+                            onChange={e => setResetDraft(prev => ({ ...prev, [u.id]: e.target.value }))}
+                            className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6] font-mono w-28"
+                          />
+                          <button type="button" onClick={() => submitResetPassword(u.id)} className="px-2 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[10px] text-[#A8A299] hover:text-[#F4EFE6] font-semibold whitespace-nowrap">
+                            Reset
+                          </button>
+                        </div>
+                      </td>
+                    )}
                     <td className="p-2.5 text-right">
                       <button
                         type="button"
-                        disabled={currentUser.role !== 'super_admin' || u.id === currentUser.id}
-                        onClick={() => updateUser(u.id, { status: u.status === 'active' ? 'inactive' : 'active' })}
+                        disabled={!isSuperAdmin}
+                        onClick={() => setUserActive(u.id, u.status !== 'active')}
                         className={`px-2 py-0.5 rounded text-[10px] font-bold border ${
                           u.status === 'active'
                             ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
                             : 'bg-rose-950 text-rose-300 border-rose-800'
                         } disabled:opacity-60`}
                       >
-                        {u.status === 'active' ? 'Active' : 'Suspended'}
+                        {u.status === 'active' ? 'Active' : 'Deactivated'}
                       </button>
                     </td>
                   </tr>
@@ -1823,6 +1976,14 @@ export const SettingsPage: React.FC = () => {
           </div>
         </div>
       )}
+
+      <PasswordRevealModal
+        isOpen={!!revealPw}
+        onClose={() => setRevealPw(null)}
+        email={revealPw?.email || ''}
+        password={revealPw?.password || ''}
+        heading={revealPw?.heading || 'Login Created'}
+      />
     </div>
   );
 };
