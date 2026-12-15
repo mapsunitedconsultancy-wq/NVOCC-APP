@@ -55,7 +55,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, currentUser, hbls, invoices, addAuditLog } = useApp();
+  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog } = useApp();
 
   const initialShipment = shipments.find(s => s.id === preSelectedShipmentId) || shipments[0];
 
@@ -295,6 +295,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     }
 
     // A blank DO number is taken from the company's own numbering series
+    if (!doNumber.trim() && !ensureNumberingPrefix()) return;
     const finalDoNumber = doNumber.trim() || allocateNextDocNumber('DO');
     const newDo: DeliveryOrderItem = {
       id: `do-${Date.now()}`,

@@ -42,6 +42,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     firmDetails,
     numberingConfig,
     allocateNextDocNumber,
+    ensureNumberingPrefix,
     addAuditLog,
     setActivePrintDoc,
     showToast
@@ -88,8 +89,10 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [selectedDestAgentId, setSelectedDestAgentId] = useState<string>(shipment?.agentId || '');
 
   // Industry B/L Numbering Preview (B-7)
+  // A company with no numbering prefix yet gets an empty number box; it is asked for the prefix when it saves.
+  const hasHblPrefix = Boolean((numberingConfig.hblPrefix || '').trim());
   const [hblNumber, setHblNumber] = useState(() =>
-    generateIndustryHblNumber({
+    !hasHblPrefix ? '' : generateIndustryHblNumber({
       prefix: numberingConfig.hblPrefix,
       polCode: shipment?.polCode || demoSample('INMUN', ''),
       fpodCode: shipment?.fpodCode || shipment?.podCode || demoSample('DEHAM', ''),
@@ -227,7 +230,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setFreeDaysQty(selected.freeDaysQty ?? demoSample(14, 0));
       setFreeDaysType(selected.freeDaysType || 'DETENTION_AT_DESTINATION');
       setHblNumber(
-        generateIndustryHblNumber({
+        !hasHblPrefix ? '' : generateIndustryHblNumber({
           prefix: numberingConfig.hblPrefix,
           polCode: selected.polCode || demoSample('INMUN', ''),
           fpodCode: selected.fpodCode || selected.podCode || demoSample('DEHAM', ''),
@@ -390,6 +393,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       );
       if (!okCross) return;
     }
+
+    // New company with no numbering prefix yet: ask for it now
+    if (!hblNumber.trim() && !ensureNumberingPrefix()) return;
 
     // Consume sequence number from configurable numbering engine
     const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
@@ -562,6 +568,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                 <input
                   type="text"
                   value={hblNumber}
+                  placeholder="Prefix asked on save"
                   onChange={e => setHblNumber(e.target.value.toUpperCase())}
                   className="bg-[#0F1D33] border border-[#E88B2A]/60 rounded px-2.5 py-1 text-[#E88B2A] font-bold w-48"
                 />
@@ -1055,7 +1062,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
             <div className="p-4 bg-[#16263F] rounded-xl border border-[#26395A] space-y-2.5">
               <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
                 <div>
-                  <span className="font-mono text-base font-bold text-[#E88B2A]">{hblNumber}</span>
+                  <span className="font-mono text-base font-bold text-[#E88B2A]">{hblNumber || 'Number assigned on save'}</span>
                   <span className="text-[10px] text-[#A8A299] block">Parent MBL: {parentMblNumber} • Slot Operator: {slotOperatorName || 'Direct'}</span>
                 </div>
                 <span className="text-emerald-400 font-semibold flex items-center gap-1 text-xs">

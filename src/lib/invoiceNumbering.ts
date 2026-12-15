@@ -27,6 +27,56 @@ export function derivePrefixFromName(name?: string): string {
   return words.map(w => w[0]).join('').slice(0, 4);
 }
 
+/** The MAPS demo defaults. A new company must never start on these. */
+const DEMO_PREFIX_DEFAULTS = { hbl: 'MAPS', invoice: 'MAPS', quote: 'MAPS', doc: 'LANDO' };
+const DEMO_SEQ_DEFAULTS = { hbl: 125, quote: 305, doc: 3632035 };
+
+/**
+ * Round 10: makes sure a NEW company's numbering config never carries MAPS / LANDO.
+ * - A prefix that is empty, or still the demo default (MAPS / LANDO), becomes the company's own prefix
+ *   made from its name/code, or stays blank when the company has none (the app then asks for it the first
+ *   time a number is needed).
+ * - A prefix the user typed themselves (userSet) is never replaced.
+ * - Counters still at the demo starting numbers (125 / 305 / 3632035) restart at 1.
+ */
+export function normalizeNumberingForNewCompany<T extends {
+  hblPrefix: string; invoicePrefix: string; quotePrefix: string; doPrefix: string;
+  hblNextSeq: number; quoteNextSeq: number; doNextSeq: number;
+}>(config: T, ownPrefix: string, userSet: boolean): T {
+  const own = (ownPrefix || '').trim().toUpperCase();
+  const fix = (v: string, demoDefault: string) => {
+    const cur = (v || '').trim();
+    if (!cur) return own;
+    if (!userSet && cur.toUpperCase() === demoDefault) return own;
+    return v;
+  };
+  const doOwn = own ? `${own}DO` : '';
+  const curDo = (config.doPrefix || '').trim();
+  const nextDo = !curDo || (!userSet && curDo.toUpperCase() === DEMO_PREFIX_DEFAULTS.doc) ? doOwn : config.doPrefix;
+  const resetSeq = (cur: number, demoStart: number) => (!userSet && cur === demoStart ? 1 : cur);
+  return {
+    ...config,
+    hblPrefix: fix(config.hblPrefix, DEMO_PREFIX_DEFAULTS.hbl),
+    invoicePrefix: fix(config.invoicePrefix, DEMO_PREFIX_DEFAULTS.invoice),
+    quotePrefix: fix(config.quotePrefix, DEMO_PREFIX_DEFAULTS.quote),
+    doPrefix: nextDo,
+    hblNextSeq: resetSeq(config.hblNextSeq, DEMO_SEQ_DEFAULTS.hbl),
+    quoteNextSeq: resetSeq(config.quoteNextSeq, DEMO_SEQ_DEFAULTS.quote),
+    doNextSeq: resetSeq(config.doNextSeq, DEMO_SEQ_DEFAULTS.doc),
+  };
+}
+
+/** True when this company still has no prefix of its own for one of the four series. */
+export function numberingPrefixMissing(config: { hblPrefix: string; invoicePrefix: string; quotePrefix: string; doPrefix: string }): boolean {
+  return ![config.hblPrefix, config.invoicePrefix, config.quotePrefix, config.doPrefix].every(v => (v || '').trim());
+}
+
+/** Turns what the user typed into a safe prefix (2–6 letters/numbers) or '' when it is not usable. */
+export function cleanTypedPrefix(raw: string | null | undefined): string {
+  const v = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
+  return v.length >= 2 ? v : '';
+}
+
 export function buildSeriesNumber(prefix: string, fy: string, seq: number, isCreditNote: boolean): string {
   return `${seriesPrefix(prefix)}/${fy}/${isCreditNote ? 'CN/' : ''}${String(seq).padStart(4, '0')}`;
 }

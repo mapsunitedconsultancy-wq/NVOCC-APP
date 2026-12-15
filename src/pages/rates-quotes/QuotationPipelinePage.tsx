@@ -95,6 +95,7 @@ export const QuotationPipelinePage: React.FC = () => {
     users,
     firmDetails,
     allocateNextDocNumber,
+    ensureNumberingPrefix,
     addDgShipment,
     openBookingFromQuote,
     approvalRequests,
@@ -496,6 +497,7 @@ export const QuotationPipelinePage: React.FC = () => {
       equipmentRows.reduce((sum, r) => sum + (Number(r.qty) || 0), 0)
     );
     const primaryEq = equipmentRows[0]?.containerType || "40'HC";
+    if (!ensureNumberingPrefix()) return;
     const allocatedQuoteNumber = allocateNextDocNumber('QUOTE');
     const polDisplay = resolvePortLabel(polCode);
     const podDisplay = resolvePortLabel(podCode);

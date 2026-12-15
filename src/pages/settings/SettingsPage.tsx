@@ -53,6 +53,8 @@ export const SettingsPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
   const [numForm, setNumForm] = useState(numberingConfig);
+  // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
+  useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
   const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
   const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
   const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
@@ -1489,6 +1491,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={6}
                     value={numForm.hblPrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, hblPrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#E88B2A] font-bold"
                   />
@@ -1505,7 +1508,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'DOC'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'DOC'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
+                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'PREFIX'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'PREFIX'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
               </p>
             </div>
 
@@ -1519,6 +1522,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={10}
                     value={numForm.invoicePrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, invoicePrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-emerald-400 font-bold"
                   />
@@ -1535,7 +1539,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Invoice: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
+                Invoice: {(numForm.invoicePrefix || 'PREFIX').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'PREFIX').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
               </p>
               <label className="flex items-center gap-2 font-sans text-[11px] text-[#A8A299] cursor-pointer pt-1">
                 <input
@@ -1557,6 +1561,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={8}
                     value={numForm.quotePrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, quotePrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-sky-400 font-bold"
                   />
@@ -1579,6 +1584,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={8}
                     value={numForm.doPrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, doPrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
                   />

@@ -56,7 +56,7 @@ import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, 
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
-import { buildSeriesNumber, derivePrefixFromName, nextSeriesSeq, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
+import { buildSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -395,6 +395,8 @@ interface AppContextType {
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
   allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
+  ensureNumberingPrefix: () => boolean;
   peekNextDocNumber: (docType: 'INVOICE' | 'CN') => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
@@ -1438,7 +1440,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               if (Array.isArray(snap.sailings) && snap.sailings.length > 0) setSailings(snap.sailings);
               if (Array.isArray(snap.documents) && snap.documents.length > 0) setDocuments(snap.documents);
               if (Array.isArray(snap.chargeMaster) && snap.chargeMaster.length > 0) setChargeMaster(snap.chargeMaster);
-              if (snap.numberingConfig) setNumberingConfig(prev => ({ ...prev, ...snap.numberingConfig }));
+              if (snap.numberingConfig) {
+                setNumberingConfig(prev => {
+                  const merged = { ...prev, ...snap.numberingConfig };
+                  return NEW_TENANT
+                    ? normalizeNumberingForNewCompany(merged, derivePrefixFromName(firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName), readPrefixUserSet())
+                    : merged;
+                });
+              }
             })
             .catch(() => {});
         } else {
@@ -2556,6 +2565,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     }
+    if (!ensureNumberingPrefix()) return null;
     const cnNumber = allocateNextDocNumber('CN');
     const cn: Invoice = {
       ...orig,
@@ -2606,6 +2616,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Shipment Not Found', `Cannot create invoice for ${shipmentId}`);
       return null;
     }
+    if (!ensureNumberingPrefix()) return null;
     const nextInvNo = allocateNextDocNumber('INVOICE');
     const { invoice, actions } = executeInvoiceCreationFromShipment(shipment, currentUser.name, nextInvNo);
     setInvoices(prev => [invoice, ...prev]);
@@ -3222,6 +3233,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const finalPol = overrides?.pol ?? si.parsedData.pol ?? linkedShip?.polName ?? '';
     const podCode = (linkedShip?.podCode || finalPod || 'AEJEA').replace(/[^A-Z]/gi, '').slice(0, 3).toUpperCase() || 'JEA';
     const polCode = linkedShip?.polCode || (finalPol.toUpperCase().includes('KANDLA') ? 'INIXY' : 'INMUN');
+    if (!ensureNumberingPrefix()) return null;
     const hblNo = allocateNextDocNumber('HBL', { polCode, fpodCode: podCode });
 
     const finalContainers =
@@ -3734,38 +3746,41 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', 'Vendor Bill Removed', `Deleted payable ${id} and recalculated shipment margin.`);
   };
 
+  const readPrefixUserSet = (): boolean => {
+    try { return localStorage.getItem('maps_numbering_prefix_set') === '1'; } catch { return false; }
+  };
   const [numberingConfig, setNumberingConfig] = useState<DocumentNumberingConfig>(() => {
+    // A new company never starts on the MAPS / LANDO demo defaults. Its prefix comes from its own name/code,
+    // or stays blank (the app asks for it the first time a number is needed). Existing companies keep what they saved.
+    if (NEW_TENANT) {
+      const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
+      let saved: Partial<DocumentNumberingConfig> = {};
+      try {
+        const local = localStorage.getItem('maps_numbering_config');
+        if (local) saved = JSON.parse(local) || {};
+      } catch {}
+      const base = {
+        ...DEFAULT_NUMBERING_CONFIG,
+        hblNextSeq: 1, invoiceNextSeq: 1, cnNextSeq: 1, quoteNextSeq: 1, doNextSeq: 1,
+        ...saved,
+      };
+      return normalizeNumberingForNewCompany(base, own, readPrefixUserSet());
+    }
     try {
       const local = localStorage.getItem('maps_numbering_config');
       if (local) return { ...DEFAULT_NUMBERING_CONFIG, ...JSON.parse(local) };
     } catch {}
-    // A new tenant's number series start at 1 and use a neutral prefix from the company's own name
-    // (the demo's MAPS prefix and higher starting numbers are demo-only)
-    if (NEW_TENANT) {
-      const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
-      return { ...DEFAULT_NUMBERING_CONFIG, hblPrefix: own, invoicePrefix: own, quotePrefix: own, doPrefix: own ? `${own}DO` : '', hblNextSeq: 1, invoiceNextSeq: 1, cnNextSeq: 1, quoteNextSeq: 1, doNextSeq: 1 };
-    }
     return DEFAULT_NUMBERING_CONFIG;
   });
 
-  // New company: when the company name is known, fill any prefix that is still empty (or still the old MAPS default)
-  // with a neutral prefix made from the company's own name. A prefix the user typed in Settings is never replaced.
+  // New company: when the company name becomes known, fill any prefix that is still empty (or still the old MAPS/LANDO default)
+  // from the company's own name. A prefix the user typed in Settings is never replaced.
   useEffect(() => {
     if (!NEW_TENANT) return;
     const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
-    if (!own) return;
-    let userSet = false;
-    try { userSet = localStorage.getItem('maps_numbering_prefix_set') === '1'; } catch {}
     setNumberingConfig(prev => {
-      const fix = (v: string) => (!v || (!userSet && v === 'MAPS') ? own : v);
-      const next = {
-        ...prev,
-        hblPrefix: fix(prev.hblPrefix),
-        invoicePrefix: fix(prev.invoicePrefix),
-        quotePrefix: fix(prev.quotePrefix),
-        doPrefix: !prev.doPrefix || (!userSet && prev.doPrefix === 'LANDO') ? `${own}DO` : prev.doPrefix,
-      };
-      return next.hblPrefix === prev.hblPrefix && next.invoicePrefix === prev.invoicePrefix && next.quotePrefix === prev.quotePrefix && next.doPrefix === prev.doPrefix ? prev : next;
+      const next = normalizeNumberingForNewCompany(prev, own, readPrefixUserSet());
+      return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
     });
   }, [firmDetails.tradeName, firmDetails.legalName]);
 
@@ -3784,10 +3799,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Next free number in the series (numbers already used - even by cancelled invoices - are never handed out again)
-  const peekSeq = (isCn: boolean): number =>
+  const peekSeq = (isCn: boolean, prefixOverride?: string): number =>
     nextSeriesSeq(
       invoices.map(i => i.invoiceNumber),
-      numberingConfig.invoicePrefix,
+      prefixOverride ?? numberingConfig.invoicePrefix,
       getCurrentFinancialYear(),
       isCn,
       isCn ? numberingConfig.cnNextSeq : numberingConfig.invoiceNextSeq,
@@ -3795,21 +3810,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
 
   const peekNextDocNumber = (docType: 'INVOICE' | 'CN'): string =>
-    buildSeriesNumber(numberingConfig.invoicePrefix, getCurrentFinancialYear(), peekSeq(docType === 'CN'), docType === 'CN');
+    NEW_TENANT && !effectiveNumberingConfig().invoicePrefix.trim() ? '' : buildSeriesNumber(numberingConfig.invoicePrefix, getCurrentFinancialYear(), peekSeq(docType === 'CN'), docType === 'CN');
+
+  // Prefix the user has just typed when asked (state updates are not visible until the next render)
+  const typedPrefixRef = useRef<string>('');
+
+  const ensureNumberingPrefix = (): boolean => {
+    if (!NEW_TENANT) return true;
+    if (!numberingPrefixMissing(effectiveNumberingConfig())) return true;
+    const suggestion = derivePrefixFromName(firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName);
+    let typed = '';
+    try {
+      typed = cleanTypedPrefix(
+        window.prompt(
+          'Your document numbers (HBL, invoice, quote, delivery order) need a short prefix for your company, for example ACME.\n\nType 2 to 6 letters or numbers:',
+          suggestion
+        )
+      );
+    } catch {}
+    if (!typed) {
+      showToast('error', 'Numbering Prefix Needed', 'Enter a short company prefix (2 to 6 letters or numbers) to create numbered documents. You can also set it in Settings > Document Numbering Series.');
+      return false;
+    }
+    typedPrefixRef.current = typed;
+    try { localStorage.setItem('maps_numbering_prefix_set', '1'); } catch {}
+    setNumberingConfig(prev => ({
+      ...prev,
+      hblPrefix: (prev.hblPrefix || '').trim() ? prev.hblPrefix : typed,
+      invoicePrefix: (prev.invoicePrefix || '').trim() ? prev.invoicePrefix : typed,
+      quotePrefix: (prev.quotePrefix || '').trim() ? prev.quotePrefix : typed,
+      doPrefix: (prev.doPrefix || '').trim() ? prev.doPrefix : `${typed}DO`,
+    }));
+    addAuditLog('Set Numbering Prefix', 'Settings', 'DOC-NUM', `Company numbering prefix set to ${typed} by ${currentUser.name}`);
+    return true;
+  };
+
+  // The saved numbering config, with any prefix the user has just typed filled in (new companies only)
+  const effectiveNumberingConfig = (): DocumentNumberingConfig => {
+    const typed = NEW_TENANT ? typedPrefixRef.current : '';
+    if (!typed) return numberingConfig;
+    const fill = (v: string, fallback: string) => ((v || '').trim() ? v : fallback);
+    return {
+      ...numberingConfig,
+      hblPrefix: fill(numberingConfig.hblPrefix, typed),
+      invoicePrefix: fill(numberingConfig.invoicePrefix, typed),
+      quotePrefix: fill(numberingConfig.quotePrefix, typed),
+      doPrefix: fill(numberingConfig.doPrefix, `${typed}DO`),
+    };
+  };
 
   const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
     const fy = getCurrentFinancialYear();
     const yr = String(new Date().getFullYear()).slice(-2);
+    const cfg = effectiveNumberingConfig();
     if (docType === 'HBL') {
-      const seq = numberingConfig.hblNextSeq;
+      const seq = cfg.hblNextSeq;
       const num = generateIndustryHblNumber({
-        prefix: numberingConfig.hblPrefix,
+        prefix: cfg.hblPrefix,
         polCode: opts?.polCode || 'INMUN',
         fpodCode: opts?.fpodCode || 'AEJEA',
         yearTwoDigit: yr,
         serial: seq,
-        serialWidth: numberingConfig.hblSerialWidth,
-        mode: numberingConfig.hblFormatMode
+        serialWidth: cfg.hblSerialWidth,
+        mode: cfg.hblFormatMode
       });
       setNumberingConfig(prev => ({ ...prev, hblNextSeq: prev.hblNextSeq + 1 }));
       return num;
@@ -3817,8 +3880,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (docType === 'INVOICE' || docType === 'CN') {
       // I5: one series per financial year per tenant; credit notes have their own series. Same function as the preview.
       const isCn = docType === 'CN';
-      const prefix = seriesPrefix(numberingConfig.invoicePrefix);
-      const seq = peekSeq(isCn);
+      const prefix = seriesPrefix(cfg.invoicePrefix);
+      const seq = peekSeq(isCn, prefix);
       setNumberingConfig(prev => (isCn
         ? { ...prev, cnNextSeq: seq + 1, cnSeqFy: fy }
         : { ...prev, invoiceNextSeq: seq + 1, invoiceSeqFy: fy }));
@@ -3826,13 +3889,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return buildSeriesNumber(prefix, fy, seq, isCn);
     }
     if (docType === 'QUOTE') {
-      const seq = numberingConfig.quoteNextSeq;
-      const prefix = numberingConfig.quotePrefix.replace(/\/+$/, '') || 'DOC';
+      const seq = cfg.quoteNextSeq;
+      const prefix = cfg.quotePrefix.replace(/\/+$/, '') || 'DOC';
       setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
       return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
     }
-    const seq = numberingConfig.doNextSeq;
-    const prefix = numberingConfig.doPrefix || (NEW_TENANT ? 'DO' : 'LANDO');
+    const seq = cfg.doNextSeq;
+    const prefix = cfg.doPrefix || (NEW_TENANT ? 'DO' : 'LANDO');
     setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
     return NEW_TENANT ? `${prefix}${seq}` : `${prefix}MUN${seq}`;
   };
@@ -4235,6 +4298,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         numberingConfig,
         updateNumberingConfig,
         allocateNextDocNumber,
+        ensureNumberingPrefix,
         peekNextDocNumber,
         sailings,
         selectedSailingId,
