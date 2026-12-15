@@ -153,6 +153,12 @@ import {
   INTENDED_ROUTE_STORAGE_KEY
 } from '../services/supabase';
 import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase } from '../services/authService';
+import {
+  canManageUsers, canRequestNewUser, validateNewUserForm, buildAdminCreatePayload, buildRosterUser,
+  buildUserRequestApproval, userRequestToForm, canChangeRole, canDeactivateUser, validatePassword,
+  NewUserForm, AdminRole,
+} from '../lib/userAdmin';
+import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
 import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
@@ -170,6 +176,27 @@ export interface ToastMessage {
   description?: string;
 }
 
+/** The fields of the Add User / Request New User form. */
+export interface UserAdminForm {
+  name: string;
+  email: string;
+  phone?: string;
+  role: UserRole;
+  branch?: string;
+  title?: string;
+  password?: string;
+}
+
+/** The result of a user-admin action. `password` is set only when a password should be revealed once. */
+export interface UserAdminResult {
+  ok: boolean;
+  error?: string;
+  /** Present when a login was created / a password was set — show it once with a copy button, then forget it. */
+  password?: string;
+  /** True when a real Supabase login was created/updated (false for the offline / demo roster-only path). */
+  loginCreated?: boolean;
+}
+
 interface AppContextType {
   firmDetails: typeof FIRM_DETAILS;
   updateFirmDetails: (updates: Partial<typeof FIRM_DETAILS>) => void;
@@ -180,6 +207,22 @@ interface AppContextType {
   users: User[];
   addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
   updateUser: (id: string, updates: Partial<User>) => void;
+  /** Super Admin: create a real login (server-side) linked to this same company, then reveal the password once. */
+  createUserWithLogin: (form: UserAdminForm) => Promise<UserAdminResult>;
+  /** Super Admin: reset a user's password to a value they set; the password is revealed once. */
+  resetUserPassword: (userId: string, newPassword: string) => Promise<UserAdminResult>;
+  /** Super Admin: change a user's role (blocked for the last active Super Admin). */
+  changeUserRole: (userId: string, role: UserRole) => Promise<UserAdminResult>;
+  /** Super Admin: change a user's branch. */
+  changeUserBranch: (userId: string, branch: string) => Promise<UserAdminResult>;
+  /** Super Admin: deactivate / reactivate a user (a deactivated user cannot log in). */
+  setUserActive: (userId: string, active: boolean) => Promise<UserAdminResult>;
+  /** Non-Super-Admin: raise a New User request that lands on this company's Approvals screen. */
+  requestNewUser: (form: UserAdminForm) => UserAdminResult;
+  /** Super Admin: approve a pending USER_REQUEST by setting its password, which creates the login. */
+  approveUserRequest: (requestId: string, password: string) => Promise<UserAdminResult>;
+  /** Super Admin: reject a pending USER_REQUEST with a reason. */
+  rejectUserRequest: (requestId: string, reason: string) => void;
   chargeMaster: ChargeMasterItem[];
   addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
   updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => void;
@@ -3606,6 +3649,219 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // ══════════════════════════════════════════════════════════════════════════
+  // ROUND 11a — USERS, ROLES & LOGINS
+  // Each company manages only its OWN users. Real logins are created server-side (adminUserService →
+  // Edge Function with the service-role key); the browser never holds that key. Every add, approve,
+  // reject, role change, reset and deactivate is written to the Audit Log. Passwords are shown once and
+  // never stored in plain text here.
+  // ══════════════════════════════════════════════════════════════════════════
+
+  /** A real Supabase Auth id is a UUID; mock/offline roster ids look like "user-1" or "user-1700000000". */
+  const isRealAuthId = (id: string) => /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(id || '');
+
+  const createUserWithLogin = async (form: UserAdminForm): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      addAuditLog('Blocked Add User', 'Users & Roles', form.email || '(blank)', `${currentUser.name} (${currentUser.role}) tried to create a login. Only a Super Admin can.`);
+      showToast('error', 'Not Allowed', 'Only a Super Admin can create logins.');
+      return { ok: false, error: 'Only a Super Admin can create logins.' };
+    }
+    const check = validateNewUserForm(form as NewUserForm, { requirePassword: true });
+    if (!check.valid) {
+      showToast('error', 'Check the form', check.errors[0]);
+      return { ok: false, error: check.errors[0] };
+    }
+    // Guard against a duplicate email in this company's roster.
+    if (users.some(u => u.email.toLowerCase() === form.email.trim().toLowerCase())) {
+      showToast('error', 'Already a User', `${form.email} is already a user in this company.`);
+      return { ok: false, error: 'That email is already a user in this company.' };
+    }
+
+    const online = isAdminApiAvailable() && isRealAuthId(currentUser.id);
+    if (online) {
+      const payload = buildAdminCreatePayload(form as NewUserForm);
+      const res = await adminCreateUser(payload);
+      if (!res.success || !res.data) {
+        addAuditLog('Failed Add User', 'Users & Roles', payload.email, `Login creation failed for ${payload.name}: ${res.error || 'unknown error'}`);
+        showToast('error', 'Could Not Create Login', res.error || 'The login could not be created.');
+        return { ok: false, error: res.error };
+      }
+      const roster = buildRosterUser(form as NewUserForm, res.data.id) as unknown as User;
+      setUsers(prev => [roster, ...prev.filter(u => u.email.toLowerCase() !== roster.email.toLowerCase())]);
+      addAuditLog('Created User Login', 'Users & Roles', roster.email, `Created a ${roster.role} login for ${roster.name} (branch ${roster.branch || 'Head Office'})`, undefined, `role: ${roster.role} | branch: ${roster.branch || 'Head Office'}`);
+      showToast('success', 'Login Created', `${roster.name} can now sign in with ${roster.email}.`);
+      return { ok: true, password: form.password, loginCreated: true };
+    }
+
+    // Offline / demo workspace: a real login needs the online workspace. Add the roster row so the list is
+    // correct, but make clear no password-protected login was issued here.
+    const roster = buildRosterUser(form as NewUserForm, `user-${Date.now()}`) as unknown as User;
+    setUsers(prev => [roster, ...prev.filter(u => u.email.toLowerCase() !== roster.email.toLowerCase())]);
+    addAuditLog('Added User (roster only)', 'Users & Roles', roster.email, `Added ${roster.name} as ${roster.role}. A sign-in login is created once the online workspace is connected.`);
+    showToast('info', 'User Added', 'Logins are created in the online workspace. This user was added to the roster.');
+    return { ok: true, loginCreated: false };
+  };
+
+  const resetUserPassword = async (userId: string, newPassword: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can reset passwords.');
+      return { ok: false, error: 'Only a Super Admin can reset passwords.' };
+    }
+    const pw = validatePassword(newPassword);
+    if (!pw.isValid) {
+      showToast('error', 'Weak Password', pw.message);
+      return { ok: false, error: pw.message };
+    }
+    const target = users.find(u => u.id === userId);
+    if (isAdminApiAvailable() && isRealAuthId(userId)) {
+      const res = await adminResetPassword(userId, newPassword);
+      if (!res.success) {
+        addAuditLog('Failed Password Reset', 'Users & Roles', target?.email || userId, `Reset failed: ${res.error || 'unknown error'}`);
+        showToast('error', 'Reset Failed', res.error || 'The password could not be reset.');
+        return { ok: false, error: res.error };
+      }
+    }
+    addAuditLog('Reset User Password', 'Users & Roles', target?.email || userId, `Password reset by ${currentUser.name} for ${target?.name || userId}`);
+    showToast('success', 'Password Reset', `New password set for ${target?.name || 'the user'}. Share it securely.`);
+    return { ok: true, password: newPassword, loginCreated: isAdminApiAvailable() && isRealAuthId(userId) };
+  };
+
+  const changeUserRole = async (userId: string, role: UserRole): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can change roles.');
+      return { ok: false, error: 'Only a Super Admin can change roles.' };
+    }
+    const guard = canChangeRole(users as any, userId, role);
+    if (!guard.allowed) {
+      addAuditLog('Blocked Role Change', 'Users & Roles', userId, guard.reason || 'Blocked role change.');
+      showToast('error', 'Blocked', guard.reason || 'That change is not allowed.');
+      return { ok: false, error: guard.reason };
+    }
+    const target = users.find(u => u.id === userId);
+    if (isAdminApiAvailable() && isRealAuthId(userId)) {
+      const res = await adminUpdateRole(userId, role as AdminRole);
+      if (!res.success) {
+        showToast('error', 'Change Failed', res.error || 'The role could not be changed.');
+        return { ok: false, error: res.error };
+      }
+    }
+    setUsers(prev => prev.map(u => u.id === userId ? { ...u, role } : u));
+    addAuditLog('Changed User Role', 'Users & Roles', target?.email || userId, `Role changed to ${role} by ${currentUser.name}`, `role: ${target?.role}`, `role: ${role}`);
+    showToast('success', 'Role Updated', `${target?.name || 'User'} is now ${role.replace('_', ' ')}.`);
+    return { ok: true };
+  };
+
+  const changeUserBranch = async (userId: string, branch: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can change branches.');
+      return { ok: false, error: 'Only a Super Admin can change branches.' };
+    }
+    const clean = (branch || '').trim();
+    if (!clean) {
+      showToast('error', 'Branch Required', 'Please enter a branch.');
+      return { ok: false, error: 'Branch is required.' };
+    }
+    const target = users.find(u => u.id === userId);
+    if (isAdminApiAvailable() && isRealAuthId(userId)) {
+      const res = await adminUpdateBranch(userId, clean);
+      if (!res.success) {
+        showToast('error', 'Change Failed', res.error || 'The branch could not be changed.');
+        return { ok: false, error: res.error };
+      }
+    }
+    setUsers(prev => prev.map(u => u.id === userId ? { ...u, branch: clean } : u));
+    addAuditLog('Changed User Branch', 'Users & Roles', target?.email || userId, `Branch changed to ${clean} by ${currentUser.name}`, `branch: ${target?.branch || ''}`, `branch: ${clean}`);
+    showToast('success', 'Branch Updated', `${target?.name || 'User'} is now at ${clean}.`);
+    return { ok: true };
+  };
+
+  const setUserActive = async (userId: string, active: boolean): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can deactivate users.');
+      return { ok: false, error: 'Only a Super Admin can deactivate users.' };
+    }
+    if (!active) {
+      const guard = canDeactivateUser(users as any, userId);
+      if (!guard.allowed) {
+        addAuditLog('Blocked Deactivate User', 'Users & Roles', userId, guard.reason || 'Blocked deactivate.');
+        showToast('error', 'Blocked', guard.reason || 'That change is not allowed.');
+        return { ok: false, error: guard.reason };
+      }
+    }
+    const target = users.find(u => u.id === userId);
+    if (isAdminApiAvailable() && isRealAuthId(userId)) {
+      const res = await adminSetActive(userId, active);
+      if (!res.success) {
+        showToast('error', 'Change Failed', res.error || 'The user status could not be changed.');
+        return { ok: false, error: res.error };
+      }
+    }
+    setUsers(prev => prev.map(u => u.id === userId ? { ...u, status: active ? 'active' : 'inactive' } : u));
+    addAuditLog(active ? 'Reactivated User' : 'Deactivated User', 'Users & Roles', target?.email || userId, `${active ? 'Reactivated' : 'Deactivated'} by ${currentUser.name}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${target?.status}`, `status: ${active ? 'active' : 'inactive'}`);
+    showToast(active ? 'success' : 'warning', active ? 'User Reactivated' : 'User Deactivated', `${target?.name || 'User'} ${active ? 'can sign in again.' : 'can no longer sign in.'}`);
+    return { ok: true };
+  };
+
+  const requestNewUser = (form: UserAdminForm): UserAdminResult => {
+    if (!canRequestNewUser(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Super Admins add users directly; external customers cannot request users.');
+      return { ok: false, error: 'You cannot request new users.' };
+    }
+    const check = validateNewUserForm(form as NewUserForm, { requirePassword: false });
+    if (!check.valid) {
+      showToast('error', 'Check the form', check.errors[0]);
+      return { ok: false, error: check.errors[0] };
+    }
+    if (users.some(u => u.email.toLowerCase() === form.email.trim().toLowerCase())) {
+      showToast('error', 'Already a User', `${form.email} is already a user in this company.`);
+      return { ok: false, error: 'That email is already a user in this company.' };
+    }
+    const approval = buildUserRequestApproval(form as NewUserForm, `${currentUser.name} (${currentUser.role})`);
+    createApprovalRequest(approval as any);
+    addAuditLog('Requested New User', 'Users & Roles', approval.entityId, `${currentUser.name} requested a ${form.role} login for ${form.name}. Sent to the Approvals screen.`);
+    return { ok: true };
+  };
+
+  const approveUserRequest = async (requestId: string, password: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can approve user requests.');
+      return { ok: false, error: 'Only a Super Admin can approve user requests.' };
+    }
+    const req = approvalRequests.find(r => r.id === requestId);
+    if (!req || req.entityType !== 'USER_REQUEST' || !req.requestedUser) {
+      showToast('error', 'Not a User Request', 'This approval is not a new-user request.');
+      return { ok: false, error: 'Not a user request.' };
+    }
+    if (req.status !== 'Pending') {
+      showToast('info', 'Already Decided', `This request was already ${req.status.toLowerCase()}.`);
+      return { ok: false, error: 'Already decided.' };
+    }
+    const pw = validatePassword(password);
+    if (!pw.isValid) {
+      showToast('error', 'Weak Password', pw.message);
+      return { ok: false, error: pw.message };
+    }
+    const result = await createUserWithLogin(userRequestToForm(req.requestedUser, password) as UserAdminForm);
+    if (!result.ok) {
+      return result; // createUserWithLogin already surfaced the reason; leave the request pending to retry
+    }
+    decideApprovalRequest(requestId, 'Approved', `Approved by ${currentUser.name}; login created for ${req.requestedUser.email}.`);
+    return result;
+  };
+
+  const rejectUserRequest = (requestId: string, reason: string) => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can reject user requests.');
+      return;
+    }
+    const req = approvalRequests.find(r => r.id === requestId);
+    if (!req || req.entityType !== 'USER_REQUEST') {
+      showToast('error', 'Not a User Request', 'This approval is not a new-user request.');
+      return;
+    }
+    decideApprovalRequest(requestId, 'Rejected', reason.trim() || 'Rejected by Super Admin.');
+  };
+
   const [lcRecords, setLcRecords] = useState<LetterOfCredit[]>(seed(MOCK_LC_RECORDS));
   const addLcRecord = (lc: LetterOfCredit) => {
     setLcRecords(prev => [lc, ...prev]);
@@ -4216,6 +4472,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         users,
         addUser,
         updateUser,
+        createUserWithLogin,
+        resetUserPassword,
+        changeUserRole,
+        changeUserBranch,
+        setUserActive,
+        requestNewUser,
+        approveUserRequest,
+        rejectUserRequest,
         chargeMaster,
         addChargeMasterItem,
         updateChargeMasterItem,

@@ -349,11 +349,21 @@ export interface ApprovalRule {
   isActive: boolean;
 }
 
+/** A new-user request raised by a non-Super-Admin, carried on an approval request until a Super Admin decides. */
+export interface RequestedUser {
+  name: string;
+  email: string;
+  phone?: string;
+  role: 'operations' | 'finance' | 'sales' | 'customer' | 'super_admin';
+  branch?: string;
+  title?: string;
+}
+
 export interface ApprovalRequest {
   id: string;
   ruleId: string;
   ruleTitle: string;
-  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'BOOKING_CREDIT_HOLD' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE' | 'MANIFEST_OVERRIDE' | 'DG_RELEASE';
+  entityType: 'QUOTE_DISCOUNT' | 'DO_RELEASE_UNPAID' | 'CREDIT_LIMIT_INCREASE' | 'BOOKING_CREDIT_HOLD' | 'INVOICE_WRITEOFF' | 'AGENT_PAYMENT' | 'RATE_BELOW_COST' | 'SURRENDER_OVERRIDE' | 'MANIFEST_OVERRIDE' | 'DG_RELEASE' | 'USER_REQUEST';
   entityId: string;
   entityReference: string;
   requestedBy: string;
@@ -362,6 +372,8 @@ export interface ApprovalRequest {
   status: 'Pending' | 'Approved' | 'Rejected';
   amountOrPercent?: number;
   reason: string;
+  /** Structured payload for a USER_REQUEST (the staff member a Super Admin would create a login for). */
+  requestedUser?: RequestedUser;
   decisionNotes?: string;
   decidedBy?: string;
   decidedAt?: string;
