@@ -6,7 +6,9 @@ import { Modal } from '../../components/common/Modal';
 import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
 import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
-import { MOCK_PORTS, MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
+import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
+import { PortSelect } from '../../components/common/PortSelect';
+import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
 import {
   findActiveContainerConflicts,
@@ -33,7 +35,9 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts } = useApp();
+  const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
+  const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
   const [step, setStep] = useState(1);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -239,7 +243,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   }, [isOpen, initialQuote?.id]);
 
   function SEARCHABLE_PORTS_REF(code: string): string {
-    const found = MOCK_PORTS.find(p => p.code === code);
+    const found = portFor(code);
     return found ? `${found.name}, ${found.country}` : '';
   }
 
@@ -421,9 +425,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       return;
     }
 
-    const pol = MOCK_PORTS.find(p => p.code === polCode) || MOCK_PORTS[0];
-    const pod = MOCK_PORTS.find(p => p.code === podCode) || MOCK_PORTS[6];
-    const fpod = MOCK_PORTS.find(p => p.code === fpodCode) || pod;
+    // The ports come from the shared list; step 3 will not continue until all three are chosen, and a port is
+    // never replaced by a default one (no silent Mundra / Hamburg).
+    const unknownPort = (code: string): PortEntry => ({ id: code, code, name: code, country: '', countryCode: '', region: '', kind: 'Seaport' });
+    const pol = portFor(polCode) || unknownPort(polCode);
+    const pod = portFor(podCode) || unknownPort(podCode);
+    const fpod = portFor(fpodCode) || pod;
 
     if (pod.code !== fpod.code && (pod.country || '').toLowerCase() !== (fpod.country || '').toLowerCase()) {
       const confirmSplit = window.confirm(
@@ -509,11 +516,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       creditApprovedBy: creditResolution === 'OVERRIDE' ? currentUser.name : undefined,
       placeOfReceipt,
       polCode: pol.code,
-      polName: `${pol.name} Port, India`,
+      polName: pol.country ? `${pol.name}, ${pol.country}` : pol.name,
+      ...(jobType === 'Import' ? { originPortCode: pol.code, originPortName: pol.country ? `${pol.name}, ${pol.country}` : pol.name } : {}),
       podCode: pod.code,
-      podName: `${pod.name}, ${pod.country}`,
+      podName: pod.country ? `${pod.name}, ${pod.country}` : pod.name,
       fpodCode: fpod.code,
-      fpodName: `${fpod.name}, ${fpod.country}`,
+      fpodName: fpod.country ? `${fpod.name}, ${fpod.country}` : fpod.name,
       placeOfDelivery,
       carrierId: carrier.id,
       carrierName: carrier.name,
@@ -670,7 +678,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     }
     if (n === 3) {
       if (!polCode || !podCode || !fpodCode) {
-        return { title: 'Route Required', msg: 'Select the Port of Loading, Port of Discharge and Final Destination before continuing.', toast: 'Select POL, POD and Final Destination.' };
+        return { title: 'Route Required', msg: jobType === 'Import' ? 'Select the Origin Port (port of loading), the Port of Discharge and the Final Destination before continuing.' : 'Select the Port of Loading, Port of Discharge and Final Destination before continuing.', toast: jobType === 'Import' ? 'Select Origin Port, POD and Final Destination.' : 'Select POL, POD and Final Destination.' };
+      }
+      if (polCode === podCode) {
+        return { title: 'Same Port Twice', msg: `The port of loading and the port of discharge are the same (${polCode}). ${jobType === 'Import' ? 'An import loads at an overseas origin port.' : 'Choose a different discharge port.'}`, toast: 'Loading and discharge ports must differ.' };
+      }
+      if (jobType === 'Import' && portFor(polCode)?.countryCode === 'IN') {
+        return { title: 'Origin Port Is In India', msg: 'An import loads abroad. Choose the overseas origin port (port of loading).', toast: 'Origin port must be outside India for an import.' };
       }
     }
     if (n === 4) {
@@ -860,7 +874,24 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Job Type</label>
                 <select
                   value={jobType}
-                  onChange={e => setJobType(e.target.value as any)}
+                  onChange={e => {
+                    const next = e.target.value as 'Export' | 'Import' | 'Cross-trade';
+                    setJobType(next);
+                    // An import loads abroad and discharges in India (the company's own port); an export is the other way round.
+                    const polPort = portFor(polCode);
+                    const podPort = portFor(podCode);
+                    if (next === 'Import') {
+                      if (!polPort || polPort.countryCode === 'IN') setPolCode('');
+                      if (!podPort || podPort.countryCode !== 'IN') {
+                        const home = homePort?.code || '';
+                        setPodCode(home);
+                        setFpodCode(home);
+                        if (homePort) setPlaceOfDelivery(`${homePort.name}, ${homePort.country}`);
+                      }
+                    } else if (next === 'Export') {
+                      if (polPort && polPort.countryCode !== 'IN') setPolCode(homePort?.code || '');
+                    }
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
                   <option value="Export">Export</option>
@@ -1137,47 +1168,49 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 />
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Port of Loading (POL)</label>
-                <select
+                <label className="block text-[#A8A299] mb-1 font-medium">
+                  {jobType === 'Import' ? 'Origin Port (Port of Loading, overseas)' : 'Port of Loading (POL)'}
+                </label>
+                <PortSelect
                   value={polCode}
-                  onChange={e => setPolCode(e.target.value)}
+                  onChange={p => setPolCode(p.code || p.id)}
+                  onClear={() => setPolCode('')}
+                  kinds={['Seaport']}
+                  countries={jobType === 'Export' ? ['IN'] : undefined}
+                  placeholder={jobType === 'Import' ? 'Where the cargo loads (e.g. Colombo)…' : 'Search port by name or code…'}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
-                >
-                  {!polCode && <option value="">Select port…</option>}
-                  {MOCK_PORTS.filter(p => p.country === 'India').map(p => (
-                    <option key={p.code} value={p.code}>{p.name} ({p.code})</option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Port of Discharge (POD — Transhipment)</label>
-                <select
+                <label className="block text-[#A8A299] mb-1 font-medium">
+                  {jobType === 'Import' ? 'Port of Discharge (India)' : 'Port of Discharge (POD — Transhipment)'}
+                </label>
+                <PortSelect
                   value={podCode}
-                  onChange={e => setPodCode(e.target.value)}
+                  onChange={p => {
+                    const wasSame = fpodCode === podCode || !fpodCode;
+                    setPodCode(p.code || p.id);
+                    if (wasSame) { setFpodCode(p.code || p.id); setPlaceOfDelivery(`${p.name}, ${p.country}`); }
+                  }}
+                  onClear={() => setPodCode('')}
+                  kinds={['Seaport']}
+                  countries={jobType === 'Import' ? ['IN'] : undefined}
+                  placeholder="Search port by name or code…"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
-                >
-                  {!podCode && <option value="">Select port…</option>}
-                  {MOCK_PORTS.map(p => (
-                    <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <label className="block text-emerald-400 font-semibold mb-1">Final Port of Delivery (FPOD)</label>
-                <select
+                <PortSelect
                   value={fpodCode}
-                  onChange={e => {
-                    setFpodCode(e.target.value);
-                    const p = MOCK_PORTS.find(pt => pt.code === e.target.value);
-                    if (p) setPlaceOfDelivery(`${p.name}, ${p.country}`);
+                  onChange={p => {
+                    setFpodCode(p.code || p.id);
+                    setPlaceOfDelivery(`${p.name}, ${p.country}`);
                   }}
+                  onClear={() => setFpodCode('')}
+                  placeholder="Search port, ICD or CFS…"
                   className="w-full bg-[#16263F] border border-emerald-700/60 rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
-                >
-                  {!fpodCode && <option value="">Select port…</option>}
-                  {MOCK_PORTS.map(p => (
-                    <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
-                  ))}
-                </select>
+                />
               </div>
               {podCode !== fpodCode && (
                 <div className="sm:col-span-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px] flex items-center gap-2">

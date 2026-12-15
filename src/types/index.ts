@@ -108,6 +108,8 @@ export interface VgmDeclaration {
   dunnageWeightKg: number;
   tareWeightKg: number;
   vgmWeightKg: number;
+  /** Method 1: the weighed total as read from the weighbridge (this is the declared VGM). */
+  weighbridgeReadingKg?: number;
   maxGrossKg: number;
   varianceWarning?: string;
   weighbridgeName?: string;
@@ -295,6 +297,9 @@ export interface Shipment {
   placeOfReceipt: string;
   polCode: string; // INMUN
   polName: string; // Mundra, India
+  /** Import jobs: the overseas port the cargo loaded at (last foreign port). Printed in IGM Box 5. */
+  originPortCode?: string;
+  originPortName?: string;
   viaPort?: string;
   podCode: string; // AEKLF (Transhipment or Discharge Port)
   podName: string; // Khor Fakkan, UAE

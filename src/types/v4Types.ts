@@ -67,6 +67,11 @@ export interface IgmRecord {
   voyageNumber: string;
   agentOrigin: string;
   eta: string;
+  /** The ETA as a real date (YYYY-MM-DD). Used for the inbound-vessel counts and the review header. */
+  etaDate?: string;
+  /** Overseas port the vessel loaded at (last foreign port), from the import job. */
+  originPortCode?: string;
+  originPortName?: string;
   hblCount: number;
   lineIgmNumber: string;
   lineIgmDate: string;

@@ -132,6 +132,13 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
               <td className="p-2 text-right font-mono font-black text-[13px] doc-amber">{fmtKg(kgToLb(m.totalVgmKg))}</td>
               <td className="p-2 text-[8.5px] doc-muted">{isM2 ? 'Method 2 · Calculated' : 'Method 1 · Weighbridge'}</td>
             </tr>
+            {m.weighedDiffers && (
+              <tr data-doc="vgm-weighed-note">
+                <td colSpan={4} className="p-2 text-[9px] font-semibold text-amber-800 bg-amber-50">
+                  Note: {m.differenceNote}
+                </td>
+              </tr>
+            )}
             <tr>
               <td className="p-2">Container Max Gross Mass — reference</td>
               <td className="p-2 text-right font-mono">{fmtKg(m.maxGrossKg)}</td>

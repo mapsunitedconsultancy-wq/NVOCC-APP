@@ -24,6 +24,7 @@ export interface WorkspaceSnapshot {
   documents?: any[];
   communications?: any[];
   chargeMaster?: any[];
+  customPorts?: any[];
   numberingConfig?: any;
   updatedAt?: string;
 }

@@ -215,3 +215,164 @@ test('A1(c): the admin-users function writes audit rows for every user action, w
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /res\.auditEventId\);\n\s+showToast\('success', 'Login Created'/);
 });
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// PART B: fails from the fix 1 retest
+// ════════════════════════════════════════════════════════════════════════════════════════════
+
+const md = await import('./manifestDocs.ts');
+const pm = await import('./manifestPrintModels.ts');
+const ih = await import('./igmHeader.ts');
+const vc = await import('./vgmCalc.ts');
+const doJobs = await import('./doJobPicker.ts');
+const pl = await import('./portList.ts');
+
+const NOW = new Date(2026, 11, 15, 12, 0, 0); // 15-Dec-2026
+const pctx = (over: any = {}) => ({ firm: { tradeName: 'Acme Logistics', legalName: 'Acme Logistics Pvt Ltd' }, logoUrl: '', docPrefix: 'ACM', fy: '26-27', now: NOW, ...over });
+
+test('B1: a typed Line IGM number shows "Line IGM no. received", never Filed / FILED PRE-ARRIVAL / LODGED', () => {
+  const received = md.igmFilingView({ status: 'Filed', lodgmentRef: '2612345' });
+  assert.equal(received.state, 'line-igm-received');
+  assert.equal(received.label, 'Line IGM no. received');
+  assert.doesNotMatch(`${received.banner} ${received.tile} ${received.label}`, /FILED PRE-ARRIVAL|LODGED|✓ FILED/);
+  const none = md.igmFilingView({ status: 'Filed', lodgmentRef: '' });
+  assert.equal(none.state, 'draft');
+  assert.equal(none.label, 'Draft / Not filed');
+  // Even an arrived vessel does not turn a typed number into "FILED"
+  assert.doesNotMatch(md.igmFilingView({ status: 'Filed', lodgmentRef: '2612345', arrivedAlready: true }).banner, /FILED PRE-ARRIVAL|✓ FILED/);
+  const m = pm.buildIgmPrintModel({ vesselName: 'MSC ALPHA', status: 'Filed', lodgmentRef: '2612345', lines: [] }, pctx());
+  assert.equal(m.filing.state, 'line-igm-received');
+  const src = read('../pages/manifests/ImportManifestPage.tsx');
+  const page = src.replace(/\/\/.*$/gm, '');
+  assert.doesNotMatch(page, /FILED PRE-ARRIVAL/, 'the screen has no hard-coded filed wording');
+});
+
+test('B2: IGM Box 5 never falls back to the company home port; blank + red flag when no origin port', () => {
+  const sources = {
+    mbls: [], shipments: [{ id: 'S5', jobType: 'Import', mblNo: 'MBL1', podCode: 'INMUN', podName: 'Mundra', polCode: 'INMUN', polName: 'Mundra' }],
+  };
+  const rec = { vesselVoyage: 'MSC ALPHA V.650W', consignments: [{ mblNumber: 'MBL1' }] };
+  const h = ih.resolveIgmHeader(rec as any, sources as any);
+  assert.equal(h.polCode, '', 'Mundra as port of loading for a Mundra import is rejected');
+  assert.equal(h.polMissing, true);
+  // An Indian POL on the job is never the last foreign port
+  const indian = ih.resolveIgmHeader(rec as any, { mbls: [], shipments: [{ ...sources.shipments[0], polCode: 'INNSA', polName: 'Nhava Sheva' }] } as any);
+  assert.equal(indian.polMissing, true);
+  // An origin port saved on the import job is used
+  const withOrigin = ih.resolveIgmHeader(rec as any, { mbls: [], shipments: [{ ...sources.shipments[0], originPortCode: 'LKCMB', originPortName: 'Colombo' }] } as any);
+  assert.equal(withOrigin.polCode, 'LKCMB');
+  assert.equal(withOrigin.polMissing, false);
+  // The origin saved on the IGM record itself wins
+  const onRecord = ih.resolveIgmHeader({ ...rec, originPortCode: 'OMSOH', originPortName: 'Sohar' } as any, sources as any);
+  assert.equal(onRecord.polCode, 'OMSOH');
+  // The print shows a red flag when it is blank
+  const model = pm.buildIgmPrintModel({ vesselName: 'MSC ALPHA', originMissing: true, lines: [] }, pctx());
+  assert.equal(model.polMissing, true);
+  const print = read('../components/common/prints/IgmPrint.tsx');
+  assert.match(print, /Port of loading missing/);
+  assert.match(print, /igm-pol-missing/);
+  // The booking form has an origin port for imports and stores it on the job
+  const modal = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(modal, /originPortCode/);
+  assert.match(modal, /Origin Port \(Port of Loading, overseas\)/);
+});
+
+test('B3: IGM ETA is a real date: read from the pasted vessel line and used for the 30-day inbound count', () => {
+  const iso = md.igmEtaIso({ vesselName: 'MSC ALPHA V.650W - ETA MUNDRA 19-DEC-2026' });
+  assert.equal(iso, '2026-12-19');
+  assert.equal(md.igmEtaIso({ etaDate: '2026-12-19' }), '2026-12-19');
+  assert.equal(md.igmEtaIso({ eta: '19-Dec-2026' }), '2026-12-19');
+  assert.equal(md.igmEtaIso({ vesselName: 'MSC ALPHA' }), '', 'no date in the text -> no date, never invented');
+  assert.equal(md.arrivesWithinDays('2026-12-19', NOW, 30), true, 'a vessel arriving 19 Dec counts as inbound on 15 Dec');
+  assert.equal(md.arrivesWithinDays('2027-02-01', NOW, 30), false);
+  assert.equal(md.arrivesWithinDays('2026-12-10', NOW, 30), false, 'already arrived');
+  assert.equal(md.arrivesWithinDays('', NOW, 30), false);
+  const src = read('../pages/manifests/ImportManifestPage.tsx');
+  assert.match(src, /arrivesWithinDays\(/);
+  assert.match(src, /etaDate: igmEtaIso\(/);
+  assert.match(read('../types/v4Types.ts'), /etaDate\?: string/);
+});
+
+test('B4: the VGM list uses the same ISO container limits as the certificate', () => {
+  const page = read('../pages/vgm/VgmPage.tsx');
+  assert.ok(!/Max \{v\.maxGrossKg/.test(page), 'the list no longer prints the stored max gross');
+  assert.match(page, /resolveContainerLimits\(\{\s*isoCode: getEquipmentSpec\(v\.equipmentType\)\.isoCode/);
+  assert.match(page, /rowLimits\.maxGrossKg/);
+  // 40'HC is 45G1: 32,560 kg, not 30,480
+  assert.equal(vc.resolveContainerLimits({ equipmentType: "40'HC" }).maxGrossKg, 32560);
+  assert.equal(vc.resolveContainerLimits({ equipmentType: "20'GP" }).maxGrossKg, 30480);
+  // The certificate and the list resolve the same figure for the same container
+  const cert = pm.buildVgmPrintModel({ containerNumber: 'MSKU2345619', equipmentType: "40'HC", cargoWeightKg: 20000, tareWeightKg: 3950 }, pctx());
+  assert.equal(cert.maxGrossKg, vc.resolveContainerLimits({ equipmentType: "40'HC", tareKg: 3950 }).maxGrossKg);
+});
+
+test('B5: VGM Method 1 keeps the weighed reading and warns when it differs from cargo + dunnage + tare; Method 2 keeps the sum', () => {
+  const m1 = vc.resolveVgmTotal({ method: 'METHOD_1', weighbridgeReadingKg: 29430, cargoKg: 24900, dunnageKg: 100, tareKg: 3950 });
+  assert.equal(m1.totalKg, 29430, 'the weighed figure is the VGM');
+  assert.equal(m1.calculatedKg, 28950);
+  assert.equal(m1.differs, true);
+  assert.equal(m1.differsByKg, 480);
+  assert.match(vc.vgmDifferenceNote(m1), /480/);
+  const same = vc.resolveVgmTotal({ method: 'METHOD_1', weighbridgeReadingKg: 28950, cargoKg: 24900, dunnageKg: 100, tareKg: 3950 });
+  assert.equal(same.differs, false);
+  assert.equal(vc.vgmDifferenceNote(same), '');
+  const m2 = vc.resolveVgmTotal({ method: 'METHOD_2', weighbridgeReadingKg: 29430, cargoKg: 24900, dunnageKg: 100, tareKg: 3950 });
+  assert.equal(m2.totalKg, 28950, 'Method 2 is the calculated sum, a stray reading is ignored');
+  assert.equal(m2.differs, false);
+  // Nothing to compare until a cargo figure exists: no "differs by 3,950" on an empty form
+  assert.equal(vc.resolveVgmTotal({ method: 'METHOD_1', weighbridgeReadingKg: 29430, tareKg: 3950 }).differs, false);
+  // Even a 1 kg difference is flagged
+  assert.equal(vc.resolveVgmTotal({ method: 'METHOD_1', weighbridgeReadingKg: 28951, cargoKg: 24900, dunnageKg: 100, tareKg: 3950 }).differs, true);
+
+  // The certificate prints the weighed figure and the amber note
+  const cert = pm.buildVgmPrintModel({
+    containerNumber: 'MSKU2345619', equipmentType: "40'HC", method: 'METHOD_1', weighbridgeReadingKg: 29430,
+    cargoWeightKg: 24900, dunnageWeightKg: 100, tareWeightKg: 3950,
+  }, pctx());
+  assert.equal(cert.totalVgmKg, 29430);
+  assert.equal(cert.calculatedKg, 28950);
+  assert.equal(cert.weighedDiffers, true);
+  const sumCert = pm.buildVgmPrintModel({ containerNumber: 'MSKU2345619', equipmentType: "40'HC", method: 'METHOD_2', cargoWeightKg: 24900, dunnageWeightKg: 100, tareWeightKg: 3950 }, pctx());
+  assert.equal(sumCert.totalVgmKg, 28950);
+  assert.equal(sumCert.weighedDiffers, false);
+  assert.match(read('../components/common/prints/VgmPrint.tsx'), /vgm-weighed-note/);
+
+  const page = read('../pages/vgm/VgmPage.tsx');
+  assert.match(page, /weighbridgeReadingKg: method === 'METHOD_1' \? computedVgmKg : undefined/);
+  assert.ok(!/Math\.max\(0, computedVgmKg - /.test(page), 'cargo is no longer back-solved to hide a difference');
+  assert.match(page, /resolveVgmTotal\(/);
+});
+
+test('B6: the DO number hint comes from the shared numbering rule and the company prefix, never MAPSDO', () => {
+  // The company's own document prefix is DOC (VGM / EGM / IGM), the DO series was auto-derived as MAPSDO
+  const cfg = { doPrefix: 'MAPSDO', docPrefix: 'DOC', doNextSeq: 1 };
+  assert.equal(doJobs.doNumberHint(cfg, true), 'DOCDO1');
+  assert.doesNotMatch(doJobs.doNumberHint(cfg, true), /MAPS/);
+  assert.equal(doJobs.doNumberHint({ doPrefix: 'ACM', docPrefix: 'DOC', doNextSeq: 7 }, true), 'ACM7', "the company's own DO prefix wins");
+  assert.equal(doJobs.doNumberHint({ doPrefix: '', docPrefix: 'DOC', doNextSeq: 2 }, true), 'DOCDO2');
+  assert.equal(doJobs.doNumberHint({ doNextSeq: 1 }, true), 'DO1', 'plain DO until a prefix is set');
+  // Hint and the allocated number are the same function
+  assert.equal(doJobs.buildDoNumber(cfg, true, 5), 'DOCDO5');
+  assert.match(read('../context/AppContext.tsx'), /buildDoNumber\(cfg, NEW_TENANT, seq\)/);
+  assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)\)/);
+  // The demo company keeps its own LANDO series
+  assert.match(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3632035 }, false), /^LANDOMUN3632035$/);
+  assert.equal(md.isReservedDemoPrefix('MAPSDO'), true);
+});
+
+test('B2/C1: the shared port list finds the ports the brief names, by name or code', () => {
+  const find = (q: string) => pl.searchPorts(q).map(p => p.code);
+  assert.ok(find('Colombo').includes('LKCMB'));
+  assert.ok(find('Sohar').includes('OMSOH'));
+  assert.ok(find('Felixstowe').includes('GBFXT'));
+  assert.ok(find('Antwerp').includes('BEANR'));
+  assert.ok(find('Singapore').includes('SGSIN'));
+  assert.ok(find('Jebel Ali').includes('AEJEA'));
+  assert.ok(find('Kandla').includes('INIXY'));
+  assert.ok(find('INIXY').includes('INIXY'), 'search by code');
+  assert.ok(pl.searchPorts('Khodiyar').some(p => p.kind === 'ICD'), 'ICD Ahmedabad (Khodiyar) is in the list');
+  assert.ok(pl.searchPorts('Tughlakabad').some(p => p.kind === 'ICD'));
+  assert.ok(pl.getAllPorts().length >= 200);
+  const codes = pl.getAllPorts().filter(p => p.code).map(p => `${p.code}|${p.kind}`);
+  assert.equal(new Set(codes).size, codes.length, 'no duplicated code');
+});

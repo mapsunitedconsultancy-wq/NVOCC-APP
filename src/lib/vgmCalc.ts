@@ -149,3 +149,57 @@ export function checkVgmAgainstLimits(vgmKg: number, tareKg: number, maxGrossKg:
   const belowTare = vgmKg <= tareKg;
   return { ok: !exceeds && !belowTare, exceeds, belowTare, headroomKg: vgmHeadroomKg(maxGrossKg, vgmKg) };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Round 11c (Part B5): which figure is the declared VGM.
+//
+//  - Method 1 (weighed): the weighbridge reading IS the VGM. It is never overwritten by the
+//    cargo + dunnage + tare sum. When the two differ the user sees a warning, nothing is hidden.
+//  - Method 2 (calculated): the VGM is the sum cargo gross + dunnage + tare.
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface VgmTotalInput extends VgmComponents {
+  method: 'METHOD_1' | 'METHOD_2' | string;
+  /** Weighed total (Method 1). Ignored for Method 2. */
+  weighbridgeReadingKg?: number;
+}
+
+export interface VgmTotalResult {
+  /** The figure that is declared as the VGM. */
+  totalKg: number;
+  /** cargo gross + dunnage + tare, always computed for comparison. */
+  calculatedKg: number;
+  /** Weighed minus calculated (0 for Method 2 or when there is nothing to compare). */
+  differsByKg: number;
+  /** True when a weighed Method 1 figure differs from the calculated sum by 1 kg or more. */
+  differs: boolean;
+  source: 'weighbridge' | 'calculated';
+}
+
+/** Differences smaller than this are rounding, not a real mismatch. */
+export const VGM_DIFFERENCE_TOLERANCE_KG = 1;
+
+export function resolveVgmTotal(input: VgmTotalInput): VgmTotalResult {
+  const calculatedKg = computeVgmKg(input);
+  const reading = Number(input.weighbridgeReadingKg);
+  if (input.method === 'METHOD_1' && Number.isFinite(reading) && reading > 0) {
+    // Nothing to compare against until a cargo figure has been entered.
+    const comparable = cargoGrossKg(input) > 0;
+    const differsByKg = comparable ? reading - calculatedKg : 0;
+    return {
+      totalKg: reading,
+      calculatedKg,
+      differsByKg,
+      differs: comparable && Math.abs(differsByKg) >= VGM_DIFFERENCE_TOLERANCE_KG,
+      source: 'weighbridge',
+    };
+  }
+  return { totalKg: calculatedKg, calculatedKg, differsByKg: 0, differs: false, source: 'calculated' };
+}
+
+/** One-line wording shared by the form, the list and the certificate. */
+export function vgmDifferenceNote(r: VgmTotalResult): string {
+  if (!r.differs) return '';
+  const diff = Math.abs(r.differsByKg).toLocaleString('en-IN');
+  return `Weighed VGM ${r.differsByKg > 0 ? 'is higher than' : 'is lower than'} cargo + dunnage + tare (${r.calculatedKg.toLocaleString('en-IN')} KG) by ${diff} KG. Please re-check the weighbridge slip.`;
+}

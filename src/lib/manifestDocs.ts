@@ -171,11 +171,11 @@ export function isRealLodgmentRef(ref?: string | null): boolean {
   return true;
 }
 
-export type ManifestFilingState = 'filed' | 'draft';
+export type ManifestFilingState = 'line-igm-received' | 'draft';
 
 export interface ManifestFilingView {
   state: ManifestFilingState;
-  /** "Filed" | "Not filed" */
+  /** "Line IGM no. received" | "Draft / Not filed" */
   label: string;
   /** Banner headline */
   banner: string;
@@ -183,18 +183,47 @@ export interface ManifestFilingView {
   tile: string;
 }
 
-/** IGM filing state: filed ONLY when a real lodgment reference exists. */
+/**
+ * IGM status wording (Round 11c B1). The app cannot know that a manifest was lodged with Customs. A typed Line IGM
+ * number only means a number was received, so the screen and the print say exactly that:
+ *   real Line IGM number typed  -> "Line IGM no. received"
+ *   nothing (or a placeholder)  -> "Draft / Not filed"
+ * "Filed", "FILED PRE-ARRIVAL" and "LODGED" are never printed because of a typed number.
+ */
 export function igmFilingView(input: { status?: string; lodgmentRef?: string | null; arrivedAlready?: boolean }): ManifestFilingView {
-  const filed = isRealLodgmentRef(input.lodgmentRef) && String(input.status || '') === 'Filed';
-  if (filed) {
+  if (isRealLodgmentRef(input.lodgmentRef)) {
     return {
-      state: 'filed',
-      label: 'Filed',
-      banner: input.arrivedAlready ? '✓ FILED' : '✓ FILED PRE-ARRIVAL',
-      tile: 'LODGED',
+      state: 'line-igm-received',
+      label: 'Line IGM no. received',
+      banner: 'LINE IGM NO. RECEIVED',
+      tile: 'LINE IGM NO. RECEIVED',
     };
   }
-  return { state: 'draft', label: 'Not filed', banner: 'NOT FILED · DRAFT', tile: 'NOT FILED' };
+  return { state: 'draft', label: 'Draft / Not filed', banner: 'DRAFT · NOT FILED', tile: 'NOT FILED' };
+}
+
+/** "2026-12-19" for a Date (local calendar day). */
+export function toIsoDay(d: Date): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+}
+
+/**
+ * The real ETA date of an IGM record as YYYY-MM-DD, or '' when none can be read. Order: the saved ETA date, the ETA
+ * text, then an ETA typed inside the vessel line that was pasted ("... V.650W - ETA MUNDRA 19-DEC-2026").
+ */
+export function igmEtaIso(rec: { etaDate?: string | null; eta?: string | null; vesselName?: string | null; vesselVoyage?: string | null }): string {
+  const direct = parseManifestDate(rec.etaDate) || parseManifestDate(rec.eta);
+  if (direct) return toIsoDay(direct);
+  const fromLine = parseManifestDate(parseVesselLine(rec.vesselName || rec.vesselVoyage).eta) || parseManifestDate(parseVesselLine(rec.vesselVoyage).eta);
+  return fromLine ? toIsoDay(fromLine) : '';
+}
+
+/** True when the ETA (YYYY-MM-DD) is today or within the next `days` days. */
+export function arrivesWithinDays(etaIso: string, today: Date, days = 30): boolean {
+  const d = parseManifestDate(etaIso);
+  if (!d) return false;
+  const diff = wholeDaysBetween(today, d);
+  return diff >= 0 && diff <= days;
 }
 
 export type IecState = 'ok' | 'missing' | 'invalid';
@@ -255,7 +284,8 @@ export const RESERVED_DEMO_PREFIXES = ['MAPS', 'LANDO'];
 
 export function isReservedDemoPrefix(prefix?: string | null): boolean {
   const v = String(prefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  return RESERVED_DEMO_PREFIXES.includes(v) || v.startsWith('LANDO');
+  // MAPSDO is the DO prefix the app derived from the demo name before a company set its own (Round 11c B6)
+  return RESERVED_DEMO_PREFIXES.includes(v) || v.startsWith('LANDO') || v === 'MAPSDO';
 }
 
 /**

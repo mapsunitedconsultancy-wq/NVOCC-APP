@@ -71,6 +71,7 @@ import {
   syncPartyToSupabase,
   WorkspaceSnapshot,
 } from '../services/supabaseSyncService';
+import { getAllPorts, registerCompanyPorts, validateNewPort, type NewPortInput, type PortEntry } from '../lib/portList';
 import {
   WorkspaceSyncTracker,
   auditItemToRow,
@@ -247,6 +248,10 @@ interface AppContextType {
   approveUserRequest: (requestId: string, password: string) => Promise<UserAdminResult>;
   /** Super Admin: reject a pending USER_REQUEST with a reason. */
   rejectUserRequest: (requestId: string, reason: string) => void;
+  /** Ports, ICDs and CFS this company added itself (Settings > Ports). They appear in every port picker. */
+  customPorts: PortEntry[];
+  addCustomPort: (input: NewPortInput) => { ok: boolean; error?: string };
+  removeCustomPort: (id: string) => void;
   chargeMaster: ChargeMasterItem[];
   addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
   updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => void;
@@ -562,6 +567,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { localStorage.setItem('maps_charge_master_v1', JSON.stringify(chargeMaster)); } catch {}
   }, [chargeMaster]);
+
+  // Ports, ICDs and CFS this company added itself (Settings > Ports). Kept per company, saved with the workspace.
+  const [customPorts, setCustomPorts] = useState<PortEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('maps_custom_ports');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
+  registerCompanyPorts(customPorts);
+  useEffect(() => {
+    try { localStorage.setItem('maps_custom_ports', JSON.stringify(customPorts)); } catch {}
+  }, [customPorts]);
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const savedUser = localStorage.getItem('maps_current_user');
     if (savedUser) {
@@ -1078,6 +1096,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setChargeMaster(prev => prev.filter(c => c.id !== id));
     addAuditLog('Deleted Charge Code', 'Charge Master', existing?.code || id, 'Removed charge head from Charge Master', snapshotForAudit(existing), 'deleted');
     showToast('warning', 'Charge Head Removed', 'Deleted from Charge Master.');
+  };
+
+  const addCustomPort = (input: NewPortInput): { ok: boolean; error?: string } => {
+    if (currentUser.role !== 'super_admin') {
+      addAuditLog('Blocked Add Port', 'Ports', input?.name || '(blank)', `${currentUser.name} (${currentUser.role}) tried to add a port. Only a Super Admin can.`);
+      showToast('error', 'Not Allowed', 'Only a Super Admin can add a port, ICD or CFS.');
+      return { ok: false, error: 'Only a Super Admin can add a port, ICD or CFS.' };
+    }
+    const res = validateNewPort(input, getAllPorts(customPorts));
+    if (!res.ok || !res.port) {
+      showToast('error', 'Check the port', res.error || 'The port could not be added.');
+      return { ok: false, error: res.error };
+    }
+    setCustomPorts(prev => [res.port!, ...prev]);
+    addAuditLog('Added Port', 'Ports', res.port.code || res.port.name, `${currentUser.name} added ${res.port.kind} "${res.port.name}" (${res.port.country})${res.port.code ? ` with UN/LOCODE ${res.port.code}` : ' without a UN/LOCODE'}`);
+    showToast('success', 'Port Added', `${res.port.name} now appears in every port picker.`);
+    return { ok: true };
+  };
+
+  const removeCustomPort = (id: string) => {
+    const existing = customPorts.find(p => p.id === id);
+    if (!existing) return;
+    if (currentUser.role !== 'super_admin') {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can remove a port.');
+      return;
+    }
+    const used = shipments.some(sh => [sh.polCode, sh.podCode, sh.fpodCode].some(c => c && c === existing.code) || [sh.polName, sh.podName].some(n => n && String(n).toLowerCase().includes(existing.name.toLowerCase())));
+    if (used) {
+      showToast('error', 'Port In Use', `${existing.name} is used by a job, so it cannot be removed.`);
+      return;
+    }
+    setCustomPorts(prev => prev.filter(p => p.id !== id));
+    addAuditLog('Removed Port', 'Ports', existing.code || existing.name, `${currentUser.name} removed ${existing.kind} "${existing.name}" from the company's own port list`);
+    showToast('warning', 'Port Removed', `${existing.name} removed from the company's own list.`);
   };
 
   // Company Seal state (persisted in localStorage and linked to user/firm)
@@ -4578,7 +4630,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   liveStateRef.current = {
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
-    sailings, documents, chargeMaster, numberingConfig, communications,
+    sailings, documents, chargeMaster, numberingConfig, communications, customPorts,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -4603,6 +4655,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.sailings)) setSailings(snap.sailings!);
     if (take(snap.documents)) setDocuments(snap.documents!);
     if (take(snap.chargeMaster)) setChargeMaster(snap.chargeMaster!);
+    if (take(snap.customPorts)) setCustomPorts(snap.customPorts!);
     if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
@@ -4754,6 +4807,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     chargeMaster,
     numberingConfig,
     communications,
+    customPorts,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -4795,6 +4849,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         requestNewUser,
         approveUserRequest,
         rejectUserRequest,
+        customPorts,
+        addCustomPort,
+        removeCustomPort,
         chargeMaster,
         addChargeMasterItem,
         updateChargeMasterItem,

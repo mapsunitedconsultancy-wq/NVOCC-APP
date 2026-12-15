@@ -19,7 +19,7 @@ import {
   parseManifestDate,
   parseVesselLine,
 } from './manifestDocs';
-import { cargoGrossKg, computeVgmKg, resolveContainerLimits, vgmHeadroomKg } from './vgmCalc';
+import { cargoGrossKg, resolveContainerLimits, resolveVgmTotal, vgmDifferenceNote, vgmHeadroomKg } from './vgmCalc';
 import { formatPortLabel } from './manifestPorts';
 import { getEquipmentSpec } from '../utils/equipmentMaster';
 
@@ -108,6 +108,11 @@ export interface VgmPrintModel {
   dunnageKg: number;
   tareKg: number;
   totalVgmKg: number;
+  /** cargo gross + dunnage + tare, always shown for comparison with a weighed Method 1 figure (B5). */
+  calculatedKg: number;
+  /** True when a weighed (Method 1) VGM differs from cargo + dunnage + tare. */
+  weighedDiffers: boolean;
+  differenceNote: string;
   maxGrossKg: number;
   maxPayloadKg: number;
   headroomKg: number;
@@ -151,11 +156,19 @@ export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
   });
   const dunnage = Number(d.dunnageWeightKg || 0);
   const tare = limits.tareKg;
-  // VGM = cargo gross + dunnage + tare, exactly. A stored total is never used (B1).
-  const total = computeVgmKg({ cargoKg: cargo, dunnageKg: dunnage, tareKg: tare });
-  const headroom = vgmHeadroomKg(limits.maxGrossKg, total);
   const method: 'METHOD_1' | 'METHOD_2' =
     d.method === 'METHOD_2' || firstCntr.vgmMethod === 'SM2' || firstCntr.vgmMethod === 'Method 2' ? 'METHOD_2' : 'METHOD_1';
+  // Method 2: VGM = cargo gross + dunnage + tare, exactly; a stored total is never used (B1).
+  // Method 1: the weighed reading is the VGM and is kept as is; a difference to the sum is flagged (B5).
+  const resolved = resolveVgmTotal({
+    method,
+    weighbridgeReadingKg: Number(d.weighbridgeReadingKg || 0),
+    cargoKg: cargo,
+    dunnageKg: dunnage,
+    tareKg: tare,
+  });
+  const total = resolved.totalKg;
+  const headroom = vgmHeadroomKg(limits.maxGrossKg, total);
   const serial = d.vgmSerial ?? d.serial;
   const num = docNumber('VGM', d.vgmNumber, ctx, serial);
   const isAcknowledged = d.status === 'Acknowledged' && Boolean(str(d.lineAckRef));
@@ -180,6 +193,9 @@ export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
     dunnageKg: dunnage,
     tareKg: tare,
     totalVgmKg: total,
+    calculatedKg: resolved.calculatedKg,
+    weighedDiffers: resolved.differs,
+    differenceNote: vgmDifferenceNote(resolved),
     maxGrossKg: limits.maxGrossKg,
     maxPayloadKg: limits.maxPayloadKg,
     headroomKg: headroom,
@@ -366,6 +382,8 @@ export interface IgmPrintModel {
   eta: string;
   berth: string;
   polName: string;
+  /** No overseas port of loading is known: Box 5 prints blank with a red flag. */
+  polMissing: boolean;
   polCode: string;
   podName: string;
   podCode: string;
@@ -431,6 +449,7 @@ export function buildIgmPrintModel(data: any, ctx: PrintCtx): IgmPrintModel {
     berth: str(d.berth),
     polName: str(d.polName) || formatPortLabel(str(d.polCode)),
     polCode: str(d.polCode),
+    polMissing: !str(d.polName) && !str(d.polCode),
     podName: str(d.podName) || formatPortLabel(str(d.podCode)),
     podCode: str(d.podCode),
     overseasAgent: str(d.overseasAgentName),
@@ -446,9 +465,9 @@ export function buildIgmPrintModel(data: any, ctx: PrintCtx): IgmPrintModel {
     },
     filing,
     lodgmentRef,
-    // Nothing was filed -> no filing date is printed
-    filedAt: filing.state === 'filed' ? str(d.filedAt) : '',
-    showDraft: !ctx.firm.manifestFormatsApproved || filing.state !== 'filed',
+    // The date of the Line IGM number (only when a number was received); never presented as a filing date
+    filedAt: filing.state === 'line-igm-received' ? str(d.filedAt) : '',
+    showDraft: !ctx.firm.manifestFormatsApproved || filing.state === 'draft',
   };
 }
 

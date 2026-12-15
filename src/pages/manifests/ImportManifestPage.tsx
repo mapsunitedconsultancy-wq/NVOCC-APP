@@ -8,7 +8,8 @@ import { parseStandardDate } from '../../utils/systemClock';
 import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { resolveIgmHeader } from '../../lib/igmHeader';
-import { checkIec, isRealLodgmentRef, parseVesselLine } from '../../lib/manifestDocs';
+import { companyHomePort, getAllPorts } from '../../lib/portList';
+import { arrivesWithinDays, checkIec, formatDocDate, igmEtaIso, isRealLodgmentRef, parseManifestDate, parseVesselLine } from '../../lib/manifestDocs';
 import {
   Anchor,
   Upload,
@@ -30,7 +31,8 @@ import {
 } from 'lucide-react';
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc } = useApp();
+  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts } = useApp();
+  const homePortName = companyHomePort(firmDetails as any, getAllPorts(customPorts))?.name || '';
 
   const [selectedIgm, setSelectedIgm] = useState<IgmRecord | null>(null);
   const [activeTab, setActiveTab] = useState<'vessels' | 'upload' | 'notices'>('vessels');
@@ -71,13 +73,15 @@ export const ImportManifestPage: React.FC = () => {
     };
   });
 
-  const isWithinNext30Days = (r: IgmRecord) => {
-    const today = getToday();
-    const etaDate = parseStandardDate(r.eta);
-    if (isNaN(etaDate.getTime())) return false;
-    const diff = daysBetween(today, etaDate);
-    return diff >= 0 && diff <= 30;
+  // Round 11c (B3): the ETA is a real date (saved on the record, or read from the vessel line, or taken from the
+  // company's own import job), so the inbound count and the 30-day list agree.
+  const headerOf = (r: IgmRecord) => resolveIgmHeader(r, { mbls: mbls as any, shipments: shipments as any });
+  const etaIsoOf = (r: IgmRecord): string => igmEtaIso(r) || igmEtaIso({ eta: headerOf(r).eta });
+  const etaTextOf = (r: IgmRecord): string => {
+    const d = parseManifestDate(etaIsoOf(r));
+    return d ? formatDocDate(d) : '';
   };
+  const isWithinNext30Days = (r: IgmRecord) => arrivesWithinDays(etaIsoOf(r), getToday(), 30);
 
   const next30DaysCount = enrichedRecords.filter(isWithinNext30Days).length;
 
@@ -185,7 +189,8 @@ export const ImportManifestPage: React.FC = () => {
       vesselName: vesselOnly,
       voyageNumber: voyageOnly,
       agentOrigin: '',
-      eta: etaOnly || 'TBD',
+      eta: etaOnly || '',
+      etaDate: igmEtaIso({ eta: etaOnly, vesselName: parsedDraft.vesselName, vesselVoyage: parsedDraft.vesselVoyage.value }),
       hblCount: 1,
       lineIgmNumber: igmNum || 'PENDING-IGM-NO',
       lineIgmDate: igmDt || '',
@@ -558,7 +563,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{selectedIgm.eta}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
+                  Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{etaTextOf(selectedIgm) || 'Not known yet'}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
                 </p>
               </div>
             </div>
@@ -596,10 +601,10 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       eta: header.eta,
                       polCode: header.polCode,
                       polName: header.polName,
+                      originMissing: header.polMissing,
                       podCode: header.podCode,
                       podName: header.podName,
                       overseasAgentName: header.overseasAgentName,
-                      status: realRef ? 'Filed' : 'Draft',
                       lodgmentRef: realRef ? selectedIgm.lineIgmNumber : '',
                       filedAt: realRef ? selectedIgm.lineIgmDate : '',
                       arrivalNoticesSent: selectedIgm.consignments.filter(c => c.arrivalNoticeSent).length,
@@ -822,7 +827,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                   <tr>
                     <th className="p-3.5">Vessel / Voyage</th>
                     <th className="p-3.5">Origin Agent</th>
-                    <th className="p-3.5">ETA Mundra</th>
+                    <th className="p-3.5">ETA{homePortName ? ` ${homePortName}` : ''}</th>
                     <th className="p-3.5">HBLs Received</th>
                     <th className="p-3.5">Line IGM No.</th>
                     <th className="p-3.5 text-center">Reconciliation</th>
@@ -844,7 +849,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
 
                       <td className="p-3.5 font-mono">
-                        <span className="font-bold text-sky-400">{record.eta}</span>
+                        <span className="font-bold text-sky-400">{etaTextOf(record) || 'Not known yet'}</span>
                       </td>
 
                       <td className="p-3.5 font-mono">
