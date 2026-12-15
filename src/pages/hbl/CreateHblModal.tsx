@@ -1,3 +1,4 @@
+import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
 import React, { useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
@@ -42,6 +43,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     firmDetails,
     numberingConfig,
     allocateNextDocNumber,
+    ensureNumberingPrefix,
     addAuditLog,
     setActivePrintDoc,
     showToast
@@ -88,8 +90,10 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [selectedDestAgentId, setSelectedDestAgentId] = useState<string>(shipment?.agentId || '');
 
   // Industry B/L Numbering Preview (B-7)
+  // A company with no numbering prefix yet gets an empty number box; it is asked for the prefix when it saves.
+  const hasHblPrefix = Boolean((numberingConfig.hblPrefix || '').trim());
   const [hblNumber, setHblNumber] = useState(() =>
-    generateIndustryHblNumber({
+    !hasHblPrefix ? '' : generateIndustryHblNumber({
       prefix: numberingConfig.hblPrefix,
       polCode: shipment?.polCode || demoSample('INMUN', ''),
       fpodCode: shipment?.fpodCode || shipment?.podCode || demoSample('DEHAM', ''),
@@ -227,7 +231,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setFreeDaysQty(selected.freeDaysQty ?? demoSample(14, 0));
       setFreeDaysType(selected.freeDaysType || 'DETENTION_AT_DESTINATION');
       setHblNumber(
-        generateIndustryHblNumber({
+        !hasHblPrefix ? '' : generateIndustryHblNumber({
           prefix: numberingConfig.hblPrefix,
           polCode: selected.polCode || demoSample('INMUN', ''),
           fpodCode: selected.fpodCode || selected.podCode || demoSample('DEHAM', ''),
@@ -328,6 +332,35 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const totalNetKg = hblContainers.reduce((s, c) => s + (Number(c.netWeightKg) || 0), 0);
   const totalCbm = Number(hblContainers.reduce((s, c) => s + (Number(c.volumeCbm) || 0), 0).toFixed(2));
 
+  // ── Required-field checks shared by "Continue", the step tabs and the Issue buttons (src/lib/hblStepChecks.ts) ──
+  const chosenDestAgentForCheck = destAgents.find(a => a.id === selectedDestAgentId);
+  const hblFacts = {
+    shipperName,
+    consigneeText,
+    polCode,
+    podCode,
+    fpodCode,
+    vesselName,
+    voyageNumber,
+    containerCount: hblContainers.length,
+    invalidContainerNumbers: invalidContainers.map(c => c.containerNumber || '(blank)'),
+    totalCbm,
+    cargoDescription,
+    hasDestinationAgent: Boolean(chosenDestAgentForCheck || shipment?.agentName),
+    placeOfDelivery: sanitizePortText(placeOfDelivery) || sanitizePortText(fpodName) || sanitizePortText(podName) || '',
+  };
+  const stepProblem = (n: number) => hblStepProblem(n, hblFacts);
+  const currentIssueProblem = hblIssueProblem(hblFacts);
+  const [stepNotice, setStepNotice] = useState<string | null>(null);
+
+  // Clicking a step name: going back is always fine; going forward needs every step in between to pass.
+  const goToHblStep = (target: number) => {
+    const jump = resolveHblStepJump(step, target, stepProblem);
+    setStep(jump.step);
+    setStepNotice(jump.problem);
+    if (jump.problem) showToast('error', 'Complete this step first', jump.problem);
+  };
+
   const handleIssue = (shouldPrint = false, asDraft = false) => {
     if (invalidContainers.length > 0) {
       showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber || '(blank)').join(', ')}`);
@@ -390,6 +423,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       );
       if (!okCross) return;
     }
+
+    // New company with no numbering prefix yet: ask for it now
+    if (!hblNumber.trim() && !ensureNumberingPrefix()) return;
 
     // Consume sequence number from configurable numbering engine
     const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
@@ -522,7 +558,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
             <button
               key={item.s}
               type="button"
-              onClick={() => setStep(item.s)}
+              onClick={() => goToHblStep(item.s)}
               className={`px-3 py-1.5 rounded-full font-bold whitespace-nowrap transition-colors ${
                 step === item.s
                   ? 'bg-[#E88B2A] text-[#0A1628]'
@@ -562,6 +598,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                 <input
                   type="text"
                   value={hblNumber}
+                  placeholder="Prefix asked on save"
                   onChange={e => setHblNumber(e.target.value.toUpperCase())}
                   className="bg-[#0F1D33] border border-[#E88B2A]/60 rounded px-2.5 py-1 text-[#E88B2A] font-bold w-48"
                 />
@@ -1055,12 +1092,18 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
             <div className="p-4 bg-[#16263F] rounded-xl border border-[#26395A] space-y-2.5">
               <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
                 <div>
-                  <span className="font-mono text-base font-bold text-[#E88B2A]">{hblNumber}</span>
+                  <span className="font-mono text-base font-bold text-[#E88B2A]">{hblNumber || 'Number assigned on save'}</span>
                   <span className="text-[10px] text-[#A8A299] block">Parent MBL: {parentMblNumber} • Slot Operator: {slotOperatorName || 'Direct'}</span>
                 </div>
-                <span className="text-emerald-400 font-semibold flex items-center gap-1 text-xs">
-                  <ShieldCheck className="w-4 h-4" /> Ready to Issue 3 Originals
-                </span>
+                {currentIssueProblem ? (
+                  <span className="text-amber-300 font-semibold flex items-center gap-1 text-xs">
+                    <AlertCircle className="w-4 h-4" /> Not ready to issue
+                  </span>
+                ) : (
+                  <span className="text-emerald-400 font-semibold flex items-center gap-1 text-xs">
+                    <ShieldCheck className="w-4 h-4" /> Ready to Issue 3 Originals
+                  </span>
+                )}
               </div>
 
               <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 text-xs">
@@ -1083,6 +1126,12 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           </div>
         )}
 
+        {(stepNotice || (step === 3 && currentIssueProblem)) && (
+          <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-200 text-xs font-semibold">
+            {step === 3 ? currentIssueProblem : stepNotice}
+          </div>
+        )}
+
         {/* Footer Navigation */}
         <div className="pt-3 border-t border-[#1C2D4A] flex justify-between items-center">
           {step > 1 ? (
@@ -1098,8 +1147,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           {step < 3 ? (
             <button
               type="button"
-              disabled={step === 2 && invalidContainers.length > 0}
-              onClick={() => setStep(step + 1)}
+              disabled={Boolean(stepProblem(step))}
+              title={stepProblem(step) || undefined}
+              onClick={() => goToHblStep(step + 1)}
               className="flex items-center gap-1 px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-md disabled:opacity-40"
             >
               Continue <ArrowRight className="w-3.5 h-3.5 stroke-[3]" />
@@ -1115,15 +1165,19 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               </button>
               <button
                 type="button"
+                disabled={Boolean(currentIssueProblem)}
+                title={currentIssueProblem || undefined}
                 onClick={() => handleIssue(false, false)}
-                className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold transition-colors"
+                className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Save as Issued
               </button>
               <button
                 type="button"
+                disabled={Boolean(currentIssueProblem)}
+                title={currentIssueProblem || undefined}
                 onClick={() => handleIssue(true, false)}
-                className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-600/20 transition-all"
+                className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-600/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 <Printer className="w-4 h-4" />
                 Issue & Open Printable PDF

@@ -1,3 +1,4 @@
+import { vgmVariance } from '../../lib/vgmChecks';
 import React, { useState } from 'react';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
@@ -69,8 +70,13 @@ export const VgmPage: React.FC = () => {
   const exceedsMaxGross = computedVgmKg > maxGrossKg;
   const belowTare = computedVgmKg <= tareWeightKg;
   const expectedSum = (Number(cargoWeightKg) || 0) + tareWeightKg;
-  const varianceKg = method === 'METHOD_1' ? Math.abs(computedVgmKg - expectedSum) : 0;
-  const hasVarianceWarning = method === 'METHOD_1' && varianceKg > 500;
+  // No "differs by" warning until the weights are entered
+  const { varianceKg, hasWarning: hasVarianceWarning } = vgmVariance({
+    method,
+    weighbridgeReadingKg: Number(weighbridgeReadingKg) || 0,
+    cargoWeightKg: Number(cargoWeightKg) || 0,
+    tareWeightKg,
+  });
 
   const handleShipmentChange = (sId: string) => {
     setSelectedShipmentId(sId);
@@ -485,7 +491,9 @@ export const VgmPage: React.FC = () => {
 
           {/* Live Calculation Banner */}
           <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 ${
-            exceedsMaxGross || belowTare
+            computedVgmKg <= 0
+              ? 'bg-[#16263F] border-[#26395A] text-[#A8A299]'
+              : exceedsMaxGross || belowTare
               ? 'bg-rose-950/60 border-rose-700 text-rose-200'
               : hasVarianceWarning
               ? 'bg-amber-950/60 border-amber-700 text-amber-200'

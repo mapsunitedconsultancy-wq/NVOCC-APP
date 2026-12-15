@@ -134,10 +134,12 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
       showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until Finance or Super Admin approves.`);
       return;
     }
-    updateDeliveryOrder(doItem.id, {
-      status: 'Issued',
-      paymentCleared: true
-    });
+    const released = updateDeliveryOrder(
+      doItem.id,
+      { status: 'Issued', paymentCleared: true },
+      { approvedByRequest: approvedReq }
+    );
+    if (!released) return;
     addAuditLog(
       'MANAGER_CREDIT_OVERRIDE_DO',
       'DELIVERY_ORDERS',

@@ -1,3 +1,4 @@
+import { portalCustomerName } from '../../lib/portalIdentity';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -17,7 +18,13 @@ export const CustomerPortalPage: React.FC = () => {
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
-  const customerName = (isNewTenantWorkspace() ? (currentUser?.name || '') : 'Krishna Ceramics').trim();
+  const customerName = portalCustomerName({
+    isNewCompany: isNewTenantWorkspace(),
+    demoName: 'Krishna Ceramics',
+    userName: currentUser?.name,
+    userRole: currentUser?.role,
+    companyName: firmDetails?.tradeName || firmDetails?.legalName,
+  }).trim();
   const sameName = (a?: string) => Boolean(customerName) && (a || '').toLowerCase().includes(customerName.toLowerCase());
   const customerParty = parties.find(p => !p.deleted_at && p.name.toLowerCase() === customerName.toLowerCase());
   const customerShipments = shipments.filter(s => sameName(s.shipperName));

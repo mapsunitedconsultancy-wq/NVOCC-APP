@@ -1,6 +1,7 @@
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
+import { isWipeAvailable, isWipeConfirmed } from '../../lib/wipeConfirm';
 import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
@@ -53,6 +54,8 @@ export const SettingsPage: React.FC = () => {
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
   const [numForm, setNumForm] = useState(numberingConfig);
+  // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
+  useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
   const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
   const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
   const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
@@ -177,9 +180,7 @@ export const SettingsPage: React.FC = () => {
   const [wipeConfirmOpen, setWipeConfirmOpen] = useState(false);
   const [wipeConfirmText, setWipeConfirmText] = useState('');
   const wipeCompanyName = (firmDetails.tradeName || firmDetails.legalName || '').trim();
-  const wipeConfirmMatches =
-    wipeConfirmText.trim().toUpperCase() === 'WIPE' ||
-    (wipeCompanyName !== '' && wipeConfirmText.trim().toLowerCase() === wipeCompanyName.toLowerCase());
+  const wipeConfirmMatches = isWipeConfirmed(wipeConfirmText, wipeCompanyName);
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
@@ -1390,7 +1391,7 @@ export const SettingsPage: React.FC = () => {
               <option value="sales">Sales</option>
               <option value="super_admin">Super Admin</option>
             </select>
-            <input type="text" placeholder="Branch (e.g. Mundra OPS)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            <input type="text" placeholder="Branch (e.g. Head Office)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
             <input type="text" placeholder="Title" value={uTitle} onChange={e => setUTitle(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
             <button type="submit" className="px-3 py-2 rounded bg-[#E88B2A] text-[#0A1628] font-bold">+ Add User</button>
           </form>
@@ -1489,6 +1490,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={6}
                     value={numForm.hblPrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, hblPrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#E88B2A] font-bold"
                   />
@@ -1505,7 +1507,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'DOC'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'DOC'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
+                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'PREFIX'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'PREFIX'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
               </p>
             </div>
 
@@ -1519,6 +1521,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={10}
                     value={numForm.invoicePrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, invoicePrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-emerald-400 font-bold"
                   />
@@ -1535,7 +1538,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Invoice: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
+                Invoice: {(numForm.invoicePrefix || 'PREFIX').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'PREFIX').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
               </p>
               <label className="flex items-center gap-2 font-sans text-[11px] text-[#A8A299] cursor-pointer pt-1">
                 <input
@@ -1557,6 +1560,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={8}
                     value={numForm.quotePrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, quotePrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-sky-400 font-bold"
                   />
@@ -1579,6 +1583,7 @@ export const SettingsPage: React.FC = () => {
                     type="text"
                     maxLength={8}
                     value={numForm.doPrefix}
+                    placeholder="Your short prefix"
                     onChange={e => setNumForm(prev => ({ ...prev, doPrefix: e.target.value.toUpperCase() }))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
                   />
@@ -1636,7 +1641,8 @@ export const SettingsPage: React.FC = () => {
             ))}
           </div>
 
-          {currentUser.role === 'super_admin' && (
+          {/* Demo company only: other companies have no sample data, so the wipe is not shown to them */}
+          {isWipeAvailable(isNewTenantWorkspace()) && currentUser.role === 'super_admin' && (
             <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-700/50 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>
@@ -1668,7 +1674,7 @@ export const SettingsPage: React.FC = () => {
                     <button
                       type="button"
                       disabled={!wipeConfirmMatches}
-                      onClick={() => { wipeDemoSeedData(); setWipeConfirmOpen(false); setWipeConfirmText(''); }}
+                      onClick={() => { wipeDemoSeedData(wipeConfirmText); setWipeConfirmOpen(false); setWipeConfirmText(''); }}
                       className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs"
                     >
                       Confirm Wipe

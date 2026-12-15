@@ -2,9 +2,10 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CommunicationMessage } from '../../types';
 import { MessageSquare, Send, Mail, CheckCircle2, Search, Filter, Smartphone, Bot, Globe, Clock, Ban, BarChart3 } from 'lucide-react';
-import { buildTrackingUrl, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { applyTrackingLinks, companyTrackingBase } from '../../lib/trackingLinks';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
-import { demoSample } from '../../lib/tenantWorkspace';
+import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 
 export const CommunicationHubPage: React.FC = () => {
   const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast } = useApp();
@@ -12,7 +13,8 @@ export const CommunicationHubPage: React.FC = () => {
   const rawUpi = (primaryBank?.upiId || '').trim();
   const firmUpi = rawUpi && !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(rawUpi) ? rawUpi : '{{firm.upi}}';
   const firmAddress = firmDetails?.registeredAddress?.trim() || '{{firm.address}}';
-  const firmTrackBase = buildTrackingUrl(firmDetails, '').replace(/\/$/, '');
+  // Tracking links use the company's own Tracking Base URL (Settings > Firm Identity)
+  const firmTrackBase = companyTrackingBase(firmDetails, isNewTenantWorkspace());
   const isWhatsappProviderConnected = Boolean((firmDetails as any)?.whatsappProviderConnected);
 
   const [activeTab, setActiveTab] = useState<'inbox' | 'templates' | 'triggers' | 'gateway'>('inbox');
@@ -64,11 +66,10 @@ export const CommunicationHubPage: React.FC = () => {
   const alertTemplates = rawTemplates.map(t => ({ ...t, text: toBraces(t.text) }));
 
   const resolveFirmVars = (raw: string) =>
-    raw
+    applyTrackingLinks(raw, firmTrackBase)
       .replace(/\{\{firm\.legal_name\}\}/g, firmDetails?.legalName?.trim() || '{{firm.legal_name}}')
       .replace(/\{\{firm\.upi\}\}/g, firmUpi)
       .replace(/\{\{firm\.address\}\}/g, firmAddress)
-      .replace(/\{\{firm\.tracking_url\}\}/g, firmTrackBase)
       .replace(/\/track\/([A-Za-z0-9_-]+)/g, '/tracking/$1');
 
   const getLocalizedText = (tmpl: typeof alertTemplates[0]) => {
@@ -135,7 +136,7 @@ export const CommunicationHubPage: React.FC = () => {
     } else if (upper.includes('STATUS')) {
       const target = shipments.find(s => upper.includes(s.id.toUpperCase())) || shipments[0];
       botReply = target
-        ? `Live Status (${target.id}): ${target.statusLabel} on ${target.vesselName}. ETA ${target.podName}: ${target.eta}. Track: ${firmTrackBase}/${target.id}`
+        ? `Live Status (${target.id}): ${target.statusLabel} on ${target.vesselName}. ETA ${target.podName}: ${target.eta}.${firmTrackBase ? ` Track: ${firmTrackBase}/${target.id}` : ''}`
         : 'No shipment matched your query.';
     } else if (upper.includes('DO')) {
       const targetDo = deliveryOrders[0];
@@ -366,6 +367,11 @@ export const CommunicationHubPage: React.FC = () => {
       {/* TAB 2: TEMPLATES (20+ Multilingual) */}
       {activeTab === 'templates' && (
         <div className="space-y-3">
+          {!firmTrackBase && (
+            <div className="p-2.5 rounded-lg bg-amber-950/40 border border-amber-700/60 text-amber-200 text-[11px]">
+              No Tracking Base URL is set, so tracking links are left out of the templates. Add it in Settings &gt; Firm Identity.
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
             <span className="font-bold text-[#F4EFE6] flex items-center gap-1.5">
               <Globe className="w-4 h-4 text-[#E88B2A]" /> Template Language Variant ({alertTemplates.length} Templates)

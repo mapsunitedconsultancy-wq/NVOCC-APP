@@ -1016,7 +1016,7 @@ export const PartyMasterPage: React.FC = () => {
                   type="text"
                   value={newCity}
                   onChange={e => { setNewCity(e.target.value); setFieldErrors(prev => ({ ...prev, city: '' })); }}
-                  placeholder="e.g. Morbi"
+                  placeholder="City"
                   className={`w-full bg-[#16263F] border rounded-lg p-2 text-[#F4EFE6] ${fieldErrors.city ? 'border-rose-500' : 'border-[#26395A]'}`}
                 />
                 {fieldErrors.city && <p className="text-[10px] text-rose-400 mt-1">{fieldErrors.city}</p>}

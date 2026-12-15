@@ -55,7 +55,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, currentUser, hbls, invoices, addAuditLog } = useApp();
+  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog } = useApp();
 
   const initialShipment = shipments.find(s => s.id === preSelectedShipmentId) || shipments[0];
 
@@ -295,6 +295,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     }
 
     // A blank DO number is taken from the company's own numbering series
+    if (!doNumber.trim() && !ensureNumberingPrefix()) return;
     const finalDoNumber = doNumber.trim() || allocateNextDocNumber('DO');
     const newDo: DeliveryOrderItem = {
       id: `do-${Date.now()}`,
@@ -332,7 +333,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       securityDepositINR
     };
 
-    addDeliveryOrder(newDo);
+    // The data layer re-checks the release rules (Finance / Super Admin only for a waiver) and logs it
+    if (!addDeliveryOrder(newDo)) return;
     showToast('success', `Delivery Order ${finalDoNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
     onClose();
     // Open immediately in PrintModal so user can download PDF
@@ -839,6 +841,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   onChange={e => handleEmptyDepotChange(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-semibold focus:border-[#E88B2A] focus:outline-none"
                 >
+                  <option value="">Select empty return depot…</option>
                   {EMPTY_RETURN_DEPOTS.map(d => (
                     <option key={d.name} value={d.name}>{d.name}</option>
                   ))}

@@ -1,3 +1,4 @@
+import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -1932,13 +1933,13 @@ export const PrintModal: React.FC = () => {
                       Empty Containers to be returned at below mentioned location within DO validity only.
                     </p>
                     <p className="font-bold text-black uppercase text-[10px]">
-                      {data.emptyReturnDepot || 'KDPP TERMINALS'}
+                      {data.emptyReturnDepot || demoSample('KDPP TERMINALS', '')}
                     </p>
                     <p className="text-black uppercase mt-0.5 leading-snug whitespace-pre-line text-[9px]">
-                      {data.emptyReturnAddress || 'Samagoga Survey no.120/1,- Near Borana yash\nwater plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421'}
+                      {data.emptyReturnAddress || demoSample('Samagoga Survey no.120/1,- Near Borana yash\nwater plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421', '')}
                     </p>
                     <p className="font-bold text-black mt-1 text-[9.5px]">
-                      CONT: {data.emptyReturnContact || '8488006739'}/ MAIL ID : {data.emptyReturnEmail || 'docs.mundra@kdppcontainer.com'}
+                      CONT: {data.emptyReturnContact || demoSample('8488006739', '')}/ MAIL ID : {data.emptyReturnEmail || demoSample('docs.mundra@kdppcontainer.com', '')}
                     </p>
                   </div>
 

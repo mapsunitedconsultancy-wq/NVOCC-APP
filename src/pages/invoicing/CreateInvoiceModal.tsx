@@ -65,7 +65,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, ensureNumberingPrefix, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser } = useApp();
 
   const today = getSystemDate();
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
@@ -459,6 +459,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
 
     const docAllocType = invoiceType === 'Credit Note' ? 'CN' : 'INVOICE';
+    // New company with no numbering prefix yet: ask for it now (nothing is saved until it is set)
+    if ((invoiceNumber === previewNumber || !invoiceNumber.trim()) && !ensureNumberingPrefix()) return;
     const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber(docAllocType) : invoiceNumber.trim() || allocateNextDocNumber(docAllocType);
     const parsedTerms = termsText
       .split(/\r?\n/)
@@ -572,11 +574,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 <label className="text-[11px] text-[#A8A299] font-semibold">
                   {invoiceType === 'Credit Note' ? 'Credit Note #' : 'Invoice #'} *
                 </label>
-                <span className="text-[9.5px] font-mono text-emerald-400">Next: {previewNumber}</span>
+                <span className="text-[9.5px] font-mono text-emerald-400">Next: {previewNumber || 'prefix asked on save'}</span>
               </div>
               <input
                 type="text"
                 value={invoiceNumber}
+                placeholder="Assigned on save"
                 onChange={e => setInvoiceNumber(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono font-bold text-[#E88B2A] focus:border-[#E88B2A] focus:outline-none"
               />

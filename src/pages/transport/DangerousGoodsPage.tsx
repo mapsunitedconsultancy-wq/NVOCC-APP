@@ -2,7 +2,7 @@ import React, { useState } from 'react';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
 import { DangerousGoodsItem, UnReferenceItem } from '../../types/v4Types';
-import { UN_DATABASE_LOOKUP } from '../../data/v4DemoData';
+import { UN_CATALOG, parseTypedUnNumber } from '../../data/unCatalog';
 import {
   checkDgSegregation,
   getDgSubstanceSpec,
@@ -232,7 +232,7 @@ export const DangerousGoodsPage: React.FC = () => {
     d.hblNumber.toLowerCase().includes(searchQuery.toLowerCase())
   );
 
-  const filteredUnDatabase = UN_DATABASE_LOOKUP.filter(u =>
+  const filteredUnDatabase = UN_CATALOG.filter(u =>
     u.unNumber.toLowerCase().includes(unSearch.toLowerCase()) ||
     u.properShippingName.toLowerCase().includes(unSearch.toLowerCase()) ||
     u.imdgClass.includes(unSearch)
@@ -342,8 +342,8 @@ export const DangerousGoodsPage: React.FC = () => {
               <FileText className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-sky-400 font-mono">{UN_DATABASE_LOOKUP.length} UN Numbers</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">IMDG Code Amendment {firmDetails?.imdgAmendment || '42-24'}</span>
+          <span className="text-2xl font-black text-sky-400 font-mono">{UN_CATALOG.length} UN Numbers</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">IMDG Code Amendment {firmDetails?.imdgAmendment || '42-24'} • any other UN number can be typed in the DGD Builder</span>
         </div>
       </div>
 
@@ -587,6 +587,30 @@ export const DangerousGoodsPage: React.FC = () => {
                       </td>
                     </tr>
                   ))}
+                  {filteredUnDatabase.length === 0 && (
+                    <tr>
+                      <td colSpan={7} className="p-4 text-center text-[#A8A299]">
+                        {parseTypedUnNumber(unSearch) ? (
+                          <span>
+                            {parseTypedUnNumber(unSearch)} is not in this list.{' '}
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setUnNumber(parseTypedUnNumber(unSearch) || '');
+                                setActiveTab('dgd_builder');
+                              }}
+                              className="px-2.5 py-1 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs ml-1"
+                            >
+                              Enter {parseTypedUnNumber(unSearch)} in the DGD Builder &rarr;
+                            </button>
+                            <span className="block text-[11px] mt-1">Type its proper shipping name, class and packing group yourself.</span>
+                          </span>
+                        ) : (
+                          <span>No UN number matches. Any UN number can be typed straight into the DGD Builder with its class and packing group.</span>
+                        )}
+                      </td>
+                    </tr>
+                  )}
                 </tbody>
               </table>
             </div>
@@ -731,6 +755,8 @@ export const DangerousGoodsPage: React.FC = () => {
                   type="text"
                   required
                   value={unNumber}
+                  list="dg-un-numbers"
+                  placeholder="UN#### (any UN number)"
                   onChange={e => {
                     const val = e.target.value.toUpperCase();
                     setUnNumber(val);
@@ -744,6 +770,11 @@ export const DangerousGoodsPage: React.FC = () => {
                   }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-rose-400 font-bold"
                 />
+                <datalist id="dg-un-numbers">
+                  {UN_CATALOG.map(u => (
+                    <option key={u.unNumber} value={u.unNumber}>{u.properShippingName}</option>
+                  ))}
+                </datalist>
               </div>
               <div>
                 <label className="text-[#A8A299] block mb-1">Container # (ISO 6346)</label>
