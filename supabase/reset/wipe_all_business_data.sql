@@ -11,7 +11,7 @@
 --                            arrival notices, SI, DO, EGM, VGM, DG, CHA, trucking, rate cards, branches, bank accounts,
 --                            charge master, messages, documents, ...)
 --   parties                 (shippers, consignees, agents, carriers, transporters ...)
---   audit_log, audit_logs   (audit trail)
+--   audit_log, audit_logs, tenant_audit_events   (audit trail)
 --   plus these tables, ONLY if they exist in your database (they are skipped silently if they do not):
 --   shipments, jobs, containers, managed_containers, quotes, sales_quotations, hbls, hbl, mbls, mbl, invoices,
 --   invoice_lines, credit_notes, vendor_bills, igm_records, igm, arrival_notices, shipping_instructions,
@@ -63,7 +63,7 @@ do $$
 declare
   -- tables that are wiped (only those that exist)
   wipe_list text[] := array[
-    'tenant_workspace_state','parties','audit_log','audit_logs',
+    'tenant_workspace_state','parties','audit_log','audit_logs','tenant_audit_events',
     'shipments','jobs','containers','managed_containers','quotes','sales_quotations','hbls','hbl','mbls','mbl',
     'invoices','invoice_lines','credit_notes','vendor_bills','igm_records','igm','arrival_notices',
     'shipping_instructions','delivery_orders','egm_filings','egm','vgm_declarations','vgm','dg_shipments',

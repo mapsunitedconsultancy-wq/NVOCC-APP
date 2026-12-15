@@ -67,7 +67,7 @@ export function isWorkspaceReloading(): boolean {
 
 /** Browser keys that hold business records of ONE workspace. */
 export const WORKSPACE_DATA_KEYS = [
-  'maps_agent_tx', 'maps_an_clauses', 'maps_approval_requests', 'maps_arrival_notices', 'maps_audit',
+  'maps_agent_tx', 'maps_an_clauses', 'maps_approval_requests', 'maps_arrival_notices', 'maps_audit', 'maps_audit_pending',
   'maps_cc_invoices', 'maps_cha_jobs', 'maps_charge_master_v1', 'maps_comms', 'maps_delivery_orders',
   'maps_dg_shipments', 'maps_docs', 'maps_egm_filings', 'maps_hbls', 'maps_igm_records', 'maps_invoices_v3',
   'maps_managed_containers_v2', 'maps_manifests', 'maps_mbls', 'maps_numbering_config', 'maps_numbering_prefix_set', 'maps_nvocc_lcl_boxes_v1',

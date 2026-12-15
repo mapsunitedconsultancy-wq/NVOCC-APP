@@ -791,5 +791,6 @@ test('migration and edge function are in the repo for the PR description', () =>
   assert.ok(existsSync(new URL('../../supabase/migrations/20261216000001_round11_fix1_trusted_identity.sql', import.meta.url)));
   assert.ok(existsSync(new URL('../../supabase/functions/admin-users/index.ts', import.meta.url)));
   const migs = readdirSync(new URL('../../supabase/migrations/', import.meta.url)).filter(f => f.endsWith('.sql')).sort();
-  assert.equal(migs[migs.length - 1], '20261216000001_round11_fix1_trusted_identity.sql', 'runs after every earlier migration');
+  assert.ok(migs.includes('20261216000001_round11_fix1_trusted_identity.sql'));
+  assert.ok(migs[migs.length - 1] >= '20261216000001_round11_fix1_trusted_identity.sql', 'newer migrations run after the fix 1 file');
 });

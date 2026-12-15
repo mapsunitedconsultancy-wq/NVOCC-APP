@@ -116,7 +116,7 @@ Deno.serve(async (req: Request) => {
   // Confirm the caller is an ACTIVE Super Admin and find their company.
   const { data: callerRow } = await admin
     .from('users')
-    .select('id, role, status, tenant_id, firm_name, company_name, gst_number')
+    .select('id, role, status, tenant_id, firm_name, company_name, gst_number, name')
     .eq('id', callerUser.id)
     .maybeSingle();
 
@@ -147,6 +147,43 @@ Deno.serve(async (req: Request) => {
     return json({ success: false, error: 'Invalid request body.' }, 400);
   }
   const action = String(payload?.action || '');
+
+  // Round 11c: every successful action also writes ONE row into the insert-only audit table (tenant_audit_events).
+  // The browser sends the id it shows on screen (auditEventId); the table ignores a repeated id, so the same row is
+  // never stored twice and a stale browser copy can never erase it (it is not part of the saved company snapshot).
+  const rawEventId = String(payload?.auditEventId || '').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 80);
+  const auditEventId = rawEventId || `fn-${crypto.randomUUID()}`;
+  const callerName = String(callerRow?.name || callerUser.user_metadata?.full_name || callerUser.email || 'Super Admin');
+  const istLabel = (): string => {
+    const parts = new Intl.DateTimeFormat('en-GB', {
+      timeZone: 'Asia/Kolkata', day: '2-digit', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false,
+    }).formatToParts(new Date());
+    const g = (t: string) => parts.find(p => p.type === t)?.value || '';
+    return `${g('day')} ${g('month')} ${g('year')} ${g('hour')}:${g('minute')} IST`;
+  };
+  async function writeAudit(auditAction: string, entityId: string, details: string, oldValue?: string, newValue?: string) {
+    try {
+      await admin.from('tenant_audit_events').upsert({
+        tenant_id: callerWorkspaceKey,
+        event_id: auditEventId,
+        occurred_at: new Date().toISOString(),
+        ts_label: istLabel(),
+        user_name: callerName,
+        user_id: callerUser.id,
+        user_role: 'super_admin',
+        action: auditAction,
+        module: 'Users & Roles',
+        entity_id: entityId,
+        details,
+        old_value: oldValue ?? null,
+        new_value: newValue ?? null,
+        source: 'admin-users',
+      }, { onConflict: 'tenant_id,event_id', ignoreDuplicates: true });
+    } catch {
+      // The action itself already succeeded; the browser also sends the same row (same id), so nothing is lost.
+    }
+  }
+  const aOrAn = (w: string) => (/^[aeiou]/i.test(w) ? 'an' : 'a');
 
   // Helper: load a target user and refuse if it is not in the caller's company.
   async function loadSameCompanyTarget(targetId: string) {
@@ -235,6 +272,8 @@ Deno.serve(async (req: Request) => {
         status: 'active',
         last_login: null,
       }, { onConflict: 'id' });
+      const roleWords = role.replace(/_/g, ' ');
+      await writeAudit('Created User Login', email, `${callerName} created ${aOrAn(roleWords)} ${roleWords} login for ${name} (${email})`, undefined, `role: ${role} | branch: ${branch || 'Head Office'}`);
       if (rowErr) {
         // The login exists; report the profile-row issue so the Super Admin can retry the mirror.
         return json({ success: true, data: { id: created.user.id, email, role, branch, profileWarning: rowErr.message } });
@@ -254,6 +293,7 @@ Deno.serve(async (req: Request) => {
       }
       const { error } = await admin.auth.admin.updateUserById(targetId, { password });
       if (error) return json({ success: false, error: error.message }, 400);
+      await writeAudit('Reset User Password', String(t.row!.email || targetId), `Password reset by ${callerName} for ${t.row!.name || targetId}`);
       return json({ success: true, data: { id: targetId } });
     }
 
@@ -277,6 +317,7 @@ Deno.serve(async (req: Request) => {
         app_metadata: { ...(tu?.user?.app_metadata || {}), role },
         user_metadata: { ...(tu?.user?.user_metadata || {}), role, title: titleForRole(role), department: deptForRole(role) },
       });
+      await writeAudit('Changed User Role', String(t.row!.email || targetId), `Role changed to ${role} by ${callerName}`, `role: ${t.row!.role}`, `role: ${role}`);
       return json({ success: true, data: { id: targetId, role } });
     }
 
@@ -291,6 +332,7 @@ Deno.serve(async (req: Request) => {
       await admin.auth.admin.updateUserById(targetId, {
         user_metadata: { ...(tu?.user?.user_metadata || {}), branch },
       });
+      await writeAudit('Changed User Branch', String(t.row!.email || targetId), `Branch changed to ${branch} by ${callerName}`, undefined, `branch: ${branch}`);
       return json({ success: true, data: { id: targetId, branch } });
     }
 
@@ -312,6 +354,7 @@ Deno.serve(async (req: Request) => {
       if (banErr) return json({ success: false, error: banErr.message }, 400);
       const { error: upErr } = await admin.from('users').update({ status: active ? 'active' : 'inactive' }).eq('id', targetId);
       if (upErr) return json({ success: false, error: upErr.message }, 400);
+      await writeAudit(active ? 'Reactivated User' : 'Deactivated User', String(t.row!.email || targetId), `${active ? 'Reactivated' : 'Deactivated'} by ${callerName}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${t.row!.status}`, `status: ${active ? 'active' : 'inactive'}`);
       return json({ success: true, data: { id: targetId, status: active ? 'active' : 'inactive' } });
     }
 
@@ -328,6 +371,7 @@ Deno.serve(async (req: Request) => {
       if (emailErr) return json({ success: false, error: emailErr.message }, 400);
       const { error: upErr } = await admin.from('users').update({ email }).eq('id', targetId);
       if (upErr) return json({ success: false, error: upErr.message }, 400);
+      await writeAudit('Changed User Email', email, `${callerName} changed the email of ${t.row!.name || targetId} from ${t.row!.email} to ${email}`, `email: ${t.row!.email}`, `email: ${email}`);
       return json({ success: true, data: { id: targetId, email } });
     }
 

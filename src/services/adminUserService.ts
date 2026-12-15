@@ -7,11 +7,14 @@
  */
 import { supabase, isSupabaseConfigured } from './supabase';
 import { AdminRole } from '../lib/userAdmin';
+import { newAuditEventId } from '../lib/workspaceSync';
 
 export interface AdminApiResult<T = any> {
   success: boolean;
   data?: T;
   error?: string;
+  /** Round 11c: the id of the audit row the server wrote for this action (the screen shows the same row). */
+  auditEventId?: string;
 }
 
 /** The admin endpoint only works when Supabase Auth is configured (there is no service role offline). */
@@ -41,6 +44,8 @@ async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiRe
     return { success: false, error: 'Your session has expired. Please sign in again.' };
   }
 
+  // The server writes the audit row for this action into the insert-only audit table; the same id is used on screen.
+  const auditEventId = newAuditEventId();
   try {
     const res = await fetch(`${functionsBaseUrl()}/admin-users`, {
       method: 'POST',
@@ -48,14 +53,14 @@ async function callAdmin<T = any>(body: Record<string, any>): Promise<AdminApiRe
         'Content-Type': 'application/json',
         Authorization: `Bearer ${token}`,
       },
-      body: JSON.stringify(body),
+      body: JSON.stringify({ ...body, auditEventId }),
     });
     let json: any = {};
     try { json = await res.json(); } catch {}
     if (!res.ok || json?.success === false) {
       return { success: false, error: json?.error || `Admin request failed (HTTP ${res.status}).` };
     }
-    return { success: true, data: json?.data };
+    return { success: true, data: json?.data, auditEventId };
   } catch (err: any) {
     return { success: false, error: err?.message || 'Network error contacting the admin endpoint.' };
   }
