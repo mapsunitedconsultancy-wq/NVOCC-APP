@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { X, Ship, Plus, AlertCircle } from 'lucide-react';
 import { NewManifestPayload } from '../types';
 import { demoSample } from '../../lib/tenantWorkspace';
+import { listIndianPols, listOverseasPorts, formatPortLabel } from '../../lib/manifestPorts';
 
 interface NewManifestModalProps {
   isOpen: boolean;
@@ -136,12 +137,11 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
               >
                 {!pol && <option value="">Select port…</option>}
-                <option value="Mundra (INMUN)">Mundra (INMUN)</option>
-                <option value="Nhava Sheva (INNSA)">Nhava Sheva (INNSA)</option>
-                <option value="Pipavav (INPAV)">Pipavav (INPAV)</option>
-                <option value="Hazira (INHZR)">Hazira (INHZR)</option>
-                <option value="Chennai (INMAA)">Chennai (INMAA)</option>
-                <option value="Cochin (INCOK)">Cochin (INCOK)</option>
+                {listIndianPols().map(p => (
+                  <option key={p.code} value={formatPortLabel(p.code)}>
+                    {formatPortLabel(p.code)}
+                  </option>
+                ))}
               </select>
             </div>
             <div>
@@ -152,12 +152,11 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
               >
                 {!pod && <option value="">Select port…</option>}
-                <option value="Jebel Ali (AEJEA)">Jebel Ali (AEJEA)</option>
-                <option value="Rotterdam (NLRTM)">Rotterdam (NLRTM)</option>
-                <option value="Hamburg (DEHAM)">Hamburg (DEHAM)</option>
-                <option value="Singapore (SGSIN)">Singapore (SGSIN)</option>
-                <option value="Port Klang (MYPKG)">Port Klang (MYPKG)</option>
-                <option value="Antwerp (BEANR)">Antwerp (BEANR)</option>
+                {listOverseasPorts().map(p => (
+                  <option key={p.code} value={formatPortLabel(p.code)}>
+                    {formatPortLabel(p.code)}
+                  </option>
+                ))}
               </select>
             </div>
           </div>

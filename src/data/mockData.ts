@@ -49,6 +49,10 @@ export const FIRM_DETAILS = {
   signatureUrl: '',
   signatureStoragePath: '',
   letterheadTagline: 'NVOCC · FREIGHT FORWARDER · LOGISTICS',
+  // Round 11b: when false (default) every manifest print (VGM / EGM / IGM)
+  // carries a visible "DRAFT - check before filing" mark until a customs
+  // broker approves the format. Only Super Admin can switch it on.
+  manifestFormatsApproved: false,
   bankAccounts: [] as BankAccount[]
 };
 

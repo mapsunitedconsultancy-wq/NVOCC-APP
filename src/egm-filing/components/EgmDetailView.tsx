@@ -7,6 +7,7 @@ import {
   ShieldCheck,
   Container,
   Scale,
+  Printer,
   Calendar,
   AlertTriangle
 } from 'lucide-react';
@@ -20,6 +21,7 @@ interface EgmDetailViewProps {
   onExportCsv: (filing: EgmFiling) => void;
   onOpenIemModal: () => void;
   onOpenAmendModal: () => void;
+  onPrintEgm?: (filing: EgmFiling) => void;
 }
 
 export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
@@ -28,7 +30,8 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
   onBack,
   onExportCsv,
   onOpenIemModal,
-  onOpenAmendModal
+  onOpenAmendModal,
+  onPrintEgm
 }) => {
   return (
     <div className="space-y-4 animate-in fade-in duration-150">
@@ -88,6 +91,17 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
             <span>Download ICEGATE CSV</span>
           </button>
 
+          {onPrintEgm && (
+            <button
+              onClick={() => onPrintEgm(filing)}
+              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] text-xs font-bold transition-colors shadow-sm"
+              title="Open EGM print preview"
+            >
+              <Printer className="w-4 h-4" />
+              <span>Print EGM</span>
+            </button>
+          )}
+
           {filing.status === 'Draft' && (
             <button
               onClick={onOpenIemModal}
@@ -134,7 +148,7 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
               {(filing.totalGrossWtKg / 1000).toFixed(1)} MT
             </span>
             <span className="text-[11px] text-[#A8A299] block mt-0.5 font-mono">
-              {(filing.totalGrossWtKg).toLocaleString()} KG &bull; SOLAS VGM Certified
+              {(filing.totalGrossWtKg).toLocaleString()} KG
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-[#16263F] text-sky-400 border border-[#26395A]">
@@ -183,32 +197,39 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
-              {filing.hblList.map((hblNo, idx) => {
+              {filing.hblList.length === 0 ? (
+                <tr>
+                  <td colSpan={7} className="p-6 text-center text-[#A8A299] text-xs">
+                    No HBLs linked yet — attach the company's own HBLs for this sailing.
+                  </td>
+                </tr>
+              ) : filing.hblList.map((hblNo, idx) => {
                 const consignment = consignments[hblNo];
                 const primaryCtr = consignment?.containers?.[0];
+                const avgGross = filing.hblList.length > 0 ? Math.round(filing.totalGrossWtKg / filing.hblList.length) : 0;
                 return (
                   <tr key={idx} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3 font-mono text-[#A8A299]">{idx + 1}</td>
                     <td className="p-3 font-mono font-bold text-[#E88B2A]">{hblNo}</td>
                     <td className="p-3">
                       <span className="font-semibold block truncate max-w-[220px]">
-                        {consignment?.shipperName || 'ALL-WAYS LOGISTICS INDIA'}
+                        {consignment?.shipperName || '—'}
                       </span>
                       <span className="text-[10px] text-[#A8A299] block truncate max-w-[220px]">
-                        {consignment?.consigneeName || 'TO ORDER'}
+                        {consignment?.consigneeName || '—'}
                       </span>
                     </td>
                     <td className="p-3 font-mono text-[11px]">
-                      {primaryCtr?.containerNumber || `FCIU231638${idx + 1}`}
+                      {primaryCtr?.containerNumber || '—'}
                       <span className="text-[10px] text-[#A8A299] block">
-                        Seal: {primaryCtr?.sealNumber || `113293${idx + 1}`}
+                        Seal: {primaryCtr?.sealNumber || '—'}
                       </span>
                     </td>
                     <td className="p-3 font-mono font-semibold">
-                      {(consignment?.grossWeightKg || Math.round(filing.totalGrossWtKg / filing.hblList.length)).toLocaleString()}
+                      {(consignment?.grossWeightKg ?? avgGross).toLocaleString()}
                     </td>
                     <td className="p-3 text-[11px] text-[#A8A299] max-w-[220px] truncate">
-                      {consignment?.cargoDescription || 'GENERAL MERCHANDISE EXPORT'}
+                      {consignment?.cargoDescription || '—'}
                     </td>
                     <td className="p-3 text-right">
                       <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">
