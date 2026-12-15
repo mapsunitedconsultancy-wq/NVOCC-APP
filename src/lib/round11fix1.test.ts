@@ -783,7 +783,7 @@ test('B14: the VGM weighbridge name comes from the record only (no default)', ()
     assert.doesNotMatch(read(f), /Mundra Port Weighbridge/, f);
   }
   const page = read('../pages/vgm/VgmPage.tsx');
-  assert.match(page, /useState\(demoSample\('APSEZ Container Terminal Weighbridge #04, Mundra', ''\)\)/, 'only the demo company gets a sample name');
+  assert.match(page, /wbName: demoSample\('APSEZ Container Terminal Weighbridge #04, Mundra', ''\)/, 'only the demo company gets a sample name');
 });
 
 // ── Housekeeping ───────────────────────────────────────────────────────────────────────────

@@ -100,7 +100,7 @@ test('item 2: quote HS code is typed (nothing preselected) and desks are the com
 
 test('item 2: DO depot is not preselected; booking hint is neutral', () => {
   const doModal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
-  assert.match(doModal, /<option value="">Select empty return depot/);
+  assert.match(doModal, /<option value="">\{depotChoices\.length === 0 \? [^<]*Select empty return depot/);
   assert.match(doModal, /useState\(demoSample\('KDPP TERMINALS', ''\)\)/);
   const print = read('../components/common/PrintModal.tsx');
   assert.ok(!/data\.emptyReturnDepot \|\| 'KDPP TERMINALS'/.test(print));
