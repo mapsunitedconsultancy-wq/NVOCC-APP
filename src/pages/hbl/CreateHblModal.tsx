@@ -1,3 +1,4 @@
+import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
 import React, { useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
@@ -331,45 +332,33 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const totalNetKg = hblContainers.reduce((s, c) => s + (Number(c.netWeightKg) || 0), 0);
   const totalCbm = Number(hblContainers.reduce((s, c) => s + (Number(c.volumeCbm) || 0), 0).toFixed(2));
 
-  // ── Required-field checks shared by "Continue", the step tabs and the Issue buttons ──
-  // (same idea as the booking wizard: a step can only be passed when its required fields are filled and valid)
-  const stepProblem = (n: number): string | null => {
-    if (n === 1) {
-      if (!shipperName.trim()) return 'Enter the Shipper in step 1.';
-      if (!consigneeText.trim()) return 'Enter the Consignee in step 1.';
-      if (!polCode.trim() || !podCode.trim() || !fpodCode.trim()) return 'Select the Port of Loading, Port of Discharge and Final Destination in step 1.';
-      if (!vesselName.trim() || !voyageNumber.trim()) return 'Enter the vessel name and voyage number in step 1.';
-    }
-    if (n === 2) {
-      if (hblContainers.length === 0) return 'Add at least one container in step 2.';
-      if (invalidContainers.length > 0) return `Fix the container number(s) in step 2: ${invalidContainers.map(c => c.containerNumber || '(blank)').join(', ')}.`;
-      if (totalCbm <= 0) return 'Enter the measurement (CBM) for the containers in step 2.';
-      if (!cargoDescription.trim()) return 'Enter the cargo description in step 2.';
-    }
-    return null;
-  };
+  // ── Required-field checks shared by "Continue", the step tabs and the Issue buttons (src/lib/hblStepChecks.ts) ──
   const chosenDestAgentForCheck = destAgents.find(a => a.id === selectedDestAgentId);
-  const issueProblem = (): string | null =>
-    stepProblem(1) || stepProblem(2) ||
-    (!chosenDestAgentForCheck && !shipment?.agentName ? 'Select a Delivery / Destination Agent in step 1 before issuing.' : null) ||
-    (!(sanitizePortText(placeOfDelivery) || sanitizePortText(fpodName) || sanitizePortText(podName)) ? 'Specify the Place of Delivery before issuing.' : null);
-  const currentIssueProblem = issueProblem();
+  const hblFacts = {
+    shipperName,
+    consigneeText,
+    polCode,
+    podCode,
+    fpodCode,
+    vesselName,
+    voyageNumber,
+    containerCount: hblContainers.length,
+    invalidContainerNumbers: invalidContainers.map(c => c.containerNumber || '(blank)'),
+    totalCbm,
+    cargoDescription,
+    hasDestinationAgent: Boolean(chosenDestAgentForCheck || shipment?.agentName),
+    placeOfDelivery: sanitizePortText(placeOfDelivery) || sanitizePortText(fpodName) || sanitizePortText(podName) || '',
+  };
+  const stepProblem = (n: number) => hblStepProblem(n, hblFacts);
+  const currentIssueProblem = hblIssueProblem(hblFacts);
   const [stepNotice, setStepNotice] = useState<string | null>(null);
 
   // Clicking a step name: going back is always fine; going forward needs every step in between to pass.
   const goToHblStep = (target: number) => {
-    if (target <= step) { setStepNotice(null); setStep(target); return; }
-    for (let n = step; n < target; n++) {
-      const problem = stepProblem(n);
-      if (problem) {
-        setStep(n);
-        setStepNotice(problem);
-        showToast('error', 'Complete this step first', problem);
-        return;
-      }
-    }
-    setStepNotice(null);
-    setStep(target);
+    const jump = resolveHblStepJump(step, target, stepProblem);
+    setStep(jump.step);
+    setStepNotice(jump.problem);
+    if (jump.problem) showToast('error', 'Complete this step first', jump.problem);
   };
 
   const handleIssue = (shouldPrint = false, asDraft = false) => {
