@@ -289,7 +289,8 @@ test('B3: IGM ETA is a real date: read from the pasted vessel line and used for 
   assert.equal(md.arrivesWithinDays('', NOW, 30), false);
   const src = read('../pages/manifests/ImportManifestPage.tsx');
   assert.match(src, /arrivesWithinDays\(/);
-  assert.match(src, /etaDate: igmEtaIso\(/);
+  assert.match(read('./igmLine.ts'), /etaDate: igmEtaIso\(|etaDate,/);
+  assert.match(src, /buildIgmRecordFromLine\(/);
   assert.match(read('../types/v4Types.ts'), /etaDate\?: string/);
 });
 
@@ -589,4 +590,136 @@ test('C11: MBL form - duplicate number is refused and named; ticking an HBL neve
   assert.doesNotMatch(modal, /BKG-\$\{/, 'no invented booking reference');
   assert.match(read('../context/AppContext.tsx'), /findDuplicateMbl\(mbls, mbl\.mblNumber, mbl\.id\)/);
   assert.match(read('../components/common/OverrideReasonDialog.tsx'), /role === 'super_admin'/);
+});
+
+// ── C1: Settings > Ports ─────────────────────────────────────────────────────────────────────
+test('C1: Settings > Ports screen exists, Super Admin adds a port/ICD/CFS for the own company only', () => {
+  const settings = read('../pages/settings/SettingsPage.tsx');
+  assert.match(settings, /id: 'ports', label: 'Ports'/);
+  assert.match(settings, /activeTab === 'ports' && <PortsSettings/);
+  const ports = read('../pages/settings/PortsSettings.tsx');
+  assert.match(ports, /data-settings-ports/);
+  assert.match(ports, /addCustomPort/);
+  assert.match(read('../context/AppContext.tsx'), /validateNewPort\(/);
+});
+
+// ── C6: IGM ──────────────────────────────────────────────────────────────────────────────────
+const siex = await import('./siExtractor.ts');
+const igmLine = await import('./igmLine.ts');
+
+test('C6: pasted IGM text: vessel / voyage / ETA / IEC / cargo are read into their own fields', () => {
+  const a = siex.extractIgmDraftFromText(`VESSEL: MSC ALPHA V.650W - ETA MUNDRA 19-DEC-2026
+MBL: MEDUMUN123456
+HBL: ABC260001 | SHPR: SOME OVERSEAS LTD | CNEE: KUTCH TRADERS PVT LTD | IEC: 0314059918 | 1x40HC MSCU1234565 | 24,500 KG | ALUMINIUM SCRAP`);
+  assert.equal(a.vesselName, 'MSC ALPHA');
+  assert.equal(String(a.voyageNumber).replace(/^V\.?/i, ''), '650W');
+  assert.equal(a.eta.value, '19-DEC-2026');
+  assert.equal(a.iec.value, '0314059918');
+  assert.match(a.cargoDescription.value, /ALUMINIUM SCRAP/);
+  assert.ok(!/ETA/i.test(a.vesselName), 'the vessel title never holds the raw pasted line');
+  const none = siex.extractIgmDraftFromText('HBL: ABC260001');
+  assert.equal(none.vesselName, '', 'no vessel in the text -> blank, never "UNSPECIFIED VESSEL"');
+});
+
+test('C6: an IGM line built by hand keeps blanks blank and saves the ETA as a real date', () => {
+  const line = { ...igmLine.blankIgmLine(), vesselName: 'MSC ALPHA', voyageNumber: 'V.650W', eta: '19-Dec-2026', hblNumber: 'H1', consignee: 'KUTCH TRADERS' };
+  assert.deepEqual(igmLine.igmLineProblems(line), []);
+  assert.deepEqual(igmLine.igmLineProblems(igmLine.blankIgmLine()), ['Vessel name', 'HBL or MBL number', 'Consignee']);
+  const rec = igmLine.buildIgmRecordFromLine(line, { id: 'x1', lineMatched: false });
+  assert.equal(rec.etaDate, '2026-12-19');
+  assert.equal(rec.vesselVoyage, 'MSC ALPHA / 650W');
+  assert.equal(rec.lineIgmNumber, '', 'no Customs number typed -> blank, not PENDING-IGM-NO');
+  const c = rec.consignments[0];
+  assert.equal(c.cfsName, '', 'no CFS invented');
+  assert.equal(c.sizeType, '', 'no 40HC assumed');
+  assert.equal(c.cargoDescription, '');
+  assert.equal(c.shipper, '');
+  assert.equal(md.arrivesWithinDays(rec.etaDate!, NOW, 30), true);
+});
+
+test('C6: a saved import job fills the IGM line (ETA, origin port, CFS, container) and nothing else is invented', () => {
+  const job = {
+    id: 'J1', jobType: 'Import', mblNo: 'MBL1', hblNo: 'HBL1', vesselName: 'MSC ALPHA', voyageNumber: '650W', eta: '2026-12-19',
+    originPortCode: 'LKCMB', originPortName: 'Colombo', shipperName: 'Overseas Co', consigneeName: 'Kutch Traders', overseasAgentName: 'Agent LK',
+    cargoDescription: 'ALUMINIUM SCRAP', grossWeight: 24500, packagesCount: 2400, packageType: 'BAGS', cfsName: 'Gateway CFS',
+    containers: [{ containerNumber: 'msku1234565', sealNumber: 'S1', equipmentType: "40'HC" }],
+  };
+  const line = igmLine.igmLineFromJob(job);
+  assert.equal(line.originPortCode, 'LKCMB');
+  assert.equal(line.cfsName, 'Gateway CFS');
+  assert.equal(line.containerNumber, 'MSKU1234565');
+  assert.equal(line.sizeType, "40'HC");
+  assert.equal(line.packageCount, '2400 BAGS');
+  assert.equal(line.agentOrigin, 'Agent LK');
+  assert.deepEqual(igmLine.listIgmPickupJobs([job, { id: 'E1', jobType: 'Export' }, { id: 'D1', jobType: 'Import', deleted_at: 'x' }] as any).map((j: any) => j.id), ['J1'], 'saved import jobs only');
+  const blank = igmLine.igmLineFromJob({ id: 'J2', jobType: 'Import' } as any);
+  assert.equal(blank.cfsName, '');
+  assert.equal(blank.sizeType, '');
+  assert.equal(igmLine.sizeTypeFromText('1x40HC MSCU7710926'), "40'HC");
+  assert.equal(igmLine.sizeTypeFromText('MSCU7710926 80 DRUMS'), '', 'a size not in the text stays blank');
+});
+
+test('C6: IGM page wiring: manual form, import job pickup, no hard-coded Mundra / Kandla text', () => {
+  const page = read('../pages/manifests/ImportManifestPage.tsx');
+  assert.match(page, /data-igm-manual-form/);
+  assert.match(page, /Pick up a saved import job/);
+  assert.match(page, /handleSaveManualLine/);
+  assert.match(page, /<PortSelect/);
+  assert.doesNotMatch(page, /Mundra & Kandla/);
+  assert.doesNotMatch(page, /Mundra \/ Kandla Gateway/);
+  assert.doesNotMatch(page, /'MUNDRA CFS, MUNDRA'/);
+  assert.doesNotMatch(page, /'NOT FOUND IN TEXT'|'REVIEW REQUIRED'|\|\| 'PENDING-IGM-NO'|\|\| 'TBD'/);
+  assert.match(page, /data-igm-empty/);
+});
+
+// ── C7: SI parser, typed SI form, booking link ───────────────────────────────────────────────
+test('C7: one-line SI text puts each value in its own field (shipper, consignee, POL, POD, HS, weight, packages)', () => {
+  const one = siex.extractShippingInstructionFromText('Shipper: ABC Exports Pvt Ltd Consignee: XYZ Trading LLC POL: Mundra POD: Jebel Ali Cargo: Ceramic Tiles HS Code: 69072100 Gross Weight: 24,500 KG Packages: 2,400 Bags 1x40HC');
+  const f = one.fields;
+  assert.equal(f.shipperName.value, 'ABC Exports Pvt Ltd');
+  assert.equal(f.consigneeName.value, 'XYZ Trading LLC');
+  assert.equal(f.pol.value, 'Mundra');
+  assert.equal(f.pod.value, 'Jebel Ali');
+  assert.equal(f.cargoDescription.value, 'Ceramic Tiles');
+  assert.equal(f.hsCode.value, '69072100');
+  assert.equal(f.grossWeightKg.value, 24500);
+  assert.equal(f.packageCount.value, '2,400 BAGS');
+});
+
+test('C7: package count is 2,400 not 1,200 (container lines are added up, "per container" is multiplied, a total wins)', () => {
+  const lines = siex.extractShippingInstructionFromText(`Shipper: A
+Consignee: B
+2 x 20GP
+MSKU1234565 - 1,200 BAGS
+TCLU1234560 - 1,200 BAGS
+Net weight: 23,000 KG
+Gross weight: 24,500 KG`);
+  assert.equal(lines.fields.packageCount.value, '2,400 BAGS');
+  assert.equal(lines.fields.grossWeightKg.value, 24500, 'gross weight, never the net weight');
+  const per = siex.extractShippingInstructionFromText('Shipper: A\nConsignee: B\n1,200 bags per container\n2 x 20GP');
+  assert.equal(per.fields.packageCount.value, '2,400 BAGS');
+  const total = siex.extractShippingInstructionFromText('1,200 bags per container, 2 x 20GP, total 2,400 bags');
+  assert.equal(total.fields.packageCount.value, '2,400 BAGS');
+  const none = siex.extractShippingInstructionFromText('Shipper: A');
+  assert.equal(none.fields.packageCount.value, '', 'no package figure in the text -> blank');
+  assert.equal(none.weightCapacityCheck.valid, true);
+  assert.equal(none.weightCapacityCheck.equipmentType, '', 'no equipment assumed');
+});
+
+test('C7: a typed SI fills its own fields; the SI links to a booking; no placeholder company name', async () => {
+  const typed = await import('./siTyped.ts');
+  assert.deepEqual(typed.typedSiProblems(typed.blankTypedSi()), ['Shipper', 'Consignee', 'Port of loading', 'Port of discharge']);
+  const built = typed.buildTypedSi({ ...typed.blankTypedSi(), shipperName: 'A Ltd', consigneeName: 'B LLC', pol: 'Mundra', pod: 'Jebel Ali', packageCount: '2,400 BAGS', grossWeightKg: '24500' });
+  assert.equal(built.parsedData.grossWeightKg, 24500);
+  assert.equal(built.parsedData.packageCount, '2,400 BAGS');
+  const back = siex.extractShippingInstructionFromText(built.rawContent);
+  assert.equal(back.fields.shipperName.value, 'A Ltd');
+  assert.equal(back.fields.packageCount.value, '2,400 BAGS');
+  const page = read('../pages/customs-cha/ShippingInstructionsPage.tsx');
+  assert.match(page, /data-si-typed-form/);
+  assert.match(page, /Type the SI/);
+  assert.match(page, /Link this SI to a booking/);
+  assert.match(page, /updateShippingInstruction\(selectedSi\.id, \{ matchedShipmentId: v \}\)/);
+  assert.doesNotMatch(page, /Saurashtra/);
+  assert.doesNotMatch(page, /Gemini|AiSensy/);
 });

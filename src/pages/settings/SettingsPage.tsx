@@ -1,3 +1,4 @@
+import { PortsSettings } from './PortsSettings';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
@@ -64,7 +65,7 @@ export const SettingsPage: React.FC = () => {
     wipeDemoSeedData,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
   const [numForm, setNumForm] = useState(numberingConfig);
   // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
   useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
@@ -366,6 +367,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
+          { id: 'ports', label: 'Ports' },
           { id: 'subscription', label: isNewTenantWorkspace() ? 'Subscription Plan' : 'Subscription Plan (Growth)' }
         ].map(t => (
           <button
@@ -2106,6 +2108,8 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {/* TAB: APPROVAL CHAINS CONFIG */}
+      {activeTab === 'ports' && <PortsSettings />}
+
       {activeTab === 'approvals' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">

@@ -53,50 +53,101 @@ function pickLine(raw: string, regex: RegExp, exactConf = 96): ExtractedFieldPro
   const m = raw.match(regex);
   if (!m || !m[1] || !m[1].trim()) return emptyProv();
   return {
-    value: m[1].trim(),
+    value: m[1].trim().replace(/[,;.\s]+$/, ''),
     sourceSpan: m[0].trim(),
     confidence: exactConf,
     inferred: false,
   };
 }
 
+/**
+ * Round 11c (C7): every label ends the value before it. A message that holds several labels on ONE line
+ * ("Shipper: A Consignee: B POL: Mundra POD: Jebel Ali ...") used to put the whole line into the first field.
+ */
+const SI_LABELS =
+  'booking\\s*(?:ref|no|#)?|bkg(?:\\s*(?:ref|no))?|shipper|exporter|consignee|buyer|notify(?:\\s*party)?|' +
+  'port\\s*of\\s*loading|loading\\s*port|pol|port\\s*of\\s*discharge|discharge\\s*port|pod|destination|' +
+  'commodity|cargo(?:\\s*description)?|goods|description|hs\\s*code|hsn|vessel|vsl|packages|pkgs|packing|cartons|boxes|' +
+  'quantity|equipment|cntr\\s*qty|gross\\s*(?:wt|weight)|total\\s*(?:gross\\s*)?(?:wt|weight)|net\\s*(?:wt|weight)|weight|wt|' +
+  'containers?(?:\\s*no)?|seals?(?:\\s*no)?|marks';
+const SI_VALUE_END = `(?=\\s*(?:[|;\\r\\n]|\\s(?:${SI_LABELS})(?![A-Za-z])\\s*[:\\-]\\s)|\\s*$)`;
+function labelRegex(labelAlt: string): RegExp {
+  return new RegExp(`\\b(?:${labelAlt})(?![A-Za-z])\\s*[:\\-]\\s*(.+?)${SI_VALUE_END}`, 'i');
+}
+
+const SI_PACKAGE_UNITS = 'Boxes|Cartons|Bags|Jumbo Bags|Bulk Bags?|Pallets|Drums|Bundles|Packages|Pkgs|Pieces|Pcs|Rolls|Crates|Cases|Barrels|Sacks|Bales|Coils|Reels';
+
+/**
+ * Package count: a stated TOTAL wins; "N bags per container" is multiplied by the number of containers; the same
+ * unit listed on several container lines is added up. Otherwise the first (only) figure is used.
+ */
+export function readPackageCount(raw: string, containerCount: number): ExtractedFieldProvenance<string> {
+  const units = SI_PACKAGE_UNITS;
+  const fmt = (n: number, unit: string) => `${n.toLocaleString('en-US')} ${unit.trim().toUpperCase()}`;
+  const num = (t: string) => Number(t.replace(/,/g, ''));
+  // 1. an explicit total
+  const totalA = new RegExp(`\\btotal\\b[^\\d\\r\\n]{0,30}?(\\d[\\d,]*)\\s*(${units})`, 'i').exec(raw);
+  const totalB = new RegExp(`(\\d[\\d,]*)\\s*(${units})\\s*(?:\\(?\\s*in\\s+)?total\\b`, 'i').exec(raw);
+  const total = totalA || totalB;
+  if (total && num(total[1]) > 0) {
+    return { value: fmt(num(total[1]), total[2]), sourceSpan: total[0].trim(), confidence: 94, inferred: false };
+  }
+  // 2. every "N unit" figure with what follows it
+  const re = new RegExp(`(\\d[\\d,]*)\\s*(${units})\\b([^\\r\\n|;]{0,24})`, 'gi');
+  const hits: Array<{ n: number; unit: string; tail: string; span: string; line: string }> = [];
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(raw))) {
+    const n = num(m[1]);
+    if (!Number.isFinite(n) || n <= 0) continue;
+    const lineStart = raw.lastIndexOf('\n', m.index) + 1;
+    const lineEndRaw = raw.indexOf('\n', m.index);
+    hits.push({ n, unit: m[2], tail: m[3] || '', span: m[0].trim(), line: raw.slice(lineStart, lineEndRaw < 0 ? raw.length : lineEndRaw) });
+  }
+  if (hits.length === 0) {
+    const bulk = /in\s+(Bulk\s+Bags?|Jumbo\s+Bags?)/i.exec(raw);
+    return bulk ? { value: bulk[1].trim(), sourceSpan: bulk[0].trim(), confidence: 82, inferred: false } : emptyProv();
+  }
+  const perContainer = (h: { tail: string }) => /\b(?:per|each|\/)\s*(?:container|cntr|cont|box|fcl)|\beach\b/i.test(h.tail);
+  const first = hits[0];
+  if (perContainer(first) && containerCount > 1) {
+    return { value: fmt(first.n * containerCount, first.unit), sourceSpan: `${first.span}${first.tail}`.trim(), confidence: 86, inferred: false };
+  }
+  const sameUnit = hits.filter(h => h.unit.toLowerCase() === first.unit.toLowerCase());
+  const distinctLines = new Set(sameUnit.map(h => h.line));
+  const lineHasContainer = (l: string) => /\b[A-Z]{4}\d{7}\b/i.test(l);
+  if (sameUnit.length > 1 && distinctLines.size === sameUnit.length && sameUnit.every(h => lineHasContainer(h.line))) {
+    const sum = sameUnit.reduce((acc, h) => acc + h.n, 0);
+    return { value: fmt(sum, first.unit), sourceSpan: sameUnit.map(h => h.span).join(' + '), confidence: 88, inferred: false };
+  }
+  return { value: fmt(first.n, first.unit), sourceSpan: first.span, confidence: 90, inferred: false };
+}
+
+/** The equipment size and type only when the text states it ("2 x 20GP", "1x40HC", "40' HC"). */
+function statedEquipmentType(text: string): string {
+  const m = /(?<![0-9])(20|40|45)\s*['\u2032]?\s*(GP|DC|HC|HQ|RF|OT|FR|Dry|Reefer)?/i.exec(text || '');
+  if (!m) return '';
+  const kind = (m[2] || '').toUpperCase();
+  if (m[1] === '20') return kind === 'RF' ? "20'RF" : "20'GP";
+  if (kind === 'HC' || kind === 'HQ') return `${m[1]}'HC`;
+  if (kind === 'RF') return `${m[1]}'RF`;
+  return m[1] === '45' ? "45'HC" : "40'GP";
+}
+
 export function extractShippingInstructionFromText(rawContent: string): SiExtractionResult {
   const raw = rawContent || '';
 
-  const bookingRef = pickLine(raw, /(?:booking\s*(?:ref|no|#)?|bkg\s*(?:ref|no)?)\s*[:\-]\s*([^\r\n]+)/i, 98);
-  const shipperName = pickLine(raw, /(?:shipper|exporter)\s*[:\-]\s*([^\r\n]+)/i, 95);
-  const consigneeName = pickLine(raw, /(?:consignee|buyer)\s*[:\-]\s*([^\r\n]+)/i, 95);
-  const notifyParty = pickLine(raw, /(?:notify(?:\s*party)?)\s*[:\-]\s*([^\r\n]+)/i, 94);
-  const pol = pickLine(raw, /(?:port\s*of\s*loading|loading\s*port|pol)\s*[:\-]\s*([^\r\n]+)/i, 97);
-  const pod = pickLine(raw, /(?:port\s*of\s*discharge|discharge\s*port|discharge|pod|destination)\s*[:\-]\s*([^\r\n]+)/i, 96);
-  const cargoDescription = pickLine(raw, /(?:commodity|cargo(?:\s*description)?|goods|description)\s*[:\-]\s*([^\r\n]+)/i, 95);
-  const hsCode = pickLine(raw, /(?:hs\s*code|hsn|itc[-\s]*hs)\s*[:\-]?\s*(\d{4,8})/i, 99);
-  const vesselVoyage = pickLine(raw, /(?:vessel\s*(?:\/?\s*voy(?:age)?)?|vsl\s*\/?\s*voy)\s*[:\-]\s*([^\r\n]+)/i, 93);
-
-  // Extract explicit package line first; otherwise keep only exact packaging phrase in cargo/quantity without inventing numbers
-  let packageCount = pickLine(raw, /(?:packages|pkgs|packing|cartons|boxes)\s*[:\-]\s*([^\r\n]+)/i, 95);
-  if (!packageCount.value) {
-    const numPkgMatch = raw.match(/\b(\d[\d,]*\s+(?:Boxes|Cartons|Bags|Jumbo Bags|Bulk Bags?|Pallets|Drums|Bundles))\b/i);
-    if (numPkgMatch) {
-      packageCount = {
-        value: numPkgMatch[1].trim(),
-        sourceSpan: numPkgMatch[0].trim(),
-        confidence: 90,
-        inferred: false,
-      };
-    } else if (/in\s+(Bulk\s+Bags?|Jumbo\s+Bags?)/i.test(raw)) {
-      const m = raw.match(/in\s+(Bulk\s+Bags?|Jumbo\s+Bags?)/i)!;
-      packageCount = {
-        value: m[1].trim(),
-        sourceSpan: m[0].trim(),
-        confidence: 82,
-        inferred: false,
-      };
-    }
-  }
+  const bookingRef = pickLine(raw, labelRegex('booking\\s*(?:ref|no|#)?|bkg\\s*(?:ref|no)?'), 98);
+  const shipperName = pickLine(raw, labelRegex('shipper|exporter'), 95);
+  const consigneeName = pickLine(raw, labelRegex('consignee|buyer'), 95);
+  const notifyParty = pickLine(raw, labelRegex('notify(?:\\s*party)?'), 94);
+  const pol = pickLine(raw, labelRegex('port\\s*of\\s*loading|loading\\s*port|pol'), 97);
+  const pod = pickLine(raw, labelRegex('port\\s*of\\s*discharge|discharge\\s*port|discharge|pod|destination'), 96);
+  const cargoDescription = pickLine(raw, labelRegex('commodity|cargo(?:\\s*description)?|goods|description'), 95);
+  const hsCode = pickLine(raw, /\b(?:hs\s*code|hsn|itc[-\s]*hs)\s*[:\-]?\s*(\d{4,8})/i, 99);
+  const vesselVoyage = pickLine(raw, labelRegex('vessel\\s*(?:\\/?\\s*voy(?:age)?)?|vsl\\s*\\/?\\s*voy'), 93);
 
   // Equipment summary e.g. "10 x 20' Dry Containers", "2x20GP", "1x40HC"
-  let equipmentSummary = pickLine(raw, /(?:quantity|equipment|cntr\s*qty)\s*[:\-]\s*([^\r\n]+)/i, 94);
+  let equipmentSummary = pickLine(raw, labelRegex('quantity|equipment|cntr\\s*qty'), 94);
   if (!equipmentSummary.value) {
     const eqInline = raw.match(/\b(\d+\s*x\s*(?:20|40|45)'?\s*(?:GP|HC|HQ|RF|OT|FR|Dry\s*Containers?|Reefer)?)\b/i);
     if (eqInline) {
@@ -109,15 +160,21 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
     }
   }
 
-  // Gross weight with MT vs KG handling
+  // Gross weight with MT vs KG handling. A stated total gross wins, then gross, then plain weight; never net / tare.
   let grossWeightKg: ExtractedFieldProvenance<number> = {
     value: 0,
     sourceSpan: '',
     confidence: 0,
     inferred: false,
   };
-  const wtMatch = raw.match(/(?:gross\s*(?:wt|weight)|weight|wt)\s*[:\-]?\s*([\d,]+(?:\.\d+)?)\s*(kgs?|mt|tons?)?/i);
-  if (wtMatch) {
+  const wtPatterns = [
+    /total\s*(?:gross\s*)?(?:wt|weight)\s*[:\-]?\s*([\d,]+(?:\.\d+)?)\s*(kgs?|mt|tons?)?/i,
+    /gross\s*(?:wt|weight)\s*[:\-]?\s*([\d,]+(?:\.\d+)?)\s*(kgs?|mt|tons?)?/i,
+    /(?<!net\s)(?<!tare\s)\b(?:weight|wt)\s*[:\-]?\s*([\d,]+(?:\.\d+)?)\s*(kgs?|mt|tons?)?/i,
+  ];
+  for (const re of wtPatterns) {
+    const wtMatch = raw.match(re);
+    if (!wtMatch) continue;
     const num = Number(wtMatch[1].replace(/,/g, ''));
     if (Number.isFinite(num) && num > 0) {
       const unit = (wtMatch[2] || 'KG').toUpperCase();
@@ -128,21 +185,28 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
         confidence: 96,
         inferred: false,
       };
+      break;
     }
   }
 
   // Extract explicit ISO container numbers without duplicating identical numbers
   const rawCntrs = Array.from(new Set(raw.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/g) || []));
+  const statedType = statedEquipmentType(equipmentSummary.value || raw);
   const containers = rawCntrs.map(code => {
     const iso = validateContainerNo(code);
     return {
       containerNumber: code,
       sealNumber: '',
-      sizeType: equipmentSummary.value.includes('20') ? "20'GP" : "40'HC",
+      // Never assumed: a size is shown only when the text states it
+      sizeType: statedType,
       isoValid: iso.valid,
       isoMessage: iso.message,
     };
   });
+
+  const qtyMatch = equipmentSummary.value.match(/(\d+)\s*x/i);
+  const parsedCount = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : Math.max(1, containers.length);
+  const packageCount = readPackageCount(raw, Math.max(parsedCount, containers.length, 1));
 
   // Compute genuine average confidence across core SI fields (never fixed 89%)
   const trackedFields = [
@@ -158,10 +222,10 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
   const sumConf = trackedFields.reduce((acc, f) => acc + f.confidence, 0);
   const overallConfidence = Math.round(sumConf / trackedFields.length);
 
-  const qtyMatch = equipmentSummary.value.match(/(\d+)\s*x/i);
-  const parsedCount = qtyMatch ? Math.max(1, Number(qtyMatch[1])) : Math.max(1, containers.length);
-  const inferredEqType = equipmentSummary.value.includes('20') ? "20'GP" : "40'HC";
-  const capRes = validateContainerLoadCapacity(inferredEqType, parsedCount, grossWeightKg.value || 0);
+  const inferredEqType = statedType;
+  const capRes = inferredEqType
+    ? validateContainerLoadCapacity(inferredEqType, parsedCount, grossWeightKg.value || 0)
+    : { valid: true, error: undefined as string | undefined, warning: undefined as string | undefined };
 
   return {
     fields: {
@@ -274,7 +338,10 @@ export function evaluateIgmConsignmentMatch(
 export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
   const raw = rawText || '';
   const vesselVoyage = pickLine(raw, /(?:vessel\s*\/?\s*voyage|vessel)\s*[:\-]\s*([^\r\n]+)/i, 95);
-  const vClean = vesselVoyage.value;
+  // Round 11c (C6): "MSC ALPHA V.650W - ETA MUNDRA 19-DEC-2026" - the ETA part is not part of the vessel or the voyage
+  const rawVesselLine = vesselVoyage.value;
+  const etaCut = rawVesselLine.search(/\bETA\b/i);
+  const vClean = (etaCut >= 0 ? rawVesselLine.slice(0, etaCut) : rawVesselLine).replace(/[\s\-–—|,;:]+$/g, '').trim();
   let vesselName = vClean;
   let voyageNumber = '';
   const slashParts = vClean.split('/');
@@ -289,15 +356,29 @@ export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
     }
   }
 
-  const eta = pickLine(raw, /eta(?:\s*[A-Z\s]+)?\s*[:\-]\s*([^\r\n|]+)/i, 92);
+  let eta = pickLine(raw, /eta(?:\s*[A-Z\s]+)?\s*[:\-]\s*([^\r\n|]+)/i, 92);
+  if (!eta.value) {
+    // "ETA MUNDRA 19-DEC-2026" (no colon), also inside the vessel line
+    const etaInline = raw.match(/\bETA\b[^\r\n|]*?(\d{1,2}[-/. ](?:[A-Za-z]{3,9}|\d{1,2})[-/. ,]*\d{2,4})/i);
+    if (etaInline) eta = { value: etaInline[1].trim(), sourceSpan: etaInline[0].trim(), confidence: 90, inferred: false };
+  }
   const mblNumber = pickLine(raw, /mbl\s*(?:no|#)?\s*[:\-]\s*([A-Z0-9\-/]+)/i, 97);
   const hblNumber = pickLine(raw, /hbl\s*(?:no|#)?\s*[:\-]\s*([A-Z0-9\-/]+)/i, 97);
   const shipper = pickLine(raw, /(?:shpr|shipper)\s*[:\-]\s*([^|\r\n]+)/i, 94);
   const consignee = pickLine(raw, /(?:cnee|consignee)\s*[:\-]\s*([^|\r\n]+)/i, 94);
   const gstin = pickLine(raw, /gstin\s*[:\-]\s*([0-9A-Z]{15})/i, 98);
-  const iec = pickLine(raw, /iec\s*[:\-]\s*([0-9A-Z]{10})/i, 98);
+  // IEC may be written "IEC: x", "IEC NO x", "IEC CODE: x", "IEC NUMBER - x" or "IEC x"
+  const iec = pickLine(raw, /\biec(?:\s*(?:no\.?|number|code))?\s*[:\-#]?\s*([0-9A-Z]{10})\b/i, 98);
   const sealNumber = pickLine(raw, /seal\s*[:\-]\s*([A-Z0-9-]+)/i, 95);
-  const cargoDescription = pickLine(raw, /(?:cargo|commodity)\s*[:\-]\s*([^|\r\n]+)/i, 90);
+  let cargoDescription = pickLine(raw, /(?:cargo|commodity|goods|description\s*of\s*goods|desc)\s*[:\-]\s*([^|\r\n]+)/i, 90);
+  if (!cargoDescription.value) {
+    // No label: the words that follow the weight ("... 25,730 KG | ALUMINIUM SCRAP")
+    const afterWeight = raw.match(/(?:KG|KGS|MT|TONS?)\b\s*[,|\-–]?\s*([A-Za-z][A-Za-z &/().,-]{2,60}?)\s*(?:[|\r\n]|$)/i);
+    const cand = afterWeight ? afterWeight[1].trim() : '';
+    if (cand && !/\b(?:iec|gstin|mbl|hbl|seal|eta|vessel|shipper|consignee|cnee|shpr)\b/i.test(cand)) {
+      cargoDescription = { value: cand.toUpperCase(), sourceSpan: afterWeight![0].trim(), confidence: 70, inferred: true };
+    }
+  }
   const pkg = pickLine(raw, /(\d+\s*(?:DRUMS|BAGS|BOXES|CARTONS|PALLETS|BUNDLES|PKGS))/i, 88);
 
   let equipmentSummary = pickLine(raw, /(?:quantity|equipment|cntr\s*qty)\s*[:\-]\s*([^|\r\n]+)/i, 94);
@@ -335,7 +416,7 @@ export function extractIgmDraftFromText(rawText: string): IgmParsedDraft {
 
   return {
     vesselVoyage,
-    vesselName: vesselName || 'UNSPECIFIED VESSEL',
+    vesselName: vesselName || '',
     voyageNumber,
     eta,
     mblNumber,

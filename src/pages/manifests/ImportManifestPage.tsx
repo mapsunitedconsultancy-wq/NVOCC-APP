@@ -9,6 +9,8 @@ import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } 
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { resolveIgmHeader } from '../../lib/igmHeader';
 import { companyHomePort, getAllPorts } from '../../lib/portList';
+import { PortSelect } from '../../components/common/PortSelect';
+import { blankIgmLine, buildIgmRecordFromLine, igmLineFromJob, igmLineProblems, listIgmPickupJobs, lineToConsignment, sizeTypeFromText, type IgmLineInput } from '../../lib/igmLine';
 import { arrivesWithinDays, checkIec, formatDocDate, igmEtaIso, isRealLodgmentRef, parseManifestDate, parseVesselLine } from '../../lib/manifestDocs';
 import {
   Anchor,
@@ -30,6 +32,9 @@ import {
   Plus
 } from 'lucide-react';
 
+/** An older record may hold the old "PENDING-IGM-NO" placeholder: that is the same as no number yet. */
+const lineIgmShown = (n?: string) => (/^PENDING-IGM-NO$/i.test((n || '').trim()) ? '' : (n || '').trim());
+
 export const ImportManifestPage: React.FC = () => {
   const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts } = useApp();
   const homePortName = companyHomePort(firmDetails as any, getAllPorts(customPorts))?.name || '';
@@ -43,6 +48,10 @@ export const ImportManifestPage: React.FC = () => {
   const [isAiParsing, setIsAiParsing] = useState(false);
   const [parsedDraft, setParsedDraft] = useState<IgmParsedDraft | null>(null);
   const [onlyNext30Days, setOnlyNext30Days] = useState(true);
+  // Round 11c (C6): the typed line form, the saved import job it can be filled from, and the origin port of a pasted manifest.
+  const [manualLine, setManualLine] = useState<IgmLineInput>(blankIgmLine());
+  const [pastedOrigin, setPastedOrigin] = useState<{ code: string; name: string }>({ code: '', name: '' });
+  const importJobs = listIgmPickupJobs(shipments as any[]) as any[];
 
   const computeRecordMetrics = (r: IgmRecord) => {
     const items = r.consignments || [];
@@ -183,45 +192,48 @@ export const ImportManifestPage: React.FC = () => {
     const voyageOnly = pastedVessel.voyage || String(parsedDraft.voyageNumber || '').replace(/^V\.?\s*/i, '');
     const etaOnly = parsedDraft.eta.value && parsedDraft.eta.value.toUpperCase() !== 'TBD' ? parsedDraft.eta.value : pastedVessel.eta;
 
-    const newIgm: IgmRecord = {
-      id: 'igm-' + Date.now(),
-      vesselVoyage: `${vesselOnly} / ${voyageOnly || 'TBD'}`,
-      vesselName: vesselOnly,
-      voyageNumber: voyageOnly,
-      agentOrigin: '',
-      eta: etaOnly || '',
-      etaDate: igmEtaIso({ eta: etaOnly, vesselName: parsedDraft.vesselName, vesselVoyage: parsedDraft.vesselVoyage.value }),
-      hblCount: 1,
-      lineIgmNumber: igmNum || 'PENDING-IGM-NO',
-      lineIgmDate: igmDt || '',
-      itemNumber: '001',
-      status: lineMatched ? 'Reconciled' : 'Pending Review',
-      matchPercentage: matchPct,
-      discrepanciesCount: lineMatched ? 0 : 1,
-      consignments: [
-        {
-          id: 'c-new-' + Date.now(),
-          hblNumber: hblParsed || 'UNMATCHED-HBL',
-          mblNumber: mblParsed || 'UNMATCHED-MBL',
-          shipper: parsedDraft.shipper.value || 'NOT FOUND IN TEXT',
-          consignee: parsedDraft.consignee.value || 'NOT FOUND IN TEXT',
-          consigneeGstin: parsedDraft.gstin.value || '',
-          consigneeIec: parsedDraft.iec.value || '',
-          isIecVerified: false,
-          containerNumber: parsedDraft.containers[0]?.containerNumber || '',
-          sealNumber: parsedDraft.sealNumber.value || '',
-          sizeType: '40HC',
-          cargoDescription: parsedDraft.cargoDescription.value || 'REVIEW REQUIRED',
-          grossWeightKg: parsedDraft.grossWeightKg.value || 0,
-          packageCount: parsedDraft.packageCount.value || 'REVIEW',
-          lineMatched,
-          arrivalNoticeSent: false,
-          doStatus: 'Not Requested',
-          cfsName: 'MUNDRA CFS, MUNDRA',
-          chargesEstimateINR: 0
-        }
-      ]
+    // Round 11c (C6): the line is built by the shared helper. A value the text did not have stays blank
+    // (no "NOT FOUND IN TEXT", "REVIEW REQUIRED", "MUNDRA CFS", 40HC or "TBD").
+    const matchedJob = (shipments as any[]).find(
+      j => j.jobType === 'Import' && !j.deleted_at && (
+        (hblParsed && j.hblNo === hblParsed) || (mblParsed && j.mblNo === mblParsed)
+      )
+    );
+    const fromJob = matchedJob ? igmLineFromJob(matchedJob, hbls as any) : blankIgmLine();
+    const parsedSize = sizeTypeFromText(uploadText);
+    const draftLine: IgmLineInput = {
+      ...blankIgmLine(),
+      jobId: matchedJob?.id || '',
+      vesselName: vesselOnly || '',
+      voyageNumber: voyageOnly || '',
+      eta: etaOnly || fromJob.eta,
+      originPortCode: pastedOrigin.code || fromJob.originPortCode,
+      originPortName: pastedOrigin.name || fromJob.originPortName,
+      agentOrigin: fromJob.agentOrigin,
+      lineIgmNumber: igmNum,
+      lineIgmDate: igmDt,
+      mblNumber: mblParsed || '',
+      hblNumber: hblParsed || '',
+      shipper: parsedDraft.shipper.value || '',
+      consignee: parsedDraft.consignee.value || '',
+      consigneeGstin: parsedDraft.gstin.value || '',
+      consigneeIec: parsedDraft.iec.value || '',
+      containerNumber: parsedDraft.containers[0]?.containerNumber || '',
+      sealNumber: parsedDraft.sealNumber.value || '',
+      sizeType: parsedSize || fromJob.sizeType,
+      cargoDescription: parsedDraft.cargoDescription.value || fromJob.cargoDescription,
+      grossWeightKg: Number(parsedDraft.grossWeightKg.value) || fromJob.grossWeightKg,
+      packageCount: parsedDraft.packageCount.value || fromJob.packageCount,
+      cfsName: fromJob.cfsName,
     };
+    const newIgm: IgmRecord = {
+      ...buildIgmRecordFromLine(draftLine, { id: 'igm-' + Date.now(), lineMatched }),
+      hblCount: Math.max(1, parsedDraft.containers.length),
+    };
+    // Extra containers on the pasted manifest become their own lines under the same HBL.
+    parsedDraft.containers.slice(1).forEach((c, i) => {
+      newIgm.consignments.push(lineToConsignment({ ...draftLine, containerNumber: c.containerNumber }, `${Date.now()}-${i + 2}`, lineMatched));
+    });
     addIgmRecord(newIgm);
     setSelectedIgm(newIgm);
     setParsedDraft(null);
@@ -229,12 +241,77 @@ export const ImportManifestPage: React.FC = () => {
     setUploadText('');
     setManualIgmNumber('');
     setManualIgmDate('');
+    setPastedOrigin({ code: '', name: '' });
     showToast(
       lineMatched ? 'success' : 'warning',
       'Confirmed Inward IGM Saved',
       lineMatched
         ? 'Matched against recorded MBL/HBL master register.'
         : `Saved for manual Customs IGM & IEC review: ${lineCheck.reason}.`
+    );
+  };
+
+  // Round 11c (C6): save a line typed by hand (or filled from a saved import job). Same ISO 6346, capacity and
+  // duplicate checks as the pasted manifest; nothing is saved until the operator presses the button.
+  const pickJobForLine = (jobId: string) => {
+    if (!jobId) { setManualLine(blankIgmLine()); return; }
+    const job = importJobs.find(j => j.id === jobId);
+    setManualLine(prev => ({ ...igmLineFromJob(job, hbls as any), lineIgmNumber: prev.lineIgmNumber, lineIgmDate: prev.lineIgmDate }));
+  };
+  const setLine = (patch: Partial<IgmLineInput>) => setManualLine(prev => ({ ...prev, ...patch }));
+
+  const handleSaveManualLine = () => {
+    const line: IgmLineInput = {
+      ...manualLine,
+      lineIgmNumber: manualIgmNumber.trim() || manualLine.lineIgmNumber,
+      lineIgmDate: manualIgmDate.trim() || manualLine.lineIgmDate,
+    };
+    const problems = igmLineProblems(line);
+    if (problems.length > 0) {
+      showToast('error', 'IGM line incomplete', `Please fill: ${problems.join(', ')}.`);
+      return;
+    }
+    const cn = line.containerNumber.trim().toUpperCase();
+    if (cn) {
+      const iso = validateContainerNo(cn);
+      if (!iso.valid) {
+        showToast('error', 'Invalid ISO 6346 Container #', `${cn}: ${iso.message}`);
+        return;
+      }
+      if (line.sizeType.trim() && Number(line.grossWeightKg) > 0) {
+        const cap = validateContainerLoadCapacity(line.sizeType.trim(), 1, Number(line.grossWeightKg));
+        if (!cap.valid && cap.error) {
+          showToast('error', 'Container Capacity Exceeded', cap.error);
+          return;
+        }
+      }
+    }
+    const igmNum = line.lineIgmNumber.trim();
+    if (igmNum) {
+      const duplicate = igmRecords.find(
+        r => r.lineIgmNumber.toUpperCase() === igmNum.toUpperCase() && (!line.lineIgmDate || r.lineIgmDate === line.lineIgmDate)
+      );
+      if (duplicate) {
+        showToast('error', 'Duplicate IGM Number Blocked', `Line IGM #${igmNum} is already filed against vessel ${duplicate.vesselVoyage}.`);
+        return;
+      }
+    }
+    const lineCheck = evaluateIgmConsignmentMatch(
+      { mblNumber: line.mblNumber, hblNumber: line.hblNumber, containerNumber: cn },
+      mbls,
+      hbls
+    );
+    const rec = buildIgmRecordFromLine(line, { id: 'igm-' + Date.now(), lineMatched: lineCheck.matched });
+    addIgmRecord(rec);
+    setSelectedIgm(rec);
+    setManualLine(blankIgmLine());
+    setManualIgmNumber('');
+    setManualIgmDate('');
+    setActiveTab('vessels');
+    showToast(
+      lineCheck.matched ? 'success' : 'warning',
+      'Inward IGM line saved',
+      lineCheck.matched ? 'Matched against the recorded MBL / HBL.' : `Saved for review: ${lineCheck.reason}.`
     );
   };
 
@@ -260,7 +337,7 @@ export const ImportManifestPage: React.FC = () => {
                 Import General Manifest (IGM)
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Mundra & Kandla Inbound Gateway &bull; Agent Manifest Extraction &bull; Arrival Notices &amp; Line IGM Reconciliation
+                {homePortName ? `${homePortName} inbound` : 'Inbound'} &bull; Agent Manifest Extraction &bull; Arrival Notices &amp; Line IGM Reconciliation
               </p>
             </div>
           </div>
@@ -355,6 +432,116 @@ export const ImportManifestPage: React.FC = () => {
             </button>
           </div>
 
+          {/* Round 11c (C6): type an IGM line by hand, or pick up one of the company's saved import jobs. */}
+          <div data-igm-manual-form className="bg-[#0A1628] border border-[#26395A] rounded-xl p-4 space-y-3">
+            <div>
+              <h3 className="text-sm font-bold text-[#F4EFE6]">Add an IGM line by hand</h3>
+              <p className="text-[11px] text-[#A8A299]">No paste needed. Pick a saved import job to fill the line, or type it. Nothing is saved until you press the button.</p>
+            </div>
+            <div>
+              <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Saved import job (optional)</label>
+              <select
+                aria-label="Pick up a saved import job"
+                value={manualLine.jobId || ''}
+                onChange={e => pickJobForLine(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6]"
+              >
+                <option value="">{importJobs.length === 0 ? '— No import jobs yet: type the line below —' : '— Select a saved import job —'}</option>
+                {importJobs.map(j => (
+                  <option key={j.id} value={j.id}>
+                    {j.referenceNo || j.id}{j.hblNo ? ` · ${j.hblNo}` : ''}{j.vesselName ? ` · ${j.vesselName}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Vessel name *</label>
+                <input type="text" value={manualLine.vesselName} onChange={e => setLine({ vesselName: e.target.value })} placeholder="Vessel name only" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Voyage</label>
+                <input type="text" value={manualLine.voyageNumber} onChange={e => setLine({ voyageNumber: e.target.value })} placeholder="e.g. 650W" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">ETA (date)</label>
+                <input type="date" value={manualLine.eta} onChange={e => setLine({ eta: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Port of loading (last foreign port)</label>
+                <PortSelect
+                  ariaLabel="Port of loading"
+                  value={manualLine.originPortCode || manualLine.originPortName}
+                  excludeCountries={['IN']}
+                  onChange={pt => setLine({ originPortCode: pt.code || '', originPortName: pt.name })}
+                  onClear={() => setLine({ originPortCode: '', originPortName: '' })}
+                />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Overseas agent</label>
+                <input type="text" value={manualLine.agentOrigin} onChange={e => setLine({ agentOrigin: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">CFS / delivery location</label>
+                <input type="text" value={manualLine.cfsName} onChange={e => setLine({ cfsName: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">MBL number</label>
+                <input type="text" value={manualLine.mblNumber} onChange={e => setLine({ mblNumber: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A] font-mono" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">HBL number *</label>
+                <input type="text" value={manualLine.hblNumber} onChange={e => setLine({ hblNumber: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A] font-mono" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Container number</label>
+                <input type="text" value={manualLine.containerNumber} onChange={e => setLine({ containerNumber: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A] font-mono" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Seal number</label>
+                <input type="text" value={manualLine.sealNumber} onChange={e => setLine({ sealNumber: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A] font-mono" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Size / type</label>
+                <input type="text" value={manualLine.sizeType} onChange={e => setLine({ sizeType: e.target.value })} placeholder="e.g. 40'HC" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Shipper</label>
+                <input type="text" value={manualLine.shipper} onChange={e => setLine({ shipper: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Consignee *</label>
+                <input type="text" value={manualLine.consignee} onChange={e => setLine({ consignee: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Consignee IEC</label>
+                <input type="text" value={manualLine.consigneeIec} onChange={e => setLine({ consigneeIec: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A] font-mono" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Cargo</label>
+                <input type="text" value={manualLine.cargoDescription} onChange={e => setLine({ cargoDescription: e.target.value })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Gross weight (KG)</label>
+                <input type="number" value={manualLine.grossWeightKg} onChange={e => setLine({ grossWeightKg: Number(e.target.value) || 0 })} placeholder="" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+              <div>
+                <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Packages</label>
+                <input type="text" value={manualLine.packageCount} onChange={e => setLine({ packageCount: e.target.value })} placeholder="e.g. 2,400 BAGS" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]" />
+              </div>
+            </div>
+            <div className="flex justify-end">
+              <button
+                type="button"
+                onClick={handleSaveManualLine}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs"
+              >
+                Save IGM line
+              </button>
+            </div>
+            <p className="text-[10px] text-[#A8A299]">The Line IGM number and date below (if Customs has allotted them) are saved with this line too.</p>
+          </div>
+
           <div className="space-y-3">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
@@ -384,11 +571,23 @@ export const ImportManifestPage: React.FC = () => {
               rows={8}
               value={uploadText}
               onChange={e => setUploadText(e.target.value)}
-              placeholder={`VESSEL: MSC JADE V.439W - ETA MUNDRA 30-OCT-2026
+              placeholder={isNewTenantWorkspace()
+                ? 'Paste the overseas agent manifest here: vessel and voyage, ETA, MBL, HBL, shipper, consignee, container, seal, packages, weight and cargo.'
+                : `VESSEL: MSC JADE V.439W - ETA MUNDRA 30-OCT-2026
 MBL: MEDUMUN991040
 HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1x40HC MSCU7710926 | SEAL: MSC88192 | 80 DRUMS | 24,500 KG | ADHESIVES`}
               className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-3 text-xs text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
             />
+            <div className="max-w-sm">
+              <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Port of loading for the pasted manifest (last foreign port)</label>
+              <PortSelect
+                ariaLabel="Port of loading for the pasted manifest"
+                value={pastedOrigin.code || pastedOrigin.name}
+                excludeCountries={['IN']}
+                onChange={pt => setPastedOrigin({ code: pt.code || '', name: pt.name })}
+                onClear={() => setPastedOrigin({ code: '', name: '' })}
+              />
+            </div>
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
@@ -559,7 +758,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                     {selectedIgm.vesselVoyage}
                   </h2>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-teal-950 text-teal-300 border border-teal-800">
-                    Line IGM: {selectedIgm.lineIgmNumber} / Item {selectedIgm.itemNumber}
+                    {lineIgmShown(selectedIgm.lineIgmNumber) ? `Line IGM: ${lineIgmShown(selectedIgm.lineIgmNumber)} / Item ${selectedIgm.itemNumber}` : 'Line IGM no. not received'}
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
@@ -792,8 +991,8 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
             <div className="flex flex-wrap items-center gap-2">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
                 {onlyNext30Days
-                  ? 'Expected Inbound Vessels at Mundra / Kandla Gateway (Next 30 Days)'
-                  : 'All Inbound Vessels at Mundra / Kandla Gateway'}
+                  ? `Expected inbound vessels${homePortName ? ' at ' + homePortName : ''} (next 30 days)`
+                  : `All inbound vessels${homePortName ? ' at ' + homePortName : ''}`}
               </span>
               <button
                 type="button"
@@ -835,6 +1034,15 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                  {filteredRecords.length === 0 && (
+                    <tr data-igm-empty>
+                      <td colSpan={7} className="p-8 text-center text-xs text-[#A8A299]">
+                        {enrichedRecords.length === 0
+                          ? 'No data yet. Add an inward manifest with "Upload Agent Manifest" (paste it, or add the line by hand from a saved import job).'
+                          : 'No inbound vessels match this filter. Use "Show All" to see every inward manifest.'}
+                      </td>
+                    </tr>
+                  )}
                   {filteredRecords.map(record => (
                     <tr key={record.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3.5">
@@ -857,7 +1065,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
 
                       <td className="p-3.5 font-mono">
-                        <span className="text-[#F4EFE6] font-semibold">{record.lineIgmNumber}</span>
+                        <span className="text-[#F4EFE6] font-semibold">{lineIgmShown(record.lineIgmNumber) || 'Not received'}</span>
                         <span className="text-[10px] text-[#A8A299] block">Item: {record.itemNumber}</span>
                       </td>
 
