@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
@@ -54,7 +55,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails } = useApp();
+  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, currentUser, hbls, invoices, addAuditLog } = useApp();
 
   const initialShipment = shipments.find(s => s.id === preSelectedShipmentId) || shipments[0];
 
@@ -66,34 +67,34 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const defaultValidTillDate = formatDateDMY(addDays(getSystemDate(), 10));
 
   // DO Header Particulars - Point 06 Golden Import Defaults
-  const [doNumber, setDoNumber] = useState('LANDOMUN3632026');
+  const [doNumber, setDoNumber] = useState(demoSample('LANDOMUN3632026', ''));
   const [doDate, setDoDate] = useState(defaultDoDate);
-  const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || 'LCSOHMUNSOH2600163');
-  const [blDate, setBlDate] = useState(() => formatDateDMY(addDays(getSystemDate(), -43)));
-  const [vesselVoyage, setVesselVoyage] = useState(`${initialShipment?.vesselName || 'EUPHORIA'} / '${initialShipment?.voyageNumber || 'E603WMUN'}`);
-  const [arrivalDate, setArrivalDate] = useState(defaultArrivalDate);
-  const [loadPort, setLoadPort] = useState(getFullPortLabel(initialShipment?.polName, initialShipment?.polCode || 'SOHAR').toUpperCase());
-  const [dischargePort, setDischargePort] = useState(getFullPortLabel(initialShipment?.podName, initialShipment?.podCode || 'MUNDRA').toUpperCase());
-  const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState(getFullPortLabel(initialShipment?.placeOfDelivery || initialShipment?.podName, 'MUNDRA').toUpperCase());
+  const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || demoSample('LCSOHMUNSOH2600163', ''));
+  const [blDate, setBlDate] = useState(() => demoSample(formatDateDMY(addDays(getSystemDate(), -43)), ''));
+  const [vesselVoyage, setVesselVoyage] = useState(initialShipment ? `${initialShipment.vesselName || ''} / '${initialShipment.voyageNumber || ''}` : demoSample("EUPHORIA / 'E603WMUN", ''));
+  const [arrivalDate, setArrivalDate] = useState(demoSample(defaultArrivalDate, ''));
+  const [loadPort, setLoadPort] = useState(getFullPortLabel(initialShipment?.polName, initialShipment?.polCode || demoSample('SOHAR', '')).toUpperCase());
+  const [dischargePort, setDischargePort] = useState(getFullPortLabel(initialShipment?.podName, initialShipment?.podCode || demoSample('MUNDRA', '')).toUpperCase());
+  const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState(getFullPortLabel(initialShipment?.placeOfDelivery || initialShipment?.podName, demoSample('MUNDRA', '')).toUpperCase());
   const [destuffingType, setDestuffingType] = useState<'FACTORY DE-STUFF' | 'CFS DE-STUFF' | 'DOCK DE-STUFF'>('FACTORY DE-STUFF');
 
   // CFS / Terminal
-  const [cfsName, setCfsName] = useState('MUNDRA CFS, MUNDRA');
-  const [cfsAddress, setCfsAddress] = useState('Near Port Gate No. 2, Old Port Road, Mundra Kutch - 370421');
+  const [cfsName, setCfsName] = useState(demoSample('MUNDRA CFS, MUNDRA', ''));
+  const [cfsAddress, setCfsAddress] = useState(demoSample('Near Port Gate No. 2, Old Port Road, Mundra Kutch - 370421', ''));
 
   // Parties
-  const [consigneeName, setConsigneeName] = useState(initialShipment?.consigneeName || 'ANANTA METAL RECYCLING PRIVATE LIMITED');
+  const [consigneeName, setConsigneeName] = useState(initialShipment?.consigneeName || demoSample('ANANTA METAL RECYCLING PRIVATE LIMITED', ''));
   const [consigneeAddress, setConsigneeAddress] = useState(
-    initialShipment?.consigneeAddress || 'SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM\nROAD, VILL. HATDI MUNDRA INDIA 370410'
+    initialShipment?.consigneeAddress || demoSample('SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM\nROAD, VILL. HATDI MUNDRA INDIA 370410', '')
   );
-  const [notifyParty, setNotifyParty] = useState('SAME AS CONSIGNEE');
-  const [deliverToParty, setDeliverToParty] = useState('UNIQUE SPEDITORER PVT LTD or bearer ANANTA METAL RECYCLING PRIVATE LIMITED');
+  const [notifyParty, setNotifyParty] = useState(demoSample('SAME AS CONSIGNEE', ''));
+  const [deliverToParty, setDeliverToParty] = useState(demoSample('UNIQUE SPEDITORER PVT LTD or bearer ANANTA METAL RECYCLING PRIVATE LIMITED', ''));
 
   // Cargo & Weight
-  const [cargoDescription, setCargoDescription] = useState(initialShipment?.cargoDescription || 'ALUMINIUM SCRAP');
-  const [hsCode, setHsCode] = useState(initialShipment?.hsCode || '76020010');
-  const [packageCount, setPackageCount] = useState('1 LOT');
-  const [totalGrossWt, setTotalGrossWt] = useState('25.730 MT');
+  const [cargoDescription, setCargoDescription] = useState(initialShipment?.cargoDescription || demoSample('ALUMINIUM SCRAP', ''));
+  const [hsCode, setHsCode] = useState(initialShipment?.hsCode || demoSample('76020010', ''));
+  const [packageCount, setPackageCount] = useState(demoSample('1 LOT', ''));
+  const [totalGrossWt, setTotalGrossWt] = useState(demoSample('25.730 MT', ''));
 
   // Containers
   const [containers, setContainers] = useState<Array<{
@@ -102,7 +103,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     sizeType: string;
     doValidTill: string;
     selectedForDO?: boolean;
-  }>>([
+  }>>(isNewTenantWorkspace() ? [
+    { containerNumber: '', sealNumber: '', sizeType: '40HC', doValidTill: '', selectedForDO: true }
+  ] : [
     {
       containerNumber: 'MSCU6678413',
       sealNumber: 'MSK-789013',
@@ -111,19 +114,19 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       selectedForDO: true
     }
   ]);
-  const [totalContainersSummary, setTotalContainersSummary] = useState("01X40'HC");
+  const [totalContainersSummary, setTotalContainersSummary] = useState(demoSample("01X40'HC", ''));
 
   // Empty Return Depot
-  const [emptyReturnDepot, setEmptyReturnDepot] = useState('KDPP TERMINALS');
+  const [emptyReturnDepot, setEmptyReturnDepot] = useState(demoSample('KDPP TERMINALS', ''));
   const [emptyReturnAddress, setEmptyReturnAddress] = useState(
-    'Samagoga Survey no.120/1,- Near Borana yash water plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421'
+    demoSample('Samagoga Survey no.120/1,- Near Borana yash water plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421', '')
   );
-  const [emptyReturnContact, setEmptyReturnContact] = useState('8488006739');
-  const [emptyReturnEmail, setEmptyReturnEmail] = useState('docs.mundra@kdppcontainer.com');
+  const [emptyReturnContact, setEmptyReturnContact] = useState(demoSample('8488006739', ''));
+  const [emptyReturnEmail, setEmptyReturnEmail] = useState(demoSample('docs.mundra@kdppcontainer.com', ''));
 
   // Compliance Gates (Point 06)
   const [hblSurrenderStatus, setHblSurrenderStatus] = useState<'Pending' | 'Telex Released' | 'Original Surrendered'>('Pending');
-  const [securityDepositINR, setSecurityDepositINR] = useState(25000);
+  const [securityDepositINR, setSecurityDepositINR] = useState(demoSample(25000, 0));
   const [paymentCleared, setPaymentCleared] = useState(false);
   const [gateBlockReason, setGateBlockReason] = useState<string | null>(null);
 
@@ -142,7 +145,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     setConsigneeAddress(s.consigneeAddress);
     setDeliverToParty(`UNIQUE SPEDITORER PVT LTD or bearer ${s.consigneeName.toUpperCase()}`);
     setCargoDescription(s.cargoDescription.toUpperCase());
-    setHsCode(s.hsCode || '76020010');
+    setHsCode(s.hsCode || demoSample('76020010', ''));
     setTotalGrossWt(`${(s.grossWeight / 1000).toFixed(3)} MT`);
 
     if (s.containers && s.containers.length > 0) {
@@ -179,8 +182,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   };
 
   const addContainerRow = () => {
-    const nextCntr = `MSKU${Math.floor(2000000 + Math.random() * 8000000)}`;
-    const nextSeal = String(Math.floor(1100000 + Math.random() * 900000));
+    const nextCntr = isNewTenantWorkspace() ? '' : `MSKU${Math.floor(2000000 + Math.random() * 8000000)}`;
+    const nextSeal = isNewTenantWorkspace() ? '' : String(Math.floor(1100000 + Math.random() * 900000));
     setContainers(prev => [
       ...prev,
       {
@@ -200,6 +203,75 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     });
   };
 
+  // ── Release gates: only Finance or a Super Admin can waive a gate (Settings > Approval Chains:
+  // "Delivery Order (DO) Release Waiver — Finance or Super Admin"). Everyone else can only clear a
+  // gate when the company's own records prove it (HBL surrendered / invoices fully paid).
+  // Every waiver is written to the audit log with who used it.
+  const canWaiveGate = currentUser?.role === 'super_admin' || currentUser?.role === 'finance';
+  const gateJobId = selectedShipmentId || initialShipment?.id || '';
+  const recordHblCleared = hbls.some(
+    h => (h.shipmentId === gateJobId || (blNumber && h.hblNumber === blNumber)) && (h.status === 'Surrendered' || h.status === 'Telex Released')
+  );
+  const jobInvoices = invoices.filter(
+    i => i.shipmentId === gateJobId && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma'
+  );
+  const recordPaymentCleared = jobInvoices.length > 0 && jobInvoices.every(i => (Number(i.balanceDue) || 0) <= 0);
+
+  const logWaiver = (gate: string) => {
+    addAuditLog(
+      'DO_RELEASE_WAIVER',
+      'DELIVERY_ORDERS',
+      gateJobId || blNumber || 'NEW_DO',
+      `${gate} waived by ${currentUser?.name || 'Unknown'} (${currentUser?.role || 'unknown'}) without a matching record. DO Release Waiver is for Finance or Super Admin only.`
+    );
+  };
+  const denyWaiver = (gate: string) => {
+    const msg = `${gate} cannot be marked done: no record shows it is cleared. Only Finance or a Super Admin can waive this gate.`;
+    setGateBlockReason(msg);
+    showToast('error', 'Finance or Super Admin Only', msg);
+  };
+  const toggleHblGate = () => {
+    if (hblSurrenderStatus !== 'Pending') {
+      setHblSurrenderStatus('Pending');
+      setGateBlockReason(null);
+      return;
+    }
+    if (recordHblCleared) {
+      setHblSurrenderStatus('Telex Released');
+      setGateBlockReason(null);
+      return;
+    }
+    if (!canWaiveGate) { denyWaiver('Gate 1 (HBL surrender)'); return; }
+    logWaiver('Gate 1 (HBL surrender)');
+    setHblSurrenderStatus('Telex Released');
+    setGateBlockReason(null);
+  };
+  const togglePaymentGate = () => {
+    if (paymentCleared) {
+      setPaymentCleared(false);
+      setGateBlockReason(null);
+      return;
+    }
+    if (recordPaymentCleared) {
+      setPaymentCleared(true);
+      setGateBlockReason(null);
+      return;
+    }
+    if (!canWaiveGate) { denyWaiver('Gate 2 (payment)'); return; }
+    logWaiver('Gate 2 (payment)');
+    setPaymentCleared(true);
+    setGateBlockReason(null);
+  };
+  const passAllGates = () => {
+    if (!canWaiveGate) { denyWaiver('Both gates'); return; }
+    if (hblSurrenderStatus === 'Pending' && !recordHblCleared) logWaiver('Gate 1 (HBL surrender)');
+    if (!paymentCleared && !recordPaymentCleared) logWaiver('Gate 2 (payment)');
+    setHblSurrenderStatus('Telex Released');
+    setPaymentCleared(true);
+    setGateBlockReason(null);
+    showToast('success', 'Gates Cleared', 'Cleared by Finance / Super Admin. The waiver is recorded in the audit log.');
+  };
+
   const removeContainerRow = (idx: number) => {
     if (containers.length <= 1) return;
     setContainers(prev => prev.filter((_, i) => i !== idx));
@@ -216,18 +288,20 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
 
     // Point 06 DO Compliance Gate 2: Freight & Local Charges Cleared
     if (!paymentCleared) {
-      const err = 'DO Gate Violation: Ocean freight, THC, CFS charges, or mandatory container detention security deposit (₹25,000) have not been cleared by accounts.';
+      const err = 'DO Gate Violation: Ocean freight, THC, CFS charges, or mandatory container detention security deposit have not been cleared by accounts.';
       setGateBlockReason(err);
       showToast('error', 'DO Blocked (Gate 2)', 'Local charges and deposit must be marked paid.');
       return;
     }
 
+    // A blank DO number is taken from the company's own numbering series
+    const finalDoNumber = doNumber.trim() || allocateNextDocNumber('DO');
     const newDo: DeliveryOrderItem = {
       id: `do-${Date.now()}`,
-      doNumber,
+      doNumber: finalDoNumber,
       doDate,
-      shipmentId: selectedShipmentId || 'MAPS-IMP-260163',
-      mblNumber: initialShipment?.mblNo || 'MSKUSOH2600091',
+      shipmentId: selectedShipmentId || demoSample('MAPS-IMP-260163', ''),
+      mblNumber: initialShipment?.mblNo || demoSample('MSKUSOH2600091', ''),
       blNumber,
       blDate,
       vesselVoyage,
@@ -259,7 +333,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     };
 
     addDeliveryOrder(newDo);
-    showToast('success', `Delivery Order ${doNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
+    showToast('success', `Delivery Order ${finalDoNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
     onClose();
     // Open immediately in PrintModal so user can download PDF
     setActivePrintDoc({ type: 'DO', data: newDo });
@@ -295,12 +369,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </button>
               <button
                 type="button"
-                onClick={() => {
-                  setHblSurrenderStatus('Telex Released');
-                  setPaymentCleared(true);
-                  setGateBlockReason(null);
-                  showToast('success', 'Gates Cleared', 'HBL marked Telex-Released & charges marked Paid.');
-                }}
+                onClick={passAllGates}
+                title={canWaiveGate ? 'Finance / Super Admin: clear both gates (logged in the audit log)' : 'Finance or Super Admin only'}
                 className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 hover:bg-emerald-900"
               >
                 Pass All Gates
@@ -319,10 +389,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setHblSurrenderStatus(hblSurrenderStatus === 'Pending' ? 'Telex Released' : 'Pending');
-                  setGateBlockReason(null);
-                }}
+                onClick={toggleHblGate}
                 className={`text-[10px] px-2 py-1 rounded font-bold transition-colors ${
                   hblSurrenderStatus !== 'Pending' ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
                 }`}
@@ -341,10 +408,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </div>
               <button
                 type="button"
-                onClick={() => {
-                  setPaymentCleared(!paymentCleared);
-                  setGateBlockReason(null);
-                }}
+                onClick={togglePaymentGate}
                 className={`text-[10px] px-2 py-1 rounded font-bold transition-colors ${
                   paymentCleared ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
                 }`}

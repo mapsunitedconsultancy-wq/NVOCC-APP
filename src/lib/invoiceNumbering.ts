@@ -5,8 +5,26 @@
  * so a number can never be handed out twice, and a new financial year starts again at 0001.
  */
 
+/** Neutral prefix used only when a company has not got one yet (never another company's name). */
+export const NEUTRAL_DOC_PREFIX = 'DOC';
+
 export function seriesPrefix(rawPrefix?: string): string {
-  return (rawPrefix || 'MAPS').replace(/\/+$/, '') || 'MAPS';
+  return (rawPrefix || NEUTRAL_DOC_PREFIX).replace(/\/+$/, '') || NEUTRAL_DOC_PREFIX;
+}
+
+/**
+ * A neutral document prefix made from the company's OWN name (or code), e.g. "Acme Freight Pvt Ltd" -> "AF",
+ * "Zenith" -> "ZENI". Returns '' when there is no name yet.
+ */
+export function derivePrefixFromName(name?: string): string {
+  const words = String(name || '')
+    .toUpperCase()
+    .replace(/[^A-Z0-9 ]/g, ' ')
+    .split(/\s+/)
+    .filter(w => w && !['PVT', 'PRIVATE', 'LTD', 'LIMITED', 'LLP', 'INC', 'CO', 'COMPANY', 'THE'].includes(w));
+  if (words.length === 0) return '';
+  if (words.length === 1) return words[0].slice(0, 4);
+  return words.map(w => w[0]).join('').slice(0, 4);
 }
 
 export function buildSeriesNumber(prefix: string, fy: string, seq: number, isCreditNote: boolean): string {

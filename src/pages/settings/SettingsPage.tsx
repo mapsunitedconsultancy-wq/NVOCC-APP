@@ -1,4 +1,4 @@
-import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -158,7 +158,7 @@ export const SettingsPage: React.FC = () => {
     } else if (kind === 'seal') {
       await removeBrandingAsset('seal');
       setCompanySeal(null);
-      showToast('info', 'Seal Reset', 'Default official carrier seal restored for HBL.');
+      showToast('info', 'Seal Reset', 'Seal removed. HBLs will print without a stamp until you upload one.');
     } else if (kind === 'signature') {
       await removeBrandingAsset('signature', firmDetails.signatureStoragePath);
       setSignaturePreview(null);
@@ -174,6 +174,12 @@ export const SettingsPage: React.FC = () => {
   const [pan, setPan] = useState(firmDetails.pan || '');
   const [cin, setCin] = useState((firmDetails as any).cin || '');
   const [iec, setIec] = useState(firmDetails.iec);
+  const [wipeConfirmOpen, setWipeConfirmOpen] = useState(false);
+  const [wipeConfirmText, setWipeConfirmText] = useState('');
+  const wipeCompanyName = (firmDetails.tradeName || firmDetails.legalName || '').trim();
+  const wipeConfirmMatches =
+    wipeConfirmText.trim().toUpperCase() === 'WIPE' ||
+    (wipeCompanyName !== '' && wipeConfirmText.trim().toLowerCase() === wipeCompanyName.toLowerCase());
   const [registeredAddress, setRegisteredAddress] = useState(firmDetails.registeredAddress);
   const [phone, setPhone] = useState(firmDetails.phone || '');
   const [whatsappNumber, setWhatsappNumber] = useState((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
@@ -259,7 +265,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
-          { id: 'subscription', label: 'Subscription Plan (Growth)' }
+          { id: 'subscription', label: isNewTenantWorkspace() ? 'Subscription Plan' : 'Subscription Plan (Growth)' }
         ].map(t => (
           <button
             key={t.id}
@@ -1499,7 +1505,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'MAPS'}MUNJEA${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'MAPS'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
+                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'DOC'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'DOC'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
               </p>
             </div>
 
@@ -1529,7 +1535,7 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Invoice: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'MAPS').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
+                Invoice: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/{String(numForm.invoiceNextSeq).padStart(4, '0')} · CN: {(numForm.invoicePrefix || 'DOC').replace(/\/+$/, '')}/{getCurrentFinancialYear()}/CN/{String(numForm.cnNextSeq ?? 1).padStart(4, '0')}
               </p>
               <label className="flex items-center gap-2 font-sans text-[11px] text-[#A8A299] cursor-pointer pt-1">
                 <input
@@ -1636,13 +1642,47 @@ export const SettingsPage: React.FC = () => {
                 <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>
                 <p className="text-[10px] text-rose-300/80">Clears sample Shipments, HBLs, MBLs, Invoices, Vendor Bills, and Vault demo records while preserving your Tenant Identity &amp; Bank Settings.</p>
               </div>
-              <button
-                type="button"
-                onClick={wipeDemoSeedData}
-                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
-              >
-                Wipe Sample Demo Data
-              </button>
+              {!wipeConfirmOpen ? (
+                <button
+                  type="button"
+                  onClick={() => { setWipeConfirmText(''); setWipeConfirmOpen(true); }}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+                >
+                  Wipe Sample Demo Data
+                </button>
+              ) : (
+                <div className="w-full space-y-2">
+                  <p className="text-[11px] text-rose-200">
+                    This clears the records of <strong>your company only</strong> ({wipeCompanyName || 'this company'}). It cannot be undone.
+                    Type <strong className="font-mono">WIPE</strong>{wipeCompanyName ? <> or your company name (<strong>{wipeCompanyName}</strong>)</> : null} to confirm.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <input
+                      type="text"
+                      value={wipeConfirmText}
+                      onChange={e => setWipeConfirmText(e.target.value)}
+                      placeholder="Type WIPE to confirm"
+                      autoComplete="off"
+                      className="px-2 py-1.5 rounded-lg bg-[#0F1D33] border border-rose-700/60 text-[#F4EFE6] text-xs"
+                    />
+                    <button
+                      type="button"
+                      disabled={!wipeConfirmMatches}
+                      onClick={() => { wipeDemoSeedData(); setWipeConfirmOpen(false); setWipeConfirmText(''); }}
+                      className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs"
+                    >
+                      Confirm Wipe
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => { setWipeConfirmOpen(false); setWipeConfirmText(''); }}
+                      className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] text-xs"
+                    >
+                      Cancel
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
           )}
         </div>
@@ -1653,16 +1693,16 @@ export const SettingsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Current Plan: MAPS Growth Plan</span>
-              <p className="text-[11px] text-[#A8A299]">Active subscription billed monthly</p>
+              <span className="font-bold text-sm text-[#F4EFE6]">Current Plan: {isNewTenantWorkspace() ? 'No plan set' : 'MAPS Growth Plan'}</span>
+              <p className="text-[11px] text-[#A8A299]">{isNewTenantWorkspace() ? 'No subscription has been set for this company yet' : 'Active subscription billed monthly'}</p>
             </div>
-            <span className="text-xl font-bold font-mono text-[#E88B2A]">₹25,000 / month</span>
+            <span className="text-xl font-bold font-mono text-[#E88B2A]">{isNewTenantWorkspace() ? '—' : '₹25,000 / month'}</span>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2">
             {[
               { title: 'Starter Plan', price: '₹5,000/mo', sub: '1-3 Users • 50 Shipments', active: false },
-              { title: 'Growth Plan', price: '₹25,000/mo', sub: '5-10 Users • 200 Shipments', active: true, tag: 'MOST POPULAR' },
+              { title: 'Growth Plan', price: '₹25,000/mo', sub: '5-10 Users • 200 Shipments', active: !isNewTenantWorkspace(), tag: 'MOST POPULAR' },
               { title: 'Pro Plan', price: '₹40,000/mo', sub: '10-30 Users • Unlimited Jobs', active: false },
               { title: 'Enterprise', price: 'Custom', sub: '30+ Users • Dedicated Support', active: false }
             ].map((p, i) => (
@@ -1757,7 +1797,7 @@ export const SettingsPage: React.FC = () => {
           <div className="space-y-3">
             {[
               { title: 'Credit Limit Exception Approval', desc: 'Required when shipper booking value exceeds established trade credit threshold (>₹10,00,000)', approver: 'Super Admin or Finance Director', defaultAuto: false },
-              { title: 'Delivery Order (DO) Release Waiver', desc: 'Allows releasing DO without ocean freight invoice clearance or unendorsed HBL', approver: 'Super Admin Only (Legal Lock)', defaultAuto: false },
+              { title: 'Delivery Order (DO) Release Waiver', desc: 'Allows releasing DO without ocean freight invoice clearance or unendorsed HBL', approver: 'Finance or Super Admin', defaultAuto: false },
               { title: 'Carrier Demurrage & Detention Tariff Discount', desc: 'Discounts on accrued container detention exceeding 15% of standard carrier daily slab', approver: 'Operations Head', defaultAuto: false },
               { title: 'Dangerous Goods (IMDG) Port Gate-In Clearance', desc: 'Mandatory verification of signed IMO Dangerous Goods Declaration prior to terminal gate pass', approver: 'Hazmat Compliance Officer', defaultAuto: true }
             ].map((chain, idx) => (

@@ -56,7 +56,7 @@ import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, 
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
-import { buildSeriesNumber, nextSeriesSeq, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
+import { buildSeriesNumber, derivePrefixFromName, nextSeriesSeq, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -3739,11 +3739,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const local = localStorage.getItem('maps_numbering_config');
       if (local) return { ...DEFAULT_NUMBERING_CONFIG, ...JSON.parse(local) };
     } catch {}
-    // A new tenant's number series start at 1 (the demo's higher starting numbers are demo-only)
-    return NEW_TENANT
-      ? { ...DEFAULT_NUMBERING_CONFIG, hblNextSeq: 1, invoiceNextSeq: 1, cnNextSeq: 1, quoteNextSeq: 1, doNextSeq: 1 }
-      : DEFAULT_NUMBERING_CONFIG;
+    // A new tenant's number series start at 1 and use a neutral prefix from the company's own name
+    // (the demo's MAPS prefix and higher starting numbers are demo-only)
+    if (NEW_TENANT) {
+      const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
+      return { ...DEFAULT_NUMBERING_CONFIG, hblPrefix: own, invoicePrefix: own, quotePrefix: own, doPrefix: own ? `${own}DO` : '', hblNextSeq: 1, invoiceNextSeq: 1, cnNextSeq: 1, quoteNextSeq: 1, doNextSeq: 1 };
+    }
+    return DEFAULT_NUMBERING_CONFIG;
   });
+
+  // New company: when the company name is known, fill any prefix that is still empty (or still the old MAPS default)
+  // with a neutral prefix made from the company's own name. A prefix the user typed in Settings is never replaced.
+  useEffect(() => {
+    if (!NEW_TENANT) return;
+    const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
+    if (!own) return;
+    let userSet = false;
+    try { userSet = localStorage.getItem('maps_numbering_prefix_set') === '1'; } catch {}
+    setNumberingConfig(prev => {
+      const fix = (v: string) => (!v || (!userSet && v === 'MAPS') ? own : v);
+      const next = {
+        ...prev,
+        hblPrefix: fix(prev.hblPrefix),
+        invoicePrefix: fix(prev.invoicePrefix),
+        quotePrefix: fix(prev.quotePrefix),
+        doPrefix: !prev.doPrefix || (!userSet && prev.doPrefix === 'LANDO') ? `${own}DO` : prev.doPrefix,
+      };
+      return next.hblPrefix === prev.hblPrefix && next.invoicePrefix === prev.invoicePrefix && next.quotePrefix === prev.quotePrefix && next.doPrefix === prev.doPrefix ? prev : next;
+    });
+  }, [firmDetails.tradeName, firmDetails.legalName]);
 
   useEffect(() => {
     try { localStorage.setItem('maps_numbering_config', JSON.stringify(numberingConfig)); } catch {}
@@ -3751,6 +3775,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateNumberingConfig = (updates: Partial<DocumentNumberingConfig>) => {
     const diff = formatAuditDiff(numberingConfig as any, updates as any);
+    if ('hblPrefix' in updates || 'invoicePrefix' in updates || 'quotePrefix' in updates || 'doPrefix' in updates) {
+      try { localStorage.setItem('maps_numbering_prefix_set', '1'); } catch {}
+    }
     setNumberingConfig(prev => ({ ...prev, ...updates }));
     addAuditLog('Updated Numbering Series', 'Settings', 'DOC-NUM', `Updated series config: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('success', 'Numbering Series Updated', 'Next generated documents will use your new custom series.');
@@ -3800,14 +3827,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (docType === 'QUOTE') {
       const seq = numberingConfig.quoteNextSeq;
-      const prefix = numberingConfig.quotePrefix.replace(/\/+$/, '') || 'MAPS';
+      const prefix = numberingConfig.quotePrefix.replace(/\/+$/, '') || 'DOC';
       setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
       return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
     }
     const seq = numberingConfig.doNextSeq;
-    const prefix = numberingConfig.doPrefix || 'LANDO';
+    const prefix = numberingConfig.doPrefix || (NEW_TENANT ? 'DO' : 'LANDO');
     setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
-    return `${prefix}MUN${seq}`;
+    return NEW_TENANT ? `${prefix}${seq}` : `${prefix}MUN${seq}`;
   };
 
   // ══════════════════════════════════════════════════════════════════════════

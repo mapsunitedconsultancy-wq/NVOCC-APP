@@ -69,7 +69,7 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_agent_tx', 'maps_an_clauses', 'maps_approval_requests', 'maps_arrival_notices', 'maps_audit',
   'maps_cc_invoices', 'maps_cha_jobs', 'maps_charge_master_v1', 'maps_comms', 'maps_delivery_orders',
   'maps_dg_shipments', 'maps_docs', 'maps_egm_filings', 'maps_hbls', 'maps_igm_records', 'maps_invoices_v3',
-  'maps_managed_containers_v2', 'maps_manifests', 'maps_mbls', 'maps_numbering_config', 'maps_nvocc_lcl_boxes_v1',
+  'maps_managed_containers_v2', 'maps_manifests', 'maps_mbls', 'maps_numbering_config', 'maps_numbering_prefix_set', 'maps_nvocc_lcl_boxes_v1',
   'maps_parties', 'maps_quotes', 'maps_rates', 'maps_sailings', 'maps_sales_quotations', 'maps_shipments',
   'maps_shipping_instructions', 'maps_srrs', 'maps_trucking_trips', 'maps_users_v1', 'maps_vendor_bills',
   'maps_vgm_declarations', 'maps_wa_optouts', 'maps_company_seal', 'maps_firm_logo', 'maps_firm_letterhead',
@@ -185,4 +185,9 @@ export function getWorkspaceLabel(firm?: { tradeName?: string; legalName?: strin
 /** Built-in sample list for the demo company only; every other company gets an empty list. */
 export function demoOnly<T>(demoRecords: T[]): T[] {
   return isNewTenantWorkspace() ? [] : demoRecords;
+}
+
+/** A sample value for the demo company; a blank (or other) value for every other company. */
+export function demoSample<T>(demoValue: T, blankValue: T): T {
+  return isNewTenantWorkspace() ? blankValue : demoValue;
 }

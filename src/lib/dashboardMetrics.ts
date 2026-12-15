@@ -10,7 +10,7 @@ import { parseStandardDate } from '../utils/systemClock';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
-function validDate(raw?: string): Date | null {
+export function validDate(raw?: string): Date | null {
   if (!raw || !String(raw).trim()) return null;
   const d = parseStandardDate(raw);
   if (!isNaN(d.getTime())) return d;
@@ -205,4 +205,94 @@ export function newBookingsToday(shipments: Shipment[], today: Date = getToday()
     const created = validDate(s.createdDate);
     return created ? daysBetween(created, today) === 0 : false;
   }).length;
+}
+
+export interface StatusSlice {
+  key: 'on_vessel' | 'delivered' | 'at_port' | 'delayed' | 'other';
+  label: string;
+  count: number;
+  pct: number;
+}
+
+/** Live split of the company's own jobs by status (cancelled jobs are left out). Empty list when there are no jobs. */
+export function shipmentStatusMix(shipments: Shipment[]): StatusSlice[] {
+  const live = shipments.filter(s => s.status !== 'cancelled');
+  if (live.length === 0) return [];
+  const bucketOf = (st: string): StatusSlice['key'] => {
+    if (st === 'on_vessel' || st === 'sailed' || st === 'transhipment') return 'on_vessel';
+    if (st === 'delivered') return 'delivered';
+    if (st === 'at_cfs' || st === 'at_port' || st === 'loaded' || st === 'customs_cleared' || st === 'discharged' || st === 'destination_cfs' || st === 'pickup_scheduled') return 'at_port';
+    if (st === 'delayed') return 'delayed';
+    return 'other';
+  };
+  const labels: Record<StatusSlice['key'], string> = {
+    on_vessel: 'On Vessel', delivered: 'Delivered', at_port: 'At Port/CFS', delayed: 'Delayed', other: 'Booked / Draft',
+  };
+  const counts: Record<string, number> = {};
+  for (const s of live) counts[bucketOf(s.status)] = (counts[bucketOf(s.status)] || 0) + 1;
+  return (['on_vessel', 'delivered', 'at_port', 'delayed', 'other'] as StatusSlice['key'][])
+    .filter(k => counts[k])
+    .map(k => ({ key: k, label: labels[k], count: counts[k], pct: Math.round((counts[k] / live.length) * 100) }));
+}
+
+export interface TopShipper {
+  name: string;
+  revenueINR: number;
+  pct: number;
+}
+
+/** Biggest shippers by job revenue, from the company's own jobs only (same job P&L function as everywhere else). */
+export function topShippersByRevenue(shipments: Shipment[], invoices: Invoice[], vendorBills: VendorBill[], limit = 5): TopShipper[] {
+  const map = new Map<string, number>();
+  for (const s of shipments) {
+    if (s.status === 'cancelled' || !s.shipperName) continue;
+    map.set(s.shipperName, (map.get(s.shipperName) || 0) + computeJobPnl(s, invoices, vendorBills).totalRevenueINR);
+  }
+  const rows = Array.from(map.entries()).map(([name, revenueINR]) => ({ name, revenueINR }))
+    .filter(r => r.revenueINR > 0)
+    .sort((a, b) => b.revenueINR - a.revenueINR)
+    .slice(0, limit);
+  const max = rows[0]?.revenueINR || 0;
+  return rows.map(r => ({ ...r, pct: max > 0 ? Math.max(4, Math.round((r.revenueINR / max) * 100)) : 0 }));
+}
+
+export interface PortThroughputRow {
+  portCode: string;
+  port: string;
+  jobs: number;
+  teu: number;
+  carriers: string[];
+}
+
+/** Destination ports of the company's own jobs (cancelled jobs left out), busiest first. */
+export function portThroughput(shipments: Shipment[]): PortThroughputRow[] {
+  const map = new Map<string, PortThroughputRow>();
+  for (const s of shipments) {
+    if (s.status === 'cancelled') continue;
+    const code = s.podCode || '';
+    if (!code) continue;
+    const row = map.get(code) || { portCode: code, port: `${s.podName || code} (${code})`, jobs: 0, teu: 0, carriers: [] };
+    row.jobs += 1;
+    row.teu += teuOf(s);
+    const c = (s.carrierName || '').trim();
+    if (c && !row.carriers.includes(c)) row.carriers.push(c);
+    map.set(code, row);
+  }
+  return Array.from(map.values()).sort((a, b) => b.jobs - a.jobs || b.teu - a.teu);
+}
+
+/** "Oct 2026 - Nov 2026" from the real ETD/ETA of the jobs shown; "" when no job has a valid date. */
+export function voyageRangeLabel(shipments: Shipment[]): string {
+  const times: number[] = [];
+  for (const s of shipments) {
+    for (const raw of [s.etd, s.eta]) {
+      const d = validDate(raw);
+      if (d) times.push(d.getTime());
+    }
+  }
+  if (!times.length) return '';
+  const a = new Date(Math.min(...times));
+  const b = new Date(Math.max(...times));
+  const fmt = (d: Date) => `${MONTH_SHORT[d.getMonth()]} ${d.getFullYear()}`;
+  return fmt(a) === fmt(b) ? fmt(a) : `${fmt(a)} - ${fmt(b)}`;
 }

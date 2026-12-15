@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Boxes, Plus, Trash2, Printer, Check, AlertCircle, ArrowRight, X } from 'lucide-react';
@@ -65,7 +66,7 @@ const DEMO_LCL_BOXES: LclConsolidationBox[] = [
 ];
 
 export const ConsolidationPage: React.FC = () => {
-  const { hbls, shipments, parties, addAuditLog, setActivePrintDoc, showToast } = useApp();
+  const { hbls, shipments, parties, mbls, addAuditLog, setActivePrintDoc, showToast } = useApp();
 
   // Multiple LCL consolidation boxes persisted in localStorage (LCL5, NP1)
   const [boxes, setBoxes] = useState<LclConsolidationBox[]>(() => {
@@ -116,7 +117,9 @@ export const ConsolidationPage: React.FC = () => {
 
   // Allocation Method
   const [allocationMethod, setAllocationMethod] = useState<'weight' | 'volume' | 'equal'>('volume');
-  const totalSharedOceanFreightUSD = 3200;
+  // Shared ocean freight for the box: typed by the user (blank for a new company; the demo company keeps its sample)
+  const [sharedFreightInput, setSharedFreightInput] = useState<string>(demoSample('3200', ''));
+  const totalSharedOceanFreightUSD = Number(sharedFreightInput) || 0;
 
   // Calculate totals
   const totalWeight = items.reduce((sum, item) => sum + item.weight, 0);
@@ -135,6 +138,10 @@ export const ConsolidationPage: React.FC = () => {
   );
 
   const handlePrintManifest = (issueFinal = false) => {
+    if (!containerNumber.trim()) {
+      showToast('error', 'Container Number Required', 'Enter the container (box) number first.');
+      return;
+    }
     if (!validateISO6346(containerNumber).isValid) {
       showToast('error', 'Invalid Container ISO 6346', `Container ${containerNumber} fails ISO 6346 check digit.`);
       return;
@@ -188,8 +195,8 @@ export const ConsolidationPage: React.FC = () => {
         status: effectiveStatus,
         isDraft: effectiveStatus !== 'ISSUED',
         containerNumber,
-        vessel: 'MSC JADE 437W',
-        voyage: '437W',
+        vessel: mbls.find(m => m.mblNumber === activeBox.mblNumber)?.vesselVoyage || demoSample('MSC JADE 437W', ''),
+        voyage: (mbls.find(m => m.mblNumber === activeBox.mblNumber)?.vesselVoyage || '').split(/\s+/).pop() || demoSample('437W', ''),
         portOfLoading: activeBox.portOfLoading,
         portOfDischarge: activeBox.portOfDischarge,
         seal: activeBox.sealNumber,
@@ -405,7 +412,7 @@ export const ConsolidationPage: React.FC = () => {
               value={containerNumber}
               onChange={e => setContainerNumber(e.target.value.toUpperCase())}
               className={`bg-[#16263F] border rounded px-2.5 py-1 text-xs text-[#F4EFE6] font-mono font-bold ${
-                validateISO6346(containerNumber).isValid ? 'border-emerald-700' : 'border-rose-500'
+                !containerNumber.trim() ? 'border-[#26395A]' : validateISO6346(containerNumber).isValid ? 'border-emerald-700' : 'border-rose-500'
               }`}
             />
             {containerNumber.trim() && !validateISO6346(containerNumber).isValid && (
@@ -572,7 +579,15 @@ export const ConsolidationPage: React.FC = () => {
 
           <div className="font-mono text-xs">
             <span className="text-[#A8A299]">Total Shared Freight: </span>
-            <strong className="text-emerald-400 text-sm ml-1">{formatUSD(totalSharedOceanFreightUSD)}</strong>
+            <strong className="text-emerald-400 text-sm ml-1">$</strong>
+            <input
+              type="number"
+              min={0}
+              value={sharedFreightInput}
+              onChange={e => setSharedFreightInput(e.target.value)}
+              placeholder="0"
+              className="w-24 bg-[#16263F] border border-[#26395A] rounded px-2 py-0.5 text-emerald-400 font-bold"
+            />
           </div>
         </div>
       </div>

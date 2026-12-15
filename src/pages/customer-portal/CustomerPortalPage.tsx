@@ -1,5 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { extractShippingInstructionFromText } from '../../lib/siExtractor';
+import type { ShippingInstruction } from '../../types/v4Types';
 import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
@@ -10,11 +13,15 @@ import { DocumentItem, Invoice } from '../../types';
 import { Modal } from '../../components/common/Modal';
 
 export const CustomerPortalPage: React.FC = () => {
-  const { shipments, hbls, invoices, documents, addDocument, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam } = useApp();
+  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam } = useApp();
 
-  // Shipper shipments, invoices & documents for Krishna Ceramics
-  const customerShipments = shipments.filter(s => s.shipperName.includes('Krishna Ceramics'));
-  const customerInvoices = invoices.filter(i => i.billToPartyName.includes('Krishna Ceramics'));
+  // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
+  // signed-in customer's own name, so nothing from the demo company can appear.
+  const customerName = (isNewTenantWorkspace() ? (currentUser?.name || '') : 'Krishna Ceramics').trim();
+  const sameName = (a?: string) => Boolean(customerName) && (a || '').toLowerCase().includes(customerName.toLowerCase());
+  const customerParty = parties.find(p => !p.deleted_at && p.name.toLowerCase() === customerName.toLowerCase());
+  const customerShipments = shipments.filter(s => sameName(s.shipperName));
+  const customerInvoices = invoices.filter(i => sameName(i.billToPartyName));
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
   const customerDocuments = documents.filter(d => d.shipmentId && customerShipmentIds.has(d.shipmentId));
 
@@ -26,7 +33,11 @@ export const CustomerPortalPage: React.FC = () => {
   const [uploadShipmentId, setUploadShipmentId] = useState(customerShipments[0]?.id || '');
   const [uploadCategory, setUploadCategory] = useState<DocumentItem['category']>('Commercial Invoice');
   const [uploadTitle, setUploadTitle] = useState('');
-  const [uploadFileName, setUploadFileName] = useState('');
+  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [showSiForm, setShowSiForm] = useState(false);
+  const [siText, setSiText] = useState('');
+  const [siContact, setSiContact] = useState('');
+  const customerTeu = customerShipments.reduce((sum, s) => sum + (s.containers || []).reduce((a, c) => a + ((c.equipmentType || '').includes('40') ? 2 : 1), 0), 0);
   const [upiPayInvoice, setUpiPayInvoice] = useState<Invoice | null>(null);
 
   const primaryBank = getPrimaryBankAccount(firmDetails);
@@ -42,16 +53,23 @@ export const CustomerPortalPage: React.FC = () => {
 
   const handlePortalDocUpload = (e: React.FormEvent) => {
     e.preventDefault();
-    const docSeq = Math.floor(100 + Math.random() * 900);
+    if (!uploadFile) {
+      showToast('error', 'Choose a file', 'Pick the document file from your computer first.');
+      return;
+    }
+    if (!uploadShipmentId) {
+      showToast('error', 'Choose a shipment', 'Select the shipment this document belongs to.');
+      return;
+    }
     const newDoc: DocumentItem = {
       id: `doc-portal-${Date.now()}`,
       shipmentId: uploadShipmentId,
       title: uploadTitle.trim() || `Shipper ${uploadCategory} (${uploadShipmentId})`,
       category: uploadCategory,
-      fileName: uploadFileName.trim() || `KC-${uploadCategory.replace(/\s+/g, '-').toUpperCase()}-${docSeq}.pdf`,
-      fileSize: '860 KB',
+      fileName: uploadFile.name,
+      fileSize: uploadFile.size >= 1048576 ? `${(uploadFile.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(uploadFile.size / 1024))} KB`,
       uploadedAt: formatSystemTimestamp(),
-      uploadedBy: 'Krishna Ceramics (Portal)',
+      uploadedBy: `${customerName || 'Customer'} (Portal)`,
       status: 'Pending',
       ocrExtracted: {
         uploadedVia: 'Customer Self-Service Portal',
@@ -60,7 +78,48 @@ export const CustomerPortalPage: React.FC = () => {
     };
     addDocument(newDoc);
     setUploadTitle('');
-    setUploadFileName('');
+    setUploadFile(null);
+  };
+
+  const handleSubmitSi = () => {
+    if (!siText.trim()) {
+      showToast('error', 'Missing Information', 'Paste or type the shipping instruction details.');
+      return;
+    }
+    const report = extractShippingInstructionFromText(siText);
+    const parsedData: NonNullable<ShippingInstruction['parsedData']> = {
+      shipperName: report.fields.shipperName.value || undefined,
+      consigneeName: report.fields.consigneeName.value || undefined,
+      notifyParty: report.fields.notifyParty.value || undefined,
+      pol: report.fields.pol.value || undefined,
+      pod: report.fields.pod.value || undefined,
+      cargoDescription: report.fields.cargoDescription.value || undefined,
+      hsCode: report.fields.hsCode.value || undefined,
+      packageCount: report.fields.packageCount.value || undefined,
+      equipmentSummary: report.fields.equipmentSummary.value || undefined,
+      vesselVoyage: report.fields.vesselVoyage.value || undefined,
+      grossWeightKg: report.fields.grossWeightKg.value > 0 ? report.fields.grossWeightKg.value : undefined,
+      containers: report.containers.length > 0
+        ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
+        : undefined,
+    };
+    const si: ShippingInstruction = {
+      id: 'si-' + Date.now(),
+      siNumber: `SI-PO-${new Date().getFullYear()}-${String(shippingInstructions.length + 1).padStart(3, '0')}`,
+      channel: 'Portal',
+      senderName: customerName || 'Customer',
+      senderContact: siContact.trim(),
+      receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
+      rawContent: siText,
+      parsingConfidence: report.overallConfidence,
+      parsedData,
+    };
+    addShippingInstruction(si);
+    setSiText('');
+    setSiContact('');
+    setShowSiForm(false);
+    showToast('success', 'Shipping Instruction Submitted', `${si.siNumber} sent to the operations desk.`);
   };
 
   return (
@@ -72,19 +131,16 @@ export const CustomerPortalPage: React.FC = () => {
             Shipper Self-Service Portal
           </span>
           <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] mt-1">
-            Krishna Ceramics Export Desk
+            {customerName ? `${customerName} Export Desk` : 'Export Desk'}
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Lalpar Ceramic Zone, Morbi, Gujarat • GSTIN: 24AAKCK4521P1Z7
+            {[customerParty?.address || (isNewTenantWorkspace() ? '' : 'Lalpar Ceramic Zone, Morbi, Gujarat'), (customerParty?.gstin || (isNewTenantWorkspace() ? '' : '24AAKCK4521P1Z7')) ? `GSTIN: ${customerParty?.gstin || '24AAKCK4521P1Z7'}` : ''].filter(Boolean).join(' • ') || 'Company details not added yet'}
           </p>
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
           <button
-            onClick={() => {
-              setActiveView('shipping_instructions');
-              setViewParam('submit');
-            }}
+            onClick={() => setShowSiForm(true)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-md shadow-[#E88B2A]/20 cursor-pointer"
           >
             <FileText className="w-4 h-4 stroke-[2.5]" />
@@ -113,13 +169,13 @@ export const CustomerPortalPage: React.FC = () => {
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Delivered (YTD)</span>
-          <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1">{deliveredCount + 28}</p>
-          <p className="text-[10px] text-zinc-400 mt-0.5">Europe, US &amp; Middle East</p>
+          <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1">{deliveredCount}</p>
+          <p className="text-[10px] text-zinc-400 mt-0.5">Jobs delivered</p>
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Total TEU Exported</span>
-          <p className="text-2xl font-bold font-mono text-[#E88B2A] mt-1">68 TEU</p>
-          <p className="text-[10px] text-zinc-400 mt-0.5">Vitrified tiles export volume</p>
+          <p className="text-2xl font-bold font-mono text-[#E88B2A] mt-1">{customerTeu} TEU</p>
+          <p className="text-[10px] text-zinc-400 mt-0.5">All your jobs with us</p>
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Open Invoices</span>
@@ -307,11 +363,9 @@ export const CustomerPortalPage: React.FC = () => {
                 className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
               />
               <input
-                type="text"
-                value={uploadFileName}
-                onChange={e => setUploadFileName(e.target.value)}
-                placeholder="File name (e.g. KC-PKL-2026.pdf)"
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] font-mono"
+                type="file"
+                onChange={e => setUploadFile(e.target.files?.[0] || null)}
+                className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] file:mr-2 file:rounded file:border-0 file:bg-[#E88B2A] file:px-2 file:py-0.5 file:text-[#0A1628] file:font-bold"
               />
             </div>
 
@@ -338,6 +392,26 @@ export const CustomerPortalPage: React.FC = () => {
           </div>
         </div>
       </div>
+
+      {/* Shipper's Shipping Instruction form */}
+      {showSiForm && (
+        <Modal isOpen={true} onClose={() => setShowSiForm(false)} title="Submit Shipping Instruction" subtitle="Goes straight to the operations desk SI Inbox" maxWidth="md">
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="block text-[#A8A299] mb-1">Your contact (phone or email)</label>
+              <input type="text" value={siContact} onChange={e => setSiContact(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1">Shipping instruction details *</label>
+              <textarea rows={8} value={siText} onChange={e => setSiText(e.target.value)} placeholder="Shipper, consignee, notify party, POL, POD, cargo, weight, containers..." className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono" />
+            </div>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setShowSiForm(false)} className="px-4 py-2 rounded-lg bg-[#16263F] text-[#A8A299] font-semibold">Cancel</button>
+              <button type="button" onClick={handleSubmitSi} className="px-4 py-2 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold">Submit SI</button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {/* UPI Payment QR Modal */}
       {upiPayInvoice && (

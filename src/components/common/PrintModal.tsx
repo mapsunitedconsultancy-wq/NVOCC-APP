@@ -2701,7 +2701,7 @@ export const PrintModal: React.FC = () => {
                       <h1 className="font-bold text-lg text-zinc-900 uppercase">{firmDetails.legalName}</h1>
                       <p className="text-zinc-600 text-[10px]">{firmDetails.registeredAddress}</p>
                       <p className="text-zinc-600 text-[9.5px] font-mono">
-                        GSTIN: {firmDetails.gstin} &bull; IEC: {firmDetails.iec} &bull; {firmDetails.phone} &bull; {firmDetails.email}
+                        {[firmDetails.gstin && `GSTIN: ${firmDetails.gstin}`, firmDetails.iec && `IEC: ${firmDetails.iec}`, firmDetails.phone, firmDetails.email].filter(Boolean).join(' • ')}
                       </p>
                     </div>
                   </div>

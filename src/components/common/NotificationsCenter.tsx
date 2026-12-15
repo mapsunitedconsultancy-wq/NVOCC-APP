@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { demoOnly } from '../../lib/tenantWorkspace';
 import {
   Bell,
   Check,
@@ -140,7 +141,7 @@ interface NotificationsCenterProps {
 
 export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen, onClose }) => {
   const { setActiveView, setViewParam, showToast } = useApp();
-  const [notifications, setNotifications] = useState<NotificationItem[]>(INITIAL_NOTIFICATIONS);
+  const [notifications, setNotifications] = useState<NotificationItem[]>(() => demoOnly(INITIAL_NOTIFICATIONS));
   const [filterType, setFilterType] = useState<string>('all');
   const [showPrefs, setShowPrefs] = useState(false);
   const [mutedCategories, setMutedCategories] = useState<string[]>(() => {

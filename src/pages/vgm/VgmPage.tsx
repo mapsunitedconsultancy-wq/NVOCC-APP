@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
 import { VgmDeclaration, EquipmentType } from '../../types';
 import { Modal } from '../../components/common/Modal';
@@ -38,22 +39,22 @@ export const VgmPage: React.FC = () => {
   const [selectedShipmentId, setSelectedShipmentId] = useState(shipments[0]?.id || '');
   const activeShipment = shipments.find(s => s.id === selectedShipmentId) || shipments[0];
 
-  const [containerNumber, setContainerNumber] = useState(activeShipment?.containers?.[0]?.containerNumber || 'MSKU2345619');
+  const [containerNumber, setContainerNumber] = useState(activeShipment?.containers?.[0]?.containerNumber || demoSample('MSKU2345619', ''));
   const [equipmentType, setEquipmentType] = useState<EquipmentType>(activeShipment?.containers?.[0]?.equipmentType || "40'HC");
   const [method, setMethod] = useState<'METHOD_1' | 'METHOD_2'>('METHOD_1');
 
-  const [weighbridgeReadingKg, setWeighbridgeReadingKg] = useState<number>(29430);
-  const [weighbridgeName, setWeighbridgeName] = useState('APSEZ Container Terminal Weighbridge #04, Mundra');
-  const [weighbridgeSlipNo, setWeighbridgeSlipNo] = useState(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`);
+  const [weighbridgeReadingKg, setWeighbridgeReadingKg] = useState<number>(demoSample(29430, 0));
+  const [weighbridgeName, setWeighbridgeName] = useState(demoSample('APSEZ Container Terminal Weighbridge #04, Mundra', ''));
+  const [weighbridgeSlipNo, setWeighbridgeSlipNo] = useState(demoSample(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`, ''));
 
   const activeShipperParty = activeShipment
     ? parties.find(p => p.id === activeShipment.shipperId || p.name.toLowerCase() === (activeShipment.shipperName || '').toLowerCase())
     : undefined;
-  const [cargoWeightKg, setCargoWeightKg] = useState<number>(activeShipment?.grossWeight || 24900);
-  const [packingWeightKg, setPackingWeightKg] = useState<number>(580);
+  const [cargoWeightKg, setCargoWeightKg] = useState<number>(activeShipment?.grossWeight || demoSample(24900, 0));
+  const [packingWeightKg, setPackingWeightKg] = useState<number>(demoSample(580, 0));
   const [dunnageWeightKg, setDunnageWeightKg] = useState<number>(0);
   const [signatoryName, setSignatoryName] = useState(activeShipperParty?.primaryContactName || '');
-  const [signatoryDesignation, setSignatoryDesignation] = useState('Authorized Weighing Signatory');
+  const [signatoryDesignation, setSignatoryDesignation] = useState(demoSample('Authorized Weighing Signatory', ''));
 
   const eqSpec = getEquipmentSpec(equipmentType);
   const tareWeightKg = eqSpec.tareKg;

@@ -71,7 +71,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
   const dueDisplay = addDaysFormatted(today, 14).replace(/-/g, ' ');
 
-  const previewPrefix = (numberingConfig.invoicePrefix || 'MAPS').replace(/\/+$/, '');
+  const previewPrefix = (numberingConfig.invoicePrefix || 'DOC').replace(/\/+$/, '');
   const previewFy = getCurrentFinancialYear(today);
   const firmStateCode = firmDetails?.gstin?.slice(0, 2) || '24';
 

@@ -109,6 +109,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleManagerOverride = (doItem: DeliveryOrderItem) => {
+    // DO Release Waiver: Finance or Super Admin (Settings > Approval Chains)
     const isApprover = currentUser.role === 'super_admin' || currentUser.role === 'finance';
     const approvedReq = approvalRequests.some(
       r => r.entityType === 'DO_RELEASE_UNPAID' && (r.entityId === doItem.doNumber || r.entityId === doItem.id) && r.status === 'Approved'
@@ -141,7 +142,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
       'MANAGER_CREDIT_OVERRIDE_DO',
       'DELIVERY_ORDERS',
       doItem.doNumber,
-      `Manager Credit Override granted by ${currentUser.name} (${currentUser.role}). Delivery Order released.`
+      `DO Release Waiver used by ${currentUser.name} (${currentUser.role}). Delivery Order released without payment clearance.`
     );
     showToast('success', 'Credit Override Approved', `Delivery Order ${doItem.doNumber} released under Manager Credit Override.`);
     setBlockedDoModal(null);

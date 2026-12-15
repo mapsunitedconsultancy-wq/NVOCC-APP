@@ -1,3 +1,4 @@
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getIssueDoBlockReason, isArrivalNoticeSentForHbl } from '../../lib/arrivalNoticeRules';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -378,6 +379,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
           </div>
 
           <div className="flex justify-end gap-2 pt-2">
+            {!isNewTenantWorkspace() && (
             <button
               onClick={() => {
                 setUploadText(`VESSEL: MSC JADE V.439W - ETA MUNDRA 30-OCT-2026
@@ -389,6 +391,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
             >
               Load Sample Text
             </button>
+            )}
             <button
               onClick={handleExtractPreview}
               disabled={isAiParsing}

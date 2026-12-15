@@ -37,6 +37,8 @@ import {
 } from '../../utils/quotationHelpers';
 import { QuoteRateBuilder } from './QuoteRateBuilder';
 import { QuickTradePartyModal } from './QuickTradePartyModal';
+import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats } from '../../lib/quoteAnalytics';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { Modal } from '../../components/common/Modal';
 import {
@@ -450,6 +452,12 @@ export const QuotationPipelinePage: React.FC = () => {
   const totalQuotes = salesQuotations.length;
   const wonQuotes = salesQuotations.filter(q => q.stage === 'Won').length;
   const lostQuotes = salesQuotations.filter(q => q.stage === 'Lost').length;
+  const corridors = corridorStats(salesQuotations);
+  const salesStats = salespersonStats(salesQuotations);
+  const lostReasons = lostReasonBreakdown(salesQuotations);
+  const quoteToCloseDays = avgQuoteToCloseDays(salesQuotations);
+  const carrierStats = carrierMarginStats(salesQuotations);
+  const mixStats = containerMixStats(salesQuotations);
   const winRate = totalQuotes > 0 ? Math.round((wonQuotes / (wonQuotes + lostQuotes || 1)) * 100) : 0;
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
@@ -761,8 +769,8 @@ export const QuotationPipelinePage: React.FC = () => {
               <Clock className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-[#F4EFE6] font-mono">4.2 Days</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">Faster than 7d industry average</span>
+          <span className="text-2xl font-black text-[#F4EFE6] font-mono">{quoteToCloseDays === null ? '—' : `${quoteToCloseDays} Days`}</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">{quoteToCloseDays === null ? 'No won quotes yet' : `Average over ${wonQuotes} won ${wonQuotes === 1 ? 'quote' : 'quotes'}`}</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -772,7 +780,7 @@ export const QuotationPipelinePage: React.FC = () => {
               <User className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-base font-bold text-[#F4EFE6] truncate block">Commercial Desk</span>
+          <span className="text-base font-bold text-[#F4EFE6] truncate block">{salesStats[0]?.name || 'No data yet'}</span>
           <span className="text-[11px] text-purple-300/80 block mt-1">
             {totalQuotes} active RFQ / quote threads
           </span>
@@ -1420,7 +1428,7 @@ export const QuotationPipelinePage: React.FC = () => {
                         <strong className="text-[#F4EFE6] uppercase">{firmDetails.legalName}</strong>
                         <p className="text-[#A8A299] text-[10px]">{firmDetails.registeredAddress}</p>
                         <p className="text-[#A8A299] font-mono text-[10px]">
-                          GSTIN: {firmDetails.gstin} &bull; IEC: {firmDetails.iec} &bull; {firmDetails.phone}
+                          {[firmDetails.gstin && `GSTIN: ${firmDetails.gstin}`, firmDetails.iec && `IEC: ${firmDetails.iec}`, firmDetails.phone].filter(Boolean).join(' • ')}
                         </p>
                       </div>
                       <span className="px-2 py-0.5 rounded bg-[#16263F] border border-[#26395A] text-[10px] font-mono text-emerald-400 shrink-0">
@@ -2090,18 +2098,14 @@ export const QuotationPipelinePage: React.FC = () => {
                     <span>Corridor Margin &amp; Demand</span>
                   </h3>
                   <div className="space-y-2 text-xs">
-                    {[
-                      { lane: 'Mundra (INMUN) → Jebel Ali (AEJEA)', volume: '42 TEU/mo', avgMargin: '₹34,000', color: 'text-emerald-400' },
-                      { lane: 'Mundra (INMUN) → Hamburg (DEHAM)', volume: '28 FEU/mo', avgMargin: '₹58,000', color: 'text-sky-400' },
-                      { lane: 'Mundra (INMUN) → Los Angeles (USLAX)', volume: '18 FEU/mo', avgMargin: '₹72,000', color: 'text-amber-400' },
-                      { lane: 'Kandla (INIXY) → Rotterdam (NLRTM)', volume: '22 TEU/mo', avgMargin: '₹41,000', color: 'text-purple-400' },
-                    ].map(c => (
+                    {corridors.length === 0 && <p className="text-[11px] text-[#6E6A64]">No data yet</p>}
+                    {corridors.map(c => (
                       <div key={c.lane} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center">
                         <div>
                           <span className="font-bold text-[#F4EFE6] block">{c.lane}</span>
-                          <span className="text-[10px] text-[#A8A299]">{c.volume}</span>
+                          <span className="text-[10px] text-[#A8A299]">{c.quotes} {c.quotes === 1 ? 'quote' : 'quotes'} · {c.containers} containers</span>
                         </div>
-                        <span className={`font-mono font-bold ${c.color}`}>{c.avgMargin} avg</span>
+                        <span className="font-mono font-bold text-emerald-400">₹{c.avgMarginINR.toLocaleString('en-IN')} avg</span>
                       </div>
                     ))}
                   </div>
@@ -2115,9 +2119,10 @@ export const QuotationPipelinePage: React.FC = () => {
                     <span>Salesperson Win-Rate</span>
                   </h3>
                   <div className="space-y-2 text-xs font-mono">
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Commercial Desk</span><span className="text-emerald-400 font-bold">68% (₹4.8L)</span></div>
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Mundra Export Desk</span><span className="text-sky-400 font-bold">61% (₹3.4L)</span></div>
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Company Owner</span><span className="text-amber-300 font-bold">75% (₹2.9L)</span></div>
+                    {salesStats.length === 0 && <p className="font-sans text-[11px] text-[#6E6A64]">No data yet</p>}
+                    {salesStats.map(r => (
+                      <div key={r.name} className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">{r.name}</span><span className="text-emerald-400 font-bold">{r.winRatePct === null ? '—' : `${r.winRatePct}%`} (${r.wonValueUSD.toLocaleString()})</span></div>
+                    ))}
                   </div>
                 </div>
 
@@ -2127,9 +2132,12 @@ export const QuotationPipelinePage: React.FC = () => {
                     <span>Velocity Per Stage</span>
                   </h3>
                   <div className="space-y-2 text-xs font-mono">
+                    {isNewTenantWorkspace() && <p className="font-sans text-[11px] text-[#6E6A64]">No data yet</p>}
+                    {!isNewTenantWorkspace() && <>
                     <div className="p-2 bg-[#16263F] rounded-lg flex justify-between"><span className="font-sans text-[#A8A299]">RFQ → Drafted</span><span className="text-[#F4EFE6] font-bold">0.6 Days</span></div>
                     <div className="p-2 bg-[#16263F] rounded-lg flex justify-between"><span className="font-sans text-[#A8A299]">Sent → Negotiating</span><span className="text-[#F4EFE6] font-bold">1.8 Days</span></div>
                     <div className="p-2 bg-[#16263F] rounded-lg flex justify-between"><span className="font-sans text-[#A8A299]">Neg → Won</span><span className="text-emerald-400 font-bold">1.8 Days</span></div>
+                    </>}
                   </div>
                 </div>
 
@@ -2138,9 +2146,10 @@ export const QuotationPipelinePage: React.FC = () => {
                     Lost Reasons Breakdown
                   </h3>
                   <div className="space-y-2 text-xs font-mono">
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Rate Too High</span><span className="text-rose-400 font-bold">48%</span></div>
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Space / Equipment</span><span className="text-amber-300 font-bold">31%</span></div>
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">Transit Time</span><span className="text-sky-300 font-bold">21%</span></div>
+                    {lostReasons.length === 0 && <p className="font-sans text-[11px] text-[#6E6A64]">No data yet</p>}
+                    {lostReasons.map(r => (
+                      <div key={r.reason} className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#A8A299]">{r.reason}</span><span className="text-rose-400 font-bold">{r.pct}%</span></div>
+                    ))}
                   </div>
                 </div>
 
@@ -2150,10 +2159,10 @@ export const QuotationPipelinePage: React.FC = () => {
                   </h3>
                   <div className="space-y-1.5 font-mono text-xs">
                     <span className="text-2xl font-black text-emerald-400 block">
-                      ${Math.round(totalPipelineValueUSD * 0.62).toLocaleString()}
+                      {wonQuotes + lostQuotes > 0 ? `$${Math.round(totalPipelineValueUSD * (winRate / 100)).toLocaleString()}` : '—'}
                     </span>
                     <p className="font-sans text-[11px] text-[#A8A299]">
-                      Weighted 62% close probability on Negotiating + Sent quotes
+                      {wonQuotes + lostQuotes > 0 ? `Weighted by your own ${winRate}% win rate` : 'No won or lost quotes yet to base a forecast on'}
                     </p>
                   </div>
                 </div>
@@ -2163,8 +2172,10 @@ export const QuotationPipelinePage: React.FC = () => {
                     Carrier Buy-Side Benchmark
                   </h3>
                   <div className="space-y-2 text-xs font-mono">
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">MSC Avg Margin</span><span className="text-emerald-400 font-bold">+16.4%</span></div>
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">Maersk Avg Margin</span><span className="text-sky-300 font-bold">+14.1%</span></div>
+                    {carrierStats.length === 0 && <p className="font-sans text-[11px] text-[#6E6A64]">No data yet</p>}
+                    {carrierStats.map(c => (
+                      <div key={c.carrier} className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">{c.carrier} avg margin</span><span className="text-emerald-400 font-bold">₹{c.avgMarginINR.toLocaleString('en-IN')} ({c.quotes})</span></div>
+                    ))}
                   </div>
                 </div>
 
@@ -2173,8 +2184,10 @@ export const QuotationPipelinePage: React.FC = () => {
                     Container Mix Profitability
                   </h3>
                   <div className="space-y-2 text-xs font-mono">
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">40'HC Corridor</span><span className="text-[#E88B2A] font-bold">₹42,500 avg</span></div>
-                    <div className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">20'GP Heavy</span><span className="text-emerald-400 font-bold">₹24,800 avg</span></div>
+                    {mixStats.length === 0 && <p className="font-sans text-[11px] text-[#6E6A64]">No data yet</p>}
+                    {mixStats.map(m => (
+                      <div key={m.type} className="flex justify-between p-2 rounded bg-[#16263F]"><span className="font-sans text-[#F4EFE6]">{m.type}</span><span className="text-[#E88B2A] font-bold">₹{m.avgMarginINR.toLocaleString('en-IN')} avg</span></div>
+                    ))}
                   </div>
                 </div>
               </div>

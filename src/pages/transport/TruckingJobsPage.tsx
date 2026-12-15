@@ -1,4 +1,4 @@
-import { demoOnly } from '../../lib/tenantWorkspace';
+import { demoOnly, demoSample } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { TruckingTrip, TransporterRateMatrix } from '../../types/v4Types';
@@ -34,15 +34,18 @@ export const TruckingJobsPage: React.FC = () => {
   const [selectedTrip, setSelectedTrip] = useState<TruckingTrip | null>(null);
 
   // New Trip form state
-  const [containerNumber, setContainerNumber] = useState('FCIU2316385');
+  const [containerNumber, setContainerNumber] = useState(demoSample('FCIU2316385', ''));
   const [tripType, setTripType] = useState<TruckingTrip['tripType']>('Factory to CFS');
-  const [origin, setOrigin] = useState('Krishna Ceramics, Morbi Zone 2');
-  const [destination, setDestination] = useState('Mundhra CFS, Mundra Port');
-  const [transporterName, setTransporterName] = useState('Shree Kutch Roadways');
-  const [truckNumber, setTruckNumber] = useState('GJ-12-BV-4420');
-  const [driverName, setDriverName] = useState('Pravin Ahir');
-  const [driverPhone, setDriverPhone] = useState('+91 94288 33198');
-  const [agreedRateINR, setAgreedRateINR] = useState(18500);
+  const [origin, setOrigin] = useState(demoSample('Krishna Ceramics, Morbi Zone 2', ''));
+  const [destination, setDestination] = useState(demoSample('Mundhra CFS, Mundra Port', ''));
+  const [transporterName, setTransporterName] = useState(demoSample('Shree Kutch Roadways', ''));
+  const [truckNumber, setTruckNumber] = useState(demoSample('GJ-12-BV-4420', ''));
+  const [driverName, setDriverName] = useState(demoSample('Pravin Ahir', ''));
+  const [driverPhone, setDriverPhone] = useState(demoSample('+91 94288 33198', ''));
+  const [agreedRateINR, setAgreedRateINR] = useState(demoSample(18500, 0));
+
+  const ratedTrips = truckingTrips.filter(t => Number((t as any).agreedRateINR) > 0);
+  const avgHaulage = ratedTrips.length ? Math.round(ratedTrips.reduce((a, t) => a + Number((t as any).agreedRateINR), 0) / ratedTrips.length) : 0;
 
   const filteredTrips = truckingTrips.filter(t => {
     const matchStatus = filterStatus === 'ALL' || t.status === filterStatus;
@@ -187,8 +190,8 @@ export const TruckingJobsPage: React.FC = () => {
               <DollarSign className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-[#F4EFE6] font-mono">₹18,500</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">Morbi to Mundra 20GP</span>
+          <span className="text-2xl font-black text-[#F4EFE6] font-mono">{avgHaulage > 0 ? `₹${avgHaulage.toLocaleString('en-IN')}` : '—'}</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">{avgHaulage > 0 ? `Average of ${ratedTrips.length} trips` : 'No trips with a rate yet'}</span>
         </div>
       </div>
 

@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { X, Ship, Plus, AlertCircle } from 'lucide-react';
 import { NewManifestPayload } from '../types';
+import { demoSample } from '../../lib/tenantWorkspace';
 
 interface NewManifestModalProps {
   isOpen: boolean;
@@ -15,16 +16,16 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
 }) => {
   const [vesselName, setVesselName] = useState('');
   const [voyageNumber, setVoyageNumber] = useState('');
-  const [carrierName, setCarrierName] = useState('Ocean Network Express (ONE)');
-  const [pol, setPol] = useState('Mundra (INMUN)');
-  const [pod, setPod] = useState('Jebel Ali (AEJEA)');
+  const [carrierName, setCarrierName] = useState(demoSample('Ocean Network Express (ONE)', ''));
+  const [pol, setPol] = useState(demoSample('Mundra (INMUN)', ''));
+  const [pod, setPod] = useState(demoSample('Jebel Ali (AEJEA)', ''));
   const [sailedDate, setSailedDate] = useState(() => {
     const d = new Date();
     return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
   });
-  const [containerCount, setContainerCount] = useState('16');
-  const [totalGrossWtKg, setTotalGrossWtKg] = useState('340000');
-  const [hblInput, setHblInput] = useState('LCMUNJEALMU2600407, MAPS-HBL-240342-01');
+  const [containerCount, setContainerCount] = useState(demoSample('16', ''));
+  const [totalGrossWtKg, setTotalGrossWtKg] = useState(demoSample('340000', ''));
+  const [hblInput, setHblInput] = useState(demoSample('LCMUNJEALMU2600407, MAPS-HBL-240342-01', ''));
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
@@ -33,6 +34,10 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
     e.preventDefault();
     if (!vesselName.trim() || !voyageNumber.trim()) {
       setError('Please provide both Vessel Name and Voyage Number.');
+      return;
+    }
+    if (!pol || !pod) {
+      setError('Please choose the Port of Loading and the Port of Discharge.');
       return;
     }
     const hbls = hblInput
@@ -130,6 +135,7 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
                 onChange={e => setPol(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
               >
+                {!pol && <option value="">Select port…</option>}
                 <option value="Mundra (INMUN)">Mundra (INMUN)</option>
                 <option value="Nhava Sheva (INNSA)">Nhava Sheva (INNSA)</option>
                 <option value="Pipavav (INPAV)">Pipavav (INPAV)</option>
@@ -145,6 +151,7 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
                 onChange={e => setPod(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
               >
+                {!pod && <option value="">Select port…</option>}
                 <option value="Jebel Ali (AEJEA)">Jebel Ali (AEJEA)</option>
                 <option value="Rotterdam (NLRTM)">Rotterdam (NLRTM)</option>
                 <option value="Hamburg (DEHAM)">Hamburg (DEHAM)</option>

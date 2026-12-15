@@ -4,6 +4,7 @@ import { CommunicationMessage } from '../../types';
 import { MessageSquare, Send, Mail, CheckCircle2, Search, Filter, Smartphone, Bot, Globe, Clock, Ban, BarChart3 } from 'lucide-react';
 import { buildTrackingUrl, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { demoSample } from '../../lib/tenantWorkspace';
 
 export const CommunicationHubPage: React.FC = () => {
   const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast } = useApp();
@@ -31,12 +32,14 @@ export const CommunicationHubPage: React.FC = () => {
   const [newOptOutInput, setNewOptOutInput] = useState('');
   
   // Quick compose state
-  const [recipient, setRecipient] = useState('+91 98250 11223 (Krishna Ceramics)');
+  const [recipient, setRecipient] = useState(demoSample('+91 98250 11223 (Krishna Ceramics)', ''));
   const [channel, setChannel] = useState<'WhatsApp' | 'Email'>('WhatsApp');
   const [messageText, setMessageText] = useState('');
 
   // 20+ Alert Templates using dynamic variables ({{firm.upi}}, {{firm.address}}, {{firm.tracking_url}})
-  const alertTemplates = [
+  // ONE placeholder style for every template: {{like_this}}
+  const toBraces = (t: string) => t.replace(/\[([A-Z_]+)\]/g, (_m, k: string) => `{{${k.toLowerCase()}}}`);
+  const rawTemplates = [
     { id: 't1', title: 'Booking Confirmation', cat: 'Status', text: 'Dear [SHIPPER_NAME], your shipment [SHIPMENT_ID] has been booked with [CARRIER] on vessel [VESSEL]. HBL ready by [DATE]. Track: {{firm.tracking_url}}/[SHIPMENT_ID]' },
     { id: 't2', title: 'Factory Container Pickup', cat: 'Status', text: 'Container [CONTAINER_NO] picked up from factory on [DATE]. In transit to CFS.' },
     { id: 't3', title: 'CFS Gate-In & Customs', cat: 'Status', text: 'Container [CONTAINER_NO] arrived at [CFS_NAME] on [DATE]. Shipping Bill filed, customs examination in progress.' },
@@ -58,6 +61,7 @@ export const CommunicationHubPage: React.FC = () => {
     { id: 't19', title: 'Hinglish Sailing Status', cat: 'Status', text: 'Namaste [SHIPPER_NAME], aapka container [CONTAINER_NO] [VESSEL] par load hokar sail ho gaya hai. Track: {{firm.tracking_url}}/[SHIPMENT_ID]' },
     { id: 't20', title: 'Gujarati Delivery Update', cat: 'Status', text: 'નમસ્તે [SHIPPER_NAME], આપનું કન્ટેનર [CONTAINER_NO] સુરક્ષિત રીતે ડિલિવર થઈ ગયું છે.' },
   ];
+  const alertTemplates = rawTemplates.map(t => ({ ...t, text: toBraces(t.text) }));
 
   const resolveFirmVars = (raw: string) =>
     raw
@@ -69,10 +73,10 @@ export const CommunicationHubPage: React.FC = () => {
 
   const getLocalizedText = (tmpl: typeof alertTemplates[0]) => {
     if (templateLang === 'hinglish') {
-      return resolveFirmVars(`[Hinglish] ${tmpl.title}: Namaste [SHIPPER_NAME], [SHIPMENT_ID] ([CONTAINER_NO]) par update ready hai. Track: {{firm.tracking_url}}/[SHIPMENT_ID]`);
+      return resolveFirmVars(toBraces(`[Hinglish] ${tmpl.title}: Namaste [SHIPPER_NAME], [SHIPMENT_ID] ([CONTAINER_NO]) par update ready hai. Track: {{firm.tracking_url}}/[SHIPMENT_ID]`));
     }
     if (templateLang === 'gujarati') {
-      return resolveFirmVars(`[ગુજરાતી] ${tmpl.title}: નમસ્તે [SHIPPER_NAME], આપના શિપમેન્ટ [SHIPMENT_ID] ([CONTAINER_NO]) ની તાજી માહિતી.`);
+      return resolveFirmVars(toBraces(`નમસ્તે [SHIPPER_NAME], ${tmpl.title}: આપના શિપમેન્ટ [SHIPMENT_ID] ([CONTAINER_NO]) ની તાજી માહિતી.`));
     }
     return resolveFirmVars(tmpl.text);
   };
@@ -83,16 +87,16 @@ export const CommunicationHubPage: React.FC = () => {
     const activeJob = shipments[0];
     setMessageText(
       baseText
-        .replace(/\[SHIPPER_NAME\]/g, activeJob?.shipperName || '[SHIPPER_NAME]')
-        .replace(/\[SHIPMENT_ID\]/g, activeJob?.id || '[SHIPMENT_ID]')
-        .replace(/\[CARRIER\]/g, activeJob?.carrierName || '[CARRIER]')
-        .replace(/\[VESSEL\]/g, activeJob ? `${activeJob.vesselName} ${activeJob.voyageNumber}` : '[VESSEL]')
-        .replace(/\[CONTAINER_NO\]/g, activeJob?.containers?.[0]?.containerNumber || '[CONTAINER_NO]')
-        .replace(/\[DATE\]/g, formatDateStandard(getSystemDate()))
-        .replace(/\[POL\]/g, activeJob?.polName || '[POL]')
-        .replace(/\[POD\]/g, activeJob?.podName || '[POD]')
-        .replace(/\[ETA_DATE\]/g, activeJob?.eta || '[ETA_DATE]')
-        .replace(/\{\{invoice\.no\}\}/g, activeInv?.invoiceNumber || '[INVOICE_NO]')
+        .replace(/\{\{shipper_name\}\}/g, activeJob?.shipperName || '{{shipper_name}}')
+        .replace(/\{\{shipment_id\}\}/g, activeJob?.id || '{{shipment_id}}')
+        .replace(/\{\{carrier\}\}/g, activeJob?.carrierName || '{{carrier}}')
+        .replace(/\{\{vessel\}\}/g, activeJob ? `${activeJob.vesselName} ${activeJob.voyageNumber}` : '{{vessel}}')
+        .replace(/\{\{container_no\}\}/g, activeJob?.containers?.[0]?.containerNumber || '{{container_no}}')
+        .replace(/\{\{date\}\}/g, formatDateStandard(getSystemDate()))
+        .replace(/\{\{pol\}\}/g, activeJob?.polName || '{{pol}}')
+        .replace(/\{\{pod\}\}/g, activeJob?.podName || '{{pod}}')
+        .replace(/\{\{eta_date\}\}/g, activeJob?.eta || '{{eta_date}}')
+        .replace(/\{\{invoice\.no\}\}/g, activeInv?.invoiceNumber || '{{invoice.no}}')
     );
     showToast('info', 'Template Applied', `${tmpl.title} (${templateLang.toUpperCase()})`);
   };
@@ -104,7 +108,7 @@ export const CommunicationHubPage: React.FC = () => {
       return;
     }
     sendMessage({
-      partyName: 'Krishna Ceramics',
+      partyName: recipient.match(/\(([^)]+)\)\s*$/)?.[1] || recipient || 'Recipient',
       channel,
       direction: 'Outbound',
       recipient,
@@ -292,15 +296,20 @@ export const CommunicationHubPage: React.FC = () => {
                   type="button"
                   onClick={() => {
                     if (!messageText.trim()) return;
+                    const activeShippers = Array.from(new Set(shipments.filter(sh => sh.status !== 'delivered' && sh.status !== 'cancelled').map(sh => sh.shipperName).filter(Boolean)));
+                    if (activeShippers.length === 0) {
+                      showToast('info', 'No active shippers', 'There are no active jobs to broadcast to yet.');
+                      return;
+                    }
                     sendMessage({
-                      partyName: 'All Active Sailing Shippers (18)',
+                      partyName: `All Active Shippers (${activeShippers.length})`,
                       channel: 'WhatsApp',
                       direction: 'Outbound',
-                      recipient: 'Bulk Broadcast (18 Vessels)',
+                      recipient: `Bulk Broadcast (${activeShippers.length} shippers)`,
                       body: `[BULK CAMPAIGN] ${messageText}`,
                       status: 'Sent',
                     });
-                    showToast('success', 'Bulk Sailing Update Sent', 'Dispatched WhatsApp cards to 18 active shippers (respecting STOP list).');
+                    showToast('success', 'Bulk Update Queued', `Prepared for ${activeShippers.length} active shipper(s) (respecting STOP list).`);
                   }}
                   className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px]"
                 >
@@ -436,8 +445,8 @@ export const CommunicationHubPage: React.FC = () => {
                   <Bot className="w-4 h-4 text-[#E88B2A]" />
                   <span className="font-mono text-zinc-200">{r.rule}</span>
                 </div>
-                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">
-                  Active
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${isWhatsappProviderConnected ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-amber-950 text-amber-300 border-amber-800'}`}>
+                  {isWhatsappProviderConnected ? 'Active' : 'Not connected'}
                 </span>
               </div>
             ))}

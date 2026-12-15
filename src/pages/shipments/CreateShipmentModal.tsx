@@ -23,7 +23,7 @@ import { lookupDdTariff } from '../../lib/ddTariffs';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
-import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { QuickTradePartyModal } from '../rates-quotes/QuickTradePartyModal';
 
 interface CreateShipmentModalProps {
@@ -68,9 +68,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
   // Step 3: Route (B-2 POD vs FPOD Split)
   const [placeOfReceipt, setPlaceOfReceipt] = useState('');
-  const [polCode, setPolCode] = useState('INMUN');
-  const [podCode, setPodCode] = useState('DEHAM');
-  const [fpodCode, setFpodCode] = useState('DEHAM');
+  const [polCode, setPolCode] = useState(demoSample('INMUN', ''));
+  const [podCode, setPodCode] = useState(demoSample('DEHAM', ''));
+  const [fpodCode, setFpodCode] = useState(demoSample('DEHAM', ''));
   const [placeOfDelivery, setPlaceOfDelivery] = useState('');
 
   // Step 4: Cargo & Containers
@@ -143,8 +143,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     }
 
     setPlaceOfReceipt(initialQuote.placeOfReceipt || '');
-    const resolvedPol = initialQuote.polCode || extractLocode(initialQuote.pol, 'INMUN');
-    const resolvedPod = initialQuote.podCode || extractLocode(initialQuote.pod, 'DEHAM');
+    const resolvedPol = initialQuote.polCode || extractLocode(initialQuote.pol, '');
+    const resolvedPod = initialQuote.podCode || extractLocode(initialQuote.pod, '');
     const resolvedFpod = initialQuote.fpodCode || extractLocode(initialQuote.fpod || initialQuote.pod, resolvedPod);
     setPolCode(resolvedPol);
     setPodCode(resolvedPod);
@@ -343,6 +343,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const handleSave = () => {
     const nextSeq = Math.floor(1000 + Math.random() * 9000);
     const newId = `MAPS-24${nextSeq}`;
+
+    // Nothing can be finished with a required step empty: run every step's checks first.
+    const failingBeforeSave = firstFailingStep(7);
+    if (failingBeforeSave) {
+      setStep(failingBeforeSave.step);
+      reportProblem(failingBeforeSave.problem);
+      return;
+    }
 
     const shipper = parties.find(p => p.id === selectedShipperId);
     const consignee = parties.find(p => p.id === selectedConsigneeId);
@@ -632,56 +640,55 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     onClose();
   };
 
-  const handleNextStep = () => {
-    if (step === 2) {
+  // One shared set of checks for every step. Used by "Continue", by the step tabs at the
+  // top, and again by "Confirm & Save Booking" so nothing can be skipped.
+  type StepProblem = { title: string; msg: string; toast: string };
+  const checkStep = (n: number): StepProblem | null => {
+    if (n === 2) {
       if (!selectedShipperId || !selectedConsigneeId) {
-        setStepError('Please select both Shipper and Consignee before continuing.');
-        showToast('error', 'Missing Trade Parties', 'Select Shipper and Consignee.');
-        return;
+        return { title: 'Missing Trade Parties', msg: 'Please select both Shipper and Consignee before continuing.', toast: 'Select Shipper and Consignee.' };
       }
       if (!parties.find(p => p.id === selectedCarrierId) && !carriers[0]) {
-        setStepError('Please select the Shipping Line (Carrier) before continuing.');
-        showToast('error', 'Missing Shipping Line', 'Select a Shipping Line.');
-        return;
+        return { title: 'Missing Shipping Line', msg: 'Please select the Shipping Line (Carrier) before continuing.', toast: 'Select a Shipping Line.' };
       }
       const cParty = consignees.find(c => c.id === selectedConsigneeId);
       if (cParty && /to\s*order/i.test(cParty.name) && notifyPartyMode === 'SAME_AS_CONSIGNEE') {
-        setStepError('Notify Party is mandatory when Consignee is To-Order. Please pick a dedicated Notify Party.');
-        showToast('error', 'Notify Party Required', 'To-Order shipments require an explicit Notify Party.');
-        return;
+        return { title: 'Notify Party Required', msg: 'Notify Party is mandatory when Consignee is To-Order. Please pick a dedicated Notify Party.', toast: 'To-Order shipments require an explicit Notify Party.' };
       }
       if (isCreditBreached && creditResolution === 'NONE') {
-        const msg = `Credit Hold (A-14): ${activeShipper?.name} is over credit limit (Available: ₹${availableCredit.toLocaleString('en-IN')}). Approve Credit Override or require 100% Advance Payment before continuing.`;
-        setStepError(msg);
-        showToast('error', 'Booking Credit Hold', 'Shipper exceeds credit limit. Override or Advance term required.');
-        return;
+        return {
+          title: 'Booking Credit Hold',
+          msg: `Credit Hold (A-14): ${activeShipper?.name} is over credit limit (Available: ₹${availableCredit.toLocaleString('en-IN')}). Approve Credit Override or require 100% Advance Payment before continuing.`,
+          toast: 'Shipper exceeds credit limit. Override or Advance term required.'
+        };
       }
     }
-    if (step === 4) {
+    if (n === 3) {
+      if (!polCode || !podCode || !fpodCode) {
+        return { title: 'Route Required', msg: 'Select the Port of Loading, Port of Discharge and Final Destination before continuing.', toast: 'Select POL, POD and Final Destination.' };
+      }
+    }
+    if (n === 4) {
       if (!cargoDesc.trim()) {
-        setStepError('Cargo description is required.');
-        showToast('error', 'Missing Cargo Description', 'Enter cargo description.');
-        return;
+        return { title: 'Missing Cargo Description', msg: 'Cargo description is required.', toast: 'Enter cargo description.' };
       }
       if (containersList.some(c => !c.containerNumber.trim())) {
-        setStepError('Enter container number for every container row.');
-        showToast('error', 'Missing Container Number', 'Container number cannot be empty.');
-        return;
+        return { title: 'Missing Container Number', msg: 'Enter container number for every container row.', toast: 'Container number cannot be empty.' };
       }
       if (!allContainersValid) {
         const firstInvalid = containerChecks.find(c => !c.isValid);
-        setStepError(firstInvalid?.message || 'Wrong container check digit (must pass ISO 6346 validation).');
-        showToast('error', 'Validation Blocked', firstInvalid?.message || 'Invalid container number check digit');
-        return;
+        const m = firstInvalid?.message || 'Wrong container check digit (must pass ISO 6346 validation).';
+        return { title: 'Validation Blocked', msg: m, toast: m };
       }
       for (const cDraft of containersList) {
         const cleanNo = cDraft.containerNumber.trim().toUpperCase();
         const dupCheck = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
         if (dupCheck.hasConflict) {
-          setStepError(dupCheck.message);
-          showToast('error', 'Duplicate Active Container', dupCheck.message);
-          return;
+          return { title: 'Duplicate Active Container', msg: dupCheck.message, toast: dupCheck.message };
         }
+      }
+      if (!(grossWeight > 0)) {
+        return { title: 'Cargo Weight Required', msg: 'Enter the cargo gross weight (more than 0 kg) before continuing.', toast: 'Cargo gross weight is required.' };
       }
       const capCheck = validateContainerLoadCapacity(
         containersList[0]?.equipmentType || "40'HC",
@@ -690,39 +697,89 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         volumeCbm
       );
       if (!capCheck.valid) {
-        setStepError(capCheck.error || 'Container load exceeds equipment capacity.');
-        showToast('error', 'Over Container Capacity', capCheck.error || 'Exceeds equipment capacity.');
-        return;
+        const m = capCheck.error || 'Container load exceeds equipment capacity.';
+        return { title: 'Over Container Capacity', msg: m, toast: m };
       }
       if (!hsCheck.isValid) {
-        setStepError(hsCheck.message || 'HS code must be 8 digits');
-        showToast('error', 'Validation Blocked', 'HS code must be 8 digits (ITC-HS format)');
-        return;
+        return { title: 'Validation Blocked', msg: hsCheck.message || 'HS code must be 8 digits', toast: 'HS code must be 8 digits (ITC-HS format)' };
       }
       if (!vgmCheck.isValid) {
-        setStepError(vgmCheck.message || 'VGM weight must be greater than container tare weight');
-        showToast('error', 'Validation Blocked', vgmCheck.message || 'VGM weight must exceed container tare weight');
-        return;
+        const m = vgmCheck.message || 'VGM weight must be greater than container tare weight';
+        return { title: 'Validation Blocked', msg: m, toast: m };
       }
     }
-    if (step === 5) {
+    if (n === 5) {
+      if (!vesselName.trim() || !voyageNumber.trim()) {
+        return { title: 'Vessel Required', msg: 'Enter the vessel name and voyage number before continuing.', toast: 'Vessel and voyage are required.' };
+      }
       if (!etd.trim()) {
-        setStepError('Enter the ETD (sailing date) before continuing.');
-        showToast('error', 'ETD Required', 'Enter the sailing date.');
-        return;
+        return { title: 'ETD Required', msg: 'Enter the ETD (sailing date) before continuing.', toast: 'Enter the sailing date.' };
       }
       const etdParsed = parseStandardDate(etd);
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
       if (!isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
-        setStepError(`ETD (${etd}) cannot be in the past. Select today or a future sailing date.`);
-        showToast('error', 'Past ETD Blocked (Q2)', 'Select a current or future sailing ETD.');
-        return;
+        return { title: 'Past ETD Blocked (Q2)', msg: `ETD (${etd}) cannot be in the past. Select today or a future sailing date.`, toast: 'Select a current or future sailing ETD.' };
       }
+    }
+    if (n === 6) {
+      const usable = chargeLines.filter(l => (l.chargeCode || l.chargeName || '').trim() && (l.sellAmount > 0 || l.buyCostAmount > 0));
+      if (usable.length === 0) {
+        return { title: 'Charges Required', msg: 'Add at least one charge line with a charge name and an amount before continuing.', toast: 'Add at least one charge line.' };
+      }
+    }
+    return null;
+  };
+
+  // Checks every step from 2 up to (but not including) `upTo`. Returns the first failing step.
+  const firstFailingStep = (upTo: number): { step: number; problem: StepProblem } | null => {
+    for (let n = 2; n < upTo; n++) {
+      const problem = checkStep(n);
+      if (problem) return { step: n, problem };
+    }
+    return null;
+  };
+
+  const reportProblem = (problem: StepProblem) => {
+    setStepError(problem.msg);
+    showToast('error', problem.title, problem.toast);
+  };
+
+  // Clicking a step tab: going back is always fine. Going forward is only allowed if every step in between is complete.
+  const goToStep = (target: number) => {
+    if (target <= step) {
+      setStepError(null);
+      setStep(target);
+      return;
+    }
+    const failing = firstFailingStep(target);
+    if (failing) {
+      setStep(failing.step);
+      reportProblem(failing.problem);
+      return;
+    }
+    setStepError(null);
+    setStep(target);
+  };
+
+  const handleNextStep = () => {
+    const problem = checkStep(step);
+    if (problem) {
+      reportProblem(problem);
+      return;
     }
     setStepError(null);
     setStep(step + 1);
   };
+
+  // Live status for the Step 7 checklist: ok / failed / pending (nothing typed yet)
+  const readiness = (() => {
+    const hasContainers = containersList.some(c => c.containerNumber.trim());
+    const iso: 'ok' | 'bad' | 'pending' = !hasContainers ? 'pending' : allContainersValid ? 'ok' : 'bad';
+    const hs: 'ok' | 'bad' | 'pending' = !hsCode.trim() ? 'pending' : hsCheck.isValid ? 'ok' : 'bad';
+    const vgm: 'ok' | 'bad' | 'pending' = !(grossWeight > 0) ? 'pending' : vgmCheck.isValid ? 'ok' : 'bad';
+    return { iso, hs, vgm };
+  })();
 
   return (
     <>
@@ -762,7 +819,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         ].map(st => (
           <div
             key={st.s}
-            onClick={() => setStep(st.s)}
+            onClick={() => goToStep(st.s)}
             className={`flex items-center gap-1.5 cursor-pointer px-2 py-1 rounded transition-colors ${
               step === st.s
                 ? 'bg-[#E88B2A]/20 text-[#E88B2A] font-bold border border-[#E88B2A]/30'
@@ -1081,6 +1138,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   onChange={e => setPolCode(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
+                  {!polCode && <option value="">Select port…</option>}
                   {MOCK_PORTS.filter(p => p.country === 'India').map(p => (
                     <option key={p.code} value={p.code}>{p.name} ({p.code})</option>
                   ))}
@@ -1093,6 +1151,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   onChange={e => setPodCode(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
+                  {!podCode && <option value="">Select port…</option>}
                   {MOCK_PORTS.map(p => (
                     <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
                   ))}
@@ -1109,6 +1168,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   }}
                   className="w-full bg-[#16263F] border border-emerald-700/60 rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
+                  {!fpodCode && <option value="">Select port…</option>}
                   {MOCK_PORTS.map(p => (
                     <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
                   ))}
@@ -1657,12 +1717,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Parties &amp; Credit Standing</span>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Shipper:</span><strong className="text-[#F4EFE6]">{activeShipper?.name}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Consignee:</span><strong className="text-[#F4EFE6]">{(consignees.find(c => c.id === selectedConsigneeId) || consignees[0])?.name}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Shipper:</span><strong className="text-[#F4EFE6]">{selectedShipperId ? activeShipper?.name : '—'}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Consignee:</span><strong className="text-[#F4EFE6]">{consignees.find(c => c.id === selectedConsigneeId)?.name || '—'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Carrier:</span><strong className="text-[#F4EFE6]">{(carriers.find(c => c.id === selectedCarrierId) || carriers[0])?.name}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Credit Gate:</span>
-                  <strong className={isCreditBreached && creditResolution === 'NONE' ? 'text-rose-400' : 'text-emerald-400'}>
-                    {!isCreditBreached ? `Approved (Avail ₹${availableCredit.toLocaleString('en-IN')})` : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? '100% Advance Term' : 'Credit Hold'}
+                  <strong className={!selectedShipperId ? 'text-amber-300' : isCreditBreached && creditResolution === 'NONE' ? 'text-rose-400' : 'text-emerald-400'}>
+                    {!selectedShipperId ? 'Pending — select a shipper (Step 2)' : !isCreditBreached ? `Approved (Avail ₹${availableCredit.toLocaleString('en-IN')})` : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? '100% Advance Term' : 'Credit Hold'}
                   </strong>
                 </div>
               </div>
@@ -1690,9 +1750,19 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Pre-Booking Readiness Checklist</span>
-                <div className="flex items-center gap-1.5 text-emerald-300"><ShieldCheck className="w-3.5 h-3.5" /> ISO 6346 Check Digit Verified</div>
-                <div className="flex items-center gap-1.5 text-emerald-300"><ShieldCheck className="w-3.5 h-3.5" /> 8-Digit ITC-HS ({hsCode}) Verified</div>
-                <div className="flex items-center gap-1.5 text-emerald-300"><ShieldCheck className="w-3.5 h-3.5" /> SOLAS VGM Tare Reconciliation Valid</div>
+                {([
+                  { key: 'iso', state: readiness.iso, ok: 'ISO 6346 Check Digit Verified', bad: 'ISO 6346 Check Digit FAILED — fix container number (Step 4)', pending: 'ISO 6346 Check Digit — pending (no container number yet)' },
+                  { key: 'hs', state: readiness.hs, ok: `8-Digit ITC-HS (${hsCode}) Verified`, bad: `8-Digit ITC-HS (${hsCode}) FAILED — must be exactly 8 digits (Step 4)`, pending: '8-Digit ITC-HS — pending (no HS code yet)' },
+                  { key: 'vgm', state: readiness.vgm, ok: 'SOLAS VGM Tare Reconciliation Valid', bad: 'SOLAS VGM FAILED — VGM must be above container tare (Step 4)', pending: 'SOLAS VGM — pending (no cargo weight yet)' }
+                ] as const).map(item => (
+                  <div
+                    key={item.key}
+                    className={`flex items-center gap-1.5 ${item.state === 'ok' ? 'text-emerald-300' : item.state === 'bad' ? 'text-rose-400' : 'text-amber-300'}`}
+                  >
+                    {item.state === 'ok' ? <ShieldCheck className="w-3.5 h-3.5" /> : item.state === 'bad' ? <ShieldAlert className="w-3.5 h-3.5" /> : <AlertCircle className="w-3.5 h-3.5" />}
+                    {item[item.state]}
+                  </div>
+                ))}
                 <label className="flex items-center gap-2 cursor-pointer text-[#F4EFE6] pt-1 border-t border-[#1C2D4A]">
                   <input
                     type="checkbox"
