@@ -13,10 +13,13 @@ import {
 } from 'lucide-react';
 import { EgmFiling, EgmConsignmentDetail } from '../types';
 import { getSailedDaysAgoLabel } from '../utils/icegateExport';
+import { EgmLineSource, egmTotals, resolveEgmLines } from '../utils/egmLines';
 
 interface EgmDetailViewProps {
   filing: EgmFiling;
   consignments: Record<string, EgmConsignmentDetail>;
+  /** The company's own HBLs / jobs / VGMs: the same lines the print uses. */
+  lineSource?: EgmLineSource;
   onBack: () => void;
   onExportCsv: (filing: EgmFiling) => void;
   onOpenIemModal: () => void;
@@ -27,12 +30,18 @@ interface EgmDetailViewProps {
 export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
   filing,
   consignments,
+  lineSource,
   onBack,
   onExportCsv,
   onOpenIemModal,
   onOpenAmendModal,
   onPrintEgm
 }) => {
+  // Round 11 fix 1 (B3): lines come from the company's real HBLs/jobs; builder and print use the same function.
+  const lines = resolveEgmLines(filing, consignments, lineSource || { hbls: [], shipments: [], vgmDeclarations: [] });
+  const totals = egmTotals(lines);
+  const hasLiveTotals = lines.length > 0;
+  const incomplete = lines.filter(l => !l.validated);
   return (
     <div className="space-y-4 animate-in fade-in duration-150">
       {/* Top Header Card */}
@@ -133,7 +142,9 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
               {filing.hblList.length} Consignments
             </span>
             <span className="text-[11px] text-emerald-400 block mt-0.5">
-              100% Manifest Complete ({filing.containerCount} Containers)
+              {incomplete.length === 0 && lines.length > 0
+                ? `100% Manifest Complete (${hasLiveTotals ? totals.containers : filing.containerCount} Containers)`
+                : `${incomplete.length} of ${lines.length} line${lines.length === 1 ? '' : 's'} incomplete (${hasLiveTotals ? totals.containers : filing.containerCount} Containers)`}
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-[#16263F] text-[#E88B2A] border border-[#26395A]">
@@ -145,10 +156,10 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
           <div>
             <span className="text-xs text-[#A8A299] block font-medium">Total Gross Cargo Weight</span>
             <span className="text-xl font-bold text-[#F4EFE6] font-mono mt-0.5 block">
-              {(filing.totalGrossWtKg / 1000).toFixed(1)} MT
+              {((hasLiveTotals ? totals.grossKg : filing.totalGrossWtKg) / 1000).toFixed(1)} MT
             </span>
             <span className="text-[11px] text-[#A8A299] block mt-0.5 font-mono">
-              {(filing.totalGrossWtKg).toLocaleString()} KG
+              {(hasLiveTotals ? totals.grossKg : filing.totalGrossWtKg).toLocaleString()} KG
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-[#16263F] text-sky-400 border border-[#26395A]">
@@ -191,6 +202,7 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
                 <th className="p-3">House B/L No</th>
                 <th className="p-3">Shipper / Consignee</th>
                 <th className="p-3">Container & Seal</th>
+                <th className="p-3">Size</th>
                 <th className="p-3">Gross Wt (KG)</th>
                 <th className="p-3">Cargo Description</th>
                 <th className="p-3 text-right">ICEGATE Status</th>
@@ -199,42 +211,55 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
             <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
               {filing.hblList.length === 0 ? (
                 <tr>
-                  <td colSpan={7} className="p-6 text-center text-[#A8A299] text-xs">
+                  <td colSpan={8} className="p-6 text-center text-[#A8A299] text-xs">
                     No HBLs linked yet — attach the company's own HBLs for this sailing.
                   </td>
                 </tr>
-              ) : filing.hblList.map((hblNo, idx) => {
-                const consignment = consignments[hblNo];
-                const primaryCtr = consignment?.containers?.[0];
-                const avgGross = filing.hblList.length > 0 ? Math.round(filing.totalGrossWtKg / filing.hblList.length) : 0;
+              ) : lines.map((line, idx) => {
                 return (
                   <tr key={idx} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3 font-mono text-[#A8A299]">{idx + 1}</td>
-                    <td className="p-3 font-mono font-bold text-[#E88B2A]">{hblNo}</td>
+                    <td className="p-3 font-mono font-bold text-[#E88B2A]">{line.hblNumber}</td>
                     <td className="p-3">
                       <span className="font-semibold block truncate max-w-[220px]">
-                        {consignment?.shipperName || '—'}
+                        {line.shipperName || '—'}
                       </span>
                       <span className="text-[10px] text-[#A8A299] block truncate max-w-[220px]">
-                        {consignment?.consigneeName || '—'}
+                        {line.consigneeName || '—'}
                       </span>
                     </td>
                     <td className="p-3 font-mono text-[11px]">
-                      {primaryCtr?.containerNumber || '—'}
-                      <span className="text-[10px] text-[#A8A299] block">
-                        Seal: {primaryCtr?.sealNumber || '—'}
-                      </span>
+                      {line.containers.length === 0 ? '—' : line.containers.map(c => (
+                        <span key={c.containerNumber} className="block">
+                          {c.containerNumber}
+                          <span className="text-[10px] text-[#A8A299] block">Seal: {c.sealNumber || '—'}</span>
+                        </span>
+                      ))}
+                    </td>
+                    <td className="p-3 text-[11px] font-mono">
+                      {line.containers.length === 0 ? '—' : line.containers.map(c => (
+                        <span key={c.containerNumber} className="block">{c.sizeType || '—'}</span>
+                      ))}
                     </td>
                     <td className="p-3 font-mono font-semibold">
-                      {(consignment?.grossWeightKg ?? avgGross).toLocaleString()}
+                      {line.grossWeightKg.toLocaleString()}
                     </td>
                     <td className="p-3 text-[11px] text-[#A8A299] max-w-[220px] truncate">
-                      {consignment?.cargoDescription || '—'}
+                      {line.cargoDescription || '—'}
                     </td>
                     <td className="p-3 text-right">
-                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">
-                        VALIDATED
-                      </span>
+                      {line.validated ? (
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">
+                          VALIDATED
+                        </span>
+                      ) : (
+                        <span
+                          className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800"
+                          title={`Missing: ${line.missing.join(', ')}`}
+                        >
+                          INCOMPLETE · {line.missing.join(', ')}
+                        </span>
+                      )}
                     </td>
                   </tr>
                 );

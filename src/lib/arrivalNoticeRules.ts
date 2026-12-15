@@ -1,3 +1,4 @@
+import { checkIec } from './manifestDocs';
 import { IgmRecord } from '../types/v4Types';
 
 /**
@@ -48,7 +49,9 @@ export function getIssueDoBlockReason(
   matchResult: { matched: boolean; reason: string }
 ): string | null {
   if (!matchResult.matched) return `Line does not match: ${matchResult.reason}`;
-  if (!line.isIecVerified || !(line.consigneeIec || '').trim()) return 'Importer IEC is missing or not verified';
+  // Round 11 fix 1 (B7): only an empty or wrongly formatted IEC blocks; a 10-character IEC shown on the line does not
+  const iec = checkIec(line.consigneeIec);
+  if (iec.flagged) return iec.state === 'missing' ? 'Importer IEC is missing' : 'Importer IEC is wrongly formatted (needs 10 letters/digits)';
   return null;
 }
 

@@ -189,6 +189,8 @@ export interface DocumentNumberingConfig {
   quoteNextSeq: number;
   doPrefix: string;
   doNextSeq: number;
+  // Round 11 fix 1: the company's own prefix for VGM / EGM / IGM and other documents (never MAPS for a non-demo company).
+  docPrefix?: string;
   // Round 11b: VGM / EGM / IGM manifest numbering counters per company.
   vgmNextSeq?: number;
   egmNextSeq?: number;
@@ -354,6 +356,9 @@ export interface Shipment {
   unNumber?: string;
   dgClass?: string;
   carrierApprovalRef?: string;
+  /** DG carrier/line approval number and its validity (printed on VGM Box 9). */
+  dgApprovalNo?: string;
+  dgApprovalValidTill?: string;
   isTempControlled: boolean;
   targetTemp?: string;
 
@@ -948,6 +953,10 @@ export interface Sailing {
   status: 'OPEN' | 'CLOSED' | 'SAILED' | 'MANIFESTED';
   destinationAgentName?: string;
   destinationAgentEmail?: string;
+  /** Vessel particulars used on the EGM / IGM / VGM prints (blank when unknown). */
+  imoNumber?: string;
+  flag?: string;
+  berth?: string;
   hblIds: string[];
 }
 

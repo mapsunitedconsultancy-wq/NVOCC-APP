@@ -30,6 +30,7 @@ import { getNow } from '../../lib/time';
 import { useApp } from '../../context/AppContext';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
 import { canAccessModule } from '../../utils/rbac';
+import { canChangeCompanySettings } from '../../lib/userAdmin';
 
 interface AccountSettingsModalProps {
   isOpen: boolean;
@@ -43,6 +44,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const { currentUser, updateCurrentUser, theme, toggleTheme, density, toggleDensity, showToast, companySeal, setCompanySeal, firmDetails, logout, setActiveView } = useApp();
 
   const [activeTab, setActiveTab] = useState<'profile' | 'seal' | 'preferences' | 'security' | 'notifications'>('profile');
+  // The company HBL seal is a company-level setting: Super Admin only. A person's own login email is changed by a Super Admin.
+  const canEditCompanySettings = canChangeCompanySettings(currentUser.role);
   const [isProcessingSeal, setIsProcessingSeal] = useState(false);
 
   // Profile Form state
@@ -81,7 +84,6 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     // Save profile updates
     updateCurrentUser({
       name,
-      email,
       phone,
       title,
       department,
@@ -172,7 +174,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
         <div className="flex items-center px-4 sm:px-5 bg-[#08101E] border-b border-[#15233C] gap-1 overflow-x-auto text-xs">
           {[
             { id: 'profile', label: 'My Profile', icon: User },
-            { id: 'seal', label: 'Company Seal (HBL)', icon: ShieldCheck },
+            ...(canEditCompanySettings ? [{ id: 'seal', label: 'Company Seal (HBL)', icon: ShieldCheck }] : []),
             { id: 'preferences', label: 'Preferences & Port', icon: Globe },
             { id: 'notifications', label: 'Alerts & Comms', icon: Bell },
             { id: 'security', label: 'Security & Auth', icon: Shield }
@@ -240,10 +242,13 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                     <input
                       type="email"
                       value={email}
-                      onChange={e => setEmail(e.target.value)}
-                      className="w-full bg-[#0F1D33] border border-[#26395A] focus:border-[#E88B2A] rounded-lg pl-9 pr-3 py-2 text-[#F4EFE6] focus:outline-hidden"
+                      readOnly
+                      disabled
+                      aria-readonly="true"
+                      className="w-full bg-[#0B1626] border border-[#1C2D4A] rounded-lg pl-9 pr-3 py-2 text-[#A8A299] cursor-not-allowed focus:outline-hidden"
                     />
                   </div>
+                  <span className="block text-[10px] text-[#6E6A64] mt-1">Your login email can only be changed by a Super Admin (Settings → Users).</span>
                 </div>
 
                 <div>
@@ -325,13 +330,17 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                     </span>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() => setActiveTab('seal')}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#E88B2A] border border-[#E88B2A]/40 font-semibold text-xs transition-colors shrink-0"
-                >
-                  Manage Seal
-                </button>
+                {canEditCompanySettings ? (
+                  <button
+                    type="button"
+                    onClick={() => setActiveTab('seal')}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#E88B2A] border border-[#E88B2A]/40 font-semibold text-xs transition-colors shrink-0"
+                  >
+                    Manage Seal
+                  </button>
+                ) : (
+                  <span className="text-[10px] text-[#6E6A64] shrink-0 max-w-[9rem] text-right">Company setting: only a Super Admin can change the seal.</span>
+                )}
               </div>
 
               <div className="p-3 bg-[#08101E] border border-[#16263F] rounded-xl flex items-center justify-between text-xs text-[#A8A299]">
@@ -357,7 +366,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
           )}
 
           {/* TAB: Company Seal for HBL */}
-          {activeTab === 'seal' && (
+          {activeTab === 'seal' && canEditCompanySettings && (
             <div className="space-y-4">
               {/* Header Banner */}
               <div className="p-3.5 bg-gradient-to-r from-[#0F1D33] to-[#16263F] border border-[#26395A] rounded-xl flex flex-col sm:flex-row sm:items-center justify-between gap-3">
@@ -405,8 +414,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       setIsProcessingSeal(true);
                       try {
                         const dataUrl = await processImageFile(file);
-                        setCompanySeal(dataUrl);
-                        showToast('success', 'Company Seal Uploaded', 'Seal image successfully saved and linked to HBL documents.');
+                        if (setCompanySeal(dataUrl)) showToast('success', 'Company Seal Uploaded', 'Seal image successfully saved and linked to HBL documents.');
                       } catch (err: any) {
                         showToast('error', 'Upload Failed', err?.message || 'Could not process seal image.');
                       } finally {
@@ -455,8 +463,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          setCompanySeal(null);
-                          showToast('info', 'Seal Reset', 'Default official carrier seal restored.');
+                          if (setCompanySeal(null)) showToast('info', 'Seal Reset', 'Default official carrier seal restored.');
                         }}
                         className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 text-[10px] font-semibold transition-colors"
                       >

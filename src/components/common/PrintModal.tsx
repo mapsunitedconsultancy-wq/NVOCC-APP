@@ -9,16 +9,23 @@ import { readCachedBrandingAsset } from '../../services/brandingService';
 import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
-import { addDays, formatDateDMY, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { addDays, formatDateDMY, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize, getEquipmentSpec } from '../../utils/equipmentMaster';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
-import { buildManifestNumber, cleanPrefix } from '../../lib/manifestNumbering';
 import { formatPortLabel } from '../../lib/manifestPorts';
+import { VgmPrint } from './prints/VgmPrint';
+import { EgmPrint } from './prints/EgmPrint';
+import { IgmPrint } from './prints/IgmPrint';
+import { buildEgmPrintModel, buildIgmPrintModel, buildVgmPrintModel, companyDisplayName, type PrintCtx } from '../../lib/manifestPrintModels';
+import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../lib/manifestDocs';
+import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
+import { canChangeCompanySettings } from '../../lib/userAdmin';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, vgmDeclarations } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -26,6 +33,10 @@ export const PrintModal: React.FC = () => {
   const [copiedLink, setCopiedLink] = useState(false);
   const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE') ? 'pdf' : 'document');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
+  // VGM / EGM / IGM: the exact A4 pages of the PDF as images, so the preview never depends on the browser's PDF plug-in.
+  const [pdfPages, setPdfPages] = useState<string[]>([]);
+  const [previewFailed, setPreviewFailed] = useState(false);
+  const manifestPagesRef = useRef<string[]>([]);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
   const [zoomLevel, setZoomLevel] = useState<number>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE') ? 82 : 100);
 
@@ -38,6 +49,34 @@ export const PrintModal: React.FC = () => {
   const effectiveLetterheadUrl = firmDetails?.letterheadUrl || readCachedBrandingAsset('letterhead') || '';
   const effectiveSignatureUrl = firmDetails?.signatureUrl || readCachedBrandingAsset('signature') || '';
   const effectiveSealUrl = companySeal || readCachedBrandingAsset('seal') || '';
+
+  // Round 11 fix 1: VGM / EGM / IGM are rendered from view-models. Logo = the company's own uploaded logo
+  // (none -> company name only); document prefix = the company's own setting (never MAPS for a non-demo company).
+  const isManifestDoc = type === 'VGM' || type === 'EGM' || type === 'IGM';
+  const isDemoCompany = !isNewTenantWorkspace();
+  const docPrefix = resolveDocPrefix(numberingConfig as any, isDemoCompany);
+  const manifestCompanyName = companyDisplayName(firmDetails as any);
+  const printCtx: PrintCtx = {
+    firm: firmDetails as any,
+    logoUrl: effectiveLogoUrl,
+    docPrefix,
+    fy: getCurrentFinancialYear(),
+    seqs: { VGM: numberingConfig?.vgmNextSeq, EGM: numberingConfig?.egmNextSeq, IGM: numberingConfig?.igmNextSeq },
+    now: getSystemDate(),
+  };
+  const prefixSuggestion = suggestDocPrefix(manifestCompanyName);
+  // Placeholder document number when a record has none yet: the company's own prefix, never MAPS (blank until set)
+  const fallbackDocNo = (kind: string) => (docPrefix ? `${docPrefix}/${kind}/${getCurrentFinancialYear()}` : '—');
+  const [prefixInput, setPrefixInput] = useState('');
+  const needsDocPrefix = isManifestDoc && !isDemoCompany && !docPrefix;
+  const saveDocPrefix = () => {
+    const clean = cleanDocPrefixInput(prefixInput || prefixSuggestion, false);
+    if (!clean) {
+      showToast('error', 'Prefix Not Usable', 'Use 2 to 6 letters or numbers. MAPS and LANDO are reserved for the demo company.');
+      return;
+    }
+    updateNumberingConfig({ docPrefix: clean });
+  };
 
   useEffect(() => {
     if (!activePrintDoc) return;
@@ -288,6 +327,100 @@ export const PrintModal: React.FC = () => {
     };
   };
 
+  /**
+   * VGM / EGM / IGM -> real A4 pages: the sheet keeps its aspect ratio (scaled to page width), is cut into
+   * pages on row boundaries, and every page gets the navy footer with the true "PAGE n / N".
+   * The same page images are kept for the PDF Preview pane, so the preview always shows exactly the PDF.
+   */
+  const buildManifestPdf = (canvas: HTMLCanvasElement, targetEl: HTMLElement): jsPDF => {
+    const pdf = new jsPDF({ orientation: 'portrait', unit: 'mm', format: 'a4' });
+    const pageW = pdf.internal.pageSize.getWidth();
+    const pageH = pdf.internal.pageSize.getHeight();
+    const footerMm = 8;
+
+    // Clean break points (bottom of every table row / card) measured on the live sheet, mapped to canvas pixels.
+    const rootRect = targetEl.getBoundingClientRect();
+    const footerEl = targetEl.querySelector('[data-doc-footer]') as HTMLElement | null;
+    const contentRectH = footerEl ? footerEl.getBoundingClientRect().top - rootRect.top : rootRect.height;
+    const canvasPerRectPx = contentRectH > 0 ? canvas.height / contentRectH : 1;
+    const breaks: number[] = [];
+    targetEl.querySelectorAll('tr, [data-doc-block]').forEach((el) => {
+      const r = (el as HTMLElement).getBoundingClientRect();
+      // +4px keeps the bottom border of the row/card on its own page (cut lands in the gap below it).
+      if (r.height > 0) breaks.push((r.bottom - rootRect.top) * canvasPerRectPx + 4);
+    });
+
+    const pages = planPdfPages({
+      canvasHeightPx: canvas.height,
+      canvasWidthPx: canvas.width,
+      pageWidthMm: pageW,
+      contentHeightMm: pageH - footerMm,
+      breakCandidatesPx: breaks,
+    });
+
+    const docId = footerEl?.getAttribute('data-doc-id') || '';
+    const middle = footerEl?.getAttribute('data-doc-middle') || '';
+    const previews: string[] = [];
+
+    pages.forEach((slice, i) => {
+      if (i > 0) pdf.addPage();
+      const sliceCanvas = document.createElement('canvas');
+      sliceCanvas.width = canvas.width;
+      sliceCanvas.height = Math.max(1, slice.endPx - slice.startPx);
+      const ctx = sliceCanvas.getContext('2d');
+      if (ctx) {
+        ctx.fillStyle = '#ffffff';
+        ctx.fillRect(0, 0, sliceCanvas.width, sliceCanvas.height);
+        ctx.drawImage(canvas, 0, slice.startPx, canvas.width, sliceCanvas.height, 0, 0, canvas.width, sliceCanvas.height);
+      }
+      const data = sliceCanvas.toDataURL('image/jpeg', 0.95);
+      pdf.addImage(data, 'JPEG', 0, 0, pageW, sliceHeightMm(slice, canvas.width, pageW));
+
+      // Navy footer band on every page (matches the format PDFs).
+      pdf.setFillColor(10, 22, 40);
+      pdf.rect(0, pageH - footerMm, pageW, footerMm, 'F');
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(6.5);
+      pdf.setTextColor(168, 162, 153);
+      pdf.text('DOC ID', 8, pageH - 3.2);
+      pdf.setFont('courier', 'bold');
+      pdf.setTextColor(232, 139, 42);
+      pdf.text(docId, 8 + pdf.getTextWidth('DOC ID  ') + 1, pageH - 3.2);
+      pdf.setFont('helvetica', 'normal');
+      pdf.setTextColor(168, 162, 153);
+      if (middle) pdf.text(middle, pageW / 2, pageH - 3.2, { align: 'center' });
+      pdf.text(`PAGE ${i + 1} / ${pages.length}`, pageW - 8, pageH - 3.2, { align: 'right' });
+
+      // Preview image = exactly this PDF page (content + footer band), drawn on a real A4-ratio canvas.
+      const pv = document.createElement('canvas');
+      const pvScale = canvas.width / pageW; // canvas px per mm
+      pv.width = canvas.width;
+      pv.height = Math.round(pageH * pvScale);
+      const pctx = pv.getContext('2d');
+      if (pctx) {
+        pctx.fillStyle = '#ffffff';
+        pctx.fillRect(0, 0, pv.width, pv.height);
+        pctx.drawImage(sliceCanvas, 0, 0);
+        pctx.fillStyle = '#0A1628';
+        pctx.fillRect(0, pv.height - footerMm * pvScale, pv.width, footerMm * pvScale);
+        pctx.font = `${Math.round(2.6 * pvScale)}px monospace`;
+        pctx.textBaseline = 'middle';
+        const fy = pv.height - (footerMm * pvScale) / 2;
+        pctx.fillStyle = '#A8A299';
+        pctx.textAlign = 'left';
+        pctx.fillText(`DOC ID  ${docId}`, 8 * pvScale, fy);
+        pctx.textAlign = 'center';
+        if (middle) pctx.fillText(middle, pv.width / 2, fy);
+        pctx.textAlign = 'right';
+        pctx.fillText(`PAGE ${i + 1} / ${pages.length}`, pv.width - 8 * pvScale, fy);
+        previews.push(pv.toDataURL('image/jpeg', 0.85));
+      }
+    });
+
+    manifestPagesRef.current = previews;
+    return pdf;
+  };
+
   const generatePdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
     const origWindowGetComputedStyle = window.getComputedStyle;
     window.getComputedStyle = function(elt: Element, pseudoElt?: string | null) {
@@ -337,8 +470,19 @@ export const PrintModal: React.FC = () => {
               node.style.cssText = convertModernColorToRgb(node.style.cssText);
             }
           });
+
+          // VGM / EGM / IGM: the PDF draws its own navy footer on every A4 page.
+          if (isManifestDoc) {
+            clonedDoc.querySelectorAll('[data-doc-footer]').forEach((node) => {
+              if (node instanceof HTMLElement) node.style.display = 'none';
+            });
+          }
         }
       });
+
+      if (isManifestDoc) {
+        return buildManifestPdf(canvas, targetEl);
+      }
 
       const imgData = canvas.toDataURL('image/jpeg', 0.98);
       const pdf = new jsPDF({
@@ -484,6 +628,9 @@ export const PrintModal: React.FC = () => {
       URL.revokeObjectURL(pdfBlobUrl);
       setPdfBlobUrl(null);
     }
+    setPdfPages([]);
+    setPreviewFailed(false);
+    manifestPagesRef.current = [];
 
     if (!activePrintDoc) return;
 
@@ -509,9 +656,11 @@ export const PrintModal: React.FC = () => {
           const blob = pdf.output('blob');
           const url = URL.createObjectURL(blob);
           setPdfBlobUrl(url);
+          if (isManifestDoc) setPdfPages([...manifestPagesRef.current]);
         }
       } catch (err) {
         console.error('Auto preview PDF generation failed:', err);
+        if (!isCancelled) setPreviewFailed(true);
       } finally {
         if (!isCancelled) {
           setIsGeneratingPreview(false);
@@ -523,7 +672,7 @@ export const PrintModal: React.FC = () => {
       isCancelled = true;
       clearTimeout(timer);
     };
-  }, [activePrintDoc?.type, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal, effectiveLogoUrl, effectiveLetterheadUrl, effectiveSignatureUrl, firmDetails?.letterheadTagline, firmDetails?.tradeName, firmDetails?.legalName, firmDetails?.registeredAddress, firmDetails?.gstin, firmDetails?.pan, (firmDetails as any)?.cin, firmDetails?.iec, firmDetails?.website]);
+  }, [activePrintDoc?.type, activePrintDoc?.data, docPrefix, activePrintDoc?.data?.id, activePrintDoc?.data?.doNumber, activePrintDoc?.data?.hblNumber, activePrintDoc?.data?.invoiceNumber, activeTab, companySeal, effectiveLogoUrl, effectiveLetterheadUrl, effectiveSignatureUrl, firmDetails?.letterheadTagline, firmDetails?.tradeName, firmDetails?.legalName, firmDetails?.registeredAddress, firmDetails?.gstin, firmDetails?.pan, (firmDetails as any)?.cin, firmDetails?.iec, firmDetails?.website]);
 
   const handleDownloadFullHbl = async () => {
     setIsGeneratingPdf(true);
@@ -755,9 +904,9 @@ export const PrintModal: React.FC = () => {
                  type === 'VGM' ? `VGM Declaration ${data.containerNumber || ''}` :
                  type === 'EGM' ? `EGM ${data.egmNumber || ''}` :
                  type === 'IGM' ? `IGM ${data.igmNumber || ''}` :
-                 type === 'COVER_NOTE' ? `Marine Policy ${data.policyNumber || 'MAPS/MCI/2026'}` :
-                 type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || 'MAPS/CN/24-25'}` :
-                 type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || 'MAPS/DN/24-25'}` :
+                 type === 'COVER_NOTE' ? `Marine Policy ${data.policyNumber || fallbackDocNo('MCI')}` :
+                 type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || fallbackDocNo('CN')}` :
+                 type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || fallbackDocNo('DN')}` :
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
@@ -931,6 +1080,30 @@ export const PrintModal: React.FC = () => {
           </div>
         )}
 
+        {/* Round 11 fix 1 (B11): a company without its own document prefix is asked for one (never MAPS) */}
+        {needsDocPrefix && (
+          <div data-doc="prefix-banner" className="px-4 sm:px-6 py-2 bg-amber-950/60 border-b border-amber-800 flex flex-wrap items-center gap-2 text-xs no-print shrink-0">
+            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+            <span className="text-amber-100">
+              Your document number needs your own prefix (for example {prefixSuggestion || 'ACME'}). It is used for VGM, EGM, IGM and your other documents.
+            </span>
+            {canChangeCompanySettings(currentUser?.role) ? (
+              <>
+                <input
+                  value={prefixInput}
+                  onChange={e => setPrefixInput(e.target.value.toUpperCase())}
+                  placeholder={prefixSuggestion || 'PREFIX'}
+                  maxLength={6}
+                  className="w-24 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6] font-mono uppercase"
+                />
+                <button onClick={saveDocPrefix} className="px-3 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold">Save prefix</button>
+              </>
+            ) : (
+              <span className="text-amber-200 font-semibold">Ask a Super Admin to set it in Settings &gt; Document Numbering Series.</span>
+            )}
+          </div>
+        )}
+
         {/* Preview View Mode & Scaling Bar */}
         <div className="px-4 sm:px-6 py-2 bg-[#0C1524] border-b border-[#1C2D4A] flex flex-wrap items-center justify-between gap-3 text-xs no-print shrink-0">
           <div className="flex items-center gap-2">
@@ -1040,12 +1213,35 @@ export const PrintModal: React.FC = () => {
           {/* 1. PDF Preview View (Embedded Native Chrome PDF Viewer) */}
           {previewMode === 'pdf' && (
             <div className="w-full h-full p-2 sm:p-4 flex flex-col items-center justify-center no-print">
-              {pdfBlobUrl ? (
+              {pdfBlobUrl && isManifestDoc && pdfPages.length > 0 ? (
+                // VGM / EGM / IGM: show the exact A4 pages of the PDF as images. This renders in every
+                // browser (an embedded PDF viewer is blank in many setups) and cannot differ from the file.
+                <div
+                  data-testid="pdf-preview-pages"
+                  className="w-full max-w-4xl max-h-[calc(100vh-15rem)] min-h-[420px] overflow-y-auto rounded-xl border border-[#26395A] shadow-2xl bg-[#525659] p-4 space-y-4"
+                >
+                  {pdfPages.map((src, i) => (
+                    <img
+                      key={i}
+                      data-testid="pdf-preview-page"
+                      src={src}
+                      alt={`${type} PDF page ${i + 1} of ${pdfPages.length}`}
+                      className="block mx-auto w-full max-w-[794px] bg-white shadow-xl"
+                    />
+                  ))}
+                </div>
+              ) : pdfBlobUrl && !isManifestDoc ? (
                 <iframe
                   src={`${pdfBlobUrl}#toolbar=1&navpanes=0&view=FitH`}
                   className="w-full h-full max-w-4xl min-h-[560px] rounded-xl border border-[#26395A] shadow-2xl bg-[#525659]"
                   title="Official PDF Preview"
                 />
+              ) : previewFailed ? (
+                <div className="flex flex-col items-center justify-center p-12 text-center text-[#A8A299]">
+                  <AlertTriangle className="w-10 h-10 text-[#E88B2A] mb-3" />
+                  <p className="text-base font-bold text-[#F4EFE6]">The PDF preview could not be rendered</p>
+                  <p className="text-xs mt-1 max-w-md">Switch to Document Sheet to check the document, or use Print A4.</p>
+                </div>
               ) : (
                 <div className="flex flex-col items-center justify-center p-12 text-center text-[#A8A299]">
                   <Loader2 className="w-10 h-10 text-[#E88B2A] animate-spin mb-3" />
@@ -1074,7 +1270,7 @@ export const PrintModal: React.FC = () => {
                 id="printable-document"
                 ref={printDocRef}
                 className={`printable-area w-full bg-white text-zinc-900 shadow-2xl rounded-sm border border-zinc-300 text-xs leading-relaxed font-sans relative overflow-visible ${
-                  (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
+                  isManifestDoc ? 'manifest-doc' : (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
                 }`}
               >
             
@@ -1330,8 +1526,7 @@ export const PrintModal: React.FC = () => {
                                       if (file) {
                                         try {
                                           const dataUrl = await processImageFile(file);
-                                          setCompanySeal(dataUrl);
-                                          showToast('success', 'Company Seal Updated', 'New seal printed on HBL document.');
+                                          if (setCompanySeal(dataUrl)) showToast('success', 'Company Seal Updated', 'New seal printed on HBL document.');
                                         } catch {
                                           showToast('error', 'Upload Failed', 'Could not process the selected image.');
                                         }
@@ -1343,8 +1538,7 @@ export const PrintModal: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      setCompanySeal(null);
-                                      showToast('info', 'Seal Reset', 'Default official carrier seal restored.');
+                                      if (setCompanySeal(null)) showToast('info', 'Seal Reset', 'Default official carrier seal restored.');
                                     }}
                                     className="px-1.5 py-0.5 rounded text-[8px] font-bold bg-rose-600 text-white shadow hover:bg-rose-500 cursor-pointer"
                                     title="Reset to default carrier seal"
@@ -3601,876 +3795,33 @@ export const PrintModal: React.FC = () => {
             })()}
 
             {/* ══════════════════════════════════════════════════════════════════════════
-               9. SOLAS VERIFIED GROSS MASS (VGM) DECLARATION  — Round 11b format
+               9. SOLAS VGM / 9b. EGM / 9c. IGM — Round 11 fix 1
+               The three manifest documents are rendered from pure view-models
+               (src/lib/manifestPrintModels.ts) by dedicated components, so every rule
+               (exact VGM sum, ISO limits, filed/not-filed wording, own prefix, own logo)
+               is testable and the same everywhere.
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'VGM' && (() => {
-              const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
-              const regLine = (firmDetails as any)?.letterheadTagline || 'NVOCC · SOLAS AUTHORISED SHIPPER';
-              const vgmSerial = Number(data.vgmSerial ?? data.serial ?? numberingConfig?.vgmNextSeq ?? 1);
-              const vgmNumber = data.vgmNumber || buildManifestNumber('VGM', numberingConfig?.hblPrefix, vgmSerial);
-              const cntrNo = (data.containerNumber || data.containers?.[0]?.containerNumber || '').trim();
-              const equipmentType = data.equipmentType || data.containers?.[0]?.equipmentType || "40'HC";
-              const eqSpec = getEquipmentSpec(equipmentType as any);
-              const tareKg = data.tareWeightKg ?? data.containers?.[0]?.tareWeight ?? eqSpec.tareKg;
-              const cargoKg = Number(data.cargoWeightKg ?? data.containers?.[0]?.grossWeight ?? 0);
-              const packingKg = Number(data.packingWeightKg || 0);
-              const dunnageKg = Number(data.dunnageWeightKg || 0);
-              const totalVgmKg = Number(data.vgmWeightKg || (cargoKg + packingKg + dunnageKg + tareKg));
-              const maxGrossKg = Number(data.maxGrossKg || eqSpec.maxGrossKg);
-              const maxPayloadKg = Number(eqSpec.maxPayloadKg);
-              const exceedsMax = totalVgmKg > maxGrossKg;
-              const kgToLb = (kg: number) => Math.round(kg * 2.20462);
-              const isM2 = data.method === 'METHOD_2' || data.containers?.[0]?.vgmMethod === 'SM2' || data.containers?.[0]?.vgmMethod === 'Method 2';
-              const sealNo = (data.sealNumber || data.containers?.[0]?.sealNumber || '').trim();
-              const isoCode = (data.isoCode || eqSpec.isoCode || '').trim();
-              const shipperName = (data.shipperName || '').trim();
-              const shipperAddress = (data.shipperAddress || '').trim();
-              const shipperIec = (data.shipperIec || '').trim();
-              const shipperGstin = (data.shipperGstin || '').trim();
-              const rawAuthPerson = (data.shipperAuthorizedPerson || data.signatoryName || '').trim();
-              const isDemoName = /maps\s*nvocc|utsav\s*panchal/i.test(rawAuthPerson);
-              const authPerson = rawAuthPerson && !isDemoName ? rawAuthPerson : 'Authorised Shipper Representative';
-              const weighbridgeName = (data.weighbridgeName || '').trim();
-              const weighbridgeSlipNo = (data.weighbridgeSlipNo || '').trim();
-              const weighbridgeDate = data.weighbridgeDate || data.signedAt || formatDateStandard(getSystemDate());
-              const vgmCutoff = (data.vgmCutoff || '').trim();
-              const vesselName = (data.vesselName || '').trim();
-              const voyageNumber = (data.voyageNumber || '').trim();
-              const imo = (data.imoNumber || '').trim();
-              const bookingRef = (data.bookingRef || data.shipmentId || '').trim();
-              const hblNumber = (data.hblNumber || data.hblNo || '').trim();
-              const formatsApproved = Boolean((firmDetails as any)?.manifestFormatsApproved);
-              const isAcknowledged = data.status === 'Acknowledged' && Boolean(data.lineAckRef);
-              const showDraft = !formatsApproved || !isAcknowledged;
+            {type === 'VGM' && (
+              <VgmPrint
+                m={buildVgmPrintModel(data, printCtx)}
+                firm={{ companyName: manifestCompanyName, registeredAddress: firmDetails?.registeredAddress, iec: firmDetails?.iec, gstin: firmDetails?.gstin }}
+              />
+            )}
 
-              return (
-              <div className="relative font-sans text-[9.5px] bg-white text-zinc-950">
-                {/* Diagonal draft watermark until Manifest formats approved + VERMAS acknowledged */}
-                {showDraft && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.12] z-10">
-                    <span className="text-5xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-6 py-3 -rotate-[28deg] uppercase text-center">
-                      DRAFT — CHECK BEFORE FILING
-                    </span>
-                  </div>
-                )}
+            {type === 'EGM' && (
+              <EgmPrint
+                m={buildEgmPrintModel(data, printCtx)}
+                firm={{ companyName: manifestCompanyName, registeredAddress: firmDetails?.registeredAddress, iec: firmDetails?.iec }}
+              />
+            )}
 
-                {/* Top navy band */}
-                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-3 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    {effectiveLogoUrl ? (
-                      <img src={effectiveLogoUrl} alt="Company logo" className="max-h-10 max-w-[70px] object-contain bg-white/10 rounded p-0.5" crossOrigin="anonymous" />
-                    ) : null}
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-bold tracking-wide truncate">{companyName || '—'}</div>
-                      <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299] mt-0.5">{regLine}</div>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299]">SOLAS COMPLIANCE CERTIFICATE</div>
-                    <div className="text-[18px] font-black font-serif leading-tight">VERIFIED GROSS MASS</div>
-                    <div className="text-[8px] text-[#A8A299]">SOLAS Ch.VI Reg.2 · 2016 Amendment · DGS Order 02/2016</div>
-                  </div>
-                </div>
-
-                {/* Compliance strip */}
-                <div className="relative z-20 border-b border-zinc-300 px-4 py-1 bg-white flex justify-between items-center text-[8.5px] uppercase tracking-wider">
-                  <span>COMPLIANCE · <strong className="text-[#E88B2A]">SOLAS MANDATORY</strong></span>
-                  <span>VGM NO · <strong className="font-mono">{vgmNumber}</strong></span>
-                  <span>PAGE · 1 / 1</span>
-                  <span>ISSUED · <strong>{weighbridgeDate}</strong></span>
-                </div>
-
-                {/* Status banner: cut-off / exceeded */}
-                <div className={`relative z-20 border border-zinc-300 mx-4 mt-3 p-2 rounded flex items-start justify-between gap-2 ${exceedsMax ? 'bg-rose-50 border-rose-300' : isAcknowledged ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
-                  <div className="text-[9.5px]">
-                    {exceedsMax ? (
-                      <>
-                        <div className="font-bold uppercase text-rose-900">BLOCKED · VGM exceeds container max gross</div>
-                        <div className="text-rose-800">
-                          VGM {totalVgmKg.toLocaleString('en-IN')} KG &gt; Max Gross {maxGrossKg.toLocaleString('en-IN')} KG — container cannot be loaded.
-                        </div>
-                      </>
-                    ) : isAcknowledged ? (
-                      <>
-                        <div className="font-bold uppercase text-emerald-900">✓ VGM TRANSMITTED — LOADING AUTHORISED</div>
-                        <div className="text-emerald-800">VERMAS Ack: <strong className="font-mono">{data.lineAckRef}</strong>{vgmCutoff && <> · Cut-off: {vgmCutoff}</>}</div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="font-bold uppercase text-amber-900">⚠ CUT-OFF PENDING · VGM NOT YET TRANSMITTED</div>
-                        <div className="text-amber-800">{vgmCutoff ? `Carrier VGM cut-off: ${vgmCutoff}` : 'Transmit to carrier before vessel VGM cut-off.'}</div>
-                      </>
-                    )}
-                  </div>
-                </div>
-
-                {/* Dark container identity panel */}
-                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] mx-4 mt-3 rounded p-3 grid grid-cols-3 gap-3">
-                  <div>
-                    <div className="text-[8px] uppercase tracking-widest text-[#A8A299]">CONTAINER NUMBER (ISO 6346)</div>
-                    <div className="font-mono text-[18px] font-black tracking-wider mt-0.5">{cntrNo || '—'}</div>
-                  </div>
-                  <div className="text-center border-l border-[#1C2D4A] pl-3">
-                    <div className="text-[8px] uppercase tracking-widest text-[#A8A299]">SIZE · TYPE</div>
-                    <div className="font-bold text-[14px] mt-0.5">{equipmentType}</div>
-                    <div className="text-[8.5px] text-[#A8A299] font-mono">ISO {isoCode}</div>
-                  </div>
-                  <div className="text-right border-l border-[#1C2D4A] pl-3">
-                    <div className="text-[8px] uppercase tracking-widest text-[#A8A299]">SEAL NO.</div>
-                    <div className="font-mono text-[14px] font-black mt-0.5">{sealNo || '—'}</div>
-                    <div className="text-[8px] text-[#A8A299]">ISO 17712:2013 Class H Bolt Seal</div>
-                  </div>
-                </div>
-
-                {/* BOX 1 – Method of weighing */}
-                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded">
-                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
-                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 1 · METHOD OF WEIGHING (SOLAS CH VI REG 2.4)</span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">1</span>
-                  </div>
-                  <div className="p-3 grid grid-cols-2 gap-3 text-[9.5px]">
-                    <div className={`rounded border p-2 ${!isM2 ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-zinc-200 opacity-60'}`}>
-                      <div className="text-[9px] font-bold uppercase text-emerald-800">{!isM2 ? '✓ ' : '○ '}METHOD 1 — WEIGHBRIDGE</div>
-                      <div className="font-semibold text-zinc-900 mt-0.5">Weighing packed container on a calibrated road weighbridge</div>
-                      {!isM2 && (
-                        <>
-                          <div className="text-[9px] text-zinc-700 mt-1">Weighbridge: <strong>{weighbridgeName || '—'}</strong></div>
-                          <div className="text-[9px] text-zinc-700">Ticket No: <strong className="font-mono">{weighbridgeSlipNo || '—'}</strong></div>
-                        </>
-                      )}
-                    </div>
-                    <div className={`rounded border p-2 ${isM2 ? 'bg-emerald-50 border-emerald-300' : 'bg-white border-zinc-200 opacity-60'}`}>
-                      <div className="text-[9px] font-bold uppercase text-emerald-800">{isM2 ? '✓ ' : '○ '}METHOD 2 — CALCULATED</div>
-                      <div className="font-semibold text-zinc-900 mt-0.5">Sum of individual cargo items + dunnage + tare</div>
-                      <div className="text-[9px] text-zinc-600 mt-1">Requires SOLAS Method 2 certification by Directorate General of Shipping (DGS). Permissible only for shippers with M2 certification.</div>
-                    </div>
-                  </div>
-                </div>
-
-                {/* BOX 2 — Weight breakdown */}
-                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded">
-                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
-                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 2 · VERIFIED GROSS MASS CALCULATION</span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">2</span>
-                  </div>
-                  <table className="w-full text-[9.5px]">
-                    <thead className="bg-zinc-50 text-[8.5px] uppercase tracking-wider text-zinc-600">
-                      <tr>
-                        <th className="p-2 text-left">Weight Component</th>
-                        <th className="p-2 text-right">Weight (KG)</th>
-                        <th className="p-2 text-right">Weight (LB)</th>
-                        <th className="p-2 text-left">Source · Verification</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200">
-                      <tr>
-                        <td className="p-2"><strong>Cargo Gross Weight</strong><div className="text-[8.5px] text-zinc-500">All cargo items inside the container</div></td>
-                        <td className="p-2 text-right font-mono">{cargoKg.toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-right font-mono">{kgToLb(cargoKg).toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-[8.5px]">Packing list / stuffing report</td>
-                      </tr>
-                      {(isM2 || packingKg > 0 || dunnageKg > 0) && (
-                        <tr>
-                          <td className="p-2"><strong>Dunnage, Lashing & Securing</strong><div className="text-[8.5px] text-zinc-500">Wooden planks, airbags, straps, blocks</div></td>
-                          <td className="p-2 text-right font-mono">{(packingKg + dunnageKg).toLocaleString('en-IN')}</td>
-                          <td className="p-2 text-right font-mono">{kgToLb(packingKg + dunnageKg).toLocaleString('en-IN')}</td>
-                          <td className="p-2 text-[8.5px]">Standard pattern — stuffing report</td>
-                        </tr>
-                      )}
-                      <tr>
-                        <td className="p-2"><strong>Container Tare Weight</strong><div className="text-[8.5px] text-zinc-500">ISO plate declared empty weight</div></td>
-                        <td className="p-2 text-right font-mono">{tareKg.toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-right font-mono">{kgToLb(tareKg).toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-[8.5px]">ISO plate · Container master</td>
-                      </tr>
-                      <tr className="bg-[#0A1628] text-[#F4EFE6]">
-                        <td className="p-2 font-bold uppercase">VERIFIED GROSS MASS (VGM)</td>
-                        <td className="p-2 text-right font-mono font-black text-[12px]">{totalVgmKg.toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-right font-mono font-black text-[12px]">{kgToLb(totalVgmKg).toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-[9px]">{isM2 ? 'Method 2 · Calculated' : 'Method 1 · Weighbridge'}</td>
-                      </tr>
-                      <tr>
-                        <td className="p-2">Container Max Gross Mass — reference</td>
-                        <td className="p-2 text-right font-mono">{maxGrossKg.toLocaleString('en-IN')}</td>
-                        <td className="p-2 text-right font-mono">{kgToLb(maxGrossKg).toLocaleString('en-IN')}</td>
-                        <td className={`p-2 text-[9px] font-bold ${exceedsMax ? 'text-rose-700' : 'text-emerald-700'}`}>
-                          {exceedsMax ? 'EXCEEDED' : `Not exceeded ✓ · Headroom ${(maxGrossKg - totalVgmKg).toLocaleString('en-IN')} KG`}
-                        </td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* BOX 3,4,5 row */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-3 gap-3 text-[9.5px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 3 · Weighing timestamp</div>
-                    <div className="font-mono mt-0.5">{weighbridgeDate}</div>
-                    {weighbridgeSlipNo && !isM2 && <div className="text-[8.5px] text-zinc-600">Ticket No: <strong>{weighbridgeSlipNo}</strong></div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 4 · Vessel · voyage · booking · HBL</div>
-                    <div className="font-bold">{vesselName || '—'}</div>
-                    <div className="text-[9px]">Voy {voyageNumber || '—'}{imo && <> · IMO {imo}</>}</div>
-                    <div className="text-[8.5px] font-mono text-zinc-700">Booking: {bookingRef || '—'}{hblNumber && <> · HBL: {hblNumber}</>}</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 5 · VGM cut-off vs transmit</div>
-                    <div className="font-semibold">{isAcknowledged ? 'Transmitted' : 'Pending transmission'}</div>
-                    <div className="text-[8.5px] text-zinc-700">Cut-off: <strong>{vgmCutoff || '—'}</strong></div>
-                  </div>
-                </div>
-
-                {/* BOX 6,7 row */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-2 gap-3 text-[9.5px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 6 · SOLAS Shipper (party responsible for VGM)</div>
-                    <div className="font-bold">{shipperName || '—'}</div>
-                    {shipperAddress && <div className="text-[9px] whitespace-pre-line text-zinc-700">{shipperAddress}</div>}
-                    <div className="text-[8.5px] font-mono text-zinc-700 mt-1">
-                      {shipperIec && <>IEC: <strong>{shipperIec}</strong> · </>}
-                      {shipperGstin && <>GSTIN: <strong>{shipperGstin}</strong></>}
-                    </div>
-                    <div className="text-[8.5px] mt-1">Representative: <strong>{authPerson}</strong></div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 7 · Carrier acknowledgement (VERMAS)</div>
-                    <div className="font-mono text-[9.5px]">{data.lineAckRef || '— PENDING TRANSMISSION —'}</div>
-                    <div className="text-[8.5px] text-zinc-700 mt-0.5">No ICEGATE/VERMAS transmission in this round.</div>
-                  </div>
-                </div>
-
-                {/* BOX 8: Fixed SOLAS declaration */}
-                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded p-2 text-[9px] leading-snug text-zinc-800">
-                  <div className="text-[8.5px] font-bold uppercase text-zinc-500 mb-0.5">BOX 8 · Shipper's SOLAS declaration</div>
-                  <p>
-                    I hereby certify that the above Verified Gross Mass (VGM) of the packed container has been obtained by the method indicated,
-                    that the weighing equipment used meets the accuracy requirements of SOLAS Chapter VI, Regulation 2 as amended in 2016 and
-                    the Directorate General of Shipping Order No. 02 of 2016, and that this VGM has been determined prior to the carrier's VGM
-                    cut-off time. I accept liability under the SOLAS Convention for any error in this declaration, and I understand that the
-                    container will not be loaded onto any seagoing vessel without a verified VGM certificate.
-                  </p>
-                </div>
-
-                {/* BOX 9 & 10: Signatures */}
-                <div className="relative z-20 mx-4 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 9 · Shipper / authorised representative</div>
-                    <div className="font-bold mt-0.5">{authPerson}</div>
-                    <div>For: {shipperName || '—'}</div>
-                    {data.dgApprovalNo && <div className="text-[8.5px] font-mono">DG Approval: {data.dgApprovalNo}{data.dgApprovalValidTill ? ` · Valid: ${data.dgApprovalValidTill}` : ''}</div>}
-                    <div className="h-6 border-b border-zinc-300 mt-3" />
-                    <div className="text-[8.5px] mt-1">Signature & Firm Stamp</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 10 · Issued by</div>
-                    <div className="font-bold mt-0.5">{companyName || '—'}</div>
-                    {firmDetails?.registeredAddress && <div className="text-[8.5px] text-zinc-700">{firmDetails.registeredAddress}</div>}
-                    <div className="text-[8.5px] font-mono text-zinc-700 mt-0.5">
-                      {firmDetails?.iec && <>IEC: {firmDetails.iec}</>}
-                      {firmDetails?.gstin && <> · GSTIN: {firmDetails.gstin}</>}
-                    </div>
-                    <div className="text-[8.5px] mt-1">Date: {weighbridgeDate}</div>
-                  </div>
-                </div>
-
-                {/* Bottom DOC ID strip */}
-                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-1.5 text-[8.5px] flex justify-between">
-                  <span>DOC ID <strong className="font-mono">{vgmNumber}</strong></span>
-                  <span>Max Payload (reference): {maxPayloadKg.toLocaleString('en-IN')} KG</span>
-                  <span>PAGE 1 / 1</span>
-                </div>
-              </div>
-              );
-            })()}
-
-            {/* ══════════════════════════════════════════════════════════════════════════
-               9b. EXPORT GENERAL MANIFEST (EGM) — Round 11b format
-               ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'EGM' && (() => {
-              const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
-              const regLine = (firmDetails as any)?.letterheadTagline || 'NVOCC · ICEGATE FILING AGENT';
-              const egmSerial = Number(data.egmSerial ?? data.serial ?? numberingConfig?.egmNextSeq ?? 1);
-              const egmNumber = data.egmNumber || buildManifestNumber('EGM', numberingConfig?.hblPrefix, egmSerial);
-              const carrierName = (data.carrierName || '').trim();
-              const carrierAgent = (data.carrierAgent || '').trim();
-              const vesselName = (data.vesselName || '').trim();
-              const voyageNumber = (data.voyageNumber || '').trim();
-              const imo = (data.imoNumber || '').trim();
-              const flag = (data.flag || '').trim();
-              const sailedDate = data.sailedDate || '';
-              const berth = (data.berth || '').trim();
-              const polCode = (data.polCode || '').trim();
-              const polName = data.polName || formatPortLabel(polCode);
-              const podCode = (data.podCode || '').trim();
-              const podName = data.podName || formatPortLabel(podCode);
-              const nextPort = (data.nextPort || data.fpod || '').trim();
-              const rotationNo = (data.rotationNo || '').trim();
-              const filedAt = data.filedAt || formatDateStandard(getSystemDate());
-
-              // Lines come only from the company's own real HBL/jobs on this sailing
-              const lines: Array<any> = Array.isArray(data.lines) ? data.lines : [];
-              const totalGrossKg = lines.reduce((s, l) => s + Number(l.grossWeightKg || 0), 0);
-              const totalContainers = lines.length;
-              const totalTeu = lines.reduce((s, l) => {
-                const sz = String(l.sizeType || '').toUpperCase();
-                if (sz.startsWith('40') || sz.includes('HC') || sz.includes("40'")) return s + 2;
-                return s + 1;
-              }, 0);
-              const allLeoCleared = lines.length > 0 && lines.every(l => l.leoDate);
-              const missingLeo = lines.filter(l => !l.leoDate).length;
-              const formatsApproved = Boolean((firmDetails as any)?.manifestFormatsApproved);
-              const isFiled = data.status === 'Filed' && Boolean(data.iemNumber);
-              const showDraft = !formatsApproved || !isFiled;
-
-              // Sailed date validation (cannot be in the future)
-              const parsedSailed = (() => {
-                if (!sailedDate) return null;
-                const m = String(sailedDate).match(/^(\d{2})-(\d{2})-(\d{4})/);
-                if (!m) return null;
-                return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
-              })();
-              const sailedInFuture = parsedSailed ? parsedSailed.getTime() > getSystemDate().getTime() : false;
-
-              const filingDeadline = (() => {
-                if (!parsedSailed) return data.filingDeadline || '—';
-                const d = new Date(parsedSailed.getTime());
-                d.setDate(d.getDate() + 7);
-                return formatDateDMY(d);
-              })();
-
-              return (
-              <div className="relative font-sans text-[9.5px] bg-white text-zinc-950">
-                {showDraft && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.12] z-10">
-                    <span className="text-5xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-6 py-3 -rotate-[28deg] uppercase text-center">
-                      DRAFT — CHECK BEFORE FILING
-                    </span>
-                  </div>
-                )}
-
-                {/* Top navy band */}
-                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-3 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    {effectiveLogoUrl ? (
-                      <img src={effectiveLogoUrl} alt="Company logo" className="max-h-10 max-w-[70px] object-contain bg-white/10 rounded p-0.5" crossOrigin="anonymous" />
-                    ) : null}
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-bold tracking-wide truncate">{companyName || '—'}</div>
-                      <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299] mt-0.5">{regLine}</div>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299]">CARRIER AGENT FILING</div>
-                    <div className="text-[18px] font-black font-serif leading-tight">EXPORT GENERAL MANIFEST</div>
-                    <div className="text-[8px] text-[#A8A299]">Sec 41 Customs Act 1962 · ICEGATE EDI Format FGM</div>
-                  </div>
-                </div>
-
-                <div className="relative z-20 border-b border-zinc-300 px-4 py-1 bg-white flex justify-between items-center text-[8.5px] uppercase tracking-wider">
-                  <span>COMPLIANCE · <strong className="text-[#E88B2A]">MANDATORY 7-DAY POST-SAILING</strong></span>
-                  <span>EGM NO · <strong className="font-mono">{egmNumber}</strong></span>
-                  <span>PAGE · 1 / 1</span>
-                  <span>FILED · <strong>{filedAt}</strong></span>
-                </div>
-
-                {/* Status banner: filing due */}
-                <div className={`relative z-20 border mx-4 mt-3 p-2 rounded flex items-start justify-between gap-2 ${sailedInFuture ? 'bg-rose-50 border-rose-300' : 'bg-amber-50 border-amber-300'}`}>
-                  <div className="text-[9.5px]">
-                    {sailedInFuture ? (
-                      <>
-                        <div className="font-bold uppercase text-rose-900">BLOCKED · sailed date in the future</div>
-                        <div className="text-rose-800">Correct the ATD before filing.</div>
-                      </>
-                    ) : (
-                      <>
-                        <div className="font-bold uppercase text-amber-900">⚠ STATUTORY DEADLINE</div>
-                        <div className="text-amber-800">Filing Due: <strong>{filingDeadline}</strong></div>
-                      </>
-                    )}
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[9px] font-bold uppercase text-amber-900">7-DAY WINDOW</div>
-                    <div className="text-[8.5px] text-amber-800">ATD + 7 days</div>
-                  </div>
-                </div>
-
-                {/* BOX 1-4 Row */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-4 gap-3 text-[9.5px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 1 · Carrier / Line Operator</div>
-                    <div className="font-bold">{carrierName || '—'}</div>
-                    {carrierAgent && <div className="text-[8.5px] text-zinc-700">Agent: {carrierAgent}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 2 · Vessel & IMO No.</div>
-                    <div className="font-bold">{vesselName || '—'}</div>
-                    {imo && <div className="text-[8.5px] font-mono">IMO {imo}</div>}
-                    {flag && <div className="text-[8.5px]">Flag: {flag}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 3 · Voyage No.</div>
-                    <div className="font-bold font-mono">{voyageNumber || '—'}</div>
-                    {rotationNo && <div className="text-[8.5px] font-mono text-zinc-700">Rotation: {rotationNo}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 4 · Sailed (ATD)</div>
-                    <div className="font-bold">{sailedDate || '—'}</div>
-                    {berth && <div className="text-[8.5px] text-zinc-700">Berth: {berth}</div>}
-                  </div>
-                </div>
-
-                {/* BOX 5-7 Row */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-3 gap-3 text-[9.5px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 5 · Port of Loading (POL)</div>
-                    <div className="font-bold">{polName || '—'}</div>
-                    {polCode && <div className="text-[8.5px] font-mono text-zinc-700">{polCode}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 6 · Port of Discharge (POD)</div>
-                    <div className="font-bold">{podName || '—'}</div>
-                    {podCode && <div className="text-[8.5px] font-mono text-zinc-700">{podCode}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 7 · Next Port / Final Destination</div>
-                    <div className="font-bold">{nextPort || podName || '—'}</div>
-                  </div>
-                </div>
-
-                {/* Summary tiles */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-5 gap-2 text-center text-[9px]">
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">Total HBLs</div>
-                    <div className="font-black text-[14px]">{lines.length}</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">Containers</div>
-                    <div className="font-black text-[14px]">{totalContainers}</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">TEU</div>
-                    <div className="font-black text-[14px]">{totalTeu}</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">Total Gross (KG)</div>
-                    <div className="font-black text-[14px] font-mono">{totalGrossKg.toLocaleString('en-IN')}</div>
-                  </div>
-                  <div className={`border rounded p-1.5 ${isFiled ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
-                    <div className="text-[8.5px] uppercase text-zinc-500">ICEGATE Status</div>
-                    <div className={`font-bold text-[10px] ${isFiled ? 'text-emerald-800' : 'text-amber-800'}`}>{isFiled ? 'FILED' : 'PENDING IEM'}</div>
-                  </div>
-                </div>
-
-                {/* BOX 8 · Line-by-line manifest */}
-                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded overflow-hidden">
-                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
-                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 8 · Export manifest — line-by-line consignments (ICEGATE Format FGM)</span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">8</span>
-                  </div>
-                  <table className="w-full text-[8.5px]">
-                    <thead className="bg-[#0A1628] text-[#F4EFE6] text-[8px] uppercase">
-                      <tr>
-                        <th className="p-1.5 text-left">SR</th>
-                        <th className="p-1.5 text-left">House B/L</th>
-                        <th className="p-1.5 text-left">Shipper / Consignee</th>
-                        <th className="p-1.5 text-left">Container · Seal</th>
-                        <th className="p-1.5 text-left">Size</th>
-                        <th className="p-1.5 text-right">Gross (KG)</th>
-                        <th className="p-1.5 text-left">Cargo · HS</th>
-                        <th className="p-1.5 text-left">SB · LEO</th>
-                        <th className="p-1.5 text-center">DG</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200">
-                      {lines.length === 0 ? (
-                        <tr>
-                          <td colSpan={9} className="p-3 text-center text-zinc-500">
-                            No manifest lines yet — add HBLs from the company's own real jobs on this sailing.
-                          </td>
-                        </tr>
-                      ) : lines.map((l, i) => (
-                        <tr key={l.hblNumber || i}>
-                          <td className="p-1.5 font-mono">{i + 1}</td>
-                          <td className="p-1.5 font-mono font-bold text-[#E88B2A]">{l.hblNumber || '—'}</td>
-                          <td className="p-1.5">
-                            <div className="font-semibold">{l.shipperName || '—'}</div>
-                            <div className="text-[8px] text-zinc-500">Cnee: {l.consigneeName || '—'}</div>
-                          </td>
-                          <td className="p-1.5 font-mono">
-                            <div>{l.containerNumber || '—'}</div>
-                            <div className="text-[8px] text-zinc-500">Seal {l.sealNumber || '—'}</div>
-                          </td>
-                          <td className="p-1.5 font-mono">{l.sizeType || '—'}</td>
-                          <td className="p-1.5 text-right font-mono">{Number(l.grossWeightKg || 0).toLocaleString('en-IN')}</td>
-                          <td className="p-1.5">
-                            <div>{l.cargoDescription || '—'}</div>
-                            <div className="text-[8px] font-mono text-zinc-500">{l.hsCode || '—'}</div>
-                          </td>
-                          <td className="p-1.5">
-                            <div className="font-mono">{l.sbNumber || '—'}</div>
-                            {l.leoDate
-                              ? <div className="text-[8px] text-emerald-700 font-bold">LEO {l.leoDate}</div>
-                              : <div className="text-[8px] text-rose-700 font-bold">LEO pending</div>}
-                          </td>
-                          <td className="p-1.5 text-center">
-                            {l.isDg
-                              ? <span className="px-1 py-0.5 rounded bg-rose-100 text-rose-700 text-[8px] font-bold">DG</span>
-                              : <span className="text-[8px] text-zinc-400">—</span>}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    {lines.length > 0 && (
-                      <tfoot className="bg-[#0A1628] text-[#F4EFE6] text-[9px]">
-                        <tr>
-                          <td colSpan={5} className="p-1.5 font-bold uppercase">TOTAL · {lines.length} consignments · {totalContainers} containers</td>
-                          <td className="p-1.5 text-right font-mono font-black">{totalGrossKg.toLocaleString('en-IN')}</td>
-                          <td colSpan={3} className="p-1.5 text-right">
-                            {missingLeo > 0 ? (
-                              <span className="text-rose-200 font-bold">{missingLeo} LEO pending</span>
-                            ) : (
-                              <>
-                                {allLeoCleared && 'All LEO Cleared · '}
-                                {data.allVgmAccepted && 'SOLAS VGM Certified · '}
-                                ICEGATE Flat File Ready
-                              </>
-                            )}
-                          </td>
-                        </tr>
-                      </tfoot>
-                    )}
-                  </table>
-                </div>
-
-                {/* BOX 9 & 10 */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-2 gap-3 text-[9px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 9 · ICEGATE IEM reference</div>
-                    <div className="font-mono mt-0.5">{data.iemNumber || '— PENDING LODGMENT —'}</div>
-                    <div className="text-[8.5px] text-zinc-600 mt-0.5">No ICEGATE transmission in this round.</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 10 · Carrier EDI transmission ID</div>
-                    <div className="font-mono mt-0.5">{data.carrierEdiRef || '—'}</div>
-                  </div>
-                </div>
-
-                {/* BOX 11: Fixed declaration */}
-                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded p-2 text-[9px] leading-snug text-zinc-800">
-                  <div className="text-[8.5px] font-bold uppercase text-zinc-500 mb-0.5">BOX 11 · Carrier / Agent declaration (Sec 41 Customs Act 1962)</div>
-                  <p>
-                    I/We hereby declare that the particulars given above are true, complete and correct, that each consignment listed carries a
-                    valid Shipping Bill with Let Export Order (LEO) granted, that all containers have been SOLAS VGM certified, and that this
-                    Export General Manifest is filed in compliance with Section 41 of the Customs Act 1962. I accept liability under Section 116
-                    of the Customs Act for any shortage, misdescription, or omission.
-                  </p>
-                </div>
-
-                {/* BOX 12 & 13: Signatures */}
-                <div className="relative z-20 mx-4 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 12 · For the carrier</div>
-                    <div className="font-bold mt-0.5">{carrierAgent || carrierName || '—'}</div>
-                    {data.carrierSignatory && <div className="text-[8.5px]">{data.carrierSignatory}</div>}
-                    <div className="h-6 border-b border-zinc-300 mt-3" />
-                    <div className="text-[8.5px] mt-1">Signature & Carrier Seal</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 13 · For {companyName || 'Filing agent'}</div>
-                    <div className="font-bold mt-0.5">{companyName || '—'}</div>
-                    {firmDetails?.registeredAddress && <div className="text-[8.5px] text-zinc-700">{firmDetails.registeredAddress}</div>}
-                    <div className="text-[8.5px] font-mono text-zinc-700 mt-0.5">
-                      {firmDetails?.iec && <>IEC: {firmDetails.iec}</>}
-                      {data.chaLicense && <> · CB License: {data.chaLicense}</>}
-                    </div>
-                    <div className="text-[8.5px] mt-1">Date: {filedAt}</div>
-                  </div>
-                </div>
-
-                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-1.5 text-[8.5px] flex justify-between">
-                  <span>DOC ID <strong className="font-mono">{egmNumber}</strong></span>
-                  <span>Filing deadline: {filingDeadline}</span>
-                  <span>PAGE 1 / 1</span>
-                </div>
-              </div>
-              );
-            })()}
-
-            {/* ══════════════════════════════════════════════════════════════════════════
-               9c. IMPORT GENERAL MANIFEST (IGM) — Round 11b format
-               ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'IGM' && (() => {
-              const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
-              const regLine = (firmDetails as any)?.letterheadTagline || 'NVOCC · ICEGATE FILING AGENT';
-              const igmSerial = Number(data.igmSerial ?? data.serial ?? numberingConfig?.igmNextSeq ?? 1);
-              const igmNumber = data.igmNumber || buildManifestNumber('IGM', numberingConfig?.hblPrefix, igmSerial);
-              const carrierName = (data.carrierName || '').trim();
-              const carrierAgent = (data.carrierAgent || '').trim();
-              const vesselName = (data.vesselName || '').trim();
-              const voyageNumber = (data.voyageNumber || '').trim();
-              const imo = (data.imoNumber || '').trim();
-              const flag = (data.flag || '').trim();
-              const rotationNo = (data.rotationNo || '').trim();
-              const eta = data.eta || '';
-              const berth = (data.berth || '').trim();
-              const polCode = (data.polCode || '').trim();
-              const polName = data.polName || formatPortLabel(polCode);
-              const podCode = (data.podCode || '').trim();
-              const podName = data.podName || formatPortLabel(podCode);
-              const overseasAgent = (data.overseasAgentName || '').trim();
-              const overseasAgentAddress = (data.overseasAgentAddress || '').trim();
-              const overseasAgentContact = (data.overseasAgentContact || '').trim();
-              const filedAt = data.filedAt || formatDateStandard(getSystemDate());
-
-              const lines: Array<any> = Array.isArray(data.lines) ? data.lines : [];
-              const totalGrossKg = lines.reduce((s, l) => s + Number(l.grossWeightKg || 0), 0);
-              const totalContainers = lines.length;
-              const matchedCount = lines.filter(l => l.iecValid).length;
-              const formatsApproved = Boolean((firmDetails as any)?.manifestFormatsApproved);
-              const isFiled = data.status === 'Filed' && Boolean(data.lodgmentRef);
-              const showDraft = !formatsApproved || !isFiled;
-
-              return (
-              <div className="relative font-sans text-[9.5px] bg-white text-zinc-950">
-                {showDraft && (
-                  <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-[0.12] z-10">
-                    <span className="text-5xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-6 py-3 -rotate-[28deg] uppercase text-center">
-                      DRAFT — CHECK BEFORE FILING
-                    </span>
-                  </div>
-                )}
-
-                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-3 flex items-start justify-between gap-3">
-                  <div className="flex items-start gap-3 min-w-0">
-                    {effectiveLogoUrl ? (
-                      <img src={effectiveLogoUrl} alt="Company logo" className="max-h-10 max-w-[70px] object-contain bg-white/10 rounded p-0.5" crossOrigin="anonymous" />
-                    ) : null}
-                    <div className="min-w-0">
-                      <div className="text-[13px] font-bold tracking-wide truncate">{companyName || '—'}</div>
-                      <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299] mt-0.5">{regLine}</div>
-                    </div>
-                  </div>
-                  <div className="text-right shrink-0">
-                    <div className="text-[8.5px] uppercase tracking-widest text-[#A8A299]">CARRIER AGENT FILING</div>
-                    <div className="text-[18px] font-black font-serif leading-tight">IMPORT GENERAL MANIFEST</div>
-                    <div className="text-[8px] text-[#A8A299]">Sec 30 Customs Act 1962 · ICEGATE EDI Format IGM 1.6</div>
-                  </div>
-                </div>
-
-                <div className="relative z-20 border-b border-zinc-300 px-4 py-1 bg-white flex justify-between items-center text-[8.5px] uppercase tracking-wider">
-                  <span>COMPLIANCE · <strong className="text-[#E88B2A]">PRIOR TO VESSEL ARRIVAL</strong></span>
-                  <span>IGM NO · <strong className="font-mono">{igmNumber}</strong></span>
-                  <span>PAGE · 1 / 1</span>
-                  <span>FILED · <strong>{filedAt}</strong></span>
-                </div>
-
-                {/* Status banner: ETA */}
-                <div className={`relative z-20 border mx-4 mt-3 p-2 rounded flex items-start justify-between gap-2 ${isFiled ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
-                  <div className="text-[9.5px]">
-                    <div className={`font-bold uppercase ${isFiled ? 'text-emerald-900' : 'text-amber-900'}`}>
-                      {isFiled ? '✓ FILED PRE-ARRIVAL' : '⚠ FILE BEFORE ARRIVAL'}
-                    </div>
-                    <div className={isFiled ? 'text-emerald-800' : 'text-amber-800'}>
-                      Vessel ETA {polName || podName}: <strong>{eta || '—'}</strong>
-                    </div>
-                  </div>
-                </div>
-
-                {/* BOX 1-4 */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-4 gap-3 text-[9.5px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 1 · Carrier · Line Operator</div>
-                    <div className="font-bold">{carrierName || '—'}</div>
-                    {carrierAgent && <div className="text-[8.5px] text-zinc-700">Agent: {carrierAgent}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 2 · Vessel & IMO No.</div>
-                    <div className="font-bold">{vesselName || '—'}</div>
-                    {imo && <div className="text-[8.5px] font-mono">IMO {imo}</div>}
-                    {flag && <div className="text-[8.5px]">Flag: {flag}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 3 · Voyage · Rotation</div>
-                    <div className="font-bold font-mono">{voyageNumber || '—'}</div>
-                    {rotationNo && <div className="text-[8.5px] font-mono text-zinc-700">Rotation: {rotationNo}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 4 · ETA</div>
-                    <div className="font-bold">{eta || '—'}</div>
-                    {berth && <div className="text-[8.5px] text-zinc-700">Berth: {berth}</div>}
-                  </div>
-                </div>
-
-                {/* BOX 5-7 */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-3 gap-3 text-[9.5px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 5 · Port of Loading (last foreign)</div>
-                    <div className="font-bold">{polName || '—'}</div>
-                    {polCode && <div className="text-[8.5px] font-mono text-zinc-700">{polCode}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 6 · Port of Discharge · this call</div>
-                    <div className="font-bold">{podName || '—'}</div>
-                    {podCode && <div className="text-[8.5px] font-mono text-zinc-700">{podCode}</div>}
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 7 · Overseas agent (pre-alert sender)</div>
-                    <div className="font-bold">{overseasAgent || '—'}</div>
-                    {overseasAgentAddress && <div className="text-[8.5px] text-zinc-700">{overseasAgentAddress}</div>}
-                    {overseasAgentContact && <div className="text-[8.5px] font-mono text-zinc-700">{overseasAgentContact}</div>}
-                  </div>
-                </div>
-
-                {/* Summary tiles */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-5 gap-2 text-center text-[9px]">
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">Total HBLs</div>
-                    <div className="font-black text-[14px]">{lines.length}</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">Containers</div>
-                    <div className="font-black text-[14px]">{totalContainers}</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">Total Gross (KG)</div>
-                    <div className="font-black text-[14px] font-mono">{totalGrossKg.toLocaleString('en-IN')}</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-1.5">
-                    <div className="text-[8.5px] uppercase text-zinc-500">IEC Matched</div>
-                    <div className="font-black text-[14px]">{matchedCount} / {lines.length}</div>
-                  </div>
-                  <div className={`border rounded p-1.5 ${isFiled ? 'bg-emerald-50 border-emerald-300' : 'bg-amber-50 border-amber-300'}`}>
-                    <div className="text-[8.5px] uppercase text-zinc-500">ICEGATE Status</div>
-                    <div className={`font-bold text-[10px] ${isFiled ? 'text-emerald-800' : 'text-amber-800'}`}>{isFiled ? 'LODGED' : 'PENDING'}</div>
-                  </div>
-                </div>
-
-                {/* BOX 8: IGM lines */}
-                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded overflow-hidden">
-                  <div className="flex items-center justify-between px-2.5 py-1 bg-zinc-50 border-b border-zinc-200">
-                    <span className="text-[8.5px] font-bold uppercase tracking-wider text-zinc-700">BOX 8 · Import manifest — line-by-line consignments (ICEGATE IGM 1.6)</span>
-                    <span className="text-[9px] font-bold px-1.5 py-0.5 rounded bg-[#E88B2A] text-[#0A1628]">8</span>
-                  </div>
-                  <table className="w-full text-[8.5px]">
-                    <thead className="bg-[#0A1628] text-[#F4EFE6] text-[8px] uppercase">
-                      <tr>
-                        <th className="p-1.5 text-left">SR</th>
-                        <th className="p-1.5 text-left">Line IGM</th>
-                        <th className="p-1.5 text-left">MBL / HBL</th>
-                        <th className="p-1.5 text-left">Shipper · Consignee + IEC</th>
-                        <th className="p-1.5 text-left">Container · Seal</th>
-                        <th className="p-1.5 text-right">Gross (KG)</th>
-                        <th className="p-1.5 text-left">Packages</th>
-                        <th className="p-1.5 text-left">Cargo · HS</th>
-                        <th className="p-1.5 text-center">IEC</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200">
-                      {lines.length === 0 ? (
-                        <tr>
-                          <td colSpan={9} className="p-3 text-center text-zinc-500">
-                            No import lines yet — add HBLs from the company's own real import jobs on this sailing.
-                          </td>
-                        </tr>
-                      ) : lines.map((l, i) => (
-                        <tr key={l.hblNumber || i}>
-                          <td className="p-1.5 font-mono">{i + 1}</td>
-                          <td className="p-1.5 font-mono">{l.lineIgmNumber || '—'}</td>
-                          <td className="p-1.5 font-mono">
-                            <div className="text-[8.5px]">M: {l.mblNumber || '—'}</div>
-                            <div className="text-[9px] font-bold">H: {l.hblNumber || '—'}</div>
-                          </td>
-                          <td className="p-1.5">
-                            <div className="font-semibold text-[9px]">{l.shipperName || '—'}</div>
-                            <div className="text-[8px] text-zinc-500">Cnee: {l.consigneeName || '—'}</div>
-                            <div className="text-[8px] font-mono text-zinc-600">IEC: {l.consigneeIec || '—'}</div>
-                          </td>
-                          <td className="p-1.5 font-mono">
-                            <div>{l.containerNumber || '—'}</div>
-                            <div className="text-[8px] text-zinc-500">Seal {l.sealNumber || '—'}</div>
-                          </td>
-                          <td className="p-1.5 text-right font-mono">{Number(l.grossWeightKg || 0).toLocaleString('en-IN')}</td>
-                          <td className="p-1.5">{l.packageCount || '—'}</td>
-                          <td className="p-1.5">
-                            <div>{l.cargoDescription || '—'}</div>
-                            <div className="text-[8px] font-mono text-zinc-500">{l.hsCode || '—'}</div>
-                          </td>
-                          <td className="p-1.5 text-center">
-                            {l.iecValid
-                              ? <span className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[8px] font-bold">OK</span>
-                              : <span className="px-1 py-0.5 rounded bg-rose-100 text-rose-700 text-[8px] font-bold">FLAG</span>}
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                    {lines.length > 0 && (
-                      <tfoot className="bg-[#0A1628] text-[#F4EFE6] text-[9px]">
-                        <tr>
-                          <td colSpan={5} className="p-1.5 font-bold uppercase">TOTAL · {lines.length} HBLs · {totalContainers} containers</td>
-                          <td className="p-1.5 text-right font-mono font-black">{totalGrossKg.toLocaleString('en-IN')}</td>
-                          <td colSpan={3} className="p-1.5 text-right">
-                            {matchedCount}/{lines.length} MATCHED
-                          </td>
-                        </tr>
-                      </tfoot>
-                    )}
-                  </table>
-                </div>
-
-                {/* BOX 9 & 10 */}
-                <div className="relative z-20 mx-4 mt-3 grid grid-cols-2 gap-3 text-[9px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 9 · ICEGATE IGM lodgment reference</div>
-                    <div className="font-mono mt-0.5">{data.lodgmentRef || '—'}</div>
-                    <div className="text-[8.5px] text-zinc-600 mt-0.5">No ICEGATE transmission in this round.</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 10 · Arrival notices sent</div>
-                    <div className="font-mono mt-0.5">{data.arrivalNoticesSent ?? 0} / {lines.length}</div>
-                  </div>
-                </div>
-
-                {/* BOX 11: Fixed declaration */}
-                <div className="relative z-20 mx-4 mt-3 border border-zinc-300 rounded p-2 text-[9px] leading-snug text-zinc-800">
-                  <div className="text-[8.5px] font-bold uppercase text-zinc-500 mb-0.5">BOX 11 · Carrier agent declaration (Sec 30 Customs Act 1962)</div>
-                  <p>
-                    I/We hereby declare that the particulars given above are true, complete and correct to the best of our knowledge, based on
-                    the pre-alert manifest received from the overseas agent and the carrier's electronic Bay Plan. IEC numbers are verified
-                    against the DGFT database; any flagged consignment is held pending customs verification. We undertake to inform Customs
-                    forthwith of any variance detected on arrival survey.
-                  </p>
-                </div>
-
-                {/* BOX 12 & 13 */}
-                <div className="relative z-20 mx-4 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 12 · For the carrier</div>
-                    <div className="font-bold mt-0.5">{carrierAgent || carrierName || '—'}</div>
-                    {data.carrierSignatory && <div className="text-[8.5px]">{data.carrierSignatory}</div>}
-                    <div className="h-6 border-b border-zinc-300 mt-3" />
-                    <div className="text-[8.5px] mt-1">Signature & Carrier Seal</div>
-                  </div>
-                  <div className="border border-zinc-300 rounded p-2">
-                    <div className="text-[8.5px] font-bold uppercase text-zinc-500">BOX 13 · For {companyName || 'Filing agent'}</div>
-                    <div className="font-bold mt-0.5">{companyName || '—'}</div>
-                    {firmDetails?.registeredAddress && <div className="text-[8.5px] text-zinc-700">{firmDetails.registeredAddress}</div>}
-                    <div className="text-[8.5px] font-mono text-zinc-700 mt-0.5">
-                      {firmDetails?.iec && <>IEC: {firmDetails.iec}</>}
-                      {data.chaLicense && <> · CB License: {data.chaLicense}</>}
-                    </div>
-                    <div className="text-[8.5px] mt-1">Date: {filedAt}</div>
-                  </div>
-                </div>
-
-                <div className="relative z-20 bg-[#0A1628] text-[#F4EFE6] px-4 py-1.5 text-[8.5px] flex justify-between">
-                  <span>DOC ID <strong className="font-mono">{igmNumber}</strong></span>
-                  <span>ETA: {eta || '—'}</span>
-                  <span>PAGE 1 / 1</span>
-                </div>
-              </div>
-              );
-            })()}
+            {type === 'IGM' && (
+              <IgmPrint
+                m={buildIgmPrintModel(data, printCtx)}
+                arrivalNoticesSent={Number(data.arrivalNoticesSent || 0)}
+                firm={{ companyName: manifestCompanyName, registeredAddress: firmDetails?.registeredAddress, iec: firmDetails?.iec, customsBrokerLicence: (firmDetails as any)?.customsBrokerLicence }}
+              />
+            )}
 
             {/* ══════════════════════════════════════════════════════════════════════════
                10. MARINE TRANSIT INSURANCE COVER NOTE
@@ -4568,7 +3919,7 @@ export const PrintModal: React.FC = () => {
                   </div>
                   <div className="pl-3">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Original Invoice Details:</span>
-                    <p className="font-mono text-zinc-900">Original Invoice No: <strong>{data.originalInvoiceNumber || 'MAPS/INV/24-25/0042'}</strong></p>
+                    <p className="font-mono text-zinc-900">Original Invoice No: <strong>{data.originalInvoiceNumber || '—'}</strong></p>
                     <p className="text-zinc-600">Reason: <strong className="text-zinc-800">{data.reason || 'Post-Sale Rate Discount / Demurrage Adjustment'}</strong></p>
                   </div>
                 </div>

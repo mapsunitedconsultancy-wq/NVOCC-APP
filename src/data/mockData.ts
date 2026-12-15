@@ -25,6 +25,10 @@ export const FIRM_DETAILS = {
   pan: '',
   cin: '',
   iec: '',
+  // Round 11 fix 1 (B12): printed on EGM Box 13 and VGM Box 6; blank until the company enters them.
+  customsBrokerLicence: '',
+  vgmOfficerName: '',
+  vgmOfficerDesignation: '',
   lutNumber: '',
   udyam: '',
   registeredAddress: '',
@@ -4254,16 +4258,16 @@ export const MOCK_PORTS = [
 
 // Equipment Types with real ISO limits (B-3, A-39)
 export const MOCK_EQUIPMENTS: { code: string; isoCode: string; name: string; tareKg: number; maxPayloadKg: number; maxWeightKg: number; maxCbm: number; description: string }[] = [
-  { code: "20'GP", isoCode: '22G1', name: "20' General Purpose", tareKg: 2250, maxPayloadKg: 28200, maxWeightKg: 30480, maxCbm: 33.0, description: 'Standard dry van (25–28 usable CBM) for heavy cargo like tiles, salt, chemicals' },
-  { code: "40'GP", isoCode: '42G1', name: "40' General Purpose", tareKg: 3750, maxPayloadKg: 26700, maxWeightKg: 30480, maxCbm: 67.0, description: 'Standard 40ft container (58–62 usable CBM) for general cargo' },
-  { code: "40'HC", isoCode: '45G1', name: "40' High Cube", tareKg: 3950, maxPayloadKg: 26500, maxWeightKg: 30480, maxCbm: 76.0, description: 'Extra height (9ft 6in, 76 nominal / 60–68 usable CBM) optimal for volume cargo' },
+  { code: "20'GP", isoCode: '22G1', name: "20' General Purpose", tareKg: 2200, maxPayloadKg: 28180, maxWeightKg: 30480, maxCbm: 33.0, description: 'Standard dry van (25–28 usable CBM) for heavy cargo like tiles, salt, chemicals' },
+  { code: "40'GP", isoCode: '42G1', name: "40' General Purpose", tareKg: 3750, maxPayloadKg: 26730, maxWeightKg: 30480, maxCbm: 67.0, description: 'Standard 40ft container (58–62 usable CBM) for general cargo' },
+  { code: "40'HC", isoCode: '45G1', name: "40' High Cube", tareKg: 3950, maxPayloadKg: 28610, maxWeightKg: 32560, maxCbm: 76.0, description: 'Extra height (9ft 6in, 76 nominal / 60–68 usable CBM) optimal for volume cargo' },
   { code: "45'HC", isoCode: 'L5G1', name: "45' High Cube", tareKg: 4800, maxPayloadKg: 27700, maxWeightKg: 32500, maxCbm: 86.0, description: 'Extra length 45ft High Cube (72–78 usable CBM)' },
-  { code: "20'RF", isoCode: '22R1', name: "20' Refrigerated", tareKg: 3000, maxPayloadKg: 27400, maxWeightKg: 30480, maxCbm: 28.0, description: 'Temperature controlled from -30°C to +30°C (24 usable CBM)' },
-  { code: "40'RF", isoCode: '45R1', name: "40' High Cube Reefer", tareKg: 4600, maxPayloadKg: 29500, maxWeightKg: 34000, maxCbm: 67.0, description: 'Marine seafood, frozen foods, agricultural perishables (58 usable CBM)' },
-  { code: "20'OT", isoCode: '22U1', name: "20' Open Top", tareKg: 2350, maxPayloadKg: 28100, maxWeightKg: 30480, maxCbm: 33.0, description: 'Top loading for over-height cargo or heavy machinery' },
+  { code: "20'RF", isoCode: '22R1', name: "20' Refrigerated", tareKg: 3050, maxPayloadKg: 27430, maxWeightKg: 30480, maxCbm: 28.0, description: 'Temperature controlled from -30°C to +30°C (24 usable CBM)' },
+  { code: "40'RF", isoCode: '45R1', name: "40' High Cube Reefer", tareKg: 4880, maxPayloadKg: 27680, maxWeightKg: 32560, maxCbm: 67.0, description: 'Marine seafood, frozen foods, agricultural perishables (58 usable CBM)' },
+  { code: "20'OT", isoCode: '22U1', name: "20' Open Top", tareKg: 2400, maxPayloadKg: 28080, maxWeightKg: 30480, maxCbm: 33.0, description: 'Top loading for over-height cargo or heavy machinery' },
   { code: "40'OT", isoCode: '42U1', name: "40' Open Top", tareKg: 4300, maxPayloadKg: 26200, maxWeightKg: 30480, maxCbm: 67.0, description: 'Large machinery and industrial equipment' },
   { code: "20'FR", isoCode: '22P1', name: "20' Flat Rack", tareKg: 2700, maxPayloadKg: 31000, maxWeightKg: 33700, maxCbm: 28.0, description: 'Over-dimensional project cargo' },
-  { code: "40'FR", isoCode: '42P1', name: "40' Flat Rack", tareKg: 5000, maxPayloadKg: 40000, maxWeightKg: 45000, maxCbm: 55.0, description: 'Heavy turbines, project shipments, yachts' },
+  { code: "40'FR", isoCode: '42P3', name: "40' Flat Rack", tareKg: 5700, maxPayloadKg: 39300, maxWeightKg: 45000, maxCbm: 55.0, description: 'Heavy turbines, project shipments, yachts' },
   { code: "20'TK", isoCode: '22T1', name: "20' ISO Tank", tareKg: 3700, maxPayloadKg: 26000, maxWeightKg: 30480, maxCbm: 24.0, description: 'Liquid chemicals, food oils, hazardous liquids (21,000–26,000 L)' }
 ];
 

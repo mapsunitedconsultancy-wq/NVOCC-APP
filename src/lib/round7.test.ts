@@ -31,6 +31,8 @@ test('A: new sign-ups get their own tenant key; old accounts stay on the demo ke
   assert.equal(resolveTenantKey({}), DEMO_TENANT_KEY);
   assert.equal(resolveTenantKey({ tenantId: 'abc' }), 'abc');
   assert.equal(workspaceOwnerForUser({ email: 'x@mapsfreight.com', user_metadata: { firm: { tenantId: 'abc' } } }), DEMO_TENANT_KEY);
-  assert.equal(workspaceOwnerForUser({ email: 'new@client.com', user_metadata: { firm: { tenantId: 'abc' } } }), 'abc');
+  // Round 11 fix 1 (A2): the company comes from app_metadata (service-role only), never from user_metadata
+  assert.equal(workspaceOwnerForUser({ email: 'new@client.com', app_metadata: { tenantId: 'abc' } }), 'abc');
+  assert.equal(workspaceOwnerForUser({ email: 'new@client.com', user_metadata: { firm: { tenantId: 'abc' } } }), DEMO_TENANT_KEY, 'user_metadata is ignored (legacy account without an id stays on demo)');
   assert.equal(isNewTenantWorkspace(), false);
 });

@@ -10,6 +10,14 @@
 //   A new login is always linked to the caller's own company, with the chosen role and branch. A browser
 //   can never point a login at another company, because the company is derived from the caller's session.
 //
+// WHO IS TRUSTED (Round 11 fix 1)
+//   A person can edit their OWN user_metadata from the browser, so NOTHING in user_metadata is ever trusted for
+//   access. Company (tenantId) and role are read only from
+//     - app_metadata (writable only with the service-role key, i.e. by this function), and
+//     - the company users table (public.users).
+//   user_metadata is still written for display (name, phone, title, branch) and, for older app builds, a legacy
+//   role/tenantId hint — but this function never reads those two back.
+//
 // DEPLOY
 //   supabase functions deploy admin-users --no-verify-jwt
 //   (JWT is verified inside the function so we can return friendly errors; set the secrets below.)
@@ -40,15 +48,25 @@ function json(body: unknown, status = 200): Response {
   });
 }
 
-/** Same rule as src/lib/tenantWorkspace.ts and public.current_workspace_key(): which company this account belongs to. */
-function workspaceKeyFor(authUser: any): string {
+const DEFAULT_DEMO_TENANT_ID = '00000000-0000-0000-0000-000000000001';
+
+/**
+ * Same rule as src/lib/tenantWorkspace.ts and public.current_workspace_key(): which company this account belongs to.
+ * Trusted sources only, in this order: demo login email, app_metadata.tenantId, the company users table row
+ * (tenant_id), account age (legacy accounts = demo workspace), else the account's own id (its own empty company).
+ * user_metadata is NEVER read here: a user can edit it.
+ */
+function workspaceKeyFor(authUser: any, usersRowTenantId?: string | null, demoTenantId?: string | null): string {
   const email = String(authUser?.email || '').toLowerCase();
   if (email.endsWith(DEMO_SUFFIX) || DEMO_EMAILS.includes(email)) return 'INMUN1';
-  const meta = authUser?.user_metadata || {};
-  const saved = meta.tenantId || meta.firm?.tenantId;
-  if (saved) return String(saved);
+  const trusted = authUser?.app_metadata?.tenantId;
+  if (trusted) return String(trusted);
   const created = Date.parse(String(authUser?.created_at || ''));
   if (isNaN(created) || created < LEGACY_CUTOFF) return 'INMUN1';
+  if (usersRowTenantId) {
+    const t = String(usersRowTenantId);
+    return t === DEFAULT_DEMO_TENANT_ID || (demoTenantId && t === String(demoTenantId)) ? 'INMUN1' : t;
+  }
   return authUser?.id ? String(authUser.id) : 'INMUN1';
 }
 
@@ -102,7 +120,8 @@ Deno.serve(async (req: Request) => {
     .eq('id', callerUser.id)
     .maybeSingle();
 
-  const callerRole = callerRow?.role || callerUser.user_metadata?.role;
+  // Role comes from the company users table first (it is live), then app_metadata. NEVER from user_metadata.
+  const callerRole = callerRow?.role || callerUser.app_metadata?.role;
   const callerStatus = callerRow?.status || 'active';
   if (callerRole !== 'super_admin') {
     return json({ success: false, error: 'Only a Super Admin can manage users.' }, 403);
@@ -111,8 +130,14 @@ Deno.serve(async (req: Request) => {
     return json({ success: false, error: 'Your account is deactivated.' }, 403);
   }
 
-  const callerTenantId = callerRow?.tenant_id || callerUser.user_metadata?.tenantId || callerUser.user_metadata?.firm?.tenantId;
-  const callerWorkspaceKey = workspaceKeyFor(callerUser);
+  // Company comes from the users table row, then app_metadata. NEVER from user_metadata.
+  const callerTenantId = callerRow?.tenant_id || callerUser.app_metadata?.tenantId || null;
+  if (!callerTenantId) {
+    return json({ success: false, error: 'Your account is not linked to a company yet. Sign out and sign in again, then retry.' }, 409);
+  }
+  const { data: demoTenant } = await admin.from('tenants').select('id').eq('code', 'INMUN1').maybeSingle();
+  const callerWorkspaceKey = workspaceKeyFor(callerUser, callerRow?.tenant_id, demoTenant?.id);
+  // The company profile is display data copied to the new login (its tenantId is overwritten with the trusted one).
   const callerFirm = callerUser.user_metadata?.firm || null;
 
   let payload: any;
@@ -131,7 +156,8 @@ Deno.serve(async (req: Request) => {
       .eq('id', targetId)
       .maybeSingle();
     if (!row) return { error: json({ success: false, error: 'User not found.' }, 404) };
-    if (callerTenantId && row.tenant_id && String(row.tenant_id) !== String(callerTenantId)) {
+    // Same company is required, not just "not different": a row with no company is refused too.
+    if (!row.tenant_id || String(row.tenant_id) !== String(callerTenantId)) {
       return { error: json({ success: false, error: 'That user belongs to another company.' }, 403) };
     }
     return { row };
@@ -139,8 +165,7 @@ Deno.serve(async (req: Request) => {
 
   // Count active Super Admins in the company (used to protect the last one).
   async function activeSuperAdminCount(): Promise<number> {
-    let q = admin.from('users').select('id', { count: 'exact', head: true }).eq('role', 'super_admin').eq('status', 'active');
-    if (callerTenantId) q = q.eq('tenant_id', callerTenantId);
+    const q = admin.from('users').select('id', { count: 'exact', head: true }).eq('role', 'super_admin').eq('status', 'active').eq('tenant_id', callerTenantId);
     const { count } = await q;
     return count || 0;
   }
@@ -162,6 +187,14 @@ Deno.serve(async (req: Request) => {
         email,
         password,
         email_confirm: true,
+        // TRUSTED: only the service role can write app_metadata. This is where company and role are read from.
+        app_metadata: {
+          role,
+          tenantId: callerWorkspaceKey,
+          created_by: callerUser.id,
+        },
+        // DISPLAY ONLY: the person can edit this. role/tenantId here are a legacy hint for older app builds; the
+        // app and the database read role and company from app_metadata / public.users, never from here.
         user_metadata: {
           full_name: name,
           phone,
@@ -179,10 +212,14 @@ Deno.serve(async (req: Request) => {
         return json({ success: false, error: createErr?.message || 'Could not create the login.' }, 400);
       }
 
+      // A list-only row for the same email (a user added before logins existed) must not block the profile row:
+      // the login was just created for this email, so no other login owns it. Only this company's rows are touched.
+      await admin.from('users').delete().eq('tenant_id', callerTenantId).ilike('email', email).neq('id', created.user.id);
+
       // Mirror into public.users with the caller's own tenant id so company isolation holds.
       const { error: rowErr } = await admin.from('users').upsert({
         id: created.user.id,
-        tenant_id: callerTenantId || null,
+        tenant_id: callerTenantId,
         email,
         name,
         contact_person: name,
@@ -211,6 +248,10 @@ Deno.serve(async (req: Request) => {
       if (password.length < 8) return json({ success: false, error: 'Password must be at least 8 characters.' }, 400);
       const t = await loadSameCompanyTarget(targetId);
       if (t.error) return t.error;
+      const { data: existing } = await admin.auth.admin.getUserById(targetId);
+      if (!existing?.user) {
+        return json({ success: false, error: 'This user has no login yet. Use "Create login" to give them one.' }, 404);
+      }
       const { error } = await admin.auth.admin.updateUserById(targetId, { password });
       if (error) return json({ success: false, error: error.message }, 400);
       return json({ success: true, data: { id: targetId } });
@@ -232,6 +273,8 @@ Deno.serve(async (req: Request) => {
       if (upErr) return json({ success: false, error: upErr.message }, 400);
       const { data: tu } = await admin.auth.admin.getUserById(targetId);
       await admin.auth.admin.updateUserById(targetId, {
+        // TRUSTED role (service role only). The user_metadata copy is display/legacy only and is never read for access.
+        app_metadata: { ...(tu?.user?.app_metadata || {}), role },
         user_metadata: { ...(tu?.user?.user_metadata || {}), role, title: titleForRole(role), department: deptForRole(role) },
       });
       return json({ success: true, data: { id: targetId, role } });
@@ -270,6 +313,22 @@ Deno.serve(async (req: Request) => {
       const { error: upErr } = await admin.from('users').update({ status: active ? 'active' : 'inactive' }).eq('id', targetId);
       if (upErr) return json({ success: false, error: upErr.message }, 400);
       return json({ success: true, data: { id: targetId, status: active ? 'active' : 'inactive' } });
+    }
+
+    if (action === 'update_email') {
+      // Only a Super Admin (already checked above) changes a user's login email, and only inside their own company.
+      const targetId = String(payload.userId || '');
+      const email = String(payload.email || '').trim().toLowerCase();
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(email)) return json({ success: false, error: 'Enter a valid email address.' }, 400);
+      const t = await loadSameCompanyTarget(targetId);
+      if (t.error) return t.error;
+      const { data: clash } = await admin.from('users').select('id').eq('tenant_id', callerTenantId).ilike('email', email).neq('id', targetId).maybeSingle();
+      if (clash) return json({ success: false, error: 'Another user in this company already uses that email.' }, 409);
+      const { error: emailErr } = await admin.auth.admin.updateUserById(targetId, { email, email_confirm: true });
+      if (emailErr) return json({ success: false, error: emailErr.message }, 400);
+      const { error: upErr } = await admin.from('users').update({ email }).eq('id', targetId);
+      if (upErr) return json({ success: false, error: upErr.message }, 400);
+      return json({ success: true, data: { id: targetId, email } });
     }
 
     return json({ success: false, error: `Unknown action: ${action}` }, 400);

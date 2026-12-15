@@ -1,4 +1,5 @@
 import { DEMO_TENANT_KEY, workspaceOwnerForUser } from '../lib/tenantWorkspace';
+import { appMetadataRole, demoRoleForEmail, mergeTrustedProfile, resolveTrustedRole } from '../lib/trustedIdentity';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { User, UserRole } from '../types';
 import { validateGSTIN, validatePAN, validatePhoneIN, validateEmail, normalizePhoneIN } from '../utils/validators';
@@ -567,6 +568,21 @@ export async function saveFirmDetails(
 export const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001';
 
 /**
+ * Round 11 fix 1: the signed-in user with the TRUSTED role and company (from the company users table) placed in
+ * app_metadata, so routing, the workspace and every screen read one trusted view. Nothing is taken from user_metadata.
+ * If the lookup fails (offline), the user is returned unchanged and only app_metadata is trusted.
+ */
+export async function loadTrustedAuthUser<T extends Record<string, any>>(user: T): Promise<T> {
+  if (!user || !isSupabaseConfigured || !supabase || !(user as any).id) return user;
+  try {
+    const { data } = await supabase.from('users').select('role, tenant_id, status').eq('id', (user as any).id).maybeSingle();
+    return mergeTrustedProfile(user, data as any);
+  } catch {
+    return user;
+  }
+}
+
+/**
  * Syncs an authenticated Supabase user into the public.users database table.
  * Ensures the target tenant exists to guarantee zero foreign-key constraint failures.
  */
@@ -579,6 +595,14 @@ export async function syncUserToDatabase(
   }
 
   try {
+    // Round 11 fix 1: read the company users row FIRST. Role and company are trusted from there / app_metadata,
+    // never from user_metadata, and an existing row's role, company and status are never overwritten from the browser.
+    const { data: existingRow } = await supabase
+      .from('users')
+      .select('role, tenant_id, status')
+      .eq('id', user.id)
+      .maybeSingle();
+    user = mergeTrustedProfile(user, existingRow as any);
     const meta = user.user_metadata || {};
     const email = user.email || meta.email || '';
     const isLegacyPerson = (val?: string) =>
@@ -587,8 +611,8 @@ export async function syncUserToDatabase(
     const rawName = meta.full_name || user.name || email.split('@')[0] || 'Super Admin';
     const name = isLegacyPerson(rawName) ? 'Super Admin' : rawName;
     const phone = meta.phone || user.phone || firm?.phone || '';
-    const rawRole = meta.role || user.role;
-    const role = (!rawRole || rawRole === 'owner') ? 'super_admin' : rawRole;
+    // Round 11 fix 1: never take the role from user_metadata (the person can edit it). Trusted sources only.
+    const role = resolveTrustedRole(user);
 
     const cleanLegalName = (!firm?.legalName || isLegacyPerson(firm.legalName)) ? 'MAPS NVOCC App' : firm.legalName;
     const cleanTradeName = (!firm?.tradeName || isLegacyPerson(firm.tradeName)) ? cleanLegalName : firm.tradeName;
@@ -597,12 +621,8 @@ export async function syncUserToDatabase(
     let activeTenantId = DEFAULT_TENANT_ID;
     // A new sign-up always has its own company, even before the firm form is filled (never the first/demo company).
     const ownerKey = workspaceOwnerForUser(user);
-    const ownTenantId: string | undefined =
-      typeof firm?.tenantId === 'string' && firm.tenantId
-        ? firm.tenantId
-        : ownerKey !== DEMO_TENANT_KEY
-        ? ownerKey
-        : undefined;
+    // The company is the trusted workspace key. firm.tenantId (editable by the person) is not used to pick it.
+    const ownTenantId: string | undefined = ownerKey !== DEMO_TENANT_KEY ? ownerKey : undefined;
 
     // New sign-up with its own tenant id: create ONLY its own tenant row. Never read or change another tenant's row.
     if (ownTenantId) {
@@ -710,9 +730,16 @@ export async function syncUserToDatabase(
       last_login: new Date().toISOString(),
     };
 
+    // An EXISTING row keeps its own role, company and status: those are managed by the admin-users Edge Function.
+    const safePayload: Record<string, any> = { ...userPayload };
+    if (existingRow) {
+      delete safePayload.role;
+      delete safePayload.tenant_id;
+      delete safePayload.status;
+    }
     let { data: savedUser, error: userError } = await supabase
       .from('users')
-      .upsert(userPayload, { onConflict: 'id' })
+      .upsert(safePayload, { onConflict: 'id' })
       .select();
 
     // Compatibility fallback if public.users.role in Supabase uses legacy PostgreSQL user_role enum without 'owner'
@@ -765,7 +792,7 @@ export async function loginWithEmailPassword(
         return { success: false, error: error.message };
       }
 
-      const user = data.user;
+      const user = data.user ? await loadTrustedAuthUser(data.user as any) : data.user;
       const meta = user?.user_metadata || {};
       const firm = meta.firm;
       const isOnboardingComplete = Boolean(meta.onboardingCompleted && firm?.legalName && firm?.gstin);
@@ -778,7 +805,7 @@ export async function loginWithEmailPassword(
       return {
         success: true,
         data: {
-          user: data.user,
+          user,
           session: data.session,
           isOnboardingComplete: true,
         },
@@ -1029,11 +1056,9 @@ export async function signOutUser(): Promise<AuthResult> {
 export function formatSupabaseUser(authUser: any): User {
   const meta = authUser?.user_metadata || {};
   const email = authUser?.email || '';
-  const rawRole = meta.role;
-  const role: UserRole =
-    rawRole === 'operations' || rawRole === 'finance' || rawRole === 'sales' || rawRole === 'customer' || rawRole === 'super_admin'
-      ? rawRole
-      : 'super_admin';
+  // Round 11 fix 1: the role is read ONLY from app_metadata / the company users table (merged into app_metadata by
+  // loadTrustedAuthUser) or the demo login email. user_metadata is editable by the person, so it is never used for role.
+  const role: UserRole = resolveTrustedRole(authUser);
   const defaultRoleLabel =
     role === 'operations' ? 'Operations Head' :
     role === 'finance' ? 'Finance Controller' :

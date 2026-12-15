@@ -546,7 +546,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
         title: 'Managing Director / Super Admin',
         department: 'Executive Management',
         onboardingCompleted: true
-      });
+      }, { system: true });
 
       // ONLY NOW AT STEP 4: Set active verified session in AppContext!
       if (verifiedSession) {

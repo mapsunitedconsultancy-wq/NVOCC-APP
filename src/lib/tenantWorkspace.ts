@@ -51,8 +51,9 @@ export function isLegacyAccount(authUser: any): boolean {
 export function workspaceOwnerForUser(authUser: any): string {
   const email = String(authUser?.email || '').toLowerCase();
   if (email.endsWith('@mapsfreight.com') || DEMO_ACCOUNT_EMAILS.includes(email)) return DEMO_TENANT_KEY;
-  const meta = authUser?.user_metadata || {};
-  const saved = meta.tenantId || meta.firm?.tenantId;
+  // Round 11 fix 1: the company comes from app_metadata (or the company users table, merged into app_metadata by
+  // mergeTrustedProfile). user_metadata is editable by the person, so it is NEVER read here.
+  const saved = authUser?.app_metadata?.tenantId;
   if (saved) return String(saved);
   if (isLegacyAccount(authUser)) return DEMO_TENANT_KEY;
   return authUser?.id ? String(authUser.id) : DEMO_TENANT_KEY;

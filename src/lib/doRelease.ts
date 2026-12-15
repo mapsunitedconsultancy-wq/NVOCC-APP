@@ -14,6 +14,16 @@ export function canWaiveDoGate(role?: string | null): boolean {
   return (DO_WAIVER_ROLES as readonly string[]).includes(String(role || ''));
 }
 
+/**
+ * Round 11 fix 1 (item 3): the three DO override buttons (Mark Released, Mark Paid, Pass All Gates) are waivers.
+ * Only Finance or a Super Admin may press them. The screen greys them out for everyone else, and the data layer
+ * (AppContext.requestDoGateOverride) refuses the press with the same rule, so a hidden or re-enabled button is no help.
+ */
+export function evaluateDoGateOverride(role?: string | null): { allowed: boolean; reason?: string } {
+  if (canWaiveDoGate(role)) return { allowed: true };
+  return { allowed: false, reason: 'Only Finance or a Super Admin can mark a DO gate released or paid.' };
+}
+
 interface HblLike { shipmentId?: string; hblNumber?: string; status?: string }
 interface InvoiceLike { shipmentId?: string; invoiceType?: string; balanceDue?: number }
 interface DoLike { blNumber?: string; shipmentId?: string; status?: string; paymentCleared?: boolean }

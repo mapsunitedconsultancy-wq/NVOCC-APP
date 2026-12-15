@@ -301,3 +301,128 @@ export function suggestPassword(len: number = 12): string {
   }
   return chars.join('');
 }
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// Round 11 fix 1
+// ════════════════════════════════════════════════════════════════════════════════════════════
+
+/** A real Supabase Auth id is a UUID. Roster rows added before the login flow have ids like "user-1700000000". */
+export function isRealAuthId(id?: string | null): boolean {
+  return /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id || ''));
+}
+
+const DEMO_ROSTER_SUFFIX = '@mapsfreight.com';
+const DEMO_ROSTER_EMAILS = ['info@mapsai.in'];
+
+/** The demo company's own sample logins (they keep their demo data and never show "No login yet"). */
+export function isDemoRosterEmail(email?: string | null): boolean {
+  const e = String(email || '').trim().toLowerCase();
+  return e.endsWith(DEMO_ROSTER_SUFFIX) || DEMO_ROSTER_EMAILS.includes(e);
+}
+
+/**
+ * Item 1: does this roster row have a real sign-in login behind it?
+ * Rows added before the Round 11a login flow are only a list entry (no Supabase Auth user). The demo company's
+ * sample users are demo logins and are not flagged.
+ */
+export function rosterHasLogin(user: { id?: string | null; email?: string | null }): boolean {
+  return isRealAuthId(user.id) || isDemoRosterEmail(user.email);
+}
+
+export type CreateLoginDecision =
+  | { ok: true }
+  | { ok: false; reason: string };
+
+/**
+ * Item 1: can a login be created for this roster row right now? When it cannot, the reason is shown to the Super Admin
+ * (never a silent success).
+ */
+export function canCreateLoginForRoster(opts: {
+  actorRole?: string | null;
+  adminApiAvailable: boolean;
+  actorHasRealSession: boolean;
+  target: { id?: string | null; email?: string | null; name?: string | null; role?: string | null; branch?: string | null };
+}): CreateLoginDecision {
+  if (!canManageUsers(opts.actorRole)) return { ok: false, reason: 'Only a Super Admin can create logins.' };
+  if (!opts.adminApiAvailable || !opts.actorHasRealSession) {
+    return { ok: false, reason: 'A login can only be created in the online workspace. Sign in online as Super Admin and try again.' };
+  }
+  const t = opts.target;
+  if (isRealAuthId(t.id)) return { ok: false, reason: 'This user already has a login.' };
+  if (!validateEmail(String(t.email || '').trim().toLowerCase()).isValid) {
+    return { ok: false, reason: 'This user has no valid email. Fix the email first, then create the login.' };
+  }
+  if (!String(t.name || '').trim()) return { ok: false, reason: 'This user has no name. Add a name first.' };
+  if (!isAssignableRole(t.role)) return { ok: false, reason: 'This user has no valid role. Choose a role first.' };
+  return { ok: true };
+}
+
+/** The create-login payload for an existing roster row: same company (the server derives it), same role and branch. */
+export function buildCreateLoginPayloadForRoster(
+  user: { name: string; email: string; phone?: string; role: string; branch?: string; title?: string },
+  password: string
+): AdminCreatePayload {
+  return buildAdminCreatePayload({
+    name: user.name,
+    email: user.email,
+    phone: user.phone,
+    role: user.role,
+    branch: user.branch || 'Head Office',
+    title: user.title,
+    password,
+  });
+}
+
+/**
+ * Item 6: the audit sentence for a created login: "<Admin> created an <role> login for <new user name> (<email>)".
+ * "a" / "an" follows the role name ("an operations", "a finance").
+ */
+export function articleFor(word: string): 'a' | 'an' {
+  return /^[aeiou]/i.test(String(word || '').trim()) ? 'an' : 'a';
+}
+
+export function roleLabel(role: string): string {
+  return String(role || '').replace(/_/g, ' ').trim();
+}
+
+export function describeLoginCreated(adminName: string, role: string, newUserName: string, newUserEmail: string): string {
+  const label = roleLabel(role) || 'staff';
+  return `${adminName} created ${articleFor(label)} ${label} login for ${newUserName} (${newUserEmail})`;
+}
+
+/**
+ * Item 5: what a person may change about THEMSELVES in My Profile.
+ *  - Their own login email is never changed here: only a Super Admin changes a user's email (through the admin-users
+ *    Edge Function), so a person cannot re-point their own login.
+ *  - Role, status and id are never self-editable.
+ *  - Company-level settings (the company HBL seal) are changed by a Super Admin only.
+ */
+export function canChangeCompanySettings(role?: string | null): boolean {
+  return role === 'super_admin';
+}
+
+export function sanitizeSelfProfileUpdate<T extends Record<string, any>>(
+  role: string | null | undefined,
+  updates: T
+): { allowed: Partial<T>; blocked: string[] } {
+  const blocked: string[] = [];
+  const allowed: Record<string, any> = {};
+  for (const [k, v] of Object.entries(updates || {})) {
+    if (k === 'email' || k === 'role' || k === 'status' || k === 'id') { blocked.push(k); continue; }
+    if (k === 'companySeal' && !canChangeCompanySettings(role)) { blocked.push(k); continue; }
+    allowed[k] = v;
+  }
+  return { allowed: allowed as Partial<T>, blocked };
+}
+
+/** The body for the Super-Admin-only "change a user's email" action. */
+export function validateEmailChange(newEmail: string, existingEmails: string[], currentEmail: string): { ok: boolean; error?: string; email: string } {
+  const email = String(newEmail || '').trim().toLowerCase();
+  const v = validateEmail(email);
+  if (!v.isValid) return { ok: false, error: v.message || 'Enter a valid email.', email };
+  if (email === String(currentEmail || '').trim().toLowerCase()) return { ok: false, error: 'That is already this user\'s email.', email };
+  if ((existingEmails || []).some(e => String(e || '').trim().toLowerCase() === email)) {
+    return { ok: false, error: 'Another user in this company already uses that email.', email };
+  }
+  return { ok: true, email };
+}

@@ -7,6 +7,8 @@ import { DeliveryOrderItem } from '../../types';
 import { FileCheck, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, Ship, MapPin, Building2, Calendar, AlertCircle } from 'lucide-react';
 import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
+import { canWaiveDoGate } from '../../lib/doRelease';
+import { listImportJobs, doNumberHint } from '../../lib/doJobPicker';
 
 interface CreateDeliveryOrderModalProps {
   isOpen: boolean;
@@ -55,9 +57,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog } = useApp();
+  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig } = useApp();
 
-  const initialShipment = shipments.find(s => s.id === preSelectedShipmentId) || shipments[0];
+  // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
+  const importJobs = listImportJobs(shipments);
+  const initialShipment = importJobs.find(s => s.id === preSelectedShipmentId) || importJobs[0];
 
   const [step, setStep] = useState(1);
   const [selectedShipmentId, setSelectedShipmentId] = useState(initialShipment?.id || '');
@@ -68,6 +72,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
 
   // DO Header Particulars - Point 06 Golden Import Defaults
   const [doNumber, setDoNumber] = useState(demoSample('LANDOMUN3632026', ''));
+  // The number hint comes from the company's own DO series. LANDO is shown only for the demo company.
+  const doHint = doNumberHint(numberingConfig, isNewTenantWorkspace());
   const [doDate, setDoDate] = useState(defaultDoDate);
   const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || demoSample('LCSOHMUNSOH2600163', ''));
   const [blDate, setBlDate] = useState(() => demoSample(formatDateDMY(addDays(getSystemDate(), -43)), ''));
@@ -133,7 +139,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   // Sync when shipment is selected
   const handleSelectShipment = (shipmentId: string) => {
     setSelectedShipmentId(shipmentId);
-    const s = shipments.find(item => item.id === shipmentId);
+    const s = importJobs.find(item => item.id === shipmentId);
     if (!s) return;
 
     setBlNumber(s.hblNo || s.mblNo || `LC${s.polCode || 'MUN'}${s.podCode || 'HAM'}2600${Math.floor(100 + Math.random()*900)}`);
@@ -203,12 +209,13 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     });
   };
 
-  // ── Release gates: only Finance or a Super Admin can waive a gate (Settings > Approval Chains:
-  // "Delivery Order (DO) Release Waiver — Finance or Super Admin"). Everyone else can only clear a
-  // gate when the company's own records prove it (HBL surrendered / invoices fully paid).
-  // Every waiver is written to the audit log with who used it.
-  const canWaiveGate = currentUser?.role === 'super_admin' || currentUser?.role === 'finance';
+  // ── Release gates (Round 11 fix 1, item 3): Mark Released, Mark Paid and Pass All Gates are WAIVERS.
+  // Only Finance or a Super Admin may press them: the buttons are greyed out for everyone else, AND the press
+  // itself is refused in the data layer (AppContext.requestDoGateOverride). A gate the company's own records prove
+  // (HBL surrendered / invoices fully paid) shows as cleared by itself and needs no button.
+  const canWaiveGate = canWaiveDoGate(currentUser?.role);
   const gateJobId = selectedShipmentId || initialShipment?.id || '';
+  const gateRef = gateJobId || blNumber || 'NEW_DO';
   const recordHblCleared = hbls.some(
     h => (h.shipmentId === gateJobId || (blNumber && h.hblNumber === blNumber)) && (h.status === 'Surrendered' || h.status === 'Telex Released')
   );
@@ -216,33 +223,21 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     i => i.shipmentId === gateJobId && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma'
   );
   const recordPaymentCleared = jobInvoices.length > 0 && jobInvoices.every(i => (Number(i.balanceDue) || 0) <= 0);
+  const hblGateCleared = hblSurrenderStatus !== 'Pending' || recordHblCleared;
+  const paymentGateCleared = paymentCleared || recordPaymentCleared;
+  const overrideTitle = canWaiveGate ? 'Finance / Super Admin: waive this gate (logged in the audit log)' : 'Finance or Super Admin only';
 
-  const logWaiver = (gate: string) => {
-    addAuditLog(
-      'DO_RELEASE_WAIVER',
-      'DELIVERY_ORDERS',
-      gateJobId || blNumber || 'NEW_DO',
-      `${gate} waived by ${currentUser?.name || 'Unknown'} (${currentUser?.role || 'unknown'}) without a matching record. DO Release Waiver is for Finance or Super Admin only.`
-    );
-  };
-  const denyWaiver = (gate: string) => {
-    const msg = `${gate} cannot be marked done: no record shows it is cleared. Only Finance or a Super Admin can waive this gate.`;
-    setGateBlockReason(msg);
-    showToast('error', 'Finance or Super Admin Only', msg);
-  };
   const toggleHblGate = () => {
     if (hblSurrenderStatus !== 'Pending') {
       setHblSurrenderStatus('Pending');
       setGateBlockReason(null);
       return;
     }
-    if (recordHblCleared) {
-      setHblSurrenderStatus('Telex Released');
-      setGateBlockReason(null);
+    if (recordHblCleared) return; // already proven by records
+    if (!requestDoGateOverride('Gate 1 (HBL surrender)', gateRef)) {
+      setGateBlockReason('Gate 1 (HBL surrender) cannot be marked done: only Finance or a Super Admin can waive it.');
       return;
     }
-    if (!canWaiveGate) { denyWaiver('Gate 1 (HBL surrender)'); return; }
-    logWaiver('Gate 1 (HBL surrender)');
     setHblSurrenderStatus('Telex Released');
     setGateBlockReason(null);
   };
@@ -252,20 +247,19 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       setGateBlockReason(null);
       return;
     }
-    if (recordPaymentCleared) {
-      setPaymentCleared(true);
-      setGateBlockReason(null);
+    if (recordPaymentCleared) return; // already proven by records
+    if (!requestDoGateOverride('Gate 2 (payment)', gateRef)) {
+      setGateBlockReason('Gate 2 (payment) cannot be marked done: only Finance or a Super Admin can waive it.');
       return;
     }
-    if (!canWaiveGate) { denyWaiver('Gate 2 (payment)'); return; }
-    logWaiver('Gate 2 (payment)');
     setPaymentCleared(true);
     setGateBlockReason(null);
   };
   const passAllGates = () => {
-    if (!canWaiveGate) { denyWaiver('Both gates'); return; }
-    if (hblSurrenderStatus === 'Pending' && !recordHblCleared) logWaiver('Gate 1 (HBL surrender)');
-    if (!paymentCleared && !recordPaymentCleared) logWaiver('Gate 2 (payment)');
+    if (!requestDoGateOverride('Both gates (Pass All Gates)', gateRef)) {
+      setGateBlockReason('Pass All Gates is for Finance or a Super Admin only.');
+      return;
+    }
     setHblSurrenderStatus('Telex Released');
     setPaymentCleared(true);
     setGateBlockReason(null);
@@ -279,7 +273,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
 
   const handleIssueDO = () => {
     // Point 06 DO Compliance Gate 1: HBL Surrender Check
-    if (hblSurrenderStatus === 'Pending') {
+    if (!hblGateCleared) {
       const err = `DO Gate Violation: House Bill of Lading ${blNumber} has NOT been surrendered or telex-released. DO release is legally blocked to protect cargo title.`;
       setGateBlockReason(err);
       showToast('error', 'DO Blocked (Gate 1)', 'HBL must be surrendered or telex-released.');
@@ -287,7 +281,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     }
 
     // Point 06 DO Compliance Gate 2: Freight & Local Charges Cleared
-    if (!paymentCleared) {
+    if (!paymentGateCleared) {
       const err = 'DO Gate Violation: Ocean freight, THC, CFS charges, or mandatory container detention security deposit have not been cleared by accounts.';
       setGateBlockReason(err);
       showToast('error', 'DO Blocked (Gate 2)', 'Local charges and deposit must be marked paid.');
@@ -372,8 +366,10 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               <button
                 type="button"
                 onClick={passAllGates}
+                disabled={!canWaiveGate}
+                aria-disabled={!canWaiveGate}
                 title={canWaiveGate ? 'Finance / Super Admin: clear both gates (logged in the audit log)' : 'Finance or Super Admin only'}
-                className="text-[10px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 hover:bg-emerald-900"
+                className={`text-[10px] px-2 py-0.5 rounded border ${canWaiveGate ? 'bg-emerald-950 text-emerald-300 border-emerald-800 hover:bg-emerald-900' : 'bg-zinc-900 text-zinc-500 border-zinc-700 cursor-not-allowed opacity-60'}`}
               >
                 Pass All Gates
               </button>
@@ -383,39 +379,47 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-1">
             {/* Gate 1: HBL Surrender */}
             <div className={`p-2 rounded-lg border flex items-center justify-between ${
-              hblSurrenderStatus !== 'Pending' ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200' : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+              hblGateCleared ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200' : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
             }`}>
               <div>
                 <span className="font-bold text-[11px] block">Gate 1: HBL Surrender</span>
-                <span className="text-[10px] opacity-80">{hblSurrenderStatus === 'Pending' ? 'Original HBL not surrendered' : `Verified (${hblSurrenderStatus})`}</span>
+                <span className="text-[10px] opacity-80">{!hblGateCleared ? 'Original HBL not surrendered' : recordHblCleared && hblSurrenderStatus === 'Pending' ? 'Verified by the HBL record' : `Verified (${hblSurrenderStatus})`}</span>
               </div>
               <button
                 type="button"
                 onClick={toggleHblGate}
+                disabled={!canWaiveGate || (recordHblCleared && hblSurrenderStatus === 'Pending')}
+                aria-disabled={!canWaiveGate}
+                title={overrideTitle}
                 className={`text-[10px] px-2 py-1 rounded font-bold transition-colors ${
-                  hblSurrenderStatus !== 'Pending' ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
+                  !canWaiveGate ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed opacity-60'
+                  : hblGateCleared ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
                 }`}
               >
-                {hblSurrenderStatus !== 'Pending' ? '✓ Released' : 'Mark Released'}
+                {hblGateCleared ? '✓ Released' : 'Mark Released'}
               </button>
             </div>
 
             {/* Gate 2: Local Charges Clearance */}
             <div className={`p-2 rounded-lg border flex items-center justify-between ${
-              paymentCleared ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200' : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
+              paymentGateCleared ? 'bg-emerald-950/40 border-emerald-700/60 text-emerald-200' : 'bg-rose-950/40 border-rose-700/60 text-rose-200'
             }`}>
               <div>
                 <span className="font-bold text-[11px] block">Gate 2: Finance Clearance</span>
-                <span className="text-[10px] opacity-80">{paymentCleared ? 'Freight & ₹25k Deposit Cleared' : 'Invoices & Deposit unpaid'}</span>
+                <span className="text-[10px] opacity-80">{paymentGateCleared ? (paymentCleared ? 'Freight & Deposit Cleared' : 'Verified by paid invoices') : 'Invoices & Deposit unpaid'}</span>
               </div>
               <button
                 type="button"
                 onClick={togglePaymentGate}
+                disabled={!canWaiveGate || (recordPaymentCleared && !paymentCleared)}
+                aria-disabled={!canWaiveGate}
+                title={overrideTitle}
                 className={`text-[10px] px-2 py-1 rounded font-bold transition-colors ${
-                  paymentCleared ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
+                  !canWaiveGate ? 'bg-zinc-800 text-zinc-500 cursor-not-allowed opacity-60'
+                  : paymentGateCleared ? 'bg-emerald-600 text-slate-950' : 'bg-rose-600 text-white'
                 }`}
               >
-                {paymentCleared ? '✓ Paid' : 'Mark Paid'}
+                {paymentGateCleared ? '✓ Paid' : 'Mark Paid'}
               </button>
             </div>
           </div>
@@ -483,7 +487,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                 onChange={e => handleSelectShipment(e.target.value)}
                 className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] font-semibold max-w-xs focus:outline-none focus:border-[#E88B2A]"
               >
-                {shipments.map(s => (
+                {importJobs.length === 0 && <option value="">No import jobs yet</option>}
+                {importJobs.map(s => (
                   <option key={s.id} value={s.id}>
                     {s.id} — {s.consigneeName} ({getPortDisplayName(s.podName, s.podCode)})
                   </option>
@@ -499,7 +504,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={doNumber}
                   onChange={e => setDoNumber(e.target.value.toUpperCase())}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="LANDOMUN3632026"
+                  placeholder={doHint}
                 />
               </div>
 

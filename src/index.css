@@ -1104,3 +1104,54 @@ html.light select option {
   page-break-after: always !important;
   break-after: page !important;
 }
+
+/* ══════════════════════════════════════════════════════════════════════════════
+   MANIFEST DOCUMENTS (VGM / EGM / IGM) — Round 11 fix 1
+   Dedicated colour classes. The light-theme rules above remap the generic navy/cream utility classes
+   (bg-[#0A1628], text-[#F4EFE6], text-[#A8A299]) to light values, which turned the header band light.
+   These classes are NOT remapped, so the navy bands/panels/table headers stay navy in both themes,
+   on screen, in the PDF capture and on paper.
+   ══════════════════════════════════════════════════════════════════════════════ */
+.printable-area .doc-navy,
+#printable-document .doc-navy {
+  background-color: #0A1628 !important;
+  color: #F4EFE6 !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+.printable-area .doc-navy-2,
+#printable-document .doc-navy-2 {
+  background-color: #10213A !important;
+  color: #F4EFE6 !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+.printable-area .doc-cream,
+#printable-document .doc-cream { color: #F4EFE6 !important; }
+.printable-area .doc-muted,
+#printable-document .doc-muted { color: #A8A299 !important; }
+.printable-area .doc-amber,
+#printable-document .doc-amber { color: #E88B2A !important; }
+.printable-area .doc-amber-ink,
+#printable-document .doc-amber-ink { color: #B45F0A !important; }
+.printable-area .doc-amber-bg,
+#printable-document .doc-amber-bg {
+  background-color: #E88B2A !important;
+  color: #0A1628 !important;
+  -webkit-print-color-adjust: exact !important;
+  print-color-adjust: exact !important;
+}
+.printable-area .doc-badge-green,
+#printable-document .doc-badge-green { background-color: #1E8E4E !important; color: #FFFFFF !important; }
+.printable-area .doc-badge-red,
+#printable-document .doc-badge-red { background-color: #B42318 !important; color: #FFFFFF !important; }
+.printable-area .doc-badge-amber,
+#printable-document .doc-badge-amber { background-color: #B45F0A !important; color: #FFFFFF !important; }
+.printable-area .doc-rule,
+#printable-document .doc-rule { border-color: #24385A !important; }
+/* Manifest sheets bleed to the paper edge so the navy header band runs the full width */
+.printable-area.manifest-doc,
+#printable-document.manifest-doc { padding: 0 !important; background-color: #FFFFFF !important; }
+@media print {
+  .printable-area.manifest-doc { padding: 0 !important; }
+}

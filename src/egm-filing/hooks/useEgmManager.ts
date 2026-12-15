@@ -4,6 +4,8 @@ import { Sailing } from '../../types';
 import { formatDateDMY } from '../../utils/systemClock';
 import { INITIAL_EGM_FILINGS, MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
 import { downloadIcegateCsv, calculateDeadlineInfo } from '../utils/icegateExport';
+import { sailedDateProblem } from '../../lib/manifestDocs';
+import { EgmLine } from '../utils/egmLines';
 
 export interface UseEgmManagerOptions {
   initialFilings?: EgmFiling[];
@@ -39,9 +41,12 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
       const matchedSailing = sailings.find(
         s => norm(s.vesselName) === norm(f.vesselName) && norm(s.voyageNo) === norm(f.voyageNumber)
       );
+      // A vessel that has not sailed yet (ETD in the future, no ATD) has no sailed date: keep the filing's own.
+      const sailingDate = matchedSailing ? (matchedSailing.atd || matchedSailing.etd) : '';
+      const sailingDateStr = sailingDate ? formatDateDMY(sailingDate) : '';
       const effectiveSailedDate =
-        matchedSailing && (matchedSailing.atd || matchedSailing.etd)
-          ? formatDateDMY(matchedSailing.atd || matchedSailing.etd)
+        sailingDateStr && (matchedSailing?.atd || !sailedDateProblem(sailingDateStr))
+          ? sailingDateStr
           : f.sailedDate;
 
       if (f.status !== 'Draft') {
@@ -108,7 +113,13 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
   }, [filings, activeTab, searchQuery]);
 
   // Action: Add new manifest
-  const addNewManifest = (payload: NewManifestPayload) => {
+  const addNewManifest = (payload: NewManifestPayload): EgmFiling | null => {
+    // Round 11 fix 1 (B5): a vessel cannot have sailed in the future.
+    const dateProblem = sailedDateProblem(payload.sailedDate);
+    if (dateProblem) {
+      onToast?.('error', 'Sailed Date Refused', dateProblem);
+      return null;
+    }
     const deadline = calculateDeadlineInfo(payload.sailedDate);
     const newFiling: EgmFiling = {
       id: `egm-${Date.now()}`,
@@ -127,6 +138,9 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
       isDeadlineUrgent: deadline.isUrgent,
       hoursRemaining: deadline.hoursRemaining,
       hblList: payload.hblList,
+      imoNumber: payload.imoNumber,
+      flag: payload.flag,
+      berth: payload.berth,
       amendments: []
     };
 
@@ -211,9 +225,9 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
   };
 
   // Action: Quick Export CSV
-  const exportCsv = (filing: EgmFiling) => {
+  const exportCsv = (filing: EgmFiling, lines?: EgmLine[]) => {
     try {
-      const filename = downloadIcegateCsv(filing, consignments);
+      const filename = downloadIcegateCsv(filing, consignments, lines);
       onToast?.('success', 'ICEGATE CSV Exported', `Generated compliant flat file: ${filename}`);
     } catch (err: any) {
       onToast?.('error', 'Export Failed', err?.message || 'Could not generate CSV flat file');

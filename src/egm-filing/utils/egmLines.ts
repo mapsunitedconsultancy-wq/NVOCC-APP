@@ -1,0 +1,254 @@
+/**
+ * Round 11 fix 1 (Part B 3, 4): ONE place that turns an EGM's HBL list into manifest lines.
+ * The EGM builder screen, the print and the ICEGATE file all read these lines, so a line shows the
+ * same weight, container and seal everywhere, and a line is only VALIDATED when it is complete.
+ */
+import { HBL, Shipment, VgmDeclaration } from '../../types';
+import { EgmConsignmentDetail, EgmFiling } from '../types';
+import { vgmCoverage, VgmCoverage } from '../../lib/manifestDocs';
+import { getEquipmentSpec } from '../../utils/equipmentMaster';
+
+export interface EgmLineContainer {
+  containerNumber: string;
+  sealNumber: string;
+  /** e.g. 40'HC */
+  sizeType: string;
+  isoCode: string;
+  teu: number;
+}
+
+export interface EgmLine {
+  hblNumber: string;
+  shipperName: string;
+  consigneeName: string;
+  containers: EgmLineContainer[];
+  /** First container, kept for the single-container columns. */
+  containerNumber: string;
+  sealNumber: string;
+  sizeType: string;
+  grossWeightKg: number;
+  packageCountAndType: string;
+  cargoDescription: string;
+  hsCode: string;
+  sbNumber: string;
+  leoDate: string;
+  scheme: string;
+  isDg: boolean;
+  /** Names of the missing mandatory fields (shipper, consignee, container, seal, cargo). */
+  missing: string[];
+  /** true only when nothing mandatory is missing. */
+  validated: boolean;
+  vgmAccepted: boolean;
+}
+
+export interface EgmLineSource {
+  hbls: HBL[];
+  shipments: Shipment[];
+  vgmDeclarations: VgmDeclaration[];
+}
+
+const str = (v: unknown) => String(v ?? '').trim();
+
+/** Mandatory fields for a manifest line. A line with any of them empty is INCOMPLETE, never VALIDATED. */
+export function missingLineFields(line: {
+  shipperName?: string; consigneeName?: string; containers?: Array<{ containerNumber?: string; sealNumber?: string }>;
+  containerNumber?: string; sealNumber?: string; cargoDescription?: string;
+}): string[] {
+  const missing: string[] = [];
+  if (!str(line.shipperName)) missing.push('shipper');
+  if (!str(line.consigneeName)) missing.push('consignee');
+  const ctrs = line.containers && line.containers.length > 0
+    ? line.containers
+    : [{ containerNumber: line.containerNumber, sealNumber: line.sealNumber }];
+  if (!ctrs.some(c => str(c.containerNumber))) missing.push('container');
+  if (!ctrs.length || ctrs.some(c => str(c.containerNumber) && !str(c.sealNumber)) || !ctrs.some(c => str(c.sealNumber))) missing.push('seal');
+  if (!str(line.cargoDescription)) missing.push('cargo');
+  return missing;
+}
+
+const normHbl = (h?: string) => str(h).toUpperCase();
+
+/** The company's own records for one HBL number: HBL row first, the job (shipment) second. */
+function findRecords(hblNo: string, src: EgmLineSource): { hbl?: HBL; ship?: Shipment } {
+  const hbl = src.hbls.find(h => normHbl(h.hblNumber) === normHbl(hblNo));
+  const ship = src.shipments.find(s => (hbl && s.id === hbl.shipmentId) || normHbl(s.hblNo) === normHbl(hblNo));
+  return { hbl, ship };
+}
+
+export function resolveEgmLine(
+  hblNo: string,
+  detail: EgmConsignmentDetail | undefined,
+  src: EgmLineSource
+): EgmLine {
+  const { hbl, ship } = findRecords(hblNo, src);
+
+  const rawContainers: Array<{ containerNumber?: string; sealNumber?: string; sizeType?: string; isoSizeType?: string; containerType?: string; equipmentType?: string; grossWeightKg?: number }> =
+    (detail?.containers && detail.containers.length > 0 ? detail.containers : undefined)
+    || (hbl?.containers && hbl.containers.length > 0 ? hbl.containers : undefined)
+    || (ship?.containers && ship.containers.length > 0 ? ship.containers : undefined)
+    || [];
+
+  const containers: EgmLineContainer[] = rawContainers
+    .filter(c => str(c.containerNumber))
+    .map(c => {
+      const sizeRaw = str((c as any).sizeType || (c as any).containerType || (c as any).equipmentType || (c as any).isoSizeType);
+      const spec = sizeRaw ? getEquipmentSpec(sizeRaw) : undefined;
+      return {
+        containerNumber: str(c.containerNumber).toUpperCase(),
+        sealNumber: str(c.sealNumber),
+        sizeType: spec ? spec.type : sizeRaw,
+        isoCode: spec ? spec.isoCode : '',
+        teu: spec ? spec.teu : 0,
+      };
+    });
+
+  const grossWeightKg = Number(
+    detail?.grossWeightKg ?? hbl?.grossWeightKg ?? ship?.grossWeight ?? 0
+  ) || 0;
+
+  const sb = (hbl?.shippingBills && hbl.shippingBills[0]) || undefined;
+  const sbNumber = str(sb?.sbNo || (ship as any)?.shippingBillNo);
+  const leoDate = str(sb?.leoDate || (ship as any)?.leoDate);
+  const scheme = str(sb?.scheme);
+  const hsCode = str((hbl?.hsCodes && hbl.hsCodes[0]) || (ship as any)?.hsCode);
+  const isDg = Boolean(hbl?.commodityClass === 'HAZARDOUS' || (ship as any)?.commodityClass === 'HAZARDOUS' || ship?.unNumber);
+
+  const line: EgmLine = {
+    hblNumber: hblNo,
+    shipperName: str(detail?.shipperName || hbl?.shipperName || ship?.shipperName),
+    consigneeName: str(detail?.consigneeName || (ship?.consigneeName) || (hbl as any)?.consigneeText),
+    containers,
+    containerNumber: containers[0]?.containerNumber || '',
+    sealNumber: containers[0]?.sealNumber || '',
+    sizeType: containers[0]?.sizeType || '',
+    grossWeightKg,
+    packageCountAndType: str(detail?.packageCountAndType || hbl?.packageCountAndType),
+    cargoDescription: str(detail?.cargoDescription || hbl?.cargoDescription || ship?.cargoDescription),
+    hsCode,
+    sbNumber,
+    leoDate,
+    scheme,
+    isDg,
+    missing: [],
+    validated: false,
+    vgmAccepted: false,
+  };
+  line.missing = missingLineFields(line);
+  line.validated = line.missing.length === 0;
+  const cov = vgmCoverage(containers.map(c => c.containerNumber), src.vgmDeclarations);
+  line.vgmAccepted = cov.allAccepted;
+  return line;
+}
+
+export function resolveEgmLines(
+  filing: Pick<EgmFiling, 'hblList'>,
+  consignments: Record<string, EgmConsignmentDetail> | undefined,
+  src: EgmLineSource
+): EgmLine[] {
+  return (filing.hblList || []).map(hblNo => resolveEgmLine(hblNo, consignments?.[hblNo], src));
+}
+
+export interface EgmTotals {
+  hbls: number;
+  containers: number;
+  teu: number;
+  grossKg: number;
+  incompleteLines: number;
+}
+
+export function egmTotals(lines: EgmLine[]): EgmTotals {
+  const seen = new Set<string>();
+  let teu = 0;
+  for (const l of lines) {
+    for (const c of l.containers) {
+      if (seen.has(c.containerNumber)) continue;
+      seen.add(c.containerNumber);
+      teu += c.teu;
+    }
+  }
+  return {
+    hbls: lines.length,
+    containers: seen.size,
+    teu,
+    grossKg: lines.reduce((s, l) => s + (Number(l.grossWeightKg) || 0), 0),
+    incompleteLines: lines.filter(l => !l.validated).length,
+  };
+}
+
+/** EGM Box 11 / "SOLAS VGM Certified" may only be shown when EVERY container has an accepted VGM. */
+export function egmVgmCoverage(lines: EgmLine[], declarations: VgmDeclaration[]): VgmCoverage {
+  return vgmCoverage(lines.flatMap(l => l.containers.map(c => c.containerNumber)), declarations);
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Picking lines for a vessel-voyage
+// ─────────────────────────────────────────────────────────────────────────────
+
+const normVessel = (v?: string) => str(v).toUpperCase().replace(/\s+/g, ' ');
+const normVoyage = (v?: string) => str(v).toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+export interface VoyageCandidate {
+  hblNumber: string;
+  shipperName: string;
+  consigneeName: string;
+  containerCount: number;
+  grossWeightKg: number;
+  jobId?: string;
+}
+
+/**
+ * The company's own EXPORT HBLs/jobs on this vessel + voyage. Nothing is invented: if the company has
+ * no HBL on the voyage the list is empty and no EGM line can be added.
+ */
+export function listVoyageCandidates(
+  vesselName: string,
+  voyageNumber: string,
+  src: Pick<EgmLineSource, 'hbls' | 'shipments'>
+): VoyageCandidate[] {
+  const v = normVessel(vesselName);
+  const voy = normVoyage(voyageNumber);
+  if (!v || !voy) return [];
+  const out: VoyageCandidate[] = [];
+  const seen = new Set<string>();
+
+  const shipFor = (hbl: HBL) => src.shipments.find(s => s.id === hbl.shipmentId || normHbl(s.hblNo) === normHbl(hbl.hblNumber));
+
+  for (const hbl of src.hbls) {
+    const ship = shipFor(hbl);
+    if (ship && ship.jobType && ship.jobType !== 'Export') continue;
+    if ((hbl.status as string) === 'Cancelled') continue;
+    const hv = normVessel(hbl.oceanVessel || ship?.vesselName);
+    const hvoy = normVoyage(hbl.voyageNo || ship?.voyageNumber);
+    if (hv !== v || hvoy !== voy) continue;
+    const key = normHbl(hbl.hblNumber);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const ctrs = (hbl.containers && hbl.containers.length > 0 ? hbl.containers : ship?.containers) || [];
+    out.push({
+      hblNumber: hbl.hblNumber,
+      shipperName: str(hbl.shipperName || ship?.shipperName),
+      consigneeName: str(ship?.consigneeName || (hbl as any).consigneeText),
+      containerCount: ctrs.length,
+      grossWeightKg: Number(hbl.grossWeightKg ?? ship?.grossWeight ?? 0) || 0,
+      jobId: ship?.id,
+    });
+  }
+
+  // Export jobs that have an HBL number but no separate HBL record yet
+  for (const ship of src.shipments) {
+    if (ship.jobType !== 'Export' || !str(ship.hblNo)) continue;
+    if (normVessel(ship.vesselName) !== v || normVoyage(ship.voyageNumber) !== voy) continue;
+    const key = normHbl(ship.hblNo);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      hblNumber: str(ship.hblNo),
+      shipperName: str(ship.shipperName),
+      consigneeName: str(ship.consigneeName),
+      containerCount: (ship.containers || []).length,
+      grossWeightKg: Number(ship.grossWeight) || 0,
+      jobId: ship.id,
+    });
+  }
+  return out;
+}

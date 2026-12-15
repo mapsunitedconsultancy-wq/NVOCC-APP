@@ -24,8 +24,8 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     nominalCbm: 33,
     usableCbmMin: 25,
     usableCbmMax: 28,
-    tareKg: 2250,
-    maxPayloadKg: 28200,
+    tareKg: 2200,
+    maxPayloadKg: 28180,
     maxGrossKg: 30480,
     teu: 1,
     description: "20' Standard Dry Van Container (ISO 22G1)"
@@ -39,7 +39,7 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     usableCbmMin: 58,
     usableCbmMax: 62,
     tareKg: 3750,
-    maxPayloadKg: 26700,
+    maxPayloadKg: 26730,
     maxGrossKg: 30480,
     teu: 2,
     description: "40' Standard Dry Container (ISO 42G1)"
@@ -53,8 +53,8 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     usableCbmMin: 60,
     usableCbmMax: 68,
     tareKg: 3950,
-    maxPayloadKg: 26500,
-    maxGrossKg: 30480,
+    maxPayloadKg: 28610,
+    maxGrossKg: 32560,
     teu: 2,
     description: "40' High Cube Dry Container (ISO 45G1, 76 CBM)"
   },
@@ -80,8 +80,8 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     nominalCbm: 28,
     usableCbmMin: 22,
     usableCbmMax: 24,
-    tareKg: 3000,
-    maxPayloadKg: 27400,
+    tareKg: 3050,
+    maxPayloadKg: 27430,
     maxGrossKg: 30480,
     teu: 1,
     description: "20' Temperature Controlled Reefer (ISO 22R1)"
@@ -94,9 +94,9 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     nominalCbm: 67,
     usableCbmMin: 55,
     usableCbmMax: 58,
-    tareKg: 4600,
-    maxPayloadKg: 29500,
-    maxGrossKg: 34000,
+    tareKg: 4880,
+    maxPayloadKg: 27680,
+    maxGrossKg: 32560,
     teu: 2,
     description: "40' High Cube Reefer Container (ISO 45R1)"
   },
@@ -108,8 +108,8 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     nominalCbm: 33,
     usableCbmMin: 26,
     usableCbmMax: 30,
-    tareKg: 2350,
-    maxPayloadKg: 28100,
+    tareKg: 2400,
+    maxPayloadKg: 28080,
     maxGrossKg: 30480,
     teu: 1,
     description: "20' Open Top Out-of-Gauge Container (ISO 22U1)"
@@ -143,18 +143,18 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     description: "20' Flat Rack ODC / Heavy Lift (ISO 22P1)"
   },
   {
-    isoCode: '42P1',
+    isoCode: '42P3',
     type: "40'FR",
     display: "40'FR",
     tradeShorthand: "40'FR",
     nominalCbm: 0,
     usableCbmMin: 0,
     usableCbmMax: 0,
-    tareKg: 5000,
-    maxPayloadKg: 40000,
+    tareKg: 5700,
+    maxPayloadKg: 39300,
     maxGrossKg: 45000,
     teu: 2,
-    description: "40' Flat Rack Heavy Industrial Cargo (ISO 42P1)"
+    description: "40' Flat Rack Heavy Industrial Cargo (ISO 42P3)"
   },
   {
     isoCode: '22T1',
@@ -229,6 +229,7 @@ const ALIAS_MAP: Record<string, EquipmentType> = {
   "40'FR": "40'FR",
   "40FR": "40'FR",
   "42P1": "40'FR",
+  "42P3": "40'FR",
   "20'TK": "20'TK",
   "20TK": "20'TK",
   "22T1": "20'TK",

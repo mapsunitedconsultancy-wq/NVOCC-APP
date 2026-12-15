@@ -2,11 +2,18 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { EgmFilingModule } from '../../egm-filing';
 import { EgmFiling, EgmConsignmentDetail } from '../../egm-filing/types';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { egmTotals, egmVgmCoverage, resolveEgmLines } from '../../egm-filing/utils/egmLines';
 
 /**
  * Round 11b: wires the EGM module to the print modal. Every manifest line is
  * read from the company's own real HBLs / jobs — never from a hardcoded
  * demo row.
+ *
+ * Round 11 fix 1: the builder screen and the print use the SAME resolved lines
+ * (egmLines.ts), so a line shows the same weight/container/seal in both, and the
+ * "all containers SOLAS VGM certified" wording is only printed when every container
+ * on the EGM has an accepted VGM.
  */
 export const ExportManifestPage: React.FC = () => {
   const {
@@ -18,39 +25,18 @@ export const ExportManifestPage: React.FC = () => {
     hbls,
     shipments,
     vgmDeclarations,
+    firmDetails,
     setActivePrintDoc,
   } = useApp();
 
-  const handlePrintEgm = (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => {
-    const lines = filing.hblList.map((hblNo) => {
-      const detail = consignments[hblNo];
-      const hbl = hbls.find(h => h.hblNumber === hblNo);
-      const ship = shipments.find(s => s.id === hbl?.shipmentId || s.hblNo === hblNo);
-      const container = detail?.containers?.[0] || hbl?.containers?.[0] || ship?.containers?.[0];
-      const sbNumber = (hbl as any)?.shippingBillNo || (hbl as any)?.shippingBill?.sbNo || (ship as any)?.shippingBillNo || '';
-      const leoDate = (hbl as any)?.shippingBill?.leoDate || (hbl as any)?.leoDate || (ship as any)?.leoDate || '';
-      const isDg = Boolean((hbl as any)?.isDg || (ship as any)?.isDg || (hbl as any)?.unNumber);
-      const containerNumber = (container as any)?.containerNumber || '';
-      const vgmForContainer = vgmDeclarations.find(v => v.containerNumber === containerNumber);
-      const vgmOk = vgmForContainer?.status === 'Acknowledged' || vgmForContainer?.status === 'Verified' || vgmForContainer?.status === 'Submitted to Line';
-      return {
-        hblNumber: hblNo,
-        shipperName: detail?.shipperName || hbl?.shipperName || ship?.shipperName || '',
-        consigneeName: detail?.consigneeName || (hbl as any)?.consigneeName || ship?.consigneeName || '',
-        containerNumber,
-        sealNumber: (container as any)?.sealNumber || '',
-        sizeType: (container as any)?.sizeType || (container as any)?.equipmentType || '',
-        grossWeightKg: detail?.grossWeightKg ?? (hbl as any)?.grossWeightKg ?? (ship as any)?.grossWeight ?? 0,
-        cargoDescription: detail?.cargoDescription || (hbl as any)?.cargoDescription || (ship as any)?.commodity || '',
-        hsCode: (hbl as any)?.hsCode || (ship as any)?.hsCode || '',
-        sbNumber,
-        leoDate,
-        isDg,
-        vgmAccepted: Boolean(vgmOk),
-      };
-    });
+  const lineSource = { hbls, shipments, vgmDeclarations };
 
-    const allVgmAccepted = lines.length > 0 && lines.every(l => l.vgmAccepted);
+  const handlePrintEgm = (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => {
+    const lines = resolveEgmLines(filing, consignments, lineSource);
+    const coverage = egmVgmCoverage(lines, vgmDeclarations);
+    const totals = egmTotals(lines);
+    const norm = (v?: string) => (v || '').trim().toUpperCase();
+    const sailing = sailings.find(sl => norm(sl.vesselName) === norm(filing.vesselName) && norm(sl.voyageNo) === norm(filing.voyageNumber));
     const polCode = (filing.pol.match(/\(([A-Z]{5})\)/) || [])[1] || '';
     const podCode = (filing.pod.match(/\(([A-Z]{5})\)/) || [])[1] || '';
 
@@ -62,6 +48,9 @@ export const ExportManifestPage: React.FC = () => {
         carrierName: filing.carrierName,
         vesselName: filing.vesselName,
         voyageNumber: filing.voyageNumber,
+        imoNumber: filing.imoNumber || sailing?.imoNumber || '',
+        flag: filing.flag || sailing?.flag || '',
+        berth: filing.berth || sailing?.berth || '',
         sailedDate: filing.sailedDate,
         filingDeadline: filing.filingDeadline,
         polCode,
@@ -69,8 +58,11 @@ export const ExportManifestPage: React.FC = () => {
         podCode,
         podName: filing.pod,
         nextPort: filing.pod,
+        chaLicense: (firmDetails as any)?.customsBrokerLicence || '',
         lines,
-        allVgmAccepted,
+        totals,
+        allVgmAccepted: coverage.allAccepted,
+        vgmMissing: coverage.missing,
         iemNumber: filing.iemNumber,
         status: filing.status,
         filedAt: filing.filedAt,
@@ -82,7 +74,9 @@ export const ExportManifestPage: React.FC = () => {
     <div className="space-y-6 animate-in fade-in duration-150">
       <EgmFilingModule
         initialFilings={egmFilings}
+        initialConsignments={isNewTenantWorkspace() ? {} : undefined}
         sailings={sailings}
+        lineSource={lineSource}
         currentUser={currentUser ? { name: currentUser.name, title: currentUser.role } : undefined}
         onFilingsChange={updated => setEgmFilings(updated)}
         onToast={(type, title, desc) => showToast(type, title, desc)}
