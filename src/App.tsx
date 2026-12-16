@@ -384,6 +384,25 @@ const AppContent: React.FC = () => {
           {effectiveView === 'tdr' && <TdrPage />}
           {effectiveView === 'arrival_notices' && <ArrivalNoticePage />}
           {effectiveView === 'cargo_manifest' && <CargoManifestPage />}
+
+          {/* Round 11c fix 2 (Part 2.7): unknown URL while signed in shows a 404 with a link back,
+              not the sign-in form. Router maps every unmapped path to 'not_found'. */}
+          {effectiveView === 'not_found' && (
+            <div className="min-h-[60vh] flex flex-col items-center justify-center gap-4 text-center px-4">
+              <div className="text-5xl font-bold text-[#C8862B] tracking-wider">404</div>
+              <h2 className="text-2xl font-semibold text-[#F4EFE6]">Page not found</h2>
+              <p className="text-sm text-[#C8862B]/70 font-mono tracking-wider max-w-md">
+                The page at {window.location.pathname} does not exist in this workspace.
+              </p>
+              <button
+                type="button"
+                onClick={() => setActiveView('dashboard')}
+                className="mt-2 px-4 py-2 rounded-md border border-[#C8862B]/40 text-[#C8862B] hover:bg-[#C8862B]/10 text-sm font-mono tracking-wider uppercase"
+              >
+                Back to Dashboard
+              </button>
+            </div>
+          )}
               </ErrorBoundary>
             );
           })()}

@@ -671,7 +671,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [auditLogs]);
 
   const formatAuditDiff = (prevObj: Record<string, any> | undefined, updates: Record<string, any>) => {
-    const keys = Object.keys(updates).filter(k => k !== 'firmUpdatedAt' && updates[k] !== undefined);
+    // Round 11c fix 2 (Part 2.1): only fields that actually changed appear in the audit row (party updates no longer
+    // list fields that were sent but not altered).
+    const keys = Object.keys(updates).filter(k => {
+      if (k === 'firmUpdatedAt') return false;
+      if (updates[k] === undefined) return false;
+      const before = prevObj ? prevObj[k] : undefined;
+      return JSON.stringify(before) !== JSON.stringify(updates[k]);
+    });
     const oldParts: string[] = [];
     const newParts: string[] = [];
     const summarize = (val: any): string => {
@@ -3032,7 +3039,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existing = parties.find(p => p.id === id);
     const diff = formatAuditDiff(existing as any, updates as any);
     setParties(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
-    addAuditLog('Updated Party', 'CRM', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    // Round 11c fix 2 (Part 2.1): skip the audit row when nothing actually changed.
+    if (diff.keys.length > 0) {
+      addAuditLog('Updated Party', 'CRM', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    }
     showToast('info', `Party Updated`, 'Record updated successfully.');
   };
 
@@ -3437,8 +3447,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : undefined,
     };
     const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
+    // Round 11c fix 2 (Part 2.2): auto-link the SI to an existing booking when the text names a job / booking number.
+    let matchedShipmentId = si.matchedShipmentId;
+    if (!matchedShipmentId) {
+      const bookingRef = String(report.fields.bookingRef?.value || '').trim().toUpperCase();
+      const candidates = (shipments || []).filter((sh: any) => !sh.deleted_at && sh.jobType !== 'Import');
+      if (bookingRef) {
+        const byRef = candidates.find((sh: any) =>
+          String(sh.id || '').toUpperCase() === bookingRef ||
+          String(sh.bookingNo || '').toUpperCase() === bookingRef ||
+          String(sh.referenceNo || '').toUpperCase() === bookingRef
+        );
+        if (byRef) matchedShipmentId = byRef.id;
+      }
+      if (!matchedShipmentId) {
+        // Fall back to any job id that appears literally inside the pasted text.
+        const upper = String(si.rawContent || '').toUpperCase();
+        const byText = candidates.find((sh: any) => {
+          const id = String(sh.id || '').toUpperCase();
+          return id.length >= 5 && upper.includes(id);
+        });
+        if (byText) matchedShipmentId = byText.id;
+      }
+    }
     return {
       ...si,
+      matchedShipmentId,
       status: populatedFields >= 3 ? 'Parsed' : si.status,
       parsingConfidence: report.overallConfidence,
       parsedData,
@@ -3756,12 +3790,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (blockBadContainers(item, 'Dangerous goods')) return;
     setDgShipments(prev => [item, ...prev]);
     const unLabel = item.unNumber.toUpperCase().startsWith('UN') ? item.unNumber.toUpperCase() : `UN${item.unNumber}`;
+    // Round 11c fix 2 (Part 2.1): record DG declaration create event in the audit log.
+    addAuditLog('Created DG Declaration', 'Dangerous Goods', item.id || unLabel, `Added DG ${unLabel} (${item.properShippingName || ''}) for HBL ${item.hblNumber || '—'}`);
     showToast('warning', 'Dangerous Goods Manifested', `${unLabel} (${item.properShippingName}) recorded.`);
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
     if (blockBadContainers(updates, 'Dangerous goods')) return;
+    const before = dgShipments.find(d => d.id === id);
     setDgShipments(prev => prev.map(d => d.id === id ? { ...d, ...updates } : d));
+    // Round 11c fix 2 (Part 2.1): record DG update event with the changed fields.
+    if (before) {
+      const diff = formatAuditDiff(before as any, updates as any);
+      if (diff.keys.length > 0) {
+        addAuditLog('Updated DG Declaration', 'Dangerous Goods', id, `Updated ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+      }
+    }
   };
 
   const [approvalRequests, setApprovalRequests] = useState<ApprovalRequest[]>(() => {

@@ -229,7 +229,11 @@ export function getViewForPath(pathname: string): RouteInfo {
     return { view: directView };
   }
 
-  // By default, every unmapped route resolves to login
-  return { view: 'login' };
+  // Round 11c fix 2 (Part 2.7): root resolves to login; any other unmapped
+  // path resolves to 'not_found' so a signed-in user sees a 404, not the sign-in form.
+  if (cleanPath === '/' || cleanPath === '') {
+    return { view: 'login' };
+  }
+  return { view: 'not_found' };
 }
 

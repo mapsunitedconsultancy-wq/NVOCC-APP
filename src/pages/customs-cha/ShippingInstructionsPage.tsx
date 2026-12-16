@@ -66,7 +66,19 @@ export const ShippingInstructionsPage: React.FC = () => {
   const [newMode, setNewMode] = useState<'paste' | 'typed'>('paste');
   const [newShipmentId, setNewShipmentId] = useState('');
   const [typedSi, setTypedSi] = useState<TypedSiInput>(blankTypedSi());
-  const exportBookings = (shipments as any[]).filter(sh => !sh.deleted_at && sh.jobType !== 'Import');
+  // Round 11c fix 2 (Part 2.2): keep one row per booking id (no duplicate entries for different shippers).
+  const exportBookings = (() => {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const sh of shipments as any[]) {
+      if (sh.deleted_at || sh.jobType === 'Import') continue;
+      const key = (sh.id || sh.bookingNo || sh.referenceNo || '').toString().toUpperCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(sh);
+    }
+    return out;
+  })();
 
   // Filtered SIs
   const filteredSis = shippingInstructions.filter(si => {
