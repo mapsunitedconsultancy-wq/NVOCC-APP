@@ -501,7 +501,7 @@ export const ArrivalNoticePage: React.FC = () => {
                 Dispatch Audit Trail &mdash; <span className="font-mono text-[#E88B2A]">{selectedNotice.hblNumber}</span> ({selectedNotice.consigneeName})
               </h3>
               <p className="text-[11px] text-[#A8A299]">
-                CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {selectedNotice.freeDaysExpiryDate})
+                CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {noticeDate(selectedNotice.freeDaysExpiryDate) || '—'})
               </p>
             </div>
             <div className="flex items-center gap-2">

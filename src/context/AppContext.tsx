@@ -4770,7 +4770,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         direction: 'Outbound',
         status: 'Sent',
         subject: `Import Arrival Notice — B/L ${target.hblNumber} (${target.vesselName}/${target.voyageNo})`,
-        body: `Dear ${target.consigneeName}, your cargo under B/L ${target.hblNumber} arriving on ${target.vesselName} (ETA ${target.eta}) at ${target.podName} / ${target.cfsName}. Payable for DO: ₹${target.totalPayableINR.toLocaleString('en-IN')}. Free days expire ${target.freeDaysExpiryDate}.`
+        body: `Dear ${target.consigneeName}, your cargo under B/L ${target.hblNumber} arriving on ${target.vesselName} (ETA ${formatDateStandard(target.eta)}) at ${target.podName} / ${target.cfsName}. Payable for DO: ₹${target.totalPayableINR.toLocaleString('en-IN')}. Free days expire ${formatDateStandard(target.freeDaysExpiryDate)}.`
       });
       addAuditLog(`Dispatched Arrival Notice (${channel})`, 'Arrival Notice', target.hblNumber, `Sent to ${recipient} by ${currentUser.name} at ${sentAt}`);
       showToast('success', `Arrival Notice Sent via ${channel}`, `Logged dispatch to ${recipient} at ${sentAt}.`);
