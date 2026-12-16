@@ -6,6 +6,9 @@
 import { parseVesselLine, parseManifestDate, formatDocDate } from './manifestDocs';
 
 export interface IgmHeaderRecord {
+  /** Origin port saved on the IGM record itself (manual line form). */
+  originPortCode?: string;
+  originPortName?: string;
   vesselVoyage?: string;
   vesselName?: string;
   voyageNumber?: string;
@@ -27,6 +30,8 @@ export interface IgmHeaderSources {
   shipments: Array<{
     id?: string;
     jobType?: string;
+    originPortCode?: string;
+    originPortName?: string;
     mblNo?: string;
     hblNo?: string;
     carrierName?: string;
@@ -51,6 +56,8 @@ export interface IgmHeader {
   podCode: string;
   podName: string;
   overseasAgentName: string;
+  /** true when no overseas port of loading is known: the print shows a red "Port of loading missing" flag. */
+  polMissing: boolean;
 }
 
 const s = (v: unknown) => String(v ?? '').trim();
@@ -93,8 +100,26 @@ export function resolveIgmHeader(record: IgmHeaderRecord, src: IgmHeaderSources)
   const eta =
     normEta(s(record.eta)) || parsed.eta || normEta(s(job?.eta)) || normEta(s(mbl?.eta)) || mblVessel.eta;
 
-  const pol = job?.polCode || job?.polName ? { code: s(job?.polCode), name: s(job?.polName) } : splitPort(mbl?.pol);
   const pod = job?.podCode || job?.podName ? { code: s(job?.podCode), name: s(job?.podName) } : splitPort(mbl?.pod);
+
+  // Box 5 is the LAST FOREIGN port of loading. It comes from the origin port saved on the record or the import job,
+  // then from the job's / MBL's port of loading. It is never the company's own port: a port in India, or the same port as
+  // the discharge port, cannot be where an import loaded, so it is left blank and flagged instead of being guessed.
+  const originCandidates: Array<{ code: string; name: string }> = [
+    { code: s(record.originPortCode), name: s(record.originPortName) },
+    { code: s(job?.originPortCode), name: s(job?.originPortName) },
+    { code: s(job?.polCode), name: s(job?.polName) },
+    splitPort(mbl?.pol),
+  ];
+  const isForeign = (p: { code: string; name: string }) => {
+    if (!p.code && !p.name) return false;
+    if (p.code && /^IN/i.test(p.code)) return false;
+    if (p.code && pod.code && p.code.toUpperCase() === pod.code.toUpperCase()) return false;
+    if (!p.code && p.name && pod.name && p.name.toLowerCase() === pod.name.toLowerCase()) return false;
+    if (/\bindia\b/i.test(p.name)) return false;
+    return true;
+  };
+  const pol = originCandidates.find(isForeign) || { code: '', name: '' };
 
   return {
     carrierName: s(job?.carrierName) || s(mbl?.carrierName),
@@ -103,6 +128,7 @@ export function resolveIgmHeader(record: IgmHeaderRecord, src: IgmHeaderSources)
     eta,
     polCode: pol.code,
     polName: pol.name,
+    polMissing: !pol.code && !pol.name,
     podCode: pod.code,
     podName: pod.name,
     overseasAgentName: s(job?.overseasAgentName) || (/^overseas agent \(verified entry\)$/i.test(s(record.agentOrigin)) ? '' : s(record.agentOrigin)),

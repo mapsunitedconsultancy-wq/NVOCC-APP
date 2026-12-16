@@ -296,7 +296,7 @@ export const ReportsPage: React.FC = () => {
             Logistics MIS, Operations & Financial Reports
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Automated Daily Shipment Reports (DSR), TEU throughput by trade lane, Carrier performance, and GSTR-1 previews
+            Daily Shipment Report (DSR), TEU throughput by trade lane, Carrier performance, and GSTR-1 previews
           </p>
         </div>
 

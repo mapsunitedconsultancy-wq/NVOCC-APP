@@ -7,6 +7,7 @@ import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { buildArrivalNoticeFromIgmLine, canMarkAcknowledged, noticeRecipient } from '../../lib/arrivalNoticeView';
 import {
   Bell,
   Mail,
@@ -70,6 +71,7 @@ export const ArrivalNoticePage: React.FC = () => {
     hbls,
     shipments,
     firmDetails,
+    parties,
     setActivePrintDoc,
     showToast
   } = useApp();
@@ -130,54 +132,24 @@ export const ArrivalNoticePage: React.FC = () => {
         }
         existingHbls.add(c.hblNumber.toUpperCase());
 
-        const newNotice: ArrivalNoticeRecord = {
+        // Round 11c (C10): every value is the company's own (the import job, the Party Master, the IGM line);
+        // what the records do not have stays blank. No fixed port, shipper, HS code, free days or charges.
+        const job = (shipments as any[]).find(
+          j => j.jobType === 'Import' && !j.deleted_at && ((c.hblNumber && j.hblNo === c.hblNumber) || (c.mblNumber && j.mblNo === c.mblNumber))
+        ) || null;
+        const newNotice = buildArrivalNoticeFromIgmLine({
+          igm: igm as any,
+          line: c as any,
+          job,
+          parties: parties as any[],
+          firm: firmDetails as any,
+          now: formatDateStandard(getSystemDate()),
           id: `an-${Date.now()}-${idx}-${Math.floor(Math.random() * 999)}`,
-          noticeDate: formatDateStandard(getSystemDate()),
-          hblNumber: c.hblNumber,
-          blDate: igm.eta,
-          mblNumber: c.mblNumber,
-          lineIgmNumber: igm.lineIgmNumber,
-          lineIgmDate: igm.lineIgmDate,
-          itemNumber: igm.itemNumber,
-          vesselName: igm.vesselName,
-          voyageNo: igm.vesselVoyage.split('/').pop()?.trim() || '439W',
-          eta: igm.eta,
-          polName: igm.agentOrigin || 'PORT OF LOADING',
-          podName: 'MUNDRA, INDIA',
-          placeOfDelivery: 'MUNDRA, INDIA',
-          shipperName: 'OVERSEAS EXPORTER',
-          consigneeName: c.consignee,
-          consigneeAddress: 'Registered Importer Premises, Mundra / Gujarat, India',
-          consigneeIec: c.consigneeIec,
-          consigneeEmail: '',
-          consigneePhone: '',
-          notifyPartyName: 'SAME AS CONSIGNEE',
-          goodsDescription: c.cargoDescription,
-          hsCodes: ['382499'],
-          cfsName: c.cfsName || 'MUNDRA CFS, MUNDRA PORT',
-          grantedFreeDays: 14,
-          freeDaysExpiryDate: addDaysFormatted(igm.eta, 14),
-          containers: [
-            {
-              containerNumber: c.containerNumber,
-              sizeType: c.sizeType,
-              sealNumber: c.sealNumber,
-              packagesText: c.packageCount,
-              grossWeightKg: c.grossWeightKg
-            }
-          ],
-          charges: [
-            { description: 'Destination Terminal Handling (THC)', amountINR: 14500, gstRate: 18, gstAmountINR: 2610, totalINR: 17110 },
-            { description: 'Delivery Order Issuance Fee', amountINR: 4500, gstRate: 18, gstAmountINR: 810, totalINR: 5310 },
-            { description: 'CFS De-stuffing / Terminal Pass-thru', amountINR: 16500, gstRate: 18, gstAmountINR: 2970, totalINR: 19470 }
-          ],
-          totalPayableINR: c.chargesEstimateINR || 41890,
-          upiPaymentLink: getPrimaryBankAccount(firmDetails)?.upiId
-            ? `upi://pay?pa=${encodeURIComponent(getPrimaryBankAccount(firmDetails)!.upiId!)}&pn=${encodeURIComponent(firmDetails.tradeName || firmDetails.legalName)}&am=${c.chargesEstimateINR || 41890}&tn=${c.hblNumber}`
-            : '',
-          status: 'DRAFT',
-          dispatchLogs: []
-        };
+        }) as ArrivalNoticeRecord;
+        const upiId = getPrimaryBankAccount(firmDetails)?.upiId;
+        if (upiId && newNotice.totalPayableINR > 0) {
+          newNotice.upiPaymentLink = `upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(firmDetails.tradeName || firmDetails.legalName)}&am=${newNotice.totalPayableINR}&tn=${c.hblNumber}`;
+        }
         addArrivalNotice(newNotice);
         createdCount++;
       });
@@ -224,11 +196,8 @@ export const ArrivalNoticePage: React.FC = () => {
 
   const openDispatchModal = (notice: ArrivalNoticeRecord, channel: 'Email' | 'WhatsApp') => {
     setDispatchTarget({ notice, channel });
-    setDispatchRecipient(
-      channel === 'Email'
-        ? (notice.consigneeEmail || 'imports@consignee-desk.com')
-        : (notice.consigneePhone || '+91-9825011223')
-    );
+    // The consignee's own email / phone (notice or Party Master). Never a prefilled outside address.
+    setDispatchRecipient(noticeRecipient(channel, notice, parties as any[]));
   };
 
   const handleConfirmDispatch = () => {
@@ -517,7 +486,7 @@ export const ArrivalNoticePage: React.FC = () => {
               </p>
             </div>
             <div className="flex items-center gap-2">
-              {selectedNotice.status !== 'ACKNOWLEDGED' && (
+              {canMarkAcknowledged(selectedNotice.status) && (
                 <button
                   type="button"
                   onClick={() => {

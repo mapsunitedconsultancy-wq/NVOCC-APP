@@ -31,9 +31,11 @@ import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { buildTrackingUrl } from '../../lib/tenantPrintGate';
 import { RecordMblModal } from './RecordMblModal';
+import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { formatSystemTimestamp } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
 import { reconcileMblRecord } from '../../lib/iso6346';
+import { reconciledBadgeText, summariseMblReconciliation } from '../../lib/mblReconView';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
 export const MblPage: React.FC = () => {
@@ -46,6 +48,7 @@ export const MblPage: React.FC = () => {
 
   const [isRecordModalOpen, setIsRecordModalOpen] = useState(false);
   const [reconcileMbl, setReconcileMbl] = useState<MBL | null>(null);
+  const [overrideAsk, setOverrideAsk] = useState<{ mbl: MBL; issues: string[] } | null>(null);
   const [ediMbl, setEdiMbl] = useState<MBL | null>(null);
   const [selectedMblForWa, setSelectedMblForWa] = useState<MBL | null>(null);
 
@@ -299,9 +302,7 @@ export const MblPage: React.FC = () => {
                 ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
                 : 'bg-amber-950 text-amber-300 border-amber-700'
             }`}>
-              {mbls.length > 0 && reconciledMblsCount === mbls.length
-                ? '100% RECONCILED'
-                : `${reconciledMblsCount}/${mbls.length} RECONCILED · CHECK ISSUES`}
+              {reconciledBadgeText(reconciledMblsCount, mbls.length)}
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
@@ -753,7 +754,7 @@ export const MblPage: React.FC = () => {
                   }`}>
                     <div className="font-bold">
                       {rec.isReconciled
-                        ? `100% Reconciled — Total HBL Weight ${rec.totalLinkedHblWeightKg.toLocaleString()} KG <= ${reconcileMbl.totalWeightKg.toLocaleString()} KG`
+                        ? `${summariseMblReconciliation(rec, reconcileMbl.totalWeightKg).percent}% reconciled (${summariseMblReconciliation(rec, reconcileMbl.totalWeightKg).matching}/${summariseMblReconciliation(rec, reconcileMbl.totalWeightKg).linked} linked HBLs match) — HBL weight ${rec.totalLinkedHblWeightKg.toLocaleString()} KG of ${reconcileMbl.totalWeightKg.toLocaleString()} KG`
                         : `Reconciliation Blocked (${rec.issues.length} issue${rec.issues.length === 1 ? '' : 's'})`}
                     </div>
                     {rec.issues.map((iss, i) => (
@@ -820,20 +821,8 @@ export const MblPage: React.FC = () => {
                             type="button"
                             onClick={() => {
                               if (!recModal.isReconciled) {
-                                if (currentUser?.role === 'super_admin') {
-                                  const reason = window.prompt(
-                                    `MBL ${reconcileMbl.mblNumber} has ${recModal.issues.length} reconciliation issue(s):\n- ${recModal.issues.join('\n- ')}\n\nEnter Director Override Reason (logged) to mark Originals Received, or Cancel:`
-                                  );
-                                  if (!reason || !reason.trim()) return;
-                                  updateMBL(reconcileMbl.id, { status: 'Originals Received', directorOverrideReason: reason.trim() } as any);
-                                  setReconcileMbl(null);
-                                  return;
-                                }
-                                showToast(
-                                  'error',
-                                  'Originals Received Blocked',
-                                  `${reconcileMbl.mblNumber} has ${recModal.issues.length} unresolved issue(s): ${recModal.issues[0]}`
-                                );
+                                // C11: in-app form (role checked, reason required and logged) instead of the browser prompt
+                                setOverrideAsk({ mbl: reconcileMbl, issues: recModal.issues });
                                 return;
                               }
                               updateMBL(reconcileMbl.id, { status: 'Originals Received' });
@@ -869,9 +858,9 @@ export const MblPage: React.FC = () => {
           <div className="relative w-full max-w-lg bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl p-6 space-y-4">
             <div className="flex items-center justify-between pb-3 border-b border-[#1C2D4A]">
               <div className="flex items-center gap-2">
-                <Radio className="w-5 h-5 text-sky-400 animate-pulse" />
+                <Radio className="w-5 h-5 text-sky-400" />
                 <h3 className="text-base font-bold text-[#F4EFE6]">
-                  Liner EDI 315 / 304 Telemetry Sync
+                  Carrier EDI Messages
                 </h3>
               </div>
               <button
@@ -884,27 +873,14 @@ export const MblPage: React.FC = () => {
 
             <div className="space-y-3 text-xs">
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1">
-                <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Live Carrier Handshake:</span>
-                <p className="font-mono text-[#F4EFE6]">Carrier API: <strong>{ediMbl.carrierName}</strong></p>
-                <p className="font-mono text-[#E88B2A]">MBL: {ediMbl.mblNumber} • Booking: {ediMbl.carrierBookingRef}</p>
-                <p className="text-emerald-400 font-semibold flex items-center gap-1 mt-1">
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Direct APSEZ Mundra Port Terminal Link Verified
-                </p>
+                <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Carrier:</span>
+                <p className="font-mono text-[#F4EFE6]"><strong>{ediMbl.carrierName}</strong></p>
+                <p className="font-mono text-[#E88B2A]">MBL: {ediMbl.mblNumber}{ediMbl.carrierBookingRef ? ` • Booking: ${ediMbl.carrierBookingRef}` : ''}</p>
               </div>
 
-              <div className="space-y-2 border-l-2 border-sky-500 pl-3">
-                <div>
-                  <span className="text-sky-400 font-bold block">EDI 304 — Shipping Instruction Acknowledged</span>
-                  <span className="text-[10px] text-[#A8A299]">Timestamp: {ediMbl.dateOfIssue || formatSystemTimestamp(getNow())} IST</span>
-                </div>
-                <div>
-                  <span className="text-emerald-400 font-bold block">EDI 315 — Container Gate-In Confirmed at APSEZ CT-2</span>
-                  <span className="text-[10px] text-[#A8A299]">EIR #EIR-MUN-99214 • Seal Verified</span>
-                </div>
-                <div>
-                  <span className="text-[#F4EFE6] font-bold block">EDI 310 — Ocean Manifest Draft Uploaded</span>
-                  <span className="text-[10px] text-[#A8A299]">Customs LEO Matched with ICEGATE</span>
-                </div>
+              <div className="p-4 rounded-lg border border-dashed border-[#26395A] text-center space-y-1" data-edi-empty>
+                <p className="font-semibold text-[#F4EFE6]">No EDI messages yet</p>
+                <p className="text-[11px] text-[#A8A299]">Carrier EDI is not connected. Messages from the shipping line will be listed here once it is.</p>
               </div>
             </div>
 
@@ -921,9 +897,26 @@ export const MblPage: React.FC = () => {
       )}
 
       {/* Record MBL Modal */}
-      <RecordMblModal
-        isOpen={isRecordModalOpen}
-        onClose={() => setIsRecordModalOpen(false)}
+      {isRecordModalOpen && (
+        <RecordMblModal
+          isOpen={isRecordModalOpen}
+          onClose={() => setIsRecordModalOpen(false)}
+        />
+      )}
+
+      {/* C11: Director override as an in-app form (role checked, reason logged) */}
+      <OverrideReasonDialog
+        open={!!overrideAsk}
+        title={overrideAsk ? `MBL ${overrideAsk.mbl.mblNumber} has ${overrideAsk.issues.length} reconciliation issue(s)` : ''}
+        issues={overrideAsk?.issues || []}
+        actionLabel="Mark Originals Received"
+        role={currentUser?.role}
+        onCancel={() => setOverrideAsk(null)}
+        onConfirm={reason => {
+          if (overrideAsk) updateMBL(overrideAsk.mbl.id, { status: 'Originals Received', directorOverrideReason: reason } as any);
+          setOverrideAsk(null);
+          setReconcileMbl(null);
+        }}
       />
 
       {/* WhatsApp Preview Modal for MBL */}

@@ -38,6 +38,8 @@ import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
+import { activeSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
+import { marginNeedsCheck } from '../../lib/jobMarginView';
 import {
   getTimeOfDayGreeting,
   formatFullDate,
@@ -68,6 +70,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     firmDetails,
     shipments,
     mbls,
+    hbls,
     sailings,
     invoices,
     vendorBills,
@@ -176,8 +179,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       critical: boolean;
     }> = [];
 
-    shipments
-      .filter(s => s.status !== 'cancelled' && s.status !== 'delivered' && s.status !== 'sailed' && s.status !== 'discharged')
+    // Round 11c (C8): cut-offs belong to export jobs; an import job never shows a CY / VGM / SI / Doc countdown
+    jobsWithCutoffs(shipments)
       .forEach(s => {
         const defs = [
           { cutoffType: 'CY Gate-In', raw: s.cyCutoff },
@@ -238,35 +241,15 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   })();
 
   // Top lanes: only jobs of the CURRENT calendar month (IST), same month rule as the TEU This Month card
-  const topLanes = topLanesThisMonth(shipments, invoices, vendorBills, getToday()).map(l => ({
+  const topLanes = topLanesThisMonth(shipments, invoices, vendorBills, getToday(), 20).filter(isRealLane).slice(0, 5).map(l => ({
     lane: `${getFullPortLabel(l.polName, l.polCode)} (${l.polCode}) → ${getFullPortLabel(l.podName, l.podCode)} (${l.podCode})`,
     teu: l.teu,
     revenue: l.revenue,
     trend: `${l.teu} TEU`,
   }));
 
-  // Vessel ETA Tracker derived live from shipments
-  const mundraArrivalsThisWeek = shipments
-    .filter(s => s.status !== 'cancelled' && s.status !== 'delivered')
-    .slice(0, 5)
-    .map(s => {
-      const etaDiff = s.eta ? daysBetween(getToday(), s.eta) : 99;
-      const derivedStatus =
-        s.status === 'discharged' ? 'Berthed / Discharged' :
-        etaDiff < 0 && !s.actualArrival ? 'ETA Passed' :
-        etaDiff <= 2 ? 'Approaching' : 'En Route';
-      return {
-        vessel: s.vesselName || 'TBD',
-        voyage: s.voyageNumber || '—',
-        line: s.carrierName,
-        scac: s.carrierScac,
-        berth: s.terminalBerth || s.polName,
-        eta: s.eta || '—',
-        status: derivedStatus,
-        teu: `${(s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0)} TEU`,
-        linkedJobs: s.id,
-      };
-    });
+  // Vessel ETA Tracker: import arrivals (or, when there is no import job, upcoming export sailings), sorted by date
+  const vesselTracker = buildVesselTracker(shipments, getToday());
 
   // Live Expiry Alerts derived from Insurance Policies & LCs (no demo placeholders)
   const todayIso = getToday();
@@ -281,7 +264,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           type: 'Cargo Insurance',
           title: `${p.insurer || 'Marine Policy'} #${p.policyNumber}`,
           shipmentId: p.shipmentId || 'Open Policy',
-          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago` : `in ${daysLeft}d (${p.issueDate} + 1y)`,
+          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago` : `in ${daysLeft}d (${formatDashDate(p.issueDate)} + 1y)`,
           daysLeft,
           risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
           party: linkedJob?.shipperName || p.insurer || 'Policy Holder',
@@ -297,7 +280,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           type: 'Letter of Credit (LC)',
           title: `LC #${lc.lcNumber} (${lc.issuingBank || 'Bank'})`,
           shipmentId: lc.shipmentId || 'Unlinked',
-          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago (${lc.expiryDate})` : `in ${daysLeft}d (${lc.expiryDate})`,
+          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago (${formatDashDate(lc.expiryDate)})` : `in ${daysLeft}d (${formatDashDate(lc.expiryDate)})`,
           daysLeft,
           risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
           party: linkedJob?.shipperName || lc.issuingBank || 'LC Applicant',
@@ -316,13 +299,15 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     s => validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, siCutoff: s.siCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff }).length > 0
   );
 
-  // Live Activity Summary Card
-  const last24hSummary = {
-    operationsExecuted: auditLogs.length,
+  // Live Activity Summary Card: only the last 24 hours, from real records
+  const last24hSummary = buildLast24h({
+    auditLogs,
+    invoices,
+    shipments,
+    now: getNow(),
     cutoffsMetPercent: cutoffsMetPercent(shipments),
-    invoicedCollectedINR: invoices.reduce((sum, i) => sum + (i.amountPaid || 0), 0),
-    newBookings: newBookingsToday(shipments)
-  };
+  });
+  const todaysPriority: PriorityItem[] = buildTodaysPriority({ shipments, invoices, now: getNow(), today: getToday() });
 
   // Live Operational Insights derived strictly from database records
   const aiInsights = (() => {
@@ -383,13 +368,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       canViewFinance,
       activeShipments: activeShipmentsCount,
       activeBoxes: activeBoxesCount,
-      activeSailings: sailings.filter(s => s.status !== 'CLOSED').length,
+      activeSailings: activeSailingCount(activeShipmentsList),
       openInvoices: pendingInvoices.length,
       openInvoicesTotalText: formatINR(pendingInvoicesTotal),
       revenueText: formatINR(totalRevenue),
     });
     items.push({
-      category: 'Live Fleet Telemetry',
+      category: 'Live Fleet Summary',
       badge: 'PORTFOLIO PULSE',
       title: `${activeShipmentsCount} active shipments managing ${activeBoxesCount} live containers`,
       text: pulse.text,
@@ -449,46 +434,26 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     );
   };
 
-  const getShipperHealth = (shipperName: string) => {
-    const s = shipperName.toLowerCase();
-    if (s.includes('krishna')) return { score: 98, grade: 'A+', text: 'Fast Payer' };
-    if (s.includes('saurashtra')) return { score: 86, grade: 'B+', text: 'Payment Due' };
-    if (s.includes('western')) return { score: 95, grade: 'A', text: 'Reefer Trusted' };
-    if (s.includes('kutch')) return { score: 93, grade: 'A', text: 'HAZCHEM Verified' };
-    return { score: 91, grade: 'A', text: 'Good Standing' };
-  };
-
   const getCarrierReliability = (carrierName: string) => {
     const pct = carrierOnTimePercent(shipments, carrierName);
-    return pct === null ? '— On-Time' : `${pct}% On-Time`;
+    return pct === null ? 'No data yet' : `${pct}% On-Time`;
   };
 
-  const getDocCompleteness = (shipmentId: string) => {
-    const lastChar = shipmentId.charCodeAt(shipmentId.length - 1);
-    const count = (lastChar % 2 === 0) ? 5 : 4;
-    return { count, total: 5, pct: (count / 5) * 100 };
-  };
+  const getDocCompleteness = (shipment: any) => docCompleteness(shipment, { hbls: hbls as any[], invoices: invoices as any[] });
 
-  const getProfitabilityBadge = (marginINR: number, marginPercent: number) => {
+  const getProfitabilityBadge = (pnl: { totalRevenueINR: number; marginINR: number; marginPercent: number }) => {
+    const { marginINR, marginPercent } = pnl;
+    const label = `${formatINR(marginINR)} (${marginPercent}%)`;
+    if (marginNeedsCheck(pnl)) {
+      return { label, badgeClass: 'bg-rose-950 text-rose-300 border-rose-700/60', dotClass: 'bg-rose-400', check: true };
+    }
     if (marginPercent >= 18) {
-      return {
-        label: `₹${(marginINR / 1000).toFixed(0)}k (${marginPercent}%)`,
-        badgeClass: 'bg-emerald-950 text-emerald-300 border-emerald-700/60',
-        dotClass: 'bg-emerald-400'
-      };
+      return { label, badgeClass: 'bg-emerald-950 text-emerald-300 border-emerald-700/60', dotClass: 'bg-emerald-400', check: false };
     }
     if (marginPercent >= 10) {
-      return {
-        label: `₹${(marginINR / 1000).toFixed(0)}k (${marginPercent}%)`,
-        badgeClass: 'bg-amber-950 text-amber-300 border-amber-700/60',
-        dotClass: 'bg-amber-400'
-      };
+      return { label, badgeClass: 'bg-amber-950 text-amber-300 border-amber-700/60', dotClass: 'bg-amber-400', check: false };
     }
-    return {
-      label: `₹${(marginINR / 1000).toFixed(0)}k (${marginPercent}%)`,
-      badgeClass: 'bg-rose-950 text-rose-300 border-rose-700/60',
-      dotClass: 'bg-rose-400'
-    };
+    return { label, badgeClass: 'bg-rose-950 text-rose-300 border-rose-700/60', dotClass: 'bg-rose-400', check: false };
   };
 
   return (
@@ -502,11 +467,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </h1>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5 break-words">
-            {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {(() => {
-              const parts = (firmDetails.registeredAddress || '').split(',').map(p => p.trim()).filter(Boolean);
-              const city = parts.length > 2 ? parts[parts.length - 2] : (parts[0] || 'Gandhidham');
-              return city;
-            })()}, Gujarat • {formatFullDate(liveNow)} • <span className="font-mono text-[#F4EFE6]">{formatSystemTime(liveNow, true)}</span>
+            {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {formatFullDate(liveNow)} • <span className="font-mono text-[#F4EFE6]">{formatSystemTime(liveNow, true)}</span>
           </p>
         </div>
 
@@ -530,67 +491,34 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         )}
       </div>
 
-      {/* 2. Today's Priority Strip (Item 2) */}
-      <div className="bg-[#0D1B2E] border border-amber-500/30 rounded-xl p-2.5 sm:px-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs bg-gradient-to-r from-amber-950/20 via-[#0D1B2E] to-sky-950/20">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+      {/* 2. Today's Priority: built only from real records (cut-offs within 48h, EGM due, overdue invoices) */}
+      <div data-todays-priority className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-2.5 sm:px-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/20 text-[#E88B2A] font-bold text-[11px] uppercase tracking-wider shrink-0 border border-amber-500/40">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>Today's Priority</span>
           </div>
-          <span className="text-[11px] text-[#A8A299] hidden sm:inline">• {priorityStripText((firmDetails as any).primaryPort)}</span>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
-          {/* Priority 1: Live Port Cutoff from Voyage/Shipment */}
-          {(() => {
-            const topCutoff = next3Cutoffs[0];
-            return (
-              <div
-                onClick={() => { if (topCutoff && canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam(topCutoff.shipmentId); } }}
-                className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
-              >
-                <Clock className="w-3.5 h-3.5 text-rose-400 animate-pulse shrink-0" />
-                <span className="text-[#F4EFE6] font-semibold">Port Cutoff:</span>
-                <span className="text-rose-300 font-mono font-bold">
-                  {topCutoff
-                    ? `${topCutoff.shipmentId} (${topCutoff.cutoffType} • ${topCutoff.isPast ? 'Cutoff passed' : `${topCutoff.hours}h ${topCutoff.minutes}m`})`
-                    : 'No upcoming cutoffs'}
-                </span>
-              </div>
-            );
-          })()}
-
-          {/* Priority 2: Pending LEO (Live) */}
-          <div 
-            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam('filter:active'); } }}
-            className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
-          >
-            <FileCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-            <span className="text-[#F4EFE6] font-semibold">
-              {pendingLeoShipments.length} Customs LEO Pending:
-            </span>
-            <span className="text-sky-300 font-mono">
-              {pendingLeoShipments.length > 0 ? pendingLeoShipments[0].polName || pendingLeoShipments[0].id : 'All Cleared'}
-            </span>
-          </div>
-
-          {/* Priority 3: Delayed / Behind-Voyage Alert (Live) */}
-          <div 
-            onClick={() => { if (canAccessModule(currentUser.role, 'shipments')) { setActiveView('shipments'); setViewParam(delayedShipments.length > 0 ? 'filter:delayed' : 'filter:active'); } }}
-            className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
-          >
-            <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-            <span className="text-[#F4EFE6] font-semibold">
-              {behindVoyageJobs.length > 0 ? 'Behind Voyage:' : 'Vessel Delay:'}
-            </span>
-            <span className="text-amber-300 font-mono font-bold">
-              {behindVoyageJobs.length > 0
-                ? `${behindVoyageJobs[0].id} (Voyage Sailed)`
-                : delayedShipments.length > 0
-                ? `${delayedShipments[0].vesselName || delayedShipments[0].id} (${delayedShipments.length} delayed)`
-                : 'On Schedule'}
-            </span>
-          </div>
+        <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0 flex-1 lg:justify-end">
+          {todaysPriority.length === 0 && (
+            <span data-priority-empty className="text-[#A8A299] px-2.5 py-1">Nothing urgent today</span>
+          )}
+          {todaysPriority.map((item, idx) => (
+            <div
+              key={`${item.kind}-${idx}`}
+              onClick={() => {
+                if (item.view === 'invoicing' ? canAccessModule(currentUser.role, 'invoicing') : canAccessModule(currentUser.role, 'shipments')) {
+                  setActiveView(item.view === 'egm_filing' ? 'shipments' : item.view);
+                  if (item.jobId) setViewParam(item.jobId);
+                }
+              }}
+              className="flex flex-wrap items-center gap-1.5 bg-[#16263F] hover:bg-[#1E3558] px-2.5 py-1 rounded-lg border border-[#26395A] cursor-pointer transition-colors max-w-full"
+            >
+              {item.kind === 'cutoff' ? <Clock className="w-3.5 h-3.5 text-rose-400 shrink-0" /> : item.kind === 'egm' ? <FileCheck className="w-3.5 h-3.5 text-sky-400 shrink-0" /> : <AlertTriangle className="w-3.5 h-3.5 text-amber-400 shrink-0" />}
+              <span className="text-[#F4EFE6] font-semibold">{item.text}</span>
+            </div>
+          ))}
         </div>
       </div>
 
@@ -619,10 +547,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           onClick={() => { if (canAccessModule(currentUser.role, 'container_control')) setActiveView('container_control'); }}
           className="bg-[#0F1D33] border border-teal-800/60 rounded-xl p-3 hover:border-teal-400 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-teal-950/25 min-w-0"
         >
-          <div className="flex items-center justify-between gap-1 text-teal-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 min-w-0 truncate">
+          <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-teal-300">
+            <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 whitespace-nowrap">
               <Boxes className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-              <span className="truncate">Container Control</span>
+              <span>Container Control</span>
             </span>
             <span className="text-[9px] px-1 py-0.2 rounded font-extrabold uppercase bg-teal-950 text-teal-300 border border-teal-800 shrink-0">
               LIVE
@@ -670,7 +598,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 ? (exposureINR > 0 ? `₹${exposureINR.toLocaleString('en-IN')} at risk` : '— nothing at risk')
                 : (atRiskCount > 0 ? `${atRiskCount} job(s) need attention` : '— nothing at risk')}
             </span>
-            <span className="text-[9px] text-[#A8A299]">Penal</span>
           </div>
           <p className="text-[9.5px] text-rose-300/70 mt-0.5">Click for Critical risk</p>
         </div>
@@ -690,10 +617,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               {formatINR(monthRevenue)}
             </span>
           </div>
-          <div className="mt-1 w-full bg-[#16263F] h-1.5 rounded-full overflow-hidden">
-            <div className="bg-emerald-500 h-full w-[78%] rounded-full"></div>
-          </div>
-          <p className="text-[9.5px] text-[#6E6A64] mt-0.5">Live active bookings revenue</p>
+          <p className="text-[9.5px] text-[#6E6A64] mt-1">This month's jobs</p>
         </div>
         )}
 
@@ -738,10 +662,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         </div>
       </div>
 
-      {/* 4. Middle Section: Live Shipment Feed with Enhanced Cards & Right Sidebar */}
+      {/* 4. Round 11c (E1): each column stacks its own cards, so a tall card on one side never leaves a gap on the other */}
       <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
-        {/* Left 2 Cols: Shipment Feed */}
-        <div className="xl:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col min-w-0">
+        <div data-dash-col="left" className="xl:col-span-2 flex flex-col gap-5 min-w-0">
+        <div data-dash-card="feed" className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col min-w-0">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pb-3 border-b border-[#1C2D4A]">
             <div className="flex flex-wrap items-center gap-2 min-w-0">
               <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
@@ -772,16 +696,20 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
 
           {/* Shipment Cards Grid — Full Height, Unclipped Cards */}
+          {displayedFeed.length === 0 && (
+            <p data-dash-empty="feed" className="mt-4 p-6 text-center text-xs text-[#A8A299] bg-[#16263F]/50 border border-[#1C2D4A] rounded-xl">
+              {shipments.length === 0 ? 'No data yet. Create your first booking to see live shipments here.' : 'No shipments match this filter.'}
+            </p>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-3.5">
             {displayedFeed.map(shipment => {
               // The carrier shown on the dashboard card comes from the job's MBL (the carrier's own document) when one is linked
               const mblCarrierName = mbls.find(m => m.mblNumber && m.mblNumber === shipment.mblNo)?.carrierName || shipment.carrierName;
               const carrierBadge = getCarrierBadge(mblCarrierName);
-              const shipperHealth = getShipperHealth(shipment.shipperName);
               const carrierRel = getCarrierReliability(mblCarrierName);
-              const docComp = getDocCompleteness(shipment.id);
+              const docComp = getDocCompleteness(shipment);
               const jobPnl = computeJobPnl(shipment, invoices, vendorBills);
-              const profitBadge = getProfitabilityBadge(jobPnl.marginINR, jobPnl.marginPercent);
+              const profitBadge = getProfitabilityBadge(jobPnl);
 
               // Journey Day computed strictly from actual departure (ATD) and IST getToday(); hidden if no ATD
               const journey = (() => {
@@ -849,7 +777,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       </div>
                       <div className="flex flex-wrap items-center justify-between gap-1 text-[10px] text-[#A8A299]">
                         <span className="break-words">{shipment.vesselName} ({shipment.voyageNumber})</span>
-                        <span className="font-mono shrink-0 text-[#F4EFE6]">ETA: {shipment.eta}</span>
+                        <span className="font-mono shrink-0 text-[#F4EFE6] whitespace-nowrap">ETA: {formatDashDate(shipment.eta) || 'Not set'}</span>
                       </div>
                     </div>
 
@@ -880,6 +808,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           <span className={`w-1.5 h-1.5 rounded-full shrink-0 ${profitBadge.dotClass}`}></span>
                           <span>{profitBadge.label}</span>
                         </span>
+                        {profitBadge.check && (
+                          <span data-check-margin className="text-[9px] font-bold uppercase text-rose-300">Check margin</span>
+                        )}
                       </div>
                       )}
 
@@ -902,10 +833,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                   {/* Card Bottom: Container & Operator */}
                   <div className="pt-2 border-t border-[#1C2D4A] flex flex-wrap items-center justify-between gap-1.5 text-[10px] text-[#A8A299]">
                     <span className="font-mono break-words">
-                      {shipment.containers[0]?.containerNumber || 'Container'} • {shipment.containers[0]?.equipmentType || "40'HC"}
+                      {shipment.containers[0]
+                        ? `${shipment.containers[0].containerNumber || 'Container no. pending'}${shipment.containers[0].equipmentType ? ` • ${shipment.containers[0].equipmentType}` : ''}${shipment.containers.length > 1 ? ` +${shipment.containers.length - 1}` : ''}`
+                        : 'No containers yet'}
                     </span>
                     <span className="flex items-center gap-1 font-sans shrink-0">
-                      Shipper Score: <strong className="text-emerald-400">{shipperHealth.score} ({shipperHealth.grade})</strong>
+                      {shipment.jobType}{shipment.serviceType ? ` • ${shipment.serviceType}` : ''}
                     </span>
                   </div>
                 </div>
@@ -934,9 +867,74 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </button>
           </div>
         </div>
+        {/* Round 11c (C8, E4): the tracker's title says what it lists; dates in one format; sorted by date */}
+        <div data-dash-card="vessel-tracker" className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm min-w-0">
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1C2D4A]">
+            <div>
+              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
+                <Anchor className="w-4 h-4 text-sky-400" />
+                {vesselTracker.title}
+              </h3>
+              <p className="text-[10px] text-[#A8A299]">
+                {vesselTracker.mode === 'import'
+                  ? 'Import vessels from your own jobs, nearest ETA first'
+                  : vesselTracker.mode === 'export'
+                  ? 'No import arrivals yet. Upcoming export sailings from your own jobs, nearest ETD first'
+                  : 'From your own jobs'}
+              </p>
+            </div>
+            <span className="text-[10px] text-sky-300 font-mono bg-sky-950 px-2 py-0.5 rounded border border-sky-800">
+              {vesselTracker.rows.length} {vesselTracker.rows.length === 1 ? 'Vessel' : 'Vessels'}
+            </span>
+          </div>
+
+          <div className="mt-3 overflow-x-auto">
+            <table className="w-full text-left text-xs min-w-[620px]">
+              <thead className="bg-[#16263F] text-[#A8A299] font-semibold border-b border-[#26395A]">
+                <tr>
+                  <th className="p-2.5">Vessel & Voyage</th>
+                  <th className="p-2.5">Shipping Line</th>
+                  <th className="p-2.5">{vesselTracker.dateLabel} (Port)</th>
+                  <th className="p-2.5">Status</th>
+                  <th className="p-2.5 text-right">Linked Job</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {vesselTracker.rows.length === 0 && (
+                  <tr><td colSpan={5} className="p-4 text-center text-[11px] text-[#6E6A64] font-sans">No data yet. Vessels appear here when your jobs have a vessel and an {vesselTracker.dateLabel}.</td></tr>
+                )}
+                {vesselTracker.rows.map((v, i) => (
+                  <tr key={`${v.jobId}-${i}`} className="hover:bg-[#16263F]/50 transition-colors">
+                    <td className="p-2.5 font-bold text-[#F4EFE6]">
+                      {v.vessel || 'Vessel not set'} {v.voyage && <span className="text-[#A8A299] font-normal">({v.voyage})</span>}
+                      <span className="text-[10px] text-[#6E6A64] block font-sans">{v.teu} TEU</span>
+                    </td>
+                    <td className="p-2.5 font-sans">{v.line ? getCarrierBadge(v.line) : <span className="text-[#6E6A64]">Not set</span>}</td>
+                    <td className="p-2.5 text-[#E88B2A] font-semibold whitespace-nowrap">
+                      {v.date}
+                      <span className="text-[10px] text-[#A8A299] block font-sans font-normal">{v.port || 'Port not set'}</span>
+                    </td>
+                    <td className="p-2.5 font-sans">
+                      <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#16263F] text-[#F4EFE6] border border-[#26395A] whitespace-nowrap">{v.status || 'Status not set'}</span>
+                    </td>
+                    <td className="p-2.5 text-right">
+                      <button
+                        onClick={() => { setActiveView('shipments'); setViewParam(v.jobId); }}
+                        className="font-bold text-[#E88B2A] hover:underline"
+                      >
+                        {v.jobId}
+                      </button>
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        </div>
+        </div>
 
         {/* Right Column: Quick Actions, Expanded Port Cutoffs (Item 19) & Last 24h Summary (Item 15) */}
-        <div className="space-y-4 min-w-0">
+        <div data-dash-col="right" className="flex flex-col gap-5 min-w-0">
           {/* Quick Actions Card */}
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 shadow-sm">
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider mb-2.5">
@@ -1049,7 +1047,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                     </span>
                   </div>
                   <div className="text-[11px] font-semibold text-[#F4EFE6] mt-1">
-                    {item.cutoffType}: {item.deadline}
+                    {item.cutoffType}: <span className="whitespace-nowrap">{formatDashDateTime(item.deadline)}</span>
                   </div>
                   <div className="text-[10px] text-[#A8A299] mt-0.5 flex flex-wrap items-center justify-between gap-1">
                     <span className="truncate">Vessel: {item.vessel}</span>
@@ -1067,116 +1065,34 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 <Activity className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 <span>Last 24h Operations Summary</span>
               </span>
-              <span className="px-1.5 py-0.2 rounded bg-emerald-950 text-emerald-400 font-mono text-[10px] shrink-0">
-                Active Day
+              <span className="px-1.5 py-0.5 rounded bg-[#16263F] text-[#A8A299] font-mono text-[10px] shrink-0">
+                Last 24 hours
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 text-xs">
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Ops Executed</span>
-                <span className="font-mono font-bold text-sm sm:text-base text-[#F4EFE6] break-words">{last24hSummary.operationsExecuted} Actions</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-[#F4EFE6] break-words">{last24hSummary.actions} {last24hSummary.actions === 1 ? 'Action' : 'Actions'}</span>
               </div>
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Cutoffs Met</span>
-                <span className="font-mono font-bold text-sm sm:text-base text-emerald-400 break-words">{last24hSummary.cutoffsMetPercent === null ? '—' : `${last24hSummary.cutoffsMetPercent}% On-Time`}</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-emerald-400 break-words">{last24hSummary.cutoffsMetPercent === null ? 'No data yet' : `${last24hSummary.cutoffsMetPercent}% On-Time`}</span>
               </div>
               {canViewFinance && (
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">Invoiced & Billed</span>
-                <span className="font-mono font-bold text-sm sm:text-base text-[#E88B2A] break-words">{formatINR(last24hSummary.invoicedCollectedINR)}</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-[#E88B2A] break-words block">{formatINR(last24hSummary.invoicedINR)}<span className="block text-[10px] text-[#A8A299] font-sans font-normal">{last24hSummary.invoicesRaised} {last24hSummary.invoicesRaised === 1 ? 'invoice' : 'invoices'} raised</span></span>
               </div>
               )}
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
                 <span className="text-[10px] text-[#A8A299] block">New Bookings</span>
-                <span className="font-mono font-bold text-sm sm:text-base text-sky-400 break-words">{last24hSummary.newBookings === null ? '—' : `+${last24hSummary.newBookings} Confirmed`}</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-sky-400 break-words">{last24hSummary.newBookings === 0 ? 'None yet' : `+${last24hSummary.newBookings} New`}</span>
               </div>
             </div>
           </div>
-        </div>
-      </div>
-
-      {/* 5. Middle Grid: Vessel ETA Tracker (Item 7) & Insurance/LC Expiry Alerts (Item 14) */}
-      <div className="grid grid-cols-1 xl:grid-cols-3 gap-5 items-start">
-        {/* Item 7: Vessel ETA Tracker — Arrivals This Week (2 Cols) */}
-        <div className="xl:col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm min-w-0">
-          <div className="flex flex-wrap items-center justify-between gap-2 pb-3 border-b border-[#1C2D4A]">
-            <div>
-              <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
-                <Anchor className="w-4 h-4 text-sky-400" />
-                Vessel ETA Tracker — Mundra Arrivals This Week
-              </h3>
-              <p className="text-[10px] text-[#A8A299]">
-                Real-time AIS vessel telemetry and APSEZ / MICT terminal berth allocations
-              </p>
-            </div>
-            <span className="text-[10px] text-sky-300 font-mono bg-sky-950 px-2 py-0.5 rounded border border-sky-800">
-              {mundraArrivalsThisWeek.length} {mundraArrivalsThisWeek.length === 1 ? 'Vessel' : 'Vessels'} Scheduled
-            </span>
-          </div>
-
-          <div className="mt-3 overflow-x-auto">
-            <table className="w-full text-left text-xs min-w-[650px]">
-              <thead className="bg-[#16263F] text-[#A8A299] font-semibold border-b border-[#26395A]">
-                <tr>
-                  <th className="p-2.5">Vessel & Voyage</th>
-                  <th className="p-2.5">Shipping Line</th>
-                  <th className="p-2.5">Berth / Terminal</th>
-                  <th className="p-2.5">ETA Mundra</th>
-                  <th className="p-2.5">Status</th>
-                  <th className="p-2.5 text-right">Linked Job</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                {mundraArrivalsThisWeek.length === 0 && (
-                  <tr><td colSpan={6} className="p-4 text-center text-[11px] text-[#6E6A64] font-sans">No vessels scheduled yet. They appear here when your jobs have a vessel and ETA.</td></tr>
-                )}
-                {mundraArrivalsThisWeek.map((v, i) => (
-                  <tr key={i} className="hover:bg-[#16263F]/50 transition-colors">
-                    <td className="p-2.5 font-bold text-[#F4EFE6]">
-                      {v.vessel} <span className="text-[#A8A299] font-normal">({v.voyage})</span>
-                      <span className="text-[10px] text-[#6E6A64] block font-sans">{v.teu}</span>
-                    </td>
-                    <td className="p-2.5 font-sans">
-                      {getCarrierBadge(v.line)}
-                    </td>
-                    <td className="p-2.5 font-sans text-[#F4EFE6]">
-                      {v.berth}
-                    </td>
-                    <td className="p-2.5 text-[#E88B2A] font-semibold">
-                      {v.eta}
-                    </td>
-                    <td className="p-2.5 font-sans">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold ${
-                        v.status === 'Berthed'
-                          ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                          : v.status === 'Approaching'
-                          ? 'bg-sky-950 text-sky-300 border border-sky-800'
-                          : 'bg-[#16263F] text-[#A8A299]'
-                      }`}>
-                        {v.status}
-                      </span>
-                    </td>
-                    <td className="p-2.5 text-right">
-                      <button
-                        onClick={() => {
-                          setActiveView('shipments');
-                          setViewParam(v.linkedJobs);
-                        }}
-                        className="font-bold text-[#E88B2A] hover:underline"
-                      >
-                        {v.linkedJobs}
-                      </button>
-                    </td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        </div>
-
-        {/* Item 14: Expiry Alerts for Insurance / LC on Dashboard (1 Col) */}
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm flex flex-col justify-between">
+          {/* Item 14: Expiry Alerts for Insurance / LC */}
+          <div data-dash-card="expiry" className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm">
           <div>
             <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A] mb-3">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
@@ -1199,29 +1115,28 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                         {alert.type}
                       </span>
                       <span className="font-mono text-rose-400 font-bold text-[10px]">
-                        Expires {alert.expiry}
+                        {/^Expired/.test(alert.expiry) ? alert.expiry : `Expires ${alert.expiry}`}
                       </span>
                     </div>
                     <h4 className="font-semibold text-[#F4EFE6] text-[11px] break-words">{alert.title}</h4>
                     <p className="text-[10px] text-[#A8A299] line-clamp-1">{alert.party}</p>
                     <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
                       <span className="font-mono text-[#E88B2A]">{alert.shipmentId}</span>
-                      <button
-                        onClick={() => showToast('info', 'Renewal Queued', `Extension notice prepared for ${alert.party}`)}
-                        className="px-2 py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-sky-400 hover:text-sky-300 border border-sky-700/50 font-semibold transition-colors"
-                      >
-                        Renew / Extend →
-                      </button>
+                      {alert.shipmentId && alert.shipmentId !== 'Open Policy' && alert.shipmentId !== 'Unlinked' && (
+                        <button
+                          onClick={() => { setActiveView('shipments'); setViewParam(alert.shipmentId); }}
+                          className="px-2 py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-sky-400 hover:text-sky-300 border border-sky-700/50 font-semibold transition-colors"
+                        >
+                          Open job →
+                        </button>
+                      )}
                     </div>
                   </div>
                 ))
               )}
             </div>
           </div>
-
-          <div className="mt-3 pt-2.5 border-t border-[#1C2D4A] text-center text-[10px] text-[#6E6A64]">
-            Automated compliance audits synchronized with ICEGATE & banking desk
-          </div>
+        </div>
         </div>
       </div>
 
@@ -1311,7 +1226,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
 
           <div className="space-y-2 mt-2">
-            {topShippers.length === 0 && <p className="text-[11px] text-[#6E6A64] py-2">— No shipper revenue yet.</p>}
+            {topShippers.length === 0 && <p className="text-[11px] text-[#6E6A64] py-2">No data yet. Shippers appear here after invoices are raised.</p>}
             {topShippers.map((s, idx) => (
               <div key={idx} className="space-y-0.5">
                 <div className="flex justify-between text-[11px]">
@@ -1338,12 +1253,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
           <div className="space-y-2 mt-2 text-xs">
             {topLanes.length === 0 && (
-              <p className="text-[11px] text-[#6E6A64] py-2">— No jobs created this month yet.</p>
+              <p className="text-[11px] text-[#6E6A64] py-2">No data yet. Lanes appear when jobs are created this month.</p>
             )}
             {topLanes.slice(0, 4).map((l, i) => (
               <div key={i} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-[#F4EFE6] text-[11px] truncate">{l.lane.replace('Mundra (INMUN) → ', '')}</p>
+                  <p className="font-semibold text-[#F4EFE6] text-[11px] break-words" title={l.lane}>{l.lane}</p>
                   <p className="text-[10px] text-[#A8A299]">{l.teu} TEU this month</p>
                 </div>
                 <span className="font-mono text-emerald-400 font-bold text-[10px] shrink-0">{l.trend}</span>
@@ -1354,7 +1269,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       </div>
 
       {/* 7. Bottom Section: Rotating AI Insights Cards (Item 20) */}
-      <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-5 shadow-lg bg-gradient-to-r from-[#0F1D33] via-[#132742] to-[#0F1D33] relative overflow-hidden">
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 sm:p-5 shadow-sm bg-gradient-to-r from-[#0F1D33] via-[#132742] to-[#0F1D33] relative overflow-hidden">
         {/* Subtle decorative glow */}
         <div className="absolute top-0 right-0 w-64 h-64 bg-[#E88B2A]/5 rounded-full blur-3xl pointer-events-none"></div>
 
@@ -1365,13 +1280,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </div>
             <div className="min-w-0">
               <h3 className="font-bold text-sm text-[#F4EFE6] flex flex-wrap items-center gap-2">
-                <span>MAPS Operational Intelligence</span>
-                <span className="text-[9px] font-mono px-1.5 py-0.2 rounded bg-[#E88B2A] text-[#0A1628] font-black">
-                  ACTIVE
-                </span>
+                <span>Operational Insights</span>
               </h3>
               <p className="text-[11px] text-[#A8A299]">
-                Live predictive suggestions derived from Indian port schedules, carrier tariffs, and customs telemetry
+                Notes built from your own jobs, invoices and cut-offs
               </p>
             </div>
           </div>

@@ -26,6 +26,8 @@ import {
 
 import { NotificationsCenter } from '../common/NotificationsCenter';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { buildAlerts } from '../../lib/alertsView';
+import { getToday } from '../../lib/time';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
 import { canAccessModule } from '../../utils/rbac';
 
@@ -61,6 +63,8 @@ export const Header: React.FC<HeaderProps> = ({
     universalSearch,
     setUniversalSearch,
     shipments,
+    invoices,
+    auditLogs,
     approvalRequests,
     activeView,
     viewParam,
@@ -69,6 +73,8 @@ export const Header: React.FC<HeaderProps> = ({
     logout
   } = useApp();
 
+  // The dot on the bell shows only when there is a real alert to read
+  const alertCount = buildAlerts({ shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }).length;
   const pendingApprovalsCount = approvalRequests ? approvalRequests.filter(r => r.status === 'Pending').length : 0;
 
   const [showRoleMenu, setShowRoleMenu] = useState(false);
@@ -318,7 +324,7 @@ export const Header: React.FC<HeaderProps> = ({
             title="Operational Alerts"
           >
             <Bell className="w-4 h-4" />
-            {!isNewTenantWorkspace() && <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#E88B2A] animate-pulse"></span>}
+            {alertCount > 0 && <span data-alert-dot className="absolute top-1 right-1 w-2 h-2 rounded-full bg-[#E88B2A]"></span>}
           </button>
 
           <NotificationsCenter

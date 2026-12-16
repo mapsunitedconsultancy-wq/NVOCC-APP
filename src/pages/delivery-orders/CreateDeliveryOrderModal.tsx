@@ -9,6 +9,9 @@ import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
 import { canWaiveDoGate } from '../../lib/doRelease';
 import { listImportJobs, doNumberHint } from '../../lib/doJobPicker';
+import { PortSelect } from '../../components/common/PortSelect';
+import { portLabel } from '../../lib/portList';
+import { DO_SIZE_TYPES, normaliseSizeType, containerSummary, formatWeightMt, deliverToLine, doIssueReadiness, companyDepots, type DepotOption } from '../../lib/doForm';
 
 interface CreateDeliveryOrderModalProps {
   isOpen: boolean;
@@ -16,7 +19,8 @@ interface CreateDeliveryOrderModalProps {
   preSelectedShipmentId?: string;
 }
 
-const POPULAR_CFS_LIST = [
+// Sample facilities: shown to the demo company only. Every other company uses its own CFS operators (Party Master).
+const DEMO_CFS_LIST = [
   { name: 'MUNDRA CFS, MUNDRA', address: 'Old Port Road, Near APSEZ Gate 2, Mundra, Kutch, Gujarat - 370421' },
   { name: 'APSEZ CFS, MUNDRA', address: 'Adani Ports & SEZ Terminal Area, Mundra, Kutch, Gujarat - 370421' },
   { name: 'SAURASHTRA CFS, MUNDRA', address: 'Plot No. 12/B, Baroi Road, Mundra, Kutch, Gujarat - 370421' },
@@ -25,7 +29,7 @@ const POPULAR_CFS_LIST = [
   { name: 'ACTL CFS, GANDHIDHAM', address: 'Plot 45-48, Sector 9, Gandhidham, Kutch, Gujarat - 370201' }
 ];
 
-const EMPTY_RETURN_DEPOTS = [
+const DEMO_DEPOT_LIST: DepotOption[] = [
   {
     name: 'KDPP TERMINALS',
     address: 'Samagoga Survey no.120/1,- Near Borana yash water plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421',
@@ -57,18 +61,18 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig } = useApp();
+  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
   const importJobs = listImportJobs(shipments);
-  const initialShipment = importJobs.find(s => s.id === preSelectedShipmentId) || importJobs[0];
+  // Round 11c (C2): a new DO opens empty. A job is used only when the form is opened for a specific job.
+  const initialShipment = preSelectedShipmentId ? importJobs.find(s => s.id === preSelectedShipmentId) : undefined;
 
   const [step, setStep] = useState(1);
   const [selectedShipmentId, setSelectedShipmentId] = useState(initialShipment?.id || '');
 
   const defaultDoDate = formatDateDMY(getSystemDate());
   const defaultArrivalDate = formatDateDMY(addDays(getSystemDate(), -3));
-  const defaultValidTillDate = formatDateDMY(addDays(getSystemDate(), 10));
 
   // DO Header Particulars - Point 06 Golden Import Defaults
   const [doNumber, setDoNumber] = useState(demoSample('LANDOMUN3632026', ''));
@@ -100,9 +104,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [cargoDescription, setCargoDescription] = useState(initialShipment?.cargoDescription || demoSample('ALUMINIUM SCRAP', ''));
   const [hsCode, setHsCode] = useState(initialShipment?.hsCode || demoSample('76020010', ''));
   const [packageCount, setPackageCount] = useState(demoSample('1 LOT', ''));
-  const [totalGrossWt, setTotalGrossWt] = useState(demoSample('25.730 MT', ''));
+  const [totalGrossWt, setTotalGrossWt] = useState(initialShipment ? formatWeightMt(initialShipment.grossWeight) : demoSample('25.730 MT', ''));
+  const [totalNetWt, setTotalNetWt] = useState(initialShipment ? formatWeightMt(initialShipment.netWeight) : demoSample('24.900 MT', ''));
 
   // Containers
+  // No default container type and no default valid-till date: both come from the job or from the person (C4)
   const [containers, setContainers] = useState<Array<{
     containerNumber: string;
     sealNumber: string;
@@ -110,19 +116,22 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     doValidTill: string;
     selectedForDO?: boolean;
   }>>(isNewTenantWorkspace() ? [
-    { containerNumber: '', sealNumber: '', sizeType: '40HC', doValidTill: '', selectedForDO: true }
+    { containerNumber: '', sealNumber: '', sizeType: '', doValidTill: '', selectedForDO: true }
   ] : [
     {
       containerNumber: 'MSCU6678413',
       sealNumber: 'MSK-789013',
       sizeType: '40HC',
-      doValidTill: defaultValidTillDate,
+      doValidTill: '',
       selectedForDO: true
     }
   ]);
   const [totalContainersSummary, setTotalContainersSummary] = useState(demoSample("01X40'HC", ''));
 
   // Empty Return Depot
+  // Depots and CFS facilities come from the company's own list (Party Master, type CFS Operator); the demo company also keeps its samples
+  const depotChoices = companyDepots(parties, isNewTenantWorkspace() ? [] : DEMO_DEPOT_LIST);
+  const cfsChoices = companyDepots(parties, isNewTenantWorkspace() ? [] : DEMO_CFS_LIST.map(c => ({ name: c.name, address: c.address, contact: '', email: '' })));
   const [emptyReturnDepot, setEmptyReturnDepot] = useState(demoSample('KDPP TERMINALS', ''));
   const [emptyReturnAddress, setEmptyReturnAddress] = useState(
     demoSample('Samagoga Survey no.120/1,- Near Borana yash water plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421', '')
@@ -136,50 +145,51 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [paymentCleared, setPaymentCleared] = useState(false);
   const [gateBlockReason, setGateBlockReason] = useState<string | null>(null);
 
-  // Sync when shipment is selected
+  // Sync when shipment is selected: everything comes from the job's own record; nothing is invented (C4)
   const handleSelectShipment = (shipmentId: string) => {
     setSelectedShipmentId(shipmentId);
     const s = importJobs.find(item => item.id === shipmentId);
     if (!s) return;
 
-    setBlNumber(s.hblNo || s.mblNo || `LC${s.polCode || 'MUN'}${s.podCode || 'HAM'}2600${Math.floor(100 + Math.random()*900)}`);
-    setVesselVoyage(`${s.vesselName} / '${s.voyageNumber}`);
-    setLoadPort(getFullPortLabel(s.polName, s.polCode).toUpperCase());
+    setBlNumber(s.hblNo || s.mblNo || '');
+    setVesselVoyage(s.vesselName ? `${s.vesselName}${s.voyageNumber ? ` / '${s.voyageNumber}` : ''}`.toUpperCase() : '');
+    setLoadPort(s.originPortName ? s.originPortName.toUpperCase() : getFullPortLabel(s.polName, s.polCode).toUpperCase());
     setDischargePort(getFullPortLabel(s.podName, s.podCode).toUpperCase());
-    setFinalPlaceOfDelivery(getFullPortLabel(s.placeOfDelivery || s.podName, s.podCode || 'MUNDRA').toUpperCase());
-    setConsigneeName(s.consigneeName.toUpperCase());
-    setConsigneeAddress(s.consigneeAddress);
-    setDeliverToParty(`UNIQUE SPEDITORER PVT LTD or bearer ${s.consigneeName.toUpperCase()}`);
-    setCargoDescription(s.cargoDescription.toUpperCase());
-    setHsCode(s.hsCode || demoSample('76020010', ''));
-    setTotalGrossWt(`${(s.grossWeight / 1000).toFixed(3)} MT`);
+    setFinalPlaceOfDelivery(getFullPortLabel(s.placeOfDelivery || s.podName, s.podCode).toUpperCase());
+    if (s.eta) setArrivalDate(String(s.eta));
+    if (s.cfsName) setCfsName(String(s.cfsName).toUpperCase());
+    setConsigneeName((s.consigneeName || '').toUpperCase());
+    setConsigneeAddress(s.consigneeAddress || '');
+    setDeliverToParty(deliverToLine('', (s.consigneeName || '').toUpperCase()));
+    setCargoDescription((s.cargoDescription || '').toUpperCase());
+    setHsCode(s.hsCode || '');
+    setPackageCount(s.packagesCount ? `${s.packagesCount}${s.packageType ? ` ${String(s.packageType).toUpperCase()}` : ''}` : '');
+    // Net and gross are two separate figures from the job (MT, 3 decimals)
+    setTotalGrossWt(formatWeightMt(s.grossWeight));
+    setTotalNetWt(formatWeightMt(s.netWeight));
 
     if (s.containers && s.containers.length > 0) {
-      setContainers(
-        s.containers.map(c => ({
-          containerNumber: c.containerNumber,
-          sealNumber: c.sealNumber,
-          sizeType: c.equipmentType || '20GP',
-          doValidTill: defaultValidTillDate
-        }))
-      );
-      setTotalContainersSummary(
-        s.containers.length === 1 
-          ? `01X${s.containers[0].equipmentType.includes('40') ? '40\'HC' : '20\''}`
-          : `${String(s.containers.length).padStart(2, '0')}XCONTAINERS`
-      );
+      const rows = s.containers.map(c => ({
+        containerNumber: c.containerNumber,
+        sealNumber: c.sealNumber,
+        // the container type of the job, never a default
+        sizeType: normaliseSizeType(c.equipmentType),
+        doValidTill: ''
+      }));
+      setContainers(rows);
+      setTotalContainersSummary(containerSummary(rows));
     }
   };
 
   const handleCfsChange = (name: string) => {
     setCfsName(name);
-    const found = POPULAR_CFS_LIST.find(c => c.name === name);
+    const found = cfsChoices.find(c => c.name === name);
     if (found) setCfsAddress(found.address);
   };
 
   const handleEmptyDepotChange = (name: string) => {
     setEmptyReturnDepot(name);
-    const found = EMPTY_RETURN_DEPOTS.find(d => d.name === name);
+    const found = depotChoices.find(d => d.name === name);
     if (found) {
       setEmptyReturnAddress(found.address);
       setEmptyReturnContact(found.contact);
@@ -188,16 +198,10 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   };
 
   const addContainerRow = () => {
-    const nextCntr = isNewTenantWorkspace() ? '' : `MSKU${Math.floor(2000000 + Math.random() * 8000000)}`;
-    const nextSeal = isNewTenantWorkspace() ? '' : String(Math.floor(1100000 + Math.random() * 900000));
+    // A new row is blank: no made-up container, seal, type or valid-till date
     setContainers(prev => [
       ...prev,
-      {
-        containerNumber: nextCntr,
-        sealNumber: nextSeal,
-        sizeType: '20GP',
-        doValidTill: defaultValidTillDate
-      }
+      { containerNumber: '', sealNumber: '', sizeType: '', doValidTill: '' }
     ]);
   };
 
@@ -271,7 +275,24 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     setContainers(prev => prev.filter((_, i) => i !== idx));
   };
 
+  // Round 11c (C5): "Issue & Generate DO" is available only when the form is complete AND the release gates pass
+  // (HBL surrendered / telex released, invoices paid) or a Finance / Super Admin waiver has been logged.
+  const issueReadiness = doIssueReadiness({
+    jobSelected: Boolean(selectedShipmentId && importJobs.some(j => j.id === selectedShipmentId)),
+    blNumber,
+    vesselVoyage,
+    consigneeName,
+    dischargePort,
+    containers,
+    hblGateCleared,
+    paymentGateCleared,
+  });
+
   const handleIssueDO = () => {
+    if (!issueReadiness.formComplete) {
+      showToast('error', 'Delivery Order Incomplete', `Still needed: ${issueReadiness.missing.filter(m => !m.startsWith('Gate')).join(', ')}.`);
+      return;
+    }
     // Point 06 DO Compliance Gate 1: HBL Surrender Check
     if (!hblGateCleared) {
       const err = `DO Gate Violation: House Bill of Lading ${blNumber} has NOT been surrendered or telex-released. DO release is legally blocked to protect cargo title.`;
@@ -295,8 +316,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       id: `do-${Date.now()}`,
       doNumber: finalDoNumber,
       doDate,
-      shipmentId: selectedShipmentId || demoSample('MAPS-IMP-260163', ''),
-      mblNumber: initialShipment?.mblNo || demoSample('MSKUSOH2600091', ''),
+      shipmentId: selectedShipmentId,
+      mblNumber: importJobs.find(j => j.id === selectedShipmentId)?.mblNo || '',
       blNumber,
       blDate,
       vesselVoyage,
@@ -315,14 +336,15 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       hsCode,
       packageCount,
       totalGrossWt,
+      totalNetWt,
       containers,
-      totalContainersSummary: totalContainersSummary || `${String(containers.length).padStart(2, '0')}X40'HC`,
+      totalContainersSummary: totalContainersSummary || containerSummary(containers),
       emptyReturnDepot,
       emptyReturnAddress,
       emptyReturnContact,
       emptyReturnEmail,
       status: 'Issued',
-      validTillDate: containers[0]?.doValidTill || defaultValidTillDate,
+      validTillDate: containers.find(c => c.doValidTill)?.doValidTill || '',
       paymentCleared: true,
       securityDepositINR
     };
@@ -340,7 +362,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       isOpen={isOpen}
       onClose={onClose}
       title="Create & Issue Delivery Order (DO)"
-      subtitle="Full Indian NVOCC Combined Transport Format — Mundra / Kandla Gateway"
+      subtitle="Full Indian NVOCC Combined Transport Format"
       maxWidth="xl"
     >
       <div className="space-y-4">
@@ -357,7 +379,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   setHblSurrenderStatus('Pending');
                   setPaymentCleared(false);
                   setGateBlockReason(null);
-                  showToast('info', 'Test State Set', 'Gates reset to PENDING (attempt DO issue to verify block).');
+                  showToast('info', 'Gates Reset', 'Both release gates are back to pending.');
                 }}
                 className="text-[10px] px-2 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-800 hover:bg-rose-900"
               >
@@ -487,7 +509,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                 onChange={e => handleSelectShipment(e.target.value)}
                 className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] font-semibold max-w-xs focus:outline-none focus:border-[#E88B2A]"
               >
-                {importJobs.length === 0 && <option value="">No import jobs yet</option>}
+                <option value="">{importJobs.length === 0 ? 'No import jobs yet' : '— Select an import job —'}</option>
                 {importJobs.map(s => (
                   <option key={s.id} value={s.id}>
                     {s.id} — {s.consigneeName} ({getPortDisplayName(s.podName, s.podCode)})
@@ -506,6 +528,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
                   placeholder={doHint}
                 />
+                <span className="block text-[10px] text-[#A8A299] mt-0.5">Leave blank to use the next number in your series ({doHint}).</span>
               </div>
 
               <div>
@@ -515,7 +538,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={doDate}
                   onChange={e => setDoDate(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder={defaultDoDate}
+                  placeholder="DD-MM-YYYY"
                 />
               </div>
 
@@ -541,7 +564,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={blNumber}
                   onChange={e => setBlNumber(e.target.value.toUpperCase())}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="LCSOHMUNSOH2600163"
+                  placeholder="B/L number"
                 />
               </div>
 
@@ -552,7 +575,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={blDate}
                   onChange={e => setBlDate(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder={blDate}
+                  placeholder="DD-MM-YYYY"
                 />
               </div>
             </div>
@@ -565,7 +588,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={vesselVoyage}
                   onChange={e => setVesselVoyage(e.target.value.toUpperCase())}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="EUPHORIA / 'E603WMUN"
+                  placeholder="Vessel / voyage"
                 />
               </div>
 
@@ -576,18 +599,17 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={arrivalDate}
                   onChange={e => setArrivalDate(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder={defaultArrivalDate}
+                  placeholder="DD-MM-YYYY"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#A8A299] mb-1">Port of Loading (POL)</label>
-                <input
-                  type="text"
+                <PortSelect
                   value={loadPort}
-                  onChange={e => setLoadPort(e.target.value.toUpperCase())}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="SOHAR"
+                  onChange={pt => setLoadPort(portLabel(pt).toUpperCase())}
+                  excludeCountries={['IN']}
+                  ariaLabel="Port of loading"
                 />
               </div>
             </div>
@@ -595,23 +617,22 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
                 <label className="block text-xs font-semibold text-[#A8A299] mb-1">Discharge Port (POD)</label>
-                <input
-                  type="text"
+                <PortSelect
                   value={dischargePort}
-                  onChange={e => setDischargePort(e.target.value.toUpperCase())}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="MUNDRA"
+                  onChange={pt => setDischargePort(portLabel(pt).toUpperCase())}
+                  countries={['IN']}
+                  kinds={['Seaport']}
+                  ariaLabel="Discharge port"
                 />
               </div>
 
               <div>
                 <label className="block text-xs font-semibold text-[#A8A299] mb-1">Final Place of Delivery</label>
-                <input
-                  type="text"
+                <PortSelect
                   value={finalPlaceOfDelivery}
-                  onChange={e => setFinalPlaceOfDelivery(e.target.value.toUpperCase())}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="MUNDRA"
+                  onChange={pt => setFinalPlaceOfDelivery(portLabel(pt).toUpperCase())}
+                  countries={['IN']}
+                  ariaLabel="Final place of delivery"
                 />
               </div>
             </div>
@@ -633,7 +654,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                     onChange={e => handleCfsChange(e.target.value)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
                   >
-                    {POPULAR_CFS_LIST.map(c => (
+                    <option value="">{cfsChoices.length === 0 ? 'Add CFS operators in Party Master (or type below)' : 'Select CFS facility…'}</option>
+                    {cfsName && !cfsChoices.some(c => c.name === cfsName) && <option value={cfsName}>{cfsName}</option>}
+                    {cfsChoices.map(c => (
                       <option key={c.name} value={c.name}>{c.name}</option>
                     ))}
                   </select>
@@ -658,7 +681,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={consigneeName}
                   onChange={e => setConsigneeName(e.target.value.toUpperCase())}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="ANANTA METAL RECYCLING PRIVATE LIMITED"
+                  placeholder="Consignee name"
                 />
               </div>
 
@@ -669,7 +692,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={notifyParty}
                   onChange={e => setNotifyParty(e.target.value.toUpperCase())}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="SAME AS CONSIGNEE"
+                  placeholder="Same as consignee"
                 />
               </div>
             </div>
@@ -681,7 +704,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                 value={consigneeAddress}
                 onChange={e => setConsigneeAddress(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                placeholder="SURVEY NO. 112, 114 AND 115, PLOT NO. 5, PORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM ROAD..."
+                placeholder="Consignee address"
               />
             </div>
 
@@ -694,7 +717,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                 value={deliverToParty}
                 onChange={e => setDeliverToParty(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-semibold text-[#E88B2A] focus:border-[#E88B2A] focus:outline-none"
-                placeholder="UNIQUE SPEDITORER PVT LTD or bearer ANANTA METAL RECYCLING PRIVATE LIMITED"
+                placeholder="CHA / transporter / bearer"
               />
             </div>
 
@@ -706,7 +729,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={cargoDescription}
                   onChange={e => setCargoDescription(e.target.value.toUpperCase())}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="ALUMINIUM SCRAP"
+                  placeholder="Cargo description"
                 />
               </div>
 
@@ -717,19 +740,30 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={hsCode}
                   onChange={e => setHsCode(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="76020010"
+                  placeholder="HS code"
                 />
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#A8A299] mb-1">Total Gross Weight</label>
-                <input
-                  type="text"
-                  value={totalGrossWt}
-                  onChange={e => setTotalGrossWt(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="25.730 MT"
-                />
+                <label className="block text-xs font-semibold text-[#A8A299] mb-1">Total Gross / Net Weight</label>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <input
+                    type="text"
+                    value={totalGrossWt}
+                    onChange={e => setTotalGrossWt(e.target.value)}
+                    aria-label="Total gross weight"
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-2 text-xs font-mono font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
+                    placeholder="Gross, e.g. 25.730 MT"
+                  />
+                  <input
+                    type="text"
+                    value={totalNetWt}
+                    onChange={e => setTotalNetWt(e.target.value)}
+                    aria-label="Total net weight"
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
+                    placeholder="Net, e.g. 24.900 MT"
+                  />
+                </div>
               </div>
             </div>
           </div>
@@ -787,20 +821,24 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                         <td className="p-2">
                           <select
                             value={c.sizeType}
-                            onChange={e => updateContainerRow(idx, 'sizeType', e.target.value)}
+                            onChange={e => {
+                              updateContainerRow(idx, 'sizeType', e.target.value);
+                              setTotalContainersSummary(containerSummary(containers.map((r, i) => (i === idx ? { ...r, sizeType: e.target.value } : r))));
+                            }}
                             className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] w-full"
                           >
-                            <option value="20GP">20GP (20' Standard Dry)</option>
-                            <option value="40GP">40GP (40' Standard Dry)</option>
-                            <option value="40HC">40HC (40' High Cube)</option>
-                            <option value="20RF">20RF (20' Reefer)</option>
-                            <option value="40RF">40RF (40' Reefer)</option>
+                            <option value="">Select type…</option>
+                            {c.sizeType && !(DO_SIZE_TYPES as readonly string[]).includes(c.sizeType) && <option value={c.sizeType}>{c.sizeType}</option>}
+                            {DO_SIZE_TYPES.map(t => (
+                              <option key={t} value={t}>{t}</option>
+                            ))}
                           </select>
                         </td>
                         <td className="p-2">
                           <input
                             type="text"
                             value={c.doValidTill}
+                            placeholder="DD-MM-YYYY"
                             onChange={e => updateContainerRow(idx, 'doValidTill', e.target.value)}
                             className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-xs text-amber-400 font-bold w-full"
                           />
@@ -833,7 +871,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   value={totalContainersSummary}
                   onChange={e => setTotalContainersSummary(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
-                  placeholder="01X20'"
+                  placeholder="Auto from the container rows"
                 />
               </div>
 
@@ -846,8 +884,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                   onChange={e => handleEmptyDepotChange(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-semibold focus:border-[#E88B2A] focus:outline-none"
                 >
-                  <option value="">Select empty return depot…</option>
-                  {EMPTY_RETURN_DEPOTS.map(d => (
+                  <option value="">{depotChoices.length === 0 ? 'Add CFS operators in Party Master (or type below)' : 'Select empty return depot…'}</option>
+                  {emptyReturnDepot && !depotChoices.some(d => d.name === emptyReturnDepot) && <option value={emptyReturnDepot}>{emptyReturnDepot}</option>}
+                  {depotChoices.map(d => (
                     <option key={d.name} value={d.name}>{d.name}</option>
                   ))}
                 </select>
@@ -856,10 +895,35 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
 
             <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-3 space-y-2 text-xs">
               <label className="font-bold text-[#F4EFE6] block">Empty Container Return Address & Contact:</label>
-              <p className="text-[11px] text-[#A8A299] leading-relaxed">{emptyReturnAddress}</p>
-              <div className="flex items-center gap-4 text-[11px] font-mono text-[#E88B2A]">
-                <span>CONT: {emptyReturnContact}</span>
-                <span>MAIL ID: {emptyReturnEmail}</span>
+              <input
+                type="text"
+                value={emptyReturnDepot}
+                onChange={e => setEmptyReturnDepot(e.target.value.toUpperCase())}
+                placeholder="Depot name"
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
+              />
+              <textarea
+                rows={2}
+                value={emptyReturnAddress}
+                onChange={e => setEmptyReturnAddress(e.target.value)}
+                placeholder="Depot address"
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
+              />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <input
+                  type="text"
+                  value={emptyReturnContact}
+                  onChange={e => setEmptyReturnContact(e.target.value)}
+                  placeholder="Contact number"
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#E88B2A] focus:border-[#E88B2A] focus:outline-none"
+                />
+                <input
+                  type="text"
+                  value={emptyReturnEmail}
+                  onChange={e => setEmptyReturnEmail(e.target.value)}
+                  placeholder="Mail ID"
+                  className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs font-mono text-[#E88B2A] focus:border-[#E88B2A] focus:outline-none"
+                />
               </div>
             </div>
 
@@ -868,7 +932,8 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                 <label className="block text-xs font-semibold text-[#A8A299] mb-1">Security Deposit / Detention Bond (₹)</label>
                 <input
                   type="number"
-                  value={securityDepositINR}
+                  value={securityDepositINR || ''}
+                  placeholder="Amount, if any"
                   onChange={e => setSecurityDepositINR(Number(e.target.value))}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
                 />
@@ -887,6 +952,13 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                 />
               </div>
             </div>
+          </div>
+        )}
+
+        {step === 3 && !issueReadiness.canIssue && (
+          <div className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[11px] text-[#A8A299]" data-do-missing>
+            <span className="font-semibold text-[#F4EFE6]">Before the DO can be issued:</span>{' '}
+            {issueReadiness.missing.join(' · ')}
           </div>
         )}
 
@@ -927,7 +999,14 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               <button
                 type="button"
                 onClick={handleIssueDO}
-                className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] text-xs font-bold transition-colors shadow-md shadow-[#E88B2A]/20"
+                disabled={!issueReadiness.canIssue}
+                aria-disabled={!issueReadiness.canIssue}
+                title={issueReadiness.canIssue ? 'Issue the Delivery Order and open the PDF' : `Not ready: ${issueReadiness.missing.join('; ')}`}
+                className={`flex items-center gap-1.5 px-5 py-2 rounded-lg text-xs font-bold transition-colors ${
+                  issueReadiness.canIssue
+                    ? 'bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] shadow-md shadow-[#E88B2A]/20'
+                    : 'bg-[#26395A] text-[#7A8599] cursor-not-allowed opacity-70'
+                }`}
               >
                 <FileCheck className="w-4 h-4" />
                 <span>Issue & Generate DO (PDF)</span>

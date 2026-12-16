@@ -1,12 +1,14 @@
 import React, { useState } from 'react';
-import { portThroughput, voyageRangeLabel } from '../../lib/dashboardMetrics';
+import { portThroughput } from '../../lib/dashboardMetrics';
+import { activeTimelineJobs, buildTimeline } from '../../lib/timelineView';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ShipmentStatus } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, getShipmentStatusBadge } from '../../utils/formatters';
+import { shipmentDeleteBlockReason } from '../../lib/shipmentDelete';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getActiveTelemetry } from '../../lib/jobPnl';
-import { getVoyageDateFlags } from '../../lib/time';
+import { getToday, getVoyageDateFlags } from '../../lib/time';
 import {
   Ship,
   Plus,
@@ -40,7 +42,8 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   onOpenNewShipment,
   onSelectShipment
 }) => {
-  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam } = useApp();
+  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations } = useApp();
+  const deleteContext = { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations };
   const { activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
   const portRows = portThroughput(shipments);
 
@@ -121,7 +124,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `MAPS_Shipments_Export_${Date.now()}.csv`);
+    link.setAttribute('download', `Shipments_Export_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -410,15 +413,20 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          {currentUser.role === 'super_admin' && (
-                            <button
-                              onClick={() => deleteShipment(shipment.id)}
-                              className="p-1 rounded hover:bg-rose-950 text-[#6E6A64] hover:text-rose-400 shrink-0"
-                              title="Delete (Super Admin)"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          )}
+                          {currentUser.role === 'super_admin' && (() => {
+                            const blockReason = shipmentDeleteBlockReason({ id: shipment.id }, deleteContext);
+                            return (
+                              <button
+                                disabled={Boolean(blockReason)}
+                                data-delete-blocked={blockReason ? 'true' : undefined}
+                                onClick={() => { if (!blockReason) deleteShipment(shipment.id); }}
+                                className="p-1 rounded hover:bg-rose-950 text-[#6E6A64] hover:text-rose-400 shrink-0 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#6E6A64]"
+                                title={blockReason || 'Delete (Super Admin)'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })()}
                           <button
                             onClick={() => onSelectShipment(shipment.id)}
                             className="p-1 rounded hover:bg-[#1D3251] text-[#A8A299] hover:text-[#F4EFE6] shrink-0"
@@ -499,43 +507,58 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         </div>
       )}
 
-      {/* 5. VIEW MODE 3: TIMELINE GANTT */}
-      {viewMode === 'timeline' && (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs">
-          <div className="pb-2 border-b border-[#1C2D4A] flex justify-between items-center">
-            <span className="font-bold text-sm text-[#F4EFE6]">
-              Voyage Lifecycle Gantt Tracker{voyageRangeLabel(filteredShipments.slice(0, 8)) ? ` (${voyageRangeLabel(filteredShipments.slice(0, 8))})` : ''}
-            </span>
-            <span className="text-[10px] text-[#A8A299]">X-Axis: Days in transit</span>
-          </div>
+      {/* 5. VIEW MODE 3: TIMELINE (ETD to ETA of every open job) */}
+      {viewMode === 'timeline' && (() => {
+        const timeline = buildTimeline(filteredShipments, getToday());
+        const barOf = (id: string) => timeline.bars.find(b => b.jobId === id);
+        const openJobs = activeTimelineJobs(filteredShipments);
+        // same order as the bars: by ETD
+        const ordered = timeline.bars.map(b => openJobs.find(j => j.id === b.jobId)).filter((j): j is Shipment => Boolean(j));
+        return (
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 text-xs" data-register-timeline>
+            <div className="pb-2 border-b border-[#1C2D4A] flex flex-wrap gap-1 justify-between items-center">
+              <span className="font-bold text-sm text-[#F4EFE6]">
+                {timeline.title}{timeline.rangeLabel ? ` (${timeline.rangeLabel})` : ''}
+              </span>
+              <span className="text-[10px] text-[#A8A299]">Each bar runs from ETD to ETA. The line is today.</span>
+            </div>
 
-          <div className="space-y-3">
-            {filteredShipments.length === 0 && <p className="text-[#6E6A64]">No data yet</p>}
-            {filteredShipments.slice(0, 8).map(s => (
-              <div key={s.id} onClick={() => onSelectShipment(s.id)} className="cursor-pointer group">
-                <div className="flex justify-between items-center mb-1 text-[11px]">
-                  <span className="font-mono font-bold text-[#E88B2A] group-hover:underline">
-                    {s.id} • {s.shipperName} → {s.podName}
-                  </span>
-                  <span className="text-[#A8A299]">Vessel: {s.vesselName} ({s.statusLabel})</span>
-                </div>
-                <div className="w-full bg-[#16263F] h-4 rounded-full overflow-hidden flex items-center p-0.5">
-                  <div
-                    style={{ width: s.status === 'delivered' ? '100%' : s.status === 'on_vessel' ? '65%' : s.status === 'loaded' ? '35%' : '15%' }}
-                    className={`h-full rounded-full transition-all ${
-                      s.status === 'delivered'
-                        ? 'bg-emerald-500'
-                        : s.status === 'delayed'
-                        ? 'bg-rose-500'
-                        : 'bg-[#E88B2A]'
-                    }`}
-                  ></div>
-                </div>
-              </div>
-            ))}
+            <div className="space-y-3">
+              {ordered.length === 0 && <p className="text-[#6E6A64]">No data yet</p>}
+              {ordered.map(s => {
+                const bar = barOf(s.id);
+                return (
+                  <div key={s.id} onClick={() => onSelectShipment(s.id)} className="cursor-pointer group" data-timeline-job={s.id}>
+                    <div className="flex flex-wrap justify-between items-center gap-x-3 mb-1 text-[11px]">
+                      <span className="font-mono font-bold text-[#E88B2A] group-hover:underline">
+                        {s.id} • {s.shipperName || 'Shipper not set'}{s.podName ? ` → ${s.podName}` : ''}
+                      </span>
+                      <span className="text-[#A8A299]">
+                        {s.vesselName ? `Vessel: ${s.vesselName}` : 'Vessel not set'} · {getShipmentStatusBadge(s.status).label}
+                      </span>
+                    </div>
+                    <div className="relative w-full bg-[#16263F] h-4 rounded-full overflow-hidden">
+                      {bar && bar.startPct !== null && bar.widthPct !== null ? (
+                        <div
+                          style={{ left: `${bar.startPct}%`, width: `${bar.widthPct}%` }}
+                          className={`absolute top-0.5 bottom-0.5 rounded-full ${s.status === 'delayed' ? 'bg-rose-500' : 'bg-[#E88B2A]'}`}
+                        />
+                      ) : null}
+                      {timeline.todayPct !== null && (
+                        <div style={{ left: `${timeline.todayPct}%` }} className="absolute top-0 bottom-0 w-px bg-sky-300/80" />
+                      )}
+                    </div>
+                    <div className="flex justify-between mt-0.5 text-[10px] text-[#A8A299]">
+                      <span className="whitespace-nowrap">{bar && bar.etd ? `ETD ${bar.etd}` : 'ETD not set'}</span>
+                      <span className="whitespace-nowrap">{bar && bar.eta ? `ETA ${bar.eta}` : 'ETA not set'}</span>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {/* 6. VIEW MODE 4: PORT MAP */}
       {viewMode === 'map' && (

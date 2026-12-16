@@ -172,7 +172,7 @@ export const CustomerPortalPage: React.FC = () => {
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Active Shipments</span>
           <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1">{activeCount}</p>
-          <p className="text-[10px] text-emerald-400 mt-0.5">In transit or at Mundra Port</p>
+          <p className="text-[10px] text-emerald-400 mt-0.5">Jobs not yet delivered</p>
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Delivered (YTD)</span>
@@ -441,7 +441,7 @@ export const CustomerPortalPage: React.FC = () => {
             </div>
             <div className="flex justify-center gap-2">
               <a
-                href={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(firmDetails?.legalName || 'MAPS NVOCC')}&am=${Math.round(upiPayInvoice.balanceDue)}&cu=INR&tn=${encodeURIComponent(upiPayInvoice.invoiceNumber)}`}
+                href={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(firmDetails?.legalName || firmDetails?.tradeName || '')}&am=${Math.round(upiPayInvoice.balanceDue)}&cu=INR&tn=${encodeURIComponent(upiPayInvoice.invoiceNumber)}`}
                 onClick={() => showToast('info', 'UPI App Intent Triggered', `Payment intent opened for ${upiPayInvoice.invoiceNumber}.`)}
                 className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold"
               >

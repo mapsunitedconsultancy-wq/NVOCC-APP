@@ -1,6 +1,6 @@
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { buildCargoManifestRows, validateCargoManifestExport } from '../../utils/sailingGenerators';
+import { buildCargoManifestRows, cargoBlockSectionStatus, validateCargoManifestExport } from '../../utils/sailingGenerators';
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { buildCargoManifestXlsxSpec } from '../../utils/sailingGenerators';
@@ -73,6 +73,18 @@ export const CargoManifestPage: React.FC = () => {
       });
     });
     return keys;
+  }, [rows]);
+
+  // One B/L = one group: its details (vessel, ports, parties) are shown once, then one line per container
+  const blGroups = useMemo(() => {
+    const spans: number[] = [];
+    rows.forEach((r, i) => {
+      if (i > 0 && rows[i - 1].blNumber === r.blNumber) { spans.push(0); return; }
+      let n = 1;
+      while (i + n < rows.length && rows[i + n].blNumber === r.blNumber) n++;
+      spans.push(n);
+    });
+    return spans;
   }, [rows]);
 
   const validation = activeSailing
@@ -327,12 +339,16 @@ export const CargoManifestPage: React.FC = () => {
                 const meta = rowKeys[idx];
                 const isOverridden = meta ? Boolean(overrides[meta.key]) : false;
                 return (
-                  <tr key={idx} className="hover:bg-[#16263F]/50 transition-colors">
-                    <td className="p-2.5 font-mono whitespace-nowrap">{r.vslVoy}</td>
-                    <td className="p-2.5 font-mono font-bold text-[#F4EFE6] whitespace-nowrap">{r.blNumber}</td>
-                    <td className="p-2.5 font-mono font-bold text-sky-400">{r.polLocode}</td>
-                    <td className="p-2.5 font-mono">{r.podName}</td>
-                    <td className="p-2.5 font-mono text-amber-300">{r.fpodName}</td>
+                  <tr key={idx} className="hover:bg-[#16263F]/50 transition-colors" data-manifest-row={r.blNumber}>
+                    {blGroups[idx] > 0 && (
+                      <>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 font-mono whitespace-nowrap border-r border-[#1C2D4A]">{r.vslVoy}</td>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 font-mono font-bold text-[#F4EFE6] whitespace-nowrap border-r border-[#1C2D4A]" data-bl-group-head>{r.blNumber}</td>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 font-mono font-bold text-sky-400 border-r border-[#1C2D4A]">{r.polLocode}</td>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 font-mono border-r border-[#1C2D4A]">{r.podName}</td>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 font-mono text-amber-300 border-r border-[#1C2D4A]">{r.fpodName}</td>
+                      </>
+                    )}
                     <td className="p-2.5 font-mono font-bold text-[#E88B2A] whitespace-nowrap">{r.containerNo}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.containerSize}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.sealNumber}</td>
@@ -344,6 +360,20 @@ export const CargoManifestPage: React.FC = () => {
                         <pre className="whitespace-pre-wrap font-mono text-[10px] leading-snug bg-[#0A1628] border border-[#26395A] rounded p-2 text-[#F4EFE6]">
                           {r.cargoDescriptionBlock}
                         </pre>
+                        {(() => {
+                          const h = linkedHbls.find(x => x.hblNumber === r.blNumber);
+                          const c = h?.containers?.find(x => x.containerNumber === r.containerNo);
+                          if (!h || !c) return null;
+                          const st = cargoBlockSectionStatus(h, c);
+                          return (
+                            <span
+                              data-sections-status
+                              className={`inline-block text-[10px] font-sans font-semibold ${st.missing.length === 0 ? 'text-emerald-400' : 'text-amber-300'}`}
+                            >
+                              {st.present.length}/9 sections{st.missing.length > 0 ? `, missing: ${st.missing.join(', ')}` : ''}
+                            </span>
+                          );
+                        })()}
                         {meta && isSuperAdmin && (
                           <button
                             type="button"
@@ -369,9 +399,13 @@ export const CargoManifestPage: React.FC = () => {
                     </td>
                     <td className="p-2.5 font-mono text-[10px]">{r.usesOfProduct}</td>
                     <td className="p-2.5 font-mono text-[10px]">{r.usedInIndustry}</td>
-                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.shipperBlock}</td>
-                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.consigneeBlock}</td>
-                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug text-teal-200">{r.notifyBlock}</td>
+                    {blGroups[idx] > 0 && (
+                      <>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 whitespace-pre-line text-[10px] leading-snug border-l border-[#1C2D4A]">{r.shipperBlock}</td>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.consigneeBlock}</td>
+                        <td rowSpan={blGroups[idx]} className="p-2.5 whitespace-pre-line text-[10px] leading-snug text-teal-200">{r.notifyBlock}</td>
+                      </>
+                    )}
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.unNumber || '—'}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.imdgClass || '—'}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.packingGroup || '—'}</td>

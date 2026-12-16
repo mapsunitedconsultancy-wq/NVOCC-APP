@@ -2,6 +2,8 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
+import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
+import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
 import {
@@ -60,6 +62,11 @@ export const ShippingInstructionsPage: React.FC = () => {
   const [newSenderName, setNewSenderName] = useState('');
   const [newSenderContact, setNewSenderContact] = useState('');
   const [newRawText, setNewRawText] = useState('');
+  // Round 11c (C7): a typed SI form (no paste needed) and the booking an SI is linked to.
+  const [newMode, setNewMode] = useState<'paste' | 'typed'>('paste');
+  const [newShipmentId, setNewShipmentId] = useState('');
+  const [typedSi, setTypedSi] = useState<TypedSiInput>(blankTypedSi());
+  const exportBookings = (shipments as any[]).filter(sh => !sh.deleted_at && sh.jobType !== 'Import');
 
   // Filtered SIs
   const filteredSis = shippingInstructions.filter(si => {
@@ -92,7 +99,7 @@ export const ShippingInstructionsPage: React.FC = () => {
     return { parsedData, report };
   };
 
-  const handleSimulateGeminiParse = (si: ShippingInstruction) => {
+  const handleRerunExtraction = (si: ShippingInstruction) => {
     const { parsedData, report } = runStrictSiExtraction(si.rawContent || '');
     const confidence = report.overallConfidence;
     const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
@@ -233,30 +240,52 @@ export const ShippingInstructionsPage: React.FC = () => {
   };
 
   const handleSaveManualSi = () => {
-    if (!newSenderName || !newRawText) {
-      showToast('error', 'Missing Information', 'Please provide sender name and SI content.');
+    if (!newSenderName.trim()) {
+      showToast('error', 'Missing Information', 'Please provide the sender name.');
       return;
     }
-    const { parsedData, report } = runStrictSiExtraction(newRawText);
     const id = 'si-' + Date.now();
-    const newSi: ShippingInstruction = {
+    const seq = String(shippingInstructions.length + 1).padStart(3, '0');
+    const base = {
       id,
-      siNumber: `SI-${newChannel.toUpperCase().slice(0, 2)}-${new Date().getFullYear()}-${String(shippingInstructions.length + 1).padStart(3, '0')}`,
+      siNumber: `SI-${newChannel.toUpperCase().slice(0, 2)}-${new Date().getFullYear()}-${seq}`,
       channel: newChannel,
-      senderName: newSenderName,
+      senderName: newSenderName.trim(),
       senderContact: newSenderContact || '',
       receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-      status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
-      rawContent: newRawText,
-      parsingConfidence: report.overallConfidence,
-      parsedData
+      matchedShipmentId: newShipmentId || undefined,
     };
-    setExtractionReport(prev => ({ ...prev, [id]: report }));
+    let newSi: ShippingInstruction;
+    if (newMode === 'typed') {
+      const problems = typedSiProblems(typedSi);
+      if (problems.length > 0) {
+        showToast('error', 'Missing Information', `Please fill: ${problems.join(', ')}.`);
+        return;
+      }
+      const built = buildTypedSi(typedSi);
+      newSi = { ...base, status: 'Parsed', rawContent: built.rawContent, parsingConfidence: 100, parsedData: built.parsedData } as ShippingInstruction;
+    } else {
+      if (!newRawText.trim()) {
+        showToast('error', 'Missing Information', 'Please paste the SI content, or switch to "Type the SI".');
+        return;
+      }
+      const { parsedData, report } = runStrictSiExtraction(newRawText);
+      newSi = {
+        ...base,
+        status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
+        rawContent: newRawText,
+        parsingConfidence: report.overallConfidence,
+        parsedData,
+      } as ShippingInstruction;
+      setExtractionReport(prev => ({ ...prev, [id]: report }));
+    }
     addShippingInstruction(newSi);
     setShowNewSiModal(false);
     setNewSenderName('');
     setNewSenderContact('');
     setNewRawText('');
+    setNewShipmentId('');
+    setTypedSi(blankTypedSi());
     setSelectedSi(newSi);
   };
 
@@ -274,7 +303,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 Shipping Instructions (SI) Inbox &amp; AI Parser
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Multi-Channel SI Intake (AiSensy WhatsApp &bull; Customer Portal &bull; Email) &bull; Gemini Entity Extraction &bull; 1-Click HBL Draft
+                Multi-Channel SI Intake (WhatsApp &bull; Customer Portal &bull; Email) &bull; Field Extraction from the Original Text &bull; 1-Click HBL Draft
               </p>
             </div>
           </div>
@@ -314,7 +343,7 @@ export const ShippingInstructionsPage: React.FC = () => {
           <span className="text-2xl font-black text-emerald-400 font-mono">
             {shippingInstructions.filter(s => s.channel === 'WhatsApp').length}
           </span>
-          <span className="text-[11px] text-emerald-300/80 block mt-1">AiSensy Webhook sync</span>
+          <span className="text-[11px] text-emerald-300/80 block mt-1">Logged from each intake channel</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -410,13 +439,32 @@ export const ShippingInstructionsPage: React.FC = () => {
                 </div>
               </div>
 
-              <div className="mt-4 pt-3 border-t border-[#1C2D4A] flex justify-between items-center text-xs text-[#A8A299]">
+              <div className="mt-4 pt-3 border-t border-[#1C2D4A] text-xs text-[#A8A299]">
+                <label className="block text-[10px] uppercase font-bold mb-1">Linked booking</label>
+                <select
+                  aria-label="Linked booking"
+                  value={selectedSi.matchedShipmentId || ''}
+                  onChange={e => {
+                    const v = e.target.value || undefined;
+                    setSelectedSi({ ...selectedSi, matchedShipmentId: v });
+                    updateShippingInstruction(selectedSi.id, { matchedShipmentId: v });
+                  }}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="">{exportBookings.length === 0 ? '— No bookings yet —' : '— Not linked to a booking —'}</option>
+                  {exportBookings.map((sh: any) => (
+                    <option key={sh.id} value={sh.id}>{sh.referenceNo || sh.id}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="mt-3 pt-3 border-t border-[#1C2D4A] flex justify-between items-center text-xs text-[#A8A299]">
                 <span>Channel: <strong>{selectedSi.channel}</strong></span>
                 <button
-                  onClick={() => handleSimulateGeminiParse(selectedSi)}
+                  onClick={() => handleRerunExtraction(selectedSi)}
                   className="flex items-center gap-1 text-[#E88B2A] hover:underline font-semibold"
                 >
-                  <span>Re-run Gemini AI Extraction</span>
+                  <span>Re-run field extraction</span>
                 </button>
               </div>
             </div>
@@ -747,7 +795,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                     onChange={e => setNewChannel(e.target.value as any)}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                   >
-                    <option value="WhatsApp">WhatsApp (AiSensy Webhook)</option>
+                    <option value="WhatsApp">WhatsApp</option>
                     <option value="Portal">Customer Portal</option>
                     <option value="Email">Email SMTP</option>
                   </select>
@@ -756,7 +804,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   <label className="text-[#A8A299] block mb-1">Sender Name / Company:</label>
                   <input
                     type="text"
-                    placeholder="e.g. Saurashtra Minerals"
+                    placeholder="Sender / company name"
                     value={newSenderName}
                     onChange={e => setNewSenderName(e.target.value)}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
@@ -768,7 +816,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 <label className="text-[#A8A299] block mb-1">Contact Phone / Email:</label>
                 <input
                   type="text"
-                  placeholder="e.g. +91 98250 12345 or exports@company.com"
+                  placeholder="Phone or email of the sender"
                   value={newSenderContact}
                   onChange={e => setNewSenderContact(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
@@ -776,15 +824,68 @@ export const ShippingInstructionsPage: React.FC = () => {
               </div>
 
               <div>
-                <label className="text-[#A8A299] block mb-1">Shipping Instruction Text / Body:</label>
-                <textarea
-                  rows={6}
-                  placeholder="Paste shipper message with containers, marks, weights..."
-                  value={newRawText}
-                  onChange={e => setNewRawText(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                />
+                <label className="text-[#A8A299] block mb-1">Link to booking (optional):</label>
+                <select
+                  aria-label="Link this SI to a booking"
+                  value={newShipmentId}
+                  onChange={e => setNewShipmentId(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="">{exportBookings.length === 0 ? '— No bookings yet —' : '— Select the booking —'}</option>
+                  {exportBookings.map((sh: any) => (
+                    <option key={sh.id} value={sh.id}>{sh.referenceNo || sh.id}{sh.bookingNo ? ` · ${sh.bookingNo}` : ''}{sh.shipperName ? ` · ${sh.shipperName}` : ''}</option>
+                  ))}
+                </select>
               </div>
+
+              <div className="flex gap-2" role="tablist" aria-label="How to enter the SI">
+                <button type="button" onClick={() => setNewMode('paste')} className={`px-3 py-1.5 rounded-lg font-semibold border ${newMode === 'paste' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'}`}>Paste text</button>
+                <button type="button" onClick={() => setNewMode('typed')} className={`px-3 py-1.5 rounded-lg font-semibold border ${newMode === 'typed' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'}`}>Type the SI</button>
+              </div>
+
+              {newMode === 'paste' ? (
+                <div>
+                  <label className="text-[#A8A299] block mb-1">Shipping Instruction Text / Body:</label>
+                  <textarea
+                    rows={6}
+                    placeholder="Paste shipper message with containers, marks, weights..."
+                    value={newRawText}
+                    onChange={e => setNewRawText(e.target.value)}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                  />
+                </div>
+              ) : (
+                <div data-si-typed-form className="grid grid-cols-2 gap-3">
+                  {([
+                    ['shipperName', 'Shipper / Exporter *'],
+                    ['consigneeName', 'Consignee *'],
+                    ['cargoDescription', 'Cargo description'],
+                    ['hsCode', 'HS code'],
+                    ['packageCount', 'Package count (e.g. 2,400 BAGS)'],
+                    ['grossWeightKg', 'Gross weight (KG)'],
+                    ['equipmentSummary', "Equipment (e.g. 2 x 20'GP)"],
+                    ['vesselVoyage', 'Vessel / Voyage'],
+                  ] as Array<[keyof TypedSiInput, string]>).map(([key, label]) => (
+                    <div key={key}>
+                      <label className="text-[#A8A299] block mb-1">{label}</label>
+                      <input
+                        type={key === 'grossWeightKg' ? 'number' : 'text'}
+                        value={String((typedSi as any)[key] ?? '')}
+                        onChange={e => setTypedSi(prev => ({ ...prev, [key]: e.target.value }))}
+                        className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                      />
+                    </div>
+                  ))}
+                  <div>
+                    <label className="text-[#A8A299] block mb-1">Port of loading *</label>
+                    <PortSelect ariaLabel="SI port of loading" value={typedSi.pol} onChange={pt => setTypedSi(prev => ({ ...prev, pol: pt.name }))} onClear={() => setTypedSi(prev => ({ ...prev, pol: '' }))} />
+                  </div>
+                  <div>
+                    <label className="text-[#A8A299] block mb-1">Port of discharge *</label>
+                    <PortSelect ariaLabel="SI port of discharge" value={typedSi.pod} onChange={pt => setTypedSi(prev => ({ ...prev, pod: pt.name }))} onClear={() => setTypedSi(prev => ({ ...prev, pod: '' }))} />
+                  </div>
+                </div>
+              )}
             </div>
 
             <div className="flex justify-end gap-2 pt-2">
@@ -798,7 +899,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                 onClick={handleSaveManualSi}
                 className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
               >
-                Save &amp; Parse with AI
+                {newMode === 'typed' ? 'Save SI' : 'Save & Extract Fields'}
               </button>
             </div>
           </div>

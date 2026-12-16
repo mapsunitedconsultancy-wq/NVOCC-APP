@@ -108,6 +108,8 @@ export interface VgmDeclaration {
   dunnageWeightKg: number;
   tareWeightKg: number;
   vgmWeightKg: number;
+  /** Method 1: the weighed total as read from the weighbridge (this is the declared VGM). */
+  weighbridgeReadingKg?: number;
   maxGrossKg: number;
   varianceWarning?: string;
   weighbridgeName?: string;
@@ -251,6 +253,10 @@ export interface ChargeItem {
 export interface Shipment {
   id: string; // MAPS-240342
   referenceNo: string;
+  /** Set when a Delivery Order is issued for this (import) job. */
+  doNumber?: string;
+  doStatus?: 'Issued';
+  doIssuedAt?: string;
   bookingNo: string;
   mblNo?: string;
   hblNo?: string;
@@ -295,6 +301,9 @@ export interface Shipment {
   placeOfReceipt: string;
   polCode: string; // INMUN
   polName: string; // Mundra, India
+  /** Import jobs: the overseas port the cargo loaded at (last foreign port). Printed in IGM Box 5. */
+  originPortCode?: string;
+  originPortName?: string;
   viaPort?: string;
   podCode: string; // AEKLF (Transhipment or Discharge Port)
   podName: string; // Khor Fakkan, UAE
@@ -485,6 +494,8 @@ export interface MBL {
   carrierName: string;
   carrierScac?: string;
   carrierBookingRef: string;
+  /** The booking (job) this MBL is linked to. */
+  shipmentId?: string;
   vesselVoyage: string;
   pol: string;
   pod: string;
@@ -775,7 +786,7 @@ export interface CommunicationMessage {
   subject?: string;
   body: string;
   timestamp: string;
-  status: 'Sent' | 'Delivered' | 'Read' | 'Failed';
+  status: 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Not sent';
   attachments?: string[];
 }
 
@@ -806,6 +817,7 @@ export interface DeliveryOrderItem {
   hsCode: string; // 76020010
   packageCount: string; // 1 LOT
   totalGrossWt: string; // 25.730 MT
+  totalNetWt?: string; // 24.900 MT
   containers: {
     containerNumber: string;
     sealNumber: string;

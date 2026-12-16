@@ -1,3 +1,6 @@
+import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
+import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
+import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
@@ -64,11 +67,28 @@ import { buildSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSe
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
-  fetchWorkspaceSnapshotFromSupabase,
-  saveWorkspaceSnapshotToSupabase,
+  fetchAuditEvents,
+  insertAuditEvents,
+  loadWorkspaceState,
+  saveWorkspaceStateChecked,
   syncPartyToSupabase,
-  writeAuditLogToSupabase,
+  WorkspaceSnapshot,
 } from '../services/supabaseSyncService';
+import { getAllPorts, registerCompanyPorts, validateNewPort, type NewPortInput, type PortEntry } from '../lib/portList';
+import {
+  WorkspaceSyncTracker,
+  auditItemToRow,
+  auditRowToItem,
+  buildWorkspacePayload,
+  dequeueAuditRows,
+  enqueueAuditRows,
+  mergeAuditRows,
+  newAuditEventId,
+  workspaceSignature,
+  STALE_SAVE_MESSAGE,
+  STALE_SAVE_TITLE,
+  type AuditEventRow,
+} from '../lib/workspaceSync';
 import {
   EgmFiling,
   IgmRecord,
@@ -231,6 +251,10 @@ interface AppContextType {
   approveUserRequest: (requestId: string, password: string) => Promise<UserAdminResult>;
   /** Super Admin: reject a pending USER_REQUEST with a reason. */
   rejectUserRequest: (requestId: string, reason: string) => void;
+  /** Ports, ICDs and CFS this company added itself (Settings > Ports). They appear in every port picker. */
+  customPorts: PortEntry[];
+  addCustomPort: (input: NewPortInput) => { ok: boolean; error?: string };
+  removeCustomPort: (id: string) => void;
   chargeMaster: ChargeMasterItem[];
   addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
   updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => void;
@@ -319,7 +343,7 @@ interface AppContextType {
   sendMessage: (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => void;
 
   auditLogs: AuditLogItem[];
-  addAuditLog: (action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string) => void;
+  addAuditLog: (action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string, eventId?: string) => void;
 
   // Toasts
   toasts: ToastMessage[];
@@ -546,6 +570,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { localStorage.setItem('maps_charge_master_v1', JSON.stringify(chargeMaster)); } catch {}
   }, [chargeMaster]);
+
+  // Ports, ICDs and CFS this company added itself (Settings > Ports). Kept per company, saved with the workspace.
+  const [customPorts, setCustomPorts] = useState<PortEntry[]>(() => {
+    try {
+      const raw = localStorage.getItem('maps_custom_ports');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
+  registerCompanyPorts(customPorts);
+  useEffect(() => {
+    try { localStorage.setItem('maps_custom_ports', JSON.stringify(customPorts)); } catch {}
+  }, [customPorts]);
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const savedUser = localStorage.getItem('maps_current_user');
     if (savedUser) {
@@ -685,10 +722,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return parts.join(' | ') || undefined;
   };
 
-  const addAuditLog = useCallback((action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string) => {
+  // Round 11c: load / save of the company workspace. The functions are filled in further down, once all the lists exist.
+  const loadLatestWorkspaceRef = useRef<(reason: 'load' | 'stale') => Promise<boolean>>(async () => false);
+  const loadAuditLogRef = useRef<() => Promise<void>>(async () => {});
+
+  // Round 11c: the audit log has its own insert-only table (tenant_audit_events). Rows that could not be stored yet
+  // (offline, session expired) wait in this browser's retry list and are sent again; they are never dropped.
+  const auditPendingRef = useRef<AuditEventRow[]>((() => {
+    try { return JSON.parse(localStorage.getItem('maps_audit_pending') || '[]'); } catch { return []; }
+  })());
+  const auditFlushingRef = useRef(false);
+  const savePendingAudit = () => {
+    try { localStorage.setItem('maps_audit_pending', JSON.stringify(auditPendingRef.current)); } catch {}
+  };
+  const flushPendingAudit = useCallback(async () => {
+    if (!isSupabaseConfigured || auditFlushingRef.current) return;
+    const owner = getStoredWorkspaceOwner();
+    const batch = auditPendingRef.current.filter(r => r.tenant_id === owner).slice(0, 200);
+    if (batch.length === 0) return;
+    auditFlushingRef.current = true;
+    try {
+      const saved = await insertAuditEvents(batch);
+      if (saved.length > 0) {
+        auditPendingRef.current = dequeueAuditRows(auditPendingRef.current, saved);
+        savePendingAudit();
+      }
+    } finally {
+      auditFlushingRef.current = false;
+    }
+  }, []);
+
+  /** The single way an audit row is recorded: shown now, and sent to the audit table (retried until stored). */
+  const appendAuditItem = useCallback((item: AuditLogItem, who?: { userId?: string; userRole?: string }) => {
+    setAuditLogs(prev => (prev.some(l => l.id === item.id) ? prev : [item, ...prev]));
+    if (!isSupabaseConfigured) return;
+    const row = auditItemToRow(item, {
+      tenantId: getStoredWorkspaceOwner(),
+      userId: who?.userId ?? currentUser?.id,
+      userRole: who?.userRole ?? currentUser?.role,
+    });
+    auditPendingRef.current = enqueueAuditRows(auditPendingRef.current, [row]);
+    savePendingAudit();
+    flushPendingAudit().catch(() => {});
+  }, [currentUser?.id, currentUser?.role, flushPendingAudit]);
+
+  const addAuditLog = useCallback((action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string, eventId?: string) => {
     const formatted = formatSystemTimestamp();
     const item: AuditLogItem = {
-      id: 'aud-' + Date.now() + '-' + Math.random().toString(36).slice(2, 5),
+      id: eventId || newAuditEventId(),
       timestamp: formatted,
       user: currentUser?.name || 'System User',
       action,
@@ -698,20 +779,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       oldValue,
       newValue,
     };
-    setAuditLogs(prev => [item, ...prev]);
-    writeAuditLogToSupabase({
-      tenantId: resolveTenantKey(firmDetailsRef.current as any),
-      userId: currentUser?.id,
-      userName: item.user,
-      userRole: currentUser?.role,
-      module,
-      entityId,
-      action,
-      details,
-      oldValue,
-      newValue,
-    }).catch(() => {});
-  }, [currentUser?.name, currentUser?.id, currentUser?.role]);
+    appendAuditItem(item, { userId: currentUser?.id, userRole: currentUser?.role });
+  }, [currentUser?.name, currentUser?.id, currentUser?.role, appendAuditItem]);
 
   // A new tenant's team list starts with only the owner who signed up (never the demo staff)
   useEffect(() => {
@@ -1030,6 +1099,40 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setChargeMaster(prev => prev.filter(c => c.id !== id));
     addAuditLog('Deleted Charge Code', 'Charge Master', existing?.code || id, 'Removed charge head from Charge Master', snapshotForAudit(existing), 'deleted');
     showToast('warning', 'Charge Head Removed', 'Deleted from Charge Master.');
+  };
+
+  const addCustomPort = (input: NewPortInput): { ok: boolean; error?: string } => {
+    if (currentUser.role !== 'super_admin') {
+      addAuditLog('Blocked Add Port', 'Ports', input?.name || '(blank)', `${currentUser.name} (${currentUser.role}) tried to add a port. Only a Super Admin can.`);
+      showToast('error', 'Not Allowed', 'Only a Super Admin can add a port, ICD or CFS.');
+      return { ok: false, error: 'Only a Super Admin can add a port, ICD or CFS.' };
+    }
+    const res = validateNewPort(input, getAllPorts(customPorts));
+    if (!res.ok || !res.port) {
+      showToast('error', 'Check the port', res.error || 'The port could not be added.');
+      return { ok: false, error: res.error };
+    }
+    setCustomPorts(prev => [res.port!, ...prev]);
+    addAuditLog('Added Port', 'Ports', res.port.code || res.port.name, `${currentUser.name} added ${res.port.kind} "${res.port.name}" (${res.port.country})${res.port.code ? ` with UN/LOCODE ${res.port.code}` : ' without a UN/LOCODE'}`);
+    showToast('success', 'Port Added', `${res.port.name} now appears in every port picker.`);
+    return { ok: true };
+  };
+
+  const removeCustomPort = (id: string) => {
+    const existing = customPorts.find(p => p.id === id);
+    if (!existing) return;
+    if (currentUser.role !== 'super_admin') {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can remove a port.');
+      return;
+    }
+    const used = shipments.some(sh => [sh.polCode, sh.podCode, sh.fpodCode].some(c => c && c === existing.code) || [sh.polName, sh.podName].some(n => n && String(n).toLowerCase().includes(existing.name.toLowerCase())));
+    if (used) {
+      showToast('error', 'Port In Use', `${existing.name} is used by a job, so it cannot be removed.`);
+      return;
+    }
+    setCustomPorts(prev => prev.filter(p => p.id !== id));
+    addAuditLog('Removed Port', 'Ports', existing.code || existing.name, `${currentUser.name} removed ${existing.kind} "${existing.name}" from the company's own port list`);
+    showToast('warning', 'Port Removed', `${existing.name} removed from the company's own list.`);
   };
 
   // Company Seal state (persisted in localStorage and linked to user/firm)
@@ -1497,42 +1600,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             })
             .catch(() => {});
 
-          // Hydrate persisted multi-module workspace snapshot from Supabase when present
-          fetchWorkspaceSnapshotFromSupabase(OWNER_AT_MOUNT)
-            .then((rawSnap) => {
-              if (!isMounted || !rawSnap || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
-              // A new company never loads built-in demo records, even if some were saved into its row earlier
-              const snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? rawSnap : stripDemoRecordsFromSnapshot(rawSnap);
-              if (Array.isArray(snap.shipments) && snap.shipments.length > 0) setShipments(snap.shipments);
-              if (Array.isArray(snap.hbls) && snap.hbls.length > 0) setHbls(snap.hbls);
-              if (Array.isArray(snap.mbls) && snap.mbls.length > 0) setMbls(snap.mbls);
-              if (Array.isArray(snap.invoices) && snap.invoices.length > 0) setInvoices(backfillInvoicesList(snap.invoices));
-              if (Array.isArray(snap.vendorBills) && snap.vendorBills.length > 0) setVendorBills(snap.vendorBills);
-              if (Array.isArray(snap.salesQuotations) && snap.salesQuotations.length > 0) setSalesQuotations(snap.salesQuotations);
-              if (Array.isArray(snap.parties) && snap.parties.length > 0) setParties(snap.parties);
-              if (Array.isArray(snap.managedContainers) && snap.managedContainers.length > 0) setManagedContainers(snap.managedContainers);
-              if (Array.isArray(snap.vgmDeclarations) && snap.vgmDeclarations.length > 0) setVgmDeclarations(snap.vgmDeclarations);
-              if (Array.isArray(snap.dgShipments) && snap.dgShipments.length > 0) setDgShipments(snap.dgShipments);
-              if (Array.isArray(snap.chaJobs) && snap.chaJobs.length > 0) setChaJobs(snap.chaJobs);
-              if (Array.isArray(snap.igmRecords) && snap.igmRecords.length > 0) setIgmRecords(snap.igmRecords);
-              if (Array.isArray(snap.shippingInstructions) && snap.shippingInstructions.length > 0) setShippingInstructions(snap.shippingInstructions);
-              if (Array.isArray(snap.deliveryOrders) && snap.deliveryOrders.length > 0) setDeliveryOrders(snap.deliveryOrders);
-              if (Array.isArray(snap.arrivalNotices) && snap.arrivalNotices.length > 0) setArrivalNotices(snap.arrivalNotices);
-              if (Array.isArray(snap.approvalRequests)) setApprovalRequests(snap.approvalRequests);
-              if (Array.isArray(snap.auditLogs) && snap.auditLogs.length > 0) setAuditLogs(snap.auditLogs);
-              if (Array.isArray(snap.sailings) && snap.sailings.length > 0) setSailings(snap.sailings);
-              if (Array.isArray(snap.documents) && snap.documents.length > 0) setDocuments(snap.documents);
-              if (Array.isArray(snap.chargeMaster) && snap.chargeMaster.length > 0) setChargeMaster(snap.chargeMaster);
-              if (snap.numberingConfig) {
-                setNumberingConfig(prev => {
-                  const merged = { ...prev, ...snap.numberingConfig };
-                  return NEW_TENANT
-                    ? normalizeNumberingForNewCompany(merged, derivePrefixFromName(firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName), readPrefixUserSet())
-                    : merged;
-                });
-              }
-            })
-            .catch(() => {});
+          // Load the latest saved company workspace (and its version) and the audit log. Nothing is written here.
+          loadLatestWorkspaceRef.current('load').catch(() => {});
+          loadAuditLogRef.current().catch(() => {});
         } else {
           clearAuthenticatedSession();
         }
@@ -1868,6 +1938,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addDeliveryOrder = (doItem: DeliveryOrderItem): boolean => {
     if (!guardDoRelease(doItem, undefined)) return false;
     setDeliveryOrders(prev => [doItem, ...prev]);
+    // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
+    if (doItem.shipmentId) {
+      setShipments(prev => prev.map(sh => sh.id === doItem.shipmentId
+        ? { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString() }
+        : sh));
+    }
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
     showToast('success', `DO ${doItem.doNumber} Issued`, 'Delivery Order ready for CFS release.');
     return true;
@@ -2353,6 +2429,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteShipment = (id: string) => {
     const existing = shipments.find(s => s.id === id);
+    const blockReason = shipmentDeleteBlockReason({ id }, { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations });
+    if (blockReason) {
+      showToast('error', `Shipment ${id} Not Deleted`, blockReason);
+      return;
+    }
     setShipments(prev => prev.filter(s => s.id !== id));
     addAuditLog('Deleted Shipment', 'Shipments', id, `Removed shipment from active registry`, snapshotForAudit(existing), 'deleted');
     showToast('warning', `Shipment ${id} Deleted`, 'Shipment record deleted.');
@@ -2397,7 +2478,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setMbls(prev => applyHblParent(prev, hbl.hblNumber, hbl.mblNumber));
     // update linked shipment's hblNo if not set
     if (hbl.shipmentId) {
-      updateShipment(hbl.shipmentId, { hblNo: hbl.hblNumber });
+      // The free days written on the HBL are the free days of the job (Container Control, DO and arrival notice read the job)
+      const hblFree = Number(hbl.freeDaysQty);
+      updateShipment(hbl.shipmentId, { hblNo: hbl.hblNumber, ...(hblFree > 0 ? { freeDaysQty: hblFree } : {}) });
     }
     // BRD2: warn (does not block) when another open HBL has the same shipper, weight, vessel and MBL
     const twin = findDuplicateOpenHbl(hbl, hbls);
@@ -2436,6 +2519,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const diff = formatAuditDiff(existing as any, updates as any);
     setHbls(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
+    if (existing?.shipmentId && Number(updates.freeDaysQty) > 0) {
+      updateShipment(existing.shipmentId, { freeDaysQty: Number(updates.freeDaysQty) });
+    }
     // MBL2: if the parent MBL changed, move this HBL between the MBLs' lists
     if (existing && updates.mblNumber !== undefined && updates.mblNumber !== existing.mblNumber) {
       setMbls(prev => applyHblParent(prev, existing.hblNumber, updates.mblNumber || ''));
@@ -2460,6 +2546,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
     // MBL2: an MBL with a listed issue (carrier vs vessel, POD, weight ...) needs a Director's logged reason
+    // C11: a second MBL with the same number is refused and the warning names the number (it used to merge silently)
+    const dupMbl = findDuplicateMbl(mbls, mbl.mblNumber, mbl.id);
+    if (dupMbl) {
+      showToast('error', `Duplicate MBL ${String(mbl.mblNumber).toUpperCase()}`, duplicateMblMessage(mbl.mblNumber, dupMbl));
+      addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: MBL number ${mbl.mblNumber} already recorded`);
+      return;
+    }
     const alreadySaved = mbls.some(m => m.id === mbl.id || m.mblNumber === mbl.mblNumber);
     if (!alreadySaved) {
       const rec = reconcileMblRecord(mbl, hbls, mbls);
@@ -2648,7 +2741,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         tdsDeductedINR: meta?.tdsDeductedINR || 0,
       } : inv));
       setCommunications(prev => [result.thankYouMessage, ...prev]);
-      setAuditLogs(prev => [result.auditLog, ...prev]);
+      appendAuditItem(result.auditLog);
       showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}.`);
     } else {
       setInvoices(prev => prev.map(inv => {
@@ -2792,7 +2885,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       entityId: invoice.invoiceNumber,
       details: actions.join(' | ')
     };
-    setAuditLogs(prev => [audit, ...prev]);
+    appendAuditItem(audit);
     const autoResult: AutomationResult = {
       chainName: 'Invoice Creation Chain',
       triggeredAt: timestamp,
@@ -2825,7 +2918,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (result.createdCommunications) {
       setCommunications(prev => [...result.createdCommunications!, ...prev]);
     }
-    setAuditLogs(prev => [result.auditLog, ...prev]);
+    appendAuditItem(result.auditLog);
     setAutomationHistory(prev => [result, ...prev]);
     showToast('success', `HBL ${hbl.hblNumber} Issued!`, 'Original watermark applied, WhatsApp dispatch queued, tracking link live.');
   };
@@ -2876,7 +2969,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       entityId: vesselName,
       details: result.actions.join(' | ')
     };
-    setAuditLogs(prev => [audit, ...prev]);
+    appendAuditItem(audit);
     setAutomationHistory(prev => [
       {
         chainName: 'Vessel Delay Cascade Chain',
@@ -3101,6 +3194,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { success: false, linkedShipments };
     }
 
+    const blockReason = partyArchiveBlockReason(partyLinkCounts(target, [], invoices, vendorBills));
+    if (blockReason) {
+      showToast('error', 'Cannot Archive Party', blockReason.replace('Cannot archive: ', '') + '. Cancel or reassign them first.');
+      return { success: false, linkedShipments };
+    }
+
     const deletedAt = new Date().toISOString();
     setParties(prev => prev.map(p => (p.id === id ? { ...p, deleted_at: deletedAt } : p)));
 
@@ -3255,6 +3354,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addIgmRecord = (record: IgmRecord) => {
     if (blockBadContainers(record, 'Import manifest')) return;
     setIgmRecords(prev => [record, ...prev]);
+    addAuditLog('Uploaded Inward Manifest (IGM)', 'IGM', record.vesselVoyage || record.id, `IGM added for ${record.vesselVoyage || 'vessel'} with ${record.hblCount} HBL(s)`);
     showToast('success', 'Inward Manifest Added', `${record.vesselVoyage} added with ${record.hblCount} HBLs.`);
   };
 
@@ -3348,6 +3448,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addShippingInstruction = (si: ShippingInstruction) => {
     const autoParsed = hydrateAndAutoParseSi(si);
     setShippingInstructions(prev => [autoParsed, ...prev]);
+    addAuditLog('Ingested Shipping Instruction', 'SI', autoParsed.id, `SI received via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% auto-parsed)`);
     showToast('success', 'Shipping Instruction Received', `Logged via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% auto-parsed)`);
   };
 
@@ -3509,6 +3610,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addSalesQuotation = (q: SalesQuotation) => {
     const cleanQ = ensureQuoteValidity(q);
     setSalesQuotations(prev => [cleanQ, ...prev]);
+    addAuditLog('Created Quote', 'Quotes', cleanQ.quoteNumber, `Quote ${cleanQ.quoteNumber} created for ${cleanQ.customerName}`);
     showToast('success', 'Quote Added to Pipeline', `${cleanQ.quoteNumber} created for ${cleanQ.customerName}`);
   };
 
@@ -3742,7 +3844,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       const roster = buildRosterUser(form as NewUserForm, res.data.id) as unknown as User;
       setUsers(prev => [roster, ...prev.filter(u => u.email.toLowerCase() !== roster.email.toLowerCase())]);
-      addAuditLog('Created User Login', 'Users & Roles', roster.email, describeLoginCreated(currentUser.name, roster.role, roster.name, roster.email), undefined, `role: ${roster.role} | branch: ${roster.branch || 'Head Office'}`);
+      addAuditLog('Created User Login', 'Users & Roles', roster.email, describeLoginCreated(currentUser.name, roster.role, roster.name, roster.email), undefined, `role: ${roster.role} | branch: ${roster.branch || 'Head Office'}`, res.auditEventId);
       showToast('success', 'Login Created', `${roster.name} can now sign in with ${roster.email}.`);
       return { ok: true, password: form.password, loginCreated: true };
     }
@@ -3792,7 +3894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     // The same person keeps their row; it now points at the real login id.
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, id: res.data!.id, status: 'active', lastLogin: 'Login created' } : u));
-    addAuditLog('Created User Login', 'Users & Roles', target.email, describeLoginCreated(currentUser.name, target.role, target.name, target.email), undefined, `role: ${target.role} | branch: ${target.branch || 'Head Office'}`);
+    addAuditLog('Created User Login', 'Users & Roles', target.email, describeLoginCreated(currentUser.name, target.role, target.name, target.email), undefined, `role: ${target.role} | branch: ${target.branch || 'Head Office'}`, res.auditEventId);
     showToast('success', 'Login Created', `${target.name} can now sign in with ${target.email}.`);
     return { ok: true, password, loginCreated: true };
   };
@@ -3827,7 +3929,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Reset Failed', res.error || 'The password could not be reset.');
       return { ok: false, error: res.error };
     }
-    addAuditLog('Reset User Password', 'Users & Roles', target?.email || userId, `Password reset by ${currentUser.name} for ${target?.name || userId}`);
+    addAuditLog('Reset User Password', 'Users & Roles', target?.email || userId, `Password reset by ${currentUser.name} for ${target?.name || userId}`, undefined, undefined, res.auditEventId);
     showToast('success', 'Password Reset', `New password set for ${target?.name || 'the user'}. Share it securely.`);
     return { ok: true, password: newPassword, loginCreated: true };
   };
@@ -3846,6 +3948,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Check the Email', check.error || 'Enter a valid email.');
       return { ok: false, error: check.error };
     }
+    let auditEventId: string | undefined;
     if (isRealAuthId(userId)) {
       if (!isAdminApiAvailable()) {
         showToast('error', 'Cannot Change Email', 'Changing a login email needs the online workspace.');
@@ -3856,9 +3959,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast('error', 'Change Failed', res.error || 'The email could not be changed.');
         return { ok: false, error: res.error };
       }
+      auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, email: check.email } : u));
-    addAuditLog('Changed User Email', 'Users & Roles', check.email, `${currentUser.name} changed the email of ${target.name} from ${target.email} to ${check.email}`, `email: ${target.email}`, `email: ${check.email}`);
+    addAuditLog('Changed User Email', 'Users & Roles', check.email, `${currentUser.name} changed the email of ${target.name} from ${target.email} to ${check.email}`, `email: ${target.email}`, `email: ${check.email}`, auditEventId);
     showToast('success', 'Email Updated', `${target.name} now signs in with ${check.email}.`);
     return { ok: true };
   };
@@ -3875,15 +3979,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: guard.reason };
     }
     const target = users.find(u => u.id === userId);
+    let auditEventId: string | undefined;
     if (isAdminApiAvailable() && isRealAuthId(userId)) {
       const res = await adminUpdateRole(userId, role as AdminRole);
       if (!res.success) {
         showToast('error', 'Change Failed', res.error || 'The role could not be changed.');
         return { ok: false, error: res.error };
       }
+      auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, role } : u));
-    addAuditLog('Changed User Role', 'Users & Roles', target?.email || userId, `Role changed to ${role} by ${currentUser.name}`, `role: ${target?.role}`, `role: ${role}`);
+    addAuditLog('Changed User Role', 'Users & Roles', target?.email || userId, `Role changed to ${role} by ${currentUser.name}`, `role: ${target?.role}`, `role: ${role}`, auditEventId);
     showToast('success', 'Role Updated', `${target?.name || 'User'} is now ${role.replace('_', ' ')}.`);
     return { ok: true };
   };
@@ -3899,15 +4005,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: 'Branch is required.' };
     }
     const target = users.find(u => u.id === userId);
+    let auditEventId: string | undefined;
     if (isAdminApiAvailable() && isRealAuthId(userId)) {
       const res = await adminUpdateBranch(userId, clean);
       if (!res.success) {
         showToast('error', 'Change Failed', res.error || 'The branch could not be changed.');
         return { ok: false, error: res.error };
       }
+      auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, branch: clean } : u));
-    addAuditLog('Changed User Branch', 'Users & Roles', target?.email || userId, `Branch changed to ${clean} by ${currentUser.name}`, `branch: ${target?.branch || ''}`, `branch: ${clean}`);
+    addAuditLog('Changed User Branch', 'Users & Roles', target?.email || userId, `Branch changed to ${clean} by ${currentUser.name}`, `branch: ${target?.branch || ''}`, `branch: ${clean}`, auditEventId);
     showToast('success', 'Branch Updated', `${target?.name || 'User'} is now at ${clean}.`);
     return { ok: true };
   };
@@ -3926,15 +4034,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const target = users.find(u => u.id === userId);
+    let auditEventId: string | undefined;
     if (isAdminApiAvailable() && isRealAuthId(userId)) {
       const res = await adminSetActive(userId, active);
       if (!res.success) {
         showToast('error', 'Change Failed', res.error || 'The user status could not be changed.');
         return { ok: false, error: res.error };
       }
+      auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, status: active ? 'active' : 'inactive' } : u));
-    addAuditLog(active ? 'Reactivated User' : 'Deactivated User', 'Users & Roles', target?.email || userId, `${active ? 'Reactivated' : 'Deactivated'} by ${currentUser.name}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${target?.status}`, `status: ${active ? 'active' : 'inactive'}`);
+    addAuditLog(active ? 'Reactivated User' : 'Deactivated User', 'Users & Roles', target?.email || userId, `${active ? 'Reactivated' : 'Deactivated'} by ${currentUser.name}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${target?.status}`, `status: ${active ? 'active' : 'inactive'}`, auditEventId);
     showToast(active ? 'success' : 'warning', active ? 'User Reactivated' : 'User Deactivated', `${target?.name || 'User'} ${active ? 'can sign in again.' : 'can no longer sign in.'}`);
     return { ok: true };
   };
@@ -4540,39 +4650,173 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Arrival Notice Clauses Saved', 'Legal notice paragraphs updated for all future notices.');
   };
 
-  // Debounced cross-module workspace sync to Supabase (`tenant_workspace_state`)
+  // ══════════════════════════════════════════════════════════════════════════
+  // Round 11c, Part A: company workspace sync (data safety for a team)
+  //   - nothing is saved on page load;
+  //   - a save happens only after a person used the page AND something really changed;
+  //   - a save based on an older copy is refused by the database; the app then reloads the latest data and says so;
+  //   - the audit log is not part of this snapshot (it is in its own insert-only table).
+  // ══════════════════════════════════════════════════════════════════════════
+  const syncTrackerRef = useRef(new WorkspaceSyncTracker());
+  const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
+  const savingWorkspaceRef = useRef(false);
+  const saveAgainRef = useRef(false);
+  const liveStateRef = useRef<Record<string, any>>({});
+  liveStateRef.current = {
+    shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
+    dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
+    sailings, documents, chargeMaster, numberingConfig, communications, customPorts,
+  };
+
+  /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
+  const applyWorkspaceSnapshot = (snap: WorkspaceSnapshot, replaceEmpty: boolean) => {
+    const take = (v: any) => Array.isArray(v) && (replaceEmpty || v.length > 0);
+    if (take(snap.shipments)) setShipments(snap.shipments!);
+    if (take(snap.hbls)) setHbls(snap.hbls!);
+    if (take(snap.mbls)) setMbls(snap.mbls!);
+    if (take(snap.invoices)) setInvoices(backfillInvoicesList(snap.invoices!));
+    if (take(snap.vendorBills)) setVendorBills(snap.vendorBills!);
+    if (take(snap.salesQuotations)) setSalesQuotations(snap.salesQuotations!);
+    if (take(snap.parties)) setParties(snap.parties!);
+    if (take(snap.managedContainers)) setManagedContainers(snap.managedContainers!);
+    if (take(snap.vgmDeclarations)) setVgmDeclarations(snap.vgmDeclarations!);
+    if (take(snap.dgShipments)) setDgShipments(snap.dgShipments!);
+    if (take(snap.chaJobs)) setChaJobs(snap.chaJobs!);
+    if (take(snap.igmRecords)) setIgmRecords(snap.igmRecords!);
+    if (take(snap.shippingInstructions)) setShippingInstructions(snap.shippingInstructions!);
+    if (take(snap.deliveryOrders)) setDeliveryOrders(snap.deliveryOrders!);
+    if (take(snap.arrivalNotices)) setArrivalNotices(snap.arrivalNotices!);
+    if (Array.isArray(snap.approvalRequests)) setApprovalRequests(snap.approvalRequests);
+    if (take(snap.sailings)) setSailings(snap.sailings!);
+    if (take(snap.documents)) setDocuments(snap.documents!);
+    if (take(snap.chargeMaster)) setChargeMaster(snap.chargeMaster!);
+    if (take(snap.customPorts)) setCustomPorts(snap.customPorts!);
+    if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
+    if (snap.numberingConfig) {
+      setNumberingConfig(prev => {
+        const merged = { ...prev, ...snap.numberingConfig };
+        return NEW_TENANT
+          ? normalizeNumberingForNewCompany(merged, derivePrefixFromName(firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName), readPrefixUserSet())
+          : merged;
+      });
+    }
+  };
+
+  const workspaceLoadingRef = useRef(false);
+  loadLatestWorkspaceRef.current = async (reason) => {
+    workspaceLoadingRef.current = true;
+    let res: Awaited<ReturnType<typeof loadWorkspaceState>>;
+    try {
+      res = await loadWorkspaceState(OWNER_AT_MOUNT);
+    } finally {
+      workspaceLoadingRef.current = false;
+    }
+    if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return false;
+    if (res.status === 'error') return false; // cannot read: this page will not save (it does not know the latest version)
+    if (res.status === 'ok') {
+      // A new company never loads built-in demo records, even if some were saved into its row earlier
+      const snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
+      applyWorkspaceSnapshot(snap, reason === 'stale');
+      // Audit rows that older versions kept inside the snapshot are copied once into the audit table (never lost).
+      const legacy = (res.snapshot as any).auditLogs;
+      if (Array.isArray(legacy) && legacy.length > 0) {
+        try {
+          const flagKey = `maps_audit_migrated_${OWNER_AT_MOUNT}`;
+          if (localStorage.getItem(flagKey) !== '1') {
+            const rows = legacy
+              .filter((l: any) => l && l.id)
+              .map((l: AuditLogItem) => auditItemToRow(l, { tenantId: OWNER_AT_MOUNT, source: 'migrated' }));
+            auditPendingRef.current = enqueueAuditRows(auditPendingRef.current, rows);
+            savePendingAudit();
+            setAuditLogs(prev => mergeAuditRows(prev, legacy));
+            localStorage.setItem(flagKey, '1');
+            flushPendingAudit().catch(() => {});
+          }
+        } catch {}
+      }
+    }
+    syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null);
+    setWorkspaceEpoch(e => e + 1); // after React has applied the data, the effect below takes it as the starting point
+    return true;
+  };
+
+  loadAuditLogRef.current = async () => {
+    const owner = OWNER_AT_MOUNT;
+    const rows = await fetchAuditEvents(owner);
+    if (!rows || getStoredWorkspaceOwner() !== owner) return;
+    const remote = rows.map(r => auditRowToItem(r, iso => formatSystemTimestamp(iso)));
+    setAuditLogs(prev => mergeAuditRows(prev, remote));
+    // Rows this browser holds that the database does not have yet are sent now (idempotent by event id).
+    const remoteIds = new Set(rows.map(r => r.event_id));
+    const missing = liveAuditRef.current.filter(l => l.id && !remoteIds.has(l.id) && !/^aud-[1-5]$/.test(l.id));
+    if (missing.length > 0 && owner !== DEMO_TENANT_KEY) {
+      auditPendingRef.current = enqueueAuditRows(
+        auditPendingRef.current,
+        missing.map(l => auditItemToRow(l, { tenantId: owner, source: 'app' })),
+      );
+      savePendingAudit();
+    }
+    flushPendingAudit().catch(() => {});
+  };
+  const liveAuditRef = useRef<AuditLogItem[]>([]);
+  liveAuditRef.current = auditLogs;
+
+  // The first real click / key press / touch on the page. Anything that changes before it is a page-load side effect.
+  useEffect(() => {
+    const note = () => syncTrackerRef.current.noteUserActivity();
+    const events = ['pointerdown', 'keydown', 'touchstart', 'paste', 'drop'];
+    events.forEach(e => document.addEventListener(e, note, true));
+    return () => events.forEach(e => document.removeEventListener(e, note, true));
+  }, []);
+
+  // After a load (or a refused save) the data on screen is the new starting point: nothing is saved for it.
+  useEffect(() => {
+    if (workspaceEpoch === 0) return;
+    syncTrackerRef.current.adopt(workspaceSignature(buildWorkspacePayload(liveStateRef.current)));
+  }, [workspaceEpoch]);
+
+  const runWorkspaceSave = async () => {
+    if (savingWorkspaceRef.current) { saveAgainRef.current = true; return; }
+    savingWorkspaceRef.current = true;
+    try {
+      if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
+      const tracker = syncTrackerRef.current;
+      const payload = buildWorkspacePayload(liveStateRef.current);
+      const sig = workspaceSignature(payload);
+      if (!tracker.loaded) {
+        // The first read is still on its way, or nobody has touched the page yet: nothing to do.
+        if (workspaceLoadingRef.current || !tracker.userActive) return;
+        // Never saved blind: the latest copy (and its version) must be known first. If it can be read now, it is newer
+        // than what this page showed, so the change is not written; the person is told and re-saves on the latest data.
+        const ok = await loadLatestWorkspaceRef.current('stale');
+        if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
+        return;
+      }
+      if (tracker.decide(sig) !== 'save') return;
+      const res = await saveWorkspaceStateChecked(OWNER_AT_MOUNT, payload as WorkspaceSnapshot, tracker.baseVersion);
+      if (res.ok) {
+        tracker.markSaved(res.version, sig);
+      } else if (res.reason === 'stale') {
+        // Someone else saved first. Nothing was overwritten. Show their latest data and ask for a re-check.
+        const ok = await loadLatestWorkspaceRef.current('stale');
+        if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
+      }
+    } finally {
+      savingWorkspaceRef.current = false;
+      if (saveAgainRef.current) {
+        saveAgainRef.current = false;
+        window.setTimeout(() => { runWorkspaceSave().catch(() => {}); }, 250);
+      }
+    }
+  };
+
+  // Debounced save of the company workspace (`tenant_workspace_state`), guarded as described above.
   useEffect(() => {
     if (!isAuthenticated || !isSupabaseConfigured || !supabase) return;
     const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
     if (isDemo || isWorkspaceReloading()) return;
-    const tenantKey = OWNER_AT_MOUNT;
     const timer = window.setTimeout(() => {
-      // Never save a page that was opened for one company into another company's row
-      if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
-      saveWorkspaceSnapshotToSupabase(tenantKey, {
-        shipments,
-        hbls,
-        mbls,
-        invoices,
-        vendorBills,
-        salesQuotations,
-        parties,
-        managedContainers,
-        vgmDeclarations,
-        dgShipments,
-        chaJobs,
-        igmRecords,
-        shippingInstructions,
-        deliveryOrders,
-        arrivalNotices,
-        approvalRequests,
-        auditLogs,
-        sailings,
-        documents,
-        chargeMaster,
-        numberingConfig,
-        communications,
-      }).catch(() => {});
+      runWorkspaceSave().catch(() => {});
     }, 1500);
     return () => window.clearTimeout(timer);
   }, [
@@ -4593,13 +4837,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     deliveryOrders,
     arrivalNotices,
     approvalRequests,
-    auditLogs,
     sailings,
     documents,
     chargeMaster,
     numberingConfig,
     communications,
+    customPorts,
   ]);
+
+  // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
+  useEffect(() => {
+    if (!isAuthenticated || !isSupabaseConfigured) return;
+    let last = 0;
+    const onFocus = () => {
+      if (document.visibilityState === 'hidden' || Date.now() - last < 30_000) return;
+      last = Date.now();
+      loadAuditLogRef.current().catch(() => {});
+    };
+    window.addEventListener('focus', onFocus);
+    document.addEventListener('visibilitychange', onFocus);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      document.removeEventListener('visibilitychange', onFocus);
+    };
+  }, [isAuthenticated]);
 
   return (
     <AppContext.Provider
@@ -4623,6 +4884,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         requestNewUser,
         approveUserRequest,
         rejectUserRequest,
+        customPorts,
+        addCustomPort,
+        removeCustomPort,
         chargeMaster,
         addChargeMasterItem,
         updateChargeMasterItem,

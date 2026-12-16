@@ -4,6 +4,7 @@ import { buildTdrRows, buildTdrXlsxSpec, validateTdrExport } from '../../utils/s
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { downloadXlsx } from '../../utils/xlsxExporter';
 import { validateContainerNo } from '../../lib/iso6346';
+import { isEmail, tdrAgentRecipient, tdrContainerText, tdrDateText, tdrVoyages } from '../../lib/tdrView';
 import {
   FileSpreadsheet,
   Download,
@@ -26,20 +27,23 @@ export const TdrPage: React.FC = () => {
     dgShipments,
     chaJobs,
     approvalRequests,
+    parties,
     firmDetails,
     sendMessage,
     addAuditLog,
     showToast
   } = useApp();
 
-  const activeSailing = sailings.find(s => s.id === selectedSailingId) || sailings[0];
-  const [agentEmail, setAgentEmail] = useState(activeSailing?.destinationAgentEmail || 'import.uae@gulfmaritime.ae');
+  // Every voyage that has jobs is listed, not only the saved sailings
+  const voyages = tdrVoyages(sailings, shipments, hbls);
+  const activeSailing = voyages.find(s => s.id === selectedSailingId) || voyages[0];
+  const recipient = tdrAgentRecipient(activeSailing, shipments, parties);
+  const [agentEmail, setAgentEmail] = useState(recipient.email);
 
+  // The address comes from the jobs' overseas agent; it is never a prefilled outside address
   useEffect(() => {
-    if (activeSailing?.destinationAgentEmail) {
-      setAgentEmail(activeSailing.destinationAgentEmail);
-    }
-  }, [activeSailing?.id, activeSailing?.destinationAgentEmail]);
+    setAgentEmail(recipient.email);
+  }, [activeSailing?.id, recipient.email]);
 
   const linkedHbls = activeSailing
     ? getVoyageLinkedHbls(activeSailing, { hbls, mbls, shipments })
@@ -76,19 +80,24 @@ export const TdrPage: React.FC = () => {
       showToast('error', 'Cannot Dispatch TDR', 'Fix validation checks before dispatching TDR to destination agent.');
       return;
     }
+    if (!isEmail(agentEmail)) {
+      showToast('error', 'Agent e-mail needed', 'Add an e-mail address to the overseas agent in the Party Master, or type one in the box above the list.');
+      return;
+    }
     handleExportXlsx();
     sendMessage({
-      partyName: activeSailing.destinationAgentName || 'Destination Agent',
+      partyName: recipient.name || activeSailing.destinationAgentName || 'Destination Agent',
       recipient: agentEmail,
       channel: 'Email',
       direction: 'Outbound',
-      status: 'Sent',
+      // The app does not send e-mail itself; the file is downloaded and the message is only logged
+      status: 'Not sent',
       subject: `TDR / ONBOARD LIST — ${activeSailing.vesselName} V.${activeSailing.voyageNo} (${rows.length} Boxes / ${totalTeu} TEU)`,
       body: `Dear Import Desk,\n\nPlease find attached the Terminal Departure Report (ONBOARD LIST .xlsx) for ${activeSailing.vesselName} - ${activeSailing.voyageNo} sailed from ${activeSailing.polName}.\nTotal Containers: ${rows.length} (${totalTeu} TEU), Total Gross Wt: ${totalGrossKg.toLocaleString()} KG.\n\nRegards,\n${firmDetails.legalName}`,
       attachments: [`TDR - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`]
     });
-    addAuditLog('Sent TDR to Destination Agent', 'TDR Onboard List', activeSailing.id, `Dispatched ONBOARD LIST to ${agentEmail}`);
-    showToast('success', 'TDR Dispatched to Destination Agent', `Email & .xlsx logged for ${agentEmail}.`);
+    addAuditLog('Prepared TDR for Destination Agent', 'TDR Onboard List', activeSailing.id, `ONBOARD LIST prepared for ${agentEmail} (downloaded and logged; not e-mailed by the app)`);
+    showToast('info', 'TDR downloaded and logged', `Attach the downloaded .xlsx and send it to ${agentEmail} from your own mail. The app does not send e-mail.`);
   };
 
   return (
@@ -116,8 +125,9 @@ export const TdrPage: React.FC = () => {
             onChange={e => setSelectedSailingId(e.target.value)}
             className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-[#F4EFE6]"
           >
-            {sailings.map(s => (
-              <option key={s.id} value={s.id}>{s.vesselName} - {s.voyageNo} ({s.polCode})</option>
+            {voyages.length === 0 && <option value="">No voyages yet</option>}
+            {voyages.map(s => (
+              <option key={s.id} value={s.id}>{s.vesselName} - {s.voyageNo}{s.polCode ? ` (${s.polCode})` : ''}</option>
             ))}
           </select>
 
@@ -132,7 +142,8 @@ export const TdrPage: React.FC = () => {
 
           <button
             type="button"
-            disabled={!validation.isValid}
+            disabled={!validation.isValid || !isEmail(agentEmail)}
+            title={!isEmail(agentEmail) ? 'No e-mail on the overseas agent for this voyage' : undefined}
             onClick={handleSendToAgent}
             className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 disabled:opacity-40 shadow-md"
           >
@@ -163,6 +174,7 @@ export const TdrPage: React.FC = () => {
             <input
               type="email"
               value={agentEmail}
+              placeholder="Overseas agent e-mail"
               onChange={e => setAgentEmail(e.target.value)}
               className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6] w-60"
             />
@@ -185,7 +197,7 @@ export const TdrPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-12">
               <span className="col-span-2 font-bold text-[#A8A299]">A3 SAILED</span>
-              <span className="col-span-10 font-bold text-emerald-400">{activeSailing.atd || activeSailing.etd}</span>
+              <span className="col-span-10 font-bold text-emerald-400">{tdrDateText(activeSailing.atd || activeSailing.etd) || 'Not set'}</span>
             </div>
           </div>
 
@@ -213,7 +225,7 @@ export const TdrPage: React.FC = () => {
                     <td className="p-2.5 font-bold text-[#A8A299]">{r.srNo}</td>
                     <td className="p-2.5 font-bold text-[#E88B2A]">{r.blNumber}</td>
                     <td className="p-2.5 font-bold text-[#F4EFE6]">
-                      {r.containerNo}
+                      {tdrContainerText(r.containerNo)}
                       {(() => {
                         const iso = validateContainerNo(r.containerNo);
                         if (iso.valid) return null;

@@ -100,7 +100,7 @@ test('delivery order gates: waiver is Finance or Super Admin only and is logged'
   assert.match(read('../context/AppContext.tsx'), /'DO_RELEASE_WAIVER'/);
   const page = read('../pages/delivery-orders/DeliveryOrderPage.tsx');
   assert.match(page, /const isApprover = currentUser\.role === 'super_admin' \|\| currentUser\.role === 'finance';/);
-  assert.match(read('../pages/settings/SettingsPage.tsx'), /Finance or Super Admin/);
+  assert.match(read('../lib/approvalRules.ts'), /Finance or Super Admin/);
 });
 
 test('wipe sample data needs a typed confirmation; vault no longer opens an empty wizard', () => {

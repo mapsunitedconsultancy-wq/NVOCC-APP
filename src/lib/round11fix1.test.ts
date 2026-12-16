@@ -489,7 +489,7 @@ test('B5: "older than 7 days" counts only sailings MORE than 7 days in the past'
 });
 
 // ── B6. IGM filed wording ──────────────────────────────────────────────────────────────────
-test('B6: IGM says Not filed / Draft until a real lodgment reference is entered', () => {
+test('B6: IGM says Draft / Not filed, or Line IGM no. received - never Filed / LODGED (Round 11c B1 wording)', () => {
   for (const ref of ['', undefined, 'PENDING', 'PENDING-IGM-NO', 'TBD', 'N/A', 'Not filed', '—', 'pending igm no']) {
     assert.equal(md.isRealLodgmentRef(ref as any), false, `"${ref}" is not a lodgment reference`);
   }
@@ -497,14 +497,14 @@ test('B6: IGM says Not filed / Draft until a real lodgment reference is entered'
   const draft = md.igmFilingView({ status: 'Filed', lodgmentRef: 'PENDING-IGM-NO' });
   assert.equal(draft.state, 'draft');
   assert.doesNotMatch(`${draft.banner} ${draft.tile} ${draft.label}`, /FILED PRE-ARRIVAL|LODGED/);
-  assert.equal(draft.label, 'Not filed');
-  const noStatus = md.igmFilingView({ status: 'Draft', lodgmentRef: '248912' });
-  assert.equal(noStatus.state, 'draft', 'a reference alone is not enough without a filed status');
-  const filed = md.igmFilingView({ status: 'Filed', lodgmentRef: '248912' });
-  assert.equal(filed.state, 'filed');
-  assert.match(filed.banner, /FILED PRE-ARRIVAL/);
-  assert.equal(filed.tile, 'LODGED');
-  assert.equal(md.igmFilingView({ status: 'Filed', lodgmentRef: '248912', arrivedAlready: true }).banner, '✓ FILED');
+  assert.equal(draft.label, 'Draft / Not filed');
+  const typed = md.igmFilingView({ status: 'Draft', lodgmentRef: '248912' });
+  assert.equal(typed.state, 'line-igm-received', 'a typed Line IGM number is shown as received, not as filed');
+  assert.equal(typed.label, 'Line IGM no. received');
+  assert.doesNotMatch(`${typed.banner} ${typed.tile} ${typed.label}`, /FILED PRE-ARRIVAL|LODGED/);
+  const withStatus = md.igmFilingView({ status: 'Filed', lodgmentRef: '248912', arrivedAlready: true });
+  assert.doesNotMatch(`${withStatus.banner} ${withStatus.tile} ${withStatus.label}`, /FILED PRE-ARRIVAL|LODGED|✓ FILED/);
+  assert.equal(withStatus.state, 'line-igm-received');
 
   const m = pm.buildIgmPrintModel({ vesselName: 'EUPHORIA', status: 'Filed', lodgmentRef: 'PENDING-IGM-NO', filedAt: '14-Dec-2026', lines: [] }, ctx());
   assert.equal(m.filing.state, 'draft');
@@ -783,7 +783,7 @@ test('B14: the VGM weighbridge name comes from the record only (no default)', ()
     assert.doesNotMatch(read(f), /Mundra Port Weighbridge/, f);
   }
   const page = read('../pages/vgm/VgmPage.tsx');
-  assert.match(page, /useState\(demoSample\('APSEZ Container Terminal Weighbridge #04, Mundra', ''\)\)/, 'only the demo company gets a sample name');
+  assert.match(page, /wbName: demoSample\('APSEZ Container Terminal Weighbridge #04, Mundra', ''\)/, 'only the demo company gets a sample name');
 });
 
 // ── Housekeeping ───────────────────────────────────────────────────────────────────────────
@@ -791,5 +791,6 @@ test('migration and edge function are in the repo for the PR description', () =>
   assert.ok(existsSync(new URL('../../supabase/migrations/20261216000001_round11_fix1_trusted_identity.sql', import.meta.url)));
   assert.ok(existsSync(new URL('../../supabase/functions/admin-users/index.ts', import.meta.url)));
   const migs = readdirSync(new URL('../../supabase/migrations/', import.meta.url)).filter(f => f.endsWith('.sql')).sort();
-  assert.equal(migs[migs.length - 1], '20261216000001_round11_fix1_trusted_identity.sql', 'runs after every earlier migration');
+  assert.ok(migs.includes('20261216000001_round11_fix1_trusted_identity.sql'));
+  assert.ok(migs[migs.length - 1] >= '20261216000001_round11_fix1_trusted_identity.sql', 'newer migrations run after the fix 1 file');
 });

@@ -26,16 +26,15 @@ interface PublicContainerTrackingViewProps {
 }
 
 export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewProps> = ({
-  containerNumber = 'MSKU2345671',
+  containerNumber = '',
   onBack
 }) => {
-  const { managedContainers, shipments, showToast, setActivePrintDoc } = useApp();
+  const { managedContainers, shipments, hbls, invoices, firmDetails, showToast, setActivePrintDoc } = useApp();
   const [copied, setCopied] = useState(false);
 
-  // Find container or fallback to first
-  const container: ManagedContainer =
-    managedContainers.find(c => c.containerNumber.toUpperCase() === containerNumber.toUpperCase()) ||
-    managedContainers[0];
+  // Only the container that was asked for: never another container as a stand-in
+  const container: ManagedContainer | undefined =
+    managedContainers.find(c => c.containerNumber.toUpperCase() === containerNumber.toUpperCase());
 
   const shareUrl = window.location.href;
 
@@ -45,6 +44,25 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
     showToast('success', 'Tracking Link Copied', 'Public tracking link copied to clipboard.');
     setTimeout(() => setCopied(false), 2500);
   };
+
+  if (!container) {
+    return (
+      <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-6 flex flex-col items-center justify-center gap-3" data-container-not-found>
+        <p className="text-sm font-bold">No data yet</p>
+        <p className="text-xs text-[#A8A299]">{containerNumber ? `Container ${containerNumber} was not found.` : 'No container was selected.'}</p>
+        {onBack && (
+          <button type="button" onClick={onBack} className="px-4 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-xs font-semibold">
+            Back
+          </button>
+        )}
+      </div>
+    );
+  }
+
+  const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
+  const opsPhone = String((firmDetails as any)?.whatsappNumber || firmDetails?.phone || '').replace(/[^\d]/g, '');
+  const jobHbl = hbls.find(h => (h as any).shipmentId === container.shipmentId);
+  const jobInvoice = invoices.find(i => (i as any).shipmentId === container.shipmentId);
 
   const isImport = container.direction === 'Import';
   const importStages = ['CONFIRMED', 'ARRIVED', 'DISCHARGED', 'AT CFS', 'DO RECEIVED', 'GATED OUT', 'DELIVERED', 'EMPTY IN TRANSIT', 'EMPTY RETURNED', 'BILLED'];
@@ -60,12 +78,12 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-6 shadow-xl flex flex-col sm:flex-row items-center justify-between gap-4">
           <div className="flex items-center gap-3">
             <div className="w-12 h-12 rounded-xl bg-[#E88B2A]/20 border border-[#E88B2A]/40 text-[#E88B2A] flex items-center justify-center font-black text-xl shadow">
-              M
+              {(companyName.charAt(0) || 'C').toUpperCase()}
             </div>
             <div>
               <div className="flex items-center gap-2">
                 <span className="font-mono text-xs uppercase tracking-widest text-[#E88B2A] font-bold">
-                  MAPS CONTAINER CONTROL
+                  {companyName ? `${companyName.toUpperCase()} · ` : ''}CONTAINER CONTROL
                 </span>
                 <span className="px-2 py-0.5 text-[9px] font-bold rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 uppercase">
                   VERIFIED PUBLIC FEED
@@ -272,27 +290,33 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
 
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <button
-              onClick={() => setActivePrintDoc({ type: 'HBL', data: { hblNumber: `MAPS-HBL-${container.containerNumber.slice(0, 7)}`, shipperName: container.shipperName, oceanVessel: '', voyageNo: '', portOfLoading: 'MUNDRA PORT (INMUN)', portOfDischarge: '', placeOfDelivery: '', containerAndSeals: `${container.containerNumber} / Seal: ${container.sealNumber}`, grossWeightKg: container.grossWeightKg, measurementCbm: 42, freightTerm: 'Prepaid', numberOfOriginals: 3, dateOfIssue: formatDateStandard(getToday()).replace(/-/g, ' '), totalFreightUSD: 0, status: 'DRAFT' } })}
+              onClick={() => {
+                if (!jobHbl) { showToast('info', 'No HBL yet', 'No House B/L has been issued for this job yet.'); return; }
+                setActivePrintDoc({ type: 'HBL', data: jobHbl });
+              }}
               className="p-3.5 rounded-xl bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] text-left transition-all group flex items-center justify-between"
             >
               <div>
                 <span className="text-xs font-bold text-[#F4EFE6] group-hover:text-[#E88B2A] block transition-colors">
                   House Bill of Lading (HBL)
                 </span>
-                <span className="text-[10px] text-[#A8A299]">FIATA Standard • Draft Copy</span>
+                <span className="text-[10px] text-[#A8A299]">{jobHbl ? 'House Bill of Lading' : 'Not issued yet'}</span>
               </div>
               <Download className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A]" />
             </button>
 
             <button
-              onClick={() => setActivePrintDoc({ type: 'INVOICE', data: { invoiceNumber: 'DRAFT-CC-EST', billToPartyName: container.shipperName, invoiceDate: formatDateStandard(getToday()).replace(/-/g, ' '), dueDate: formatDateStandard(addDays(getToday(), 15)).replace(/-/g, ' '), placeOfSupply: '24 — Gujarat', grandTotal: container.cfsChargesAccruedINR, status: 'Draft', lineItems: [{ description: `Container Control Tracking & CFS pass-through for ${container.containerNumber}`, quantity: 1, rate: container.cfsChargesAccruedINR, amount: container.cfsChargesAccruedINR }] } })}
+              onClick={() => {
+                if (!jobInvoice) { showToast('info', 'No invoice yet', 'No invoice has been raised for this job yet.'); return; }
+                setActivePrintDoc({ type: 'INVOICE', data: jobInvoice });
+              }}
               className="p-3.5 rounded-xl bg-[#16263F] hover:bg-[#1E3558] border border-[#26395A] text-left transition-all group flex items-center justify-between"
             >
               <div>
                 <span className="text-xs font-bold text-[#F4EFE6] group-hover:text-[#E88B2A] block transition-colors">
-                  Tax Invoice / CFS Receipt
+                  Tax Invoice
                 </span>
-                <span className="text-[10px] text-[#A8A299]">GST SAC 996611 Compliant</span>
+                <span className="text-[10px] text-[#A8A299]">{jobInvoice ? jobInvoice.invoiceNumber : 'Not raised yet'}</span>
               </div>
               <Download className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A]" />
             </button>
@@ -309,21 +333,22 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
           </div>
         </div>
 
-        {/* Live Support Strip */}
+        {opsPhone && (
+        /* Live Support Strip (only when the company has a phone number on file) */
         <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-4 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
           <div className="flex items-center gap-3">
             <div className="w-10 h-10 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 flex items-center justify-center font-bold">
               <Phone className="w-4 h-4" />
             </div>
             <div>
-              <p className="font-semibold text-[#F4EFE6]">Need expedited Delivery Order (DO) or trailer placement?</p>
-              <p className="text-[11px] text-[#A8A299]">24/7 Mundra &amp; Gandhidham Terminal Operations Desk</p>
+              <p className="font-semibold text-[#F4EFE6]">Questions about this container?</p>
+              <p className="text-[11px] text-[#A8A299]">{companyName ? `${companyName} operations desk` : 'Operations desk'}</p>
             </div>
           </div>
 
           <div className="flex items-center gap-2">
             <a
-              href="https://wa.me/919825011492?text=Hello%20MAPS%20Freight%2C%20inquiring%20about%20Container%20Control%20for%20container"
+              href={`https://wa.me/${opsPhone}?text=${encodeURIComponent(`Hello, I have a question about container ${container.containerNumber}`)}`}
               target="_blank"
               rel="noreferrer"
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold transition-all shadow"
@@ -334,6 +359,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
           </div>
         </div>
 
+        )}
       </div>
     </div>
   );

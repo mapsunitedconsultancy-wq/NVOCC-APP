@@ -1,3 +1,4 @@
+import { buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useRef, useEffect } from 'react';
@@ -21,6 +22,8 @@ import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../l
 import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { invoiceVgmWeightText, lutReference, showLutChip } from '../../lib/invoicePrintView';
+import { consigneeAddressFor, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -53,6 +56,8 @@ export const PrintModal: React.FC = () => {
   // Round 11 fix 1: VGM / EGM / IGM are rendered from view-models. Logo = the company's own uploaded logo
   // (none -> company name only); document prefix = the company's own setting (never MAPS for a non-demo company).
   const isManifestDoc = type === 'VGM' || type === 'EGM' || type === 'IGM';
+  // Round 11c (F9): the Arrival Notice preview is shown as the exact PDF page image too (same as the EGM preview fix)
+  const showsPageImages = isManifestDoc || type === 'ARRIVAL_NOTICE';
   const isDemoCompany = !isNewTenantWorkspace();
   const docPrefix = resolveDocPrefix(numberingConfig as any, isDemoCompany);
   const manifestCompanyName = companyDisplayName(firmDetails as any);
@@ -595,6 +600,21 @@ export const PrintModal: React.FC = () => {
         const posY = marginY;
 
         pdf.addImage(imgData, 'JPEG', posX, posY, renderWidth, renderHeight);
+
+        if (type === 'ARRIVAL_NOTICE') {
+          // Preview image = exactly this PDF page: an A4-ratio sheet with the notice at the same position and size
+          const pvScale = canvas.width / renderWidth; // canvas px per mm
+          const pv = document.createElement('canvas');
+          pv.width = Math.round(pdfWidth * pvScale);
+          pv.height = Math.round(pdfHeight * pvScale);
+          const pctx = pv.getContext('2d');
+          if (pctx) {
+            pctx.fillStyle = '#ffffff';
+            pctx.fillRect(0, 0, pv.width, pv.height);
+            pctx.drawImage(canvas, Math.round(posX * pvScale), Math.round(posY * pvScale), Math.round(renderWidth * pvScale), Math.round(renderHeight * pvScale));
+            manifestPagesRef.current = [pv.toDataURL('image/jpeg', 0.85)];
+          }
+        }
       } else if (pdfHeight <= pageHeight) {
         pdf.addImage(imgData, 'JPEG', 0, 0, pdfWidth, pdfHeight);
       } else {
@@ -656,7 +676,7 @@ export const PrintModal: React.FC = () => {
           const blob = pdf.output('blob');
           const url = URL.createObjectURL(blob);
           setPdfBlobUrl(url);
-          if (isManifestDoc) setPdfPages([...manifestPagesRef.current]);
+          if (showsPageImages) setPdfPages([...manifestPagesRef.current]);
         }
       } catch (err) {
         console.error('Auto preview PDF generation failed:', err);
@@ -1213,7 +1233,7 @@ export const PrintModal: React.FC = () => {
           {/* 1. PDF Preview View (Embedded Native Chrome PDF Viewer) */}
           {previewMode === 'pdf' && (
             <div className="w-full h-full p-2 sm:p-4 flex flex-col items-center justify-center no-print">
-              {pdfBlobUrl && isManifestDoc && pdfPages.length > 0 ? (
+              {pdfBlobUrl && showsPageImages && pdfPages.length > 0 ? (
                 // VGM / EGM / IGM: show the exact A4 pages of the PDF as images. This renders in every
                 // browser (an embedded PDF viewer is blank in many setups) and cannot differ from the file.
                 <div
@@ -1230,7 +1250,7 @@ export const PrintModal: React.FC = () => {
                     />
                   ))}
                 </div>
-              ) : pdfBlobUrl && !isManifestDoc ? (
+              ) : pdfBlobUrl && !showsPageImages ? (
                 <iframe
                   src={`${pdfBlobUrl}#toolbar=1&navpanes=0&view=FitH`}
                   className="w-full h-full max-w-4xl min-h-[560px] rounded-xl border border-[#26395A] shadow-2xl bg-[#525659]"
@@ -1901,31 +1921,14 @@ export const PrintModal: React.FC = () => {
                1D. DELIVERY ORDER (DO) — CLASSIC LETTERHEAD FORMAT
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'DO' && (() => {
-              // Format deliverToParty text
-              const rawDeliverTo = data.deliverToParty || '';
-              const consigneeName = data.consigneeName || 'ANANTA METAL RECYCLING PRIVATE LIMITED';
-              let deliverToText = rawDeliverTo;
-              if (!deliverToText) {
-                deliverToText = `UNIQUE SPEDITORER PVT LTD or bearer ${consigneeName}`;
-              } else if (!deliverToText.toLowerCase().includes('or bearer') && deliverToText !== consigneeName) {
-                deliverToText = `${deliverToText} or bearer ${consigneeName}`;
-              }
-
-              // CFS lines
-              const cfsParts = (data.cfsName || 'MUNDRA CFS, MUNDRA').split(',').map((s: string) => s.trim()).filter(Boolean);
-              const cfsLine1 = cfsParts[0] || 'MUNDRA CFS';
-              const cfsLine2 = cfsParts.slice(1).join(', ') || data.dischargePort || 'MUNDRA';
-
-              // Containers list
-              const fallbackDoValidTill = data.validTillDate || formatDateDMY(addDays(getSystemDate(), 10));
-              const containersList = (data.containers && data.containers.length > 0) ? data.containers : [
-                {
-                  containerNumber: 'FCIU2316385',
-                  sealNumber: '1132934',
-                  sizeType: '20GP',
-                  doValidTill: fallbackDoValidTill
-                }
-              ];
+              // Round 11c (C5): everything printed comes from the DO record; blank when unknown, never a sample value
+              const doView = buildDoPrintView(data);
+              const consigneeName = doView.consigneeName;
+              const deliverToText = doView.deliverTo;
+              const cfsLine1 = doView.cfsLine1;
+              const cfsLine2 = doView.cfsLine2;
+              const containersList = doView.containers;
+              const fallbackDoValidTill = doView.validTill;
 
               return (
                 <div id="delivery-order-doc" className="relative z-10 font-sans bg-white text-black border border-black text-[9.5px] leading-normal select-text w-full max-w-[760px] mx-auto">
@@ -2018,7 +2021,7 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[145px] shrink-0 text-black">HS CODE :</span>
-                          <span className="font-bold text-black uppercase">{data.hsCode || '76020010'}</span>
+                          <span className="font-bold text-black uppercase">{doView.hsCode}</span>
                         </div>
                       </div>
 
@@ -2038,7 +2041,7 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">Destuffing Type:</span>
-                          <span className="font-bold text-black uppercase">{data.destuffingType || 'FACTORY DE-STUFF'}</span>
+                          <span className="font-bold text-black uppercase">{doView.destuffing}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">BL Date:</span>
@@ -2046,12 +2049,30 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">No. of Packages:</span>
-                          <span className="font-bold text-black uppercase">{data.packageCount || '1 LOT'}</span>
+                          <span className="font-bold text-black uppercase">{doView.packages}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">Total Gross WT:</span>
-                          <span className="font-bold text-black uppercase">{data.totalGrossWt || '25.730 MT'}</span>
+                          <span className="font-bold text-black uppercase">{doView.grossWt}</span>
                         </div>
+                        {doView.netWt && (
+                          <div className="flex items-baseline">
+                            <span className="w-[120px] shrink-0 text-black">Total Net WT:</span>
+                            <span className="font-bold text-black uppercase">{doView.netWt}</span>
+                          </div>
+                        )}
+                        {doView.validTill && (
+                          <div className="flex items-baseline" data-do-validity>
+                            <span className="w-[120px] shrink-0 text-black">DO Valid Till:</span>
+                            <span className="font-bold text-black uppercase">{doView.validTill}</span>
+                          </div>
+                        )}
+                        {doView.depositText && (
+                          <div className="flex items-baseline" data-do-deposit>
+                            <span className="w-[120px] shrink-0 text-black">Security Deposit:</span>
+                            <span className="font-bold text-black uppercase">{doView.depositText}</span>
+                          </div>
+                        )}
                       </div>
                     </div>
                   </div>
@@ -2063,14 +2084,14 @@ export const PrintModal: React.FC = () => {
                       <div className="font-bold uppercase mb-0.5">CONSIGNEE:</div>
                       <div className="font-bold uppercase text-[10px] leading-snug">{consigneeName}</div>
                       <div className="text-black uppercase mt-0.5 leading-snug whitespace-pre-line text-[9px]">
-                        {data.consigneeAddress || 'SURVEY NO. 112, 114 AND 115, PLOT NO. 5,\nPORT BIZ INDUSTRIAL PARK, MUNDRA GANDHIDHAM\nROAD, VILL. HATDI MUNDRA INDIA 370410'}
+                        {doView.consigneeAddress}
                       </div>
                     </div>
 
                     {/* Notify Party Column */}
                     <div className="px-4 py-2.5 min-h-[75px]">
                       <div className="font-bold uppercase mb-0.5">NOTIFY PARTY:</div>
-                      <div className="font-bold uppercase text-[10px]">{data.notifyParty || 'SAME AS CONSIGNEE'}</div>
+                      <div className="font-bold uppercase text-[10px]">{doView.notifyParty}</div>
                     </div>
                   </div>
 
@@ -2113,7 +2134,7 @@ export const PrintModal: React.FC = () => {
                                 {c.sealNumber}
                               </td>
                               <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
-                                {c.sizeType || '20GP'}
+                                {c.sizeType}
                               </td>
                               <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
                                 {c.doValidTill || fallbackDoValidTill}
@@ -2125,7 +2146,7 @@ export const PrintModal: React.FC = () => {
                               colSpan={4}
                               className="border-r border-b border-black py-1.5 px-3 font-bold text-center text-black uppercase leading-normal"
                             >
-                              TOTAL CONTAINERS: {data.totalContainersSummary || `${String(containersList.length).padStart(2, '0')}X20'`}
+                              TOTAL CONTAINERS: {data.totalContainersSummary || containerSummary(containersList)}
                             </td>
                           </tr>
                         </tbody>
@@ -2139,13 +2160,13 @@ export const PrintModal: React.FC = () => {
                       Empty Containers to be returned at below mentioned location within DO validity only.
                     </p>
                     <p className="font-bold text-black uppercase text-[10px]">
-                      {data.emptyReturnDepot || demoSample('KDPP TERMINALS', '')}
+                      {doView.depot.name}
                     </p>
                     <p className="text-black uppercase mt-0.5 leading-snug whitespace-pre-line text-[9px]">
-                      {data.emptyReturnAddress || demoSample('Samagoga Survey no.120/1,- Near Borana yash\nwater plant ,Pragpar-,Vill - Nana Kapaya Kutch - 370421', '')}
+                      {doView.depot.address}
                     </p>
                     <p className="font-bold text-black mt-1 text-[9.5px]">
-                      CONT: {data.emptyReturnContact || demoSample('8488006739', '')}/ MAIL ID : {data.emptyReturnEmail || demoSample('docs.mundra@kdppcontainer.com', '')}
+                      {doView.depot.contact || doView.depot.email ? `CONT: ${doView.depot.contact}${doView.depot.contact && doView.depot.email ? ' / ' : ''}${doView.depot.email ? `MAIL ID : ${doView.depot.email}` : ''}` : ''}
                     </p>
                   </div>
 
@@ -2370,7 +2391,8 @@ export const PrintModal: React.FC = () => {
               const effPod = data.podName || (linkedInvShipment ? `${linkedInvShipment.podCode || ''} · ${linkedInvShipment.podName}`.replace(/^\s*·\s*/, '') : '') || linkedInvHbl?.portOfDischarge || '—';
               const effEta = data.etaDate || linkedInvShipment?.eta || '—';
               const effCargo = data.cargoDescription || linkedInvShipment?.cargoDescription || linkedInvHbl?.cargoDescription || '—';
-              const effWeight = data.grossWeight || (linkedInvShipment?.grossWeight ? `${Number(linkedInvShipment.grossWeight).toLocaleString('en-IN')} KG` : '') || (linkedInvHbl?.grossWeightKg ? `${Number(linkedInvHbl.grossWeightKg).toLocaleString('en-IN')} KG` : '—');
+              // "Weight (VGM)" is the VGM, never the cargo gross weight
+              const effWeight = invoiceVgmWeightText(linkedInvShipment || (data.shipmentId ? { id: data.shipmentId } : null), vgmDeclarations || []);
               const effRef = data.referenceNo || linkedInvShipment?.referenceNo || linkedInvShipment?.id || '—';
 
               const effShipToName = data.shipToPartyName || linkedInvShipment?.consigneeName || linkedInvHbl?.consigneeText?.split('\n')[0] || '—';
@@ -2429,8 +2451,8 @@ export const PrintModal: React.FC = () => {
               const termsList = String(
                 data.termsConditions ||
                 [
-                  '1. Payment due within 14 days. Late payment attracts interest @ 18% p.a.',
-                  `2. All disputes subject to ${firmDetails?.city || 'Gandhidham'} jurisdiction only.`,
+                  '1. Payment is due by the due date shown on this invoice.',
+                  firmDetails?.city ? `2. All disputes subject to ${firmDetails.city} jurisdiction only.` : '2. All disputes subject to the jurisdiction of the seller\'s registered office.',
                   '3. Freight in USD settled at RBI reference rate on invoice date.',
                   '4. Cargo released only upon full payment and valid BL.',
                   ...(hasValidIrn ? ['5. E-invoice IRN & QR generated as per CBIC notification.'] : []),
@@ -2731,9 +2753,9 @@ export const PrintModal: React.FC = () => {
                           </p>
                         </div>
                       )}
-                      {data.isExportZeroRated && (
-                        <p className="text-[8.5px] font-mono font-semibold text-[#92400E] bg-[#FEF3C7] px-2 py-1 rounded">
-                          Export of Services under LUT (ARN: {data.lutArn || 'AD240326001928K'}) · 0% IGST
+                      {showLutChip(data) && (
+                        <p data-lut-chip className="text-[8.5px] font-mono font-semibold text-[#92400E] bg-[#FEF3C7] px-2 py-1 rounded">
+                          Export of Services under LUT{lutReference(data, firmDetails) ? ` (ARN: ${lutReference(data, firmDetails)})` : ''} · 0% IGST
                         </p>
                       )}
                     </div>
@@ -2756,9 +2778,9 @@ export const PrintModal: React.FC = () => {
                           <span>Taxable Value</span>
                           <span className="font-mono">₹ {fmt2(taxableTotal)}</span>
                         </div>
-                        {data.isExportZeroRated ? (
+                        {showLutChip(data) ? (
                           <div className="flex justify-between items-center text-[#52525B]">
-                            <span>IGST (Zero-Rated under LUT {data.lutArn || firmDetails?.lutNumber || ''})</span>
+                            <span>IGST (Zero-Rated under LUT {lutReference(data, firmDetails)})</span>
                             <span className="font-mono text-[#111111]">₹ 0.00 (0%)</span>
                           </div>
                         ) : igstVal > 0 ? (
@@ -2953,15 +2975,21 @@ export const PrintModal: React.FC = () => {
                     <p className="text-zinc-700 mt-0.5">
                       <strong>Terms:</strong> {data.incoterm || 'CIF'} &bull; {data.serviceType || 'FCL'} ({data.serviceScope || 'CY-to-CY'})
                     </p>
-                    <p className="text-zinc-700">
-                      <strong>Carrier:</strong> {data.carrierName}{data.vesselName ? ` · ${data.vesselName} ${data.voyageNo || ''}` : ''}
-                    </p>
-                    {(data.etd || data.eta) && (
-                      <p className="font-mono text-[9.5px] text-zinc-600">
-                        ETD {data.etd || '—'} &rarr; ETA {data.eta || '—'} ({data.transitDays || 21}d)
+                    {/* The carrier is printed only when one was chosen on the quote */}
+                    {(data.carrierName || data.vesselName) && (
+                      <p className="text-zinc-700" data-quote-carrier>
+                        <strong>Carrier:</strong> {[data.carrierName, data.vesselName ? `${data.vesselName} ${data.voyageNo || ''}`.trim() : ''].filter(Boolean).join(' · ')}
                       </p>
                     )}
-                    <p className="text-emerald-800 font-semibold">Free Time at POD: {data.freeDaysPod ?? 14} Calendar Days</p>
+                    {(data.etd || data.eta) && (
+                      <p className="font-mono text-[9.5px] text-zinc-600">
+                        ETD {data.etd || '—'} &rarr; ETA {data.eta || '—'}{Number(data.transitDays) > 0 ? ` (${data.transitDays}d)` : ''}
+                      </p>
+                    )}
+                    {/* The one and only free-time line of the quote */}
+                    {Number(data.freeDaysPod) > 0 && (
+                      <p className="text-emerald-800 font-semibold" data-quote-free-time>Free Time at POD: {data.freeDaysPod} Calendar Days</p>
+                    )}
                   </div>
                 </div>
 
@@ -3103,7 +3131,7 @@ export const PrintModal: React.FC = () => {
                     CONSOLIDATED CARGO MANIFEST ({data.isDraft ? 'DRAFT' : 'ORIGINAL'})
                   </h2>
                   <p className="text-[10px] text-zinc-600 font-mono">
-                    Port of Loading: {data.portOfLoading || 'Mundra (INMUN)'} | Port of Discharge: {data.portOfDischarge || 'Hamburg (DEHAM)'}
+                    Port of Loading: {data.portOfLoading || '—'} | Port of Discharge: {data.portOfDischarge || '—'}
                   </p>
                 </div>
                 <div className="border border-zinc-300 rounded p-3 mb-3 text-[11px] grid grid-cols-3 gap-2 bg-zinc-50 font-mono">
@@ -3454,7 +3482,8 @@ export const PrintModal: React.FC = () => {
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'ARRIVAL_NOTICE' && (() => {
               const consigneeName = (data.consigneeName || data.consignee || '').trim();
-              const consigneeAddress = (data.consigneeAddress || '').trim();
+              // Round 11c (C10/F9): the consignee's address comes from the Party Master (the notice's own is the fallback)
+              const consigneeAddress = consigneeAddressFor({ consigneeName, consigneeAddress: data.consigneeAddress }, parties as any[], shipments.find(sh => sh.hblNo === data.hblNumber) as any);
               const notifyRaw = (data.notifyPartyName || data.notifyParty || '').trim();
               const isNotifySameAsConsignee =
                 !notifyRaw ||
@@ -3462,15 +3491,15 @@ export const PrintModal: React.FC = () => {
                 (consigneeName && notifyRaw.toUpperCase() === consigneeName.toUpperCase());
               const notifyDisplay = isNotifySameAsConsignee ? 'SAME AS CONSIGNEE' : notifyRaw;
 
-              const vesselVoy = data.vesselName && data.voyageNo
-                ? `${data.vesselName} / ${data.voyageNo}`
-                : (data.vesselVoyage || '—');
+              // vessel name once: "MSC ALPHA / 650W", never the raw pasted line twice
+              const vesselVoy = noticeVesselVoyage(data.vesselName || data.vesselVoyage, data.voyageNo) || '—';
               const linkedIgmRecord = findIgmForNotice(igmRecords, { hblNumber: data.hblNumber, vesselName: data.vesselName, voyageNo: data.voyageNo });
               const liveIgmNumber = linkedIgmRecord?.lineIgmNumber || data.lineIgmNumber || '—';
               const liveIgmDate = linkedIgmRecord?.lineIgmDate || data.lineIgmDate || '—';
 
               const formatPdfContainerSize = (raw: string): string => {
-                const s = (raw || '20GP').trim().toUpperCase();
+                const s = (raw || '').trim().toUpperCase();
+                if (!s) return '';
                 if (s.includes("'")) return s;
                 if (s === '20GP' || s === '20DV') return "20'DV";
                 if (s === '40GP' || s === '40DV') return "40'DV";
@@ -3487,19 +3516,21 @@ export const PrintModal: React.FC = () => {
                 : data.containerNumber
                 ? [{
                     containerNumber: data.containerNumber,
-                    sizeType: data.sizeType || '40HC',
+                    sizeType: data.sizeType || '',
                     sealNumber: data.sealNumber || '—',
                     packagesText: data.packageCount || '',
                     grossWeightKg: Number(data.grossWeightKg || 0),
                   }]
                 : [];
+              // an empty container row is never printed
+              const noticeRows = realContainerRows(containers);
 
               const totalGrossWeightKg = containers.reduce((sum: number, c: any) => sum + Number(c.grossWeightKg || 0), 0);
-              const sizeSummary = formatContainerSummaryBySize(containers.map((c: any) => ({ sizeType: c.sizeType || '20GP' })));
+              const sizeSummary = formatContainerSummaryBySize(noticeRows.filter((c: any) => c.sizeType).map((c: any) => ({ sizeType: c.sizeType })));
 
               const totalPackagesSummary = (() => {
                 if (containers.length === 1) {
-                  return (containers[0].packagesText || '').toUpperCase();
+                  return packagesWithUnit(containers[0].packagesText);
                 }
                 let totalCount = 0;
                 let commonUnit = '';
@@ -3511,7 +3542,7 @@ export const PrintModal: React.FC = () => {
                   }
                 }
                 if (totalCount > 0) {
-                  return `${totalCount}${commonUnit ? ` ${commonUnit}` : ' PACKAGES'}`;
+                  return packagesWithUnit(`${totalCount} ${commonUnit || 'PACKAGES'}`);
                 }
                 return `${containers.length} CONTAINER${containers.length === 1 ? '' : 'S'}`;
               })();
@@ -3592,7 +3623,7 @@ export const PrintModal: React.FC = () => {
                         {firmDetails.legalName}
                       </h1>
                       <div className="text-[8.5px] uppercase text-black mt-1 leading-[1.4] max-w-[440px] mx-auto">
-                        {firmDetails.registeredAddress}
+                        {firmAddressLine(firmDetails as any)}
                       </div>
                       <div className="text-[9px] uppercase text-black mt-0.5 leading-[1.4]">
                         <span>GST NO:{firmDetails.gstin}</span>
@@ -3645,23 +3676,23 @@ export const PrintModal: React.FC = () => {
                             <tbody>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">BILL OF LADING NUMBER:</td>
-                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.hblNumber || 'LOTKACSND2601005'}</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.hblNumber || '—'}</td>
                               </tr>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">BILL OF LADING DATE:</td>
-                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.blDate || data.noticeDate || '06-10-2026'}</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{noticeDate(data.blDate) || '—'}</td>
                               </tr>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">PORT OF LOADING:</td>
-                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.polName || 'JEDDAH'}</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.polName || '—'}</td>
                               </tr>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">PORT OF DISCHARGE:</td>
-                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.podName || 'MUNDRA, INDIA'}</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.podName || '—'}</td>
                               </tr>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">PLACE OF DELIVERY:</td>
-                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.placeOfDelivery || data.podName || 'ICD SANAND, INDIA'}</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.placeOfDelivery || data.podName || '—'}</td>
                               </tr>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">VESSEL/VOYAGE:</td>
@@ -3673,7 +3704,7 @@ export const PrintModal: React.FC = () => {
                               </tr>
                               <tr>
                                 <td className="w-[46%] py-[2px] pr-2 align-top uppercase">ESTIMATED TIME OF ARRIVAL:</td>
-                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{data.eta || '16-10-2026'}</td>
+                                <td className="w-[54%] py-[2px] align-top font-bold uppercase break-words">{noticeDate(data.eta) || '—'}</td>
                               </tr>
                             </tbody>
                           </table>
@@ -3684,7 +3715,7 @@ export const PrintModal: React.FC = () => {
                             <tbody>
                               <tr>
                                 <td className="w-[40%] py-[2px] pr-2 align-top uppercase">SHIPPER:</td>
-                                <td className="w-[60%] py-[2px] align-top font-bold uppercase break-words">{data.shipperName || 'RKG INTERNATIONAL FZC'}</td>
+                                <td className="w-[60%] py-[2px] align-top font-bold uppercase break-words">{data.shipperName || '—'}</td>
                               </tr>
                               <tr>
                                 <td className="w-[40%] py-[2px] pr-2 align-top uppercase">CONSIGNEE:</td>
@@ -3697,7 +3728,7 @@ export const PrintModal: React.FC = () => {
                               <tr>
                                 <td className="w-[40%] py-[2px] pr-2 align-top uppercase">DESCRIPTION OF GOODS:</td>
                                 <td className="w-[60%] py-[2px] align-top font-bold uppercase break-words">
-                                  <div>{data.goodsDescription || 'ALUMINIUM SCRAP TAINT TABOR AS PER ISRI'}</div>
+                                  <div>{data.goodsDescription || '—'}</div>
                                   {hsCodeText && <div className="mt-1">HS CODE: {hsCodeText}</div>}
                                 </td>
                               </tr>
@@ -3721,20 +3752,18 @@ export const PrintModal: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody>
-                        <tr>
-                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
-                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
-                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
-                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
-                          <td className="border-r border-b border-black h-4 py-1 px-2">&nbsp;</td>
-                        </tr>
-                        {containers.map((c: any, idx: number) => (
+                        {noticeRows.length === 0 && (
+                          <tr>
+                            <td colSpan={5} className="border-r border-b border-black py-2 px-2.5 text-center">Container details not yet received</td>
+                          </tr>
+                        )}
+                        {noticeRows.map((c: any, idx: number) => (
                           <tr key={idx} className="uppercase text-black">
                             <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{c.containerNumber}</td>
                             <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{formatPdfContainerSize(c.sizeType)}</td>
                             <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{c.sealNumber || ''}</td>
-                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{c.packagesText}</td>
-                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{Number(c.grossWeightKg || 0).toFixed(3)}</td>
+                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{packagesWithUnit(c.packagesText)}</td>
+                            <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{weightWithKg(c.grossWeightKg)}</td>
                           </tr>
                         ))}
                         <tr className="font-bold uppercase text-black">
@@ -3742,7 +3771,7 @@ export const PrintModal: React.FC = () => {
                           <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{sizeSummary}</td>
                           <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">&nbsp;</td>
                           <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{totalPackagesSummary}</td>
-                          <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{totalGrossWeightKg.toFixed(3)}</td>
+                          <td className="border-r border-b border-black py-1.5 px-2.5 align-middle">{weightWithKg(totalGrossWeightKg)}</td>
                         </tr>
                       </tbody>
                     </table>

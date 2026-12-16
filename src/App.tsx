@@ -217,7 +217,7 @@ const AppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-4 sm:p-8">
         <PublicTrackingPage
-          initialShipmentId={viewParam || 'MAPS-240342'}
+          initialShipmentId={viewParam || ''}
           isAuthenticated={true}
           onNavigateHome={() => setActiveView('tracking_hub')}
         />
@@ -230,7 +230,7 @@ const AppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6]">
         <PublicContainerTrackingView
-          containerNumber={viewParam || 'MSKU2345671'}
+          containerNumber={viewParam || ''}
           onBack={() => setActiveView('container_control')}
         />
         <ToastContainer />
@@ -391,29 +391,39 @@ const AppContent: React.FC = () => {
       </div>
 
       {/* Global Modals & Notifications */}
-      <CreateShipmentModal
-        isOpen={showNewShipmentModal}
-        initialQuote={quoteToBookingDraft}
-        onClose={() => {
-          setShowNewShipmentModal(false);
-          setQuoteToBookingDraft(null);
-        }}
-      />
+      {/* Round 11c (C2): a create form is mounted only while it is open, so every new record starts empty
+          (the form used to stay mounted and reopen with the last record's data). */}
+      {showNewShipmentModal && (
+        <CreateShipmentModal
+          isOpen={showNewShipmentModal}
+          initialQuote={quoteToBookingDraft}
+          onClose={() => {
+            setShowNewShipmentModal(false);
+            setQuoteToBookingDraft(null);
+          }}
+        />
+      )}
 
-      <CreateHblModal
-        isOpen={showNewHblModal}
-        onClose={() => setShowNewHblModal(false)}
-      />
+      {showNewHblModal && (
+        <CreateHblModal
+          isOpen={showNewHblModal}
+          onClose={() => setShowNewHblModal(false)}
+        />
+      )}
 
-      <CreateDeliveryOrderModal
-        isOpen={showNewDoModal}
-        onClose={() => setShowNewDoModal(false)}
-      />
+      {showNewDoModal && (
+        <CreateDeliveryOrderModal
+          isOpen={showNewDoModal}
+          onClose={() => setShowNewDoModal(false)}
+        />
+      )}
 
-      <CreateInvoiceModal
-        isOpen={showNewInvoiceModal}
-        onClose={() => setShowNewInvoiceModal(false)}
-      />
+      {showNewInvoiceModal && (
+        <CreateInvoiceModal
+          isOpen={showNewInvoiceModal}
+          onClose={() => setShowNewInvoiceModal(false)}
+        />
+      )}
 
       <GlobalSearchModal
         isOpen={showGlobalSearch}

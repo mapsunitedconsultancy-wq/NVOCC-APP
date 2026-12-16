@@ -1,5 +1,6 @@
 import { getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured } from './supabase';
+import type { AuditEventRow, CheckedSaveResult } from '../lib/workspaceSync';
 
 export interface WorkspaceSnapshot {
   shipments?: any[];
@@ -18,12 +19,12 @@ export interface WorkspaceSnapshot {
   deliveryOrders?: any[];
   arrivalNotices?: any[];
   approvalRequests?: any[];
-  auditLogs?: any[];
   sailings?: any[];
   consolidations?: any[];
   documents?: any[];
   communications?: any[];
   chargeMaster?: any[];
+  customPorts?: any[];
   numberingConfig?: any;
   updatedAt?: string;
 }
@@ -34,102 +35,174 @@ function isUuid(val?: string | null): boolean {
   return Boolean(val && UUID_REGEX.test(val.trim()));
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Company workspace snapshot (table tenant_workspace_state), saved with a version check.
+// Rules live in src/lib/workspaceSync.ts; the matching SQL is supabase/migrations/20261217000001_round11c_data_safety.sql.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+export type WorkspaceLoadResult =
+  | { status: 'ok'; snapshot: WorkspaceSnapshot; version: string }
+  | { status: 'empty' } // the company has no saved copy yet (a first save may insert one)
+  | { status: 'error' }; // could not read: nothing may be saved
+
 /**
- * Loads the persisted multi-module workspace snapshot for the tenant from Supabase
- * (`tenant_workspace_state` table), returning null cleanly if offline or not yet initialized.
+ * "version" = the version column added by the round 11c SQL. "updated_at" = the older table without it (the save still
+ * refuses a stale copy, using the last-saved time as the version). The mode is detected from the first read.
  */
+let versionMode: 'version' | 'updated_at' = 'version';
+
+function isMissingColumnError(error: any): boolean {
+  const text = `${error?.code || ''} ${error?.message || ''}`.toLowerCase();
+  return text.includes('42703') || (text.includes('version') && (text.includes('column') || text.includes('does not exist')));
+}
+
+/**
+ * Loads the latest saved company workspace and the version it carries.
+ * Never throws; an unreadable table is reported as "error" (so the page never saves blind).
+ */
+export async function loadWorkspaceState(tenantKey: string): Promise<WorkspaceLoadResult> {
+  if (!isSupabaseConfigured || !supabase || !tenantKey) return { status: 'error' };
+  try {
+    let res: any = await supabase
+      .from('tenant_workspace_state')
+      .select(versionMode === 'version' ? 'payload, updated_at, version' : 'payload, updated_at')
+      .eq('tenant_id', tenantKey)
+      .maybeSingle();
+    if (res.error && versionMode === 'version' && isMissingColumnError(res.error)) {
+      versionMode = 'updated_at';
+      res = await supabase.from('tenant_workspace_state').select('payload, updated_at').eq('tenant_id', tenantKey).maybeSingle();
+    }
+    if (res.error) return { status: 'error' };
+    const data = res.data;
+    if (!data) return { status: 'empty' };
+    const payload = data.payload && typeof data.payload === 'object' ? (data.payload as WorkspaceSnapshot) : {};
+    const version = versionMode === 'version' && data.version !== undefined && data.version !== null
+      ? String(data.version)
+      : String(data.updated_at || '');
+    return { status: 'ok', snapshot: { ...payload, updatedAt: data.updated_at || payload.updatedAt }, version };
+  } catch {
+    return { status: 'error' };
+  }
+}
+
+/** Older name, kept for callers that only want the data. */
 export async function fetchWorkspaceSnapshotFromSupabase(tenantKey: string): Promise<WorkspaceSnapshot | null> {
+  const res = await loadWorkspaceState(tenantKey);
+  return res.status === 'ok' ? res.snapshot : null;
+}
+
+/**
+ * Saves the company workspace ONLY if it is still based on the latest saved version (`baseVersion`; null = the company
+ * had no saved copy when this page loaded). When someone else saved in between, nothing is written and the result is
+ * { ok:false, reason:'stale' }: the caller reloads the latest data and tells the person.
+ * There is no "last write wins" upsert any more.
+ */
+export async function saveWorkspaceStateChecked(
+  tenantKey: string,
+  payload: WorkspaceSnapshot,
+  baseVersion: string | null,
+): Promise<CheckedSaveResult> {
+  if (!isSupabaseConfigured || !supabase || !tenantKey) return { ok: false, reason: 'error' };
+  try {
+    const clean: Record<string, any> = { ...payload };
+    delete clean.auditLogs; // the audit log has its own table and is never part of the snapshot
+    delete clean.updatedAt;
+
+    if (baseVersion === null || baseVersion === '') {
+      const ins: any = await supabase
+        .from('tenant_workspace_state')
+        .insert({ tenant_id: tenantKey, payload: clean })
+        .select(versionMode === 'version' ? 'version, updated_at' : 'updated_at');
+      if (ins.error) {
+        // The row appeared in the meantime (someone saved first): this copy is stale.
+        if (String(ins.error.code) === '23505') return { ok: false, reason: 'stale' };
+        if (versionMode === 'version' && isMissingColumnError(ins.error)) {
+          versionMode = 'updated_at';
+          return saveWorkspaceStateChecked(tenantKey, payload, baseVersion);
+        }
+        return { ok: false, reason: 'error' };
+      }
+      const row = Array.isArray(ins.data) ? ins.data[0] : ins.data;
+      return { ok: true, version: String(versionMode === 'version' && row?.version !== undefined ? row.version : row?.updated_at || '') };
+    }
+
+    if (versionMode === 'version') {
+      const nextVersion = Number(baseVersion) + 1;
+      const upd: any = await supabase
+        .from('tenant_workspace_state')
+        .update({ payload: clean, version: nextVersion })
+        .eq('tenant_id', tenantKey)
+        .eq('version', Number(baseVersion))
+        .select('version');
+      if (upd.error) {
+        const text = `${upd.error.code || ''} ${upd.error.message || ''}`.toLowerCase();
+        if (text.includes('workspace_stale')) return { ok: false, reason: 'stale' };
+        if (isMissingColumnError(upd.error)) {
+          versionMode = 'updated_at';
+          return { ok: false, reason: 'stale' }; // the version token changed kind: reload and let the person save again
+        }
+        return { ok: false, reason: 'error' };
+      }
+      if (!Array.isArray(upd.data) || upd.data.length === 0) return { ok: false, reason: 'stale' };
+      return { ok: true, version: String(upd.data[0].version) };
+    }
+
+    const stamp = new Date().toISOString();
+    const upd: any = await supabase
+      .from('tenant_workspace_state')
+      .update({ payload: clean, updated_at: stamp })
+      .eq('tenant_id', tenantKey)
+      .eq('updated_at', baseVersion)
+      .select('updated_at');
+    if (upd.error) {
+      const text = `${upd.error.code || ''} ${upd.error.message || ''}`.toLowerCase();
+      // The round 11c SQL was run after this page loaded: the server now insists on the version column. Reload.
+      if (text.includes('workspace_stale')) { versionMode = 'version'; return { ok: false, reason: 'stale' }; }
+      return { ok: false, reason: 'error' };
+    }
+    if (!Array.isArray(upd.data) || upd.data.length === 0) return { ok: false, reason: 'stale' };
+    return { ok: true, version: String(upd.data[0].updated_at) };
+  } catch {
+    return { ok: false, reason: 'error' };
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Audit log: insert-only table tenant_audit_events
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/**
+ * Inserts audit rows. A row whose (tenant_id, event_id) already exists is ignored, so a retry never duplicates and a row
+ * is never replaced. Returns the event ids that are now safely stored (new or already there).
+ * The table has no update and no delete for the app (see the SQL), and this function never tries either.
+ */
+export async function insertAuditEvents(rows: AuditEventRow[]): Promise<string[]> {
+  if (!isSupabaseConfigured || !supabase || rows.length === 0) return [];
+  try {
+    const { error } = await supabase
+      .from('tenant_audit_events')
+      .upsert(rows, { onConflict: 'tenant_id,event_id', ignoreDuplicates: true });
+    if (error) return [];
+    return rows.map(r => r.event_id);
+  } catch {
+    return [];
+  }
+}
+
+/** Reads this company's audit rows, newest first. null = could not read (the screen keeps what the browser already has). */
+export async function fetchAuditEvents(tenantKey: string, limit = 5000): Promise<AuditEventRow[] | null> {
   if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
   try {
     const { data, error } = await supabase
-      .from('tenant_workspace_state')
-      .select('payload, updated_at')
+      .from('tenant_audit_events')
+      .select('tenant_id,event_id,occurred_at,ts_label,user_name,user_id,user_role,action,module,entity_id,details,old_value,new_value,source')
       .eq('tenant_id', tenantKey)
-      .maybeSingle();
-
-    if (error || !data || !data.payload || typeof data.payload !== 'object') {
-      return null;
-    }
-    return {
-      ...(data.payload as WorkspaceSnapshot),
-      updatedAt: data.updated_at || (data.payload as WorkspaceSnapshot).updatedAt,
-    };
+      .order('occurred_at', { ascending: false })
+      .limit(limit);
+    if (error || !Array.isArray(data)) return null;
+    return data as AuditEventRow[];
   } catch {
     return null;
-  }
-}
-
-/**
- * Saves the multi-module workspace snapshot for the tenant to Supabase (`tenant_workspace_state`)
- * so every module (CHA, DG, VGM, SI, LCL, Vault, Quotes, Shipments, HBL, MBL, Invoices, Bills, Approvals, Audit)
- * survives page reloads and shares state across sessions.
- */
-export async function saveWorkspaceSnapshotToSupabase(tenantKey: string, snapshot: WorkspaceSnapshot): Promise<boolean> {
-  if (!isSupabaseConfigured || !supabase || !tenantKey) return false;
-  try {
-    const { error } = await supabase
-      .from('tenant_workspace_state')
-      .upsert(
-        {
-          tenant_id: tenantKey,
-          payload: snapshot,
-          updated_at: new Date().toISOString(),
-        },
-        { onConflict: 'tenant_id' }
-      );
-    return !error;
-  } catch {
-    return false;
-  }
-}
-
-/**
- * Persists an audit trail entry into Supabase (`audit_log` or `audit_logs`) with before/after snapshots.
- */
-export async function writeAuditLogToSupabase(params: {
-  tenantId?: string;
-  userId?: string;
-  userName?: string;
-  userRole?: string;
-  module: string;
-  entityId: string;
-  action: string;
-  details: string;
-  oldValue?: string;
-  newValue?: string;
-}): Promise<void> {
-  if (!isSupabaseConfigured || !supabase) return;
-  try {
-    const safeTenantUuid = isUuid(params.tenantId) ? params.tenantId : undefined;
-    const safeActorUuid = isUuid(params.userId) ? params.userId : undefined;
-
-    // 1. Primary canonical table (`audit_log` from supabase_master_setup.sql)
-    if (safeTenantUuid) {
-      const { error } = await supabase.from('audit_log').insert({
-        tenant_id: safeTenantUuid,
-        entity_table: params.module,
-        entity_id: params.entityId,
-        action: params.action.slice(0, 16),
-        before_snapshot: params.oldValue ? { summary: params.oldValue } : null,
-        after_snapshot: { summary: params.newValue || params.details, action: params.action, user: params.userName },
-        actor_id: safeActorUuid || null,
-        actor_role: params.userRole || null,
-      });
-      if (!error) return;
-    }
-
-    // 2. Fallback compatible table (`audit_logs` from migration scripts)
-    await supabase.from('audit_logs').insert({
-      tenant_id: params.tenantId || getStoredWorkspaceOwner(),
-      table_name: params.module,
-      record_id: params.entityId,
-      action: params.action,
-      user_id: safeActorUuid || null,
-      old_row: params.oldValue ? { value: params.oldValue } : null,
-      new_row: { value: params.newValue || params.details, actor: params.userName },
-    });
-  } catch {
-    // Non-blocking audit telemetry fallback
   }
 }
 

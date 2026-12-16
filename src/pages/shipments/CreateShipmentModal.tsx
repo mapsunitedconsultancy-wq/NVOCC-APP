@@ -1,12 +1,15 @@
 import React, { useEffect, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
+import { resolveJobPrefix } from '../../lib/manifestDocs';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
 import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
-import { MOCK_PORTS, MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
+import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
+import { PortSelect } from '../../components/common/PortSelect';
+import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
 import {
   findActiveContainerConflicts,
@@ -33,7 +36,9 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts, numberingConfig } = useApp();
+  const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
+  const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
   const [step, setStep] = useState(1);
   const [stepError, setStepError] = useState<string | null>(null);
@@ -239,7 +244,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   }, [isOpen, initialQuote?.id]);
 
   function SEARCHABLE_PORTS_REF(code: string): string {
-    const found = MOCK_PORTS.find(p => p.code === code);
+    const found = portFor(code);
     return found ? `${found.name}, ${found.country}` : '';
   }
 
@@ -248,14 +253,25 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   // A brand-new company starts with a blank vessel, blank dates and blank charges.
   // Only the demo company keeps the sample vessel / dates / charges.
   const isNewCompany = isNewTenantWorkspace();
+  const jobPrefix = resolveJobPrefix(numberingConfig, !isNewCompany, firmDetails?.tradeName || firmDetails?.legalName);
   const [vesselName, setVesselName] = useState(isNewCompany ? '' : 'MSC JADE');
   const [voyageNumber, setVoyageNumber] = useState(isNewCompany ? '' : '437W');
-  const [etd, setEtd] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 5)));
+  const [etd, setEtdValue] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 5)));
+  // An import's ETD is the date the vessel left the overseas origin port (usually already past).
+  // It is never pre-filled with today; it stays blank until the user (or the quote) gives it.
+  const [etdTouched, setEtdTouched] = useState(false);
+  const setEtd = (value: string) => { setEtdTouched(true); setEtdValue(value); };
   const [eta, setEta] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 26)));
   const [cyCutoff, setCyCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 3)} 18:00`));
   const [siCutoff, setSiCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 2)} 12:00`));
   const [vgmCutoff, setVgmCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 3)} 10:00`));
   const [docCutoff, setDocCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 2)} 17:00`));
+  useEffect(() => {
+    if (etdTouched) return;
+    if (jobType === 'Import') setEtdValue('');
+    else if (!isNewCompany) setEtdValue(addDaysFormatted(getSystemDate(), 5));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobType]);
 
   // Step 6: Dynamic Multi-Line Charges (L3)
   interface BookingChargeLine {
@@ -343,8 +359,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const isCreditBreached = availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit;
 
   const handleSave = () => {
-    const nextSeq = Math.floor(1000 + Math.random() * 9000);
-    const newId = `MAPS-24${nextSeq}`;
+    const yy = String(getSystemDate().getFullYear()).slice(-2);
+    let newId = '';
+    do {
+      newId = `${jobPrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
+    } while (shipments.some(sh => sh.id === newId));
+    const nextSeq = newId.slice(-4);
 
     // Nothing can be finished with a required step empty: run every step's checks first.
     const failingBeforeSave = firstFailingStep(7);
@@ -372,7 +392,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     // Q2 & AL3: Parse ETD/ETA and block past ETD or inverted schedule dates
     const etdDateObj = parseStandardDate(etd);
     const etaDateObj = parseStandardDate(eta);
-    if (!isNaN(etdDateObj.getTime()) && daysBetween(getToday(), etdDateObj) < 0) {
+    if (jobType !== 'Import' && !isNaN(etdDateObj.getTime()) && daysBetween(getToday(), etdDateObj) < 0) {
       setStepError(`ETD (${etd}) cannot be in the past. Update ETD to today or a future sailing date.`);
       showToast('error', 'Future ETD Required (Q2)', `ETD (${etd}) is in the past.`);
       return;
@@ -421,9 +441,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       return;
     }
 
-    const pol = MOCK_PORTS.find(p => p.code === polCode) || MOCK_PORTS[0];
-    const pod = MOCK_PORTS.find(p => p.code === podCode) || MOCK_PORTS[6];
-    const fpod = MOCK_PORTS.find(p => p.code === fpodCode) || pod;
+    // The ports come from the shared list; step 3 will not continue until all three are chosen, and a port is
+    // never replaced by a default one (no silent Mundra / Hamburg).
+    const unknownPort = (code: string): PortEntry => ({ id: code, code, name: code, country: '', countryCode: '', region: '', kind: 'Seaport' });
+    const pol = portFor(polCode) || unknownPort(polCode);
+    const pod = portFor(podCode) || unknownPort(podCode);
+    const fpod = portFor(fpodCode) || pod;
 
     if (pod.code !== fpod.code && (pod.country || '').toLowerCase() !== (fpod.country || '').toLowerCase()) {
       const confirmSplit = window.confirm(
@@ -509,11 +532,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       creditApprovedBy: creditResolution === 'OVERRIDE' ? currentUser.name : undefined,
       placeOfReceipt,
       polCode: pol.code,
-      polName: `${pol.name} Port, India`,
+      polName: pol.country ? `${pol.name}, ${pol.country}` : pol.name,
+      ...(jobType === 'Import' ? { originPortCode: pol.code, originPortName: pol.country ? `${pol.name}, ${pol.country}` : pol.name } : {}),
       podCode: pod.code,
-      podName: `${pod.name}, ${pod.country}`,
+      podName: pod.country ? `${pod.name}, ${pod.country}` : pod.name,
       fpodCode: fpod.code,
-      fpodName: `${fpod.name}, ${fpod.country}`,
+      fpodName: fpod.country ? `${fpod.name}, ${fpod.country}` : fpod.name,
       placeOfDelivery,
       carrierId: carrier.id,
       carrierName: carrier.name,
@@ -534,7 +558,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       grossWeight,
       netWeight: Math.round(grossWeight * 0.98),
       volumeCbm,
-      marksAndNumbers: `MAPS / ${consignee.code} / ${newId}`,
+      marksAndNumbers: `${jobPrefix} / ${consignee.code} / ${newId}`,
       isHazardous,
       unNumber: isHazardous ? unNumber : undefined,
       dgApprovalNo: isHazardous ? (dgApprovalNo.trim() || undefined) : undefined,
@@ -598,7 +622,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         fpodCode: fpod.code,
         fpodName: `${fpod.name}, ${fpod.country}`,
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,
-        marksAndNumbers: `MAPS / ${consignee.code} / ${newId}`,
+        marksAndNumbers: `${jobPrefix} / ${consignee.code} / ${newId}`,
         containerAndSeals: mappedContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
         packageCountAndType: `${packagesCount} ${packageType}`,
         cargoDescription: cargoDesc,
@@ -670,7 +694,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     }
     if (n === 3) {
       if (!polCode || !podCode || !fpodCode) {
-        return { title: 'Route Required', msg: 'Select the Port of Loading, Port of Discharge and Final Destination before continuing.', toast: 'Select POL, POD and Final Destination.' };
+        return { title: 'Route Required', msg: jobType === 'Import' ? 'Select the Origin Port (port of loading), the Port of Discharge and the Final Destination before continuing.' : 'Select the Port of Loading, Port of Discharge and Final Destination before continuing.', toast: jobType === 'Import' ? 'Select Origin Port, POD and Final Destination.' : 'Select POL, POD and Final Destination.' };
+      }
+      if (polCode === podCode) {
+        return { title: 'Same Port Twice', msg: `The port of loading and the port of discharge are the same (${polCode}). ${jobType === 'Import' ? 'An import loads at an overseas origin port.' : 'Choose a different discharge port.'}`, toast: 'Loading and discharge ports must differ.' };
+      }
+      if (jobType === 'Import' && portFor(polCode)?.countryCode === 'IN') {
+        return { title: 'Origin Port Is In India', msg: 'An import loads abroad. Choose the overseas origin port (port of loading).', toast: 'Origin port must be outside India for an import.' };
       }
     }
     if (n === 4) {
@@ -718,12 +748,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         return { title: 'Vessel Required', msg: 'Enter the vessel name and voyage number before continuing.', toast: 'Vessel and voyage are required.' };
       }
       if (!etd.trim()) {
-        return { title: 'ETD Required', msg: 'Enter the ETD (sailing date) before continuing.', toast: 'Enter the sailing date.' };
+        return { title: 'ETD Required', msg: jobType === 'Import' ? 'Enter the ETD (the date the vessel left the origin port) before continuing.' : 'Enter the ETD (sailing date) before continuing.', toast: 'Enter the sailing date.' };
       }
       const etdParsed = parseStandardDate(etd);
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
-      if (!isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
+      if (jobType !== 'Import' && !isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
         return { title: 'Past ETD Blocked (Q2)', msg: `ETD (${etd}) cannot be in the past. Select today or a future sailing date.`, toast: 'Select a current or future sailing ETD.' };
       }
     }
@@ -860,7 +890,24 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <label className="block text-[#A8A299] mb-1 font-medium">Job Type</label>
                 <select
                   value={jobType}
-                  onChange={e => setJobType(e.target.value as any)}
+                  onChange={e => {
+                    const next = e.target.value as 'Export' | 'Import' | 'Cross-trade';
+                    setJobType(next);
+                    // An import loads abroad and discharges in India (the company's own port); an export is the other way round.
+                    const polPort = portFor(polCode);
+                    const podPort = portFor(podCode);
+                    if (next === 'Import') {
+                      if (!polPort || polPort.countryCode === 'IN') setPolCode('');
+                      if (!podPort || podPort.countryCode !== 'IN') {
+                        const home = homePort?.code || '';
+                        setPodCode(home);
+                        setFpodCode(home);
+                        if (homePort) setPlaceOfDelivery(`${homePort.name}, ${homePort.country}`);
+                      }
+                    } else if (next === 'Export') {
+                      if (polPort && polPort.countryCode !== 'IN') setPolCode(homePort?.code || '');
+                    }
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
                 >
                   <option value="Export">Export</option>
@@ -1106,6 +1153,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                       <button
                         type="button"
                         onClick={() => {
+                          // The approver for a credit exception is Super Admin or Finance (Settings > Approval Chains)
+                          if (!['super_admin', 'finance'].includes(currentUser.role)) {
+                            showToast('error', 'Approval needed', 'Only a Super Admin or Finance user can grant a credit override. Ask one of them, or use 100% advance.');
+                            addAuditLog('Blocked Credit Override', 'Shipments', activeShipper.id, `${currentUser.name} (${currentUser.role}) tried to override the credit hold for ${activeShipper.name}. Blocked.`);
+                            return;
+                          }
                           setCreditResolution('OVERRIDE');
                           setStepError(null);
                           addAuditLog('Booking Credit Override', 'Shipments', activeShipper.id, `Credit override approved by ${currentUser.name} for ${activeShipper.name}`);
@@ -1137,47 +1190,49 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 />
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Port of Loading (POL)</label>
-                <select
+                <label className="block text-[#A8A299] mb-1 font-medium">
+                  {jobType === 'Import' ? 'Origin Port (Port of Loading, overseas)' : 'Port of Loading (POL)'}
+                </label>
+                <PortSelect
                   value={polCode}
-                  onChange={e => setPolCode(e.target.value)}
+                  onChange={p => setPolCode(p.code || p.id)}
+                  onClear={() => setPolCode('')}
+                  kinds={['Seaport']}
+                  countries={jobType === 'Export' ? ['IN'] : undefined}
+                  placeholder={jobType === 'Import' ? 'Where the cargo loads (e.g. Colombo)…' : 'Search port by name or code…'}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
-                >
-                  {!polCode && <option value="">Select port…</option>}
-                  {MOCK_PORTS.filter(p => p.country === 'India').map(p => (
-                    <option key={p.code} value={p.code}>{p.name} ({p.code})</option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Port of Discharge (POD — Transhipment)</label>
-                <select
+                <label className="block text-[#A8A299] mb-1 font-medium">
+                  {jobType === 'Import' ? 'Port of Discharge (India)' : 'Port of Discharge (POD — Transhipment)'}
+                </label>
+                <PortSelect
                   value={podCode}
-                  onChange={e => setPodCode(e.target.value)}
+                  onChange={p => {
+                    const wasSame = fpodCode === podCode || !fpodCode;
+                    setPodCode(p.code || p.id);
+                    if (wasSame) { setFpodCode(p.code || p.id); setPlaceOfDelivery(`${p.name}, ${p.country}`); }
+                  }}
+                  onClear={() => setPodCode('')}
+                  kinds={['Seaport']}
+                  countries={jobType === 'Import' ? ['IN'] : undefined}
+                  placeholder="Search port by name or code…"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
-                >
-                  {!podCode && <option value="">Select port…</option>}
-                  {MOCK_PORTS.map(p => (
-                    <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
-                  ))}
-                </select>
+                />
               </div>
               <div>
                 <label className="block text-emerald-400 font-semibold mb-1">Final Port of Delivery (FPOD)</label>
-                <select
+                <PortSelect
                   value={fpodCode}
-                  onChange={e => {
-                    setFpodCode(e.target.value);
-                    const p = MOCK_PORTS.find(pt => pt.code === e.target.value);
-                    if (p) setPlaceOfDelivery(`${p.name}, ${p.country}`);
+                  onChange={p => {
+                    setFpodCode(p.code || p.id);
+                    setPlaceOfDelivery(`${p.name}, ${p.country}`);
                   }}
+                  onClear={() => setFpodCode('')}
+                  placeholder="Search port, ICD or CFS…"
                   className="w-full bg-[#16263F] border border-emerald-700/60 rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
-                >
-                  {!fpodCode && <option value="">Select port…</option>}
-                  {MOCK_PORTS.map(p => (
-                    <option key={p.code} value={p.code}>{p.name}, {p.country} ({p.code})</option>
-                  ))}
-                </select>
+                />
               </div>
               {podCode !== fpodCode && (
                 <div className="sm:col-span-2 p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px] flex items-center gap-2">

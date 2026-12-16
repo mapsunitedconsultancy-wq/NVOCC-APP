@@ -96,7 +96,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
     if (!found) return;
     const raw = found[lang]
       .replace(/\{\{party\}\}/g, recipientName)
-      .replace(/\{\{ref\}\}/g, shipmentId || 'MAPS-240342');
+      .replace(/\{\{ref\}\}/g, shipmentId || '');
     setMessageText(raw);
   };
 
@@ -132,12 +132,13 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
       direction: 'Outbound',
       recipient: `${recipientName} (${phone})`,
       body: `${modeLabel}${messageText}`,
-      status: 'Sent'
+      // No WhatsApp gateway is connected (Settings > Integrations), so nothing is sent from here
+      status: 'Not sent'
     });
     showToast(
-      'success',
-      dispatchMode === 'schedule' ? 'WhatsApp Scheduled' : dispatchMode === 'bulk' ? 'Bulk WhatsApp Queued' : 'WhatsApp Dispatched',
-      dispatchMode === 'schedule' ? `Queued for ${scheduleAt} (${phone})` : `Delivered via AiSensy Gateway (${language.toUpperCase()}) to ${phone}`
+      'info',
+      'Saved to the message log, not sent',
+      `WhatsApp is not connected, so nothing was sent to ${phone}. Use "Open in WhatsApp" to send this message yourself.`
     );
     onClose();
   };
@@ -206,7 +207,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
           <div className="flex items-center justify-between gap-2">
             <span className="flex items-center gap-1.5">
               <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              AiSensy Official WhatsApp Business API Gateway
+              WhatsApp message preview
             </span>
             <button
               type="button"
@@ -289,7 +290,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
           {/* WhatsApp message bubble */}
           <div className="bg-[#005C4B] text-white rounded-lg rounded-tr-none p-3.5 max-w-[92%] ml-auto shadow-md border border-[#02735E]/40 font-sans">
             <div className="text-[11px] text-emerald-200 font-semibold mb-1 flex items-center justify-between">
-              <span>MAPS NVOCC Dispatch</span>
+              <span>Message preview</span>
               <span className="font-mono text-[9px] text-emerald-300">{formatDateStandard(getNow())} {formatSystemTime(getNow(), false)}</span>
             </div>
 
@@ -322,7 +323,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
             </span>
             <div className="flex flex-wrap gap-1 text-[10px]">
               {[
-                buildTrackingUrl(null, shipmentId || 'MAPS-240342'),
+                buildTrackingUrl(null, shipmentId || ''),
                 `ETA: ${formatDateStandard(getSystemDate())}`,
                 'Mundra APSEZ Berth 2',
                 'Container: MSKU2345671',

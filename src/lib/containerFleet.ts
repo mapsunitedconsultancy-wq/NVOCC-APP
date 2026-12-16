@@ -1,6 +1,54 @@
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
+import { LifecycleStage } from '../data/container-control/types';
 import { computeDnD } from './ddTariffs';
+
+/**
+ * Round 11c: the stage of a box comes from the job's own status and direction.
+ * An export that is only booked is "BOOKING", never "ARRIVED"; ARRIVED is only ever an import stage.
+ */
+export function containerStageForJob(shp: Pick<Shipment, 'jobType' | 'status'>): LifecycleStage {
+  const status = shp.status;
+  if (shp.jobType === 'Import') {
+    switch (status) {
+      case 'at_port': return 'ARRIVED';
+      case 'discharged': return 'DISCHARGED';
+      case 'at_cfs':
+      case 'destination_cfs':
+      case 'customs_cleared': return 'AT CFS';
+      case 'delivered': return 'DELIVERED';
+      default: return 'CONFIRMED';
+    }
+  }
+  switch (status) {
+    case 'pickup_scheduled': return 'EMPTY PICKED UP';
+    case 'at_cfs':
+    case 'customs_cleared': return 'STUFFING';
+    case 'at_port': return 'GATE-IN';
+    case 'loaded': return 'LEO/LOADED';
+    case 'on_vessel':
+    case 'sailed':
+    case 'transhipment':
+    case 'discharged':
+    case 'destination_cfs': return 'IN TRANSIT';
+    case 'delivered': return 'BILLED';
+    default: return 'BOOKING';
+  }
+}
+
+/**
+ * Where the CFS is, from the job itself. For an import the CFS is on the Indian side (final
+ * destination / discharge port), never the overseas origin port. For an export it is where the
+ * cargo is received. Blank when the job has none: the screen shows a dash rather than a guessed city.
+ */
+export function cfsLocationForJob(shp: Partial<Shipment>): string {
+  const s = shp as any;
+  const pick = (...v: Array<string | undefined>) => v.map(x => (x || '').trim()).find(Boolean) || '';
+  if (shp.jobType === 'Import') {
+    return pick(s.cfsLocation, s.fpodName, s.placeOfDelivery, s.podName);
+  }
+  return pick(s.cfsLocation, s.placeOfReceipt, s.polName);
+}
 
 /**
  * ONE place that builds the live container list (one entry per box on every active job) with its
@@ -42,14 +90,9 @@ export function buildActiveFleetContainers(activeShipments: Shipment[], managedC
           cargoType: shp.isHazardous ? 'Hazardous / DG' : shp.isTempControlled ? 'Reefer' : 'General Cargo',
           sealNumber: cntr.sealNumber || '—',
           direction: shp.jobType === 'Import' ? 'Import' : 'Export',
-          currentStage:
-            shp.status === 'discharged' ? 'DISCHARGED'
-            : shp.status === 'at_cfs' ? 'AT CFS'
-            : shp.status === 'on_vessel' || shp.status === 'sailed' ? 'IN TRANSIT'
-            : shp.status === 'loaded' ? 'LEO/LOADED'
-            : 'ARRIVED',
+          currentStage: containerStageForJob(shp),
           stageHistory: shp.events.map(e => ({
-            stage: (shp.jobType === 'Import' ? 'ARRIVED' : 'IN TRANSIT') as any,
+            stage: containerStageForJob(shp),
             timestamp: e.timestamp,
             location: e.location,
             updatedBy: e.user || e.source,
@@ -64,8 +107,8 @@ export function buildActiveFleetContainers(activeShipments: Shipment[], managedC
           demurragePerDayINR: dd.currentDailyRateINR,
           detentionPerDayINR: dd.currentDailyRateINR,
           totalDemurrageAccruedINR: dd.accruedChargesINR,
-          cfsName: shp.cfsName || `${shp.polName || 'Mundra'} CFS`,
-          cfsLocation: shp.placeOfReceipt || shp.polName || 'Mundra',
+          cfsName: shp.cfsName || '',
+          cfsLocation: cfsLocationForJob(shp),
           cfsEntryDate: shp.cfsGateInDate || shp.etd || '',
           cfsDays: 1,
           cfsChargesAccruedINR: 0,

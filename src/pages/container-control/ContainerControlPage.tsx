@@ -127,7 +127,7 @@ export const ContainerControlPage: React.FC = () => {
   // Sub-Module 5: WhatsApp Simulator State
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('tpl-72h-warning');
   const [customPhone, setCustomPhone] = useState<string>('+91 98250 11492');
-  const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>(managedContainers[0]?.containerNumber || 'MSKU2345671');
+  const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>(managedContainers[0]?.containerNumber || '');
 
   // Sub-Module 3: Fleet D&D Calculator State (backed strictly by DD_TARIFFS)
   const [dndTariffId, setDndTariffId] = useState<string>(DD_TARIFFS[0]?.id || 'dd-maeu-deham-40');
@@ -247,7 +247,7 @@ export const ContainerControlPage: React.FC = () => {
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `MAPS_Container_Control_Fleet_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `Container_Control_Fleet_${new Date().toISOString().slice(0, 10)}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -840,10 +840,10 @@ export const ContainerControlPage: React.FC = () => {
                           {/* CFS Location */}
                           <td className="p-3 font-sans max-w-[150px] truncate text-[#A8A299]">
                             <span className="text-[#F4EFE6] font-semibold block truncate">
-                              {c.cfsName.split(',')[0]}
+                              {c.cfsName.split(',')[0] || '—'}
                             </span>
                             <span className="text-[10px] truncate block">
-                              {c.cfsLocation.split(',')[0]}
+                              {c.cfsLocation.split(',')[0] || '—'}
                             </span>
                           </td>
 
@@ -993,7 +993,7 @@ export const ContainerControlPage: React.FC = () => {
                               </div>
                               <p className="text-[10px] text-[#A8A299] truncate">{c.shipperName}</p>
                               <div className="text-[9px] text-[#6E6A64] flex justify-between font-mono pt-1">
-                                <span>{c.cfsName.split(' ')[0]}</span>
+                                <span>{c.cfsName.split(' ')[0] || '—'}</span>
                                 <span>₹{(dd ? dd.currentDailyRateINR : c.demurragePerDayINR).toLocaleString('en-IN')}/day</span>
                               </div>
                             </div>
@@ -1545,7 +1545,11 @@ export const ContainerControlPage: React.FC = () => {
               <div className="space-y-2 pt-2">
                 <button
                   onClick={() => {
-                    const firstShipment = shipments[0]?.id || 'MAPS-240342';
+                    const firstShipment = shipments[0]?.id;
+                    if (!firstShipment) {
+                      showToast('error', 'No job yet', 'Create a job first, then save the CFS charges to it.');
+                      return;
+                    }
                     saveCfsChargeToShipment(firstShipment, {
                       cfsName: cfsCalculationResult.cfs.name,
                       total: cfsCalculationResult.breakdown.total,
@@ -1604,11 +1608,11 @@ export const ContainerControlPage: React.FC = () => {
                     Automated D&D Alert Cascade Templates
                   </h2>
                   <p className="text-[11px] text-[#A8A299]">
-                    Auto-triggered via WhatsApp Business API (Gupshup / AiSensy) with business-hours validation (9 AM - 7 PM IST)
+                    Message wording preview. Nothing is sent from this screen. The money and day figures in the preview are sample numbers.
                   </p>
                 </div>
-                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800 uppercase">
-                  ACTIVE BUSINESS HOURS
+                <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-600 uppercase">
+                  PREVIEW ONLY
                 </span>
               </div>
 
@@ -1660,9 +1664,9 @@ export const ContainerControlPage: React.FC = () => {
                 {/* Preformatted WhatsApp Bubble */}
                 <div className="bg-[#075E54]/20 border border-[#128C7E]/40 rounded-xl p-4 font-sans text-xs text-[#F4EFE6] whitespace-pre-line leading-relaxed shadow-inner">
                   {fillWhatsAppTemplate(selectedTemplateId, {
-                    SHIPPER_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.shipperName || 'Krishna Ceramics Pvt Ltd',
+                    SHIPPER_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.shipperName || 'Customer',
                     'CONTAINER#': simulatedContainerNo,
-                    CFS_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.cfsName || 'Allcargo CFS Mundra',
+                    CFS_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.cfsName || 'the CFS',
                     EXPIRY_DATE: formatDateStandard(getToday()).replace(/-/g, ' ') + ', 18:00 IST',
                     CURRENT_CFS_COST: '14,396',
                     DEMURRAGE_RATE: '7,500',

@@ -1,3 +1,4 @@
+import { PortsSettings } from './PortsSettings';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
@@ -13,6 +14,8 @@ import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
 import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin } from '../../lib/userAdmin';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
+import { buildIntegrationRows } from '../../lib/integrationStatus';
+import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
 import {
   uploadBrandingAsset,
   removeBrandingAsset,
@@ -64,7 +67,7 @@ export const SettingsPage: React.FC = () => {
     wipeDemoSeedData,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
   const [numForm, setNumForm] = useState(numberingConfig);
   // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
   useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
@@ -333,7 +336,7 @@ export const SettingsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MAPS_Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     showToast('success', 'Audit Log Exported', 'Downloaded CSV history');
   };
@@ -366,6 +369,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
+          { id: 'ports', label: 'Ports' },
           { id: 'subscription', label: isNewTenantWorkspace() ? 'Subscription Plan' : 'Subscription Plan (Growth)' }
         ].map(t => (
           <button
@@ -1944,18 +1948,15 @@ export const SettingsPage: React.FC = () => {
           </span>
 
           <div className="space-y-2">
-            {[
-              { name: 'Tally Prime (XML/ODBC Sync)', desc: 'Voucher export ready via GST CSV / Journal Export', status: 'Manual Export', badge: 'bg-sky-950 text-sky-300 border-sky-800' },
-              { name: 'AiSensy WhatsApp Business API', desc: 'Configure API Key to enable live WhatsApp dispatch', status: 'Not Connected', badge: 'bg-amber-950 text-amber-300 border-amber-800' },
-              { name: 'ICEGATE Customs EDI Portal', desc: 'Manual SB / EGM CSV download ready for ICEGATE upload', status: 'Manual Portal', badge: 'bg-sky-950 text-sky-300 border-sky-800' },
-              { name: 'UPI QR Remittance Link', desc: 'Generates upi:// QR from Primary Bank Account VPA', status: getPrimaryBankAccount(firmDetails)?.upiId ? 'Configured' : 'Set UPI in Bank Tab', badge: 'bg-emerald-950 text-emerald-300 border-emerald-800' },
-            ].map((conn, idx) => (
-              <div key={idx} className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg flex items-center justify-between">
+            {buildIntegrationRows((firmDetails as any)?.integrationCredentials, getPrimaryBankAccount(firmDetails)?.upiId).map(conn => (
+              <div key={conn.key} data-integration={conn.key} className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg flex items-center justify-between gap-3">
                 <div>
                   <h4 className="font-bold text-sm text-[#F4EFE6]">{conn.name}</h4>
                   <p className="text-[11px] text-[#A8A299]">{conn.desc}</p>
                 </div>
-                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider ${conn.badge}`}>
+                <span className={`px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap ${
+                  conn.connected ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : conn.key === 'upi' ? 'bg-amber-950 text-amber-300 border-amber-800' : 'bg-slate-800 text-slate-300 border-slate-600'
+                }`}>
                   {conn.status}
                 </span>
               </div>
@@ -2106,15 +2107,17 @@ export const SettingsPage: React.FC = () => {
       )}
 
       {/* TAB: APPROVAL CHAINS CONFIG */}
+      {activeTab === 'ports' && <PortsSettings />}
+
       {activeTab === 'approvals' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Automated Multi-Level Approval Chains (RBAC)</span>
-              <p className="text-[11px] text-[#A8A299]">Enforce policy gates before high-risk maritime operations execute</p>
+              <span className="font-bold text-sm text-[#F4EFE6]">Approval Chains</span>
+              <p className="text-[11px] text-[#A8A299]">Policy gates for high-risk operations. Each rule shows where it is checked.</p>
             </div>
             <button
-              onClick={() => showToast('success', 'Policy Saved', 'Approval matrix updated.')}
+              onClick={() => showToast('info', 'Nothing to save', 'These rules are built in for now. Editing them is not available yet.')}
               className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
             >
               Save Approval Policy
@@ -2122,21 +2125,18 @@ export const SettingsPage: React.FC = () => {
           </div>
 
           <div className="space-y-3">
-            {[
-              { title: 'Credit Limit Exception Approval', desc: 'Required when shipper booking value exceeds established trade credit threshold (>₹10,00,000)', approver: 'Super Admin or Finance Director', defaultAuto: false },
-              { title: 'Delivery Order (DO) Release Waiver', desc: 'Allows releasing DO without ocean freight invoice clearance or unendorsed HBL', approver: 'Finance or Super Admin', defaultAuto: false },
-              { title: 'Carrier Demurrage & Detention Tariff Discount', desc: 'Discounts on accrued container detention exceeding 15% of standard carrier daily slab', approver: 'Operations Head', defaultAuto: false },
-              { title: 'Dangerous Goods (IMDG) Port Gate-In Clearance', desc: 'Mandatory verification of signed IMO Dangerous Goods Declaration prior to terminal gate pass', approver: 'Hazmat Compliance Officer', defaultAuto: true }
-            ].map((chain, idx) => (
-              <div key={idx} className="p-3 bg-[#16263F] border border-[#26395A] rounded-xl flex items-center justify-between gap-4">
+            {APPROVAL_RULES.map(chain => (
+              <div key={chain.key} data-approval-rule={chain.key} className="p-3 bg-[#16263F] border border-[#26395A] rounded-xl flex items-center justify-between gap-4">
                 <div className="space-y-1">
                   <h4 className="font-bold text-sm text-[#F4EFE6]">{chain.title}</h4>
                   <p className="text-[11px] text-[#A8A299]">{chain.desc}</p>
                   <span className="text-[10px] text-amber-400 font-semibold block">Designated Approver: {chain.approver}</span>
                 </div>
                 <div className="flex items-center gap-2 shrink-0">
-                  <span className="text-[11px] text-emerald-400 font-bold px-2 py-1 rounded bg-emerald-950 border border-emerald-800">
-                    Enforced (Gatekeeper)
+                  <span className={`text-[11px] font-bold px-2 py-1 rounded border whitespace-nowrap ${
+                    chain.enforcedIn ? 'text-emerald-400 bg-emerald-950 border-emerald-800' : 'text-slate-300 bg-slate-800 border-slate-600'
+                  }`}>
+                    {approvalRuleLabel(chain)}
                   </span>
                 </div>
               </div>

@@ -9,7 +9,7 @@ export const IgmPrint: React.FC<{
   firm: { registeredAddress?: string; iec?: string; companyName: string; customsBrokerLicence?: string };
 }> = ({ m, arrivalNoticesSent, firm }) => {
   const cell = 'p-1.5 align-top';
-  const filed = m.filing.state === 'filed';
+  const received = m.filing.state === 'line-igm-received';
 
   return (
     <div data-doc="igm" className="relative font-sans text-[9.5px] bg-white text-zinc-950">
@@ -26,16 +26,16 @@ export const IgmPrint: React.FC<{
           { label: 'COMPLIANCE', value: 'PRIOR TO VESSEL ARRIVAL' },
           { label: 'IGM NO', value: m.igmNumber, mono: true },
           { label: 'PAGE', value: '1 / 1' },
-          { label: filed ? 'FILED' : 'STATUS', value: filed ? (m.filedAt || '—') : 'NOT FILED' },
+          { label: received ? 'LINE IGM DATE' : 'STATUS', value: received ? (m.filedAt || '—') : m.filing.label.toUpperCase() },
         ]}
       />
 
-      {/* Status banner: says "filed" only when a real lodgment reference exists */}
+      {/* Status banner: a typed Line IGM number says "Line IGM no. received", never "filed" */}
       <DocBanner
-        tone={filed ? 'green' : 'amber'}
+        tone={received ? 'green' : 'amber'}
         title={<span data-doc="igm-banner">{m.filing.banner}</span>}
         detail={<>Vessel ETA {m.podName || m.polName}: <strong>{m.eta || '—'}</strong></>}
-        badge={filed ? 'LODGED' : 'NOT FILED'}
+        badge={received ? 'LINE IGM NO. RECEIVED' : 'NOT FILED'}
       />
 
       {/* BOX 1-4 */}
@@ -62,7 +62,11 @@ export const IgmPrint: React.FC<{
       {/* BOX 5-7 */}
       <div className="relative z-20 mx-6 mt-2 grid grid-cols-3 gap-2 text-[9.5px]">
         <DocCard caption="BOX 5 · Port of Loading (last foreign)">
-          <div className="font-bold">{m.polName || '—'}</div>
+          {m.polMissing ? (
+            <div data-doc="igm-pol-missing" className="font-bold text-red-600">Port of loading missing</div>
+          ) : (
+            <div className="font-bold">{m.polName || '—'}</div>
+          )}
           {m.polCode && <div className="text-[8.5px] font-mono doc-amber-ink">{m.polCode}</div>}
         </DocCard>
         <DocCard caption="BOX 6 · Port of Discharge · this call">
@@ -91,7 +95,7 @@ export const IgmPrint: React.FC<{
         ))}
         <div className="p-2">
           <div className="text-[7.5px] uppercase tracking-[0.14em] text-zinc-500">ICEGATE STATUS</div>
-          <div className={`inline-block mt-1 px-2 py-0.5 rounded text-[8.5px] font-bold ${filed ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
+          <div className={`inline-block mt-1 px-2 py-0.5 rounded text-[8.5px] font-bold ${received ? 'bg-emerald-100 text-emerald-800' : 'bg-amber-100 text-amber-800'}`}>
             {m.filing.tile}
           </div>
         </div>
@@ -204,7 +208,7 @@ export const IgmPrint: React.FC<{
             IEC: {firm.iec || '—'} · CB Licence: {firm.customsBrokerLicence || '—'}
           </div>
           <div className="h-6 border-b border-zinc-300 mt-2" />
-          <div className="text-[8.5px] mt-1">Date: {filed ? m.filedAt || '—' : '—'}</div>
+          <div className="text-[8.5px] mt-1">Date: ____ / ____ / ________</div>
         </DocCard>
       </div>
 

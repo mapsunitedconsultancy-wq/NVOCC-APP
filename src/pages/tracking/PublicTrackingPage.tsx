@@ -18,8 +18,8 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
 }) => {
   const { shipments, showToast, firmDetails, setViewParam } = useApp();
 
-  const [searchId, setSearchId] = useState(initialShipmentId || 'MAPS-240342');
-  const [activeShipmentId, setActiveShipmentId] = useState(initialShipmentId || 'MAPS-240342');
+  const [searchId, setSearchId] = useState(initialShipmentId || '');
+  const [activeShipmentId, setActiveShipmentId] = useState(initialShipmentId || '');
 
   useEffect(() => {
     if (initialShipmentId) {
@@ -68,7 +68,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
           )}
           <div>
             <h1 className="font-display font-bold text-base text-[#F4EFE6] tracking-tight">
-              {(firmDetails?.tradeName || 'MAPS').toUpperCase()} PUBLIC CARGO TRACKER
+              {(firmDetails?.tradeName || firmDetails?.legalName || '').toUpperCase()} PUBLIC CARGO TRACKER
             </h1>
             <p className="text-[10px] text-[#A8A299]">Customer Live Container &amp; Vessel Tracking Portal</p>
           </div>
@@ -98,7 +98,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
             type="text"
             value={searchId}
             onChange={e => setSearchId(e.target.value)}
-            placeholder="Enter Shipment ID (e.g. MAPS-240342) or Container Number..."
+            placeholder="Enter Shipment ID, House B/L number or Container Number..."
             className="w-full bg-[#0F1D33] border border-[#26395A] rounded-xl pl-9 pr-3 py-2.5 text-sm text-[#F4EFE6] placeholder-[#6E6A64] font-mono focus:border-[#E88B2A]"
           />
         </div>
@@ -114,9 +114,9 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
       {!shipment && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-8 text-center space-y-3">
           <AlertCircle className="w-8 h-8 text-[#E88B2A] mx-auto" />
-          <h3 className="font-bold text-base text-[#F4EFE6]">No Shipment Found for "{activeShipmentId}"</h3>
+          <h3 className="font-bold text-base text-[#F4EFE6]">{activeShipmentId.trim() ? `No Shipment Found for "${activeShipmentId}"` : 'Enter a Shipment ID or Container Number'}</h3>
           <p className="text-xs text-[#A8A299] max-w-md mx-auto">
-            Please verify the Shipment ID, House B/L number, or Container number (for example: <span className="font-mono text-[#E88B2A]">MAPS-240342</span>).
+            Please verify the Shipment ID, House B/L number, or Container number .
           </p>
         </div>
       )}
@@ -137,7 +137,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
                 <StatusPill status={derivedStatus} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />
               </div>
               <p className="text-xs text-[#A8A299] mt-1 font-mono">
-                Container: <strong className="text-[#F4EFE6]">{shipment.containers?.[0]?.containerNumber || 'Not yet assigned'}</strong> ({shipment.containers?.[0]?.equipmentType || "40'HC"})
+                Container: <strong className="text-[#F4EFE6]">{shipment.containers?.[0]?.containerNumber || 'Not yet assigned'}</strong> {shipment.containers?.[0]?.equipmentType ? `(${shipment.containers[0].equipmentType})` : ''}
               </p>
             </div>
 
