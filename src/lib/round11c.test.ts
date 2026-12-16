@@ -347,15 +347,16 @@ test('B5: VGM Method 1 keeps the weighed reading and warns when it differs from 
 test('B6: the DO number hint comes from the shared numbering rule and the company prefix, never MAPSDO', () => {
   // The company's own document prefix is DOC (VGM / EGM / IGM), the DO series was auto-derived as MAPSDO
   const cfg = { doPrefix: 'MAPSDO', docPrefix: 'DOC', doNextSeq: 1 };
-  assert.equal(doJobs.doNumberHint(cfg, true), 'DOCDO1');
+  // R6: DO numbers are one series per financial year: PREFIX/DO/26-27/0001
+  assert.match(doJobs.doNumberHint(cfg, true), /^DOC\/DO\/\d{2}-\d{2}\/0001$/);
   assert.doesNotMatch(doJobs.doNumberHint(cfg, true), /MAPS/);
-  assert.equal(doJobs.doNumberHint({ doPrefix: 'ACM', docPrefix: 'DOC', doNextSeq: 7 }, true), 'ACM7', "the company's own DO prefix wins");
-  assert.equal(doJobs.doNumberHint({ doPrefix: '', docPrefix: 'DOC', doNextSeq: 2 }, true), 'DOCDO2');
-  assert.equal(doJobs.doNumberHint({ doNextSeq: 1 }, true), 'DO1', 'plain DO until a prefix is set');
+  assert.match(doJobs.doNumberHint({ doPrefix: 'ACM', docPrefix: 'DOC', doNextSeq: 7 }, true), /^ACM\/DO\/\d{2}-\d{2}\/0007$/, "the company's own DO prefix wins");
+  assert.match(doJobs.doNumberHint({ doPrefix: '', docPrefix: 'DOC', doNextSeq: 2 }, true), /^DOC\/DO\/\d{2}-\d{2}\/0002$/);
+  assert.match(doJobs.doNumberHint({ doNextSeq: 1 }, true), /^DO\/\d{2}-\d{2}\/0001$/, 'no company prefix invented from the name');
   // Hint and the allocated number are the same function
-  assert.equal(doJobs.buildDoNumber(cfg, true, 5), 'DOCDO5');
-  assert.match(read('../context/AppContext.tsx'), /buildDoNumber\(cfg, NEW_TENANT, seq\)/);
-  assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)\)/);
+  assert.equal(doJobs.buildDoNumber(cfg, true, 5, { fy: '26-27' }), 'DOC/DO/26-27/0005');
+  assert.match(read('../context/AppContext.tsx'), /buildDoNumber\(cfg, true, doSeq, \{ fy \}\)/);
+  assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)/);
   // The demo company keeps its own LANDO series
   assert.match(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3632035 }, false), /^LANDOMUN3632035$/);
   assert.equal(md.isReservedDemoPrefix('MAPSDO'), true);
@@ -1040,7 +1041,8 @@ test('C13: party country never becomes "IndiaIndia"; rating shows one decimal; n
 
 test('C13: job numbers and marks use the company prefix; MAPS only for the demo company', () => {
   assert.equal(mdocs.resolveJobPrefix({ docPrefix: 'ACM' }, false, 'Acme Freight'), 'ACM');
-  assert.equal(mdocs.resolveJobPrefix({ docPrefix: 'MAPS' }, false, 'Acme Freight'), 'AF', 'reserved prefix is never used by another company');
+  assert.equal(mdocs.resolveJobPrefix({ docPrefix: 'MAPS' }, false, 'Acme Freight'), 'JOB', 'reserved prefix is never used by another company, and the name is never used (R6)');
+  assert.equal(mdocs.resolveJobPrefix({ docPrefix: '', invoicePrefix: 'MT' }, false, 'Mapstesting'), 'MT', 'the saved prefix, never one made from the company name');
   assert.equal(mdocs.resolveJobPrefix({}, false, ''), 'JOB');
   assert.equal(mdocs.resolveJobPrefix({ docPrefix: '' , hblPrefix: 'MAPS' }, true, 'Maps Freight'), 'MAPS');
   const modal = read('../pages/shipments/CreateShipmentModal.tsx');

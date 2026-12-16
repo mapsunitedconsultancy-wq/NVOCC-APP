@@ -327,13 +327,21 @@ export function cleanDocPrefixInput(raw: string | null | undefined, isDemoCompan
 }
 
 /**
- * Round 11c: the prefix used on job numbers and marks. A company uses its own document prefix, then the
- * letters suggested from its name, then "JOB". Only the demo company may use MAPS.
+ * Round 11c / R6: the prefix used on job numbers and marks. A company uses its own saved document prefix, then its
+ * saved invoice / quote / HBL prefix. It is NEVER made from the company name; "JOB" until a prefix is saved.
+ * Only the demo company may use MAPS.
  */
 export function resolveJobPrefix(
-  cfg: { docPrefix?: string; hblPrefix?: string } | null | undefined,
+  cfg: { docPrefix?: string; hblPrefix?: string; invoicePrefix?: string; quotePrefix?: string } | null | undefined,
   isDemoCompany: boolean,
-  companyName?: string | null
+  _companyName?: string | null
 ): string {
-  return resolveDocPrefix(cfg, isDemoCompany) || suggestDocPrefix(companyName) || 'JOB';
+  const own = resolveDocPrefix(cfg, isDemoCompany);
+  if (own) return own;
+  if (isDemoCompany) return 'MAPS';
+  for (const v of [cfg?.invoicePrefix, cfg?.quotePrefix, cfg?.hblPrefix]) {
+    const c = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (c && !isReservedDemoPrefix(c)) return c;
+  }
+  return 'JOB';
 }

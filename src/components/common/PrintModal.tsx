@@ -4,7 +4,7 @@ import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, QrCode, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
-import { formatINR, formatUSD, numberToWordsINR } from '../../utils/formatters';
+import { formatINR, formatINRFull, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { readCachedBrandingAsset } from '../../services/brandingService';
 import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
@@ -23,7 +23,7 @@ import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { invoiceVgmWeightText, lutReference, showLutChip } from '../../lib/invoicePrintView';
-import { consigneeAddressFor, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
+import { consigneeAddressFor, enrichArrivalNotice, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
 import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
 import { annexureTotals, dgLine, mblContainerRows, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
@@ -33,7 +33,7 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -2002,9 +2002,9 @@ export const PrintModal: React.FC = () => {
                   {/* TO Section */}
                   <div className="border-b border-black px-4 py-2.5 text-[9.5px] leading-relaxed text-black bg-white">
                     <div>TO,</div>
-                    <div>THE MANAGER,</div>
-                    <div className="uppercase">{cfsLine1},</div>
-                    <div className="uppercase">{cfsLine2}</div>
+                    <div>THE MANAGER{(cfsLine1 || cfsLine2) ? ',' : ''}</div>
+                    {cfsLine1 && <div className="uppercase">{cfsLine1}{cfsLine2 ? ',' : ''}</div>}
+                    {cfsLine2 && <div className="uppercase">{cfsLine2}</div>}
                   </div>
 
                   {/* 2-Column Info Grid */}
@@ -3521,7 +3521,10 @@ export const PrintModal: React.FC = () => {
             {/* ══════════════════════════════════════════════════════════════════════════
                8. CARGO ARRIVAL NOTICE & FREIGHT ADVICE
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'ARRIVAL_NOTICE' && (() => {
+            {type === 'ARRIVAL_NOTICE' && ((rawNotice: any) => {
+              // R9 / P5: blanks on the notice are read from the import job, HBL, MBL and IGM; nothing is invented
+              const data = enrichArrivalNotice(rawNotice, { shipments: shipments as any[], hbls: hbls as any[], mbls: mbls as any[], chargeMaster: chargeMaster as any[] });
+              const noticeBank: any = getPrimaryBankAccount(firmDetails as any);
               const consigneeName = (data.consigneeName || data.consignee || '').trim();
               // Round 11c (C10/F9): the consignee's address comes from the Party Master (the notice's own is the fallback)
               const consigneeAddress = consigneeAddressFor({ consigneeName, consigneeAddress: data.consigneeAddress }, parties as any[], shipments.find(sh => sh.hblNo === data.hblNumber) as any);
@@ -3623,7 +3626,7 @@ export const PrintModal: React.FC = () => {
                 .split(/\s+/)[0]
                 .toUpperCase();
 
-              const topLeftLogo = effectiveLogoUrl || effectiveSealUrl || null;
+              const topLeftLogo = effectiveLogoUrl || null;
 
               return (
                 <div
@@ -3647,12 +3650,7 @@ export const PrintModal: React.FC = () => {
                         />
                       ) : (
                         <div className="flex flex-col items-center">
-                          <svg className="w-16 h-9" viewBox="0 0 120 65" fill="none" xmlns="http://www.w3.org/2000/svg">
-                            <path d="M10 48 C28 48, 52 38, 76 20 C56 30, 38 35, 18 37 Z" fill="#E8611E" />
-                            <path d="M16 39 C40 39, 68 26, 94 8 C74 18, 54 25, 30 29 Z" fill="#F07C1C" />
-                            <path d="M24 30 C52 28, 84 16, 114 3 C90 13, 68 18, 44 21 Z" fill="#F7941D" />
-                          </svg>
-                          <span className="text-[11px] font-black tracking-wider uppercase text-black leading-none mt-1">
+                          <span className="text-[11px] font-black tracking-wider uppercase text-black leading-none">
                             {shortBrandMark}
                           </span>
                         </div>
@@ -3667,8 +3665,8 @@ export const PrintModal: React.FC = () => {
                         {firmAddressLine(firmDetails as any)}
                       </div>
                       <div className="text-[9px] uppercase text-black mt-0.5 leading-[1.4]">
-                        <span>GST NO:{firmDetails.gstin}</span>
-                        <span className="ml-6">PAN: {firmDetails.pan}</span>
+                        {firmDetails.gstin && <span>GST NO: {firmDetails.gstin}</span>}
+                        {firmDetails.pan && <span className="ml-6">PAN: {firmDetails.pan}</span>}
                       </div>
                     </div>
 
@@ -3795,7 +3793,7 @@ export const PrintModal: React.FC = () => {
                       <tbody>
                         {noticeRows.length === 0 && (
                           <tr>
-                            <td colSpan={5} className="border-r border-b border-black py-2 px-2.5 text-center">Container details not yet received</td>
+                            <td colSpan={5} className="border-r border-b border-black py-2 px-2.5 text-center">—</td>
                           </tr>
                         )}
                         {noticeRows.map((c: any, idx: number) => (
@@ -3818,6 +3816,54 @@ export const PrintModal: React.FC = () => {
                     </table>
                   </div>
 
+                  {/* R9 / P5: charges payable at destination (from the import job), free days and bank details */}
+                  {(Array.isArray(data.charges) && data.charges.length > 0) && (
+                    <div className="border-b border-black px-4 py-3 bg-white">
+                      <div className="font-bold uppercase text-[9.5px] mb-1">CHARGES PAYABLE AT DESTINATION</div>
+                      <table className="w-full border-separate border-spacing-0 border-t border-l border-black text-[9px] leading-[1.45] bg-white">
+                        <thead>
+                          <tr>
+                            <th className="border-r border-b border-black py-1 px-2 text-left font-bold uppercase">DESCRIPTION</th>
+                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">AMOUNT</th>
+                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">GST %</th>
+                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">GST</th>
+                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">TOTAL</th>
+                          </tr>
+                        </thead>
+                        <tbody>
+                          {data.charges.map((c: any, i: number) => (
+                            <tr key={i} className="uppercase">
+                              <td className="border-r border-b border-black py-1 px-2">{c.description}</td>
+                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.amountINR)}</td>
+                              <td className="border-r border-b border-black py-1 px-2 text-right">{c.gstRate}%</td>
+                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.gstAmountINR)}</td>
+                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.totalINR)}</td>
+                            </tr>
+                          ))}
+                          <tr className="font-bold uppercase">
+                            <td className="border-r border-b border-black py-1 px-2" colSpan={4}>TOTAL PAYABLE</td>
+                            <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(data.totalPayableINR)}</td>
+                          </tr>
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                  {(Number(data.grantedFreeDays) > 0 || data.freeDaysExpiryDate) && (
+                    <div className="border-b border-black px-4 py-2 bg-white uppercase text-[9px]">
+                      FREE DAYS: <strong>{Number(data.grantedFreeDays) > 0 ? `${data.grantedFreeDays} DAYS` : '—'}</strong>
+                      {data.freeDaysExpiryDate ? <> &nbsp;·&nbsp; FREE TIME ENDS: <strong>{noticeDate(data.freeDaysExpiryDate)}</strong></> : null}
+                    </div>
+                  )}
+                  {noticeBank && (noticeBank.accountNumber || noticeBank.upiId) && (
+                    <div className="border-b border-black px-4 py-2 bg-white text-[9px] leading-[1.5]">
+                      <div className="font-bold uppercase mb-0.5">BANK DETAILS FOR PAYMENT</div>
+                      {noticeBank.accountName && <div>A/C NAME: <strong>{noticeBank.accountName}</strong></div>}
+                      {noticeBank.bankName && <div>BANK: <strong>{noticeBank.bankName}{noticeBank.branch ? `, ${noticeBank.branch}` : ''}</strong></div>}
+                      {noticeBank.accountNumber && <div>A/C NO: <strong>{noticeBank.accountNumber}</strong>{noticeBank.ifsc ? <> &nbsp;·&nbsp; IFSC: <strong>{noticeBank.ifsc}</strong></> : null}</div>}
+                      {noticeBank.upiId && <div>UPI: <strong>{noticeBank.upiId}</strong></div>}
+                    </div>
+                  )}
+
                   {/* Block 7, 8 & 9: Letter Salutation, Clauses, Sign-Off with User Seal & Centered Bold Note/Disclaimer */}
                   <div className="px-4 pt-3 pb-4 text-[9.5px] leading-[1.45] text-black bg-white">
                     <div>Dear Sir / Madam,</div>
@@ -3835,7 +3881,7 @@ export const PrintModal: React.FC = () => {
 
                     <div className="mt-3">
                       <div>Thanking you,</div>
-                      <div className="mt-2.5">For , {firmDetails.legalName}</div>
+                      <div className="mt-2.5">For {firmDetails.legalName}</div>
                       <div className="my-2 flex items-center">
                         {companySeal && data.status !== 'DRAFT' ? (
                           <img
@@ -3862,7 +3908,7 @@ export const PrintModal: React.FC = () => {
                   </div>
                 </div>
               );
-            })()}
+            })(data)}
 
             {/* ══════════════════════════════════════════════════════════════════════════
                9. SOLAS VGM / 9b. EGM / 9c. IGM — Round 11 fix 1

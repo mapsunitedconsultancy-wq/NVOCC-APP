@@ -60,10 +60,10 @@ import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
-import { buildDoNumber } from '../lib/doJobPicker';
+import { buildDoNumber, resolveDoSeriesBase } from '../lib/doJobPicker';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix } from '../lib/manifestDocs';
-import { buildSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
+import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -2746,53 +2746,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => {
-    const targetInvoice = invoices.find(inv => inv.id === invoiceId);
-    if (targetInvoice) {
-      const result = executePaymentReceivedChain(targetInvoice, amount, mode, ref, currentUser.name);
-      setInvoices(prev => prev.map(inv => inv.id === invoiceId ? {
-        ...inv,
-        ...result.updatedInvoice,
-        receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
-        receiptUtr: meta?.receiptUtr || ref,
-        receiptBank: meta?.receiptBank || 'HDFC Bank',
-        receiptMode: mode,
-        tdsDeductedINR: meta?.tdsDeductedINR || 0,
-      } : inv));
-      setCommunications(prev => [result.thankYouMessage, ...prev]);
-      appendAuditItem(result.auditLog);
-      showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}.`);
-    } else {
-      setInvoices(prev => prev.map(inv => {
-        if (inv.id === invoiceId) {
-          const prevStatus = inv.status;
-          const prevBal = inv.balanceDue;
-          const newPaid = (inv.amountPaid || 0) + amount;
-          const newBal = Math.max(0, inv.grandTotal - newPaid);
-          const newStatus = newBal === 0 ? 'Paid' : 'Partially Paid';
-          addAuditLog(
-            'Payment Recorded',
-            'Invoicing',
-            inv.invoiceNumber || invoiceId,
-            `Payment of ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref})`,
-            `status: ${prevStatus} | balanceDue: ${prevBal}`,
-            `status: ${newStatus} | balanceDue: ${newBal}`
-          );
-          return {
-            ...inv,
-            amountPaid: newPaid,
-            balanceDue: newBal,
-            status: newStatus,
-            receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
-            receiptUtr: meta?.receiptUtr || ref,
-            receiptBank: meta?.receiptBank || 'HDFC Bank',
-            receiptMode: mode,
-            tdsDeductedINR: meta?.tdsDeductedINR || 0,
-          };
-        }
-        return inv;
-      }));
-      showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}`);
+    const target = invoices.find(inv => inv.id === invoiceId);
+    if (!target) return;
+    const tds = Math.max(0, Number(meta?.tdsDeductedINR) || 0);
+    const cash = Number(amount) || 0;
+    if (!(cash > 0) && !(tds > 0)) {
+      showToast('error', 'Amount Needed', 'Enter the amount received (or the TDS amount) to record.');
+      return;
     }
+    // R14: a payment can never be larger than what is open; nothing is allowed to vanish
+    const open = Math.max(0, Number(target.balanceDue ?? (target.grandTotal - (target.amountPaid || 0))) || 0);
+    if (cash + tds > open + 0.005) {
+      showToast('error', 'Amount Above Open Balance', `₹${(cash + tds).toLocaleString('en-IN', { maximumFractionDigits: 2 })} is more than the open balance of ₹${open.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. Enter the balance or less.`);
+      return;
+    }
+    const result = executePaymentReceivedChain(target, cash, mode, ref, currentUser.name);
+    const newPaid = (target.amountPaid || 0) + cash;
+    const totalTds = (target.tdsDeductedINR || 0) + tds;
+    const newBal = Math.max(0, Math.round((target.grandTotal - newPaid - totalTds) * 100) / 100);
+    const newStatus = newBal <= 0.005 ? 'Paid' : 'Partially Paid';
+    setInvoices(prev => prev.map(inv => inv.id === invoiceId ? {
+      ...inv,
+      ...result.updatedInvoice,
+      amountPaid: newPaid,
+      tdsDeductedINR: totalTds,
+      balanceDue: newBal,
+      status: newStatus as any,
+      receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
+      receiptUtr: meta?.receiptUtr || ref,
+      receiptBank: meta?.receiptBank || inv.receiptBank || '',
+      receiptMode: mode,
+    } : inv));
+    setCommunications(prev => [result.thankYouMessage, ...prev]);
+    appendAuditItem({
+      ...result.auditLog,
+      details: `Applied payment of ₹${cash.toLocaleString('en-IN')} via ${mode}${tds > 0 ? ` and TDS of ₹${tds.toLocaleString('en-IN')}` : ''} on ${meta?.receiptDate || formatDateStandard(getSystemDate())}. Open balance now ₹${newBal.toLocaleString('en-IN')}.`,
+    });
+    showToast('success', `Payment Recorded`, `₹${cash.toLocaleString('en-IN')}${tds > 0 ? ` + TDS ₹${tds.toLocaleString('en-IN')}` : ''} applied against ${target.invoiceNumber || invoiceId}.`);
   };
 
   const cancelInvoice = (invoiceId: string, reason: string) => {
@@ -4373,7 +4363,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // A new company never starts on the MAPS / LANDO demo defaults. Its prefix comes from its own name/code,
     // or stays blank (the app asks for it the first time a number is needed). Existing companies keep what they saved.
     if (NEW_TENANT) {
-      const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
+      const nameDerived = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
       let saved: Partial<DocumentNumberingConfig> = {};
       try {
         const local = localStorage.getItem('maps_numbering_config');
@@ -4384,7 +4374,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hblNextSeq: 1, invoiceNextSeq: 1, cnNextSeq: 1, quoteNextSeq: 1, doNextSeq: 1,
         ...saved,
       };
-      return normalizeNumberingForNewCompany(base, own, readPrefixUserSet());
+      // R6: the company prefix is the one saved in Settings; it is never made from the company name
+      return normalizeNumberingForNewCompany(base, pickSavedCompanyPrefix(base, nameDerived), readPrefixUserSet(), nameDerived);
     }
     try {
       const local = localStorage.getItem('maps_numbering_config');
@@ -4397,9 +4388,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // from the company's own name. A prefix the user typed in Settings is never replaced.
   useEffect(() => {
     if (!NEW_TENANT) return;
-    const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
+    const nameDerived = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
     setNumberingConfig(prev => {
-      const next = normalizeNumberingForNewCompany(prev, own, readPrefixUserSet());
+      const next = normalizeNumberingForNewCompany(prev, pickSavedCompanyPrefix(prev, nameDerived), readPrefixUserSet(), nameDerived);
       return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
     });
   }, [firmDetails.tradeName, firmDetails.legalName]);
@@ -4438,7 +4429,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const ensureNumberingPrefix = (): boolean => {
     if (!NEW_TENANT) return true;
     if (!numberingPrefixMissing(effectiveNumberingConfig())) return true;
-    const suggestion = derivePrefixFromName(firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName);
+    // R6: no suggestion made from the company name; the person types the prefix they want
+    const suggestion = '';
     let typed = '';
     try {
       typed = cleanTypedPrefix(
@@ -4514,14 +4506,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return buildSeriesNumber(prefix, fy, seq, isCn);
     }
     if (docType === 'QUOTE') {
-      const seq = cfg.quoteNextSeq;
-      const prefix = cfg.quotePrefix.replace(/\/+$/, '') || 'DOC';
-      setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
-      return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
+      if (!NEW_TENANT) {
+        const seq = cfg.quoteNextSeq;
+        const prefix = cfg.quotePrefix.replace(/\/+$/, '') || 'DOC';
+        setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
+        return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
+      }
+      // R6: one quotation series per financial year, MT/QTN/26-27/0001 (prefix saved in Settings, never from the name)
+      const prefix = (cfg.quotePrefix || '').replace(/\/+$/, '').trim() || pickSavedCompanyPrefix(cfg);
+      const seq = nextTypedSeq(salesQuotations.map(q => q.quoteNumber), 'QTN', prefix, fy, cfg.quoteNextSeq, cfg.quoteSeqFy);
+      setNumberingConfig(prev => ({ ...prev, quoteNextSeq: seq + 1, quoteSeqFy: fy }));
+      return buildTypedSeriesNumber('QTN', prefix, fy, seq);
     }
-    const seq = cfg.doNextSeq;
-    setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
-    return buildDoNumber(cfg, NEW_TENANT, seq);
+    if (!NEW_TENANT) {
+      const seq = cfg.doNextSeq;
+      setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
+      return buildDoNumber(cfg, false, seq);
+    }
+    // R6: one DO series per financial year, MT/DO/26-27/0001
+    const doBase = resolveDoSeriesBase(cfg);
+    const doSeq = nextTypedSeq(deliveryOrders.map(d => d.doNumber), 'DO', doBase, fy, cfg.doNextSeq, cfg.doSeqFy);
+    setNumberingConfig(prev => ({ ...prev, doNextSeq: doSeq + 1, doSeqFy: fy }));
+    return buildDoNumber(cfg, true, doSeq, { fy });
   };
 
   // ══════════════════════════════════════════════════════════════════════════

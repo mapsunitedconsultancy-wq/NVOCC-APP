@@ -5,7 +5,7 @@ import { formatINR } from '../../utils/formatters';
 import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2 } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
-import { calculateInvoiceAging, formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
+import { calculateInvoiceAging, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { validateGSTIN } from '../../utils/validators';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
@@ -44,6 +44,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   // Record payment modal & cancellation modal
   const [selectedInvoice, setSelectedInvoice] = useState<Invoice | null>(null);
   const [payAmount, setPayAmount] = useState<number>(0);
+  const [payDate, setPayDate] = useState<string>(getSystemDateISO());
+  const [payTds, setPayTds] = useState<number>(0);
   const [payMode, setPayMode] = useState('RTGS / NEFT');
   const [payRef, setPayRef] = useState('');
   const [cancelTargetInvoice, setCancelTargetInvoice] = useState<Invoice | null>(null);
@@ -90,13 +92,23 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const handleOpenPayment = (inv: Invoice) => {
     setSelectedInvoice(inv);
     setPayAmount(inv.balanceDue);
+    setPayDate(getSystemDateISO());
+    setPayTds(0);
     setPayRef('');
   };
 
   const handleConfirmPayment = () => {
-    if (!selectedInvoice || !payAmount) return;
-    recordPayment(selectedInvoice.id, payAmount, payMode, payRef);
+    if (!selectedInvoice || (!payAmount && !payTds)) return;
+    // R14: more than the open balance is refused (the context checks it too); payment date and TDS are recorded
+    const open = Number(selectedInvoice.balanceDue) || 0;
+    if (payAmount + payTds > open + 0.005) {
+      showToast('error', 'Amount Above Open Balance', `The open balance is ${formatINR(open)}. Enter that amount or less.`);
+      return;
+    }
+    const dateText = payDate ? formatDateStandard(new Date(`${payDate}T00:00:00`)) : formatDateStandard(getSystemDate());
+    recordPayment(selectedInvoice.id, payAmount, payMode, payRef, { receiptDate: dateText, tdsDeductedINR: payTds });
     setSelectedInvoice(null);
+    setPayTds(0);
   };
 
   const handleConfirmCancel = () => {
@@ -748,6 +760,34 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-sm"
               />
             </div>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Payment Date</label>
+                <input
+                  type="date"
+                  value={payDate}
+                  max={getSystemDateISO()}
+                  onChange={e => setPayDate(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">TDS Deducted by Customer (INR)</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={payTds || ''}
+                  onChange={e => setPayTds(Math.max(0, Number(e.target.value) || 0))}
+                  placeholder="0"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+            </div>
+            {payAmount + payTds > (Number(selectedInvoice.balanceDue) || 0) + 0.005 && (
+              <p className="text-rose-300 bg-rose-950/40 border border-rose-700/40 rounded-lg p-2">
+                The amount is more than the open balance ({formatINR(selectedInvoice.balanceDue)}). Enter the balance or less.
+              </p>
+            )}
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Payment Mode</label>
               <select

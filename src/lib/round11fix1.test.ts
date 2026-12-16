@@ -239,12 +239,12 @@ test('A6: audit sentence names the admin, the role with a/an, the NEW user and t
 
 // ── A7. DO form ────────────────────────────────────────────────────────────────────────────
 test('A7: the DO number hint is the company\'s own; LANDO is demo only', () => {
-  assert.equal(doJobs.doNumberHint({ doPrefix: 'ACM', doNextSeq: 7 }, true), 'ACM7');
-  assert.equal(doJobs.doNumberHint({}, true), 'DO1');
+  assert.match(doJobs.doNumberHint({ doPrefix: 'ACM', doNextSeq: 7 }, true), /^ACM\/DO\/\d{2}-\d{2}\/0007$/);
+  assert.match(doJobs.doNumberHint({}, true), /^DO\/\d{2}-\d{2}\/0001$/);
   assert.doesNotMatch(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3 }, true), /LANDO|MAPS/, 'a new company never shows LANDO, even if it was inherited into its settings');
-  assert.equal(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3 }, true), 'DO3');
+  assert.match(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3 }, true), /^DO\/\d{2}-\d{2}\/0003$/);
   assert.match(doJobs.doNumberHint({}, false), /LANDO/, 'the demo company keeps its sample');
-  assert.equal(doJobs.buildDoNumber({ doPrefix: 'ACM', doNextSeq: 7 }, true), 'ACM7');
+  assert.match(doJobs.buildDoNumber({ doPrefix: 'ACM', doNextSeq: 7 }, true), /^ACM\/DO\/\d{2}-\d{2}\/0007$/);
 });
 
 test('A7: the job picker lists import jobs only', () => {
@@ -255,7 +255,7 @@ test('A7: the job picker lists import jobs only', () => {
   assert.deepEqual(doJobs.listImportJobs(jobs).map(j => j.id), ['1', '5']);
   const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
   assert.match(modal, /listImportJobs\(shipments\)/);
-  assert.match(modal, /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)\)/);
+  assert.match(modal, /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)/);
   assert.doesNotMatch(modal, /placeholder="LANDO/);
 });
 

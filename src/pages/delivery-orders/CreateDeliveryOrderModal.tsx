@@ -62,7 +62,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
+  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
   const importJobs = listImportJobs(shipments);
@@ -78,7 +78,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   // DO Header Particulars - Point 06 Golden Import Defaults
   const [doNumber, setDoNumber] = useState(demoSample('LANDOMUN3632026', ''));
   // The number hint comes from the company's own DO series. LANDO is shown only for the demo company.
-  const doHint = doNumberHint(numberingConfig, isNewTenantWorkspace());
+  const doHint = doNumberHint(numberingConfig, isNewTenantWorkspace(), (deliveryOrders || []).map(d => d.doNumber));
   const [doDate, setDoDate] = useState(defaultDoDate);
   const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || demoSample('LCSOHMUNSOH2600163', ''));
   const [blDate, setBlDate] = useState(() => demoSample(formatDateDMY(addDays(getSystemDate(), -43)), ''));
@@ -669,6 +669,14 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                       <option key={c.name} value={c.name}>{c.name}</option>
                     ))}
                   </select>
+                  {/* R10: a CFS that is not in the Party Master can be typed; it prints exactly as typed */}
+                  <input
+                    type="text"
+                    value={cfsName}
+                    onChange={e => setCfsName(e.target.value.toUpperCase())}
+                    placeholder="Or type the CFS / terminal name"
+                    className="mt-1.5 w-full bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
+                  />
                 </div>
                 <div>
                   <label className="text-[11px] text-[#A8A299] block mb-1">CFS Address / Details</label>
