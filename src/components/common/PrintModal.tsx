@@ -1,3 +1,5 @@
+import { DocWatermark } from './prints/ManifestParts';
+import { cleanPackagesText } from '../../lib/packageKind';
 import { buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
@@ -30,7 +32,7 @@ import { cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGst
 import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { quoteSigner } from '../../lib/quoteSigner';
 import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
-import { consigneeAddressFor, enrichArrivalNotice, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
+import { consigneeAddressFor, enrichArrivalNotice, findNoticeJob, firmAddressLine, noticeDate, noticeMissingFields, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
 import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
 import { annexureTotals, dgLine, mblContainerRows, mblParties, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
@@ -40,7 +42,7 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -856,6 +858,13 @@ export const PrintModal: React.FC = () => {
     ? getMissingFirmIdentityFields(firmDetails)
     : [];
   const isPrintBlocked = missingFirmFields.length > 0;
+  // E6: an arrival notice with a placeholder (REVIEW, TBD, VERIFIED ENTRY, blank) cannot be downloaded or printed
+  const noticeMissing = type === 'ARRIVAL_NOTICE'
+    ? noticeMissingFields(enrichArrivalNotice(data || {}, { shipments: shipments as any[], hbls: hbls as any[], mbls: mbls as any[], chargeMaster: chargeMaster as any[] }))
+    : [];
+  const noticeHbl = type === 'ARRIVAL_NOTICE' ? (hbls as any[]).find(h => String(h.hblNumber || '').toUpperCase() === String(data.hblNumber || '').toUpperCase()) : undefined;
+  const noticeJob = type === 'ARRIVAL_NOTICE' ? findNoticeJob(data || {}, shipments as any[], hbls as any[]) : null;
+  const isNoticeBlocked = noticeMissing.length > 0;
 
   return (
     <div
@@ -936,7 +945,7 @@ export const PrintModal: React.FC = () => {
             {!isPrintBlocked && (
             <button
               onClick={handleDownloadPdf}
-              disabled={isGeneratingPdf}
+              disabled={isGeneratingPdf || isNoticeBlocked}
               className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-md shadow-emerald-600/20 disabled:opacity-50"
               title={`Download official ${type === 'DO' ? 'Delivery Order' : type === 'HBL' ? 'Combined Transport B/L' : type} PDF`}
             >
@@ -970,8 +979,9 @@ export const PrintModal: React.FC = () => {
             {!isPrintBlocked && (
             <button
               onClick={handlePrint}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
-              title="Open browser print dialog for A4 printing"
+              disabled={isNoticeBlocked}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20 disabled:opacity-50 disabled:cursor-not-allowed"
+              title={isNoticeBlocked ? 'Fill the missing arrival notice fields first' : 'Open browser print dialog for A4 printing'}
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print A4</span>
@@ -1049,6 +1059,40 @@ export const PrintModal: React.FC = () => {
           </div>
         ) : (
         <>
+        {/* E6: an arrival notice with placeholders is not printable; say what is missing and where to fix it */}
+        {isNoticeBlocked && (
+          <div className="px-6 py-3 bg-rose-950/50 border-b border-rose-800 text-xs no-print" data-testid="notice-missing">
+            <div className="font-bold text-rose-200 mb-1">This arrival notice can't be printed yet. Fill in:</div>
+            <ul className="space-y-1">
+              {noticeMissing.map(f => {
+                const canFix = f.fixAt === 'hbl' ? !!noticeHbl : !!noticeJob;
+                return (
+                  <li key={f.key} className="flex items-center gap-3">
+                    <span className="text-[#F4EFE6]">☐ {f.label}</span>
+                    {canFix && (
+                      <button
+                        type="button"
+                        className="text-[10px] text-[#E88B2A] underline hover:text-[#F4EFE6]"
+                        onClick={() => {
+                          if (f.fixAt === 'hbl' && noticeHbl) {
+                            setViewParam(noticeHbl.hblNumber);
+                            setActiveView('hbl');
+                          } else if (noticeJob) {
+                            setViewParam(noticeJob.id);
+                            setActiveView('shipments');
+                          }
+                          setActivePrintDoc(null);
+                        }}
+                      >
+                        {f.fixAt === 'hbl' ? 'Open the HBL' : 'Open the job'}
+                      </button>
+                    )}
+                  </li>
+                );
+              })}
+            </ul>
+          </div>
+        )}
         {/* Sub-bar for HBL: Page 1 (Face) vs Page 2 (Annexure) vs All Pages */}
         {type === 'HBL' && (
           <div className="px-6 py-1.5 bg-[#0A1628] border-b border-[#1C2D4A] flex items-center justify-between text-xs no-print">
@@ -1363,6 +1407,8 @@ export const PrintModal: React.FC = () => {
                 : (data.packageCountAndType?.split(' ')[0] || data.packageCount || '—');
 
               const cargoDescription = data.cargoDescription || '';
+              // E1: the package count prints with its kind ("80 DRUMS"); an old record with no kind prints "80 PACKAGES"
+              const hblPkgKind = cleanPackagesText(containersList.find((c: any) => c.packageDescription)?.packageDescription || String(data.packageCountAndType || '').replace(/^[\d,.\s]+/, '') || 'PACKAGES').toUpperCase();
 
               const numericGross = typeof data.grossWeightKg === 'number'
                 ? data.grossWeightKg
@@ -1692,7 +1738,7 @@ export const PrintModal: React.FC = () => {
 
                             {/* Col 2: No of Pkgs */}
                             <div className="col-span-1 p-1.5 text-center font-bold text-black text-[8.5px]">
-                              {totalPackages}
+                              {totalPackages}{totalPackages !== '—' ? ` ${hblPkgKind}` : ''}
                             </div>
 
                             {/* Col 3: Description of Goods & Packages */}
@@ -1913,7 +1959,7 @@ export const PrintModal: React.FC = () => {
                                   <td className="py-1 px-1 font-mono">{cntr.containerType || '—'}</td>
                                   <td className="py-1 px-1 font-mono">{cntr.sealNumber || '—'}</td>
                                   <td className="py-1 px-1">{cntr.packageCount || '—'}</td>
-                                  <td className="py-1 px-1 uppercase">{cntr.packageDescription || '—'}</td>
+                                  <td className="py-1 px-1 uppercase">{cleanPackagesText(cntr.packageDescription) || '—'}</td>
                                   <td className="py-1 px-1 text-right font-mono">{fmt3(cntr.grossWeightKg)}</td>
                                   <td className="py-1 px-1 text-right font-mono">{fmt3(enteredNetWeight(cntr.grossWeightKg, cntr.netWeightKg) > 0 ? Math.min(cntr.netWeightKg, Number(cntr.grossWeightKg) || cntr.netWeightKg) : 0)}</td>
                                   <td className="py-1 px-1 text-right font-mono">{vgmKg ? `${vgmKg.toLocaleString('en-US')}.000` : ''}</td>
@@ -2087,7 +2133,7 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">No. of Packages:</span>
-                          <span className="font-bold text-black uppercase">{doView.packages}</span>
+                          <span className="font-bold text-black uppercase">{cleanPackagesText(doView.packages)}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">Total Gross WT:</span>
@@ -3264,13 +3310,7 @@ export const PrintModal: React.FC = () => {
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'MANIFEST' && (
               <div className="relative">
-                {data.isDraft && (
-                  <div className="pointer-events-none fixed inset-0 flex items-center justify-center opacity-15 z-20">
-                    <span className="text-6xl font-black tracking-widest text-rose-700 border-8 border-rose-700 px-8 py-4 -rotate-12 uppercase">
-                      DRAFT — NOT ISSUED
-                    </span>
-                  </div>
-                )}
+                {data.isDraft && <DocWatermark text="DRAFT — CHECK BEFORE FILING" />}
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 text-center">
                   <h1 className="font-black text-base uppercase tracking-wider">{firmDetails.legalName}</h1>
                   <h2 className="text-lg font-serif font-black uppercase text-zinc-900">
@@ -3770,8 +3810,7 @@ export const PrintModal: React.FC = () => {
                         {firmAddressLine(firmDetails as any)}
                       </div>
                       <div className="text-[9px] uppercase text-black mt-0.5 leading-[1.4]">
-                        {firmDetails.gstin && <span>GST NO: {firmDetails.gstin}</span>}
-                        {firmDetails.pan && <span className="ml-6">PAN: {firmDetails.pan}</span>}
+                        {[firmDetails.gstin && `GST NO: ${firmDetails.gstin}`, firmDetails.pan && `PAN: ${firmDetails.pan}`].filter(Boolean).join(' · ')}
                       </div>
                     </div>
 

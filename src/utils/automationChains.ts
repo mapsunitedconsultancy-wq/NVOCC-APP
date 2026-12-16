@@ -4,6 +4,7 @@
  * Pure logic for 8 automated workflow chains, GST calculation, D&D rules, and AI analytics.
  */
 
+import { formatPackages } from '../lib/packageKind';
 import { getOpenReceivables, getOverdueInvoices } from '../lib/invoiceOverdue';
 import type {
   Shipment,
@@ -88,7 +89,7 @@ export function executeShipmentCreationChain(
     placeOfDelivery: shipment.placeOfDelivery,
     marksAndNumbers: shipment.marksAndNumbers || `${shipment.shipperName.slice(0, 3).toUpperCase()}/${shipment.podCode}/1-${shipment.packagesCount}`,
     containerAndSeals: shipment.containers.map(c => `${c.containerNumber} / SEAL ${c.sealNumber}`).join('; '),
-    packageCountAndType: `${shipment.packagesCount} ${shipment.packageType}`,
+    packageCountAndType: formatPackages(shipment.packagesCount, shipment.packageType),
     cargoDescription: shipment.cargoDescription,
     grossWeightKg: shipment.grossWeight,
     measurementCbm: shipment.volumeCbm,

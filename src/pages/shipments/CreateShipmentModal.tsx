@@ -1,3 +1,4 @@
+import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages, kindSelectState } from '../../lib/packageKind';
 import { IMDG_CLASS_OPTIONS, suggestDgForHs } from '../../lib/dgMaster';
 import React, { useEffect, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
@@ -86,7 +87,15 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [cargoDesc, setCargoDesc] = useState('');
   const [hsCode, setHsCode] = useState('');
   const [packagesCount, setPackagesCount] = useState(0);
-  const [packageType, setPackageType] = useState('Bags on Pallets');
+  // E1: no default kind: the person chooses it (Drums, Bags, ... or Other with typed text)
+  const [packageKindSel, setPackageKindSel] = useState('');
+  const [packageKindOther, setPackageKindOther] = useState('');
+  const packageType = packageKindSel === PACKAGE_KIND_OTHER ? packageKindOther.trim() : packageKindSel;
+  const setPackageType = (raw: string) => {
+    const st = kindSelectState(raw);
+    setPackageKindSel(st.select);
+    setPackageKindOther(st.other);
+  };
   const [grossWeight, setGrossWeight] = useState(0);
   const [volumeCbm, setVolumeCbm] = useState(0);
   const [isHazardous, setIsHazardous] = useState(false);
@@ -658,7 +667,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,
         marksAndNumbers: '', // marks come only from what the user types; never an internal code
         containerAndSeals: mappedContainers.filter(c => c.containerNumber).map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
-        packageCountAndType: `${packagesCount} ${packageType}`,
+        packageCountAndType: formatPackages(packagesCount, packageType),
         cargoDescription: cargoDesc,
         grossWeightKg: grossWeight,
         netWeightKg: 0,
@@ -687,7 +696,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           containerType: c.equipmentType,
           sealNumber: c.sealNumber,
           packageCount: String(Math.round(packagesCount / Math.max(1, mappedContainers.length))),
-          packageDescription: packageType,
+          packageDescription: (canonicalPackageKind(packageType) || 'Packages').toUpperCase(),
           grossWeightKg: c.cargoWeight,
           netWeightKg: 0,
           volumeCbm: Math.round((volumeCbm / Math.max(1, mappedContainers.length)) * 10) / 10,
@@ -752,6 +761,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         if (dupCheck.hasConflict) {
           return { title: 'Duplicate Active Container', msg: dupCheck.message, toast: dupCheck.message };
         }
+      }
+      if (!packageType) {
+        return { title: 'Package Kind Required', msg: 'Choose the package kind (Drums, Bags, Cartons ...) next to Packages Count.', toast: 'Choose the package kind.' };
       }
       if (!(grossWeight > 0)) {
         return { title: 'Cargo Weight Required', msg: 'Enter the cargo gross weight (more than 0 kg) before continuing.', toast: 'Cargo gross weight is required.' };
@@ -1469,7 +1481,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 })}
               </div>
 
-              <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                 <div>
                   <label className="block text-[#A8A299] mb-1 font-medium">Total Gross Weight (KG)</label>
                   <input
@@ -1496,6 +1508,27 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                     onChange={e => setPackagesCount(Number(e.target.value))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                   />
+                </div>
+                <div data-package-kind>
+                  <label className="block text-[#A8A299] mb-1 font-medium">Package kind *</label>
+                  <select
+                    value={packageKindSel}
+                    onChange={e => setPackageKindSel(e.target.value)}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                  >
+                    <option value="">Select kind…</option>
+                    {PACKAGE_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
+                    <option value={PACKAGE_KIND_OTHER}>{PACKAGE_KIND_OTHER}</option>
+                  </select>
+                  {packageKindSel === PACKAGE_KIND_OTHER && (
+                    <input
+                      type="text"
+                      value={packageKindOther}
+                      placeholder="Type the package kind"
+                      onChange={e => setPackageKindOther(e.target.value)}
+                      className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                    />
+                  )}
                 </div>
               </div>
               {(() => {

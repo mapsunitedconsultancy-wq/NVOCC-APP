@@ -1,3 +1,6 @@
+import { voyageLeoComplete } from '../../lib/egmVoyages';
+import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
+import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
@@ -62,6 +65,7 @@ interface ShipmentDetailProps {
 export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, onBack }) => {
   const {
     shipments,
+    chaJobs,
     updateShipment,
     parties,
     firmDetails,
@@ -350,13 +354,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         mblNumber: shipment.mblNo || '',
         egmNumber: shipment.egmNumber || '',
         sailedDate: shipment.atd || shipment.etd || '',
+        // E4: the manifest is an ORIGINAL only when every job on this vessel + voyage has its LEO
+        isDraft: !voyageLeoComplete(shipment.vesselName, shipment.voyageNumber, shipments, hbls, chaJobs || []),
         hbls: [
           {
             hbl: shipment.hblNo || '',
             shipper: shipment.shipperName,
             cbm: shipment.volumeCbm,
             weight: shipment.grossWeight,
-            pkgs: `${shipment.packagesCount} ${shipment.packageType}`,
+            pkgs: formatPackages(shipment.packagesCount, shipment.packageType) || '—',
             dest: shipment.placeOfDelivery,
             leoDate: shipment.leoDate || '',
             sbNo: shipment.shippingBillNo || ''
@@ -964,7 +970,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <span className="text-[10px] text-[#6E6A64] uppercase">Packages:</span>
-                <p className="font-bold text-[#F4EFE6]">{shipment.packagesCount} {shipment.packageType}</p>
+                <p className="font-bold text-[#F4EFE6]">{formatPackages(shipment.packagesCount, shipment.packageType) || '—'}</p>
               </div>
               <div>
                 <span className="text-[10px] text-[#6E6A64] uppercase">Gross Weight:</span>
@@ -983,6 +989,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <span className="text-[10px] text-[#6E6A64] uppercase">Full Description:</span>
               <p className="text-[#F4EFE6] mt-0.5 font-medium">{shipment.cargoDescription}</p>
             </div>
+            <CargoParticularsEditor shipmentId={shipment.id} />
           </div>
 
           {/* Financial Snapshot (RB2: hidden from Sales & Operations roles) */}

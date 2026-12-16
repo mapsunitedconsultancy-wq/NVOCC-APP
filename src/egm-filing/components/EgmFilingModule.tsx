@@ -18,7 +18,8 @@ import { IemLodgmentModal } from './IemLodgmentModal';
 import { SupplementaryAmendmentModal } from './SupplementaryAmendmentModal';
 import { NewManifestModal } from './NewManifestModal';
 import { bucketSailings } from '../../lib/manifestDocs';
-import { EgmLineSource, resolveEgmLines } from '../utils/egmLines';
+import { EgmLineSource, resolveEgmLines, egmTotals } from '../utils/egmLines';
+import { exportVoyageRows } from '../../lib/egmVoyages';
 
 export interface EgmFilingModuleProps {
   initialFilings?: EgmFiling[];
@@ -228,6 +229,8 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
           urgentCount={urgentCount}
           onSelectFiling={f => setSelectedFilingId(f.id)}
           onExportCsv={exportCsv}
+          voyageRows={lineSource ? exportVoyageRows(lineSource.shipments, lineSource.hbls, lineSource.chaJobs || []) : []}
+          containerCountFor={lineSource ? (f => egmTotals(resolveEgmLines(f, consignments, lineSource)).containers) : undefined}
         />
       )}
 

@@ -1,3 +1,4 @@
+import { canonicalPackageKind } from '../../lib/packageKind';
 import { enteredNetWeight, printable } from '../../lib/printFacts';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
@@ -129,7 +130,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           sealNumber: c.sealNumber || demoSample('KL789412', ''),
           tareKg: spec.tareKg,
           packageCount: Math.round((shipment.packagesCount || demoSample(450, 0)) / shipment.containers.length),
-          packageDescription: (shipment.packageType || demoSample('WOODEN CRATES', '')).toUpperCase(),
+          packageDescription: (canonicalPackageKind(shipment.packageType) || 'Packages').toUpperCase(),
           grossWeightKg: gross,
           // Net weight is shown only when it was entered; never worked out as a share of gross or of the box size
           netWeightKg: enteredNetWeight(shipment.grossWeight, shipment.netWeight) > 0 ? Math.round(enteredNetWeight(shipment.grossWeight, shipment.netWeight) / shipment.containers.length) : 0,
@@ -283,7 +284,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               sealNumber: c.sealNumber,
               tareKg: spec.tareKg,
               packageCount: Math.round((selected.packagesCount || demoSample(450, 0)) / selected.containers.length),
-              packageDescription: (selected.packageType || 'PACKAGES').toUpperCase(),
+              packageDescription: (canonicalPackageKind(selected.packageType) || 'Packages').toUpperCase(),
               grossWeightKg: gross,
               netWeightKg: enteredNetWeight(selected.grossWeight, selected.netWeight) > 0 ? Math.round(enteredNetWeight(selected.grossWeight, selected.netWeight) / selected.containers.length) : 0,
               volumeCbm: Number((selected.volumeCbm / selected.containers.length).toFixed(1)) || demoSample(50, 0),

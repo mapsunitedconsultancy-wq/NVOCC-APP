@@ -904,7 +904,7 @@ test('C10: vessel name once, ETA from the job, origin from the real shipper / ag
 });
 
 test('F9: packages with unit, weight with KG, firm address with city + PIN, Mark Acknowledged only after sent', () => {
-  assert.equal(an.packagesWithUnit('2400'), '2,400 PKGS');
+  assert.equal(an.packagesWithUnit('2400'), '2,400 PACKAGES');
   assert.equal(an.packagesWithUnit('80 drums'), '80 DRUMS');
   assert.equal(an.packagesWithUnit(''), '');
   assert.equal(an.weightWithKg(24500), '24,500.000 KG');

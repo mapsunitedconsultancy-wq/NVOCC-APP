@@ -31,6 +31,7 @@ import {
 import { formatINR } from '../../utils/formatters';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
+import { cleanPackagesText } from '../../lib/packageKind';
 
 interface DeliveryOrderPageProps {
   onOpenNewDo: () => void;
@@ -323,7 +324,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6]">Container Release Schedule ({detailDo.totalContainersSummary})</span>
-            <span className="font-mono text-[#A8A299]">{detailDo.packageCount} • Gross Wt: <strong className="text-[#F4EFE6]">{detailDo.totalGrossWt}</strong></span>
+            <span className="font-mono text-[#A8A299]">{cleanPackagesText(detailDo.packageCount)} • Gross Wt: <strong className="text-[#F4EFE6]">{detailDo.totalGrossWt}</strong></span>
           </div>
           <div className="border border-[#26395A] rounded-lg overflow-x-auto">
             <table className="w-full text-left">

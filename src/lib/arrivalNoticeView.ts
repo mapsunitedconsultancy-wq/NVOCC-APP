@@ -11,6 +11,7 @@
  *  - "Mark Acknowledged" is offered only after the notice was sent.
  */
 import { formatDocDate, parseManifestDate, parseVesselLine } from './manifestDocs';
+import { cleanPackagesText } from './packageKind';
 import { getDefaultFxRate } from './jobPnl';
 
 type Rec = Record<string, any>;
@@ -31,14 +32,14 @@ export function noticeDate(raw?: string | null): string {
 }
 
 /** "2400" -> "2,400 PKGS"; "2,400 bags" -> "2,400 BAGS"; blank stays blank. */
-export function packagesWithUnit(raw?: string | number | null, fallbackUnit = 'PKGS'): string {
+export function packagesWithUnit(raw?: string | number | null, fallbackUnit = 'PACKAGES'): string {
   const t = String(raw ?? '').trim();
   if (!t) return '';
   const m = /^(\d[\d,]*(?:\.\d+)?)\s*(.*)$/.exec(t);
   if (!m) return t.toUpperCase();
   const n = Number(m[1].replace(/,/g, ''));
   const num = Number.isFinite(n) ? n.toLocaleString('en-IN') : m[1];
-  return `${num} ${(m[2] || fallbackUnit).trim().toUpperCase()}`;
+  return `${num} ${(cleanPackagesText(m[2]) || fallbackUnit).trim().toUpperCase()}`;
 }
 
 /** "24,500.000 KG" */
@@ -46,6 +47,38 @@ export function weightWithKg(kg?: number | string | null): string {
   const n = Number(kg);
   if (!Number.isFinite(n) || n <= 0) return '';
   return `${n.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} KG`;
+}
+
+/** E6: text a stored notice may hold that is not a real value (REVIEW, TBD, VERIFIED ENTRY ...). Blank counts too. */
+export function isNoticePlaceholder(raw?: unknown): boolean {
+  const t = String(raw ?? '').trim();
+  if (!t || t === '—' || t === '-') return true;
+  return /\b(TBD|REVIEW(\s+REQUIRED)?|VERIFIED\s+ENTRY|OVERSEAS\s+EXPORTER|NOT\s+FOUND(\s+IN\s+(TEXT|SI))?)\b/i.test(t);
+}
+
+export interface NoticeMissingField {
+  key: string;
+  label: string;
+  /** where the person fixes it: the import job or its HBL */
+  fixAt: 'job' | 'hbl';
+}
+
+/** E6: the notice fields that are still blank or placeholders after enrichment. Empty list = fit to print. */
+export function noticeMissingFields(notice: Rec): NoticeMissingField[] {
+  const out: NoticeMissingField[] = [];
+  const need = (key: string, label: string, value: unknown, fixAt: 'job' | 'hbl') => {
+    if (isNoticePlaceholder(value)) out.push({ key, label, fixAt });
+  };
+  need('polName', 'Port of loading', notice.polName, 'job');
+  need('podName', 'Port of discharge', notice.podName, 'job');
+  need('shipperName', 'Shipper', notice.shipperName, 'hbl');
+  need('goodsDescription', 'Description of goods', notice.goodsDescription, 'hbl');
+  need('blDate', 'B/L date', notice.blDate, 'hbl');
+  need('eta', 'ETA', notice.eta, 'job');
+  need('vesselName', 'Vessel', notice.vesselName, 'job');
+  const rows: Rec[] = Array.isArray(notice.containers) ? notice.containers : [];
+  if (rows.length > 0 && rows.some(r => isNoticePlaceholder(r.packagesText))) out.push({ key: 'packages', label: 'Packages', fixAt: 'hbl' });
+  return out;
 }
 
 /** Container rows that really have a container number (an empty row is never printed). */
@@ -278,7 +311,8 @@ export function enrichArrivalNotice(
   const job = findNoticeJob(notice, ctx.shipments, ctx.hbls);
   const hbl = (ctx.hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === String(notice.hblNumber || '').toUpperCase());
   const mbl = (ctx.mbls || []).find(m => String(m.mblNumber || '').toUpperCase() === String(notice.mblNumber || hbl?.mblNumber || job?.mblNo || '').toUpperCase());
-  const pick = (...vals: unknown[]) => vals.map(v => String(v ?? '').trim()).find(v => v !== '') || '';
+  // a stored placeholder (REVIEW, TBD ...) is treated as blank so the real record fills it
+  const pick = (...vals: unknown[]) => vals.map(v => String(v ?? '').trim()).find(v => v !== '' && !isNoticePlaceholder(v)) || '';
 
   const eta = pick(notice.eta, job?.eta, mbl?.eta);
   const etaDate = parseManifestDate(eta);
@@ -294,6 +328,7 @@ export function enrichArrivalNotice(
     containerNumber: c.containerNumber, sizeType: c.equipmentType || '', sealNumber: c.sealNumber || '',
     packagesText: '', grossWeightKg: Number(c.grossWeight) || 0,
   }));
+  const pkgFallback = packagesWithUnit(pick(hbl?.packageCountAndType, job?.packageCountAndType));
   const own = realContainerRows(notice.containers);
   const containers = own.length > 1 ? own : realContainerRows(hblBoxes).length > own.length ? realContainerRows(hblBoxes) : own.length > 0 ? own : realContainerRows(jobBoxes);
 
@@ -310,15 +345,21 @@ export function enrichArrivalNotice(
     polName: pick(notice.polName, job?.originPortName, job?.polName, hbl?.portOfLoading, mbl?.portOfLoading),
     podName: pick(notice.podName, job?.podName, hbl?.portOfDischarge, mbl?.portOfDischarge),
     placeOfDelivery: pick(notice.placeOfDelivery, job?.placeOfDelivery, hbl?.placeOfDelivery),
-    vesselName: pick(notice.vesselName, job?.vesselName, hbl?.vesselName, mbl?.vesselName),
-    voyageNo: pick(notice.voyageNo, job?.voyageNumber, hbl?.voyageNumber, mbl?.voyageNumber),
+    ...(() => {
+      // the vessel name once: "MAERSK X V.650W" + "650W" becomes vessel "MAERSK X", voyage "650W"
+      const [vessel, voyage] = noticeVesselVoyage(
+        pick(notice.vesselName, job?.vesselName, hbl?.vesselName, mbl?.vesselName),
+        pick(notice.voyageNo, job?.voyageNumber, hbl?.voyageNumber, mbl?.voyageNumber)
+      ).split(' / ');
+      return { vesselName: vessel || '', voyageNo: voyage || '' };
+    })(),
     shipperName: pick(notice.shipperName, job?.shipperName, hbl?.shipperName),
     goodsDescription: pick(notice.goodsDescription, hbl?.cargoDescription, job?.cargoDescription),
     hsCodes: hs,
     cfsName: pick(notice.cfsName, job?.cfsName),
     grantedFreeDays: freeDays,
     freeDaysExpiryDate: expiry,
-    containers,
+    containers: containers.map((r: Rec) => (isNoticePlaceholder(r.packagesText) && pkgFallback ? { ...r, packagesText: pkgFallback } : r)),
     charges: lines,
     totalPayableINR: lines.length > 0 || notice.chargesEdited === true ? totals.total : Number(notice.totalPayableINR) || 0,
   };

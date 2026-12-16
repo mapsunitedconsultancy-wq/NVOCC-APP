@@ -343,3 +343,105 @@ test('D1/D3: reports and invoicing exports are built from the per-rate rows and 
   assert.ok(read('../pages/invoicing/InvoicingPage.tsx').includes('invoiceRateRows(inv).map'));
   assert.ok(rep.includes('awaiting re-bill'));
 });
+
+// ───────────────────────────── Part E ─────────────────────────────
+const pk = await import('./packageKind.ts');
+const egm = await import('./egmVoyages.ts');
+const anv = await import('./arrivalNoticeView.ts');
+
+test('E1: packages print "<count> <kind>"; no kind prints Packages; the old Bags on Pallets default is gone', () => {
+  assert.equal(pk.formatPackages(80, 'Drums'), '80 Drums');
+  assert.equal(pk.formatPackages(80, ''), '80 Packages');
+  assert.equal(pk.formatPackages(80, 'Bags on Pallets'), '80 Packages');
+  assert.equal(pk.formatPackages(12, 'Other kind typed'), '12 Other kind typed');
+  assert.equal(pk.cleanPackagesText('80 BAGS ON PALLETS'), '80 PACKAGES');
+  assert.deepEqual([...pk.PACKAGE_KINDS], ['Drums', 'Bags', 'Cartons', 'Pallets', 'Bundles', 'Crates', 'Bales', 'Coils', 'Rolls', 'Packages']);
+  const wiz = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.ok(wiz.includes('Package kind') && wiz.includes('Package Kind Required'));
+  assert.ok(!wiz.includes("useState('Bags on Pallets')") && !wiz.includes('useState("Bags on Pallets")'));
+});
+
+test('E1: the DO, HBL, IGM and notice print through the same package text', () => {
+  assert.ok(read('./igmLine.ts').includes('formatPackages'));
+  assert.ok(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx').includes('formatPackages'));
+  assert.ok(read('../components/common/PrintModal.tsx').includes('cleanPackagesText'));
+});
+
+test('E2: Uses of Product is edited on the job and the HBL, and the warning link opens that field', () => {
+  assert.ok(read('../components/common/CargoParticularsEditor.tsx').includes('usesOfProduct'));
+  assert.ok(read('../pages/hbl/HblPage.tsx').includes('uses-of-product'));
+  assert.ok(read('./voyageReadiness.ts').includes('#uses-of-product'));
+  assert.ok(read('../pages/shipments/ShipmentDetailPage.tsx').includes('CargoParticularsEditor'));
+});
+
+const exportJob = (id: string, extra: any = {}) => ({
+  id, jobType: 'Export', vesselName: 'MAERSK KUTCH', voyageNumber: '652W', polName: 'Mundra', podName: 'Jebel Ali',
+  containers: [{ containerNumber: `MSKU${id}` }], ...extra,
+});
+
+test('E3: every export job is listed by vessel+voyage from booking onward, with its SB/LEO state', () => {
+  const jobs: any[] = [exportJob('1'), exportJob('2', { leoDate: '2026-12-10' }), { ...exportJob('3'), jobType: 'Import' }];
+  const rows = egm.exportVoyageRows(jobs, [], []);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].jobCount, 2);
+  assert.equal(rows[0].containerCount, 2);
+  assert.equal(rows[0].status, 'Pending SB/LEO');
+  const done = egm.exportVoyageRows([exportJob('2', { leoDate: '2026-12-10' })] as any[], [], []);
+  assert.equal(done[0].status, 'LEO received');
+});
+
+test('E4: the EGM manifest is a DRAFT until LEO is received for every job on the voyage', () => {
+  const jobs: any[] = [exportJob('1'), exportJob('2', { leoDate: '2026-12-10' })];
+  assert.equal(egm.voyageLeoComplete('Maersk Kutch', '652W', jobs, [], []), false);
+  jobs[0].leoDate = '2026-12-11';
+  assert.equal(egm.voyageLeoComplete('Maersk Kutch', '652W', jobs, [], []), true);
+  assert.ok(read('../pages/shipments/ShipmentDetailPage.tsx').includes('isDraft: !voyageLeoComplete'));
+});
+
+test('E5: Cargo Manifest prints POL and POD the same way and carries SB number and LEO date', async () => {
+  const gen = await import('../utils/sailingGenerators.ts');
+  assert.equal(gen.manifestLeoText('2026-12-10'), '10-Dec-2026');
+  assert.equal(gen.manifestLeoText('LEO'), '');
+  const src = read('../utils/sailingGenerators.ts');
+  assert.ok(src.includes('sbNumber') && src.includes('leoDate'));
+});
+
+test('E6: placeholders on a stored notice are filled from the job and HBL; the vessel prints once', () => {
+  const stored: any = {
+    hblNumber: 'MAPSMUNMUN260005', mblNumber: '', polName: 'OVERSEAS AGENT (VERIFIED ENTRY)', podName: 'Mundra', shipperName: 'OVERSEAS EXPORTER',
+    goodsDescription: 'REVIEW REQUIRED', blDate: 'TBD', eta: 'TBD', vesselName: 'MAERSK MC-KINNEY MOLLER V.650W', voyageNo: '650W',
+    containers: [{ containerNumber: 'MSKU1234567', packagesText: 'REVIEW' }], charges: [],
+  };
+  const job: any = {
+    id: 'MT-1', jobType: 'Import', hblNo: 'MAPSMUNMUN260005', originPortName: 'Antwerp', shipperName: 'Schelde Chemie NV', cargoDescription: 'ACRYLIC RESIN',
+    eta: '2026-12-18', vesselName: 'MAERSK MC-KINNEY MOLLER', voyageNumber: '650W', packageCountAndType: '80 Drums',
+  };
+  const hbl: any = { hblNumber: 'MAPSMUNMUN260005', shipmentId: 'MT-1', dateOfIssue: '2026-11-25' };
+  assert.ok(anv.noticeMissingFields(stored).length >= 5);
+  const e = anv.enrichArrivalNotice(stored, { shipments: [job], hbls: [hbl], mbls: [] });
+  assert.equal(e.polName, 'Antwerp');
+  assert.equal(e.shipperName, 'Schelde Chemie NV');
+  assert.equal(e.goodsDescription, 'ACRYLIC RESIN');
+  assert.equal(e.vesselName, 'MAERSK MC-KINNEY MOLLER');
+  assert.equal(e.voyageNo, '650W');
+  assert.match(e.containers[0].packagesText, /80 DRUMS/);
+  assert.deepEqual(anv.noticeMissingFields(e), []);
+});
+
+test('E6: a notice that still has a placeholder is blocked with a list; the letterhead has a separator', () => {
+  assert.equal(anv.isNoticePlaceholder('REVIEW'), true);
+  assert.equal(anv.isNoticePlaceholder('TBD'), true);
+  assert.equal(anv.isNoticePlaceholder('Antwerp'), false);
+  const miss = anv.noticeMissingFields({ polName: '', podName: 'Mundra', shipperName: 'X', goodsDescription: 'Y', blDate: '10-Dec-2026', eta: '18-Dec-2026', vesselName: 'V', containers: [] });
+  assert.deepEqual(miss.map(m => m.key), ['polName']);
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.ok(pm.includes('isNoticeBlocked') && pm.includes("join(' · ')"));
+});
+
+test('E7: DO autofill drops quote marks, uses DD-MMM-YYYY and fills the MBL number from the linked MBL', async () => {
+  const doModal = await import('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
+  assert.equal(doModal.voyageLine('BUDAPEST EXPRESS', "'049E"), 'BUDAPEST EXPRESS / 049E');
+  assert.equal(doModal.doDateText('2026-12-18'), '18-Dec-2026');
+  assert.equal(doModal.linkedMblNumber({ id: 'J1', mblNo: '' }, [{ shipmentId: 'J1', mblNumber: 'HLCU123' }], []), 'HLCU123');
+  assert.equal(doModal.linkedMblNumber({ id: 'J1', mblNo: 'MB1' }, [{ shipmentId: 'J1', mblNumber: 'HLCU123' }], []), 'MB1');
+});

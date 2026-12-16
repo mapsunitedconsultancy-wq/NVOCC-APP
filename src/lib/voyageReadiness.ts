@@ -667,7 +667,7 @@ export function classifyVoyageErrors(errors: string[], hbls: Array<{ hblNumber?:
     const rule = BLOCKER_FIELDS.find(r => r.re.test(m ? m[3] : raw));
     const hbl = hbls.find(h => h.hblNumber === hblNumber);
     const fix: VoyageBlocker['fix'] = rule
-      ? { view: rule.view, label: rule.label, param: rule.view === 'vgm' ? container || undefined : rule.view === 'hbl' ? hblNumber || undefined : hbl?.shipmentId }
+      ? { view: rule.view, label: rule.label, param: rule.view === 'vgm' ? container || undefined : rule.view === 'hbl' ? (hblNumber ? (rule.field === 'Uses of product' ? `${hblNumber}#uses-of-product` : hblNumber) : undefined) : hbl?.shipmentId }
       : { view: 'hbl', label: 'Open B/L', param: hblNumber || undefined };
     if (booking) fix.param = booking[1], fix.view = 'shipments', fix.label = 'Open job';
     return { hblNumber: hblNumber || (booking ? booking[1] : ''), container, field: rule?.field || 'Details', message, fix };

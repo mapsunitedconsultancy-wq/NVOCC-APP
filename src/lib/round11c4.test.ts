@@ -275,7 +275,7 @@ test('B1: a missing Uses of Product is a warning on the Cargo Manifest, never a 
   const u = rows.find(r => r.field === 'Uses of product')!;
   assert.equal(u.hblNumber, 'MTMUNJEA260001');
   assert.equal(u.fix.view, 'hbl');
-  assert.equal(u.fix.param, 'MTMUNJEA260001');
+  assert.equal(u.fix.param, 'MTMUNJEA260001#uses-of-product');
   const page = read('../pages/manifests/CargoManifestPage.tsx');
   assert.match(page, /tone="warning"/);
 });
