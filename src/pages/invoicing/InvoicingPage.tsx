@@ -13,7 +13,7 @@ import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
 import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules';
 import { splitCollected } from '../../lib/invoicePrintView';
-import { classifyGstr1Invoice, resolveInvoiceBillTo } from '../../lib/gstCompliance';
+import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
 import { invoiceStatusWord, isFullyCredited, creditedLabel } from '../../lib/creditNotes';
 
@@ -99,6 +99,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const handleOpenPayment = (inv: Invoice) => {
     setSelectedInvoice(inv);
+    setPayMode(defaultPaymentMode(inv, parties));
     setPayAmount(inv.balanceDue);
     setPayDate(getSystemDateISO());
     setPayTds(0);
@@ -847,6 +848,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 onChange={e => setPayMode(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
+                <option value="SWIFT / Wire">SWIFT / Wire (foreign party)</option>
                 <option value="RTGS / NEFT">RTGS / NEFT Wire</option>
                 <option value="UPI">UPI (QR Code Payment)</option>
                 <option value="Cheque">Account Payee Cheque</option>

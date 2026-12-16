@@ -165,6 +165,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const statusMix = shipmentStatusMix(shipments);
   const topShippers = topShippersByRevenue(shipments, invoices, vendorBills);
   const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
+  // G5: jobs created in the last 7 days, same window as the growth figure
+  const jobsLast7d = shipments.filter(s => {
+    const d = new Date(s.createdDate);
+    if (isNaN(d.getTime())) return false;
+    const age = Math.floor((getToday().getTime() - d.getTime()) / 86400000);
+    return age >= 0 && age < 7;
+  }).length;
   const teuGrowthLabel = formatPercentChange(teuGrowthMonthOnMonth(shipments));
 
   const pinnedShipments = shipments.filter(s => s.isPinned);
@@ -322,7 +329,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   // Live Operational Insights derived strictly from database records
   const aiInsights = (() => {
-    const items: Array<{ category: string; badge: string; title: string; text: string; impact: string; action: string; view: string }> = [];
+    const items: Array<{ category: string; badge: string; title: string; text: string; impact: string; action: string; view: string; param?: string }> = [];
 
     if (behindVoyageJobs.length > 0) {
       items.push({
@@ -333,6 +340,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         impact: `${behindVoyageJobs.length} Job(s) Need Sync`,
         action: 'Review Shipments',
         view: 'shipments',
+        param: `filter:ids:${behindVoyageJobs.map(j => j.id).join(',')}`,
       });
     }
 
@@ -345,6 +353,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         impact: `${arrivalNotUpdatedJobs.length} Job(s) Need Arrival Update`,
         action: 'Review Shipments',
         view: 'shipments',
+        param: `filter:ids:${arrivalNotUpdatedJobs.map(j => j.id).join(',')}`,
       });
     }
 
@@ -357,6 +366,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         impact: `${cutoffViolationJobs.length} Date Conflict(s)`,
         action: 'Inspect Bookings',
         view: 'shipments',
+        param: `filter:ids:${cutoffViolationJobs.map(j => j.id).join(',')}`,
       });
     }
 
@@ -552,7 +562,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{activeShipmentsCount}</span>
             <span className="text-[10px] font-semibold text-emerald-400 flex items-center">
-              {bookingsGrowthLabel} 7d
+              {jobsLast7d} {jobsLast7d === 1 ? 'job' : 'jobs'} · last 7 days
             </span>
           </div>
           <p className="text-[9.5px] text-[#6E6A64] mt-1">Active ocean jobs</p>
@@ -1363,6 +1373,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 <button
                   onClick={() => {
                     setActiveView(activeInsight.view);
+                    // G5: the register opens filtered to the jobs the card counts
+                    if (activeInsight.param) setViewParam(activeInsight.param);
                     showToast('success', 'Insight Action Triggered', activeInsight.title);
                   }}
                   className="w-full py-1.5 px-3 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md flex items-center justify-center gap-1.5"

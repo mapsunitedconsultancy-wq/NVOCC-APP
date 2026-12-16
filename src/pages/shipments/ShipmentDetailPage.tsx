@@ -57,6 +57,7 @@ import { Modal } from '../../components/common/Modal';
 import type { PortEntry } from '../../lib/portList';
 import jsPDF from 'jspdf';
 import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
+import { isSaveRefusedRow, plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
 
 interface ShipmentDetailProps {
   shipmentId: string;
@@ -178,7 +179,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     const cleaned = (fullName || '').split('(')[0].split(',')[0].trim();
     return cleaned || fallbackCode || 'Port';
   };
-  const polLabel = shortPortLabel(shipment.polName, shipment.polCode);
+  // G4: on an import the ETD is the overseas port of loading (the job's origin port), not the Indian discharge port
+  const polLabel = shipment.jobType === 'Import' && (shipment.originPortName || shipment.originPortCode)
+    ? shortPortLabel(shipment.originPortName, shipment.originPortCode)
+    : shortPortLabel(shipment.polName, shipment.polCode);
   const podLabel = shortPortLabel(shipment.podName, shipment.podCode);
 
   const shipmentDocuments = documents.filter(d => d.shipmentId === shipment.id);
@@ -1765,8 +1769,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               id: log.id,
               timestamp: log.timestamp,
               user: log.user,
-              actionType: log.action || log.module || 'System',
-              details: `${log.action}: ${log.details}${(log.oldValue || log.newValue) ? ` [${log.oldValue || '—'} → ${log.newValue || '—'}]` : ''}`,
+              actionType: plainAuditAction(log.action) || log.module || 'System',
+              details: isSaveRefusedRow(log.action)
+                ? plainAuditDetails(log.action, log.details)
+                : `${log.action}: ${log.details}${(log.oldValue || log.newValue) ? ` [${log.oldValue || '—'} → ${log.newValue || '—'}]` : ''}`,
             })),
           ...(shipment.events || []).map(ev => ({
             id: `ev-aud-${ev.id}`,

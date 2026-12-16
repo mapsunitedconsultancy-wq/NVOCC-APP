@@ -30,9 +30,12 @@ export const ExportManifestPage: React.FC = () => {
     chaJobs,
     firmDetails,
     setActivePrintDoc,
+    viewParam,
   } = useApp();
 
   const lineSource = { hbls, shipments, vgmDeclarations, chaJobs };
+  // G6: the Sailing Hub opens this desk with "voyage:<sailing id>"
+  const focusSailing = viewParam?.startsWith('voyage:') ? sailings.find(sl => sl.id === viewParam.slice('voyage:'.length)) : undefined;
 
   const handlePrintEgm = (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => {
     const lines = resolveEgmLines(filing, consignments, lineSource);
@@ -80,6 +83,7 @@ export const ExportManifestPage: React.FC = () => {
         initialConsignments={isNewTenantWorkspace() ? {} : undefined}
         sailings={sailings}
         lineSource={lineSource}
+        focusVoyage={focusSailing ? { vesselName: focusSailing.vesselName, voyageNo: focusSailing.voyageNo } : undefined}
         currentUser={currentUser ? { name: currentUser.name, title: currentUser.role } : undefined}
         onFilingsChange={updated => {
           // Every draft / filing / amendment is written to the audit log with the user and time

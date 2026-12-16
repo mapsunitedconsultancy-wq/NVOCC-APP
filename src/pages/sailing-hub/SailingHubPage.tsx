@@ -11,6 +11,7 @@ import { samePortMessage } from '../../lib/importRoute';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { daysBetween, getToday } from '../../lib/time';
+import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import {
   Ship,
   PackageCheck,
@@ -43,6 +44,7 @@ export const SailingHubPage: React.FC = () => {
     selectedSailingId,
     setSelectedSailingId,
     setActiveView,
+    setViewParam,
     addAuditLog,
     showToast
   } = useApp();
@@ -314,10 +316,10 @@ export const SailingHubPage: React.FC = () => {
 
               {/* Cutoffs & ETA Tracking */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2.5 bg-[#16263F] rounded-xl border border-[#26395A] font-mono text-[10px]">
-                <div><span className="text-[#A8A299] font-sans block">DOC Cutoff</span><strong className="text-[#F4EFE6]">{s.docCutoff}</strong></div>
+                <div><span className="text-[#A8A299] font-sans block">DOC Cutoff</span><strong className="text-[#F4EFE6]">{formatDateStandard(s.docCutoff)}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">VGM Cutoff</span><strong className="text-[#F4EFE6]">{formatDateStandard(s.vgmCutoff)}</strong></div>
-                <div><span className="text-[#A8A299] font-sans block">CY Gate-In</span><strong className="text-[#F4EFE6]">{s.cyCutoff}</strong></div>
-                <div><span className="text-[#A8A299] font-sans block">ETD / ATD</span><strong className="text-emerald-400">{s.atd || s.etd}</strong></div>
+                <div><span className="text-[#A8A299] font-sans block">CY Gate-In</span><strong className="text-[#F4EFE6]">{formatDateStandard(s.cyCutoff)}</strong></div>
+                <div><span className="text-[#A8A299] font-sans block">ETD / ATD</span><strong className="text-emerald-400">{formatDateStandard(s.atd || s.etd)}</strong></div>
                 <div className="flex items-center justify-between gap-1">
                   <div>
                     <span className="text-[#A8A299] font-sans block">POD ETA</span>
@@ -355,36 +357,33 @@ export const SailingHubPage: React.FC = () => {
                 )}
               </div>
 
-              {/* 4 Output Action Strip */}
+              {/* Output Action Strip: export voyages offer EGM / TDR / Manifest, import voyages IGM / Arrival Notice / DO (G6) */}
               <div className="pt-2 border-t border-[#1C2D4A] grid grid-cols-2 sm:grid-cols-4 gap-2">
-                <button
-                  type="button"
-                  onClick={e => { e.stopPropagation(); setSelectedSailingId(s.id); setActiveView('export_manifest'); }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center justify-between text-[11px]"
-                >
-                  <span>1. EGM</span><ArrowRight className="w-3 h-3 text-[#E88B2A]" />
-                </button>
-                <button
-                  type="button"
-                  onClick={e => { e.stopPropagation(); setSelectedSailingId(s.id); setActiveView('tdr'); }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#E88B2A] font-bold flex items-center justify-between text-[11px]"
-                >
-                  <span>2. TDR List</span><ArrowRight className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={e => { e.stopPropagation(); setSelectedSailingId(s.id); setActiveView('cargo_manifest'); }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-sky-400 font-bold flex items-center justify-between text-[11px]"
-                >
-                  <span>3. Manifest</span><ArrowRight className="w-3 h-3" />
-                </button>
-                <button
-                  type="button"
-                  onClick={e => { e.stopPropagation(); handleGenerateSailingPack(s); }}
-                  className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-emerald-400 font-bold flex items-center justify-between text-[11px]"
-                >
-                  <span>4. Pre-Alert</span><Download className="w-3 h-3" />
-                </button>
+                {sailingOutputs(isImportSailing(s, shipments as any[])).map(o => (
+                  <button
+                    key={o.key}
+                    type="button"
+                    onClick={e => {
+                      e.stopPropagation();
+                      setSelectedSailingId(s.id);
+                      // the EGM desk opens on this voyage
+                      if (o.key === 'egm') setViewParam(`voyage:${s.id}`);
+                      setActiveView(o.view);
+                    }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-semibold flex items-center justify-between text-[11px]"
+                  >
+                    <span>{o.label}</span><ArrowRight className="w-3 h-3 text-[#E88B2A]" />
+                  </button>
+                ))}
+                {!isImportSailing(s, shipments as any[]) && (
+                  <button
+                    type="button"
+                    onClick={e => { e.stopPropagation(); handleGenerateSailingPack(s); }}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-emerald-400 font-bold flex items-center justify-between text-[11px]"
+                  >
+                    <span>4. Pre-Alert</span><Download className="w-3 h-3" />
+                  </button>
+                )}
               </div>
             </div>
           );

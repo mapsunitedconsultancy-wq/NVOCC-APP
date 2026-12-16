@@ -12,7 +12,7 @@ import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbo
 import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
-import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, canDeleteUserBy, canDeactivateUserBy, roleDisplayName } from '../../lib/userAdmin';
+import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, canDeleteUserBy, canDeactivateUserBy, roleDisplayName, personDisplayName } from '../../lib/userAdmin';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
@@ -1684,7 +1684,7 @@ export const SettingsPage: React.FC = () => {
                 {users.map(u => (
                   <tr key={u.id} className="hover:bg-[#16263F]/40">
                     <td className="p-2.5 font-semibold text-[#F4EFE6]">
-                      {u.name}{u.id === currentUser.id && <span className="ml-1 text-[9px] text-[#A8A299]">(you)</span>}
+                      {u.id === currentUser.id ? personDisplayName(u.name, u.email) : u.name}{u.id === currentUser.id && <span className="ml-1 text-[9px] text-[#A8A299]">(you)</span>}
                       {!rosterHasLogin(u) && (
                         <span
                           title="This user is only a list entry. Use Create login to give them a sign-in."
@@ -1719,11 +1719,11 @@ export const SettingsPage: React.FC = () => {
                         onChange={e => changeUserRole(u.id, e.target.value as any)}
                         className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-[#E88B2A] disabled:opacity-60"
                       >
-                        <option value="super_admin">super_admin</option>
-                        <option value="operations">operations</option>
-                        <option value="finance">finance</option>
-                        <option value="sales">sales</option>
-                        <option value="customer">customer</option>
+                        <option value="super_admin">Super Admin</option>
+                        <option value="operations">Operations</option>
+                        <option value="finance">Finance</option>
+                        <option value="sales">Sales</option>
+                        <option value="customer">Customer</option>
                         {customRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                         {u.role.startsWith('custom_') && !customRoles.some(r => r.id === u.role) && <option value={u.role}>{roleDisplayName(u.role, customRoles)}</option>}
                       </select>

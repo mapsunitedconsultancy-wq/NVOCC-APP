@@ -473,3 +473,9 @@ export function computeGstr1DocSummary(allPeriodInvoices: Invoice[]): Gstr1DocSu
     summarize('Credit Note', creditNotes),
   ].filter(r => r.totalIssued > 0);
 }
+
+
+/** G9: the default payment mode of a receipt: SWIFT / wire when the invoice is to a foreign party, else RTGS / NEFT. */
+export function defaultPaymentMode(inv: Partial<Invoice> | null | undefined, parties?: Party[]): 'SWIFT / Wire' | 'RTGS / NEFT' {
+  return inv && resolveInvoiceBillTo(inv, parties).foreign ? 'SWIFT / Wire' : 'RTGS / NEFT';
+}

@@ -497,3 +497,73 @@ test('F5: a received wire is a credit; the statement prints only ledger rows', (
   assert.ok(!pm.includes('HBL-240342-01') && !pm.includes('Profit Share Split Mundra-Hamburg'));
   assert.ok(pm.includes('No ledger entries for this agent yet.'));
 });
+
+// ───────────────────────────── Part G ─────────────────────────────
+const sk = await import('./sailingKind.ts');
+const aw = await import('./auditWording.ts');
+const ua = await import('./userAdmin.ts');
+const gst = await import('./gstCompliance.ts');
+
+test('G1: Escape on the wizard asks "Discard this booking?" once anything is filled', () => {
+  const w = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.ok(w.includes('Discard this booking?') && w.includes('Keep editing') && w.includes('onClose={requestClose}'));
+  assert.ok(w.includes('bookingHasInput') && w.includes('if (bookingHasInput) setConfirmDiscard(true);'));
+});
+
+test('G2/G3: the review shows port names with codes, and an import has no destination-agent toast or VGM lines', () => {
+  const w = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.ok(w.includes('{reviewPort(polCode)} → {reviewPort(podCode)}'));
+  assert.ok(w.includes("if (!resolvedAgentName && jobType !== 'Import')"));
+  assert.ok(w.includes("item.key === 'vgm')"));
+});
+
+test('G4: an import job card labels the ETD with the overseas port of loading', () => {
+  const d = read('../pages/shipments/ShipmentDetailPage.tsx');
+  assert.ok(d.includes("shipment.jobType === 'Import' && (shipment.originPortName || shipment.originPortCode)"));
+});
+
+test('G5: Inspect Bookings opens the register on the counted jobs; the Active tile reads "N jobs · last 7 days"', () => {
+  const d = read('../pages/dashboard/DashboardPage.tsx');
+  assert.ok(d.includes('param: `filter:ids:') && d.includes('last 7 days'));
+  const sp = read('../pages/shipments/ShipmentsPage.tsx');
+  assert.ok(sp.includes("viewParam?.startsWith('filter:ids:')") && sp.includes('idFilter.includes(s.id)'));
+});
+
+test('G6: an import voyage offers IGM, Arrival Notice and DO; an export voyage keeps EGM and TDR; EGM opens on the voyage', () => {
+  const imp = { vesselName: 'BUDAPEST EXPRESS', voyageNo: '049E', polCode: 'BEANR', podCode: 'INMUN' };
+  const exp = { vesselName: 'MAERSK KUTCH', voyageNo: '652W', polCode: 'INMUN', podCode: 'AEJEA' };
+  assert.equal(sk.isImportSailing(imp, []), true);
+  assert.equal(sk.isImportSailing(exp, []), false);
+  assert.equal(sk.isImportSailing(exp, [{ vesselName: 'maersk kutch', voyageNumber: '652w', jobType: 'Export' }]), false);
+  assert.deepEqual(sk.sailingOutputs(true).map(o => o.view), ['import_manifest', 'arrival_notices', 'delivery_orders', 'cargo_manifest']);
+  assert.deepEqual(sk.sailingOutputs(false).map(o => o.view), ['export_manifest', 'tdr', 'cargo_manifest']);
+  assert.ok(read('../pages/sailing-hub/SailingHubPage.tsx').includes('voyage:${s.id}'));
+  assert.ok(read('../pages/manifests/ExportManifestPage.tsx').includes('focusVoyage'));
+});
+
+test('G7: CHA tracker dates read DD-MMM-YYYY in any stored form', () => {
+  const cha = read('../pages/customs-cha/ChaTrackerPage.tsx');
+  assert.ok(cha.includes('showDate(job.shippingBillDate)') && cha.includes('showDate(job.leoDate)'));
+});
+
+test('G8: a refused save reads in plain words and the row is kept', () => {
+  assert.equal(aw.plainAuditAction('Save refused: older copy'), 'Save blocked');
+  assert.match(aw.plainAuditDetails('Save refused: older copy', 'x'), /Save blocked: someone else changed this record first/);
+  assert.equal(aw.plainAuditDetails('Created job', 'Created MT-1'), 'Created MT-1');
+  assert.ok(read('../context/AppContext.tsx').includes("action: 'Save refused: older copy'"));
+});
+
+test('G9: the payment mode defaults to SWIFT / Wire for a foreign party, else RTGS / NEFT', () => {
+  assert.equal(gst.defaultPaymentMode({ billToPartyName: 'Sohar Metal Trading', billToCountry: 'Oman' } as any), 'SWIFT / Wire');
+  assert.equal(gst.defaultPaymentMode({ billToPartyName: 'Navlakhi', billToGstin: '24AAACN1234A1Z5' } as any), 'RTGS / NEFT');
+  assert.equal(gst.defaultPaymentMode(null), 'RTGS / NEFT');
+});
+
+test('G10: the header shows the person, not the role label; role dropdowns show role names', () => {
+  assert.equal(ua.personDisplayName('Super Admin', 'utsav.shah@acme.com'), 'Utsav Shah');
+  assert.equal(ua.personDisplayName('Rahul K', 'rahul@acme.com'), 'Rahul K');
+  assert.equal(ua.personDisplayName('', 'meera_shah@acme.com'), 'Meera Shah');
+  const st = read('../pages/settings/SettingsPage.tsx');
+  assert.ok(!st.includes('<option value="super_admin">super_admin</option>'));
+  assert.ok(read('../components/layout/Header.tsx').includes('personDisplayName(currentUser.name'));
+});

@@ -953,7 +953,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         !canAccessModule(currentUserRoleRef.current, requestedView)
           ? getDefaultViewForRole(currentUserRoleRef.current)
           : requestedView;
-      const detailViews = ['shipments', 'public_tracking', 'ccontrol_public', 'hbl', 'delivery_orders', 'mbl', 'invoicing', 'crm', 'cha_tracker', 'quotation_pipeline'];
+      const detailViews = ['shipments', 'public_tracking', 'ccontrol_public', 'hbl', 'delivery_orders', 'mbl', 'invoicing', 'crm', 'cha_tracker', 'quotation_pipeline', 'export_manifest'];
       if (nextView !== prev && !detailViews.includes(nextView)) {
         setViewParamState(undefined);
       }

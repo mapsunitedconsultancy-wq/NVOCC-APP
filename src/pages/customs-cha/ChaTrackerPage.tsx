@@ -2,6 +2,13 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ChaJob } from '../../types/v4Types';
 import { formatDateDMY, formatSystemTimestamp } from '../../utils/systemClock';
+import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
+
+// G7: every date on this screen reads DD-MMM-YYYY, whatever form it was stored in
+const showDate = (raw?: string | null): string => {
+  const d = parseManifestDate(raw);
+  return d ? formatDocDate(d) : String(raw ?? '').trim();
+};
 import {
   FileCheck,
   Search,
@@ -38,7 +45,7 @@ export const ChaTrackerPage: React.FC = () => {
   const [chaName, setChaName] = useState('');
   const [chaContact, setChaContact] = useState('');
   const [shippingBillNumber, setShippingBillNumber] = useState('');
-  const [shippingBillDate, setShippingBillDate] = useState(() => formatDateDMY());
+  const [shippingBillDate, setShippingBillDate] = useState(() => showDate(formatDateDMY()));
   const [scheme, setScheme] = useState<ChaJob['scheme']>('RoDTEP');
   const [schemeReference, setSchemeReference] = useState('');
   const [boeType, setBoeType] = useState<string>('RoDTEP Shipping Bill');
@@ -238,7 +245,7 @@ export const ChaTrackerPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  CHA: <strong className="text-[#F4EFE6]">{activeDetailJob.chaName}</strong> ({activeDetailJob.chaContact}) &bull; HBL: <strong className="text-[#E88B2A]">{activeDetailJob.hblNumber}</strong> &bull; SB Date: {activeDetailJob.shippingBillDate}
+                  CHA: <strong className="text-[#F4EFE6]">{activeDetailJob.chaName}</strong> ({activeDetailJob.chaContact}) &bull; HBL: <strong className="text-[#E88B2A]">{activeDetailJob.hblNumber}</strong> &bull; SB Date: {showDate(activeDetailJob.shippingBillDate) || '—'}
                 </p>
               </div>
             </div>
@@ -398,9 +405,9 @@ export const ChaTrackerPage: React.FC = () => {
                       </td>
 
                       <td className="p-3.5 font-mono text-[11px]">
-                        <span className="text-[#A8A299] block">SB: {job.shippingBillDate}</span>
+                        <span className="text-[#A8A299] block">SB: {showDate(job.shippingBillDate) || '—'}</span>
                         <span className={job.leoDate ? 'text-emerald-400 font-bold block' : 'text-[#6E6A64] block'}>
-                          LEO: {job.leoDate || 'Pending'}
+                          LEO: {showDate(job.leoDate) || 'Pending'}
                         </span>
                       </td>
 

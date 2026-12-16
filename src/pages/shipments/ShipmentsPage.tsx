@@ -59,9 +59,16 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   const [carrierFilter, setCarrierFilter] = useState<string>('all');
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [showFilters, setShowFilters] = useState(false);
+  // G5: a dashboard card can open the register on exactly the jobs it counts ("filter:ids:MT-1,MT-2")
+  const [idFilter, setIdFilter] = useState<string[] | null>(null);
 
   // Sync drilldown filters from KPI clicks
   React.useEffect(() => {
+    if (viewParam?.startsWith('filter:ids:')) {
+      setIdFilter(viewParam.slice('filter:ids:'.length).split(',').filter(Boolean));
+    } else if (viewParam && viewParam.startsWith('filter:')) {
+      setIdFilter(null);
+    }
     if (viewParam) {
       if (viewParam === 'filter:delayed') {
         setStatusFilter('delayed');
@@ -88,7 +95,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     const matchesStatus = statusFilter === 'all' || trackingOf(s).status === statusFilter;
     const matchesCarrier = carrierFilter === 'all' || s.carrierName.toLowerCase().includes(carrierFilter.toLowerCase());
 
-    return matchesSearch && matchesStatus && matchesCarrier;
+    return matchesSearch && matchesStatus && matchesCarrier && (!idFilter || idFilter.includes(s.id));
   });
 
   const toggleSelectAll = () => {
@@ -311,12 +318,19 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 
           <div className="col-span-2 flex items-end justify-end">
             <button
-              onClick={() => { setStatusFilter('all'); setCarrierFilter('all'); setSearchTerm(''); }}
+              onClick={() => { setStatusFilter('all'); setCarrierFilter('all'); setSearchTerm(''); setIdFilter(null); }}
               className="text-xs text-[#E88B2A] hover:underline pb-1.5"
             >
               Reset All Filters
             </button>
           </div>
+        </div>
+      )}
+
+      {idFilter && (
+        <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-amber-950/40 border border-amber-800/60 text-xs text-amber-200">
+          <span>Showing the {idFilter.length} job{idFilter.length === 1 ? '' : 's'} from the dashboard card.</span>
+          <button type="button" onClick={() => setIdFilter(null)} className="underline font-semibold hover:text-[#F4EFE6]">Show all jobs</button>
         </div>
       )}
 

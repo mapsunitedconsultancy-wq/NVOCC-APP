@@ -568,3 +568,15 @@ export function displayUserName(name: string | null | undefined, role: string | 
   if (n && !(looksLikeAdminLabel && role && role !== 'super_admin')) return n;
   return nameFromEmail(email) || n || 'Team Member';
 }
+
+
+/**
+ * G10: the name shown in the header and on the person's own row. A name that is only a role label ("Super Admin", "Operations")
+ * is replaced by the name worked out from the e-mail, so the screen shows the person, with the role under it.
+ */
+export function personDisplayName(name: string | null | undefined, email?: string | null): string {
+  const n = String(name || '').trim();
+  const roleLabels = /^(super[\s_-]?admin|operations?|finance|sales|customer|admin)$/i;
+  if (n && !roleLabels.test(n)) return n;
+  return nameFromEmail(email) || n || 'Team Member';
+}
