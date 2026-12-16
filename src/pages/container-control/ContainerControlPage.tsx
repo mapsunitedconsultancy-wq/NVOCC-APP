@@ -9,9 +9,7 @@ import {
   calculateCFSCharges,
   WHATSAPP_ALERT_TEMPLATES,
   fillWhatsAppTemplate,
-  MOCK_ALERT_HISTORY,
-  CONTAINER_CONTROL_PRICING_PLANS,
-  USD_TO_INR_RATE
+  CONTAINER_CONTROL_PRICING_PLANS
 } from '../../data/container-control';
 import {
   Boxes,
@@ -52,12 +50,14 @@ import {
 import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
-import { computeDnD, DD_TARIFFS } from '../../lib/ddTariffs';
+import { computeDnD, DD_TARIFFS, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
+import { ALL_STAGES_IN_ORDER } from '../../lib/containerStageSync';
+import { DdTariffManager } from '../../components/container-control/DdTariffManager';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
-import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
+import { EirEntryModal } from '../../components/container-control/EirEntryModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
 import { BulkImportContainersModal } from '../../components/container-control/BulkImportContainersModal';
@@ -79,7 +79,9 @@ export const ContainerControlPage: React.FC = () => {
     showToast,
     currentUser,
     setActivePrintDoc,
-    mbls
+    mbls,
+    ddTariffs,
+    firmDetails
   } = useApp();
 
   // Active top-level sub-module tab
@@ -92,8 +94,6 @@ export const ContainerControlPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [directionFilter, setDirectionFilter] = useState<'ALL' | 'Import' | 'Export'>('ALL');
   const [stageFilter, setStageFilter] = useState<string>('ALL');
-  // Sample alert log belongs to the demo company only
-  const alertHistory = demoOnly(MOCK_ALERT_HISTORY);
   const [riskFilter, setRiskFilter] = useState<'ALL' | 'Safe' | 'Watch' | 'Critical' | 'Overdue'>('ALL');
   const [cfsFilter, setCfsFilter] = useState<string>('ALL');
   const [carrierFilter, setCarrierFilter] = useState<string>('ALL');
@@ -107,7 +107,9 @@ export const ContainerControlPage: React.FC = () => {
   const [isScannerOpen, setIsScannerOpen] = useState(false);
   const [selectedContainerForLifecycle, setSelectedContainerForLifecycle] = useState<ManagedContainer | null>(null);
   const [vgmGateStagePending, setVgmGateStagePending] = useState<string>('');
+  // C1: the date the new stage happened (blank = today)
   const [vgmOverrideReason, setVgmOverrideReason] = useState<string>('');
+  const [advanceDate, setAdvanceDate] = useState<string>('');
   const [selectedContainerForPublic, setSelectedContainerForPublic] = useState<string | null>(null);
   const [selectedContainerForWa, setSelectedContainerForWa] = useState<ManagedContainer | null>(null);
   const [selectedInvoiceForView, setSelectedInvoiceForView] = useState<any | null>(null);
@@ -129,14 +131,20 @@ export const ContainerControlPage: React.FC = () => {
 
   // Sub-Module 5: WhatsApp Simulator State
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('tpl-72h-warning');
-  const [customPhone, setCustomPhone] = useState<string>('+91 98250 11492');
-  const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>(managedContainers[0]?.containerNumber || '');
+  const [customPhone, setCustomPhone] = useState<string>('');
+  const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>('');
 
   // Sub-Module 3: Fleet D&D Calculator State (backed strictly by DD_TARIFFS)
-  const [dndTariffId, setDndTariffId] = useState<string>(DD_TARIFFS[0]?.id || 'dd-maeu-deham-40');
+  // B4: the calculator offers the company's own tariffs first, then the built-in defaults
+  const dndOptions = useMemo(() => [
+    ...ddTariffs.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.size, direction: t.direction, freeDays: t.freeDays, own: true })),
+    ...DD_TARIFFS.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.containerType === '20' ? '20' : '40', direction: 'Import' as const, freeDays: t.freeDays, own: false })),
+  ], [ddTariffs]);
+  const [dndTariffId, setDndTariffId] = useState<string>('');
+  const activeDndOption = dndOptions.find(o => o.id === dndTariffId) || dndOptions[0];
   const [dndEquip, setDndEquip] = useState<string>("40'HC");
   const [dndTotalDays, setDndTotalDays] = useState<number>(12);
-  const [dndCustomFreeDays, setDndCustomFreeDays] = useState<number>(DD_TARIFFS[0]?.freeDays || 14);
+  const [dndCustomFreeDays, setDndCustomFreeDays] = useState<number | null>(null);
 
   // ══════════════════════════════════════════════════════════════════════════
   // METRICS COMPUTATION (Single Source: getActiveTelemetry -> v_active_shipments JOIN shipment_containers + computeDnD)
@@ -154,6 +162,22 @@ export const ContainerControlPage: React.FC = () => {
     [activeShipments, managedContainers]
   );
 
+  // C2: one column for every stage a box can be in, in lifecycle order, plus any other stage a box already holds (no box disappears)
+  const kanbanStages = useMemo<string[]>(() => {
+    const known = new Set<string>(ALL_STAGES_IN_ORDER);
+    const extra = Array.from(new Set(activeFleetContainers.map(c => String(c.currentStage)).filter(st => st && !known.has(st))));
+    return [...ALL_STAGES_IN_ORDER, ...extra];
+  }, [activeFleetContainers]);
+
+  // C1: after a stage is saved, the open dialog shows the saved box (new stage, new history line)
+  React.useEffect(() => {
+    if (!selectedContainerForLifecycle) return;
+    const fresh = activeFleetContainers.find(c => c.id === selectedContainerForLifecycle.id);
+    if (fresh && (fresh.currentStage !== selectedContainerForLifecycle.currentStage || (fresh.stageHistory || []).length !== (selectedContainerForLifecycle.stageHistory || []).length)) {
+      setSelectedContainerForLifecycle(fresh);
+    }
+  }, [activeFleetContainers, selectedContainerForLifecycle]);
+
   const dndByContainerId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeDnD>>();
     activeFleetContainers.forEach(c => {
@@ -161,6 +185,28 @@ export const ContainerControlPage: React.FC = () => {
     });
     return map;
   }, [activeFleetContainers, shipments]);
+
+  // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, not closed, 3 days or less left.
+  const nearExpiryBoxes = useMemo(() => {
+    return activeFleetContainers
+      .map(c => ({ c, dd: dndByContainerId.get(c.id) }))
+      .filter(x => x.dd && x.dd.clockStarted && !x.dd.isClosed && x.dd.daysRemaining <= 3)
+      .sort((a, b) => a.dd!.daysRemaining - b.dd!.daysRemaining);
+  }, [activeFleetContainers, dndByContainerId]);
+  const previewBox = nearExpiryBoxes.find(x => x.c.containerNumber === simulatedContainerNo) || nearExpiryBoxes[0] || null;
+  // The alert log is what was really sent from this company's boxes (newest first)
+  const alertHistory = useMemo(
+    () => managedContainers
+      .flatMap(c => (c.alertsSent || []).map(a => ({ ...a, containerNumber: c.containerNumber })))
+      .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp))),
+    [managedContainers]
+  );
+  const alertCounts = useMemo(() => {
+    const total = alertHistory.length;
+    const opened = alertHistory.filter(a => ['read', 'replied', 'action_taken'].includes(a.status)).length;
+    const acted = alertHistory.filter(a => a.status === 'action_taken').length;
+    return { total, opened, acted };
+  }, [alertHistory]);
 
   const totalFleetCount = activeContainersCount;
   const importCount = importActiveContainersCount;
@@ -274,15 +320,18 @@ export const ContainerControlPage: React.FC = () => {
 
   // D&D Fleet Calculator Calculation (Single Source of Truth: computeDnD + DD_TARIFFS)
   const dndResult = useMemo(() => {
-    const selectedTariff = DD_TARIFFS.find(t => t.id === dndTariffId) || DD_TARIFFS[0];
+    const selectedTariff = activeDndOption;
     return computeDnD('TARIFF-PREVIEW', {
-      lineOrScac: selectedTariff.line,
-      portCode: selectedTariff.port,
+      lineOrScac: selectedTariff?.line,
+      portCode: selectedTariff?.port,
       equipmentType: dndEquip,
-      freeDaysOverride: dndCustomFreeDays,
+      direction: selectedTariff?.direction,
+      freeDaysOverride: dndCustomFreeDays ?? undefined,
       totalDaysOverride: dndTotalDays,
     });
-  }, [dndTariffId, dndEquip, dndTotalDays, dndCustomFreeDays]);
+  }, [activeDndOption, dndEquip, dndTotalDays, dndCustomFreeDays, ddTariffs]);
+  const ddFx = getDdExchangeRate();
+  const ddFxLabel = `USD 1 = ₹${ddFx.rate.toFixed(2)}${ddFx.date ? ` (${ddFx.date})` : ' (default rate, no invoice rate yet)'}`;
 
   // If public tracking preview is open
   if (selectedContainerForPublic) {
@@ -339,7 +388,7 @@ export const ContainerControlPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] font-semibold text-xs border border-[#26395A] transition-colors"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-400" />
-            <span>Bulk Import (Excel)</span>
+            <span>Bulk Import (CSV)</span>
           </button>
 
           <button
@@ -347,7 +396,7 @@ export const ContainerControlPage: React.FC = () => {
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] font-semibold text-xs border border-[#26395A] transition-colors"
           >
             <QrCode className="w-3.5 h-3.5 text-sky-400" />
-            <span>Scan EIR Barcode</span>
+            <span>Record EIR</span>
           </button>
 
           <button
@@ -671,7 +720,7 @@ export const ContainerControlPage: React.FC = () => {
 
                   <button
                     onClick={() => {
-                      selectedContainerIds.forEach(id => updateContainerStage(id, 'DELIVERED'));
+                      selectedContainerIds.forEach(id => updateContainerStage(id, 'DELIVERED', undefined, { base: activeFleetContainers.find(c => c.id === id) }));
                       setSelectedContainerIds([]);
                     }}
                     className="flex items-center gap-1 px-2.5 py-1 rounded bg-teal-800 hover:bg-teal-700 text-white font-semibold text-[11px] transition-colors"
@@ -813,8 +862,10 @@ export const ContainerControlPage: React.FC = () => {
                                     </span>
                                   )}
                                   <span className="text-[10px] text-[#A8A299] block font-mono">
-                                    {/* Round 11c fix 2 (Part 1.10 / 3.1): both dates read DD-MMM-YYYY, the same format everywhere. */}
-                                    Start: {dd.startDateFormatted} • Exp: {dd.expiryDateFormatted} ({dd.freeDays}d free)
+                                    {/* B1/B2: the clock starts at the real event; days used = today - start, days remaining = free days - days used */}
+                                    {dd.clockStarted
+                                      ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • Exp: ${dd.expiryDateFormatted}`
+                                      : `${dd.freeDays}d free • starts at ${dd.clockEvent}`}
                                   </span>
                                 </td>
 
@@ -840,7 +891,7 @@ export const ContainerControlPage: React.FC = () => {
                           <td className="p-3 text-right font-mono font-bold text-emerald-400">
                             {formatINR(c.cfsChargesAccruedINR)}
                             <span className="text-[9px] text-[#A8A299] font-sans block">
-                              {c.cfsDays} days yard stay
+                              {yardStayText(yardStayDays(c))}
                             </span>
                           </td>
 
@@ -899,8 +950,8 @@ export const ContainerControlPage: React.FC = () => {
              ══════════════════════════════════════════════════════════════════════ */}
           {fleetViewMode === 'kanban' && (
             <div className="overflow-x-auto pb-4">
-              <div className="flex items-start gap-3 min-w-[1100px]">
-                {['ARRIVED', 'AT CFS', 'DO RECEIVED', 'GATED OUT', 'DELIVERED', 'STUFFING', 'GATE-IN'].map(stage => {
+              <div className="flex items-start gap-3" style={{ minWidth: `${kanbanStages.length * 232}px` }}>
+                {kanbanStages.map(stage => {
                   const stageContainers = filteredContainers.filter(c => c.currentStage === stage);
                   return (
                     <div key={stage} className="flex-1 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 space-y-2.5 min-w-[220px]">
@@ -1017,54 +1068,69 @@ export const ContainerControlPage: React.FC = () => {
           {/* ══════════════════════════════════════════════════════════════════════
              VIEW 4: CFS YARD LOCATION VIEW (All 12 CFSs)
              ══════════════════════════════════════════════════════════════════════ */}
-          {fleetViewMode === 'cfs_view' && (
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-              {CFS_TARIFF_MASTER.map(cfs => {
-                const cfsContainers = filteredContainers.filter(c => c.cfsName.toLowerCase().includes(cfs.name.toLowerCase()));
-                const cfsTotalAccrued = cfsContainers.reduce((sum, c) => sum + c.cfsChargesAccruedINR, 0);
-
-                return (
-                  <div key={cfs.id} className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 shadow-sm flex flex-col justify-between">
-                    <div>
-                      <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-                        <div>
-                          <h3 className="font-bold text-xs text-[#F4EFE6]">{cfs.name}</h3>
-                          <span className="text-[10px] text-[#A8A299] block">{cfs.zone}</span>
-                        </div>
-                        <span className="text-sm font-bold font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800">
-                          {cfsContainers.length} Boxes
-                        </span>
-                      </div>
-
-                      <div className="mt-2.5 space-y-1.5 text-[11px]">
-                        <div className="flex justify-between">
-                          <span className="text-[#A8A299]">Total CFS Accrued:</span>
-                          <span className="font-mono font-bold text-emerald-400">{formatINR(cfsTotalAccrued)}</span>
-                        </div>
-                        <div className="flex justify-between text-[#A8A299]">
-                          <span>Specialty:</span>
-                          <span className="text-[#F4EFE6] text-right truncate max-w-[180px]">{cfs.specialty}</span>
-                        </div>
-                      </div>
-
-                      {/* Mini container badges */}
-                      <div className="mt-3 flex flex-wrap gap-1">
-                        {cfsContainers.map(c => (
-                          <span
-                            key={c.id}
-                            onClick={() => setSelectedContainerForLifecycle(c)}
-                            className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#16263F] hover:bg-[#1E3558] text-[#E88B2A] border border-[#26395A] cursor-pointer"
-                          >
-                            {c.containerNumber}
+          {fleetViewMode === 'cfs_view' && (() => {
+            // C5: count the boxes whose stage is At CFS / gated-in, grouped by the CFS each box is at
+            const atCfs = filteredContainers.filter(c => ['AT CFS', 'GATE-IN'].includes(String(c.currentStage).toUpperCase()));
+            const norm = (t: string) => t.toLowerCase().replace(/[^a-z0-9]/g, '');
+            const groups = new Map<string, { label: string; master?: (typeof CFS_TARIFF_MASTER)[number]; boxes: ManagedContainer[] }>();
+            for (const c of atCfs) {
+              const raw = (c.cfsName || '').trim();
+              const master = raw ? CFS_TARIFF_MASTER.find(m => norm(raw).includes(norm(m.name)) || norm(m.name).includes(norm(raw))) : undefined;
+              const label = master ? master.name : (raw || 'CFS name not set');
+              const g = groups.get(label) || { label, master, boxes: [] };
+              g.boxes.push(c);
+              groups.set(label, g);
+            }
+            if (groups.size === 0) {
+              return (
+                <div className="p-8 text-center text-[#A8A299] text-xs border border-dashed border-[#26395A] rounded-xl bg-[#0F1D33]">
+                  No boxes at a CFS
+                </div>
+              );
+            }
+            return (
+              <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                {Array.from(groups.values()).map(({ label, master, boxes: cfsContainers }) => {
+                  const cfsTotalAccrued = cfsContainers.reduce((sum, c) => sum + c.cfsChargesAccruedINR, 0);
+                  return (
+                    <div key={label} className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3 shadow-sm flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
+                          <div>
+                            <h3 className="font-bold text-xs text-[#F4EFE6]">{label}</h3>
+                            {master && <span className="text-[10px] text-[#A8A299] block">{master.zone}</span>}
+                          </div>
+                          <span className="text-sm font-bold font-mono px-2 py-0.5 rounded bg-emerald-950 text-emerald-400 border border-emerald-800">
+                            {cfsContainers.length} {cfsContainers.length === 1 ? 'Box' : 'Boxes'}
                           </span>
-                        ))}
+                        </div>
+
+                        <div className="mt-2.5 space-y-1.5 text-[11px]">
+                          <div className="flex justify-between">
+                            <span className="text-[#A8A299]">Total CFS Accrued:</span>
+                            <span className="font-mono font-bold text-emerald-400">{formatINR(cfsTotalAccrued)}</span>
+                          </div>
+                        </div>
+
+                        {/* Mini container badges */}
+                        <div className="mt-3 flex flex-wrap gap-1">
+                          {cfsContainers.map(c => (
+                            <span
+                              key={c.id}
+                              onClick={() => setSelectedContainerForLifecycle(c)}
+                              className="px-1.5 py-0.5 rounded text-[10px] font-mono bg-[#16263F] hover:bg-[#1E3558] text-[#E88B2A] border border-[#26395A] cursor-pointer"
+                            >
+                              {c.containerNumber}
+                            </span>
+                          ))}
+                        </div>
                       </div>
                     </div>
-                  </div>
-                );
-              })}
-            </div>
-          )}
+                  );
+                })}
+              </div>
+            );
+          })()}
         </div>
       )}
 
@@ -1083,7 +1149,7 @@ export const ContainerControlPage: React.FC = () => {
                     Interactive Liner Demurrage & Detention Calculator
                   </h2>
                   <p className="text-[11px] text-[#A8A299]">
-                    10 Carrier rules, graduated penal slabs, and USD to INR conversion at the default rate (₹{USD_TO_INR_RATE}/USD, not fetched live)
+                    Your own tariffs first, then the built-in defaults. USD amounts are converted at {ddFxLabel}, the rate on your latest invoice
                   </p>
                 </div>
               </div>
@@ -1095,20 +1161,20 @@ export const ContainerControlPage: React.FC = () => {
                     Shipping Line:
                   </label>
                   <select
-                    value={dndTariffId}
+                    value={activeDndOption?.id || ''}
                     onChange={e => {
                       setDndTariffId(e.target.value);
-                      const matched = DD_TARIFFS.find(t => t.id === e.target.value);
+                      const matched = dndOptions.find(t => t.id === e.target.value);
                       if (matched) {
-                        setDndCustomFreeDays(matched.freeDays);
-                        setDndEquip(matched.containerType === '20' ? "20'GP" : "40'HC");
+                        setDndCustomFreeDays(null);
+                        setDndEquip(matched.size === '20' ? "20'GP" : "40'HC");
                       }
                     }}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
                   >
-                    {DD_TARIFFS.map(t => (
+                    {dndOptions.map(t => (
                       <option key={t.id} value={t.id}>
-                        {t.line} · {t.port} ({t.containerType}') — {t.freeDays}d Free
+                        {t.own ? 'Your tariff · ' : 'Default · '}{t.line} · {t.port} ({t.size}') {t.own ? `${t.direction} ` : ''}— {t.freeDays}d Free
                       </option>
                     ))}
                   </select>
@@ -1134,7 +1200,7 @@ export const ContainerControlPage: React.FC = () => {
                   </label>
                   <input
                     type="number"
-                    value={dndCustomFreeDays}
+                    value={dndCustomFreeDays ?? dndResult.freeDays}
                     onChange={e => setDndCustomFreeDays(Number(e.target.value))}
                     min={1}
                     max={30}
@@ -1188,14 +1254,15 @@ export const ContainerControlPage: React.FC = () => {
                     ₹{dndResult.currentDailyRateINR.toLocaleString('en-IN')}/d
                   </span>
                   <span className="text-[10px] text-[#A8A299] font-sans block">
-                    (~${Math.round(dndResult.currentDailyRateINR / USD_TO_INR_RATE)}/day)
+                    ({dndResult.tariffSource === 'company' ? 'your tariff' : 'built-in default'}, {dndResult.tariffCurrency})
                   </span>
                 </div>
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Demurrage (USD equiv):</span>
                   <span className="text-xl font-bold text-amber-400">
-                    ${Math.round(dndResult.accruedChargesINR / USD_TO_INR_RATE)}
+                    ${Math.round(dndResult.accruedChargesINR / ddFx.rate)}
                   </span>
+                  <span className="text-[10px] text-[#A8A299] font-sans block">{ddFxLabel}</span>
                 </div>
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Total Demurrage (INR):</span>
@@ -1206,44 +1273,8 @@ export const ContainerControlPage: React.FC = () => {
               </div>
             </div>
 
-            {/* Canonical dd_tariffs Slab Master */}
-            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
-              <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F]">
-                <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">
-                  Canonical D&amp;D Tariff Slabs (dd_tariffs)
-                </h3>
-              </div>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-[11px]">
-                  <thead className="bg-[#16263F]/50 text-[#A8A299] font-bold border-b border-[#26395A]">
-                    <tr>
-                      <th className="p-2.5">Line / SCAC</th>
-                      <th className="p-2.5">Port</th>
-                      <th className="p-2.5">Size</th>
-                      <th className="p-2.5 text-center">Free Days</th>
-                      <th className="p-2.5">Slab 1 Rate</th>
-                      <th className="p-2.5">Slab 2 Rate</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                    {DD_TARIFFS.map(t => (
-                      <tr key={t.id} className="hover:bg-[#16263F]/40">
-                        <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{t.line}</td>
-                        <td className="p-2.5 text-sky-400">{t.port}</td>
-                        <td className="p-2.5 text-[#A8A299]">{t.containerType}'</td>
-                        <td className="p-2.5 text-center font-bold text-emerald-400">{t.freeDays} Days</td>
-                        <td className="p-2.5 text-[#F4EFE6]">
-                          {t.slabs[1] ? `${t.slabs[1].label}: ${formatINR(t.slabs[1].rateINRPerDay)}/d` : '—'}
-                        </td>
-                        <td className="p-2.5 text-rose-400 font-bold">
-                          {t.slabs[2] ? `${t.slabs[2].label}: ${formatINR(t.slabs[2].rateINRPerDay)}/d` : '—'}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
+            {/* B4: company tariffs (editable by Super Admin) + read-only built-in defaults */}
+            <DdTariffManager />
           </div>
 
           {/* Right Col: Fuel Gauge & Overdue Exposure List */}
@@ -1338,7 +1369,7 @@ export const ContainerControlPage: React.FC = () => {
               {/* Step 1: Pick CFS (12 CFS Grid) */}
               <div className="space-y-2">
                 <label className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center justify-between">
-                  <span>Step 1: Pick Container Freight Station (Reference tariffs)</span>
+                  <span>Step 1: Pick Container Freight Station (Sample rates — set your own)</span>
                   <span className="text-[10px] text-[#E88B2A] font-mono">
                     Selected: {CFS_TARIFF_MASTER.find(c => c.id === selectedCfsId)?.name}
                   </span>
@@ -1346,7 +1377,7 @@ export const ContainerControlPage: React.FC = () => {
                 {/* Round 11c fix 2 (Part 2.5): label these as reference tariffs so they do not
                     read as the company's own rate card. */}
                 <p className="text-[10px] text-[#A8A299] font-mono">
-                  Reference tariffs — industry rate card for calculator previews; not your company's billed rates.
+                  Sample rates — set your own. These example rates are for calculator previews only; they are not the real tariff of any company named here and not your billed rates.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                   {CFS_TARIFF_MASTER.map(cfs => {
@@ -1643,7 +1674,7 @@ export const ContainerControlPage: React.FC = () => {
                     Automated D&D Alert Cascade Templates
                   </h2>
                   <p className="text-[11px] text-[#A8A299]">
-                    Message wording preview. Nothing is sent from this screen. The money and day figures in the preview are sample numbers.
+                    Message wording preview built from one of your containers that is near the end of free time.
                   </p>
                 </div>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-slate-800 text-slate-300 border border-slate-600 uppercase">
@@ -1678,48 +1709,64 @@ export const ContainerControlPage: React.FC = () => {
 
                   <div className="flex items-center gap-2 w-full sm:w-auto">
                     <select
-                      value={simulatedContainerNo}
+                      value={previewBox?.c.containerNumber || ''}
                       onChange={e => setSimulatedContainerNo(e.target.value)}
+                      disabled={nearExpiryBoxes.length === 0}
                       className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-mono"
                     >
-                      {managedContainers.map(c => (
-                        <option key={c.id} value={c.containerNumber}>{c.containerNumber} ({c.shipperName.split(' ')[0]})</option>
+                      {nearExpiryBoxes.length === 0 && <option value="">No containers near free-time end</option>}
+                      {nearExpiryBoxes.map(({ c }) => (
+                        <option key={c.id} value={c.containerNumber}>{c.containerNumber} ({String(c.shipperName || '').split(' ')[0] || '—'})</option>
                       ))}
                     </select>
 
                     <input
                       type="text"
                       value={customPhone}
+                      placeholder="Recipient WhatsApp number"
                       onChange={e => setCustomPhone(e.target.value)}
-                      className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-mono w-36"
+                      className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-xs text-[#F4EFE6] font-mono w-44"
                     />
                   </div>
                 </div>
 
                 {/* Preformatted WhatsApp Bubble */}
-                <div className="bg-[#075E54]/20 border border-[#128C7E]/40 rounded-xl p-4 font-sans text-xs text-[#F4EFE6] whitespace-pre-line leading-relaxed shadow-inner">
-                  {fillWhatsAppTemplate(selectedTemplateId, {
-                    SHIPPER_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.shipperName || 'Customer',
-                    'CONTAINER#': simulatedContainerNo,
-                    CFS_NAME: managedContainers.find(c => c.containerNumber === simulatedContainerNo)?.cfsName || 'the CFS',
-                    EXPIRY_DATE: formatDateStandard(getToday()).replace(/-/g, ' ') + ', 18:00 IST',
-                    CURRENT_CFS_COST: '14,396',
-                    DEMURRAGE_RATE: '7,500',
-                    DAILY_RATE: '7,500',
-                    DAYS_OVERDUE: '3',
-                    TOTAL_ACCRUED: '22,500',
-                    TRACKING_LINK: `${window.location.origin}/ccontrol/${simulatedContainerNo}`,
-                    CONTACT_PHONE: '+91 98250 11492',
-                    FIRM_NAME: 'Operations Desk',
-                  })}
-                </div>
+                {previewBox ? (
+                  <div className="bg-[#075E54]/20 border border-[#128C7E]/40 rounded-xl p-4 font-sans text-xs text-[#F4EFE6] whitespace-pre-line leading-relaxed shadow-inner">
+                    {fillWhatsAppTemplate(selectedTemplateId, {
+                      SHIPPER_NAME: previewBox.c.shipperName || 'Customer',
+                      'CONTAINER#': previewBox.c.containerNumber,
+                      CFS_NAME: previewBox.c.cfsName || 'the CFS',
+                      EXPIRY_DATE: previewBox.dd!.expiryDateFormatted,
+                      CURRENT_CFS_COST: (previewBox.c.cfsChargesAccruedINR || 0).toLocaleString('en-IN'),
+                      DEMURRAGE_RATE: previewBox.dd!.currentDailyRateINR.toLocaleString('en-IN'),
+                      DAILY_RATE: previewBox.dd!.currentDailyRateINR.toLocaleString('en-IN'),
+                      DAYS_OVERDUE: String(previewBox.dd!.expiredDays),
+                      TOTAL_ACCRUED: previewBox.dd!.accruedChargesINR.toLocaleString('en-IN'),
+                      TRACKING_LINK: `${window.location.origin}/ccontrol/${previewBox.c.containerNumber}`,
+                      CONTACT_PHONE: (firmDetails as any)?.whatsappNumber || firmDetails?.phone || '—',
+                      FIRM_NAME: firmDetails?.tradeName || firmDetails?.legalName || 'Operations Desk',
+                    })}
+                  </div>
+                ) : (
+                  <div className="rounded-xl border border-dashed border-[#26395A] p-4 text-xs text-[#A8A299] text-center">
+                    No containers near free-time end
+                  </div>
+                )}
 
                 <div className="flex justify-end">
                   <button
+                    disabled={!previewBox || !customPhone.trim()}
+                    title={!previewBox ? 'No containers near free-time end' : !customPhone.trim() ? 'Enter the recipient number first' : undefined}
                     onClick={() => {
-                      sendContainerWhatsAppAlert(simulatedContainerNo, selectedTemplateId, customPhone);
+                      if (!previewBox) return;
+                      if (!managedContainers.some(m => m.containerNumber === previewBox.c.containerNumber)) {
+                        showToast('error', 'Alert not recorded', 'Save a stage for this container first so the alert can be logged against it.');
+                        return;
+                      }
+                      sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim());
                     }}
-                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-md"
+                    className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition-colors shadow-md"
                   >
                     <Send className="w-3.5 h-3.5" />
                     <span>Send Test WhatsApp Alert</span>
@@ -1736,7 +1783,7 @@ export const ContainerControlPage: React.FC = () => {
                     Recent D&D Alert Logs & Delivery Receipts ({alertHistory.length} Records)
                   </h3>
                   <p className="text-[10px] text-[#A8A299]">
-                    Monitored response rate: 94.2% opened / acted within 4 hours
+                    {alertCounts.total === 0 ? 'No alerts sent yet' : `${alertCounts.opened} of ${alertCounts.total} opened or replied · ${alertCounts.acted} acted on`}
                   </p>
                 </div>
               </div>
@@ -1781,37 +1828,27 @@ export const ContainerControlPage: React.FC = () => {
                 WhatsApp Dispatch Performance
               </h3>
 
-              <div className="space-y-3 text-xs">
-                <div>
-                  <div className="flex justify-between text-[#A8A299] mb-1">
-                    <span>Sent This Week:</span>
-                    <span className="font-mono font-bold text-[#F4EFE6]">142 Messages</span>
-                  </div>
-                  <div className="w-full bg-[#16263F] h-2 rounded-full overflow-hidden">
-                    <div className="bg-emerald-500 h-full w-[94%]"></div>
-                  </div>
+              {alertCounts.total === 0 ? (
+                <p className="text-xs text-[#A8A299]">No alerts sent yet</p>
+              ) : (
+                <div className="space-y-3 text-xs">
+                  {[
+                    { label: 'Alerts sent', value: alertCounts.total, bar: 'bg-emerald-500', pct: 100 },
+                    { label: 'Opened or replied', value: alertCounts.opened, bar: 'bg-emerald-500', pct: (alertCounts.opened / alertCounts.total) * 100 },
+                    { label: 'Action taken', value: alertCounts.acted, bar: 'bg-sky-500', pct: (alertCounts.acted / alertCounts.total) * 100 },
+                  ].map(r => (
+                    <div key={r.label}>
+                      <div className="flex justify-between text-[#A8A299] mb-1">
+                        <span>{r.label}:</span>
+                        <span className="font-mono font-bold text-[#F4EFE6]">{r.value}</span>
+                      </div>
+                      <div className="w-full bg-[#16263F] h-2 rounded-full overflow-hidden">
+                        <div className={`${r.bar} h-full`} style={{ width: `${r.pct}%` }}></div>
+                      </div>
+                    </div>
+                  ))}
                 </div>
-
-                <div>
-                  <div className="flex justify-between text-[#A8A299] mb-1">
-                    <span>Open Rate:</span>
-                    <span className="font-mono font-bold text-emerald-400">96.8%</span>
-                  </div>
-                  <div className="w-full bg-[#16263F] h-2 rounded-full overflow-hidden">
-                    <div className="bg-emerald-500 h-full w-[96.8%]"></div>
-                  </div>
-                </div>
-
-                <div>
-                  <div className="flex justify-between text-[#A8A299] mb-1">
-                    <span>Delivery Order Action Taken:</span>
-                    <span className="font-mono font-bold text-sky-400">82.4%</span>
-                  </div>
-                  <div className="w-full bg-[#16263F] h-2 rounded-full overflow-hidden">
-                    <div className="bg-sky-500 h-full w-[82.4%]"></div>
-                  </div>
-                </div>
-              </div>
+              )}
             </div>
           </div>
         </div>
@@ -2075,22 +2112,35 @@ export const ContainerControlPage: React.FC = () => {
                   {selectedContainerForLifecycle.currentStage}
                 </span>
                 <p className="text-[11px] text-[#A8A299] mt-0.5 font-mono">
-                  Current location: {selectedContainerForLifecycle.cfsLocation} • D&D clock active
+                  Current location: {selectedContainerForLifecycle.cfsLocation || '—'} • {(() => {
+                    const ddc = computeDnD(selectedContainerForLifecycle.shipmentId, { shipments, managedContainers: [selectedContainerForLifecycle] });
+                    return ddc.clockStarted && !ddc.isClosed
+                      ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})`
+                      : ddc.isClosed ? 'D&D closed' : 'D&D clock not started';
+                  })()}
                 </p>
               </div>
 
               {/* Fast Advance Dropdown */}
               <div className="flex items-center gap-2">
                 <span className="text-xs text-[#F4EFE6] font-semibold">Advance to:</span>
+                <input
+                  type="date"
+                  value={advanceDate}
+                  max={new Date().toISOString().slice(0, 10)}
+                  onChange={e => setAdvanceDate(e.target.value)}
+                  title="Date this stage happened (blank = today)"
+                  className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-xs text-[#F4EFE6] font-mono"
+                />
                 <select
                   onChange={e => {
                     const nextStage = e.target.value;
                     if (nextStage) {
-                      const ok = updateContainerStage(selectedContainerForLifecycle.id, nextStage as any);
+                      const ok = updateContainerStage(selectedContainerForLifecycle.id, nextStage as any, undefined, { stageDate: advanceDate || undefined, base: selectedContainerForLifecycle });
                       if (ok) {
                         setVgmGateStagePending('');
                         setVgmOverrideReason('');
-                        setSelectedContainerForLifecycle(prev => prev ? { ...prev, currentStage: nextStage as any } : null);
+                        setAdvanceDate('');
                       } else {
                         setVgmGateStagePending(nextStage);
                         e.target.value = '';
@@ -2153,10 +2203,11 @@ export const ContainerControlPage: React.FC = () => {
                       const ok = updateContainerStage(
                         selectedContainerForLifecycle.id,
                         vgmGateStagePending as any,
-                        `[VGM OVERRIDE: ${vgmOverrideReason.trim()}]`
+                        `[VGM OVERRIDE: ${vgmOverrideReason.trim()}]`,
+                        { stageDate: advanceDate || undefined, base: selectedContainerForLifecycle }
                       );
                       if (ok) {
-                        setSelectedContainerForLifecycle(prev => prev ? { ...prev, currentStage: vgmGateStagePending as any } : null);
+                        setAdvanceDate('');
                         setVgmGateStagePending('');
                         setVgmOverrideReason('');
                       }
@@ -2233,14 +2284,7 @@ export const ContainerControlPage: React.FC = () => {
         onClose={() => setIsBulkModalOpen(false)}
       />
 
-      <BarcodeScannerModal
-        isOpen={isScannerOpen}
-        onClose={() => setIsScannerOpen(false)}
-        onScan={(scanned: string) => {
-          setSearchTerm(scanned);
-          showToast('info', 'EIR Barcode Scanned', `Filter applied for container ${scanned}`);
-        }}
-      />
+      <EirEntryModal isOpen={isScannerOpen} onClose={() => setIsScannerOpen(false)} fleet={activeFleetContainers} />
 
       <ContainerInvoiceModal
         invoice={selectedInvoiceForView}
@@ -2254,7 +2298,7 @@ export const ContainerControlPage: React.FC = () => {
             isOpen={true}
             onClose={() => setSelectedContainerForWa(null)}
             recipientName={selectedContainerForWa.shipperName}
-            phoneNumber="+91 98250 11492"
+            phoneNumber=""
             defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
             docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
           />

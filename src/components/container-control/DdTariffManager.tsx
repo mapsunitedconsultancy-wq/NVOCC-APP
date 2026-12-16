@@ -1,0 +1,216 @@
+/**
+ * Round 11c fix 5 (B4): the company's own D&D tariffs. Super Admin adds, edits and removes a tariff per shipping line + port +
+ * container size + import/export (free days, then a charge per day for each band, in INR or USD). The built-in list below it is
+ * read-only and is used only when the company has no tariff of its own for that line and port.
+ */
+import React, { useState } from 'react';
+import { useApp } from '../../context/AppContext';
+import { Modal } from '../common/Modal';
+import { formatINR } from '../../utils/formatters';
+import { DD_TARIFFS, builtInTariffAsResolved, type CompanyDdTariff, type CompanyDdSlab } from '../../lib/ddTariffs';
+import { canManageUsers } from '../../lib/userAdmin';
+import { Plus, Pencil, Trash2, Lock } from 'lucide-react';
+
+const LINES: Array<[string, string]> = [
+  ['MAEU', 'Maersk'], ['MEDU', 'MSC'], ['CMDU', 'CMA CGM'], ['HLCU', 'Hapag-Lloyd'], ['ONEY', 'ONE'],
+  ['COSU', 'COSCO'], ['EGLV', 'Evergreen'], ['YMLU', 'Yang Ming'], ['ZIMU', 'ZIM'], ['HDMU', 'HMM'],
+];
+
+const money = (ccy: 'INR' | 'USD', n: number) => (ccy === 'USD' ? `$${n.toLocaleString('en-IN')}` : formatINR(n));
+
+export function bandText(ccy: 'INR' | 'USD', b: CompanyDdSlab): string {
+  const range = b.toDay === null ? `${b.fromDay}+` : b.fromDay === b.toDay ? `${b.fromDay}` : `${b.fromDay}–${b.toDay}`;
+  return `Day ${range}: ${money(ccy, b.ratePerDay)}/d`;
+}
+
+const emptyTariff = (): CompanyDdTariff => ({
+  id: '', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Import', freeDays: 7, currency: 'INR',
+  slabs: [{ fromDay: 1, toDay: 5, ratePerDay: 0 }, { fromDay: 6, toDay: null, ratePerDay: 0 }],
+});
+
+export const DdTariffManager: React.FC = () => {
+  const { ddTariffs, saveDdTariff, removeDdTariff, currentUser } = useApp();
+  const isAdmin = canManageUsers(currentUser.role);
+  const [editing, setEditing] = useState<CompanyDdTariff | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [confirmRemove, setConfirmRemove] = useState<CompanyDdTariff | null>(null);
+
+  const startNew = () => { setError(null); setEditing({ ...emptyTariff(), id: `ddt-${Date.now()}` }); };
+  const startEdit = (t: CompanyDdTariff) => { setError(null); setEditing({ ...t, slabs: t.slabs.map(b => ({ ...b })) }); };
+
+  const setBand = (i: number, patch: Partial<CompanyDdSlab>) =>
+    setEditing(prev => prev ? { ...prev, slabs: prev.slabs.map((b, idx) => idx === i ? { ...b, ...patch } : b) } : prev);
+
+  const addBand = () => setEditing(prev => {
+    if (!prev) return prev;
+    const last = prev.slabs[prev.slabs.length - 1];
+    const from = last ? (last.toDay === null ? last.fromDay + 1 : last.toDay + 1) : 1;
+    const slabs = prev.slabs.map((b, i) => i === prev.slabs.length - 1 && b.toDay === null ? { ...b, toDay: from - 1 } : b);
+    return { ...prev, slabs: [...slabs, { fromDay: from, toDay: null, ratePerDay: 0 }] };
+  });
+
+  const removeBand = (i: number) => setEditing(prev => {
+    if (!prev || prev.slabs.length <= 1) return prev;
+    const kept = prev.slabs.filter((_, idx) => idx !== i);
+    // keep the bands joined end to start
+    let next = 1;
+    const joined = kept.map((b, idx) => {
+      const from = next;
+      const to = idx === kept.length - 1 ? null : (b.toDay === null ? from : Math.max(from, b.toDay));
+      next = (to ?? from) + 1;
+      return { ...b, fromDay: from, toDay: to };
+    });
+    return { ...prev, slabs: joined };
+  });
+
+  const save = () => {
+    if (!editing) return;
+    const result = saveDdTariff(editing);
+    if (result) setError(result);
+    else { setEditing(null); setError(null); }
+  };
+
+  return (
+    <div className="space-y-4">
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
+        <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">Your D&amp;D Tariffs</h3>
+            <p className="text-[10px] text-[#A8A299] mt-0.5">Used first by the calculator and by every container. Free days, then a charge per day for each band (days counted after free time).</p>
+          </div>
+          {isAdmin ? (
+            <button type="button" onClick={startNew} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs">
+              <Plus className="w-3.5 h-3.5" /> Add Tariff
+            </button>
+          ) : (
+            <span className="flex items-center gap-1 text-[10px] text-[#A8A299]"><Lock className="w-3 h-3" /> Only a Super Admin can change tariffs</span>
+          )}
+        </div>
+        {ddTariffs.length === 0 ? (
+          <p className="p-4 text-[11px] text-[#A8A299]">No tariffs of your own yet. The built-in defaults below are used until you add one.</p>
+        ) : (
+          <div className="overflow-x-auto">
+            <table className="w-full text-left text-[11px]">
+              <thead className="bg-[#16263F]/50 text-[#A8A299] font-bold border-b border-[#26395A]">
+                <tr>
+                  <th className="p-2.5">Line</th><th className="p-2.5">Port</th><th className="p-2.5">Size</th><th className="p-2.5">Trade</th>
+                  <th className="p-2.5 text-center">Free Days</th><th className="p-2.5">Charge per day</th>{isAdmin && <th className="p-2.5 text-right">Actions</th>}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {ddTariffs.map(t => (
+                  <tr key={t.id} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{t.line}</td>
+                    <td className="p-2.5 text-sky-400">{t.port}</td>
+                    <td className="p-2.5 text-[#A8A299]">{t.size}'</td>
+                    <td className="p-2.5 font-sans text-[#A8A299]">{t.direction}</td>
+                    <td className="p-2.5 text-center font-bold text-emerald-400">{t.freeDays} Days</td>
+                    <td className="p-2.5 text-[#F4EFE6]">{t.slabs.map(b => bandText(t.currency, b)).join(' · ')}</td>
+                    {isAdmin && (
+                      <td className="p-2.5 text-right whitespace-nowrap">
+                        <button type="button" onClick={() => startEdit(t)} title="Edit tariff" className="p-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] mr-1"><Pencil className="w-3 h-3" /></button>
+                        <button type="button" onClick={() => setConfirmRemove(t)} title="Remove tariff" className="p-1.5 rounded bg-[#16263F] border border-[#26395A] text-rose-400 hover:text-rose-300"><Trash2 className="w-3 h-3" /></button>
+                      </td>
+                    )}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </div>
+
+      <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
+        <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F]">
+          <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">Built-in Default Tariffs (read-only)</h3>
+          <p className="text-[10px] text-[#A8A299] mt-0.5">Starting values only. Used when you have no tariff of your own for that line and port. Add your own above to replace them.</p>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full text-left text-[11px]">
+            <thead className="bg-[#16263F]/50 text-[#A8A299] font-bold border-b border-[#26395A]">
+              <tr><th className="p-2.5">Line / SCAC</th><th className="p-2.5">Port</th><th className="p-2.5">Size</th><th className="p-2.5 text-center">Free Days</th><th className="p-2.5">Charge per day</th></tr>
+            </thead>
+            <tbody className="divide-y divide-[#1C2D4A] font-mono">
+              {DD_TARIFFS.map(row => {
+                const t = builtInTariffAsResolved(row);
+                return (
+                  <tr key={row.id} className="hover:bg-[#16263F]/40">
+                    <td className="p-2.5 font-sans font-bold text-[#F4EFE6]">{row.line}</td>
+                    <td className="p-2.5 text-sky-400">{row.port}</td>
+                    <td className="p-2.5 text-[#A8A299]">{row.containerType}'</td>
+                    <td className="p-2.5 text-center font-bold text-emerald-400">{row.freeDays} Days</td>
+                    <td className="p-2.5 text-[#F4EFE6]">{t.slabs.map(b => bandText('INR', b)).join(' · ')}</td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+      </div>
+
+      <Modal isOpen={Boolean(editing)} onClose={() => setEditing(null)} title={editing && ddTariffs.some(t => t.id === editing.id) ? 'Edit D&D Tariff' : 'Add D&D Tariff'} subtitle="Per shipping line, port, container size and trade" maxWidth="2xl">
+        {editing && (
+          <div className="space-y-3 text-xs">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Shipping line</span>
+                <select value={editing.line} onChange={e => setEditing({ ...editing, line: e.target.value })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
+                  {LINES.map(([code, name]) => <option key={code} value={code}>{name} ({code})</option>)}
+                </select></label>
+              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Port code</span>
+                <input list="dd-ports" value={editing.port} onChange={e => setEditing({ ...editing, port: e.target.value.toUpperCase() })} placeholder="INMUN" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]" />
+                <datalist id="dd-ports"><option value="INMUN">Mundra</option><option value="INIXY">Kandla</option><option value="INNSA">Nhava Sheva</option><option value="INPAV">Pipavav</option></datalist></label>
+              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Container size</span>
+                <select value={editing.size} onChange={e => setEditing({ ...editing, size: e.target.value as '20' | '40' })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
+                  <option value="20">20'</option><option value="40">40' / 40'HC</option></select></label>
+              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Trade</span>
+                <select value={editing.direction} onChange={e => setEditing({ ...editing, direction: e.target.value as 'Import' | 'Export' })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
+                  <option value="Import">Import</option><option value="Export">Export</option></select></label>
+              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Free days</span>
+                <input type="number" min={0} value={editing.freeDays} onChange={e => setEditing({ ...editing, freeDays: Number(e.target.value) })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]" /></label>
+              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Currency</span>
+                <select value={editing.currency} onChange={e => setEditing({ ...editing, currency: e.target.value as 'INR' | 'USD' })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
+                  <option value="INR">INR (₹)</option><option value="USD">USD ($)</option></select></label>
+            </div>
+            <div>
+              <div className="flex items-center justify-between mb-1">
+                <span className="text-[10px] font-bold text-[#A8A299] uppercase">Charge per day, after the free days</span>
+                <button type="button" onClick={addBand} className="text-[10px] font-bold text-[#E88B2A] hover:underline">+ Add band</button>
+              </div>
+              <div className="space-y-1.5">
+                {editing.slabs.map((b, i) => (
+                  <div key={i} className="grid grid-cols-[auto_1fr_1fr_1fr_auto] items-center gap-2">
+                    <span className="text-[10px] text-[#A8A299] font-mono">Days</span>
+                    <input type="number" min={1} value={b.fromDay} readOnly className="bg-[#16263F]/60 border border-[#26395A] rounded-lg px-2 py-1.5 font-mono text-[#A8A299]" />
+                    <input type="number" min={b.fromDay} value={b.toDay ?? ''} placeholder="and above" onChange={e => setBand(i, { toDay: e.target.value === '' ? null : Number(e.target.value) })}
+                      className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 font-mono text-[#F4EFE6]" />
+                    <input type="number" min={0} value={b.ratePerDay} onChange={e => setBand(i, { ratePerDay: Number(e.target.value) })} placeholder={`per day (${editing.currency})`}
+                      className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 font-mono text-[#F4EFE6]" />
+                    <button type="button" onClick={() => removeBand(i)} disabled={editing.slabs.length <= 1} className="p-1.5 text-rose-400 disabled:opacity-30"><Trash2 className="w-3 h-3" /></button>
+                  </div>
+                ))}
+              </div>
+              <p className="text-[10px] text-[#6E6A64] mt-1">Day 1 is the first day after free time. Leave the last "to" empty for "and above".</p>
+            </div>
+            {error && <p className="text-[11px] text-rose-400 font-semibold">{error}</p>}
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button type="button" onClick={() => setEditing(null)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Cancel</button>
+              <button type="button" onClick={save} className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">Save Tariff</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      <Modal isOpen={Boolean(confirmRemove)} onClose={() => setConfirmRemove(null)} title="Remove this tariff?" maxWidth="md">
+        {confirmRemove && (
+          <div className="space-y-3 text-xs">
+            <p className="text-[#F4EFE6]">{confirmRemove.direction} tariff for {confirmRemove.line} at {confirmRemove.port} ({confirmRemove.size}'). The built-in default is used again for that line and port.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setConfirmRemove(null)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Keep it</button>
+              <button type="button" onClick={() => { removeDdTariff(confirmRemove.id); setConfirmRemove(null); }} className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold">Remove</button>
+            </div>
+          </div>
+        )}
+      </Modal>
+    </div>
+  );
+};

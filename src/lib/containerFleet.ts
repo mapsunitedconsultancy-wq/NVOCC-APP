@@ -1,7 +1,7 @@
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
 import { LifecycleStage } from '../data/container-control/types';
-import { computeDnD } from './ddTariffs';
+import { computeDnD, yardStayDays } from './ddTariffs';
 
 /**
  * Round 11c: the stage of a box comes from the job's own status and direction.
@@ -91,16 +91,12 @@ export function buildActiveFleetContainers(activeShipments: Shipment[], managedC
           sealNumber: cntr.sealNumber || '—',
           direction: shp.jobType === 'Import' ? 'Import' : 'Export',
           currentStage: containerStageForJob(shp),
-          stageHistory: shp.events.map(e => ({
-            stage: containerStageForJob(shp),
-            timestamp: e.timestamp,
-            location: e.location,
-            updatedBy: e.user || e.source,
-            notes: e.description,
-          })),
+          // B1: no invented stage history. A box that has never been moved in Container Control has no stage dates, so the
+          // D&D clock reads the job's own dates (arrival, gate-out, empty pick-up) and nothing else.
+          stageHistory: [],
           daysAtStage: 1,
           freeTimeDays: dd.freeDays,
-          freeTimeStart: dd.startDateFormatted,
+          freeTimeStart: dd.clockStarted ? dd.startDateFormatted : '',
           freeTimeEnd: dd.expiryDateISO,
           freeTimeHoursRemaining: dd.hoursRemaining,
           riskLevel: dd.riskLevel,
@@ -109,8 +105,9 @@ export function buildActiveFleetContainers(activeShipments: Shipment[], managedC
           totalDemurrageAccruedINR: dd.accruedChargesINR,
           cfsName: shp.cfsName || '',
           cfsLocation: cfsLocationForJob(shp),
-          cfsEntryDate: shp.cfsGateInDate || shp.etd || '',
-          cfsDays: 1,
+          // B3: the yard stay starts at a real gate-in date; without one the box is not in a yard
+          cfsEntryDate: shp.cfsGateInDate || '',
+          cfsDays: shp.cfsGateInDate ? yardStayDays({ cfsEntryDate: shp.cfsGateInDate }) : 0,
           cfsChargesAccruedINR: 0,
           cfsChargesBreakdown: { groundRent: 0, handling: 0, documentation: 0, forklift: 0, weighment: 0, specialSurcharges: 0, subtotal: 0, gst18: 0, total: 0 },
           publicTrackingToken: `cct-${cntr.containerNumber}`,

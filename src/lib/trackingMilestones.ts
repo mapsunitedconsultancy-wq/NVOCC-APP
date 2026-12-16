@@ -54,7 +54,7 @@ export interface JobTrackingView {
 const up = (v: unknown) => String(v ?? '').trim().toUpperCase();
 const has = (v: unknown) => Boolean(String(v ?? '').trim());
 
-const STATUS_RANK: Record<string, number> = {
+export const STATUS_RANK: Record<string, number> = {
   draft: 0, booked: 1, pickup_scheduled: 2, at_cfs: 3, customs_cleared: 4, at_port: 5, loaded: 6,
   on_vessel: 7, sailed: 8, transhipment: 9, discharged: 10, destination_cfs: 11, delivered: 12,
 };

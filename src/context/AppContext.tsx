@@ -53,7 +53,9 @@ import {
   getSystemDate,
   parseStandardDate
 } from '../utils/systemClock';
-import { computeDnD } from '../lib/ddTariffs';
+import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
+import { resolveCompanyUsdRate } from '../lib/companyFx';
+import { stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
 import { blankContainerCount, containerNeededMessage, isBlankContainer } from '../lib/containerRequired';
 import { allocateVgmNumber } from '../lib/vgmNumbering';
@@ -260,6 +262,12 @@ interface AppContextType {
   changeUserRole: (userId: string, role: UserRole | string) => Promise<UserAdminResult>;
   /** D1: this company's own roles (name + the modules each can view and edit). */
   customRoles: CustomRoleDef[];
+  /** B4: this company's own D&D tariffs (the built-in list is only a read-only default). */
+  ddTariffs: CompanyDdTariff[];
+  /** B4: Super Admin adds or changes a tariff (same id = change). Returns an error text, or null when saved. */
+  saveDdTariff: (tariff: CompanyDdTariff) => string | null;
+  /** B4: Super Admin removes a company tariff. */
+  removeDdTariff: (id: string) => void;
   /** D1: Super Admin adds a custom role. */
   addCustomRole: (name: string, view: string[], edit: string[]) => UserAdminResult & { id?: string };
   /** D1: Super Admin renames a custom role and/or changes what it can view and edit. */
@@ -398,7 +406,14 @@ interface AppContextType {
 
   // Container Control & D&D Engine (Module 16)
   managedContainers: ManagedContainer[];
-  updateContainerStage: (containerId: string, newStage: LifecycleStage, notes?: string) => boolean;
+  /** C4: save an EIR (Equipment Interchange Receipt) on a container: history note, audit line, success toast only after the save. */
+  recordContainerEir: (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string }) => boolean;
+  updateContainerStage: (
+    containerId: string,
+    newStage: LifecycleStage,
+    notes?: string,
+    opts?: { stageDate?: string; base?: ManagedContainer; patch?: Partial<ManagedContainer>; eirNote?: string }
+  ) => boolean;
   addContainer: (container: Partial<ManagedContainer>) => void;
   sendContainerWhatsAppAlert: (containerId: string, templateId: string, recipientOverride?: string) => void;
   saveCfsChargeToShipment: (shipmentId: string, chargeData: any) => void;
@@ -604,6 +619,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { localStorage.setItem('maps_custom_roles_v1', JSON.stringify(customRoles)); } catch {}
   }, [customRoles]);
+
+  // B4: the company's own D&D tariffs. Saved with the company workspace; the browser copy only lets a reload show them straight away.
+  const [ddTariffs, setDdTariffs] = useState<CompanyDdTariff[]>(() => {
+    try {
+      const raw = localStorage.getItem('maps_dd_tariffs_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((t: any) => t && t.id && Array.isArray(t.slabs));
+      }
+    } catch {}
+    return [];
+  });
+  setCompanyDdTariffs(ddTariffs);
+  useEffect(() => {
+    try { localStorage.setItem('maps_dd_tariffs_v1', JSON.stringify(ddTariffs)); } catch {}
+  }, [ddTariffs]);
 
   const [chargeMaster, setChargeMaster] = useState<ChargeMasterItem[]>(() => {
     try {
@@ -1816,6 +1847,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return backfillInvoicesList(seed(MOCK_INVOICES));
   });
 
+  // B5: ONE exchange rate for D&D and Agent Accounting: the rate on the company's latest invoice (else the labelled default)
+  {
+    const companyFx = resolveCompanyUsdRate(invoices as any[]);
+    setDdExchangeRate(companyFx.rate, companyFx.date);
+  }
+
   const [parties, setParties] = useState<Party[]>(() => {
     const local = localStorage.getItem('maps_parties');
     const base: Party[] = local ? JSON.parse(local) : seed(MOCK_PARTIES);
@@ -2058,9 +2095,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `Manifest ${manifest.manifestNumber} Generated`, 'Ready for APSEZ/Customs lodging.');
   };
 
-  const updateContainerStage = (containerId: string, newStage: LifecycleStage, notes?: string): boolean => {
-    const target = managedContainers.find(c => c.id === containerId || c.containerNumber === containerId);
-    if (target && target.direction !== 'Import' && (newStage === 'GATE-IN' || newStage === 'LEO/LOADED')) {
+  /** C4: an EIR is saved on the container like a stage change (saved record, history line, audit line). */
+  const recordContainerEir = (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string }): boolean => {
+    const existing = managedContainers.find(c => c.id === box.id || c.containerNumber === box.containerNumber);
+    const target = existing || box;
+    const when = stageTimestamp(eir.date, getSystemDate());
+    if (when.ok === false) {
+      showToast('error', 'EIR Not Saved', when.error);
+      return false;
+    }
+    const stamp = eir.time && /^\d{1,2}:\d{2}$/.test(eir.time) ? `${when.iso} ${eir.time.padStart(5, '0')}` : when.value;
+    const entry = { eirNumber: eir.eirNumber, date: when.iso, time: eir.time || undefined, direction: eir.direction, condition: eir.condition || undefined, recordedBy: currentUser.name };
+    const note = `EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'})${eir.condition ? `: ${eir.condition}` : ''}`;
+    const saved: ManagedContainer = {
+      ...target,
+      eirLog: [...(target.eirLog || []), entry],
+      stageHistory: [...(target.stageHistory || []), { stage: target.currentStage, timestamp: stamp, location: target.cfsName || '', updatedBy: currentUser.name, notes: note }],
+    };
+    setManagedContainers(prev => prev.some(c => c.id === target.id || c.containerNumber === target.containerNumber)
+      ? prev.map(c => (c.id === target.id || c.containerNumber === target.containerNumber ? saved : c))
+      : [saved, ...prev]);
+    addAuditLog('RECORD_EIR', 'Container Control', target.containerNumber, `${currentUser.name} recorded EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'}) for container ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} dated ${formatDateStandard(when.iso)}.${eir.condition ? ` Condition: ${eir.condition}` : ''}`);
+    showToast('success', 'EIR Saved', `EIR ${eir.eirNumber} saved on ${target.containerNumber}.`);
+    return true;
+  };
+
+  /**
+   * C1: save a container's new stage. The box may only exist as a row built from its job (it has never been moved before), so the
+   * saved record is created on the first move. The stage and its date go into the stage history (which the D&D clock and the
+   * tracking milestones read), the job records the same real event date, and an audit line is written. A save that cannot be made
+   * shows an ERROR and returns false: the success toast only follows a real save.
+   */
+  const updateContainerStage = (
+    containerId: string,
+    newStage: LifecycleStage,
+    notes?: string,
+    opts?: { stageDate?: string; base?: ManagedContainer; patch?: Partial<ManagedContainer>; eirNote?: string }
+  ): boolean => {
+    const existing = managedContainers.find(c => c.id === containerId || c.containerNumber === containerId);
+    const target = existing || opts?.base;
+    if (!target) {
+      showToast('error', 'Stage Not Saved', `Container ${containerId} was not found in this company's containers, so nothing was changed.`);
+      return false;
+    }
+    if (target.direction !== 'Import' && (newStage === 'GATE-IN' || newStage === 'LEO/LOADED')) {
       const hasOverride = /\[VGM OVERRIDE:\s*\S+/i.test(notes || '');
       const hasAckVgm = vgmDeclarations.some(v => {
         if (!(v.status === 'Acknowledged' || Boolean((v as any).terminalAcceptedAt))) return false;
@@ -2092,39 +2170,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
 
-    setManagedContainers(prev =>
-      prev.map(c => {
-        if (c.id === containerId || c.containerNumber === containerId) {
-          const nowStr = formatLocalDateTimeISO().replace('T', ' ');
-          const updatedHistory = [
-            ...c.stageHistory,
-            {
-              stage: newStage,
-              timestamp: nowStr,
-              location: c.cfsName,
-              updatedBy: currentUser.name,
-              notes
-            }
-          ];
+    const when = stageTimestamp(opts?.stageDate, getSystemDate());
+    if (when.ok === false) {
+      showToast('error', 'Stage Not Saved', when.error);
+      return false;
+    }
 
-          const isFinished = newStage === 'DELIVERED' || newStage === 'EMPTY RETURNED' || newStage === 'BILLED';
-          const newRisk = isFinished ? 'Safe' : c.riskLevel;
+    const previousStage = target.currentStage;
+    const updatedHistory = [
+      ...(target.stageHistory || []),
+      { stage: newStage, timestamp: when.value, location: target.cfsName || '', updatedBy: currentUser.name, notes: [notes, opts?.eirNote].filter(Boolean).join(' · ') || undefined },
+    ];
+    const isFinished = newStage === 'DELIVERED' || newStage === 'EMPTY RETURNED' || newStage === 'BILLED';
+    const saved: ManagedContainer = {
+      ...target,
+      ...(opts?.patch || {}),
+      currentStage: newStage,
+      stageHistory: updatedHistory,
+      daysAtStage: 0,
+      riskLevel: isFinished ? 'Safe' : target.riskLevel,
+      notes: notes || target.notes,
+    };
+    setManagedContainers(prev => prev.some(c => c.id === target.id || c.containerNumber === target.containerNumber)
+      ? prev.map(c => (c.id === target.id || c.containerNumber === target.containerNumber ? saved : c))
+      : [saved, ...prev]);
 
-          return {
-            ...c,
-            currentStage: newStage,
-            stageHistory: updatedHistory,
-            daysAtStage: 0,
-            riskLevel: newRisk,
-            notes: notes || c.notes
-          };
-        }
-        return c;
-      })
+    // the job records the same real event (arrival / gate-out / empty pick-up / CFS gate-in) and moves forward when every box has
+    const job = shipments.find(sh => sh.id === target.shipmentId);
+    if (job) {
+      const direction: 'Import' | 'Export' = target.direction === 'Import' ? 'Import' : 'Export';
+      const idx = stageIndex(direction, newStage);
+      const boxes = (job.containers || []).map(c => String(c.containerNumber || '').toUpperCase()).filter(Boolean);
+      const reached = (no: string) => {
+        if (no === target.containerNumber.toUpperCase()) return true;
+        const m = managedContainers.find(c => c.containerNumber.toUpperCase() === no);
+        return Boolean(m) && idx >= 0 && stageIndex(direction, m!.currentStage) >= idx;
+      };
+      const allReached = boxes.length === 0 || boxes.every(reached);
+      const patch = jobPatchForStage(job as any, direction, newStage, when.iso, allReached);
+      const evt = {
+        id: `ev-cc-${Date.now()}`,
+        timestamp: when.value,
+        title: `Container ${target.containerNumber}: ${newStage}`,
+        location: target.cfsName || '',
+        description: `Container ${target.containerNumber} moved to ${newStage} (Container Control)`,
+        category: (direction === 'Import' ? 'port' : 'vessel') as 'port' | 'vessel',
+        source: 'CONTAINER_CONTROL' as const,
+        user: currentUser.name,
+      };
+      setShipments(prev => prev.map(sh => sh.id === job.id ? ({ ...sh, ...patch, events: [...(sh.events || []), evt] } as typeof sh) : sh));
+    }
+
+    addAuditLog(
+      'UPDATE_STAGE',
+      'Container Control',
+      target.containerNumber,
+      `${currentUser.name} moved container ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} from ${previousStage} to ${newStage}, stage date ${formatDateStandard(when.iso)}.`,
+      previousStage,
+      newStage
     );
-
-    addAuditLog('UPDATE_STAGE', 'Container Control', containerId, `Stage updated to ${newStage} by ${currentUser.name}`);
-    showToast('success', 'Stage Updated', `Container status progressed to ${newStage}.`);
+    showToast('success', 'Stage Updated', `${target.containerNumber} is now ${newStage} (${formatDateStandard(when.iso)}).`);
     return true;
   };
 
@@ -2198,8 +2303,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       totalDemurrageAccruedINR: 0,
       cfsName: containerData.cfsName || '',
       cfsLocation: containerData.cfsLocation || '',
-      cfsEntryDate: nowLocalStr,
-      cfsDays: 1,
+      // B3: only a box registered at a CFS is in a yard; any other stage has no yard gate-in yet
+      cfsEntryDate: (containerData.currentStage || 'AT CFS') === 'AT CFS' ? nowLocalStr : '',
+      cfsDays: (containerData.currentStage || 'AT CFS') === 'AT CFS' ? 1 : 0,
       // Day 1 is inside the free days, so no storage / handling charge has accrued yet
       cfsChargesAccruedINR: 0,
       cfsChargesBreakdown: { groundRent: 0, handling: 0, documentation: 0, forklift: 0, weighment: 0, specialSurcharges: 0, subtotal: 0, gst18: 0, total: 0 },
@@ -4303,6 +4409,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, id: role.id };
   };
 
+  /** B4: Super Admin adds or changes one of the company's own D&D tariffs. */
+  const saveDdTariff = (tariff: CompanyDdTariff): string | null => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can change the D&D tariffs.');
+      return 'Only a Super Admin can change the D&D tariffs.';
+    }
+    const clean: CompanyDdTariff = {
+      ...tariff,
+      line: String(tariff.line || '').trim().toUpperCase(),
+      port: String(tariff.port || '').trim().toUpperCase(),
+      freeDays: Math.round(Number(tariff.freeDays)),
+      slabs: (tariff.slabs || []).map(b => ({ fromDay: Number(b.fromDay), toDay: b.toDay === null ? null : Number(b.toDay), ratePerDay: Number(b.ratePerDay) })),
+    };
+    const problem = validateCompanyTariff(clean);
+    if (problem) {
+      showToast('error', 'Check the Tariff', problem);
+      return problem;
+    }
+    const clash = ddTariffs.find(t => t.id !== clean.id && t.line === clean.line && t.port === clean.port && t.size === clean.size && t.direction === clean.direction);
+    if (clash) {
+      const msg = `You already have a ${clean.direction.toLowerCase()} tariff for ${clean.line} at ${clean.port} for ${clean.size}' boxes. Edit that one instead.`;
+      showToast('error', 'Tariff Already Exists', msg);
+      return msg;
+    }
+    const existed = ddTariffs.some(t => t.id === clean.id);
+    setDdTariffs(prev => existed ? prev.map(t => t.id === clean.id ? clean : t) : [...prev, clean]);
+    addAuditLog(existed ? 'Updated D&D Tariff' : 'Added D&D Tariff', 'Container Control', clean.id, `${currentUser.name} ${existed ? 'changed' : 'added'} the ${clean.direction} D&D tariff for ${clean.line} at ${clean.port} (${clean.size}'): ${clean.freeDays} free days, ${clean.slabs.length} charge band(s) in ${clean.currency}.`);
+    showToast('success', existed ? 'Tariff Updated' : 'Tariff Added', `${clean.line} · ${clean.port} · ${clean.size}' · ${clean.direction}`);
+    return null;
+  };
+
+  /** B4: remove one of the company's own tariffs (the built-in default is used again for that line and port). */
+  const removeDdTariff = (id: string) => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can change the D&D tariffs.');
+      return;
+    }
+    const target = ddTariffs.find(t => t.id === id);
+    if (!target) return;
+    setDdTariffs(prev => prev.filter(t => t.id !== id));
+    addAuditLog('Removed D&D Tariff', 'Container Control', id, `${currentUser.name} removed the ${target.direction} D&D tariff for ${target.line} at ${target.port} (${target.size}').`);
+    showToast('success', 'Tariff Removed', 'The built-in default is used again for that line and port.');
+  };
+
   /** D1: rename a custom role and/or change its permissions. The role id (and so who holds it) never changes. */
   const updateCustomRole = (id: string, changes: { name?: string; view?: string[]; edit?: string[] }): UserAdminResult => {
     if (!canManageUsers(currentUser.role)) {
@@ -5075,7 +5225,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   liveStateRef.current = {
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
-    sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles,
+    sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles, ddTariffs,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5102,6 +5252,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.chargeMaster)) setChargeMaster(snap.chargeMaster!);
     if (take(snap.customPorts)) setCustomPorts(snap.customPorts!);
     if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
+    if (Array.isArray(snap.ddTariffs)) setDdTariffs(snap.ddTariffs.filter((t: any) => t && t.id && Array.isArray(t.slabs)));
     if (Array.isArray(snap.customRoles)) setCustomRoles(snap.customRoles.filter((r: any) => r && isCustomRoleId(r.id)));
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
@@ -5385,6 +5536,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         changeUserBranch,
         setUserActive,
         customRoles,
+        ddTariffs,
+        saveDdTariff,
+        removeDdTariff,
         addCustomRole,
         updateCustomRole,
         deleteCustomRole,
@@ -5471,6 +5625,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         automationHistory,
         managedContainers,
         updateContainerStage,
+        recordContainerEir,
         addContainer,
         sendContainerWhatsAppAlert,
         saveCfsChargeToShipment,

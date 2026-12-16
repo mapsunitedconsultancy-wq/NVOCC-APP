@@ -8,7 +8,7 @@
 import { docCompleteness } from './dashboardView';
 import { parseCutoffDateTime } from './time';
 import { isInvoiceOverdue } from './invoiceOverdue';
-import { parseManifestDate, wholeDaysBetween } from './manifestDocs';
+import { computeDnD } from './ddTariffs';
 
 type Rec = Record<string, any>;
 
@@ -36,13 +36,11 @@ export function jobAttentionReasons(
     }
   }
 
+  // D&D free time ending within 3 days: only for a clock that has really started (computeDnD, the one D&D rule)
   const boxes = (ctx.containers || []).filter(c => c.shipmentId === job.id);
   const ddSoon = boxes.some(c => {
-    if (!c.freeTimeStart || !c.freeTimeEnd) return false; // clock not started: nothing is ending
-    const end = parseManifestDate(c.freeTimeEnd);
-    if (!end) return false;
-    const left = wholeDaysBetween(ctx.today, end);
-    return left <= 3;
+    const dd = computeDnD(job.id, { shipments: [job as any], managedContainers: [c as any], today: ctx.today });
+    return dd.clockStarted && !dd.isClosed && dd.daysRemaining <= 3;
   });
   if (ddSoon) out.push('D&D free time ending');
 

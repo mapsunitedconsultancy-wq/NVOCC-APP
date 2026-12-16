@@ -4,6 +4,7 @@
  */
 import { parseStandardDate, formatDateStandard } from '../utils/systemClock';
 import { daysBetween, getNow, getToday } from './time';
+import { parseManifestDate } from './manifestDocs';
 import type { Shipment } from '../types';
 import type { ManagedContainer } from '../data/container-control/types';
 
@@ -239,10 +240,212 @@ export function computeDdStatus(params: {
   };
 }
 
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Round 11c fix 5 (B1-B5): company tariffs, the real clock start, days used / remaining, one exchange rate.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+
+/** One charge band. Days are counted AFTER the free days: day 1 is the first chargeable day. */
+export interface CompanyDdSlab {
+  fromDay: number;
+  toDay: number | null; // null = and above
+  ratePerDay: number;
+}
+
+/** B4: a tariff the company entered itself (shipping line + port + size + import/export). */
+export interface CompanyDdTariff {
+  id: string;
+  line: string; // SCAC, e.g. MAEU
+  port: string; // UN/LOCODE, e.g. INMUN
+  size: '20' | '40';
+  direction: 'Import' | 'Export';
+  freeDays: number;
+  currency: 'INR' | 'USD';
+  slabs: CompanyDdSlab[];
+}
+
+/** What the calculator actually uses, whichever table it came from. */
+export interface ResolvedDdTariff {
+  source: 'company' | 'default';
+  id: string;
+  line: string;
+  port: string;
+  size: '20' | '40';
+  freeDays: number;
+  currency: 'INR' | 'USD';
+  slabs: CompanyDdSlab[];
+}
+
+let companyTariffRegistry: CompanyDdTariff[] = [];
+let ddFxRegistry = { rate: 84.25, date: '' };
+
+/** The company's own tariffs (set by the app from the saved company workspace). */
+export function setCompanyDdTariffs(list: CompanyDdTariff[] | undefined | null): void {
+  companyTariffRegistry = Array.isArray(list) ? list.filter(t => t && t.id && Array.isArray(t.slabs)) : [];
+}
+export function getCompanyDdTariffs(): CompanyDdTariff[] { return companyTariffRegistry; }
+
+/** B5: the one USD->INR rate D&D converts with (the app sets it from the company's invoices). */
+export function setDdExchangeRate(rate: number, date = ''): void {
+  if (Number(rate) > 0) ddFxRegistry = { rate: Number(rate), date };
+}
+export function getDdExchangeRate(): { rate: number; date: string } { return ddFxRegistry; }
+
+/** The built-in rows as read-only defaults, in the same shape as a company tariff (slabs counted after free days). */
+export function builtInTariffAsResolved(row: DdTariffRow): ResolvedDdTariff {
+  const paid = row.slabs.filter(s => s.rateINRPerDay > 0);
+  const first = paid[0]?.rateINRPerDay ?? 3500;
+  const second = paid[1]?.rateINRPerDay ?? first * 2;
+  return {
+    source: 'default', id: row.id, line: row.line, port: row.port,
+    size: row.containerType === '20' ? '20' : '40', freeDays: row.freeDays, currency: 'INR',
+    slabs: [{ fromDay: 1, toDay: 7, ratePerDay: first }, { fromDay: 8, toDay: null, ratePerDay: second }],
+  };
+}
+
+/** The tariff for a line + port + size + direction: the company's own first, else the built-in default. */
+export function resolveDdTariff(params: {
+  lineOrScac?: string;
+  portCode?: string;
+  equipmentType?: string;
+  direction?: 'Import' | 'Export';
+  companyTariffs?: CompanyDdTariff[];
+}): ResolvedDdTariff {
+  const scac = normalizeScac(params.lineOrScac);
+  const port = (params.portCode || '').toUpperCase();
+  const size = normalizeSizeBucket(params.equipmentType);
+  const own = (params.companyTariffs ?? companyTariffRegistry).find(t =>
+    normalizeScac(t.line) === scac && t.port.toUpperCase() === port && t.size === size &&
+    (!params.direction || t.direction === params.direction));
+  if (own) {
+    return { source: 'company', id: own.id, line: own.line, port: own.port, size: own.size, freeDays: own.freeDays, currency: own.currency, slabs: own.slabs };
+  }
+  return builtInTariffAsResolved(lookupDdTariff(params.lineOrScac, params.portCode, params.equipmentType));
+}
+
+/** Charge for `chargeableDays` days past free time, summed band by band, in the tariff's own currency. */
+export function chargeForDays(slabs: CompanyDdSlab[], chargeableDays: number): number {
+  let total = 0;
+  const sorted = [...slabs].sort((a, b) => a.fromDay - b.fromDay);
+  for (const s of sorted) {
+    if (chargeableDays < s.fromDay) break;
+    const upTo = s.toDay === null ? chargeableDays : Math.min(chargeableDays, s.toDay);
+    total += Math.max(0, upTo - s.fromDay + 1) * s.ratePerDay;
+  }
+  return total;
+}
+
+/** The per-day rate that applies on chargeable day `n` (day 1 when there is no overdue day yet). */
+export function rateOnDay(slabs: CompanyDdSlab[], n: number): number {
+  const day = Math.max(1, n);
+  const sorted = [...slabs].sort((a, b) => a.fromDay - b.fromDay);
+  const hit = sorted.find(s => day >= s.fromDay && (s.toDay === null || day <= s.toDay));
+  return hit ? hit.ratePerDay : (sorted[sorted.length - 1]?.ratePerDay ?? 0);
+}
+
+/** A tariff row is usable only with free days, a port, a line and at least one band, each band in order. */
+export function validateCompanyTariff(t: Partial<CompanyDdTariff>): string | null {
+  if (!String(t.line || '').trim()) return 'Choose the shipping line.';
+  if (!String(t.port || '').trim()) return 'Enter the port code (for example INMUN).';
+  if (!(Number(t.freeDays) >= 0)) return 'Free days must be 0 or more.';
+  const slabs = t.slabs || [];
+  if (slabs.length === 0) return 'Add at least one charge band.';
+  let expectFrom = 1;
+  for (let i = 0; i < slabs.length; i++) {
+    const s = slabs[i];
+    if (!(Number(s.ratePerDay) >= 0)) return `Band ${i + 1}: enter the charge per day.`;
+    if (Number(s.fromDay) !== expectFrom) return `Band ${i + 1} must start at day ${expectFrom}.`;
+    if (s.toDay === null) {
+      if (i !== slabs.length - 1) return 'Only the last band can be open-ended.';
+    } else {
+      if (!(Number(s.toDay) >= Number(s.fromDay))) return `Band ${i + 1}: the end day cannot be before the start day.`;
+      expectFrom = Number(s.toDay) + 1;
+    }
+  }
+  return null;
+}
+
+// ─── B1: the clock starts at the real event ──────────────────────────────────────────────────────
+
+type AnyRec = Record<string, any>;
+
+export interface DdClockStart {
+  /** the real start, or null while the event has no date */
+  start: Date | null;
+  kind: 'Demurrage' | 'Detention';
+  /** wording for the event that starts the clock */
+  event: string;
+}
+
+function dayOf(d: Date): Date { return new Date(d.getFullYear(), d.getMonth(), d.getDate()); }
+
+function parseDay(raw: unknown): Date | null {
+  const t = String(raw ?? '').trim();
+  if (!t) return null;
+  const d = parseManifestDate(t);
+  return d ? dayOf(d) : null;
+}
+
+/** The latest date a box reached any of these stages (from its saved stage history). */
+export function stageEventDate(cntr: AnyRec | undefined, stages: string[]): Date | null {
+  let best: Date | null = null;
+  for (const h of (cntr?.stageHistory || [])) {
+    if (!stages.includes(String(h?.stage || '').toUpperCase())) continue;
+    const d = parseDay(h.timestamp);
+    if (d && (!best || d.getTime() > best.getTime())) best = d;
+  }
+  return best;
+}
+
+const IMPORT_ARRIVED_STATUS = ['at_port', 'discharged', 'at_cfs', 'customs_cleared', 'destination_cfs', 'delivered'];
+const IMPORT_ARRIVED_STAGES = ['ARRIVED', 'DISCHARGED', 'AT CFS', 'DO RECEIVED', 'GATED OUT', 'DELIVERED', 'EMPTY IN TRANSIT', 'EMPTY RETURNED'];
+
+/**
+ * Import: demurrage starts at discharge / arrival (the actual date; the ETA only once the vessel has arrived); once the full box
+ * gates out, detention starts at that gate-out. Export: detention starts at the empty pick-up (gate-out of the empty box).
+ * Until that event has a date there is no start, and so no days and no charge.
+ */
+export function resolveDdClockStart(job: AnyRec | undefined, cntr: AnyRec | undefined, isImport: boolean, today: Date): DdClockStart {
+  const t = dayOf(today).getTime();
+  const notFuture = (d: Date | null) => (d && d.getTime() <= t ? d : null);
+  if (isImport) {
+    const gateOut = notFuture(stageEventDate(cntr, ['GATED OUT']) || parseDay(job?.gateOutDate));
+    if (gateOut) return { start: gateOut, kind: 'Detention', event: 'gate-out of the full box' };
+    let arrival = stageEventDate(cntr, ['ARRIVED', 'DISCHARGED']) || parseDay(job?.dischargeDate) || parseDay(job?.actualArrival);
+    let event = 'discharge / arrival';
+    if (!arrival) {
+      const arrived = IMPORT_ARRIVED_STATUS.includes(String(job?.status || '')) || IMPORT_ARRIVED_STAGES.includes(String(cntr?.currentStage || '').toUpperCase());
+      if (arrived) { arrival = parseDay(job?.eta); event = 'arrival (ETA, vessel has arrived)'; }
+    }
+    return { start: notFuture(arrival), kind: 'Demurrage', event };
+  }
+  const empty = notFuture(stageEventDate(cntr, ['EMPTY PICKED UP']) || parseDay(job?.emptyPickupDate) || parseDay(job?.gateOutDate));
+  return { start: empty, kind: 'Detention', event: 'empty pick-up (gate-out of the empty box)' };
+}
+
+/** B3: days the box has been in a yard. 0 when it has no yard gate-in date; "1 day" / "2 days" for the wording. */
+export function yardStayDays(c: AnyRec | undefined, today: Date = getToday()): number {
+  const entry = parseDay(c?.cfsEntryDate);
+  if (!entry || entry.getTime() > dayOf(today).getTime()) return 0;
+  const out = stageEventDate(c, ['GATED OUT', 'DELIVERED', 'EMPTY RETURNED']);
+  const end = out && out.getTime() >= entry.getTime() ? out : dayOf(today);
+  return Math.max(0, daysBetween(entry, end)) + 1;
+}
+export function yardStayText(days: number): string {
+  return days <= 0 ? 'Not in a yard' : `${days} day${days === 1 ? '' : 's'} yard stay`;
+}
+
 export interface UnifiedDnDResult extends DdStatusSummary {
   jobId: string;
   containerNumber: string;
+  /** true once the real start event has a date (alias: clockStarted) */
   hasStartDate: boolean;
+  clockStarted: boolean;
+  clockKind: 'Demurrage' | 'Detention';
+  clockEvent: string;
+  /** today minus clock start; 0 when not started */
+  daysUsed: number;
+  /** days past free time (chargeable) */
+  chargeableDays: number;
   elapsedDays: number;
   expiredDays: number;
   daysLeft: number;
@@ -251,13 +454,21 @@ export interface UnifiedDnDResult extends DdStatusSummary {
   riskLevel: 'Safe' | 'Watch' | 'Critical' | 'Overdue';
   badgeText: string;
   displayText: string;
+  tariffSource: 'company' | 'default';
+  tariffCurrency: 'INR' | 'USD';
+  /** the charge in the tariff's own currency */
+  accruedInTariffCurrency: number;
+  /** USD -> INR rate used when the tariff is in USD (null for an INR tariff) */
+  fxRateUsed: number | null;
+  fxRateDate: string;
 }
 
 /**
  * Single Source of Truth for Demurrage & Detention across Job Detail & Container Control.
- * - Reads freeDays & slab rates strictly from DD_TARIFFS (or job freeDaysOverride).
+ * - Free days & rates come from the COMPANY's own tariff first, then the read-only built-in defaults (or a job free-days override).
  * - Matches managed container strictly by shipmentId or containerNumber (never borrows another job's container).
- * - Free-time start = real gate-out / discharge / empty pick-up date, never job createdDate or artificial today fallback.
+ * - The clock starts at the real event (see resolveDdClockStart); without a date: "Clock not started", no days, no charge.
+ * - days used = today - start; days remaining = free days - days used; charges only for days past free time.
  */
 export function computeDnD(
   jobId: string,
@@ -271,6 +482,10 @@ export function computeDnD(
     freeDaysOverride?: number;
     totalDaysOverride?: number;
     isClosed?: boolean;
+    direction?: 'Import' | 'Export';
+    companyTariffs?: CompanyDdTariff[];
+    fxUsdToInr?: number;
+    today?: Date;
   }
 ): UnifiedDnDResult {
   const cleanId = (jobId || '').trim().toUpperCase();
@@ -283,11 +498,19 @@ export function computeDnD(
       jobBoxSet.has((c.containerNumber || '').trim().toUpperCase())
   );
 
+  const isImport = Boolean(
+    context?.direction === 'Import' ||
+    (!context?.direction && (job?.jobType === 'Import' || cntr?.direction === 'Import'))
+  );
+  const direction: 'Import' | 'Export' = isImport ? 'Import' : 'Export';
+
   const lineOrScac = context?.lineOrScac || job?.carrierScac || job?.carrierName || cntr?.carrierScac || cntr?.carrierName || 'DEFAULT';
-  const portCode = context?.portCode || job?.podCode || job?.polCode || 'DEFAULT';
+  // Import detention / demurrage happens at the Indian discharge port; an export's empty pick-up is at the loading port.
+  const portCode = context?.portCode || (isImport ? (job?.podCode || job?.polCode) : (job?.polCode || job?.podCode)) || 'DEFAULT';
   const equipmentType = context?.equipmentType || primaryJobCntr?.equipmentType || cntr?.equipmentType || "40'HC";
 
-  const tariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
+  const tariff = resolveDdTariff({ lineOrScac, portCode, equipmentType, direction, companyTariffs: context?.companyTariffs });
+  const legacyTariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
   const explicitFreeDays =
     context?.freeDaysOverride && context.freeDaysOverride > 0
       ? context.freeDaysOverride
@@ -300,12 +523,19 @@ export function computeDnD(
       : undefined;
   const freeDays = explicitFreeDays ?? tariff.freeDays;
 
-  const firstPaid = tariff.slabs.find(s => s.rateINRPerDay > 0) || { rateINRPerDay: 3500 };
-  const secondPaid = tariff.slabs.filter(s => s.rateINRPerDay > 0)[1] || { rateINRPerDay: firstPaid.rateINRPerDay * 2 };
+  const fx = Number(context?.fxUsdToInr) > 0 ? Number(context!.fxUsdToInr) : ddFxRegistry.rate;
+  const toInr = (v: number) => (tariff.currency === 'USD' ? v * fx : v);
+  const rateInrFor = (n: number) => Math.round(toInr(rateOnDay(tariff.slabs, n)));
+
+  // the ladder shown on screen: free band, then every charge band (days counted from day 1 of the stay)
   const slabs: DdTariffSlab[] = [
-    { fromDay: 1, toDay: freeDays, rateINRPerDay: 0, label: `Days 1–${freeDays}` },
-    { fromDay: freeDays + 1, toDay: freeDays + 7, rateINRPerDay: firstPaid.rateINRPerDay, label: `Days ${freeDays + 1}–${freeDays + 7}` },
-    { fromDay: freeDays + 8, toDay: null, rateINRPerDay: secondPaid.rateINRPerDay, label: `Days ${freeDays + 8}+` },
+    { fromDay: 1, toDay: freeDays, rateINRPerDay: 0, label: freeDays > 0 ? `Days 1–${freeDays}` : 'No free days' },
+    ...tariff.slabs.map(b => ({
+      fromDay: freeDays + b.fromDay,
+      toDay: b.toDay === null ? null : freeDays + b.toDay,
+      rateINRPerDay: Math.round(toInr(b.ratePerDay)),
+      label: b.toDay === null ? `Days ${freeDays + b.fromDay}+` : `Days ${freeDays + b.fromDay}–${freeDays + b.toDay}`,
+    })),
   ];
 
   const isClosed = Boolean(
@@ -315,74 +545,48 @@ export function computeDnD(
     cntr?.currentStage === 'EMPTY RETURNED'
   );
 
-  const today = getToday();
-  const isImportOrDischarged = Boolean(
-    job?.jobType === 'Import' ||
-    cntr?.direction === 'Import' ||
-    job?.status === 'discharged' ||
-    job?.status === 'destination_cfs'
-  );
-  const resolvedStartRaw =
-    context?.startDate ||
-    (isImportOrDischarged
-      ? (job?.gateOutDate || (job as any)?.dischargeDate || (job as any)?.actualArrival || job?.eta || job?.cfsGateInDate || cntr?.cfsEntryDate || cntr?.freeTimeStart)
-      : (job?.emptyPickupDate || job?.gateOutDate || primaryJobCntr?.freeTimeStart || cntr?.freeTimeStart || job?.cfsGateInDate || job?.etd));
+  const today = context?.today ? dayOf(context.today) : getToday();
+  let clock = resolveDdClockStart(job as AnyRec, cntr as AnyRec, isImport, today);
+  if (context?.startDate) {
+    const forced = parseDay(context.startDate);
+    if (forced && forced.getTime() <= today.getTime()) clock = { ...clock, start: forced };
+  }
+  const hasTotalOverride = context?.totalDaysOverride !== undefined;
+  const clockStarted = Boolean(clock.start) || hasTotalOverride;
+  const idOut = job?.id || cntr?.shipmentId || jobId;
+  const boxNo = primaryJobCntr?.containerNumber || cntr?.containerNumber || '';
+  const base = {
+    jobId: idOut, containerNumber: boxNo, tariff: legacyTariff, freeDays, slabs, tariffSource: tariff.source,
+    tariffCurrency: tariff.currency, fxRateUsed: tariff.currency === 'USD' ? fx : null, fxRateDate: tariff.currency === 'USD' ? ddFxRegistry.date : '',
+    clockKind: clock.kind, clockEvent: clock.event,
+  };
 
-  const parsedStart = resolvedStartRaw ? parseStandardDate(resolvedStartRaw) : null;
-  const hasStartDate = Boolean((parsedStart && !isNaN(parsedStart.getTime())) || context?.totalDaysOverride !== undefined);
-
-  if (!hasStartDate) {
+  if (!clockStarted) {
     return {
-      jobId: job?.id || cntr?.shipmentId || jobId,
-      containerNumber: primaryJobCntr?.containerNumber || cntr?.containerNumber || '',
-      hasStartDate: false,
-      tariff,
-      freeDays,
-      startDateFormatted: 'Pending Event',
+      ...base,
+      hasStartDate: false, clockStarted: false, daysUsed: 0, chargeableDays: 0,
+      startDateFormatted: 'Not started',
       expiryDateFormatted: 'Pending Start',
       expiryDateISO: '',
-      daysRemaining: freeDays,
-      daysLeft: freeDays,
-      elapsedDays: 0,
-      expiredDays: 0,
-      hoursRemaining: freeDays * 24,
-      isClosed,
-      status: 'SAFE',
-      riskLevel: 'Safe',
-      badgeText: isClosed ? '🟢 CLOSED' : '🟢 PENDING START',
-      statusText: isClosed ? 'Closed / Returned' : 'Awaiting Gate-Out / Discharge',
-      displayText: isClosed ? 'Completed / Returned' : 'Awaiting Gate-Out / Discharge',
-      currentDailyRateINR: firstPaid.rateINRPerDay,
-      accruedChargesINR: 0,
-      slabs,
+      daysRemaining: freeDays, daysLeft: freeDays, elapsedDays: 0, expiredDays: 0, hoursRemaining: freeDays * 24,
+      isClosed, status: 'SAFE', riskLevel: 'Safe',
+      badgeText: isClosed ? '🟢 CLOSED' : '⚪ NOT STARTED',
+      statusText: isClosed ? 'Closed / Returned' : 'Clock not started',
+      displayText: isClosed ? 'Completed / Returned' : 'Clock not started',
+      currentDailyRateINR: rateInrFor(1), accruedChargesINR: 0, accruedInTariffCurrency: 0,
     };
   }
 
-  const start = parsedStart && !isNaN(parsedStart.getTime()) ? parsedStart : today;
+  const start = clock.start || today;
   const expiry = new Date(start.getFullYear(), start.getMonth(), start.getDate() + freeDays);
 
-  let daysRemaining: number;
-  let elapsedDays: number;
-  let expiredDays: number;
+  const daysUsed = hasTotalOverride ? Math.max(0, Math.round(context!.totalDaysOverride!)) : Math.max(0, daysBetween(start, today));
+  const daysRemaining = freeDays - daysUsed;
+  const chargeableDays = isClosed ? 0 : Math.max(0, daysUsed - freeDays);
 
-  if (context?.totalDaysOverride !== undefined) {
-    elapsedDays = Math.max(0, Math.round(context.totalDaysOverride));
-    expiredDays = Math.max(0, elapsedDays - freeDays);
-    daysRemaining = freeDays - elapsedDays;
-  } else {
-    daysRemaining = daysBetween(today, expiry);
-    elapsedDays = Math.max(0, daysBetween(start, today));
-    expiredDays = isClosed ? 0 : (daysRemaining < 0 ? Math.abs(daysRemaining) : 0);
-  }
-
-  let accrued = 0;
-  let currentDailyRateINR = firstPaid.rateINRPerDay;
-  if (!isClosed && expiredDays > 0) {
-    const tier1Days = Math.min(expiredDays, 7);
-    const tier2Days = Math.max(0, expiredDays - 7);
-    accrued = tier1Days * slabs[1].rateINRPerDay + tier2Days * slabs[2].rateINRPerDay;
-    currentDailyRateINR = expiredDays > 7 ? slabs[2].rateINRPerDay : slabs[1].rateINRPerDay;
-  }
+  const accruedTariffCcy = chargeableDays > 0 ? chargeForDays(tariff.slabs, chargeableDays) : 0;
+  const accrued = Math.round(toInr(accruedTariffCcy));
+  const currentDailyRateINR = rateInrFor(chargeableDays > 0 ? chargeableDays : 1);
 
   let status: 'SAFE' | 'WATCH' | 'CRITICAL' = 'SAFE';
   if (!isClosed && daysRemaining < 0) status = 'CRITICAL';
@@ -391,7 +595,6 @@ export function computeDnD(
   let riskLevel: 'Safe' | 'Watch' | 'Critical' | 'Overdue' = 'Safe';
   let badgeText = '🟢 SAFE';
   if (isClosed) {
-    riskLevel = 'Safe';
     badgeText = '🟢 CLOSED';
   } else if (daysRemaining < 0) {
     riskLevel = 'Overdue';
@@ -404,10 +607,11 @@ export function computeDnD(
     badgeText = '🟡 WATCH';
   }
 
+  const overdueDays = chargeableDays;
   const statusText = isClosed
     ? 'Closed / Returned'
     : daysRemaining < 0
-      ? `Expired ${expiredDays} day${expiredDays === 1 ? '' : 's'} ago`
+      ? `Expired ${overdueDays} day${overdueDays === 1 ? '' : 's'} ago`
       : daysRemaining === 0
         ? 'Expires today'
         : `${daysRemaining}d left`;
@@ -415,7 +619,7 @@ export function computeDnD(
   const displayText = isClosed
     ? 'Completed / Returned'
     : daysRemaining < 0
-      ? `OVERDUE (${expiredDays}d ago)`
+      ? `OVERDUE (${overdueDays}d ago)`
       : daysRemaining === 0
         ? 'EXPIRES TODAY'
         : `${daysRemaining}d remaining`;
@@ -425,18 +629,18 @@ export function computeDnD(
   const d = String(expiry.getDate()).padStart(2, '0');
 
   return {
-    jobId: job?.id || cntr?.shipmentId || jobId,
-    containerNumber: primaryJobCntr?.containerNumber || cntr?.containerNumber || '',
+    ...base,
     hasStartDate: true,
-    tariff,
-    freeDays,
+    clockStarted: true,
+    daysUsed,
+    chargeableDays,
     startDateFormatted: formatDateStandard(start),
-    expiryDateFormatted: formatDateStandard(expiry).replace(/-/g, ' '),
+    expiryDateFormatted: formatDateStandard(expiry),
     expiryDateISO: `${y}-${m}-${d}`,
     daysRemaining,
     daysLeft: daysRemaining,
-    elapsedDays,
-    expiredDays,
+    elapsedDays: daysUsed,
+    expiredDays: chargeableDays,
     hoursRemaining: isClosed ? 0 : daysRemaining * 24,
     isClosed,
     status,
@@ -446,7 +650,7 @@ export function computeDnD(
     displayText,
     currentDailyRateINR,
     accruedChargesINR: accrued,
-    slabs,
+    accruedInTariffCurrency: accruedTariffCcy,
   };
 }
 

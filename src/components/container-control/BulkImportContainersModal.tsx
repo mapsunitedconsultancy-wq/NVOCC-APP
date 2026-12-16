@@ -72,7 +72,7 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
             </div>
             <div>
               <h2 className="text-sm font-bold text-[#F4EFE6] uppercase tracking-wider">
-                Bulk Container Import (Excel / EDI)
+                Bulk Container Import (CSV)
               </h2>
               <p className="text-[11px] text-[#A8A299]">
                 ISO 6346 check-digit verification on every row
