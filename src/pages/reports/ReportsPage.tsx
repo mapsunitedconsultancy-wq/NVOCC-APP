@@ -14,6 +14,7 @@ import {
 } from '../../lib/gstCompliance';
 import { formatSystemTimestamp, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
+import { buildCsv } from '../../lib/csvCell';
 import { validateGSTIN } from '../../utils/validators';
 
 /** GSTR-1 amounts always show 2 decimals with Indian grouping. */
@@ -283,10 +284,7 @@ export const ReportsPage: React.FC = () => {
       rows = dwellRows.map(d => [d.cfsName, d.boxes, d.avgDays, d.maxDays]);
     }
 
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(','))
-    ].join('\n');
+    const csvContent = buildCsv(headers, rows);
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);

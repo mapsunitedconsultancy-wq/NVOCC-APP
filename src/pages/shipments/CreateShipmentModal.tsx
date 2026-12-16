@@ -14,6 +14,7 @@ import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } fro
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
 import { bookingContainerCheck, isBlankContainer } from '../../lib/containerRequired';
 import { importPresetLines, sailingsForJob } from '../../lib/importWizard';
+import { creditPosition } from '../../lib/creditHold';
 import {
   findActiveContainerConflicts,
   validateContainerLoadCapacity,
@@ -39,7 +40,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -373,10 +374,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const activeShipper = creditParty;
   const creditLimitSet = Number(activeShipper?.creditLimitINR) > 0;
   const shipperLimit = creditLimitSet ? Number(activeShipper?.creditLimitINR) : 0;
-  const shipperOutstanding = activeShipper?.outstandingBalanceINR ?? 0;
   const bookingEstINR = totalRevenueINR;
-  const availableCredit = creditLimitSet ? shipperLimit - shipperOutstanding : 0;
-  const isCreditBreached = creditLimitSet && (availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit);
+  // G1: what the party owes comes from its real open invoices (the stored figure on the party is never updated)
+  const creditPos = creditPosition(activeShipper, invoices, bookingEstINR);
+  const shipperOutstanding = creditPos.outstanding;
+  const availableCredit = creditPos.available;
+  const isCreditBreached = creditPos.overLimit;
 
   const handleSave = () => {
     // Nothing can be finished with a required step empty: run every step's checks first.
@@ -1167,6 +1170,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                     {!creditLimitSet && (
                       <p className="text-[11px] text-amber-300 mt-1">
                         No credit limit is set for {activeShipper.name}. The booking is not blocked. Set a limit in Party Master to enable the credit check.
+                      </p>
+                    )}
+                    {creditPos.overdueCount > 0 && (
+                      <p className="text-[11px] text-amber-300 mt-1" data-credit-overdue-warning>
+                        {activeShipper.name} has {creditPos.overdueCount} overdue invoice{creditPos.overdueCount === 1 ? '' : 's'} (up to {creditPos.overdueDays} days late). The booking is not blocked for this.
                       </p>
                     )}
                     {creditLimitSet && <p className="text-[11px] text-[#A8A299] mt-1">

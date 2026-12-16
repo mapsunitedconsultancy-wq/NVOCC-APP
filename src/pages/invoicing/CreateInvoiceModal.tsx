@@ -9,6 +9,7 @@ import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
+import { creditPosition } from '../../lib/creditHold';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
@@ -740,6 +741,20 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 ))}
               </select>
             </div>
+
+            {/* G1: a bill-to party that is over its credit limit, or has overdue invoices, is flagged here (a warning; the credit hold itself is released on the job by Super Admin / Finance) */}
+            {(() => {
+              const billParty = parties.find(p => p.id === selectedPartyId) || parties.find(p => !p.deleted_at && p.name.trim().toLowerCase() === billToPartyName.trim().toLowerCase());
+              if (!billParty) return null;
+              const pos = creditPosition(billParty, invoices, 0);
+              if (!pos.overLimit && pos.overdueCount === 0) return null;
+              return (
+                <div className="rounded border border-amber-700 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200" data-credit-hold-warning>
+                  {pos.overLimit && <p><strong>Credit hold:</strong> {billParty.name} owes ₹{pos.outstanding.toLocaleString('en-IN')} against a limit of ₹{pos.limit.toLocaleString('en-IN')}. A Super Admin or Finance user releases the hold on the job.</p>}
+                  {pos.overdueCount > 0 && <p>{pos.overdueCount} overdue invoice{pos.overdueCount === 1 ? '' : 's'} (up to {pos.overdueDays} days late).</p>}
+                </div>
+              );
+            })()}
 
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="sm:col-span-2">

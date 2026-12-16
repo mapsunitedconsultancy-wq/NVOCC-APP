@@ -856,3 +856,91 @@ test('H8: issuing an HBL uses the app\'s own dialog and warns (never blocks) on 
   const pm = read('../components/common/PrintModal.tsx');
   assert.match(pm, /data-hbl-containers/);
 });
+
+// ─── Part G ────────────────────────────────────────────────────────────────────────────────
+const chold = await import('./creditHold.ts');
+const csvc = await import('./csvCell.ts');
+const cnedit = await import('./containerNumberEdit.ts');
+
+test('G1: a party over its credit limit is held from its real open invoices; overdue is a warning; Super Admin / Finance release', () => {
+  const party: any = { id: 'p1', name: 'Navlakhi Foods', creditLimitINR: 100000, outstandingBalanceINR: 0 };
+  const invs: any[] = [
+    { id: 'i1', billToPartyId: 'p1', billToPartyName: 'Navlakhi Foods', status: 'Issued', invoiceType: 'Tax Invoice', balanceDue: 80000, dueDate: '01-Dec-2026' },
+    { id: 'i2', billToPartyId: 'p1', billToPartyName: 'Navlakhi Foods', status: 'Cancelled', invoiceType: 'Tax Invoice', balanceDue: 50000, dueDate: '01-Dec-2026' },
+    { id: 'i3', billToPartyId: 'p9', billToPartyName: 'Other Co', status: 'Issued', invoiceType: 'Tax Invoice', balanceDue: 90000, dueDate: '01-Dec-2026' },
+    { id: 'i4', billToPartyId: 'p1', billToPartyName: 'Navlakhi Foods', status: 'Paid', invoiceType: 'Tax Invoice', balanceDue: 0, dueDate: '01-Nov-2026' },
+  ];
+  assert.equal(chold.partyOutstandingINR(party, invs), 80000, 'cancelled, paid and other parties are left out');
+  const today = new Date('2026-12-16T00:00:00');
+  const within = chold.creditPosition(party, invs, 10000, today);
+  assert.equal(within.overLimit, false);
+  assert.equal(within.available, 20000);
+  const over = chold.creditPosition(party, invs, 30000, today);
+  assert.equal(over.overLimit, true, 'outstanding + this booking is over the limit');
+  assert.equal(over.overdueCount, 1);
+  assert.equal(over.overdueDays, 15);
+  assert.equal(chold.creditPosition({ ...party, creditLimitINR: 0 }, invs, 99999999, today).overLimit, false, 'no limit set means never blocked');
+  assert.equal(chold.creditPosition(party, [], 0, today).outstanding, 0);
+  assert.equal(chold.canReleaseCreditHold('super_admin'), true);
+  assert.equal(chold.canReleaseCreditHold('finance'), true);
+  assert.equal(chold.canReleaseCreditHold('operations'), false);
+  assert.equal(chold.canReleaseCreditHold('custom_ops_lead'), false);
+  const cs = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(cs, /creditPosition\(activeShipper, invoices, bookingEstINR\)/);
+  assert.match(cs, /\['super_admin', 'finance'\]\.includes\(currentUser\.role\)/, 'only Super Admin or Finance release the hold');
+  assert.match(cs, /data-credit-overdue-warning/);
+  assert.match(read('../pages/invoicing/CreateInvoiceModal.tsx'), /data-credit-hold-warning/);
+});
+
+test('G2: a complete export day passes every gate with warnings only', () => {
+  const sailingG: any = { id: 'S1', vesselName: 'MAERSK KUTCH', voyageNo: '652W', status: 'OPEN', hblIds: ['H1'] };
+  const hblG: any = { id: 'H1', hblNumber: 'MTINMUNAEJEA260001', shipmentId: 'J1', status: 'Issued', shipperName: 'A Foods', consigneeText: 'B LLC', notifyPartyText: 'C', cargoDescription: 'Rice', oceanVessel: 'MAERSK KUTCH', voyageNo: '652W', hsCode: '10063020', fpodName: 'Jebel Ali', placeOfDelivery: 'Jebel Ali', containers: [{ containerNumber: 'MSKU2345619', sealNumber: 'SL123456', grossWeightKg: 18000, volumeCbm: 60, packageCount: '100', containerType: "40'HC" }], shippingBills: [{ sbNo: '1234567', leoDate: '10-Dec-2026' }], grossWeightKg: 18000 };
+  const jobG: any = { id: 'J1', jobType: 'Export', direction: 'EXPORT', vesselName: 'MAERSK KUTCH', voyageNumber: '652W', containers: [{ containerNumber: 'MSKU2345619', sealNumber: 'SL123456' }] };
+  const r = vr.checkVoyage(sailingG, { hbls: [hblG], shipments: [jobG], vgmDeclarations: [], mbls: [], chaJobs: [], dgShipments: [], approvalRequests: [], parties: [] } as any, { requireVgm: true, requireCustomsClearance: true, requireSeal: true, requireCleanGoods: true });
+  assert.deepEqual(r.errors, []);
+  assert.ok(r.warnings.some(w => /VGM/.test(w)), 'a missing VGM is a warning');
+  // a booking with no container number saves; the HBL draft too; the final issue is stopped with a clear message until the number is entered
+  const draft: any = { ...hblG, status: 'Draft', containers: [{ containerNumber: '' }] };
+  assert.ok(hic.hblIssueBlocks(draft).some(m => /container/i.test(m)));
+  const filled = cnedit.fillHblContainers(draft.containers, [{ containerNumber: 'MSKU2345619', sealNumber: 'SL1' }]);
+  assert.equal(filled![0].containerNumber, 'MSKU2345619');
+  assert.deepEqual(hic.hblIssueBlocks({ ...draft, containers: filled }), []);
+});
+
+test('G2/H1: entering container numbers on the job fills only blank HBL fields', () => {
+  const boxes = [{ id: 'c1', containerNumber: '', sealNumber: '' }, { id: 'c2', containerNumber: 'TCNU1234567', sealNumber: 'S2' }];
+  const updated = cnedit.applyContainerEdits(boxes, [{ containerNumber: ' msku2345619 ', sealNumber: 'sl1' }, { containerNumber: 'TCNU1234567', sealNumber: 'S2' }]);
+  assert.equal(updated[0].containerNumber, 'MSKU2345619');
+  assert.equal(updated[0].sealNumber, 'SL1');
+  const hblRows = [{ containerNumber: '', sealNumber: '' }, { containerNumber: 'TYPED0000001', sealNumber: 'KEEP' }];
+  const next = cnedit.fillHblContainers(hblRows, updated)!;
+  assert.equal(next[0].containerNumber, 'MSKU2345619');
+  assert.equal(next[1].containerNumber, 'TYPED0000001', 'a number typed on the HBL is never overwritten');
+  assert.equal(next[1].sealNumber, 'KEEP');
+  assert.equal(cnedit.fillHblContainers([{ containerNumber: 'MSKU2345619', sealNumber: 'SL1' }], updated), null, 'nothing to change');
+  assert.equal(cnedit.containerAndSealsText(next), 'MSKU2345619 / Seal: SL1\nTYPED0000001 / Seal: KEEP');
+  assert.match(read('../pages/shipments/ShipmentDetailPage.tsx'), /data-container-edit-btn/);
+});
+
+test('G4: downloads have no "undefined" or "NaN", safe quotes, DD-MMM-YYYY dates and only the company\'s rows', () => {
+  assert.equal(csvc.csvCell(undefined), '""');
+  assert.equal(csvc.csvCell(null), '""');
+  assert.equal(csvc.csvCell(NaN), '""');
+  assert.equal(csvc.csvCell('NaN'), '""');
+  assert.equal(csvc.csvCell(0), '"0"');
+  assert.equal(csvc.csvCell('He said "hi" #1 100%'), '"He said ""hi"" #1 100%"');
+  const csv = csvc.buildCsv(['A', 'B'], [[undefined, 'x'], [Number.NaN, 3]]);
+  assert.ok(csv.startsWith('﻿'), 'BOM so Excel opens accents and the rupee sign');
+  assert.doesNotMatch(csv, /undefined|NaN|null/);
+  assert.equal(csv.split('\r\n').length, 3);
+  for (const f of ['../pages/shipments/ShipmentsPage.tsx', '../pages/mbl/MblPage.tsx', '../pages/reports/ReportsPage.tsx']) {
+    const src = read(f);
+    assert.match(src, /buildCsv\(/, f);
+    assert.doesNotMatch(src, /data:text\/csv/, `${f}: a "#" in a value must not cut a data-URI download short`);
+  }
+  const mblSrc = read('../pages/mbl/MblPage.tsx');
+  assert.doesNotMatch(mblSrc, /\$\{m\.carrierBookingRef\}|\$\{m\.freightAmountUSD\}/);
+  assert.match(read('../pages/shipments/ShipmentsPage.tsx'), /resolveJobRoute\(s\)/);
+  assert.match(read('../pages/reports/ReportsPage.tsx'), /formatDateStandard\(inv\.invoiceDate\)/, 'the GSTR-1 CSV prints DD-MMM-YYYY');
+  assert.match(read('../pages/reports/ReportsPage.tsx'), /const govDate/, 'ISO / government dates are only in the GSTR-1 JSON');
+});

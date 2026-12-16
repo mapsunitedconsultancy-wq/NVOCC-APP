@@ -35,6 +35,7 @@ import { OverrideReasonDialog } from '../../components/common/OverrideReasonDial
 import { formatSystemTimestamp, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
 import { reconcileMblRecord } from '../../lib/iso6346';
+import { buildCsv } from '../../lib/csvCell';
 import { reconciledBadgeText, summariseMblReconciliation } from '../../lib/mblReconView';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
@@ -154,11 +155,15 @@ export const MblPage: React.FC = () => {
   };
 
   const exportMblManifestCsv = () => {
-    const headers = 'MBL Number,Carrier,SCAC,Booking Ref,Vessel & Voyage,POL,POD,ETD,ETA,Total TEU,Gross Wt (KG),Freight (USD),Payment Status,Status,Containers,Linked HBLs\n';
-    const rows = filteredMbls.map(m => 
-      `"${m.mblNumber}","${m.carrierName}","${m.carrierScac || ''}","${m.carrierBookingRef}","${m.vesselVoyage}","${m.pol}","${m.pod}","${formatDateStandard(m.etd)}","${formatDateStandard(m.eta)}","${m.totalTeu}","${m.totalWeightKg}","${m.freightAmountUSD}","${m.paymentStatus}","${m.status}","${m.containerNumbers.join('; ')}","${m.linkedHbls.join('; ')}"`
-    ).join('\n');
-    const blob = new Blob([headers + rows], { type: 'text/csv' });
+    const headers = ['MBL Number', 'Carrier', 'SCAC', 'Booking Ref', 'Vessel & Voyage', 'POL', 'POD', 'ETD', 'ETA', 'Total TEU', 'Gross Wt (KG)', 'Freight (USD)', 'Payment Status', 'Status', 'Containers', 'Linked HBLs'];
+    // G4: blank (never "undefined" or "NaN") when a value was not entered; dates DD-MMM-YYYY
+    const rows = filteredMbls.map(m => [
+      m.mblNumber, m.carrierName, m.carrierScac, m.carrierBookingRef, m.vesselVoyage, m.pol, m.pod,
+      formatDateStandard(m.etd), formatDateStandard(m.eta),
+      m.totalTeu, m.totalWeightKg, m.freightAmountUSD, m.paymentStatus, m.status,
+      (m.containerNumbers || []).join('; '), (m.linkedHbls || []).join('; '),
+    ]);
+    const blob = new Blob([buildCsv(headers, rows)], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;

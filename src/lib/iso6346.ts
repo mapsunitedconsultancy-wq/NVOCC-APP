@@ -315,9 +315,10 @@ export function reconcileMblRecord(
   const issues: string[] = [];
 
   for (const c of mbl.containerNumbers || []) {
+    if (!String(c || '').trim()) continue; // H1: a container number not known yet is not an issue
     const iso = validateContainerNo(c);
     if (!iso.valid) {
-      issues.push(`Container ${c || '(blank)'}: ${iso.message}`);
+      issues.push(`Container ${c}: ${iso.message}`);
     }
     const dup = findActiveContainerConflicts(c, mbl.id, [], allMbls);
     if (dup.mblConflicts.length > 0) {
