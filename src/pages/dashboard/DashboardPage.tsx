@@ -38,6 +38,9 @@ import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
+import { useJobTracking } from '../../lib/useJobTracking';
+import { jobCarrierName } from '../../lib/trackingMilestones';
+import { jobAttentionReasons } from '../../lib/jobAttention';
 import { activeSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
 import { marginNeedsCheck } from '../../lib/jobMarginView';
 import {
@@ -85,6 +88,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = useApp();
 
   const canViewFinance = canViewFinancialMetrics(currentUser.role);
+  // A2/A3: one status and in-transit rule for every screen
+  const { trackingOf } = useJobTracking();
 
   const [feedFilter, setFeedFilter] = useState<'all' | 'port' | 'transit' | 'delayed' | 'attention'>('all');
   const [showAllFeed, setShowAllFeed] = useState(false);
@@ -126,12 +131,17 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   // Current calendar month only (IST), same rule as the MoM % next to it
   const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
 
-  // Filtered live feed
+  // Filtered live feed. Statuses come from the job's recorded events (same rule as every other screen).
   const filteredFeed = shipments.filter(s => {
-    if (feedFilter === 'port') return s.status === 'at_port' || s.status === 'at_cfs' || s.status === 'customs_cleared';
-    if (feedFilter === 'transit') return s.status === 'on_vessel' || s.status === 'sailed' || s.status === 'transhipment';
+    const view = trackingOf(s);
+    if (feedFilter === 'port') return view.status === 'at_port' || view.status === 'at_cfs' || view.status === 'customs_cleared';
+    // A3: every job whose vessel has sailed and not yet arrived
+    if (feedFilter === 'transit') return !s.deleted_at && view.inTransit;
     if (feedFilter === 'delayed') return s.status === 'delayed';
-    if (feedFilter === 'attention') return s.status === 'delayed' || s.status === 'discharged' || s.containers.some(c => c.vgmWeight === 0);
+    // A4: only jobs that have at least one real reason to need attention
+    if (feedFilter === 'attention') {
+      return jobAttentionReasons(s, { hbls: hbls as any[], invoices: invoices as any[], containers: managedContainers as any[], now: getNow(), today: getToday() }).length > 0;
+    }
     return true;
   });
 
@@ -249,7 +259,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   }));
 
   // Vessel ETA Tracker: import arrivals (or, when there is no import job, upcoming export sailings), sorted by date
-  const vesselTracker = buildVesselTracker(shipments, getToday());
+  const vesselTracker = buildVesselTracker(shipments, getToday(), 6, { carrierOf: j => jobCarrierName(j, mbls as any[]), statusOf: j => trackingOf(j).statusLabel });
 
   // Live Expiry Alerts derived from Insurance Policies & LCs (no demo placeholders)
   const todayIso = getToday();
@@ -744,7 +754,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           <span className="font-mono font-bold text-sm text-[#E88B2A] group-hover:underline">
                             {shipment.id}
                           </span>
-                          <StatusPill status={shipment.status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+                          <StatusPill status={trackingOf(shipment).status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
                           {carrierBadge}
                         </div>
 

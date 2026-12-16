@@ -1,6 +1,7 @@
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
+import { useJobTracking } from '../../lib/useJobTracking';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
@@ -87,6 +88,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
+  // A2: the status shown follows the recorded events (same rule as the register, tracking list and public tracker)
+  const { trackingOf } = useJobTracking();
+  const shownStatus = shipment ? trackingOf(shipment) : null;
 
   const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'documents' | 'timeline' | 'charges' | 'communication' | 'notes' | 'audit'>('overview');
   
@@ -513,7 +517,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
               {shipment.id}
             </h1>
-            <StatusPill status={shipment.status} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+            <StatusPill status={shownStatus?.status || shipment.status} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
             <span className="text-xs text-[#A8A299] hidden sm:inline">
               Ref: {shipment.referenceNo}
             </span>
@@ -534,7 +538,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
           <button
             onClick={() => {
-              setWaMessage(`Dear ${shipment.shipperName}, your shipment ${shipment.id} on vessel ${shipment.vesselName} is currently ${shipment.statusLabel}.`);
+              setWaMessage(`Dear ${shipment.shipperName}, your shipment ${shipment.id} on vessel ${shipment.vesselName} is currently ${shownStatus?.statusLabel || shipment.statusLabel}.`);
               setShowWhatsAppBox(true);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-400 border border-emerald-800/60 transition-colors"

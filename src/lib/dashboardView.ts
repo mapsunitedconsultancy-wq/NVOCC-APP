@@ -70,7 +70,10 @@ export interface VesselTracker {
 const teuOfJob = (s: AnyJob) =>
   (s.containers || []).reduce((acc: number, c: AnyJob) => acc + (String(c.equipmentType || '').includes('40') || String(c.equipmentType || '').includes('45') ? 2 : 1), 0);
 
-export function buildVesselTracker(shipments: AnyJob[], today: Date, limit = 6): VesselTracker {
+/** A2/A5: optional readers so the tracker shows the MBL's line and the same status as every other screen. */
+export interface TrackerReaders { carrierOf?: (job: AnyJob) => string; statusOf?: (job: AnyJob) => string }
+
+export function buildVesselTracker(shipments: AnyJob[], today: Date, limit = 6, readers: TrackerReaders = {}): VesselTracker {
   const live = (shipments || []).filter(s => !isClosed(s));
   const rowOf = (s: AnyJob, dateRaw: string, port: string): TrackerRow | null => {
     const d = parseManifestDate(dateRaw);
@@ -79,11 +82,11 @@ export function buildVesselTracker(shipments: AnyJob[], today: Date, limit = 6):
       jobId: s.id,
       vessel: s.vesselName || '',
       voyage: s.voyageNumber || '',
-      line: s.carrierName || '',
+      line: (readers.carrierOf ? readers.carrierOf(s) : s.carrierName) || '',
       port: port || '',
       date: formatDocDate(d),
       dateIso: toIsoDay(d),
-      status: s.statusLabel || String(s.status || '').replace(/_/g, ' '),
+      status: (readers.statusOf ? readers.statusOf(s) : '') || s.statusLabel || String(s.status || '').replace(/_/g, ' '),
       teu: teuOfJob(s),
     };
   };

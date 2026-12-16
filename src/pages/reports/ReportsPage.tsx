@@ -14,6 +14,8 @@ import {
 } from '../../lib/gstCompliance';
 import { formatSystemTimestamp, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
+import { useJobTracking } from '../../lib/useJobTracking';
+import { jobCarrierName } from '../../lib/trackingMilestones';
 import { buildCsv } from '../../lib/csvCell';
 import { validateGSTIN } from '../../utils/validators';
 
@@ -32,7 +34,8 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls } = useApp();
+  const { trackingOf } = useJobTracking();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
@@ -237,11 +240,11 @@ export const ReportsPage: React.FC = () => {
         s.id,
         s.shipperName,
         getPortDisplayName(s.podName, s.podCode),
-        s.carrierName,
+        jobCarrierName(s, mbls),
         s.vesselName,
         s.voyageNumber,
         s.containers[0]?.containerNumber || '',
-        s.statusLabel,
+        trackingOf(s).statusLabel,
         formatDateStandard(s.etd),
         formatDateStandard(s.eta)
       ]);
@@ -385,10 +388,10 @@ export const ReportsPage: React.FC = () => {
                       <td className="p-2.5 font-bold text-[#E88B2A]">{s.id}</td>
                       <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{s.shipperName}</td>
                       <td className="p-2.5 font-sans text-sky-400 font-semibold">{getPortDisplayName(s.podName, s.podCode)}</td>
-                      <td className="p-2.5 font-sans text-zinc-300">{s.carrierName}</td>
+                      <td className="p-2.5 font-sans text-zinc-300">{jobCarrierName(s, mbls)}</td>
                       <td className="p-2.5 font-sans text-zinc-300">{s.vesselName} ({s.voyageNumber})</td>
                       <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || '—'}</td>
-                      <td className="p-2.5 font-sans text-emerald-400">{s.statusLabel}</td>
+                      <td className="p-2.5 font-sans text-emerald-400">{trackingOf(s).statusLabel}</td>
                       <td className="p-2.5 text-zinc-400">{formatDateStandard(s.etd) || '—'}</td>
                       <td className="p-2.5 text-zinc-400">{formatDateStandard(s.eta) || '—'}</td>
                     </tr>

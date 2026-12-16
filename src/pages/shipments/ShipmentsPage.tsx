@@ -12,6 +12,7 @@ import { getToday, getVoyageDateFlags } from '../../lib/time';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { buildCsv } from '../../lib/csvCell';
+import { useJobTracking } from '../../lib/useJobTracking';
 import {
   Ship,
   Plus,
@@ -47,6 +48,8 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 }) => {
   const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations } = useApp();
   const deleteContext = { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations };
+  // A2: the status shown comes from the job's recorded events, the same on every screen
+  const { trackingOf } = useJobTracking();
   const { activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
   const portRows = portThroughput(shipments);
 
@@ -82,7 +85,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
       (s.hblNo && s.hblNo.toLowerCase().includes(searchTerm.toLowerCase())) ||
       (s.podCode || '').toLowerCase() === searchTerm.trim().toLowerCase();
 
-    const matchesStatus = statusFilter === 'all' || s.status === statusFilter;
+    const matchesStatus = statusFilter === 'all' || trackingOf(s).status === statusFilter;
     const matchesCarrier = carrierFilter === 'all' || s.carrierName.toLowerCase().includes(carrierFilter.toLowerCase());
 
     return matchesSearch && matchesStatus && matchesCarrier;
@@ -119,7 +122,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         route.podName,
         s.carrierName,
         [s.vesselName, s.voyageNumber].filter(Boolean).join(' '),
-        s.statusLabel || s.status,
+        trackingOf(s).statusLabel || s.status,
         (s.containers || []).map(c => c.containerNumber).filter(Boolean).join('; '),
         formatDateStandard(s.etd),
         formatDateStandard(s.eta),
@@ -373,7 +376,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         )}
                       </td>
                       <td className="p-3 font-sans">
-                        <StatusPill status={shipment.status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+                        <StatusPill status={trackingOf(shipment).status} size="xs" pulse={trackingOf(shipment).status === 'on_vessel' || shipment.status === 'delayed'} />
                         {(() => {
                           // G1: voyage dates drive these flags (ETD passed => status behind voyage, ETA passed => arrival not updated)
                           const flags = getVoyageDateFlags(shipment, sailings);
@@ -471,7 +474,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
           </div>
           <div className="flex gap-3 overflow-x-auto pb-4 text-xs">
           {kanbanColumns.map(col => {
-            const colShipments = filteredShipments.filter(s => s.status === col.status);
+            const colShipments = filteredShipments.filter(s => trackingOf(s).status === col.status);
 
             return (
               <div
@@ -549,7 +552,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         {s.id} • {s.shipperName || 'Shipper not set'}{s.podName ? ` → ${s.podName}` : ''}
                       </span>
                       <span className="text-[#A8A299]">
-                        {s.vesselName ? `Vessel: ${s.vesselName}` : 'Vessel not set'} · {getShipmentStatusBadge(s.status).label}
+                        {s.vesselName ? `Vessel: ${s.vesselName}` : 'Vessel not set'} · {getShipmentStatusBadge(trackingOf(s).status as ShipmentStatus).label}
                       </span>
                     </div>
                     <div className="relative w-full bg-[#16263F] h-4 rounded-full overflow-hidden">
