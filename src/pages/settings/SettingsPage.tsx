@@ -53,6 +53,7 @@ export const SettingsPage: React.FC = () => {
     addChargeMasterItem,
     updateChargeMasterItem,
     users,
+    refreshRoster,
     createUserWithLogin,
     resetUserPassword,
     createLoginForUser,
@@ -68,6 +69,10 @@ export const SettingsPage: React.FC = () => {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
+  // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
+  useEffect(() => {
+    if (activeTab === 'users') refreshRoster().catch(() => {});
+  }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
   const [numForm, setNumForm] = useState(numberingConfig);
   // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
   useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
@@ -441,7 +446,7 @@ export const SettingsPage: React.FC = () => {
             if (syncedToCloud) {
               showToast('success', 'Firm Details Saved', 'Legal Name & Brand / Trade Name saved and synced across Invoices, DOs, HBLs & reloads.');
             } else {
-              showToast('success', 'Firm Details Saved Locally', 'Saved in browser storage and reflected across Invoices, DOs & reloads.');
+              showToast('warning', 'Firm Details Saved on This Device Only', 'They could not be saved to your account. Check your connection and save again.');
             }
           }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4"
@@ -822,10 +827,14 @@ export const SettingsPage: React.FC = () => {
               />
               <button
                 type="button"
-                onClick={() => {
+                onClick={async () => {
                   updateFirmDetails({ letterheadTagline });
-                  saveBrandingTaglineToSupabase(letterheadTagline).catch(() => {});
-                  showToast('success', 'Letterhead Subtitle Saved', 'Updated header subtitle for Invoices & HBLs.');
+                  try {
+                    await saveBrandingTaglineToSupabase(letterheadTagline);
+                    showToast('success', 'Letterhead Subtitle Saved', 'Updated header subtitle for Invoices & HBLs.');
+                  } catch {
+                    showToast('warning', 'Subtitle Saved on This Device Only', 'It could not be saved to your account. Try again.');
+                  }
                 }}
                 className="px-3 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-slate-950 font-bold text-[10px]"
               >
@@ -1234,7 +1243,7 @@ export const SettingsPage: React.FC = () => {
 
           {showBankForm && (
             <form
-              onSubmit={e => {
+              onSubmit={async e => {
                 e.preventDefault();
                 if (!bBankName.trim() || !bAccountNumber.trim() || !bIfsc.trim()) {
                   showToast('error', 'Missing Bank Fields', 'Bank Name, Account Number, and IFSC are required.');
@@ -1273,7 +1282,12 @@ export const SettingsPage: React.FC = () => {
                   : baseList;
                 updateFirmDetails({ bankAccounts: normalized });
                 setShowBankForm(false);
-                showToast('success', 'Bank Account Saved', `${entry.bankName} (${entry.accountNumber}) updated.`);
+                const bankSynced = await saveFirmIdentityToSupabase({ bankAccounts: normalized });
+                if (bankSynced) {
+                  showToast('success', 'Bank Account Saved', `${entry.bankName} (${entry.accountNumber}) updated.`);
+                } else {
+                  showToast('warning', 'Bank Account Saved on This Device Only', 'It could not be saved to your account. Check your connection and save again.');
+                }
               }}
               className="p-3.5 rounded-xl bg-[#16263F] border border-[#E88B2A]/40 space-y-3"
             >

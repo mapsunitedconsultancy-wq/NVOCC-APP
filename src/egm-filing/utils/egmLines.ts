@@ -4,6 +4,7 @@
  * same weight, container and seal everywhere, and a line is only VALIDATED when it is complete.
  */
 import { HBL, Shipment, VgmDeclaration } from '../../types';
+import { resolveHblCustoms, resolveHblHsCodes } from '../../lib/voyageReadiness';
 import { EgmConsignmentDetail, EgmFiling } from '../types';
 import { vgmCoverage, VgmCoverage } from '../../lib/manifestDocs';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
@@ -36,7 +37,9 @@ export interface EgmLine {
   isDg: boolean;
   /** Names of the missing mandatory fields (shipper, consignee, container, seal, cargo). */
   missing: string[];
-  /** true only when nothing mandatory is missing. */
+  /** R16: true while the Shipping Bill number or the LEO date is not entered yet; such a line is never VALIDATED. */
+  pendingSbLeo: boolean;
+  /** true only when nothing mandatory is missing and the SB number and LEO date are entered. */
   validated: boolean;
   vgmAccepted: boolean;
 }
@@ -45,6 +48,8 @@ export interface EgmLineSource {
   hbls: HBL[];
   shipments: Shipment[];
   vgmDeclarations: VgmDeclaration[];
+  /** Customs-broker (CHA) jobs: the Shipping Bill and LEO may be entered there. */
+  chaJobs?: any[];
 }
 
 const str = (v: unknown) => String(v ?? '').trim();
@@ -107,10 +112,12 @@ export function resolveEgmLine(
   ) || 0;
 
   const sb = (hbl?.shippingBills && hbl.shippingBills[0]) || undefined;
-  const sbNumber = str(sb?.sbNo || (ship as any)?.shippingBillNo);
-  const leoDate = str(sb?.leoDate || (ship as any)?.leoDate);
+  // R16: the Shipping Bill and LEO already entered (on the B/L, the job or the customs-broker record)
+  const customs = resolveHblCustoms(hbl, ship, src.chaJobs || []);
+  const sbNumber = customs.sbNo;
+  const leoDate = customs.leoDate;
   const scheme = str(sb?.scheme);
-  const hsCode = str((hbl?.hsCodes && hbl.hsCodes[0]) || (ship as any)?.hsCode);
+  const hsCode = resolveHblHsCodes(hbl, ship)[0] || '';
   const isDg = Boolean(hbl?.commodityClass === 'HAZARDOUS' || (ship as any)?.commodityClass === 'HAZARDOUS' || ship?.unNumber);
 
   const line: EgmLine = {
@@ -130,11 +137,13 @@ export function resolveEgmLine(
     scheme,
     isDg,
     missing: [],
+    pendingSbLeo: false,
     validated: false,
     vgmAccepted: false,
   };
   line.missing = missingLineFields(line);
-  line.validated = line.missing.length === 0;
+  line.pendingSbLeo = !str(line.sbNumber) || !str(line.leoDate);
+  line.validated = line.missing.length === 0 && !line.pendingSbLeo;
   const cov = vgmCoverage(containers.map(c => c.containerNumber), src.vgmDeclarations);
   line.vgmAccepted = cov.allAccepted;
   return line;

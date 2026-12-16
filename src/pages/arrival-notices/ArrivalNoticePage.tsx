@@ -5,9 +5,10 @@ import { ArrivalNoticeRecord } from '../../types';
 import { DEFAULT_ARRIVAL_NOTICE_CLAUSES } from '../../data/phase3MockData';
 import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
+import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
-import { buildArrivalNoticeFromIgmLine, canMarkAcknowledged, noticeRecipient } from '../../lib/arrivalNoticeView';
+import { buildArrivalNoticeFromIgmLine, canMarkAcknowledged, enrichArrivalNotice, noticeDate, noticeRecipient } from '../../lib/arrivalNoticeView';
 import {
   Bell,
   Mail,
@@ -69,6 +70,8 @@ export const ArrivalNoticePage: React.FC = () => {
     updateArrivalNoticeClauses,
     igmRecords,
     hbls,
+    mbls,
+    chargeMaster,
     shipments,
     firmDetails,
     parties,
@@ -86,7 +89,7 @@ export const ArrivalNoticePage: React.FC = () => {
 
   // Edit notice modal
   const [editingNotice, setEditingNotice] = useState<ArrivalNoticeRecord | null>(null);
-  const [editFreeDays, setEditFreeDays] = useState(14);
+  const [editFreeDays, setEditFreeDays] = useState(0);
   const [editFreeExpiry, setEditFreeExpiry] = useState('');
   const [editCfs, setEditCfs] = useState('');
   const [editNotifyParty, setEditNotifyParty] = useState('');
@@ -100,7 +103,9 @@ export const ArrivalNoticePage: React.FC = () => {
 
   const filteredNotices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
-    return arrivalNotices.filter(an => {
+    // R9: blanks on a stored notice are read from the import job / HBL / MBL (charges, free days, route, dates)
+    const enriched = arrivalNotices.map(an => enrichArrivalNotice(an as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[] }) as ArrivalNoticeRecord);
+    return enriched.filter(an => {
       if (statusFilter !== 'ALL' && an.status !== statusFilter) return false;
       if (!q) return true;
       return (
@@ -111,12 +116,25 @@ export const ArrivalNoticePage: React.FC = () => {
         an.containers.some(c => c.containerNumber.toLowerCase().includes(q))
       );
     });
-  }, [arrivalNotices, searchQuery, statusFilter]);
+  }, [arrivalNotices, shipments, hbls, mbls, chargeMaster, searchQuery, statusFilter]);
 
   const urgent72hCount = useMemo(
     () => arrivalNotices.filter(an => getEtaAlertStatus(an.eta, an.status) === 'CRITICAL_72H' && an.status === 'DRAFT').length,
     [arrivalNotices]
   );
+
+  // The number on the button: IGM lines of import jobs that do not have an arrival notice yet (it drops as notices are made)
+  const pendingFromIgmCount = useMemo(() => {
+    const have = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
+    let n = 0;
+    igmRecords.forEach(igm => igm.consignments.forEach(c => {
+      if (!c.hblNumber || have.has(c.hblNumber.toUpperCase())) return;
+      if (!isImportJobForNotice(c.hblNumber, hbls, shipments)) return;
+      have.add(c.hblNumber.toUpperCase());
+      n++;
+    }));
+    return n;
+  }, [arrivalNotices, igmRecords, hbls, shipments]);
 
   const handleBulkGenerateFromIgm = () => {
     const existingHbls = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
@@ -244,7 +262,7 @@ export const ArrivalNoticePage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold shadow-sm"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Bulk Generate from IGM ({igmRecords.reduce((s, r) => s + r.consignments.length, 0)})</span>
+            <span>Bulk Generate from IGM ({pendingFromIgmCount})</span>
           </button>
         </div>
       </div>
@@ -349,7 +367,7 @@ export const ArrivalNoticePage: React.FC = () => {
                   <tr key={an.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3 font-mono">
                       <span className="font-bold text-[#E88B2A] block">{an.hblNumber}</span>
-                      <span className="text-[10px] text-[#A8A299]">Notice: {an.noticeDate}</span>
+                      <span className="text-[10px] text-[#A8A299]">Notice: {formatDateStandard(an.noticeDate)}</span>
                       {resolvedIgmNo && (
                         <span className="text-[10px] text-[#A8A299] block">
                           IGM: {resolvedIgmNo}{(liveIgm?.lineIgmDate || an.lineIgmDate) ? ` (${liveIgm?.lineIgmDate || an.lineIgmDate})` : ''}
@@ -371,7 +389,7 @@ export const ArrivalNoticePage: React.FC = () => {
                         {an.polName} &rarr; {an.podName}
                       </span>
                       <div className="flex items-center gap-1.5 mt-0.5">
-                        <span className="text-[10px] font-mono text-sky-400 font-bold">ETA: {an.eta}</span>
+                        <span className="text-[10px] font-mono text-sky-400 font-bold">ETA: {noticeDate(an.eta) || '—'}</span>
                         {etaFlag === 'CRITICAL_72H' && (
                           <span className="px-1.5 py-0.5 rounded bg-rose-950 text-rose-300 border border-rose-700 text-[9px] font-bold">
                             ETA &le; 72H
@@ -385,12 +403,13 @@ export const ArrivalNoticePage: React.FC = () => {
                         {an.containers.map(c => c.containerNumber).join(', ')}
                       </span>
                       <span className="text-[10px] text-amber-300 block">
-                        {an.grantedFreeDays} Free Days &bull; Exp: {an.freeDaysExpiryDate}
+                        {an.grantedFreeDays > 0 ? `${an.grantedFreeDays} Free Days` : 'Free days not set'}{an.freeDaysExpiryDate ? ` • Exp: ${noticeDate(an.freeDaysExpiryDate)}` : ''}
                       </span>
                     </td>
 
                     <td className="p-3 text-right font-mono font-bold text-[#F4EFE6]">
-                      {formatINR(an.totalPayableINR)}
+                      {an.totalPayableINR > 0 ? formatINR(an.totalPayableINR) : '—'}
+                      {an.charges.length > 0 && <span className="block text-[10px] font-normal text-[#A8A299]">{an.charges.length} charge line{an.charges.length === 1 ? '' : 's'} incl. GST</span>}
                     </td>
 
                     <td className="p-3 text-center">
@@ -482,7 +501,7 @@ export const ArrivalNoticePage: React.FC = () => {
                 Dispatch Audit Trail &mdash; <span className="font-mono text-[#E88B2A]">{selectedNotice.hblNumber}</span> ({selectedNotice.consigneeName})
               </h3>
               <p className="text-[11px] text-[#A8A299]">
-                CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {selectedNotice.freeDaysExpiryDate})
+                CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {noticeDate(selectedNotice.freeDaysExpiryDate) || '—'})
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -615,7 +634,13 @@ export const ArrivalNoticePage: React.FC = () => {
                 type="number"
                 min={0}
                 value={editFreeDays}
-                onChange={e => setEditFreeDays(Number(e.target.value))}
+                onChange={e => {
+                  const days = Math.max(0, Number(e.target.value) || 0);
+                  setEditFreeDays(days);
+                  // the expiry date follows the ETA + free days (it can still be typed over)
+                  const eta = parseManifestDate(editingNotice?.eta);
+                  if (eta && days > 0) setEditFreeExpiry(formatDocDate(new Date(eta.getFullYear(), eta.getMonth(), eta.getDate() + days)));
+                }}
                 className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono"
               />
             </div>

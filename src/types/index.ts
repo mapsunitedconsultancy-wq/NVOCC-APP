@@ -120,6 +120,12 @@ export interface VgmDeclaration {
   signedAt?: string;
   submittedToLineAt?: string;
   lineAckRef?: string;
+  /** Marked by hand as acknowledged by the carrier (R4), with who did it. */
+  carrierAckMarkedBy?: string;
+  /** Marked by hand as accepted by the terminal (P8). */
+  terminalAcceptedAt?: string;
+  terminalAcceptedRef?: string;
+  terminalAcceptedBy?: string;
   vgmCutoff?: string;
   status: 'Draft' | 'Verified' | 'Submitted to Line' | 'Acknowledged' | 'Rejected';
 }
@@ -189,8 +195,10 @@ export interface DocumentNumberingConfig {
   cnSeqFy?: string; // same, for the credit-note series
   quotePrefix: string;
   quoteNextSeq: number;
+  quoteSeqFy?: string; // financial year the quotation counter belongs to
   doPrefix: string;
   doNextSeq: number;
+  doSeqFy?: string; // financial year the delivery-order counter belongs to
   // Round 11 fix 1: the company's own prefix for VGM / EGM / IGM and other documents (never MAPS for a non-demo company).
   docPrefix?: string;
   // Round 11b: VGM / EGM / IGM manifest numbering counters per company.

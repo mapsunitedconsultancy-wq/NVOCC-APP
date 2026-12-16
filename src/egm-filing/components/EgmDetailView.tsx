@@ -252,6 +252,13 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
                         <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-emerald-950 text-emerald-300 border border-emerald-800">
                           VALIDATED
                         </span>
+                      ) : line.missing.length === 0 && line.pendingSbLeo ? (
+                        <span
+                          className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800"
+                          title="Enter the Shipping Bill number and the LEO date (Customs / CHA)"
+                        >
+                          Pending SB/LEO
+                        </span>
                       ) : (
                         <span
                           className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800"

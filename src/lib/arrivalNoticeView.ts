@@ -175,3 +175,117 @@ export function buildArrivalNoticeFromIgmLine(input: NoticeBuildInput): Rec {
     dispatchLogs: [],
   };
 }
+
+
+// ───────────────────────────────────────────────────────────────────────────────────────────────
+// R9 / P5: the notice is filled from the import job, the HBL, the MBL and the IGM at display time.
+// Nothing is stored or invented: a field the notice already has is kept; a blank one is read from the records.
+// ───────────────────────────────────────────────────────────────────────────────────────────────
+
+export interface NoticeChargeLine {
+  description: string;
+  amountINR: number;
+  gstRate: number;
+  gstAmountINR: number;
+  totalINR: number;
+}
+
+const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** The import job's charges the consignee pays at destination (THC-D, DO fee ...), each with its GST and total. */
+export function noticeChargeLines(
+  job: Rec | null | undefined,
+  chargeMaster: Array<{ code?: string; name?: string; gstRate?: number }> = []
+): NoticeChargeLine[] {
+  const charges: Rec[] = Array.isArray(job?.charges) ? job!.charges : [];
+  const out: NoticeChargeLine[] = [];
+  for (const c of charges) {
+    if (c.isCost === true) continue;
+    if (c.status === 'paid') continue;
+    const toConsignee = c.billedTo === 'consignee' || c.paymentTerm === 'Collect';
+    if (!toConsignee) continue;
+    const amount = r2(c.amountInINR ?? (Number(c.amount) || 0) * (Number(c.rate) || 1));
+    if (!(amount > 0)) continue;
+    const master = chargeMaster.find(m => (m.code && m.code === c.chargeCode) || (m.name && m.name.toLowerCase() === String(c.chargeName || '').toLowerCase()));
+    const gstRate = master && Number.isFinite(Number(master.gstRate)) ? Number(master.gstRate) : 18;
+    const gst = r2((amount * gstRate) / 100);
+    out.push({ description: String(c.chargeName || c.chargeCode || '').trim(), amountINR: amount, gstRate, gstAmountINR: gst, totalINR: r2(amount + gst) });
+  }
+  return out;
+}
+
+export function sumNoticeCharges(lines: NoticeChargeLine[]): { amount: number; gst: number; total: number } {
+  return lines.reduce(
+    (a, l) => ({ amount: r2(a.amount + l.amountINR), gst: r2(a.gst + l.gstAmountINR), total: r2(a.total + l.totalINR) }),
+    { amount: 0, gst: 0, total: 0 }
+  );
+}
+
+/** The import job a notice belongs to: by HBL number, then MBL number, then the HBL record's own job. */
+export function findNoticeJob(notice: Rec, shipments: Rec[], hbls: Rec[]): Rec | null {
+  const hblNo = String(notice.hblNumber || '').trim().toUpperCase();
+  const mblNo = String(notice.mblNumber || '').trim().toUpperCase();
+  const live = (shipments || []).filter(j => j.jobType === 'Import' && !j.deleted_at);
+  const byHblNo = hblNo ? live.find(j => String(j.hblNo || '').toUpperCase() === hblNo) : undefined;
+  if (byHblNo) return byHblNo;
+  const hbl = hblNo ? (hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === hblNo) : undefined;
+  const byHblRecord = hbl?.shipmentId ? live.find(j => j.id === hbl.shipmentId) : undefined;
+  if (byHblRecord) return byHblRecord;
+  return mblNo ? live.find(j => String(j.mblNo || '').toUpperCase() === mblNo) || null : null;
+}
+
+/**
+ * Fills the blanks of a stored notice from the records, so older notices print complete too.
+ * Values already on the notice always win. Returns a new object; nothing is saved.
+ */
+export function enrichArrivalNotice(
+  notice: Rec,
+  ctx: { shipments: Rec[]; hbls: Rec[]; mbls: Rec[]; chargeMaster?: Array<{ code?: string; name?: string; gstRate?: number }> }
+): Rec {
+  const job = findNoticeJob(notice, ctx.shipments, ctx.hbls);
+  const hbl = (ctx.hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === String(notice.hblNumber || '').toUpperCase());
+  const mbl = (ctx.mbls || []).find(m => String(m.mblNumber || '').toUpperCase() === String(notice.mblNumber || hbl?.mblNumber || job?.mblNo || '').toUpperCase());
+  const pick = (...vals: unknown[]) => vals.map(v => String(v ?? '').trim()).find(v => v !== '') || '';
+
+  const eta = pick(notice.eta, job?.eta, mbl?.eta);
+  const etaDate = parseManifestDate(eta);
+  const freeDays = Number(notice.grantedFreeDays) > 0 ? Number(notice.grantedFreeDays) : Number(job?.freeDaysQty) > 0 ? Number(job?.freeDaysQty) : Number(hbl?.freeDaysQty) > 0 ? Number(hbl?.freeDaysQty) : 0;
+  const expiry = pick(notice.freeDaysExpiryDate) || (etaDate && freeDays > 0 ? formatDocDate(new Date(etaDate.getFullYear(), etaDate.getMonth(), etaDate.getDate() + freeDays)) : '');
+
+  // containers: the notice's own, else the HBL's, else the job's
+  const hblBoxes: Rec[] = (hbl?.containers || []).map((c: Rec) => ({
+    containerNumber: c.containerNumber, sizeType: c.containerType || c.isoSizeType || '', sealNumber: c.sealNumber || '',
+    packagesText: c.packageCount != null ? String(c.packageCount) : '', grossWeightKg: Number(c.grossWeightKg) || 0,
+  }));
+  const jobBoxes: Rec[] = (job?.containers || []).map((c: Rec) => ({
+    containerNumber: c.containerNumber, sizeType: c.equipmentType || '', sealNumber: c.sealNumber || '',
+    packagesText: '', grossWeightKg: Number(c.grossWeight) || 0,
+  }));
+  const own = realContainerRows(notice.containers);
+  const containers = own.length > 1 ? own : realContainerRows(hblBoxes).length > own.length ? realContainerRows(hblBoxes) : own.length > 0 ? own : realContainerRows(jobBoxes);
+
+  const lines = Array.isArray(notice.charges) && notice.charges.length > 0 ? (notice.charges as NoticeChargeLine[]) : noticeChargeLines(job, ctx.chargeMaster);
+  const totals = sumNoticeCharges(lines);
+  const hs = Array.isArray(notice.hsCodes) && notice.hsCodes.length > 0 ? notice.hsCodes : (Array.isArray(hbl?.hsCodes) && hbl.hsCodes.length > 0 ? hbl.hsCodes : (hbl?.hsCode ? [hbl.hsCode] : Array.isArray(job?.hsCodes) ? job.hsCodes : job?.hsCode ? [job.hsCode] : []));
+
+  return {
+    ...notice,
+    blDate: pick(notice.blDate, hbl?.dateOfIssue, hbl?.onBoardDate),
+    mblNumber: pick(notice.mblNumber, hbl?.mblNumber, job?.mblNo),
+    eta,
+    polName: pick(notice.polName, job?.originPortName, job?.polName, hbl?.portOfLoading, mbl?.portOfLoading),
+    podName: pick(notice.podName, job?.podName, hbl?.portOfDischarge, mbl?.portOfDischarge),
+    placeOfDelivery: pick(notice.placeOfDelivery, job?.placeOfDelivery, hbl?.placeOfDelivery),
+    vesselName: pick(notice.vesselName, job?.vesselName, hbl?.vesselName, mbl?.vesselName),
+    voyageNo: pick(notice.voyageNo, job?.voyageNumber, hbl?.voyageNumber, mbl?.voyageNumber),
+    shipperName: pick(notice.shipperName, job?.shipperName, hbl?.shipperName),
+    goodsDescription: pick(notice.goodsDescription, hbl?.cargoDescription, job?.cargoDescription),
+    hsCodes: hs,
+    cfsName: pick(notice.cfsName, job?.cfsName),
+    grantedFreeDays: freeDays,
+    freeDaysExpiryDate: expiry,
+    containers,
+    charges: lines,
+    totalPayableINR: lines.length > 0 ? totals.total : Number(notice.totalPayableINR) || 0,
+  };
+}

@@ -166,16 +166,16 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleMarkDelivered = (doId: string) => {
-    updateDeliveryOrder(doId, {
+    const ok = updateDeliveryOrder(doId, {
       status: 'Delivered'
     });
-    showToast('success', 'Cargo Delivered', 'Empty container return window countdown initiated.');
+    if (ok) showToast('success', 'Cargo Delivered', 'The job is now marked Delivered.');
   };
 
   const exportRegisterCsv = () => {
     const headers = 'DO Number,DO Date,BL Number,Vessel Voyage,Arrival Date,POL,POD,Destuffing,CFS,Consignee,Deliver To,Containers,Gross Wt,Status,Valid Till,Security Deposit (INR)\n';
     const rows = filteredOrders.map(d =>
-      `"${d.doNumber}","${d.doDate}","${d.blNumber}","${d.vesselVoyage.replace(/"/g, '""')}","${d.arrivalDate}","${d.loadPort}","${d.dischargePort}","${d.destuffingType}","${d.cfsName.replace(/"/g, '""')}","${d.consigneeName.replace(/"/g, '""')}","${d.deliverToParty.replace(/"/g, '""')}","${d.containers.map(c => c.containerNumber).join('; ')}","${d.totalGrossWt}","${d.status}","${d.validTillDate}","${d.securityDepositINR}"`
+      `"${d.doNumber}","${formatDateStandard(d.doDate)}","${d.blNumber}","${d.vesselVoyage.replace(/"/g, '""')}","${formatDateStandard(d.arrivalDate)}","${d.loadPort}","${d.dischargePort}","${d.destuffingType}","${d.cfsName.replace(/"/g, '""')}","${d.consigneeName.replace(/"/g, '""')}","${d.deliverToParty.replace(/"/g, '""')}","${d.containers.map(c => c.containerNumber).join('; ')}","${d.totalGrossWt}","${d.status}","${formatDateStandard(d.validTillDate)}","${d.securityDepositINR}"`
     ).join('\n');
 
     const blob = new Blob([headers + rows], { type: 'text/csv' });
@@ -304,7 +304,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">MBL No:</span><span className="text-[#F4EFE6]">{detailDo.mblNumber}</span></div>
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Vessel / Voy:</span><span className="text-[#F4EFE6]">{detailDo.vesselVoyage}</span></div>
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Route:</span><span className="text-sky-400">{detailDo.loadPort} → {detailDo.dischargePort}</span></div>
-            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Arrival Date:</span><span className="text-[#F4EFE6]">{detailDo.arrivalDate}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Arrival Date:</span><span className="text-[#F4EFE6]">{formatDateStandard(detailDo.arrivalDate)}</span></div>
           </div>
 
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
@@ -584,7 +584,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                       })()}
                     </div>
                     <span className="text-[11px] text-[#A8A299] font-mono block">
-                      DO Date: <strong className="text-[#F4EFE6]">{doItem.doDate}</strong>
+                      DO Date: <strong className="text-[#F4EFE6]">{formatDateStandard(doItem.doDate)}</strong>
                     </span>
                   </div>
 
@@ -688,7 +688,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                     {doItem.vesselVoyage}
                   </span>
                   <span className="text-[11px] text-[#A8A299] block font-mono">
-                    POD: {doItem.dischargePort} • Arr: {doItem.arrivalDate}
+                    POD: {doItem.dischargePort} • Arr: {formatDateStandard(doItem.arrivalDate)}
                   </span>
                 </div>
 

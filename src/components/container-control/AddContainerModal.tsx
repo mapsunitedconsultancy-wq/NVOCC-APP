@@ -59,7 +59,7 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
       showToast('warning', 'Invalid ISO 6346 Container', isoValidation.message);
       return;
     }
-    const dupCheck = findActiveContainerConflicts(containerNumber, undefined, shipments, mbls);
+    const dupCheck = findActiveContainerConflicts(containerNumber, selectedShipmentId, shipments, mbls);
     if (dupCheck.hasConflict) {
       showToast('error', 'Container Already Active', dupCheck.message);
       return;

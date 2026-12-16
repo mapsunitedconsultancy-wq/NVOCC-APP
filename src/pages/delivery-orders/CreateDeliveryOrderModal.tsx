@@ -10,6 +10,7 @@ import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
 import { canWaiveDoGate } from '../../lib/doRelease';
 import { listImportJobs, doNumberHint } from '../../lib/doJobPicker';
 import { PortSelect } from '../../components/common/PortSelect';
+import { enteredNetWeight } from '../../lib/printFacts';
 import { portLabel } from '../../lib/portList';
 import { DO_SIZE_TYPES, normaliseSizeType, containerSummary, formatWeightMt, deliverToLine, doIssueReadiness, companyDepots, type DepotOption } from '../../lib/doForm';
 
@@ -61,7 +62,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
+  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
   const importJobs = listImportJobs(shipments);
@@ -77,7 +78,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   // DO Header Particulars - Point 06 Golden Import Defaults
   const [doNumber, setDoNumber] = useState(demoSample('LANDOMUN3632026', ''));
   // The number hint comes from the company's own DO series. LANDO is shown only for the demo company.
-  const doHint = doNumberHint(numberingConfig, isNewTenantWorkspace());
+  const doHint = doNumberHint(numberingConfig, isNewTenantWorkspace(), (deliveryOrders || []).map(d => d.doNumber));
   const [doDate, setDoDate] = useState(defaultDoDate);
   const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || demoSample('LCSOHMUNSOH2600163', ''));
   const [blDate, setBlDate] = useState(() => demoSample(formatDateDMY(addDays(getSystemDate(), -43)), ''));
@@ -113,7 +114,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [hsCode, setHsCode] = useState(initialShipment?.hsCode || demoSample('76020010', ''));
   const [packageCount, setPackageCount] = useState(demoSample('1 LOT', ''));
   const [totalGrossWt, setTotalGrossWt] = useState(initialShipment ? formatWeightMt(initialShipment.grossWeight) : demoSample('25.730 MT', ''));
-  const [totalNetWt, setTotalNetWt] = useState(initialShipment ? formatWeightMt(initialShipment.netWeight) : demoSample('24.900 MT', ''));
+  const [totalNetWt, setTotalNetWt] = useState(initialShipment ? formatWeightMt(enteredNetWeight(initialShipment.grossWeight, initialShipment.netWeight)) : demoSample('24.900 MT', ''));
 
   // Containers
   // No default container type and no default valid-till date: both come from the job or from the person (C4)
@@ -174,7 +175,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     setPackageCount(s.packagesCount ? `${s.packagesCount}${s.packageType ? ` ${String(s.packageType).toUpperCase()}` : ''}` : '');
     // Net and gross are two separate figures from the job (MT, 3 decimals)
     setTotalGrossWt(formatWeightMt(s.grossWeight));
-    setTotalNetWt(formatWeightMt(s.netWeight));
+    setTotalNetWt(formatWeightMt(enteredNetWeight(s.grossWeight, s.netWeight)));
 
     if (s.containers && s.containers.length > 0) {
       const rows = s.containers.map(c => ({
@@ -668,6 +669,14 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
                       <option key={c.name} value={c.name}>{c.name}</option>
                     ))}
                   </select>
+                  {/* R10: a CFS that is not in the Party Master can be typed; it prints exactly as typed */}
+                  <input
+                    type="text"
+                    value={cfsName}
+                    onChange={e => setCfsName(e.target.value.toUpperCase())}
+                    placeholder="Or type the CFS / terminal name"
+                    className="mt-1.5 w-full bg-[#0F1D33] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
+                  />
                 </div>
                 <div>
                   <label className="text-[11px] text-[#A8A299] block mb-1">CFS Address / Details</label>

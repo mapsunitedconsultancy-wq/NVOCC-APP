@@ -3,7 +3,7 @@ import { X, Ship, Plus, AlertCircle } from 'lucide-react';
 import { NewManifestPayload } from '../types';
 import { Sailing } from '../../types';
 import { demoSample } from '../../lib/tenantWorkspace';
-import { formatDateDMY } from '../../utils/systemClock';
+import { formatDateStandard } from '../../utils/systemClock';
 import { sailedDateProblem } from '../../lib/manifestDocs';
 import { EgmLineSource, listVoyageCandidates } from '../utils/egmLines';
 import { PortSelect } from '../../components/common/PortSelect';
@@ -30,10 +30,8 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
   const [carrierName, setCarrierName] = useState(demoSample('Ocean Network Express (ONE)', ''));
   const [pol, setPol] = useState(demoSample('Mundra (INMUN)', ''));
   const [pod, setPod] = useState(demoSample('Jebel Ali (AEJEA)', ''));
-  const [sailedDate, setSailedDate] = useState(() => {
-    const d = new Date();
-    return `${String(d.getDate()).padStart(2, '0')}-${String(d.getMonth() + 1).padStart(2, '0')}-${d.getFullYear()}`;
-  });
+  // P8: the sailed date (ATD) is entered or picked from the sailing; it is never defaulted to today
+  const [sailedDate, setSailedDate] = useState('');
   const sailedProblem = sailedDateProblem(sailedDate);
   const [imoNumber, setImoNumber] = useState('');
   const [flag, setFlag] = useState('');
@@ -57,7 +55,7 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
     if (sl.carrierName) setCarrierName(sl.carrierName);
     if (sl.polName) setPol(sl.polName.includes('(') ? sl.polName : `${sl.polName} (${sl.polCode})`);
     if (sl.podName) setPod(sl.podName.includes('(') ? sl.podName : `${sl.podName} (${sl.podCode})`);
-    if (sl.atd) setSailedDate(formatDateDMY(sl.atd));
+    if (sl.atd) setSailedDate(formatDateStandard(sl.atd));
     setImoNumber(sl.imoNumber || '');
     setFlag(sl.flag || '');
     setBerth(sl.berth || '');

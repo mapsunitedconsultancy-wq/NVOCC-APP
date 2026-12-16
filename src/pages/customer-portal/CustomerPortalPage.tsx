@@ -9,7 +9,7 @@ import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { formatINR } from '../../utils/formatters';
-import { formatSystemTimestamp } from '../../utils/systemClock';
+import { formatSystemTimestamp, formatDateStandard } from '../../utils/systemClock';
 import { DocumentItem, Invoice } from '../../types';
 import { Modal } from '../../components/common/Modal';
 
@@ -299,7 +299,7 @@ export const CustomerPortalPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[10px] text-[#A8A299] font-mono mt-0.5">
-                      Date: {inv.invoiceDate} · Total: {formatINR(Math.round(inv.grandTotal))}
+                      Date: {formatDateStandard(inv.invoiceDate)} · Total: {formatINR(Math.round(inv.grandTotal))}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">

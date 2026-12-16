@@ -27,11 +27,12 @@ export const ExportManifestPage: React.FC = () => {
     hbls,
     shipments,
     vgmDeclarations,
+    chaJobs,
     firmDetails,
     setActivePrintDoc,
   } = useApp();
 
-  const lineSource = { hbls, shipments, vgmDeclarations };
+  const lineSource = { hbls, shipments, vgmDeclarations, chaJobs };
 
   const handlePrintEgm = (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => {
     const lines = resolveEgmLines(filing, consignments, lineSource);

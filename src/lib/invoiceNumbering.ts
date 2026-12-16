@@ -44,17 +44,20 @@ const DEMO_SEQ_DEFAULTS = { hbl: 125, quote: 305, doc: 3632035 };
 export function normalizeNumberingForNewCompany<T extends {
   hblPrefix: string; invoicePrefix: string; quotePrefix: string; doPrefix: string;
   hblNextSeq: number; quoteNextSeq: number; doNextSeq: number;
-}>(config: T, ownPrefix: string, userSet: boolean): T {
+}>(config: T, ownPrefix: string, userSet: boolean, nameDerived?: string): T {
   const own = (ownPrefix || '').trim().toUpperCase();
+  // R6: a prefix that only came from the company NAME (an old auto-fill) is replaced by the company's saved prefix.
+  const staleName = (cur: string) => Boolean(!userSet && nameDerived && own && own !== nameDerived.toUpperCase() && cur.toUpperCase() === nameDerived.toUpperCase());
   const fix = (v: string, demoDefault: string) => {
     const cur = (v || '').trim();
     if (!cur) return own;
     if (!userSet && cur.toUpperCase() === demoDefault) return own;
+    if (staleName(cur)) return own;
     return v;
   };
   const doOwn = own ? `${own}DO` : '';
   const curDo = (config.doPrefix || '').trim();
-  const nextDo = !curDo || (!userSet && curDo.toUpperCase() === DEMO_PREFIX_DEFAULTS.doc) ? doOwn : config.doPrefix;
+  const nextDo = !curDo || (!userSet && curDo.toUpperCase() === DEMO_PREFIX_DEFAULTS.doc) || (nameDerived && staleName(curDo.replace(/DO$/i, ''))) ? doOwn : config.doPrefix;
   const resetSeq = (cur: number, demoStart: number) => (!userSet && cur === demoStart ? 1 : cur);
   return {
     ...config,
@@ -66,6 +69,65 @@ export function normalizeNumberingForNewCompany<T extends {
     quoteNextSeq: resetSeq(config.quoteNextSeq, DEMO_SEQ_DEFAULTS.quote),
     doNextSeq: resetSeq(config.doNextSeq, DEMO_SEQ_DEFAULTS.doc),
   };
+}
+
+const RESERVED_FOR_DEMO = ['MAPS', 'MAPSDO', 'LANDO'];
+
+/**
+ * R6: the prefix the company SAVED in Settings (invoice, quote, HBL or document prefix), never one made from its name.
+ * When several differ, the one that is not the old name-derived value wins. '' when nothing usable is saved.
+ */
+export function pickSavedCompanyPrefix(
+  config: { invoicePrefix?: string; quotePrefix?: string; hblPrefix?: string; docPrefix?: string },
+  nameDerived = '',
+  allowReserved = false
+): string {
+  const clean = (v?: string) => String(v || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const cands = [config.invoicePrefix, config.quotePrefix, config.hblPrefix, config.docPrefix]
+    .map(clean)
+    .filter(v => v && (allowReserved || !RESERVED_FOR_DEMO.includes(v)));
+  const derived = clean(nameDerived);
+  return cands.find(v => v !== derived) || cands[0] || '';
+}
+
+/** The company base ("MT") of a Delivery Order prefix such as "MTDO"; a prefix that is only "DO" gives ''. */
+export function stripDoSuffix(doPrefix?: string): string {
+  const v = String(doPrefix || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return v.endsWith('DO') && v.length > 3 ? v.slice(0, -2) : v === 'DO' ? '' : v;
+}
+
+export type TypedSeriesKind = 'DO' | 'QTN';
+
+/** R6: "MT/DO/26-27/0001", "MT/QTN/26-27/0001": one series per document type per financial year. */
+export function buildTypedSeriesNumber(kind: TypedSeriesKind, prefix: string, fy: string, seq: number): string {
+  const p = String(prefix || '').replace(/\/+$/, '');
+  return `${p ? `${p}/` : ''}${kind}/${fy}/${String(seq).padStart(4, '0')}`;
+}
+
+export function parseTypedSeriesNumber(num: string, kind: TypedSeriesKind): { prefix: string; fy: string; seq: number } | null {
+  const m = new RegExp(`^(.*?)/?${kind}/(\\d{2}-\\d{2})/(\\d{3,})$`, 'i').exec((num || '').trim());
+  if (!m) return null;
+  return { prefix: m[1], fy: m[2], seq: Number(m[3]) };
+}
+
+/** Next number of a typed series: the saved counter (only for the same FY), never lower than the highest used + 1. */
+export function nextTypedSeq(
+  usedNumbers: string[],
+  kind: TypedSeriesKind,
+  prefix: string,
+  fy: string,
+  counterSeq?: number,
+  counterFy?: string
+): number {
+  let max = 0;
+  const want = String(prefix || '').toUpperCase();
+  for (const n of usedNumbers || []) {
+    const p = parseTypedSeriesNumber(n, kind);
+    if (p && p.fy === fy && p.prefix.toUpperCase() === want) max = Math.max(max, p.seq);
+  }
+  const counterApplies = counterFy === undefined || counterFy === fy;
+  const fromCounter = counterApplies ? Math.max(1, Number(counterSeq) || 1) : 1;
+  return Math.max(fromCounter, max + 1);
 }
 
 /** True when this company still has no prefix of its own for one of the four series. */

@@ -9,6 +9,7 @@
  */
 import type { Sailing } from '../types';
 import { formatDocDate, parseManifestDate } from './manifestDocs';
+import { isImportJob } from './importRoute.ts';
 
 type Rec = Record<string, any>;
 
@@ -18,9 +19,16 @@ export function voyageKey(vessel?: string | null, voyage?: string | null): strin
   return `${norm(vessel)}|${norm(voyage)}`;
 }
 
+/** R4: only outbound (export) voyages: a voyage whose port of loading is outside India, or that belongs to an import job, is not listed. */
+const isForeignPort = (code?: string | null) => {
+  const c = String(code || '').trim().toUpperCase();
+  return c.length >= 2 && !c.startsWith('IN');
+};
+
 export function tdrVoyages(sailings: Sailing[], shipments: Rec[], hbls: Rec[]): Sailing[] {
-  const out: Sailing[] = [...(sailings || [])];
+  const out: Sailing[] = (sailings || []).filter(s => !isForeignPort(s.polCode));
   const known = new Set(out.map(s => voyageKey(s.vesselName, s.voyageNo)));
+  const importJobIds = new Set((shipments || []).filter(j => isImportJob(j)).map(j => j.id));
   const add = (j: Rec, vessel: string, voyage: string) => {
     const key = voyageKey(vessel, voyage);
     if (!vessel.trim() || !voyage.trim() || known.has(key)) return;
@@ -44,10 +52,13 @@ export function tdrVoyages(sailings: Sailing[], shipments: Rec[], hbls: Rec[]): 
     } as Sailing);
   };
   for (const s of shipments || []) {
-    if (s.status === 'cancelled' || s.deleted_at) continue;
+    if (s.status === 'cancelled' || s.deleted_at || isImportJob(s)) continue;
     add(s, s.vesselName || '', s.voyageNumber || '');
   }
-  for (const h of hbls || []) add(h, h.oceanVessel || '', h.voyageNo || '');
+  for (const h of hbls || []) {
+    if (importJobIds.has(h.shipmentId) || isForeignPort(h.polCode)) continue;
+    add(h, h.oceanVessel || '', h.voyageNo || '');
+  }
   return out;
 }
 

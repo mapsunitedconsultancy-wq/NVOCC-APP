@@ -1,4 +1,5 @@
 import { HBL, HblContainerItem, MBL, Party, Sailing, Shipment } from '../types';
+import { formatDateStandard } from './systemClock';
 import { getEquipmentSpec } from './equipmentMaster';
 import { validateISO6346 } from './validators';
 import { XlsxCell, XlsxSheetSpec, buildXlsxBytes, buildZipBlob, ZipEntry } from './xlsxExporter';
@@ -218,8 +219,10 @@ export function buildTdrXlsxSpec(
     { row: 1, col: 3, value: firmLegalName.toUpperCase(), style: 'bold' },
     { row: 2, col: 1, value: 'VSL/VOY :', style: 'bold' },
     { row: 2, col: 3, value: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`, style: 'bold' },
-    { row: 3, col: 1, value: 'SAILED', style: 'bold' },
-    { row: 3, col: 3, value: sailing.atd || sailing.etd, style: 'bold' },
+    { row: 3, col: 1, value: sailing.atd ? 'SAILED' : 'ETD', style: 'bold' },
+    { row: 3, col: 3, value: formatDateStandard(sailing.atd || sailing.etd), style: 'bold' },
+    { row: 4, col: 1, value: 'ROUTE', style: 'bold' },
+    { row: 4, col: 3, value: [sailing.polName || sailing.polCode, sailing.podName || sailing.podCode].filter(Boolean).join(' → ').toUpperCase(), style: 'bold' },
   ];
 
   const headers = [
@@ -271,7 +274,7 @@ export function buildTdrXlsxSpec(
   return {
     sheetName: 'ONBOARD LIST',
     cells,
-    merges: ['C1:L1', 'C2:L2', 'C3:L3'],
+    merges: ['C1:L1', 'C2:L2', 'C3:L3', 'C4:L4'],
     colWidths: {
       1: 8,
       2: 20,
@@ -407,6 +410,8 @@ export interface CargoManifestRow {
   unNumber: string;
   imdgClass: string;
   packingGroup: string;
+  /** R8: proper shipping name of the dangerous goods (blank for general cargo) */
+  properShippingName: string;
 }
 
 export function buildCargoManifestRows(
@@ -430,7 +435,7 @@ export function buildCargoManifestRows(
     );
     for (const d of dgMatches) coveredDg.add(`${d.hblNumber || ''}::${d.unNumber || ''}`);
     const dgTag = dgMatches
-      .map(d => `\n[HAZMAT: IMDG Class ${d.imdgClass || ''} · ${d.unNumber || ''}${d.packingGroup ? ` · PG ${d.packingGroup}` : ''}]`)
+      .map(d => `\n[HAZMAT: IMDG Class ${d.imdgClass || ''} · ${d.unNumber || ''}${d.packingGroup ? ` · PG ${d.packingGroup}` : ''}${d.properShippingName ? ` · ${d.properShippingName}` : ''}]`)
       .join('');
 
     for (const c of cntrs) {
@@ -441,7 +446,7 @@ export function buildCargoManifestRows(
       rows.push({
         blNumber: hbl.hblNumber,
         vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
-        polLocode: (hbl.polCode || sailing.polCode || 'INMUN').toUpperCase(),
+        polLocode: (hbl.polCode || sailing.polCode || '').toUpperCase(),
         podName: hbl.portOfDischarge.toUpperCase(),
         fpodName: (hbl.fpodName || hbl.placeOfDelivery || hbl.portOfDischarge).toUpperCase(),
         containerNo: c.containerNumber,
@@ -451,14 +456,15 @@ export function buildCargoManifestRows(
         grossWeightKg: Number(c.grossWeightKg || hbl.grossWeightKg || 0),
         hsCode: (hbl.hsCodes && hbl.hsCodes.length > 0 ? hbl.hsCodes.join(', ') : ''),
         cargoDescriptionBlock: baseDesc + (overrides[overrideKey] ? '' : dgTag),
-        usesOfProduct: hbl.usesOfProduct || 'COMMERCIAL USE',
-        usedInIndustry: hbl.usedInIndustry || '-',
+        usesOfProduct: hbl.usesOfProduct || '',
+        usedInIndustry: hbl.usedInIndustry || '',
         shipperBlock: [hbl.shipperName, sanitizeShipperForAgent(hbl.shipperAddress)].filter(Boolean).join('\n').trim(),
         consigneeBlock: resolveConsigneeBlock(hbl, parties),
         notifyBlock: hbl.notifyPartyText.trim(),
         unNumber: dgMatches.map(d => d.unNumber || '').filter(Boolean).join(', '),
         imdgClass: dgMatches.map(d => d.imdgClass || '').filter(Boolean).join(', '),
         packingGroup: dgMatches.map(d => d.packingGroup || '').filter(Boolean).join(', '),
+        properShippingName: dgMatches.map(d => d.properShippingName || '').filter(Boolean).join(', '),
       });
     }
   }
@@ -473,24 +479,25 @@ export function buildCargoManifestRows(
     rows.push({
       blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
       vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
-      polLocode: (sailing.polCode || 'INMUN').toUpperCase(),
+      polLocode: (sailing.polCode || '').toUpperCase(),
       podName: (sailing.podName || sailing.podCode || '').toUpperCase(),
       fpodName: (sailing.podName || sailing.podCode || '').toUpperCase(),
-      containerNo: (dg.containerNumber || 'CONTAINER TBA').toUpperCase(),
+      containerNo: (dg.containerNumber || '').toUpperCase(),
       containerSize: spec.tradeShorthand,
       sealNumber: '',
-      packageCountAndType: dg.packageType || 'HAZARDOUS PACKAGES',
+      packageCountAndType: dg.packageType || '',
       grossWeightKg: Number(dg.grossWeightKg || 0),
       hsCode: '',
       cargoDescriptionBlock: `[HAZMAT: IMDG Class ${dg.imdgClass} · ${dg.unNumber}${dg.packingGroup ? ` · PG ${dg.packingGroup}` : ''}]\n${dg.properShippingName}`,
-      usesOfProduct: 'INDUSTRIAL CHEMICAL / HAZMAT',
-      usedInIndustry: 'HAZARDOUS CARGO',
-      shipperBlock: dg.shipmentId || dg.hblNumber || 'DG BOOKING',
-      consigneeBlock: 'LINK TO CONSIGNEE IN HBL',
+      usesOfProduct: '',
+      usedInIndustry: '',
+      shipperBlock: '',
+      consigneeBlock: '',
       notifyBlock: '',
       unNumber: dg.unNumber || '',
       imdgClass: dg.imdgClass || '',
       packingGroup: dg.packingGroup || '',
+      properShippingName: dg.properShippingName || '',
     });
   }
 
@@ -507,7 +514,7 @@ export function buildCargoManifestRows(
       rows.push({
         blNumber: mbl.mblNumber,
         vslVoy: `${sVsl} -${sVoy}`,
-        polLocode: (sailing.polCode || 'INMUN').toUpperCase(),
+        polLocode: (sailing.polCode || '').toUpperCase(),
         podName: (mbl.pod || sailing.podName || '').toUpperCase(),
         fpodName: (mbl.pod || sailing.podName || '').toUpperCase(),
         containerNo: cNo,
@@ -525,6 +532,7 @@ export function buildCargoManifestRows(
         unNumber: '',
         imdgClass: '',
         packingGroup: '',
+        properShippingName: '',
       });
     }
   }
@@ -578,6 +586,12 @@ export function buildCargoManifestXlsxSpec(
   const rows = buildCargoManifestRows(sailing, hbls, overrides, dgItems as any, parties, extra);
   const cells: XlsxCell[] = [
     { row: 2, col: 6, value: 'CARGO MANIFEST', style: 'title' },
+    { row: 4, col: 2, value: 'Vessel / Voyage', style: 'bold' },
+    { row: 4, col: 3, value: `${sailing.vesselName.toUpperCase()} - ${sailing.voyageNo.toUpperCase()}`, style: 'bold' },
+    { row: 4, col: 5, value: 'Port of Loading', style: 'bold' },
+    { row: 4, col: 6, value: (sailing.polName || sailing.polCode || '').toUpperCase(), style: 'bold' },
+    { row: 4, col: 8, value: sailing.atd ? 'Sailed' : 'ETD', style: 'bold' },
+    { row: 4, col: 9, value: formatDateStandard(sailing.atd || sailing.etd), style: 'bold' },
     { row: 5, col: 2, value: 'Slot Operator', style: 'bold' },
     { row: 5, col: 3, value: (sailing.slotOperatorName || 'DIRECT CARRIER').toUpperCase(), style: 'bold' }
   ];
@@ -602,7 +616,8 @@ export function buildCargoManifestXlsxSpec(
     'Notify Party Name & Address',
     'UN Number',
     'IMDG Class',
-    'Packing Group'
+    'Packing Group',
+    'Proper Shipping Name'
   ];
   headers.forEach((h, i) => cells.push({ row: 6, col: 2 + i, value: h, style: 'header' }));
 
@@ -628,9 +643,19 @@ export function buildCargoManifestXlsxSpec(
       { row: rowIdx, col: 18, value: r.notifyBlock, style: 'wrap' },
       { row: rowIdx, col: 19, value: r.unNumber, style: 'default' },
       { row: rowIdx, col: 20, value: r.imdgClass, style: 'default' },
-      { row: rowIdx, col: 21, value: r.packingGroup, style: 'default' }
+      { row: rowIdx, col: 21, value: r.packingGroup, style: 'default' },
+      { row: rowIdx, col: 22, value: r.properShippingName, style: 'default' }
     );
   });
+
+  // Totals row: containers and gross weight
+  const totalRowIdx = 7 + rows.length;
+  const boxes = new Set(rows.map(r => r.containerNo).filter(Boolean)).size;
+  cells.push(
+    { row: totalRowIdx, col: 2, value: 'TOTAL', style: 'total' },
+    { row: totalRowIdx, col: 3, value: `${boxes} CONTAINER${boxes === 1 ? '' : 'S'}`, style: 'total' },
+    { row: totalRowIdx, col: 11, value: Number(rows.reduce((t, r) => t + (Number(r.grossWeightKg) || 0), 0).toFixed(3)), isNumber: true, style: 'total' }
+  );
 
   return {
     sheetName: 'CARGO MANIFEST',
@@ -656,7 +681,8 @@ export function buildCargoManifestXlsxSpec(
       18: 38,
       19: 12,
       20: 12,
-      21: 12
+      21: 12,
+      22: 32
     }
   };
 }

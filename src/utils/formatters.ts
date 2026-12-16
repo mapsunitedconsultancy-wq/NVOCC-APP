@@ -7,6 +7,13 @@ export function formatINR(amount: number): string {
   });
 }
 
+/** "₹ 1,18,000.00": rupee sign, Indian grouping and two decimals (for printed money columns). */
+export function formatINRFull(amount: number): string {
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '—';
+  return '₹ ' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
 export function formatUSD(amount: number): string {
   if (isNaN(amount)) return '$0';
   return '$' + amount.toLocaleString('en-US', {

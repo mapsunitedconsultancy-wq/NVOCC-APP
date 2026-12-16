@@ -1,4 +1,5 @@
 import { EquipmentType } from '../types';
+import { ISO_LIMITS } from '../lib/vgmCalc';
 
 export interface EquipmentSpec {
   isoCode: string;
@@ -15,7 +16,7 @@ export interface EquipmentSpec {
   description: string;
 }
 
-export const EQUIPMENT_MASTER: EquipmentSpec[] = [
+const RAW_EQUIPMENT_MASTER: EquipmentSpec[] = [
   {
     isoCode: '22G1',
     type: "20'GP",
@@ -185,6 +186,13 @@ export const EQUIPMENT_MASTER: EquipmentSpec[] = [
     description: "40' Bulk ISO Liquid / Gas Tank (ISO 42T1)"
   }
 ];
+
+// Round 11c fix 3 (L3): tare / payload / gross are read from the one ISO table the VGM uses (lib/vgmCalc),
+// so the equipment list, the DG screen and the VGM calculation always agree.
+export const EQUIPMENT_MASTER: EquipmentSpec[] = RAW_EQUIPMENT_MASTER.map(spec => {
+  const iso = ISO_LIMITS[spec.isoCode];
+  return iso ? { ...spec, tareKg: iso.tareKg, maxPayloadKg: iso.maxPayloadKg, maxGrossKg: iso.maxGrossKg } : spec;
+});
 
 const ALIAS_MAP: Record<string, EquipmentType> = {
   "20'GP": "20'GP",

@@ -61,9 +61,9 @@ export function isFutureSailedDate(sailed?: string | null, now: Date = new Date(
 /** What the save of an EGM sailed date should say, or null when it is fine. */
 export function sailedDateProblem(sailed?: string | null, now: Date = new Date()): string | null {
   const raw = String(sailed || '').trim();
-  if (!raw) return 'Enter the date the vessel sailed (DD-MM-YYYY).';
+  if (!raw) return 'Enter the date the vessel sailed (DD-MMM-YYYY, e.g. 09-Dec-2026).';
   const d = parseManifestDate(raw);
-  if (!d) return 'The sailed date is not a valid date. Use DD-MM-YYYY.';
+  if (!d) return 'The sailed date is not a valid date. Use DD-MMM-YYYY, e.g. 09-Dec-2026.';
   if (isFutureSailedDate(raw, now)) return 'The sailed date cannot be in the future. Enter it once the vessel has actually sailed (ATD).';
   return null;
 }
@@ -249,9 +249,9 @@ export function checkIec(iec?: string | null): IecResult {
 
 const normCntr = (c?: string) => String(c || '').replace(/\s+/g, '').toUpperCase();
 
-/** A VGM counts as accepted when the carrier has acknowledged it (VERMAS accepted). */
-export function isVgmAccepted(status?: string): boolean {
-  return status === 'Acknowledged';
+/** A VGM counts as accepted for EGM Box 11 when it is Verified or later (Submitted, Acknowledged, or accepted by the terminal). */
+export function isVgmAccepted(status?: string, terminalAcceptedAt?: string): boolean {
+  return status === 'Acknowledged' || status === 'Verified' || status === 'Submitted to Line' || Boolean(terminalAcceptedAt);
 }
 
 export interface VgmCoverage {
@@ -263,13 +263,13 @@ export interface VgmCoverage {
 
 export function vgmCoverage(
   containerNumbers: Array<string | undefined>,
-  declarations: Array<{ containerNumber: string; status?: string }>
+  declarations: Array<{ containerNumber: string; status?: string; terminalAcceptedAt?: string }>
 ): VgmCoverage {
   const wanted = Array.from(new Set(containerNumbers.map(normCntr).filter(Boolean)));
   const accepted: string[] = [];
   const missing: string[] = [];
   for (const c of wanted) {
-    const ok = declarations.some(d => normCntr(d.containerNumber) === c && isVgmAccepted(d.status));
+    const ok = declarations.some(d => normCntr(d.containerNumber) === c && isVgmAccepted(d.status, d.terminalAcceptedAt));
     (ok ? accepted : missing).push(c);
   }
   return { total: wanted.length, allAccepted: wanted.length > 0 && missing.length === 0, accepted, missing };
@@ -294,13 +294,16 @@ export function isReservedDemoPrefix(prefix?: string | null): boolean {
  * - Any other company: ONLY its own document-prefix setting; never MAPS / LANDO; '' when not set yet.
  */
 export function resolveDocPrefix(
-  cfg: { docPrefix?: string; hblPrefix?: string } | null | undefined,
+  cfg: { docPrefix?: string; hblPrefix?: string; invoicePrefix?: string; quotePrefix?: string } | null | undefined,
   isDemoCompany: boolean
 ): string {
-  const own = String(cfg?.docPrefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (isDemoCompany) return own || String(cfg?.hblPrefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'MAPS';
-  if (!own || isReservedDemoPrefix(own)) return '';
-  return own;
+  const clean = (v?: string) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const own = clean(cfg?.docPrefix);
+  if (isDemoCompany) return own || clean(cfg?.hblPrefix) || 'MAPS';
+  if (own && !isReservedDemoPrefix(own)) return own;
+  // P6: the company saved one prefix in Settings (invoice, quote or HBL series): the IGM, EGM and VGM numbers use it too
+  const saved = [cfg?.invoicePrefix, cfg?.quotePrefix, cfg?.hblPrefix].map(clean).find(v => v && !isReservedDemoPrefix(v));
+  return saved || '';
 }
 
 /** Suggestion shown when a company has no prefix yet: the first letters of its name (never a reserved demo prefix). */
@@ -327,13 +330,21 @@ export function cleanDocPrefixInput(raw: string | null | undefined, isDemoCompan
 }
 
 /**
- * Round 11c: the prefix used on job numbers and marks. A company uses its own document prefix, then the
- * letters suggested from its name, then "JOB". Only the demo company may use MAPS.
+ * Round 11c / R6: the prefix used on job numbers and marks. A company uses its own saved document prefix, then its
+ * saved invoice / quote / HBL prefix. It is NEVER made from the company name; "JOB" until a prefix is saved.
+ * Only the demo company may use MAPS.
  */
 export function resolveJobPrefix(
-  cfg: { docPrefix?: string; hblPrefix?: string } | null | undefined,
+  cfg: { docPrefix?: string; hblPrefix?: string; invoicePrefix?: string; quotePrefix?: string } | null | undefined,
   isDemoCompany: boolean,
-  companyName?: string | null
+  _companyName?: string | null
 ): string {
-  return resolveDocPrefix(cfg, isDemoCompany) || suggestDocPrefix(companyName) || 'JOB';
+  const own = resolveDocPrefix(cfg, isDemoCompany);
+  if (own) return own;
+  if (isDemoCompany) return 'MAPS';
+  for (const v of [cfg?.invoicePrefix, cfg?.quotePrefix, cfg?.hblPrefix]) {
+    const c = String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    if (c && !isReservedDemoPrefix(c)) return c;
+  }
+  return 'JOB';
 }

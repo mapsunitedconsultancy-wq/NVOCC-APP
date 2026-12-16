@@ -1,3 +1,4 @@
+import { VoyageBlockers } from '../../components/common/VoyageBlockers';
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildTdrRows, buildTdrXlsxSpec, validateTdrExport } from '../../utils/sailingGenerators';
@@ -154,15 +155,7 @@ export const TdrPage: React.FC = () => {
 
       {/* Pre-Export Validation Box (Part D-3) */}
       {!validation.isValid ? (
-        <div className="p-3.5 rounded-xl bg-rose-950/60 border border-rose-700 text-rose-200 space-y-1">
-          <div className="font-bold flex items-center gap-2">
-            <AlertTriangle className="w-4 h-4 text-rose-400" />
-            <span>TDR Export Blocked — {validation.errors.length} Pre-Export Validation Offender(s):</span>
-          </div>
-          <ul className="list-disc pl-5 text-[11px] font-mono">
-            {validation.errors.map((err, i) => <li key={i}>{err}</li>)}
-          </ul>
-        </div>
+        <VoyageBlockers title="TDR Export Blocked" errors={validation.errors} hbls={linkedHbls} />
       ) : (
         <div className="p-2.5 rounded-xl bg-emerald-950/40 border border-emerald-800/70 text-emerald-300 flex flex-wrap items-center justify-between gap-2">
           <span className="flex items-center gap-2 font-semibold">

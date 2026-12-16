@@ -46,6 +46,9 @@ import {
   FileCheck
 } from 'lucide-react';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { PortSelect } from '../../components/common/PortSelect';
+import { Modal } from '../../components/common/Modal';
+import type { PortEntry } from '../../lib/portList';
 import jsPDF from 'jspdf';
 
 interface ShipmentDetailProps {
@@ -86,6 +89,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   
   // Note state
   const [newNote, setNewNote] = useState('');
+
+  // R22: edit the route (POL / POD / place of delivery) after booking; the change is written to the audit log
+  const [routeEdit, setRouteEdit] = useState<null | { pol: PortEntry | null; pod: PortEntry | null; polText: string; podText: string; delivery: string }>(null);
   
   // Timeline add state
   const [newEventTitle, setNewEventTitle] = useState('');
@@ -228,9 +234,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (newStatus === 'delivered' && shipment.eta) {
       const etaDate = parseStandardDate(shipment.eta);
       if (etaDate && !isNaN(etaDate.getTime()) && daysBetween(today, etaDate) > 1) {
-        const msg = `Lifecycle Transition Blocked (T-27): Shipment ${shipment.id} has future ETA (${shipment.eta}). Cannot mark DELIVERED before vessel arrival.`;
+        const msg = `Lifecycle Transition Blocked (T-27): Shipment ${shipment.id} has future ETA (${formatDateStandard(shipment.eta)}). Cannot mark DELIVERED before vessel arrival.`;
         setLeoAlert(msg);
-        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark DELIVERED while ETA (${shipment.eta}) is in the future.`);
+        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark DELIVERED while ETA (${formatDateStandard(shipment.eta)}) is in the future.`);
         return;
       }
     }
@@ -263,7 +269,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (shipment.atd) {
       const atdObj = parseStandardDate(shipment.atd);
       if (!isNaN(leoObj.getTime()) && !isNaN(atdObj.getTime()) && daysBetween(leoObj, atdObj) < 0) {
-        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${leoDateVal}) cannot be after vessel ATD (${shipment.atd}).`);
+        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${formatDateStandard(leoDateVal)}) cannot be after vessel ATD (${formatDateStandard(shipment.atd)}).`);
         return;
       }
     }
@@ -400,8 +406,69 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     setWaMessage('');
   };
 
+  const saveRouteEdit = () => {
+    if (!routeEdit) return;
+    const imp = shipment.jobType === 'Import';
+    const before = imp
+      ? `POL ${shipment.originPortName || shipment.originPortCode || '—'} → POD ${shipment.podName || shipment.podCode || '—'} → ${shipment.placeOfDelivery || '—'}`
+      : `POL ${shipment.polName || shipment.polCode || '—'} → POD ${shipment.podName || shipment.podCode || '—'} → ${shipment.placeOfDelivery || '—'}`;
+    const updates: Partial<Shipment> = {};
+    if (routeEdit.pol) {
+      const label = `${routeEdit.pol.name}, ${routeEdit.pol.country}`;
+      if (imp) Object.assign(updates, { originPortCode: routeEdit.pol.code || routeEdit.pol.id, originPortName: label, polCode: routeEdit.pol.code || routeEdit.pol.id, polName: label });
+      else Object.assign(updates, { polCode: routeEdit.pol.code || routeEdit.pol.id, polName: label });
+    }
+    if (routeEdit.pod) {
+      Object.assign(updates, { podCode: routeEdit.pod.code || routeEdit.pod.id, podName: `${routeEdit.pod.name}, ${routeEdit.pod.country}` });
+    }
+    if (routeEdit.delivery.trim() !== (shipment.placeOfDelivery || '')) updates.placeOfDelivery = routeEdit.delivery.trim();
+    if (Object.keys(updates).length === 0) { setRouteEdit(null); return; }
+    updateShipment(shipment.id, updates);
+    const after = `POL ${(updates as any).polName || (updates as any).originPortName || (imp ? shipment.originPortName : shipment.polName) || '—'} → POD ${(updates as any).podName || shipment.podName || '—'} → ${updates.placeOfDelivery ?? shipment.placeOfDelivery ?? '—'}`;
+    addAuditLog('Edited Job Route', 'Shipments', shipment.id, `${currentUser?.name || 'User'} changed the route of ${shipment.referenceNo || shipment.id}.`, before, after);
+    showToast('success', 'Route Updated', 'The job route was changed and logged in the audit log.');
+    setRouteEdit(null);
+  };
+
   return (
     <div className="space-y-4">
+      {routeEdit && (
+        <Modal isOpen onClose={() => setRouteEdit(null)} title="Edit route" subtitle={shipment.referenceNo || shipment.id} maxWidth="md">
+          <div className="space-y-3 text-xs">
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Port of Loading (POL)</label>
+              <PortSelect
+                value={routeEdit.pol ? (routeEdit.pol.code || routeEdit.pol.id) : routeEdit.polText}
+                onChange={p => setRouteEdit(prev => prev ? { ...prev, pol: p } : prev)}
+                kinds={['Seaport']}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Port of Discharge (POD)</label>
+              <PortSelect
+                value={routeEdit.pod ? (routeEdit.pod.code || routeEdit.pod.id) : routeEdit.podText}
+                onChange={p => setRouteEdit(prev => prev ? { ...prev, pod: p } : prev)}
+                kinds={['Seaport']}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Place of Delivery</label>
+              <input
+                type="text"
+                value={routeEdit.delivery}
+                onChange={e => setRouteEdit(prev => prev ? { ...prev, delivery: e.target.value } : prev)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button type="button" onClick={() => setRouteEdit(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">Cancel</button>
+              <button type="button" onClick={saveRouteEdit} className="px-4 py-1.5 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">Save route</button>
+            </div>
+          </div>
+        </Modal>
+      )}
       {/* Top Header & Breadcrumb */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
@@ -612,7 +679,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {voyageFlags.arrivalNotUpdated && (
               <div className="flex items-center gap-1.5 text-rose-200 font-semibold">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span>Arrival not updated: voyage ETA ({shipment.eta}) has passed but no arrival is recorded on this job.</span>
+                <span>Arrival not updated: voyage ETA ({formatDateStandard(shipment.eta)}) has passed but no arrival is recorded on this job.</span>
               </div>
             )}
             {cutoffErrs.map(err => (
@@ -755,8 +822,24 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
           {/* Route Block */}
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
-            <span className="font-bold text-[#E88B2A] uppercase tracking-wider block text-[11px] pb-1 border-b border-[#1C2D4A]">
-              Routing & Port Details
+            <span className="font-bold text-[#E88B2A] uppercase tracking-wider text-[11px] pb-1 border-b border-[#1C2D4A] flex items-center justify-between">
+              <span>Routing & Port Details</span>
+              <button
+                type="button"
+                onClick={() => {
+                  const imp = shipment.jobType === 'Import';
+                  setRouteEdit({
+                    pol: null,
+                    pod: null,
+                    polText: imp ? (shipment.originPortCode || shipment.originPortName || '') : (shipment.polCode || shipment.polName || ''),
+                    podText: shipment.podCode || shipment.podName || '',
+                    delivery: shipment.placeOfDelivery || '',
+                  });
+                }}
+                className="px-2 py-0.5 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] normal-case font-semibold text-[10px]"
+              >
+                Edit route
+              </button>
             </span>
             <div className="space-y-2">
               <div>
@@ -808,11 +891,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </div>
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">ETD {polLabel}:</span>
-                <span className="text-emerald-400 font-bold">{shipment.etd}</span>
+                <span className="text-emerald-400 font-bold">{formatDateStandard(shipment.etd)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">ETA {podLabel}:</span>
-                <span className="text-sky-400 font-bold">{shipment.eta}</span>
+                <span className="text-sky-400 font-bold">{formatDateStandard(shipment.eta)}</span>
               </div>
               {/* Round 11c fix 2 (Part 1.7): export cutoffs do not apply to import jobs. */}
               {!isImport && (
@@ -823,11 +906,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">SI Cutoff:</span>
-                    <span>{shipment.siCutoff}</span>
+                    <span>{formatDateStandard(shipment.siCutoff)}</span>
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">VGM Cutoff:</span>
-                    <span>{shipment.vgmCutoff}</span>
+                    <span>{formatDateStandard(shipment.vgmCutoff)}</span>
                   </div>
                 </div>
               )}

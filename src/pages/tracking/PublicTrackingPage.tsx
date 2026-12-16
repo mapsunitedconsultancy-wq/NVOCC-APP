@@ -5,6 +5,7 @@ import { StatusPill } from '../../components/common/StatusPill';
 import { deriveTrackingStatus, formatEtaDisplay } from '../../lib/time';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
+import { formatDateStandard } from '../../utils/systemClock';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -165,7 +166,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
                 <p className="text-base font-bold text-[#F4EFE6] mt-0.5">{getPortDisplayName(route.polName, route.polCode)}</p>
               )}
               <p className="text-xs text-[#A8A299]">
-                {shipment.atd ? `Sailed (ATD): ${shipment.atd}` : `Scheduled ETD: ${shipment.etd || '—'}`}
+                {shipment.atd ? `Sailed (ATD): ${formatDateStandard(shipment.atd)}` : `Scheduled ETD: ${formatDateStandard(shipment.etd) || '—'}`}
               </p>
             </div>
             <div>

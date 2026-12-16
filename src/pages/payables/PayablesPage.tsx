@@ -338,7 +338,7 @@ export const PayablesPage: React.FC = () => {
                     <tr key={b.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3">
                         <span className="font-bold text-[#E88B2A] block">{b.billNumber}</span>
-                        <span className="text-[10px] text-[#A8A299] font-sans">Due: {b.dueDate}</span>
+                        <span className="text-[10px] text-[#A8A299] font-sans">Due: {formatDateStandard(b.dueDate)}</span>
                       </td>
                       <td className="p-3 font-sans">
                         <span className="font-bold text-[#F4EFE6] block">{b.vendorName}</span>

@@ -7,7 +7,7 @@ import { checkVoyage, getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { PortSelect } from '../../components/common/PortSelect';
 import { findPort } from '../../lib/portList';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
-import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
+import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { daysBetween, getToday } from '../../lib/time';
 import {
   Ship,
@@ -300,13 +300,13 @@ export const SailingHubPage: React.FC = () => {
               {/* Cutoffs & ETA Tracking */}
               <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 p-2.5 bg-[#16263F] rounded-xl border border-[#26395A] font-mono text-[10px]">
                 <div><span className="text-[#A8A299] font-sans block">DOC Cutoff</span><strong className="text-[#F4EFE6]">{s.docCutoff}</strong></div>
-                <div><span className="text-[#A8A299] font-sans block">VGM Cutoff</span><strong className="text-[#F4EFE6]">{s.vgmCutoff}</strong></div>
+                <div><span className="text-[#A8A299] font-sans block">VGM Cutoff</span><strong className="text-[#F4EFE6]">{formatDateStandard(s.vgmCutoff)}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">CY Gate-In</span><strong className="text-[#F4EFE6]">{s.cyCutoff}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">ETD / ATD</span><strong className="text-emerald-400">{s.atd || s.etd}</strong></div>
                 <div className="flex items-center justify-between gap-1">
                   <div>
                     <span className="text-[#A8A299] font-sans block">POD ETA</span>
-                    <strong className="text-sky-400">{s.eta}</strong>
+                    <strong className="text-sky-400">{formatDateStandard(s.eta)}</strong>
                   </div>
                   <button
                     type="button"

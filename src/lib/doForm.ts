@@ -161,19 +161,21 @@ export interface DoPrintView {
   depositText: string;
 }
 
-const inr = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
+const inr = (n: number) => `₹ ${Math.round(n).toLocaleString('en-IN')}`;
 
 export function buildDoPrintView(data: any): DoPrintView {
   const d = data || {};
   const consigneeName = String(d.consigneeName || '').trim();
+  // R10: the typed CFS name and address print as entered; a blank part is simply left out (never "THE MANAGER, , MUNDRA")
   const cfsParts = String(d.cfsName || '').split(',').map((s: string) => s.trim()).filter(Boolean);
+  const cfsAddress = String(d.cfsAddress || '').trim();
   const containers: DoContainerRow[] = (Array.isArray(d.containers) ? d.containers : []).filter((c: any) => String(c?.containerNumber || '').trim() || String(c?.sealNumber || '').trim());
   const validTill = String(d.validTillDate || '').trim() || String(containers[0]?.doValidTill || '').trim();
   const deposit = Number(d.securityDepositINR) || 0;
   return {
     deliverTo: deliverToLine(d.deliverToParty, consigneeName),
     cfsLine1: cfsParts[0] || '',
-    cfsLine2: cfsParts.slice(1).join(', ') || String(d.dischargePort || ''),
+    cfsLine2: [cfsParts.slice(1).join(', '), cfsAddress].filter(Boolean).join(', ') || (cfsParts.length > 0 ? String(d.dischargePort || '').trim() : ''),
     containers,
     validTill,
     hsCode: String(d.hsCode || '').trim(),

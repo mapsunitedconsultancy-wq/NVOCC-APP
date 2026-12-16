@@ -239,12 +239,12 @@ test('A6: audit sentence names the admin, the role with a/an, the NEW user and t
 
 // ── A7. DO form ────────────────────────────────────────────────────────────────────────────
 test('A7: the DO number hint is the company\'s own; LANDO is demo only', () => {
-  assert.equal(doJobs.doNumberHint({ doPrefix: 'ACM', doNextSeq: 7 }, true), 'ACM7');
-  assert.equal(doJobs.doNumberHint({}, true), 'DO1');
+  assert.match(doJobs.doNumberHint({ doPrefix: 'ACM', doNextSeq: 7 }, true), /^ACM\/DO\/\d{2}-\d{2}\/0007$/);
+  assert.match(doJobs.doNumberHint({}, true), /^DO\/\d{2}-\d{2}\/0001$/);
   assert.doesNotMatch(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3 }, true), /LANDO|MAPS/, 'a new company never shows LANDO, even if it was inherited into its settings');
-  assert.equal(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3 }, true), 'DO3');
+  assert.match(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3 }, true), /^DO\/\d{2}-\d{2}\/0003$/);
   assert.match(doJobs.doNumberHint({}, false), /LANDO/, 'the demo company keeps its sample');
-  assert.equal(doJobs.buildDoNumber({ doPrefix: 'ACM', doNextSeq: 7 }, true), 'ACM7');
+  assert.match(doJobs.buildDoNumber({ doPrefix: 'ACM', doNextSeq: 7 }, true), /^ACM\/DO\/\d{2}-\d{2}\/0007$/);
 });
 
 test('A7: the job picker lists import jobs only', () => {
@@ -255,7 +255,7 @@ test('A7: the job picker lists import jobs only', () => {
   assert.deepEqual(doJobs.listImportJobs(jobs).map(j => j.id), ['1', '5']);
   const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
   assert.match(modal, /listImportJobs\(shipments\)/);
-  assert.match(modal, /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)\)/);
+  assert.match(modal, /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)/);
   assert.doesNotMatch(modal, /placeholder="LANDO/);
 });
 
@@ -352,6 +352,7 @@ test('B2: a 31,400 kg VGM on a 40\'HC is accepted; the container\'s own record v
 const sampleHbl = (over: any = {}) => ({
   id: 'h1', hblNumber: 'ACM-HBL-001', shipmentId: 's1', shipperName: 'Shipper A', cargoDescription: 'Towels',
   grossWeightKg: 31400, oceanVessel: 'MSC JADE', voyageNo: '437W',
+  shippingBills: [{ sbNo: '7612345', sbDate: '01-Dec-2026', leoDate: '05-Dec-2026' }],
   containers: [{ containerNumber: 'MSKU2345619', sealNumber: 'KL789412', sizeType: "40'HC" }],
   ...over,
 });
@@ -379,6 +380,19 @@ test('B3: a line is not VALIDATED while shipper, consignee, container, seal or c
     assert.ok(l.missing.includes(field), `${name} reported as missing`);
   }
   assert.deepEqual(egm.missingLineFields({}).sort(), ['cargo', 'consignee', 'container', 'seal', 'shipper']);
+});
+
+test('R16: a line with no Shipping Bill or LEO is "Pending SB/LEO", never VALIDATED; the CHA record counts', () => {
+  const noSb = egm.resolveEgmLine('ACM-HBL-001', undefined, src({ hbls: [sampleHbl({ shippingBills: [] })] }));
+  assert.equal(noSb.validated, false);
+  assert.equal(noSb.pendingSbLeo, true);
+  assert.deepEqual(noSb.missing, [], 'nothing else is missing');
+  const viaCha = egm.resolveEgmLine('ACM-HBL-001', undefined, src({
+    hbls: [sampleHbl({ shippingBills: [] })],
+    chaJobs: [{ direction: 'Export', shipmentId: 's1', hblNumber: 'ACM-HBL-001', shippingBillNumber: '7612345', leoDate: '05-Dec-2026', currentStage: 'LEO' }],
+  }));
+  assert.equal(viaCha.validated, true);
+  assert.equal(viaCha.sbNumber, '7612345');
 });
 
 test('B3: builder and print show the same weight for the same line (31,400 on both, never 27,500 / an average)', () => {
@@ -723,7 +737,9 @@ test('B12: VGM Box 4 IMO, Box 6 named VGM officer, Box 9 DG approval no. and val
   assert.equal(known.dgApprovalNo, 'VGM/GJ/2024/0817');
   assert.equal(known.dgApprovalValidTill, '31-Aug-2027');
   const onRecord = pm.buildVgmPrintModel({ containerNumber: 'X', vgmOfficerName: 'Record Person' }, ctx({ firm: firm({ vgmOfficerName: 'Firm Person' }) }));
-  assert.equal(onRecord.officerName, 'Record Person', 'the record wins over the company default');
+  assert.equal(onRecord.officerName, 'Firm Person', 'P7: the authorised officer comes from Settings first');
+  const onlyRecord = pm.buildVgmPrintModel({ containerNumber: 'X', vgmOfficerName: 'Record Person' }, ctx());
+  assert.equal(onlyRecord.officerName, 'Record Person', 'with nothing in Settings the typed name still prints');
   const vgmSrc = read('../components/common/prints/VgmPrint.tsx');
   assert.match(vgmSrc, /m\.imoNumber/);
   assert.match(vgmSrc, /m\.officerName/);

@@ -60,10 +60,12 @@ import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
-import { buildDoNumber } from '../lib/doJobPicker';
+import { buildDoNumber, resolveDoSeriesBase } from '../lib/doJobPicker';
+import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../lib/igmLine';
+import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
-import { isReservedDemoPrefix } from '../lib/manifestDocs';
-import { buildSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
+import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
+import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -233,6 +235,8 @@ interface AppContextType {
   switchUserRole: (role: UserRole) => void;
   canSwitchRoles: boolean;
   users: User[];
+  /** R28: re-read Settings > Users from the company users table. */
+  refreshRoster: () => Promise<void>;
   addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
   updateUser: (id: string, updates: Partial<User>) => void;
   /** Super Admin: create a real login (server-side) linked to this same company, then reveal the password once. */
@@ -300,7 +304,7 @@ interface AppContextType {
 
   // Data & Mutators
   shipments: Shipment[];
-  addShipment: (shipment: Shipment) => void;
+  addShipment: (shipment: Shipment, options?: { silent?: boolean }) => void;
   updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => void;
   deleteShipment: (id: string) => void;
   togglePinShipment: (id: string) => void;
@@ -596,16 +600,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           parsed.role === 'operations' || parsed.role === 'finance' || parsed.role === 'sales' || parsed.role === 'customer' || parsed.role === 'super_admin'
             ? parsed.role
             : 'super_admin';
-        const personalName = /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test((parsed.name || '').trim());
         const fallbackRoleUser = MOCK_USERS.find(u => u.role === normalizedRole) || MOCK_USERS[0];
         return {
           ...fallbackRoleUser,
           ...parsed,
           role: normalizedRole,
-          name: personalName || parsed.name === 'Shipping Company Owner' ? fallbackRoleUser.name : (parsed.name || fallbackRoleUser.name),
+          name: parsed.name === 'Shipping Company Owner' ? fallbackRoleUser.name : (parsed.name || fallbackRoleUser.name),
           title: (!parsed.title || parsed.title === 'Shipping Company Owner') ? fallbackRoleUser.title : parsed.title,
           department: (!parsed.department || parsed.department === 'Executive Ownership') ? fallbackRoleUser.department : parsed.department,
-          avatar: personalName || parsed.avatar === 'OW' ? fallbackRoleUser.avatar : (parsed.avatar || fallbackRoleUser.avatar),
+          avatar: parsed.avatar === 'OW' ? fallbackRoleUser.avatar : (parsed.avatar || fallbackRoleUser.avatar),
         };
       } catch {
         // fallback
@@ -1957,7 +1960,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
     if (doItem.shipmentId) {
       setShipments(prev => prev.map(sh => sh.id === doItem.shipmentId
-        ? { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString() }
+        // R20: issuing the DO moves an import job on from "booked" (cargo is at the destination, DO issued)
+        ? { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString(),
+            ...(sh.status !== 'delivered' && sh.status !== 'cancelled' ? { status: 'destination_cfs' as const, statusLabel: 'DO Issued' } : {}) }
         : sh));
     }
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
@@ -1968,7 +1973,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
     if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
+    // R27: delivery cannot be marked before the vessel's ETA
+    if (existing && updates.status === 'Delivered' && existing.status !== 'Delivered') {
+      const job = shipments.find(sh => sh.id === existing.shipmentId);
+      const eta = parseManifestDate(job?.eta || existing.arrivalDate);
+      const today = getSystemDate();
+      if (eta && eta.getTime() > new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) {
+        showToast('error', 'Cannot Mark Delivered Yet', `The vessel is due on ${formatDateStandard(eta)}. Cargo can be marked delivered on or after the arrival date.`);
+        return false;
+      }
+    }
     setDeliveryOrders(prev => prev.map(d => d.id === id || d.doNumber === id ? { ...d, ...updates } : d));
+    // R20: marking the DO delivered moves the job to Delivered (dashboard card and DSR read the job status)
+    if (existing && updates.status === 'Delivered' && existing.shipmentId) {
+      setShipments(prev => prev.map(sh => sh.id === existing.shipmentId ? { ...sh, status: 'delivered' as const, statusLabel: 'Delivered' } : sh));
+      addAuditLog('Marked Delivered', 'Delivery Order', existing.doNumber, `Delivery Order ${existing.doNumber} marked delivered; job ${existing.shipmentId} is now Delivered.`);
+    }
     showToast('info', `DO Updated`, 'Delivery Order updated.');
     return true;
   };
@@ -1995,7 +2015,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (target && target.direction !== 'Import' && (newStage === 'GATE-IN' || newStage === 'LEO/LOADED')) {
       const hasOverride = /\[VGM OVERRIDE:\s*\S+/i.test(notes || '');
       const hasAckVgm = vgmDeclarations.some(v => {
-        if (v.status !== 'Acknowledged') return false;
+        if (!(v.status === 'Acknowledged' || Boolean((v as any).terminalAcceptedAt))) return false;
         const cntrMatch = v.containerNumber.trim().toUpperCase() === target.containerNumber.trim().toUpperCase();
         const shipMatch = !target.shipmentId || v.shipmentId === target.shipmentId;
         return cntrMatch && shipMatch;
@@ -2075,7 +2095,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Invalid Container ISO 6346', iso.message);
       return;
     }
-    const dup = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
+    const dup = findActiveContainerConflicts(cleanNo, containerData.shipmentId, shipments, mbls);
     if (dup.hasConflict) {
       showToast('error', 'Duplicate Active Container', dup.message);
       return;
@@ -2306,7 +2326,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Actions
   // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
-  const addShipment = (shipment: Shipment) => {
+  const addShipment = (shipment: Shipment, options?: { silent?: boolean }) => {
     const sealCheck = findSealConflicts(shipment.containers || [], shipment.id, shipments);
     if (sealCheck.hasConflict) {
       showToast('error', 'Duplicate Seal Number', sealCheck.message);
@@ -2355,7 +2375,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setShipments(prev => [enrichedShipment, ...prev]);
     addAuditLog('Created Booking', 'Shipments', shipment.id, `${shipment.shipperName} · ${shipment.polCode} → ${shipment.podCode} (${shipment.containers.length} ctr)`);
-    showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved without invented customs/vault records or auto-invoicing.');
+    if (!options?.silent) showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved.');
   };
 
   const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => {
@@ -2373,7 +2393,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const filing = vgmDeclarations.find(
           v => v.containerNumber.trim().toUpperCase() === c.containerNumber.trim().toUpperCase() && (!v.shipmentId || v.shipmentId === id)
         );
-        return !filing || filing.status !== 'Acknowledged';
+        return !filing || !(filing.status === 'Acknowledged' || Boolean((filing as any).terminalAcceptedAt));
       });
       if (missingVgm.length > 0 && !options?.vgmOverrideReason?.trim()) {
         const missingList = missingVgm.map(c => c.containerNumber).join(', ');
@@ -2746,53 +2766,43 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => {
-    const targetInvoice = invoices.find(inv => inv.id === invoiceId);
-    if (targetInvoice) {
-      const result = executePaymentReceivedChain(targetInvoice, amount, mode, ref, currentUser.name);
-      setInvoices(prev => prev.map(inv => inv.id === invoiceId ? {
-        ...inv,
-        ...result.updatedInvoice,
-        receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
-        receiptUtr: meta?.receiptUtr || ref,
-        receiptBank: meta?.receiptBank || 'HDFC Bank',
-        receiptMode: mode,
-        tdsDeductedINR: meta?.tdsDeductedINR || 0,
-      } : inv));
-      setCommunications(prev => [result.thankYouMessage, ...prev]);
-      appendAuditItem(result.auditLog);
-      showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}.`);
-    } else {
-      setInvoices(prev => prev.map(inv => {
-        if (inv.id === invoiceId) {
-          const prevStatus = inv.status;
-          const prevBal = inv.balanceDue;
-          const newPaid = (inv.amountPaid || 0) + amount;
-          const newBal = Math.max(0, inv.grandTotal - newPaid);
-          const newStatus = newBal === 0 ? 'Paid' : 'Partially Paid';
-          addAuditLog(
-            'Payment Recorded',
-            'Invoicing',
-            inv.invoiceNumber || invoiceId,
-            `Payment of ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref})`,
-            `status: ${prevStatus} | balanceDue: ${prevBal}`,
-            `status: ${newStatus} | balanceDue: ${newBal}`
-          );
-          return {
-            ...inv,
-            amountPaid: newPaid,
-            balanceDue: newBal,
-            status: newStatus,
-            receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
-            receiptUtr: meta?.receiptUtr || ref,
-            receiptBank: meta?.receiptBank || 'HDFC Bank',
-            receiptMode: mode,
-            tdsDeductedINR: meta?.tdsDeductedINR || 0,
-          };
-        }
-        return inv;
-      }));
-      showToast('success', `Payment Recorded`, `₹${amount.toLocaleString('en-IN')} applied against ${invoiceId}`);
+    const target = invoices.find(inv => inv.id === invoiceId);
+    if (!target) return;
+    const tds = Math.max(0, Number(meta?.tdsDeductedINR) || 0);
+    const cash = Number(amount) || 0;
+    if (!(cash > 0) && !(tds > 0)) {
+      showToast('error', 'Amount Needed', 'Enter the amount received (or the TDS amount) to record.');
+      return;
     }
+    // R14: a payment can never be larger than what is open; nothing is allowed to vanish
+    const open = Math.max(0, Number(target.balanceDue ?? (target.grandTotal - (target.amountPaid || 0))) || 0);
+    if (cash + tds > open + 0.005) {
+      showToast('error', 'Amount Above Open Balance', `₹${(cash + tds).toLocaleString('en-IN', { maximumFractionDigits: 2 })} is more than the open balance of ₹${open.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. Enter the balance or less.`);
+      return;
+    }
+    const result = executePaymentReceivedChain(target, cash, mode, ref, currentUser.name);
+    const newPaid = (target.amountPaid || 0) + cash;
+    const totalTds = (target.tdsDeductedINR || 0) + tds;
+    const newBal = Math.max(0, Math.round((target.grandTotal - newPaid - totalTds) * 100) / 100);
+    const newStatus = newBal <= 0.005 ? 'Paid' : 'Partially Paid';
+    setInvoices(prev => prev.map(inv => inv.id === invoiceId ? {
+      ...inv,
+      ...result.updatedInvoice,
+      amountPaid: newPaid,
+      tdsDeductedINR: totalTds,
+      balanceDue: newBal,
+      status: newStatus as any,
+      receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
+      receiptUtr: meta?.receiptUtr || ref,
+      receiptBank: meta?.receiptBank || inv.receiptBank || '',
+      receiptMode: mode,
+    } : inv));
+    setCommunications(prev => [result.thankYouMessage, ...prev]);
+    appendAuditItem({
+      ...result.auditLog,
+      details: `Applied payment of ₹${cash.toLocaleString('en-IN')} via ${mode}${tds > 0 ? ` and TDS of ₹${tds.toLocaleString('en-IN')}` : ''} on ${meta?.receiptDate || formatDateStandard(getSystemDate())}. Open balance now ₹${newBal.toLocaleString('en-IN')}.`,
+    });
+    showToast('success', `Payment Recorded`, `₹${cash.toLocaleString('en-IN')}${tds > 0 ? ` + TDS ₹${tds.toLocaleString('en-IN')}` : ''} applied against ${target.invoiceNumber || invoiceId}.`);
   };
 
   const cancelInvoice = (invoiceId: string, reason: string) => {
@@ -3235,7 +3245,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch {}
     }
 
-    addAuditLog('Archived Party', 'CRM', target.code, `Soft-deleted party ${target.name} (deleted_at=${deletedAt})`);
+    addAuditLog('Archived Party', 'CRM', target.code, `Archived party ${target.name} on ${deletedAt.slice(0, 10)}`);
     showToast('warning', 'Party Archived', `${target.name} moved to Archived Parties.`);
     return { success: true, linkedShipments: [] };
   };
@@ -3371,6 +3381,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const local = localStorage.getItem('maps_igm_records');
     return local ? JSON.parse(local) : seed(MOCK_IGM_RECORDS);
   });
+
+  // R15: a saved import job is listed in the IGM automatically (once); removing the line later keeps it removed
+  useEffect(() => {
+    let listed: Set<string>;
+    try { listed = new Set<string>(JSON.parse(localStorage.getItem('maps_igm_autolisted') || '[]')); } catch { listed = new Set<string>(); }
+    const todo = jobsMissingFromIgm(shipments as any[], hbls as any[], igmRecords, listed);
+    if (todo.length === 0) return;
+    const fresh: IgmRecord[] = [];
+    for (const job of todo as any[]) {
+      const line = igmLineFromJob(job, hbls as any[]);
+      const matched = evaluateIgmConsignmentMatch({ mblNumber: line.mblNumber, hblNumber: line.hblNumber, containerNumber: line.containerNumber }, mbls, hbls as any[]).matched;
+      fresh.push({ ...buildIgmRecordFromLine(line, { id: `igm-job-${job.id}`, lineMatched: matched }), sourceJobId: job.id });
+      listed.add(job.id);
+    }
+    try { localStorage.setItem('maps_igm_autolisted', JSON.stringify([...listed])); } catch {}
+    setIgmRecords(prev => [...fresh, ...prev]);
+    addAuditLog('Listed import job(s) in IGM', 'IGM', fresh[0].vesselVoyage || fresh[0].id, `${fresh.length} import job(s) added to the IGM list automatically.`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shipments, hbls, igmRecords]);
 
   const addIgmRecord = (record: IgmRecord) => {
     if (blockBadContainers(record, 'Import manifest')) return;
@@ -4373,7 +4402,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // A new company never starts on the MAPS / LANDO demo defaults. Its prefix comes from its own name/code,
     // or stays blank (the app asks for it the first time a number is needed). Existing companies keep what they saved.
     if (NEW_TENANT) {
-      const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
+      const nameDerived = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
       let saved: Partial<DocumentNumberingConfig> = {};
       try {
         const local = localStorage.getItem('maps_numbering_config');
@@ -4384,7 +4413,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hblNextSeq: 1, invoiceNextSeq: 1, cnNextSeq: 1, quoteNextSeq: 1, doNextSeq: 1,
         ...saved,
       };
-      return normalizeNumberingForNewCompany(base, own, readPrefixUserSet());
+      // R6: the company prefix is the one saved in Settings; it is never made from the company name
+      return normalizeNumberingForNewCompany(base, pickSavedCompanyPrefix(base, nameDerived), readPrefixUserSet(), nameDerived);
     }
     try {
       const local = localStorage.getItem('maps_numbering_config');
@@ -4397,9 +4427,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // from the company's own name. A prefix the user typed in Settings is never replaced.
   useEffect(() => {
     if (!NEW_TENANT) return;
-    const own = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
+    const nameDerived = derivePrefixFromName(firmDetails.tradeName || firmDetails.legalName);
     setNumberingConfig(prev => {
-      const next = normalizeNumberingForNewCompany(prev, own, readPrefixUserSet());
+      const next = normalizeNumberingForNewCompany(prev, pickSavedCompanyPrefix(prev, nameDerived), readPrefixUserSet(), nameDerived);
       return JSON.stringify(next) === JSON.stringify(prev) ? prev : next;
     });
   }, [firmDetails.tradeName, firmDetails.legalName]);
@@ -4438,7 +4468,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const ensureNumberingPrefix = (): boolean => {
     if (!NEW_TENANT) return true;
     if (!numberingPrefixMissing(effectiveNumberingConfig())) return true;
-    const suggestion = derivePrefixFromName(firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName);
+    // R6: no suggestion made from the company name; the person types the prefix they want
+    const suggestion = '';
     let typed = '';
     try {
       typed = cleanTypedPrefix(
@@ -4514,14 +4545,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return buildSeriesNumber(prefix, fy, seq, isCn);
     }
     if (docType === 'QUOTE') {
-      const seq = cfg.quoteNextSeq;
-      const prefix = cfg.quotePrefix.replace(/\/+$/, '') || 'DOC';
-      setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
-      return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
+      if (!NEW_TENANT) {
+        const seq = cfg.quoteNextSeq;
+        const prefix = cfg.quotePrefix.replace(/\/+$/, '') || 'DOC';
+        setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
+        return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
+      }
+      // R6: one quotation series per financial year, MT/QTN/26-27/0001 (prefix saved in Settings, never from the name)
+      const prefix = (cfg.quotePrefix || '').replace(/\/+$/, '').trim() || pickSavedCompanyPrefix(cfg);
+      const seq = nextTypedSeq(salesQuotations.map(q => q.quoteNumber), 'QTN', prefix, fy, cfg.quoteNextSeq, cfg.quoteSeqFy);
+      setNumberingConfig(prev => ({ ...prev, quoteNextSeq: seq + 1, quoteSeqFy: fy }));
+      return buildTypedSeriesNumber('QTN', prefix, fy, seq);
     }
-    const seq = cfg.doNextSeq;
-    setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
-    return buildDoNumber(cfg, NEW_TENANT, seq);
+    if (!NEW_TENANT) {
+      const seq = cfg.doNextSeq;
+      setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
+      return buildDoNumber(cfg, false, seq);
+    }
+    // R6: one DO series per financial year, MT/DO/26-27/0001
+    const doBase = resolveDoSeriesBase(cfg);
+    const doSeq = nextTypedSeq(deliveryOrders.map(d => d.doNumber), 'DO', doBase, fy, cfg.doNextSeq, cfg.doSeqFy);
+    setNumberingConfig(prev => ({ ...prev, doNextSeq: doSeq + 1, doSeqFy: fy }));
+    return buildDoNumber(cfg, true, doSeq, { fy });
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -4599,6 +4644,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return changed ? next : prev;
     });
   }, [sailings]);
+
+  // R21: a vessel / voyage typed on a booking or job is listed in the Sailing Hub (once); a sailing deleted later stays deleted
+  useEffect(() => {
+    const normV = (v?: string) => String(v || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    const normY = (v?: string) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    let listed: Set<string>;
+    try { listed = new Set<string>(JSON.parse(localStorage.getItem('maps_sailing_autolisted') || '[]')); } catch { listed = new Set<string>(); }
+    const have = new Set(sailings.map(sl => `${normV(sl.vesselName)}|${normY(sl.voyageNo)}`));
+    const fresh: Sailing[] = [];
+    for (const j of shipments as any[]) {
+      if (j.deleted_at || j.status === 'cancelled') continue;
+      const key = `${normV(j.vesselName)}|${normY(j.voyageNumber)}`;
+      if (!normV(j.vesselName) || !normY(j.voyageNumber) || have.has(key) || listed.has(key)) continue;
+      have.add(key);
+      listed.add(key);
+      fresh.push({
+        id: `sail-job-${normY(j.vesselName).slice(0, 12)}-${normY(j.voyageNumber)}`,
+        vesselName: String(j.vesselName).trim(),
+        voyageNo: String(j.voyageNumber).trim(),
+        carrierName: String(j.carrierName || '').trim(),
+        slotOperatorName: '',
+        polCode: String(j.polCode || j.originPortCode || '').trim(),
+        polName: String(j.polName || j.originPortName || '').trim(),
+        podCode: String(j.podCode || '').trim(),
+        podName: String(j.podName || '').trim(),
+        etd: String(j.etd || '').trim(),
+        eta: String(j.eta || '').trim(),
+        docCutoff: String(j.docCutoff || '').trim(),
+        vgmCutoff: String(j.vgmCutoff || '').trim(),
+        cyCutoff: String(j.cyCutoff || '').trim(),
+        customsCutoff: '',
+        status: 'OPEN',
+        hblIds: [],
+      });
+    }
+    if (fresh.length === 0) return;
+    try { localStorage.setItem('maps_sailing_autolisted', JSON.stringify([...listed])); } catch {}
+    setSailings(prev => [...fresh, ...prev]);
+    addAuditLog('Listed job voyage(s) in Sailing Hub', 'Sailing Hub', fresh[0].id, `${fresh.length} voyage(s) from bookings / jobs added to the Sailing Hub.`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shipments, sailings]);
 
   const addSailing = (s: Sailing) => {
     const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
@@ -4684,7 +4770,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         direction: 'Outbound',
         status: 'Sent',
         subject: `Import Arrival Notice — B/L ${target.hblNumber} (${target.vesselName}/${target.voyageNo})`,
-        body: `Dear ${target.consigneeName}, your cargo under B/L ${target.hblNumber} arriving on ${target.vesselName} (ETA ${target.eta}) at ${target.podName} / ${target.cfsName}. Payable for DO: ₹${target.totalPayableINR.toLocaleString('en-IN')}. Free days expire ${target.freeDaysExpiryDate}.`
+        body: `Dear ${target.consigneeName}, your cargo under B/L ${target.hblNumber} arriving on ${target.vesselName} (ETA ${formatDateStandard(target.eta)}) at ${target.podName} / ${target.cfsName}. Payable for DO: ₹${target.totalPayableINR.toLocaleString('en-IN')}. Free days expire ${formatDateStandard(target.freeDaysExpiryDate)}.`
       });
       addAuditLog(`Dispatched Arrival Notice (${channel})`, 'Arrival Notice', target.hblNumber, `Sent to ${recipient} by ${currentUser.name} at ${sentAt}`);
       showToast('success', `Arrival Notice Sent via ${channel}`, `Logged dispatch to ${recipient} at ${sentAt}.`);
@@ -5056,6 +5142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         viewParam,
         setViewParam,
         shipments,
+        refreshRoster: () => loadRosterRef.current(),
         addShipment,
         updateShipment,
         deleteShipment,
