@@ -192,12 +192,12 @@ export const TERMS_TEMPLATES: Array<{ label: string; paymentTerms: string; body:
   {
     label: 'Standard · 14-day validity · 15 days credit',
     paymentTerms: '15 Days Credit from B/L Date',
-    body: '1. Quote valid for 14 days from Issue Date; subject to equipment availability and carrier GRI.\n2. Standard Credit: 15 Days from Bill of Lading sailing date.\n3. Free Days at POD strictly per carrier line confirmation; excess detention/demurrage at actuals.\n4. Marine Insurance excluded unless explicitly contracted in writing.\n5. Late payment beyond credit term attracts 18% p.a. interest; cancellation after gate-in billed at actuals.',
+    body: '1. Quote valid for 14 days from Issue Date; subject to equipment availability and carrier GRI.\n2. Standard Credit: 15 Days from Bill of Lading sailing date.\n3. Detention / demurrage beyond the free time stated on this quotation is charged at actuals.\n4. Marine Insurance excluded unless explicitly contracted in writing.\n5. Late payment beyond the credit term may attract interest as agreed in writing; cancellation after gate-in billed at actuals.',
   },
   {
     label: 'LC-backed Shipment · Bank Presentation',
     paymentTerms: '100% Against Confirmed Irrevocable L/C',
-    body: '1. Freight & Origin Charges payable strictly prior to HBL release or against confirmed L/C negotiation.\n2. Switch/B/L amendment charges USD 75 per revision post SI cutoff.\n3. Standard 14 days combined free time at POD subject to L/C issuing bank endorsement.\n4. Quote subject to space protection and seasonal PSS.',
+    body: '1. Freight & Origin Charges payable strictly prior to HBL release or against confirmed L/C negotiation.\n2. Switch/B/L amendment charges USD 75 per revision post SI cutoff.\n3. Free time at POD as stated on this quotation, subject to L/C issuing bank endorsement.\n4. Quote subject to space protection and seasonal PSS.',
   },
   {
     label: 'Advance 100% · Cash Against B/L Release',

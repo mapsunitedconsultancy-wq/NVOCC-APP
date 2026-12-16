@@ -123,8 +123,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           packageCount: Math.round((shipment.packagesCount || demoSample(450, 0)) / shipment.containers.length),
           packageDescription: (shipment.packageType || demoSample('WOODEN CRATES', '')).toUpperCase(),
           grossWeightKg: gross,
-          netWeightKg: Math.round(gross * 0.96),
-          volumeCbm: spec.nominalCbm > 0 ? Number((spec.nominalCbm * 0.85).toFixed(1)) : demoSample(58.4, 0),
+          // Net weight and volume come from the job; never worked out as a share of gross or of the box size
+          netWeightKg: Number(c.cargoWeight) > 0 ? Number(c.cargoWeight) : (Number(shipment.netWeight) > 0 ? Math.round(Number(shipment.netWeight) / shipment.containers.length) : 0),
+          volumeCbm: Number(shipment.volumeCbm) > 0 ? Number((Number(shipment.volumeCbm) / shipment.containers.length).toFixed(1)) : demoSample(58.4, 0),
           vgmKg: gross + spec.tareKg,
           vgmMethod: 'Method 1'
         };
@@ -262,7 +263,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               packageCount: Math.round((selected.packagesCount || demoSample(450, 0)) / selected.containers.length),
               packageDescription: (selected.packageType || 'PACKAGES').toUpperCase(),
               grossWeightKg: gross,
-              netWeightKg: Math.round(gross * 0.96),
+              netWeightKg: Number(c.cargoWeight) > 0 ? Number(c.cargoWeight) : (Number(selected.netWeight) > 0 ? Math.round(Number(selected.netWeight) / selected.containers.length) : 0),
               volumeCbm: Number((selected.volumeCbm / selected.containers.length).toFixed(1)) || demoSample(50, 0),
               vgmKg: gross + spec.tareKg,
               vgmMethod: 'Method 1'

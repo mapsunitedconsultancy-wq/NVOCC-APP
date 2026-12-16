@@ -1,4 +1,4 @@
-import { cleanCountryName, ratingText } from '../../lib/partyForm';
+import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -10,7 +10,7 @@ import { validateGSTIN, validatePAN, validateIEC, findPartyGstinIssues } from '.
 import { Modal } from '../../components/common/Modal';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, setActivePrintDoc } = useApp();
+  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, vendorBills, setActivePrintDoc } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -217,6 +217,7 @@ export const PartyMasterPage: React.FC = () => {
             inv.billToPartyId === detailParty.id ||
             inv.billToPartyName.toLowerCase() === detailParty.name.toLowerCase()
         );
+        const detailBlockReason = partyArchiveBlockReason(partyLinkCounts(detailParty, linkedShipments, invoices, vendorBills));
         const totalBilledINR = linkedInvoices.reduce((s, inv) => s + (inv.grandTotal || 0), 0);
         const outstandingINR = linkedInvoices.reduce((s, inv) => s + (inv.balanceDue || 0), 0);
 
@@ -324,7 +325,10 @@ export const PartyMasterPage: React.FC = () => {
                 ) : (
                   <button
                     onClick={() => setPartyToDelete(detailParty)}
-                    className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-rose-950/70 text-rose-300 border border-[#26395A] font-semibold flex items-center gap-1.5"
+                    disabled={Boolean(detailBlockReason)}
+                    data-archive-disabled={detailBlockReason ? 'true' : undefined}
+                    title={detailBlockReason || 'Archive this party'}
+                    className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-rose-950/70 text-rose-300 border border-[#26395A] font-semibold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#16263F]"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     Archive Party
@@ -782,6 +786,7 @@ export const PartyMasterPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredParties.map(party => {
             const linkedShipments = getLinkedShipmentsForParty(party);
+            const cardBlockReason = partyArchiveBlockReason(partyLinkCounts(party, linkedShipments, invoices, vendorBills));
             return (
               <div
                 key={party.id}
@@ -827,12 +832,15 @@ export const PartyMasterPage: React.FC = () => {
                       {!party.deleted_at ? (
                         <button
                           type="button"
+                          disabled={Boolean(cardBlockReason)}
+                          data-archive-disabled={cardBlockReason ? 'true' : undefined}
                           onClick={e => {
                             e.stopPropagation();
+                            if (cardBlockReason) return;
                             setPartyToDelete(party);
                           }}
-                          className="p-1.5 rounded-lg bg-[#16263F] hover:bg-rose-950/70 text-[#A8A299] hover:text-rose-300 border border-[#26395A] hover:border-rose-800/70 transition-colors"
-                          title={linkedShipments.length > 0 ? `Cannot delete: ${linkedShipments.length} linked shipment(s)` : 'Archive / Soft-delete Party'}
+                          className="p-1.5 rounded-lg bg-[#16263F] hover:bg-rose-950/70 text-[#A8A299] hover:text-rose-300 border border-[#26395A] hover:border-rose-800/70 transition-colors disabled:opacity-40 disabled:cursor-not-allowed disabled:hover:bg-[#16263F] disabled:hover:text-[#A8A299]"
+                          title={cardBlockReason || 'Archive / Soft-delete Party'}
                         >
                           <Trash2 className="w-3.5 h-3.5" />
                         </button>

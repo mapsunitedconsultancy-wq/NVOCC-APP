@@ -12,7 +12,8 @@ import {
   CornerDownLeft,
   X
 } from 'lucide-react';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, getShipmentStatusBadge } from '../../utils/formatters';
+import { isInvoiceOverdue } from '../../lib/invoiceOverdue';
 import { canAccessModule } from '../../utils/rbac';
 
 interface GlobalSearchModalProps {
@@ -69,22 +70,22 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
   shipments.forEach(s => {
     const match =
       !q ||
-      s.id.toLowerCase().includes(q) ||
-      s.shipperName.toLowerCase().includes(q) ||
-      s.consigneeName.toLowerCase().includes(q) ||
-      s.vesselName.toLowerCase().includes(q) ||
-      s.polName.toLowerCase().includes(q) ||
-      s.podName.toLowerCase().includes(q) ||
-      s.containers.some(c => c.containerNumber.toLowerCase().includes(q)) ||
+      (s.id || '').toLowerCase().includes(q) ||
+      (s.shipperName || '').toLowerCase().includes(q) ||
+      (s.consigneeName || '').toLowerCase().includes(q) ||
+      (s.vesselName || '').toLowerCase().includes(q) ||
+      (s.polName || '').toLowerCase().includes(q) ||
+      (s.podName || '').toLowerCase().includes(q) ||
+      (s.containers || []).some(c => (c.containerNumber || '').toLowerCase().includes(q)) ||
       (s.hblNo && s.hblNo.toLowerCase().includes(q));
 
     if (match) {
       allItems.push({
         id: `shipment-${s.id}`,
         title: `${s.id} • ${s.shipperName}`,
-        subtitle: `${s.polCode} → ${s.podCode} • ${s.vesselName} • ${s.containers[0]?.containerNumber || 'Container'}`,
+        subtitle: `${s.polCode} → ${s.podCode} • ${s.vesselName || 'Vessel not set'} • ${s.containers?.[0]?.containerNumber || 'No container yet'}`,
         category: 'shipment',
-        badge: s.statusLabel,
+        badge: getShipmentStatusBadge(s.status).label,
         badgeColor: 'bg-[#E88B2A]/20 text-[#E88B2A] border-[#E88B2A]/40',
         route: { view: 'shipments', param: s.id }
       });
@@ -127,11 +128,12 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         title: `${inv.invoiceNumber} • ${inv.billToPartyName}`,
         subtitle: `Total: ${formatINR(inv.grandTotal)} • Balance: ${formatINR(inv.balanceDue)}`,
         category: 'invoice',
-        badge: inv.status,
+        // Same rule as the invoice register: an open invoice past its due date reads Overdue
+        badge: isInvoiceOverdue(inv) ? 'Overdue' : inv.status,
         badgeColor:
           inv.status === 'Paid'
             ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
-            : inv.status === 'Overdue'
+            : isInvoiceOverdue(inv) || inv.status === 'Overdue'
             ? 'bg-rose-950 text-rose-300 border-rose-800'
             : 'bg-amber-950 text-amber-300 border-amber-800',
         route: { view: 'invoicing', param: inv.id }
@@ -403,7 +405,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
             </span>
           </div>
           <span className="text-[#6E6A64]">
-            Universal Search • MAPS NVOCC Pro v2.5
+            Universal Search • v4.2
           </span>
         </div>
       </div>

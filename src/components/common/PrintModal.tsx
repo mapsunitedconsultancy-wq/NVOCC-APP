@@ -2975,15 +2975,21 @@ export const PrintModal: React.FC = () => {
                     <p className="text-zinc-700 mt-0.5">
                       <strong>Terms:</strong> {data.incoterm || 'CIF'} &bull; {data.serviceType || 'FCL'} ({data.serviceScope || 'CY-to-CY'})
                     </p>
-                    <p className="text-zinc-700">
-                      <strong>Carrier:</strong> {data.carrierName}{data.vesselName ? ` · ${data.vesselName} ${data.voyageNo || ''}` : ''}
-                    </p>
-                    {(data.etd || data.eta) && (
-                      <p className="font-mono text-[9.5px] text-zinc-600">
-                        ETD {data.etd || '—'} &rarr; ETA {data.eta || '—'} ({data.transitDays || 21}d)
+                    {/* The carrier is printed only when one was chosen on the quote */}
+                    {(data.carrierName || data.vesselName) && (
+                      <p className="text-zinc-700" data-quote-carrier>
+                        <strong>Carrier:</strong> {[data.carrierName, data.vesselName ? `${data.vesselName} ${data.voyageNo || ''}`.trim() : ''].filter(Boolean).join(' · ')}
                       </p>
                     )}
-                    <p className="text-emerald-800 font-semibold">Free Time at POD: {data.freeDaysPod ?? 14} Calendar Days</p>
+                    {(data.etd || data.eta) && (
+                      <p className="font-mono text-[9.5px] text-zinc-600">
+                        ETD {data.etd || '—'} &rarr; ETA {data.eta || '—'}{Number(data.transitDays) > 0 ? ` (${data.transitDays}d)` : ''}
+                      </p>
+                    )}
+                    {/* The one and only free-time line of the quote */}
+                    {Number(data.freeDaysPod) > 0 && (
+                      <p className="text-emerald-800 font-semibold" data-quote-free-time>Free Time at POD: {data.freeDaysPod} Calendar Days</p>
+                    )}
                   </div>
                 </div>
 
@@ -3125,7 +3131,7 @@ export const PrintModal: React.FC = () => {
                     CONSOLIDATED CARGO MANIFEST ({data.isDraft ? 'DRAFT' : 'ORIGINAL'})
                   </h2>
                   <p className="text-[10px] text-zinc-600 font-mono">
-                    Port of Loading: {data.portOfLoading || 'Mundra (INMUN)'} | Port of Discharge: {data.portOfDischarge || 'Hamburg (DEHAM)'}
+                    Port of Loading: {data.portOfLoading || '—'} | Port of Discharge: {data.portOfDischarge || '—'}
                   </p>
                 </div>
                 <div className="border border-zinc-300 rounded p-3 mb-3 text-[11px] grid grid-cols-3 gap-2 bg-zinc-50 font-mono">

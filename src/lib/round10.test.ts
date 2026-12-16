@@ -256,7 +256,7 @@ test('item 6: Pass All Gates / Mark Released / Mark Paid check the role on the m
   assert.match(modal, /if \(!requestDoGateOverride\('Gate 2 \(payment\)', gateRef\)\)/);
   assert.match(modal, /const passAllGates = \(\) => \{\s*if \(!requestDoGateOverride\('Both gates \(Pass All Gates\)', gateRef\)\)/);
   assert.match(modal, /disabled=\{!canWaiveGate\}/);
-  assert.match(read('../pages/settings/SettingsPage.tsx'), /Finance or Super Admin/);
+  assert.match(read('../lib/approvalRules.ts'), /Finance or Super Admin/);
 });
 
 test('follow-up: the wipe exists only for the demo company, on screen and in the data layer', () => {

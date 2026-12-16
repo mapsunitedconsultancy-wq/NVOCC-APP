@@ -1153,6 +1153,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                       <button
                         type="button"
                         onClick={() => {
+                          // The approver for a credit exception is Super Admin or Finance (Settings > Approval Chains)
+                          if (!['super_admin', 'finance'].includes(currentUser.role)) {
+                            showToast('error', 'Approval needed', 'Only a Super Admin or Finance user can grant a credit override. Ask one of them, or use 100% advance.');
+                            addAuditLog('Blocked Credit Override', 'Shipments', activeShipper.id, `${currentUser.name} (${currentUser.role}) tried to override the credit hold for ${activeShipper.name}. Blocked.`);
+                            return;
+                          }
                           setCreditResolution('OVERRIDE');
                           setStepError(null);
                           addAuditLog('Booking Credit Override', 'Shipments', activeShipper.id, `Credit override approved by ${currentUser.name} for ${activeShipper.name}`);

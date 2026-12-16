@@ -307,9 +307,11 @@ export function assembleCargoDescriptionBlock(
   }
 
   const grossKg = Number(cntr.grossWeightKg || hbl.grossWeightKg || 0);
-  const netKg = Number(cntr.netWeightKg || hbl.netWeightKg || Math.round(grossKg * 0.96));
-  const mt = (netKg / 1000).toFixed(3);
-  lines.push(`${mt} MT OF ${hbl.cargoDescription.split('\n')[0]}`);
+  // Net weight is only what the HBL / container records say: it is never worked out from gross
+  const netKg = Number(cntr.netWeightKg || hbl.netWeightKg || 0);
+  const goods = String(hbl.cargoDescription || '').split('\n')[0].trim();
+  if (netKg > 0) lines.push(`${(netKg / 1000).toFixed(3)} MT OF ${goods}`);
+  else if (goods) lines.push(goods);
 
   const firstBatch = hbl.batches?.[0];
   if (firstBatch?.packingSpec) {
@@ -345,7 +347,7 @@ export function assembleCargoDescriptionBlock(
     }
   }
 
-  lines.push(`NET WT: ${netKg} KGS    GROSS WT: ${grossKg} KGS`);
+  lines.push(`${netKg > 0 ? `NET WT: ${netKg} KGS    ` : ''}GROSS WT: ${grossKg} KGS`);
 
   const iecMatch = (hbl.shipperAddress || '').match(/IEC\s*:?\s*([A-Z0-9]{10})/i);
   if (iecMatch) {
@@ -353,6 +355,34 @@ export function assembleCargoDescriptionBlock(
   }
 
   return lines.join('\n');
+}
+
+/**
+ * The nine sections of the cargo description block, and which of them this container's block really has.
+ * The block text skips a section that has no data; this tells the screen which sections are missing.
+ */
+export const CARGO_BLOCK_SECTIONS = [
+  'Total packages', 'Net weight of goods', 'Packing', 'Batch / dates', 'HS code', 'Invoice', 'Shipping bill', 'Net & gross weight', 'IEC',
+] as const;
+
+export function cargoBlockSectionStatus(hbl: HBL, cntr: HblContainerItem): { present: string[]; missing: string[] } {
+  const net = Number(cntr.netWeightKg || hbl.netWeightKg || 0);
+  const first = hbl.batches?.[0];
+  const has: boolean[] = [
+    Boolean(cntr.packageCount ?? String(hbl.packageCountAndType || '').split(' ')[0]),
+    net > 0,
+    Boolean(first?.packingSpec),
+    Boolean(first?.batchNo || first?.mfgDate || first?.expiryDate),
+    Boolean(hbl.hsCodes && hbl.hsCodes.length > 0),
+    Boolean(hbl.commercialInvoices?.some(i => i.invoiceNo)),
+    Boolean(hbl.shippingBills?.some(b => b.sbNo)),
+    net > 0 && Number(cntr.grossWeightKg || hbl.grossWeightKg || 0) > 0,
+    Boolean((hbl.shipperAddress || '').match(/IEC\s*:?\s*([A-Z0-9]{10})/i)),
+  ];
+  return {
+    present: CARGO_BLOCK_SECTIONS.filter((_, i) => has[i]) as unknown as string[],
+    missing: CARGO_BLOCK_SECTIONS.filter((_, i) => !has[i]) as unknown as string[],
+  };
 }
 
 export interface CargoManifestRow {

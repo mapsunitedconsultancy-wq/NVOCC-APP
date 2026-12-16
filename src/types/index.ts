@@ -786,7 +786,7 @@ export interface CommunicationMessage {
   subject?: string;
   body: string;
   timestamp: string;
-  status: 'Sent' | 'Delivered' | 'Read' | 'Failed';
+  status: 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Not sent';
   attachments?: string[];
 }
 

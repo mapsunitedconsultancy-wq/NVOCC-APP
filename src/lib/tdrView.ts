@@ -1,0 +1,83 @@
+/**
+ * Round 11c (F10): the TDR / Onboard List screen.
+ *
+ *   - The voyage picker lists every voyage that has jobs: the saved sailings, plus any vessel / voyage that only
+ *     appears on a job or HBL (it is shown with the job's own ports and dates).
+ *   - "Send to Agent" goes to the overseas agent of the jobs on that voyage (Party Master e-mail). There is no
+ *     prefilled outside address: with no agent e-mail the field is blank and sending is disabled.
+ *   - Dates read DD-MMM-YYYY and container numbers are shown as 11 letters/digits, in one format.
+ */
+import type { Sailing } from '../types';
+import { formatDocDate, parseManifestDate } from './manifestDocs';
+
+type Rec = Record<string, any>;
+
+const norm = (v?: string | null) => String(v || '').trim().toUpperCase().replace(/\s+/g, ' ');
+
+export function voyageKey(vessel?: string | null, voyage?: string | null): string {
+  return `${norm(vessel)}|${norm(voyage)}`;
+}
+
+export function tdrVoyages(sailings: Sailing[], shipments: Rec[], hbls: Rec[]): Sailing[] {
+  const out: Sailing[] = [...(sailings || [])];
+  const known = new Set(out.map(s => voyageKey(s.vesselName, s.voyageNo)));
+  const add = (j: Rec, vessel: string, voyage: string) => {
+    const key = voyageKey(vessel, voyage);
+    if (!vessel.trim() || !voyage.trim() || known.has(key)) return;
+    known.add(key);
+    out.push({
+      id: `voyage:${key}`,
+      vesselName: vessel.trim(),
+      voyageNo: voyage.trim(),
+      carrierName: j.carrierName || '',
+      slotOperatorName: '',
+      polCode: j.polCode || '',
+      polName: j.polName || j.portOfLoading || '',
+      podCode: j.podCode || '',
+      podName: j.podName || j.portOfDischarge || '',
+      etd: j.etd || '',
+      atd: j.atd || undefined,
+      eta: j.eta || '',
+      docCutoff: '', vgmCutoff: '', cyCutoff: '', customsCutoff: '',
+      status: 'OPEN',
+      hblIds: [],
+    } as Sailing);
+  };
+  for (const s of shipments || []) {
+    if (s.status === 'cancelled' || s.deleted_at) continue;
+    add(s, s.vesselName || '', s.voyageNumber || '');
+  }
+  for (const h of hbls || []) add(h, h.oceanVessel || '', h.voyageNo || '');
+  return out;
+}
+
+const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+export const isEmail = (v?: string | null) => EMAIL.test(String(v || '').trim());
+
+/** The agent's e-mail for a voyage: the sailing's own, else the Party Master e-mail of the overseas agent on its jobs. */
+export function tdrAgentRecipient(
+  sailing: Pick<Sailing, 'vesselName' | 'voyageNo' | 'destinationAgentEmail' | 'destinationAgentName'> | undefined,
+  shipments: Rec[],
+  parties: Rec[]
+): { email: string; name: string } {
+  if (!sailing) return { email: '', name: '' };
+  if (isEmail(sailing.destinationAgentEmail)) {
+    return { email: String(sailing.destinationAgentEmail).trim(), name: sailing.destinationAgentName || '' };
+  }
+  const key = voyageKey(sailing.vesselName, sailing.voyageNo);
+  for (const s of shipments || []) {
+    if (voyageKey(s.vesselName, s.voyageNumber) !== key || s.status === 'cancelled') continue;
+    const party = (parties || []).find(p => !p.deleted_at && (p.id === s.agentId || (s.agentName && norm(p.name) === norm(s.agentName))));
+    if (party && isEmail(party.email)) return { email: String(party.email).trim(), name: party.name };
+  }
+  return { email: '', name: sailing.destinationAgentName || '' };
+}
+
+export function tdrDateText(raw?: string | null): string {
+  const d = parseManifestDate(raw);
+  return d ? formatDocDate(d) : String(raw || '').trim();
+}
+
+export function tdrContainerText(raw?: string | null): string {
+  return String(raw || '').replace(/[\s-]/g, '').toUpperCase();
+}

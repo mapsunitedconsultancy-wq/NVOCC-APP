@@ -1120,3 +1120,309 @@ test('E: the dashboard page has independent columns, one date format and no fake
   assert.match(page, /formatDashDate/);
   assert.doesNotMatch(page, /Real-time AIS|banking desk|Shipper Score|APSEZ \/ MICT|Renewal Queued/);
 });
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// PART F: FAKE OR STATIC CONTENT A CUSTOMER WOULD SEE
+// ════════════════════════════════════════════════════════════════════════════════════════════
+const alertsMod = await import('./alertsView.ts');
+const timelineMod = await import('./timelineView.ts');
+const integMod = await import('./integrationStatus.ts');
+const rulesMod = await import('./approvalRules.ts');
+const reconMod = await import('./mblReconView.ts');
+const tdrMod = await import('./tdrView.ts');
+const delMod = await import('./shipmentDelete.ts');
+const lclMod = await import('./lclShares.ts');
+const partyMod = await import('./partyForm.ts');
+const sailGen = await import('../utils/sailingGenerators.ts');
+
+const F_NOW = new Date(2026, 11, 16, 10, 0, 0);
+const F_TODAY = new Date(2026, 11, 16);
+
+test('F1: alerts are built from real records with stored times, and are empty when nothing qualifies', () => {
+  assert.deepEqual(alertsMod.buildAlerts({ shipments: [], invoices: [], auditLogs: [], now: F_NOW, today: F_TODAY }), []);
+
+  const alerts = alertsMod.buildAlerts({
+    shipments: [
+      { id: 'S1', status: 'booked', serviceType: 'FCL', tradeType: 'export', vesselName: 'VESSEL A', voyageNumber: '12W', cyCutoff: '16-Dec-2026 20:00', containers: [{ containerNumber: 'MSKU1234565' }] },
+      // imports never get cut-off alerts
+      { id: 'S2', status: 'in_transit', jobType: 'Import', cyCutoff: '16-Dec-2026 20:00' },
+    ],
+    invoices: [{ id: 'i1', invoiceNumber: 'INV-1', billToPartyName: 'Acme Ltd', dueDate: '01-Dec-2026', balanceDue: 5000, status: 'Issued', grandTotal: 5000 }],
+    auditLogs: [
+      { id: 'a1', action: 'Created HBL', entityId: 'HBL-1', details: 'Created HBL HBL-1', timestamp: '2026-12-16T09:30:00+05:30' },
+      { id: 'a2', action: 'Logged MBL', entityId: 'MBL-1', details: 'x', timestamp: '2026-12-15T09:30:00+05:30' },
+      { id: 'a3', action: 'Updated Shipment', entityId: 'S1', details: 'status booked -> loaded', timestamp: '2026-12-16T08:00:00+05:30' },
+      // too old: outside the 7 day window
+      { id: 'a4', action: 'Created HBL', entityId: 'HBL-0', details: 'old', timestamp: '2026-11-01T09:30:00+05:30' },
+      // not an alert
+      { id: 'a5', action: 'Viewed Dashboard', entityId: '-', details: 'x', timestamp: '2026-12-16T09:00:00+05:30' },
+    ],
+    now: F_NOW,
+    today: F_TODAY,
+  });
+  const titles = alerts.map(a => a.title).join(' | ');
+  assert.match(titles, /CY gate-in cut-off within 24 hours: S1/);
+  assert.match(titles, /Invoice overdue: Acme Ltd/);
+  assert.match(titles, /New HBL HBL-1/);
+  assert.match(titles, /New MBL MBL-1/);
+  assert.match(titles, /Status changed: S1/);
+  assert.doesNotMatch(titles, /S2|HBL-0/);
+  // the container number comes from the job, nothing is canned
+  assert.match(alerts.find(a => a.id.startsWith('cutoff-'))!.description, /container MSKU1234565/);
+  assert.ok(alerts.every(a => a.at instanceof Date && !Number.isNaN(a.at.getTime()) && a.ago.length > 0), 'every alert carries a stored time');
+  // cut-offs still ahead come first
+  assert.ok(alerts[0].id.startsWith('cutoff-'));
+});
+
+test('F1: the bell reads these alerts and says "No alerts" when empty (no canned notices)', () => {
+  const center = read('../components/common/NotificationsCenter.tsx');
+  assert.match(center, /buildAlerts\(/);
+  assert.match(center, /data-no-alerts/);
+  assert.match(center, /No alerts/);
+  assert.doesNotMatch(center, /INITIAL_NOTIFICATIONS|MSKU1234567|TCLU|GESU/);
+  const header = read('../components/layout/Header.tsx');
+  assert.match(header, /data-alert-dot/);
+  assert.match(header, /buildAlerts\(/);
+});
+
+test('F2: search shows the same status words as the register and one app version', () => {
+  const search = read('../components/common/GlobalSearchModal.tsx');
+  assert.match(search, /getShipmentStatusBadge\(/);
+  assert.match(search, /isInvoiceOverdue\(/);
+  assert.match(search, /v4\.2/);
+  assert.doesNotMatch(search, /v4\.[013-9]|v3\./);
+});
+
+test('F3: Corridor Intelligence is computed from the company records, with no penalty claims or typos', () => {
+  const page = read('../pages/intelligence/IntelligencePage.tsx');
+  assert.match(page, /Computed from your records/);
+  assert.doesNotMatch(page, /Saled/);
+  assert.doesNotMatch(page, /penalt(y|ies) (of|up to|under)|₹\s?\d+,?\d* ?(lakh|crore) fine|Section 1[0-9]{2}/i);
+});
+
+test('F4: the register timeline lists every open job with an ETD-to-ETA bar and a title from the real dates', () => {
+  const jobs = [
+    { id: 'S1', status: 'booked', etd: '20-Dec-2026', eta: '10-Jan-2027' },
+    { id: 'S2', status: 'in_transit', etd: '10-Dec-2026', eta: '25-Dec-2026' },
+    { id: 'S3', status: 'delivered', etd: '01-Nov-2026', eta: '20-Nov-2026' },
+    { id: 'S4', status: 'booked', etd: '', eta: '' },
+  ];
+  assert.deepEqual(timelineMod.activeTimelineJobs(jobs).map(j => j.id), ['S1', 'S2', 'S4']);
+  const tl = timelineMod.buildTimeline(jobs, F_TODAY);
+  assert.equal(tl.bars.length, 3, 'every open job gets a row');
+  assert.equal(tl.rangeLabel, '10-Dec-2026 to 10-Jan-2027');
+  const s1 = tl.bars.find(b => b.jobId === 'S1')!;
+  const s2 = tl.bars.find(b => b.jobId === 'S2')!;
+  assert.equal(s1.etd, '20-Dec-2026');
+  assert.equal(s1.eta, '10-Jan-2027');
+  assert.equal(s1.days, 21);
+  assert.ok(s2.startPct! < s1.startPct!, 'sorted by date');
+  assert.equal(tl.bars.find(b => b.jobId === 'S4')!.startPct, null, 'no dates, no made-up bar');
+  assert.equal(timelineMod.buildTimeline([], F_TODAY).bars.length, 0);
+  const page = read('../pages/shipments/ShipmentsPage.tsx');
+  assert.match(page, /data-register-timeline/);
+  assert.match(page, /getShipmentStatusBadge\(/);
+});
+
+test('F5: DSR shows the real generation time and never claims an e-mail schedule', () => {
+  const page = read('../pages/reports/ReportsPage.tsx');
+  assert.doesNotMatch(page, /Auto-Emailed/);
+  assert.match(page, /getNow\(\)/);
+});
+
+test('F6: integrations say "Not connected" unless credentials are saved', () => {
+  const none = integMod.buildIntegrationRows(null, '');
+  for (const k of ['tally', 'whatsapp', 'icegate', 'razorpay', 'edi']) {
+    const row = none.find(r => r.key === k)!;
+    assert.equal(row.status, 'Not connected', k);
+    assert.equal(row.connected, false);
+  }
+  assert.equal(none.find(r => r.key === 'upi')!.status, 'Set UPI in Bank tab');
+  const saved = integMod.buildIntegrationRows({ tally: { apiKey: 'abc' }, razorpay: { username: 'u' } }, 'maps@upi');
+  assert.equal(saved.find(r => r.key === 'tally')!.status, 'Connected');
+  assert.equal(saved.find(r => r.key === 'razorpay')!.status, 'Not connected', 'a user name without a password is not credentials');
+  assert.equal(saved.find(r => r.key === 'upi')!.status, 'Configured');
+  assert.match(read('../pages/settings/SettingsPage.tsx'), /buildIntegrationRows\(/);
+});
+
+test('F7: an approval rule says "Enforced" only where the module really checks it', () => {
+  const byKey = Object.fromEntries(rulesMod.APPROVAL_RULES.map(r => [r.key, r]));
+  assert.equal(rulesMod.approvalRuleLabel(byKey.dd_discount), 'Not enforced yet');
+  assert.equal(rulesMod.approvalRuleLabel(byKey.dg_authorise), 'Enforced in Dangerous Goods');
+  assert.equal(rulesMod.approvalRuleLabel(byKey.do_waiver), 'Enforced in Delivery Order');
+  // the claim is backed by the module's own check
+  assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /\['super_admin', 'operations'\]\.includes\(currentUser\.role\)/);
+  assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /canWaiveDoGate\(/);
+  const booking = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(booking, /'super_admin'|"super_admin"/);
+  assert.match(booking, /Blocked Credit Override/);
+  assert.match(read('../pages/settings/SettingsPage.tsx'), /data-approval-rule/);
+});
+
+test('F8: MBL reconciliation % comes from the linked HBLs; the EDI panel has no fake acknowledgements', () => {
+  const rec = {
+    hblBreakdowns: [
+      { linkedFound: true, issues: [] },
+      { linkedFound: true, issues: ['Weight differs'] },
+      { linkedFound: false, issues: ['HBL missing'] },
+      { linkedFound: true, issues: [] },
+    ],
+    totalLinkedHblWeightKg: 9000,
+  } as any;
+  const sum = reconMod.summariseMblReconciliation(rec, 10000);
+  assert.equal(sum.linked, 4);
+  assert.equal(sum.matching, 2);
+  assert.equal(sum.percent, 50);
+  assert.equal(sum.weightCoveragePercent, 90);
+  assert.equal(reconMod.summariseMblReconciliation({ hblBreakdowns: [], totalLinkedHblWeightKg: 0 } as any, 0).percent, 0);
+  assert.equal(reconMod.reconciledBadgeText(0, 0), 'NO MBLs YET');
+  assert.match(reconMod.reconciledBadgeText(1, 2), /50% RECONCILED \(1\/2\)/);
+  const page = read('../pages/mbl/MblPage.tsx');
+  assert.match(page, /No EDI messages yet/);
+  assert.doesNotMatch(page, /100% RECONCILED/);
+});
+
+test('F10: TDR voyage picker lists every voyage with jobs; the agent e-mail comes from the job, never a prefilled outside address', () => {
+  const sailings = [{ id: 'sl1', vesselName: 'MSC AAA', voyageNo: '01W', destinationAgentEmail: '', destinationAgentName: '' }] as any;
+  const jobs = [
+    { id: 'S1', vesselName: 'MSC AAA', voyageNumber: '01W', agentName: 'Gulf Agent LLC', agentId: 'p1' },
+    { id: 'S2', vesselName: 'MAERSK BBB', voyageNumber: '22E', agentName: 'Gulf Agent LLC', agentId: 'p1' },
+    { id: 'S3', vesselName: 'CMA CCC', voyageNumber: '', agentName: '' },
+    { id: 'S4', vesselName: 'ONE DDD', voyageNumber: '09W', status: 'cancelled' },
+  ];
+  const hbls = [{ oceanVessel: 'ZIM EEE', voyageNo: '05N' }];
+  const list = tdrMod.tdrVoyages(sailings, jobs, hbls);
+  assert.deepEqual(list.map(v => `${v.vesselName}/${v.voyageNo}`), ['MSC AAA/01W', 'MAERSK BBB/22E', 'ZIM EEE/05N']);
+  const parties = [{ id: 'p1', name: 'Gulf Agent LLC', email: 'ops@gulfagent.example' }];
+  assert.equal(tdrMod.tdrAgentRecipient(list[1], jobs, parties).email, 'ops@gulfagent.example');
+  assert.equal(tdrMod.tdrAgentRecipient(list[2], jobs, parties).email, '', 'no agent on the job, no recipient');
+  assert.equal(tdrMod.tdrAgentRecipient({ ...list[0], destinationAgentEmail: 'x@y.example' } as any, jobs, parties).email, 'x@y.example');
+  assert.equal(tdrMod.tdrDateText('2026-12-20'), '20-Dec-2026');
+  assert.equal(tdrMod.tdrContainerText('msku 123456-5'), 'MSKU1234565');
+  const page = read('../pages/tdr/TdrPage.tsx');
+  assert.doesNotMatch(page, /gulfmaritime/);
+  assert.match(page, /'Not sent'/);
+});
+
+test('F11: cargo manifest groups by B/L, reports the 9 sections, and never invents a net weight', () => {
+  assert.equal(sailGen.CARGO_BLOCK_SECTIONS.length, 9);
+  const empty = sailGen.cargoBlockSectionStatus({} as any, {} as any);
+  assert.equal(empty.present.length + empty.missing.length, 9);
+  assert.ok(empty.missing.includes('IEC') && empty.missing.includes('Net weight of goods'));
+  const full = sailGen.cargoBlockSectionStatus(
+    {
+      hsCodes: ['28151110'],
+      batches: [{ packingSpec: '25 kg bag', batchNo: 'B1' }],
+      commercialInvoices: [{ invoiceNo: 'CI-1' }],
+      shippingBills: [{ sbNo: '123' }],
+      shipperAddress: 'Plot 1, Mundra\nIEC: ABCDE12345',
+      grossWeightKg: 20000,
+    } as any,
+    { packageCount: 800, netWeightKg: 19500, grossWeightKg: 20000 } as any,
+  );
+  assert.deepEqual(full.missing, []);
+  assert.doesNotMatch(read('../utils/sailingGenerators.ts'), /0\.96/);
+  const page = read('../pages/manifests/CargoManifestPage.tsx');
+  assert.match(page, /blGroups/);
+  assert.match(page, /rowSpan/);
+  assert.match(page, /data-sections-status/);
+});
+
+test('F12: quote print shows the carrier only when chosen and one free-time line only when set; pipeline KPIs need 5 quotes', () => {
+  const print = read('../components/common/PrintModal.tsx');
+  assert.match(print, /data-quote-carrier/);
+  assert.match(print, /data-quote-free-time/);
+  assert.doesNotMatch(print, /freeDaysPod \?\? 14/);
+  const terms = read('../utils/quotationHelpers.ts');
+  assert.doesNotMatch(terms, /18% p\.a\.|14 days free|free time of 14/i);
+  const pipe = read('../pages/rates-quotes/QuotationPipelinePage.tsx');
+  assert.match(pipe, /const kpiReady = totalQuotes >= 5;/);
+  assert.match(pipe, /data-kpi-hidden/);
+  assert.doesNotMatch(pipe, /industry average/i);
+  assert.match(pipe, /!isNewTenantWorkspace\(\)/);
+});
+
+test('F13: Party Master blocks archive on a party with jobs, invoices or vendor bills, and says why', () => {
+  const party = { id: 'p1', name: 'Acme Ltd' };
+  const none = partyMod.partyLinkCounts(party, [], [], []);
+  assert.deepEqual(none, { jobs: 0, invoices: 0, bills: 0 });
+  assert.equal(partyMod.partyArchiveBlockReason(none), '');
+
+  const withInvoice = partyMod.partyLinkCounts(party, [], [{ billToPartyId: 'p1' }, { billToPartyName: ' ACME ltd ' }, { billToPartyId: 'p9', billToPartyName: 'Other' }], []);
+  assert.equal(withInvoice.invoices, 2);
+  assert.match(partyMod.partyArchiveBlockReason(withInvoice), /2 invoices/);
+
+  const withBill = partyMod.partyLinkCounts(party, [{}], [], [{ vendorId: 'p1' }]);
+  assert.equal(partyMod.partyArchiveBlockReason(withBill), 'Cannot archive: this party has 1 job, 1 vendor bill');
+
+  assert.equal(partyMod.ratingText(4.9), '4.9 / 5');
+  const page = read('../pages/parties/PartyMasterPage.tsx');
+  assert.match(page, /partyArchiveBlockReason\(/);
+  assert.match(page, /data-archive-disabled/);
+  // the data layer refuses the same archive, so the screen rule cannot be bypassed
+  assert.match(read('../context/AppContext.tsx'), /partyArchiveBlockReason\(partyLinkCounts\(target, \[\], invoices, vendorBills\)\)/);
+});
+
+test('F14: LCL box capacities are the ISO values and adding a consignment asks first when other shares change', () => {
+  const iso = await_iso();
+  assert.ok(Math.abs(iso.c20.maxCbm - 33) < 1 && Math.abs(iso.c20.maxPayloadKg - 28000) < 500);
+  assert.ok(Math.abs(iso.c40.maxCbm - 76) < 1 && Math.abs(iso.c40.maxPayloadKg - 28500) < 500);
+
+  const box = [
+    { id: '1', hbl: 'H1', shipper: 'A', cbm: 10, weight: 4000 },
+    { id: '2', hbl: 'H2', shipper: 'B', cbm: 10, weight: 4000 },
+  ];
+  const add = { id: '3', hbl: 'H3', shipper: 'C', cbm: 20, weight: 8000 };
+  // freight 1000 split by volume: A and B pay 500 each now, 250 each after C joins
+  const changes = lclMod.lclShareChanges(box, add, 'volume', 1000);
+  assert.deepEqual(changes.map(c => [c.hbl, c.beforeUsd, c.afterUsd]), [['H1', 500, 250], ['H2', 500, 250]]);
+  // nothing to confirm when there is no shared freight yet, or the box is empty
+  assert.deepEqual(lclMod.lclShareChanges(box, add, 'volume', 0), []);
+  assert.deepEqual(lclMod.lclShareChanges([], add, 'volume', 1000), []);
+  assert.equal(lclMod.lclShareUsd(box[0], box, 'equal', 1000), 500);
+
+  const page = read('../pages/consolidation/ConsolidationPage.tsx');
+  assert.match(page, /lclShareChanges\(items, newItem, allocationMethod, totalSharedOceanFreightUSD\)/);
+  assert.match(page, /data-lcl-share-confirm/);
+  assert.match(page, /data-lcl-confirm-add/);
+  assert.doesNotMatch(page, /APSEZ \/ MICT/);
+});
+
+function await_iso() {
+  // read the ISO table through the source so the test does not depend on the import graph of the page
+  const src = read('./iso6346.ts');
+  const grab = (code: string) => {
+    const m = new RegExp(`code: "${code}"[^}]*maxPayloadKg: (\\d+)[^}]*maxCbm: ([\\d.]+)`).exec(src)!;
+    return { maxPayloadKg: Number(m[1]), maxCbm: Number(m[2]) };
+  };
+  return { c20: grab("20'GP"), c40: grab("40'HC") };
+}
+
+test('F15: the register hides Delete on a job that has invoices, bills, HBL, MBL, documents, DO or VGM', () => {
+  const empty = { invoices: [], vendorBills: [], hbls: [], mbls: [], documents: [], deliveryOrders: [], vgmDeclarations: [] } as any;
+  assert.equal(delMod.shipmentDeleteBlockReason({ id: 'S1' }, empty), '');
+  const reason = delMod.shipmentDeleteBlockReason(
+    { id: 'S1' },
+    { ...empty, invoices: [{ shipmentId: 'S1' }], hbls: [{ shipmentId: 'S1' }], mbls: [{ shipmentId: 'S1' }], documents: [{ shipmentId: 'S1' }, { shipmentId: 'S1' }], vendorBills: [{ shipmentId: 'S1' }] },
+  );
+  assert.match(reason, /1 invoice/);
+  assert.match(reason, /1 vendor bill/);
+  assert.match(reason, /an HBL/);
+  assert.match(reason, /an MBL/);
+  assert.match(reason, /2 documents/);
+  // another job's paper does not block this one
+  assert.equal(delMod.shipmentDeleteBlockReason({ id: 'S2' }, { ...empty, invoices: [{ shipmentId: 'S1' }] }), '');
+  for (const key of ['deliveryOrders', 'vgmDeclarations'] as const) {
+    assert.notEqual(delMod.shipmentDeleteBlockReason({ id: 'S1' }, { ...empty, [key]: [{ shipmentId: 'S1' }] }), '', key);
+  }
+  const page = read('../pages/shipments/ShipmentsPage.tsx');
+  assert.match(page, /shipmentDeleteBlockReason\(/);
+  assert.match(page, /data-delete-blocked/);
+  assert.match(read('../context/AppContext.tsx'), /const blockReason = shipmentDeleteBlockReason\(/);
+});
+
+test('F: dispatches are only logged, never sent', () => {
+  const wa = read('../components/common/WhatsAppPreviewModal.tsx');
+  assert.match(wa, /'Not sent'/);
+  assert.match(wa, /Saved to the message log, not sent/);
+});

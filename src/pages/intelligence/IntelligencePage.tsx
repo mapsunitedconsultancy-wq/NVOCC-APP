@@ -81,7 +81,7 @@ export const IntelligencePage: React.FC = () => {
       : []),
     {
       id: 'ins-portfolio-live',
-      type: 'Live Portfolio Telemetry',
+      type: 'Portfolio Summary',
       severity: 'success' as const,
       title: `${activeShipmentsCount} Active Jobs • ${activeContainersCount} Containers • ${sailings.filter(s => s.status !== 'CLOSED').length} Open Sailings`,
       description: `Cumulative portfolio revenue is ${formatINR(livePnlTotals.rev)} with net margin of ${formatINR(livePnlTotals.margin)} computed via shared computeJobPnl telemetry.`,
@@ -100,12 +100,12 @@ export const IntelligencePage: React.FC = () => {
             {firmDetails.brandName || firmDetails.legalName || 'Operational'} Logistics Intelligence
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Live database-driven anomaly detection across container telemetry, schedules, D&D tariffs, and receivables
+            Worked out from your own jobs, containers, sailings, D&D tariffs and invoices. Nothing here is sample data.
           </p>
         </div>
 
         <span className="px-3 py-1 rounded-full font-mono text-emerald-400 font-bold bg-emerald-950 border border-emerald-800">
-          ● Live Telemetry Active ({firmDetails.gstin ? `State ${firmDetails.gstin.slice(0, 2)}` : 'Live'})
+          ● Computed from your records
         </span>
       </div>
 
@@ -134,7 +134,7 @@ export const IntelligencePage: React.FC = () => {
                 >
                   {item.type}
                 </span>
-                <span className="text-[10px] text-[#A8A299] font-mono">Live DB Signal</span>
+                <span className="text-[10px] text-[#A8A299] font-mono">From your records</span>
               </div>
 
               <h3 className="font-bold text-sm text-[#F4EFE6] mt-2 leading-snug">{item.title}</h3>

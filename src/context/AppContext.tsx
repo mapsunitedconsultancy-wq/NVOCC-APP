@@ -1,4 +1,6 @@
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
+import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
+import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
@@ -2427,6 +2429,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteShipment = (id: string) => {
     const existing = shipments.find(s => s.id === id);
+    const blockReason = shipmentDeleteBlockReason({ id }, { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations });
+    if (blockReason) {
+      showToast('error', `Shipment ${id} Not Deleted`, blockReason);
+      return;
+    }
     setShipments(prev => prev.filter(s => s.id !== id));
     addAuditLog('Deleted Shipment', 'Shipments', id, `Removed shipment from active registry`, snapshotForAudit(existing), 'deleted');
     showToast('warning', `Shipment ${id} Deleted`, 'Shipment record deleted.');
@@ -3184,6 +3191,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         'Cannot Delete Linked Party',
         `${target.name} is linked to ${linkedShipments.length} shipment(s) (${sampleIds}${linkedShipments.length > 3 ? '...' : ''}).`
       );
+      return { success: false, linkedShipments };
+    }
+
+    const blockReason = partyArchiveBlockReason(partyLinkCounts(target, [], invoices, vendorBills));
+    if (blockReason) {
+      showToast('error', 'Cannot Archive Party', blockReason.replace('Cannot archive: ', '') + '. Cancel or reassign them first.');
       return { success: false, linkedShipments };
     }
 

@@ -9,6 +9,7 @@ import { validateISO6346 } from '../../utils/validators';
 import { PortSelect } from '../../components/common/PortSelect';
 import { portLabel } from '../../lib/portList';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { lclShareChanges, lclShareUsd, type LclShareChange } from '../../lib/lclShares';
 
 interface LclBoxItem {
   id: string;
@@ -122,6 +123,9 @@ export const ConsolidationPage: React.FC = () => {
   const [sharedFreightInput, setSharedFreightInput] = useState<string>(demoSample('3200', ''));
   const totalSharedOceanFreightUSD = Number(sharedFreightInput) || 0;
 
+  // Pending consignment waiting for the user to confirm that other shippers' freight shares will change
+  const [pendingAdd, setPendingAdd] = useState<{ item: LclBoxItem; changes: LclShareChange[] } | null>(null);
+
   // Calculate totals
   const totalWeight = items.reduce((sum, item) => sum + item.weight, 0);
   const totalCbm = items.reduce((sum, item) => sum + item.cbm, 0);
@@ -220,8 +224,8 @@ export const ConsolidationPage: React.FC = () => {
       id: `lcl-box-${Date.now()}`,
       containerNumber: '',
       equipmentType: "40'HC",
-      portOfLoading: 'Mundra (INMUN)',
-      portOfDischarge: 'Jebel Ali',
+      portOfLoading: demoSample('Mundra (INMUN)', ''),
+      portOfDischarge: demoSample('Jebel Ali (AEJEA)', ''),
       sealNumber: '',
       mblNumber: `LCL-${Date.now().toString().slice(-6)}`,
       items: []
@@ -280,26 +284,32 @@ export const ConsolidationPage: React.FC = () => {
       return;
     }
 
-    updateActiveBox(b => ({
-      ...b,
-      items: [
-        ...b.items,
-        {
-          id: `lcl-${Date.now()}`,
-          hbl: hblCode,
-          shipper: newShipper.trim(),
-          consigneeName: newConsigneeName.trim() || linkedHbl?.consigneeText?.split('\n')[0] || '',
-          consigneeAddress: newConsigneeAddress.trim() || linkedHbl?.consigneeText?.split('\n').slice(1).join(', ') || '',
-          cbm: addedCbm,
-          weight: addedWeight,
-          pkgs: newPkgs.trim() || 'CARTONS',
-          dest: newDest.trim()
-        }
-      ]
-    }));
+    const newItem: LclBoxItem = {
+      id: `lcl-${Date.now()}`,
+      hbl: hblCode,
+      shipper: newShipper.trim(),
+      consigneeName: newConsigneeName.trim() || linkedHbl?.consigneeText?.split('\n')[0] || '',
+      consigneeAddress: newConsigneeAddress.trim() || linkedHbl?.consigneeText?.split('\n').slice(1).join(', ') || '',
+      cbm: addedCbm,
+      weight: addedWeight,
+      pkgs: newPkgs.trim() || 'CARTONS',
+      dest: newDest.trim()
+    };
+    // Other shippers already in the box pay a different share once this consignment joins: ask first
+    const changes = lclShareChanges(items, newItem, allocationMethod, totalSharedOceanFreightUSD);
+    if (changes.length > 0) {
+      setPendingAdd({ item: newItem, changes });
+      return;
+    }
+    commitConsignment(newItem);
+  };
 
+  const commitConsignment = (newItem: LclBoxItem) => {
+    updateActiveBox(b => ({ ...b, items: [...b.items, newItem] }));
+    setPendingAdd(null);
     setShowAddModal(false);
-    showToast('success', 'Consignment Added', `Linked ${hblCode} to container ${containerNumber}.`);
+    showToast('success', 'Consignment Added', `Linked ${newItem.hbl} to container ${containerNumber}.`);
+    addAuditLog('Added LCL Consignment', 'Consolidation', containerNumber || activeBox.id, `${newItem.hbl} (${newItem.shipper}) added to LCL box ${containerNumber || activeBox.id}`);
     setNewHblNumber('');
     setNewShipper('');
     setNewConsigneeName('');
@@ -397,7 +407,7 @@ export const ConsolidationPage: React.FC = () => {
               </span>
             </h4>
             <p className="text-[11px] text-rose-300">
-              Payload exceeds ISO standards for equipment {equipmentType}. Terminal gate-in weighbridge at APSEZ / MICT Mundra will reject this container. Offload or reallocate consignments before releasing the EIR pass.
+              Payload exceeds ISO standards for equipment {equipmentType}. The terminal gate-in weighbridge may reject this container. Offload or reallocate consignments before releasing the EIR pass.
             </p>
           </div>
         </div>
@@ -526,14 +536,7 @@ export const ConsolidationPage: React.FC = () => {
           <tbody className="divide-y divide-[#1C2D4A] font-mono">
             {items.map(item => {
               // Calculate allocated cost based on allocation method
-              let shareUSD = 0;
-              if (allocationMethod === 'volume' && totalCbm > 0) {
-                shareUSD = Math.round((item.cbm / totalCbm) * totalSharedOceanFreightUSD);
-              } else if (allocationMethod === 'weight' && totalWeight > 0) {
-                shareUSD = Math.round((item.weight / totalWeight) * totalSharedOceanFreightUSD);
-              } else {
-                shareUSD = Math.round(totalSharedOceanFreightUSD / items.length);
-              }
+              const shareUSD = lclShareUsd(item, items, allocationMethod, totalSharedOceanFreightUSD);
 
               return (
                 <tr key={item.id} className="hover:bg-[#16263F]/40">
@@ -758,6 +761,61 @@ export const ConsolidationPage: React.FC = () => {
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Confirm: adding this consignment changes the freight share of shippers already in the box */}
+      <Modal
+        isOpen={Boolean(pendingAdd)}
+        onClose={() => setPendingAdd(null)}
+        title="Freight shares will change"
+        subtitle={pendingAdd ? `Adding ${pendingAdd.item.hbl} (${pendingAdd.item.shipper})` : ''}
+        maxWidth="md"
+      >
+        {pendingAdd && (
+          <div className="space-y-3 text-xs" data-lcl-share-confirm>
+            <p className="text-[#A8A299] leading-relaxed">
+              The shared ocean freight is split across every consignment in the box. Adding this one lowers the share
+              of the shippers below. Confirm to add it, or cancel to leave the box as it is.
+            </p>
+            <table className="w-full text-left border border-[#26395A] rounded-lg overflow-hidden">
+              <thead className="bg-[#16263F] text-[#A8A299] text-[10px] uppercase">
+                <tr>
+                  <th className="p-2">HBL</th>
+                  <th className="p-2">Shipper</th>
+                  <th className="p-2 text-right">Now (USD)</th>
+                  <th className="p-2 text-right">After (USD)</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                {pendingAdd.changes.map(c => (
+                  <tr key={c.hbl}>
+                    <td className="p-2 font-bold text-[#E88B2A]">{c.hbl}</td>
+                    <td className="p-2 font-sans text-[#F4EFE6]">{c.shipper}</td>
+                    <td className="p-2 text-right text-zinc-300">{formatUSD(c.beforeUsd)}</td>
+                    <td className="p-2 text-right font-bold text-emerald-400">{formatUSD(c.afterUsd)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button
+                type="button"
+                onClick={() => setPendingAdd(null)}
+                className="px-3.5 py-1.5 rounded-lg bg-[#16263F] text-[#A8A299] hover:text-[#F4EFE6]"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                data-lcl-confirm-add
+                onClick={() => commitConsignment(pendingAdd.item)}
+                className="px-4 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold"
+              >
+                Confirm &amp; Add
+              </button>
+            </div>
+          </div>
+        )}
       </Modal>
     </div>
   );

@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
-import { demoOnly } from '../../lib/tenantWorkspace';
+import { buildAlerts } from '../../lib/alertsView';
+import { getSystemDate } from '../../utils/systemClock';
+import { getToday } from '../../lib/time';
 import {
   Bell,
   Check,
@@ -17,7 +19,6 @@ import {
   VolumeX,
   X
 } from 'lucide-react';
-import { formatINR } from '../../utils/formatters';
 
 export interface NotificationItem {
   id: string;
@@ -31,117 +32,24 @@ export interface NotificationItem {
   route: { view: string; param?: string };
 }
 
-const INITIAL_NOTIFICATIONS: NotificationItem[] = [
-  {
-    id: 'notif-1',
-    type: 'shipment',
-    title: 'Demurrage Warning: Container MRKU8891235',
-    description: 'Free time expires in 18 hours at Eurogate Hamburg. Accruing ₹8,500/day penalty.',
-    timestamp: '10 mins ago',
-    read: false,
-    priority: 'critical',
-    route: { view: 'shipments', param: 'MAPS-240338' }
-  },
-  {
-    id: 'notif-2',
-    type: 'invoice',
-    title: 'Payment Due: Saurashtra Minerals',
-    description: 'Invoice MAPS/24-25/INV/028 for ₹4,09,500 is overdue by 32 days.',
-    timestamp: '35 mins ago',
-    read: false,
-    priority: 'high',
-    route: { view: 'invoicing', param: 'MAPS/24-25/INV/028' }
-  },
-  {
-    id: 'notif-3',
-    type: 'payment',
-    title: 'RTGS Payment Received: ₹3,85,000',
-    description: 'HDFC UTR #HDFC0089211 received from Krishna Ceramics for Inv #INV/012.',
-    timestamp: '1 hour ago',
-    read: false,
-    priority: 'normal',
-    route: { view: 'invoicing', param: 'MAPS/24-25/INV/012' }
-  },
-  {
-    id: 'notif-4',
-    type: 'shipment',
-    title: 'Vessel Arrival Notice: CMA CGM COLUMBA',
-    description: 'Vessel berthed at Mundra MICT terminal. Discharge operations commenced.',
-    timestamp: '2 hours ago',
-    read: false,
-    priority: 'high',
-    route: { view: 'shipments', param: 'MAPS-240345' }
-  },
-  {
-    id: 'notif-5',
-    type: 'agent',
-    title: 'Agent Message: Al-Futtaim Logistics Dubai',
-    description: 'Delivery order released to consignee for container TGHU7712391.',
-    timestamp: '3 hours ago',
-    read: true,
-    priority: 'normal',
-    route: { view: 'accounting', param: 'agent-1' }
-  },
-  {
-    id: 'notif-6',
-    type: 'document',
-    title: 'Customs LEO Generated: SB #7891234',
-    description: 'Let Export Order signed digitally at Gandhidham Customs House.',
-    timestamp: '4 hours ago',
-    read: true,
-    priority: 'normal',
-    route: { view: 'vault' }
-  },
-  {
-    id: 'notif-7',
-    type: 'shipment',
-    title: 'Gate-in Completed: MSKU 2345678',
-    description: 'Container gated in at Adani Mundra Terminal (APSEZ) with verified gross mass 29,360 KG.',
-    timestamp: '5 hours ago',
-    read: true,
-    priority: 'normal',
-    route: { view: 'shipments', param: 'MAPS-240342' }
-  },
-  {
-    id: 'notif-8',
-    type: 'invoice',
-    title: 'GSTR-1 JSON Ready for Filing',
-    description: 'Monthly export invoice register prepared with ₹42.8L taxable value.',
-    timestamp: '6 hours ago',
-    read: true,
-    priority: 'normal',
-    route: { view: 'reports' }
-  },
-  {
-    id: 'notif-9',
-    type: 'agent',
-    title: 'Credit Note Approved: EuroAsia Shipping',
-    description: 'USD 450 transhipment rebate credited to EuroAsia Hamburg ledger.',
-    timestamp: 'Yesterday',
-    read: true,
-    priority: 'normal',
-    route: { view: 'accounting' }
-  },
-  {
-    id: 'notif-10',
-    type: 'document',
-    title: 'Bill of Lading Original Printed',
-    description: 'HBL MAPS-HBL-240342-01 issued and locked for changes.',
-    timestamp: 'Yesterday',
-    read: true,
-    priority: 'normal',
-    route: { view: 'hbl' }
-  }
-];
-
 interface NotificationsCenterProps {
   isOpen: boolean;
   onClose: () => void;
 }
 
 export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen, onClose }) => {
-  const { setActiveView, setViewParam, showToast } = useApp();
-  const [notifications, setNotifications] = useState<NotificationItem[]>(() => demoOnly(INITIAL_NOTIFICATIONS));
+  const { setActiveView, setViewParam, showToast, shipments, invoices, auditLogs } = useApp();
+  // Alerts are built from the company's own records, each with its stored time. Read / snoozed marks live here.
+  const [readIds, setReadIds] = useState<string[]>([]);
+  const [snoozedIds, setSnoozedIds] = useState<string[]>([]);
+  const builtAlerts = useMemo(
+    () => buildAlerts({ shipments, invoices, auditLogs, now: getSystemDate(), today: getToday() }),
+    [shipments, invoices, auditLogs, isOpen]
+  );
+  const notifications: NotificationItem[] = builtAlerts.map(a => ({
+    id: a.id, type: a.type, title: a.title, description: a.description, timestamp: a.ago, priority: a.priority, route: a.route,
+    read: readIds.includes(a.id), snoozed: snoozedIds.includes(a.id),
+  }));
   const [filterType, setFilterType] = useState<string>('all');
   const [showPrefs, setShowPrefs] = useState(false);
   const [mutedCategories, setMutedCategories] = useState<string[]>(() => {
@@ -172,29 +80,22 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
 
   const markAsRead = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setNotifications(prev =>
-      prev.map(n => (n.id === id ? { ...n, read: true } : n))
-    );
+    setReadIds(prev => (prev.includes(id) ? prev : [...prev, id]));
   };
 
   const markAllAsRead = () => {
-    setNotifications(prev => prev.map(n => ({ ...n, read: true })));
+    setReadIds(notifications.map(n => n.id));
     showToast('success', 'All notifications marked as read');
   };
 
   const snoozeNotification = (id: string, e: React.MouseEvent) => {
     e.stopPropagation();
-    setNotifications(prev =>
-      prev.map(n => (n.id === id ? { ...n, snoozed: true } : n))
-    );
+    setSnoozedIds(prev => (prev.includes(id) ? prev : [...prev, id]));
     showToast('info', 'Alert Snoozed', 'Notification muted for 4 hours');
   };
 
   const handleNotificationClick = (item: NotificationItem) => {
-    // mark as read
-    setNotifications(prev =>
-      prev.map(n => (n.id === item.id ? { ...n, read: true } : n))
-    );
+    setReadIds(prev => (prev.includes(item.id) ? prev : [...prev, item.id]));
     setActiveView(item.route.view);
     if (item.route.param) {
       setViewParam(item.route.param);
@@ -231,7 +132,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
                 </span>
               )}
             </h3>
-            <p className="text-[10px] text-[#A8A299]">Live port and billing alerts</p>
+            <p className="text-[10px] text-[#A8A299]">From your jobs, invoices and documents</p>
           </div>
         </div>
 
@@ -359,8 +260,8 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
         ) : (
           <div className="p-8 text-center text-xs text-[#A8A299]">
             <CheckCheck className="w-8 h-8 mx-auto text-emerald-400 mb-2 opacity-80" />
-            <p className="font-semibold text-[#F4EFE6]">All caught up!</p>
-            <p className="text-[11px] text-[#6E6A64] mt-0.5">No notifications in this view.</p>
+            <p className="font-semibold text-[#F4EFE6]" data-no-alerts>No alerts</p>
+            <p className="text-[11px] text-[#6E6A64] mt-0.5">Cut-offs, overdue invoices and new HBL / MBL entries appear here.</p>
           </div>
         )}
       </div>
@@ -417,7 +318,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
           Notification Preferences {mutedCategories.length > 0 ? `(${mutedCategories.length} muted)` : ''}
         </button>
         <span className="text-[10px] text-[#6E6A64] font-mono">
-          {dailyDigestEnabled ? 'Digest: 09:00 IST' : 'Real-time'}
+          {dailyDigestEnabled ? 'Daily digest on' : 'Daily digest off'}
         </span>
       </div>
     </div>

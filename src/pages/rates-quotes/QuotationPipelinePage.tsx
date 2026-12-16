@@ -450,6 +450,8 @@ export const QuotationPipelinePage: React.FC = () => {
   const quoteToCloseDays = avgQuoteToCloseDays(salesQuotations);
   const carrierStats = carrierMarginStats(salesQuotations);
   const mixStats = containerMixStats(salesQuotations);
+  // Win rate, quote-to-close and top desk need a meaningful sample: they are hidden below 5 quotes
+  const kpiReady = totalQuotes >= 5;
   const winRate = totalQuotes > 0 ? Math.round((wonQuotes / (wonQuotes + lostQuotes || 1)) * 100) : 0;
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
@@ -750,6 +752,8 @@ export const QuotationPipelinePage: React.FC = () => {
         </div>
         )}
 
+        {kpiReady ? (
+        <>
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Win Rate (30 Days)</span>
@@ -784,6 +788,12 @@ export const QuotationPipelinePage: React.FC = () => {
             {totalQuotes} active RFQ / quote threads
           </span>
         </div>
+        </>
+        ) : (
+        <div className="col-span-2 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 flex items-center" data-kpi-hidden>
+          <span className="text-[11px] text-[#A8A299]">Win rate, quote-to-close time and top desk show once you have 5 quotes ({totalQuotes} so far).</span>
+        </div>
+        )}
       </div>
 
       {/* ══════════════════════════════════════════════════════════════════════
@@ -1988,6 +1998,8 @@ export const QuotationPipelinePage: React.FC = () => {
 
               {/* Live Multi-Carrier Benchmark Sidebar */}
               <div className="space-y-4">
+                {/* Invented sample rates are shown to the demo company only */}
+                {!isNewTenantWorkspace() && (
                 <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 space-y-2.5 text-xs">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-amber-300 block">
                     Sample Multi-Carrier Rate Benchmark (Illustrative Only)
@@ -2017,6 +2029,7 @@ export const QuotationPipelinePage: React.FC = () => {
                     );
                   })}
                 </div>
+                )}
 
                 <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 space-y-2 text-xs">
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A] block">
