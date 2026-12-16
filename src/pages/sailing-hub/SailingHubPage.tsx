@@ -275,7 +275,10 @@ export const SailingHubPage: React.FC = () => {
                     })()}
                   </div>
                   <p className="text-[11px] text-[#A8A299] mt-0.5 break-words">
-                    Slot Operator: <strong className="text-[#E88B2A]">{s.slotOperatorName}</strong> • {s.polName} &rarr; {s.podName}
+                    {(s.slotOperatorName || s.carrierName) && (
+                      <>Slot Operator: <strong className="text-[#E88B2A]" data-slot-operator>{s.slotOperatorName || s.carrierName}</strong> • </>
+                    )}
+                    {s.polName} &rarr; {s.podName}
                   </p>
                 </div>
 

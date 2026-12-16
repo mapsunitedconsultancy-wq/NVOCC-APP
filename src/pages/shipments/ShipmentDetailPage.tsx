@@ -21,7 +21,7 @@ import { computeDnD } from '../../lib/ddTariffs';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
-import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
+import { resolveJobRoute, isImportJob, isSamePort, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { buildRouteChargeDescription } from '../../utils/invoiceUtils';
 import {
   ArrowLeft,
@@ -409,7 +409,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   const saveRouteEdit = () => {
     if (!routeEdit) return;
-    const imp = shipment.jobType === 'Import';
+    // Round 11c fix 4 (F6): older jobs may carry only `direction`, not `jobType`; both mean import.
+    const imp = isImportJob(shipment);
     const before = imp
       ? `POL ${shipment.originPortName || shipment.originPortCode || '—'} → POD ${shipment.podName || shipment.podCode || '—'} → ${shipment.placeOfDelivery || '—'}`
       : `POL ${shipment.polName || shipment.polCode || '—'} → POD ${shipment.podName || shipment.podCode || '—'} → ${shipment.placeOfDelivery || '—'}`;
@@ -420,7 +421,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       else Object.assign(updates, { polCode: routeEdit.pol.code || routeEdit.pol.id, polName: label });
     }
     if (routeEdit.pod) {
-      Object.assign(updates, { podCode: routeEdit.pod.code || routeEdit.pod.id, podName: `${routeEdit.pod.name}, ${routeEdit.pod.country}` });
+      const podLabel = `${routeEdit.pod.name}, ${routeEdit.pod.country}`;
+      Object.assign(updates, { podCode: routeEdit.pod.code || routeEdit.pod.id, podName: podLabel });
+      // F6: an older job's final port (FPOD) that was just the old POD follows the new POD, so prints do not keep the old port.
+      if (!imp && shipment.fpodName && (isSamePort(shipment.fpodName, shipment.podName) || isSamePort(shipment.fpodCode, shipment.podCode))) {
+        Object.assign(updates, { fpodCode: routeEdit.pod.code || routeEdit.pod.id, fpodName: podLabel });
+      }
     }
     if (routeEdit.delivery.trim() !== (shipment.placeOfDelivery || '')) updates.placeOfDelivery = routeEdit.delivery.trim();
     if (Object.keys(updates).length === 0) { setRouteEdit(null); return; }
@@ -832,7 +838,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <button
                 type="button"
                 onClick={() => {
-                  const imp = shipment.jobType === 'Import';
+                  const imp = isImportJob(shipment);
                   setRouteEdit({
                     pol: null,
                     pod: null,

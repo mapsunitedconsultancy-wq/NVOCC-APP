@@ -680,3 +680,44 @@ test('E6: no destination agent is invented on a job or printed on an HBL', () =>
   assert.equal(pfacts.printable('Gulf Agents LLC'), 'Gulf Agents LLC');
   assert.doesNotMatch(read('../components/common/PrintModal.tsx'), /Hamburg Shipping Services GmbH/);
 });
+
+// ─── Part F: smaller polish ────────────────────────────────────────────────────────────────
+test('F1/F2: calm arrival notice banner; estimated costs are marked on the margin report', () => {
+  const an = read('../pages/arrival-notices/ArrivalNoticePage.tsx');
+  assert.doesNotMatch(an, /Dispatch now to avoid port demurrage/);
+  assert.match(an, /Send the arrival notice to the consignee/);
+  const rp = read('../pages/reports/ReportsPage.tsx');
+  assert.match(rp, /data-est-tag/);
+  assert.match(rp, /costSource !== 'Actual'/);
+});
+
+test('F3: an older HBL with no parent MBL shows the one its job or an MBL already holds', () => {
+  const hbl = { hblNumber: 'H1', shipmentId: 'J1', mblNumber: '' };
+  assert.equal(pfacts.parentMblNumber(hbl, [{ mblNumber: 'M-LIST', linkedHbls: ['H1'] }], []), 'M-LIST');
+  assert.equal(pfacts.parentMblNumber(hbl, [], [{ id: 'J1', mblNo: 'M-JOB' }]), 'M-JOB');
+  assert.equal(pfacts.parentMblNumber(hbl, [{ mblNumber: 'M-SHIP', shipmentId: 'J1', linkedHbls: [] }], []), 'M-SHIP');
+  assert.equal(pfacts.parentMblNumber({ ...hbl, mblNumber: 'OWN' }, [{ mblNumber: 'M-LIST', linkedHbls: ['H1'] }], []), 'OWN');
+  assert.equal(pfacts.parentMblNumber(hbl, [], []), '');
+  assert.match(read('../pages/hbl/HblPage.tsx'), /parentMblNumber\(h, mbls, shipments\)/);
+});
+
+test('F4: an import voyage never asks for an export Shipping Bill or LEO; Slot Operator shows when the carrier is known', () => {
+  const sailingF = { id: 'S1', vesselName: 'MAERSK KUTCH', voyageNo: '652W', status: 'OPEN', hblIds: ['HF'] } as any;
+  const base = { hblNumber: 'MTHF', shipmentId: 'JF', status: 'Issued', cargoDescription: 'Machine parts', shipperName: 'A', consigneeText: 'B', notifyPartyText: 'C', oceanVessel: 'MAERSK KUTCH', voyageNo: '652W', hsCode: '84099100', containers: [] } as any;
+  const imp = vr.checkVoyage(sailingF, { hbls: [base], shipments: [{ id: 'JF', jobType: 'Import', direction: 'Import', vesselName: 'MAERSK KUTCH', voyageNumber: '652W' } as any], vgmDeclarations: [] }, { requireCustomsClearance: true });
+  assert.ok(!imp.errors.some(e => /Shipping Bill|LEO/i.test(e)), 'import: no Shipping Bill / LEO error');
+  const exp = vr.checkVoyage(sailingF, { hbls: [base], shipments: [{ id: 'JF', jobType: 'Export', direction: 'Export', vesselName: 'MAERSK KUTCH', voyageNumber: '652W' } as any], vgmDeclarations: [] }, { requireCustomsClearance: true });
+  assert.ok(exp.errors.some(e => /Shipping Bill/i.test(e)), 'export still needs its Shipping Bill');
+  const hub = read('../pages/sailing-hub/SailingHubPage.tsx');
+  assert.match(hub, /data-slot-operator/);
+  assert.match(hub, /s\.slotOperatorName \|\| s\.carrierName/);
+});
+
+test('F6: the route edit works on older jobs that carry only a direction, and moves a stale FPOD with the POD', () => {
+  assert.equal(iroute.isImportJob({ jobType: undefined, direction: 'IMPORT' }), true);
+  assert.equal(iroute.isImportJob({ jobType: 'Export', direction: 'Export' }), false);
+  const sd = read('../pages/shipments/ShipmentDetailPage.tsx');
+  assert.doesNotMatch(sd, /shipment\.jobType === 'Import';\s*\n\s*setRouteEdit|const imp = shipment\.jobType === 'Import';\s*\n\s*const before/);
+  assert.match(sd, /const imp = isImportJob\(shipment\)/);
+  assert.match(sd, /fpodName: podLabel/);
+});

@@ -296,7 +296,7 @@ export const ArrivalNoticePage: React.FC = () => {
             <AlertTriangle className="w-5 h-5 text-amber-400 shrink-0" />
             <div>
               <strong className="text-xs uppercase tracking-wider">ETA -72h Pre-Arrival Trigger Active:</strong>{' '}
-              <span>{urgent72hCount} inbound Arrival Notice(s) still in DRAFT within 72 hours of vessel ETA. Dispatch now to avoid port demurrage.</span>
+              <span>{urgent72hCount} inbound Arrival Notice(s) still in DRAFT within 72 hours of vessel ETA. Send the arrival notice to the consignee.</span>
             </div>
           </div>
         </div>

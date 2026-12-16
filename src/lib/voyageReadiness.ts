@@ -11,6 +11,7 @@ import {
 import { ApprovalRequest, ChaJob, DangerousGoodsItem, EgmFiling, SalesQuotation } from '../types/v4Types';
 import { formatDateDMY } from '../utils/systemClock';
 import { validateContainerNo } from './iso6346';
+import { isImportJob } from './importRoute';
 
 /**
  * Single Source of Truth for Voyage Schedule Lookup (`sailings` / `vessel_voyages`)
@@ -460,7 +461,9 @@ export function checkVoyage(
     }
 
     // Customs clearance check: Shipping Bill + LEO
-    if (opts.requireCustomsClearance) {
+    // Round 11c fix 4 (F4): an import voyage never asks for an EXPORT Shipping Bill or LEO date.
+    const importVoyageBl = isImportJob({ jobType: (shipment as any)?.jobType, direction: (shipment as any)?.direction });
+    if (opts.requireCustomsClearance && !importVoyageBl) {
       const customs = resolveHblCustoms(hbl, shipment, chaList);
       if (!customs.hasSb) {
         errors.push(`B/L ${hbl.hblNumber}: Missing Export Shipping Bill number.`);

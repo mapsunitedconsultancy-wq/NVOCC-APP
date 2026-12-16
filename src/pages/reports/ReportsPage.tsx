@@ -459,12 +459,18 @@ export const ReportsPage: React.FC = () => {
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Cost (Booked / Est.)</span>
               <strong className="text-amber-300 text-base">{formatINR(totalPnlCost)}</strong>
+              {pnlRows.some(r => r.costSource !== 'Actual') && (
+                <span className="ml-1.5 px-1 rounded text-[9px] font-sans font-bold uppercase bg-[#0F1D33] border border-[#26395A] text-[#A8A299]" data-est-tag title="Some of this cost is an estimate, not a booked vendor bill">est.</span>
+              )}
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Net Operating Margin</span>
               <strong className={`text-base ${totalPnlMargin >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                 {formatINR(totalPnlMargin)} ({totalPnlMarginPct}%)
               </strong>
+              {pnlRows.some(r => r.costSource !== 'Actual') && (
+                <span className="ml-1.5 px-1 rounded text-[9px] font-sans font-bold uppercase bg-[#0F1D33] border border-[#26395A] text-[#A8A299]" data-est-tag title="The margin uses estimated cost on some jobs">est.</span>
+              )}
             </div>
           </div>
 
@@ -489,11 +495,16 @@ export const ReportsPage: React.FC = () => {
                     <td className="p-2.5 font-sans text-[#F4EFE6]">{row.shipment.shipperName}</td>
                     <td className="p-2.5 font-sans text-[#A8A299]">{getPortDisplayName(row.shipment.podName, row.shipment.podCode)}</td>
                     <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(row.revenueINR)}</td>
-                    <td className="p-2.5 text-right text-amber-300">{formatINR(row.costINR)}</td>
-                    <td className={`p-2.5 text-right font-bold ${row.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <td className={`p-2.5 text-right ${row.costSource === 'Actual' ? 'text-amber-300' : 'text-amber-300/60 italic'}`}>
+                      {formatINR(row.costINR)}
+                      {row.costSource !== 'Actual' && (
+                        <span className="ml-1 px-1 rounded text-[9px] font-sans not-italic font-bold uppercase bg-[#16263F] border border-[#26395A] text-[#A8A299]" data-est-tag title={row.costSource === 'Mixed' ? 'Part of this cost is an estimate' : 'This cost is an estimate, not a booked vendor bill'}>est.</span>
+                      )}
+                    </td>
+                    <td className={`p-2.5 text-right font-bold ${row.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'} ${row.costSource === 'Actual' ? '' : 'opacity-70'}`}>
                       {formatINR(row.marginINR)}
                     </td>
-                    <td className="p-2.5 text-right text-zinc-300">{row.marginPct.toFixed(1)}%</td>
+                    <td className={`p-2.5 text-right text-zinc-300 ${row.costSource === 'Actual' ? '' : 'opacity-70'}`}>{row.marginPct.toFixed(1)}%</td>
                     <td className="p-2.5 font-sans text-[10px]">
                       <span className={`px-2 py-0.5 rounded font-bold ${
                         row.costSource === 'Actual'
