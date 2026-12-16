@@ -151,7 +151,9 @@ export const DangerousGoodsPage: React.FC = () => {
       setSegregationResult('Choose both UN numbers first.');
       return;
     }
-    const res = checkDgSegregation(itemA, itemB);
+    const typedA = parseTypedUnNumber(itemA) || itemA;
+    const typedB = parseTypedUnNumber(itemB) || itemB;
+    const res = checkDgSegregation(typedA, typedB);
     setSegregationResult(res.message);
   };
 
@@ -656,38 +658,29 @@ export const DangerousGoodsPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
                 <label className="text-[#A8A299] block mb-1">Cargo Item A (UN Number):</label>
-                <select
+                <input
+                  list="dg-seg-un-list"
                   value={itemA}
-                  onChange={e => setItemA(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                >
-                  {!itemA && <option value="">Select UN number…</option>}
-                  <option value="UN1263">UN1263 - Paint (Class 3 Flammable)</option>
-                  <option value="UN1830">UN1830 - Sulphuric Acid (Class 8 Strong Acid)</option>
-                  <option value="UN1789">UN1789 - Hydrochloric Acid (Class 8 Acid)</option>
-                  <option value="UN1824">UN1824 - Sodium Hydroxide (Class 8 Alkali)</option>
-                  <option value="UN1230">UN1230 - Methanol (Class 3 Flammable)</option>
-                  <option value="UN3077">UN3077 - Env Hazardous Substance (Class 9)</option>
-                  <option value="UN1134">UN1134 - Chlorobenzene (Class 3 Flammable)</option>
-                </select>
+                  onChange={e => setItemA(e.target.value.toUpperCase())}
+                  placeholder="Type or pick a UN number, e.g. UN1263"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono"
+                />
               </div>
 
               <div>
                 <label className="text-[#A8A299] block mb-1">Cargo Item B (UN Number):</label>
-                <select
+                <input
+                  list="dg-seg-un-list"
                   value={itemB}
-                  onChange={e => setItemB(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6]"
-                >
-                  {!itemB && <option value="">Select UN number…</option>}
-                  <option value="UN1830">UN1830 - Sulphuric Acid (Class 8 Strong Acid)</option>
-                  <option value="UN1263">UN1263 - Paint (Class 3 Flammable)</option>
-                  <option value="UN1824">UN1824 - Sodium Hydroxide (Class 8 Alkali)</option>
-                  <option value="UN1789">UN1789 - Hydrochloric Acid (Class 8 Acid)</option>
-                  <option value="UN1230">UN1230 - Methanol (Class 3 Flammable)</option>
-                  <option value="UN3077">UN3077 - Env Hazardous Substance (Class 9)</option>
-                  <option value="UN1134">UN1134 - Chlorobenzene (Class 3 Flammable)</option>
-                </select>
+                  onChange={e => setItemB(e.target.value.toUpperCase())}
+                  placeholder="Type or pick a UN number, e.g. UN1830"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono"
+                />
+                <datalist id="dg-seg-un-list">
+                  {UN_CATALOG.map(u => (
+                    <option key={u.unNumber} value={u.unNumber}>{u.properShippingName} (Class {u.imdgClass})</option>
+                  ))}
+                </datalist>
               </div>
           </div>
 
@@ -821,7 +814,7 @@ export const DangerousGoodsPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   {CONTAINER_TYPES.map(ct => (
-                    <option key={ct.code} value={ct.code}>{ct.code} (Max {ct.maxPayloadKg.toLocaleString()} KG)</option>
+                    <option key={ct.code} value={ct.code}>{ct.code} (Max payload {ct.maxPayloadKg.toLocaleString()} KG)</option>
                   ))}
                 </select>
               </div>

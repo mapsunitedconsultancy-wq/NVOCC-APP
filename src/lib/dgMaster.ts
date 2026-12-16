@@ -1,4 +1,5 @@
 import { UnReferenceItem } from '../types/v4Types';
+import { UN_CATALOG } from '../data/unCatalog';
 
 /**
  * Canonical IMDG Code Substance Catalog & Segregation Matrix (Group 5d / DG2 / DG7)
@@ -155,13 +156,38 @@ export function resolveDgHandlingNote(unNumber?: string, imdgClass?: string, mar
   return 'Handle per IMDG Code Chapter 7.2 stowage & segregation; keep clear of heat/ignition where applicable.';
 }
 
+/**
+ * Round 11c fix 3 (L3): the segregation checker accepts ANY UN number in the database, not only the handful with a
+ * full substance record. A number found only in the UN catalogue is read from there (its acid / alkali nature is
+ * taken from the proper shipping name); a number in neither is the only case reported as unknown.
+ */
+export function resolveSegregationSpec(unNumber?: string): DgSubstanceSpec | undefined {
+  const full = getDgSubstanceSpec(unNumber);
+  if (full) return full;
+  const key = (unNumber || '').trim().toUpperCase().replace(/^UN\s*/, 'UN');
+  const hit = UN_CATALOG.find(u => u.unNumber.toUpperCase() === key);
+  if (!hit) return undefined;
+  const psn = hit.properShippingName || '';
+  const group = /ACID/i.test(psn) && !/ACETIC ANHYDRIDE/i.test(psn)
+    ? 'Acid'
+    : /HYDROXIDE|ALKALI|AMMONIA SOLUTION/i.test(psn) ? 'Alkali' : (hit.segregationGroup || 'None');
+  return {
+    ...hit,
+    segregationGroup: group,
+    physicalState: 'LIQUID',
+    flashPoint: '',
+    isFlammable: hit.imdgClass.startsWith('3') || hit.imdgClass.startsWith('2.1'),
+    specialHandlingNote: '',
+  };
+}
+
 export function checkDgSegregation(unA: string, unB: string): {
   compatible: boolean;
   severity: 'INCOMPATIBLE' | 'CAUTION' | 'COMPATIBLE';
   message: string;
 } {
-  const a = getDgSubstanceSpec(unA);
-  const b = getDgSubstanceSpec(unB);
+  const a = resolveSegregationSpec(unA);
+  const b = resolveSegregationSpec(unB);
   if (!a || !b) {
     return {
       compatible: false,

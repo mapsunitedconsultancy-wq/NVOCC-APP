@@ -578,7 +578,7 @@ export const ConsolidationPage: React.FC = () => {
 
           <div className="font-mono text-xs">
             <span className="text-[#A8A299]">Total Shared Freight: </span>
-            <strong className="text-emerald-400 text-sm ml-1">$</strong>
+            <strong className="text-emerald-400 text-sm ml-1" data-lcl-freight-currency title="Shared ocean freight is entered in US dollars">USD</strong>
             <input
               type="number"
               min={0}

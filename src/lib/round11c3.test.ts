@@ -302,3 +302,56 @@ test('P14: the letterhead address comes from Firm Identity only', () => {
   assert.ok(!/Registered Address Not Configured/.test(pm));
   assert.ok(!/Gandhidham, Gujarat'/.test(read('../pages/shipments/CreateShipmentModal.tsx')));
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PART L
+// ─────────────────────────────────────────────────────────────────────────────
+test('L1: the TDR and Cargo Manifest sheets have a header block, a totals row and set column widths', () => {
+  const src = read('../utils/sailingGenerators.ts');
+  assert.match(src, /sheetName: 'ONBOARD LIST'/);
+  assert.match(src, /value: 'TOTAL', style: 'total'/);
+  assert.match(src, /colWidths: \{/);
+  assert.match(src, /value: 'Vessel \/ Voyage'/);
+});
+
+test('L2: the LCL shared-freight box shows a currency code, not a bare "$"', () => {
+  const src = read('../pages/consolidation/ConsolidationPage.tsx');
+  assert.match(src, /data-lcl-freight-currency/);
+  assert.ok(!/<strong className="text-emerald-400 text-sm ml-1">\$<\/strong>/.test(src));
+});
+
+test('L3: DG, equipment list and VGM read one ISO weight table', async () => {
+  const vc = await import('./vgmCalc.ts');
+  const iso = await import('./iso6346.ts');
+  const em = await import('../utils/equipmentMaster.ts');
+  const byIso: Record<string, string> = { "20'GP": '22G1', "40'GP": '42G1', "40'HC": '45G1', "45'HC": 'L5G1', "20'RF": '22R1', "40'RF": '45R1', "20'OT": '22U1', "40'FR": '42P3' };
+  for (const ct of iso.CONTAINER_TYPES) {
+    const t = (vc.ISO_LIMITS as any)[byIso[ct.code]];
+    assert.equal(ct.maxPayloadKg, t.maxPayloadKg, `${ct.code} payload`);
+    assert.equal(ct.tareKg, t.tareKg, `${ct.code} tare`);
+    assert.equal(ct.maxGrossKg, t.maxGrossKg, `${ct.code} gross`);
+  }
+  for (const e of em.EQUIPMENT_MASTER) {
+    const t = (vc.ISO_LIMITS as any)[e.isoCode];
+    if (!t) continue;
+    assert.equal(e.maxPayloadKg, t.maxPayloadKg, `${e.isoCode} payload`);
+    assert.equal(e.tareKg, t.tareKg, `${e.isoCode} tare`);
+  }
+  assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /Max payload \{ct\.maxPayloadKg/);
+});
+
+test('L3: the segregation checker accepts any UN number in the catalogue', async () => {
+  const dg = await import('./dgMaster.ts');
+  const cat = await import('../data/unCatalog.ts');
+  // UN1814 (potassium hydroxide solution) has no full substance record, only a catalogue entry
+  const extra = cat.UN_CATALOG.find((u: any) => u.unNumber === 'UN1814');
+  assert.ok(extra, 'UN1814 is in the catalogue');
+  assert.equal(dg.getDgSubstanceSpec('UN1814'), undefined);
+  const r = dg.checkDgSegregation('UN1805', 'UN1814'); // phosphoric acid vs potassium hydroxide
+  assert.equal(r.severity, 'INCOMPATIBLE');
+  const r2 = dg.checkDgSegregation('UN1090', 'UN1805'); // acetone (flammable) vs acid
+  assert.equal(r2.severity, 'INCOMPATIBLE');
+  const unknown = dg.checkDgSegregation('UN9999', 'UN1263');
+  assert.equal(unknown.severity, 'CAUTION');
+  assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /dg-seg-un-list/);
+});

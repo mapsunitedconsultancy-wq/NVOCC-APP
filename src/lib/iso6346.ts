@@ -4,6 +4,8 @@
  * Note: Never auto-generates fake container numbers.
  */
 
+import { ISO_LIMITS } from './vgmCalc';
+
 const ISO_LETTER_VALUES: Record<string, number> = {
   A: 10, B: 12, C: 13, D: 14, E: 15, F: 16, G: 17, H: 18, I: 19,
   J: 20, K: 21, L: 23, M: 24, N: 25, O: 26, P: 27, Q: 28, R: 29,
@@ -70,7 +72,18 @@ export interface ContainerCapacitySpec {
   teu: number;
 }
 
-export const CONTAINER_TYPES: ContainerCapacitySpec[] = [
+// Round 11c fix 3 (L3): tare / payload / gross come from the one ISO table the VGM uses (lib/vgmCalc),
+// so the DG screen, the shipment form and the VGM never disagree on what a box can carry.
+const ISO_FOR_TYPE: Record<string, string> = {
+  "20'GP": '22G1', "40'GP": '42G1', "40'HC": '45G1', "45'HC": 'L5G1',
+  "20'RF": '22R1', "40'RF": '45R1', "20'OT": '22U1', "40'FR": '42P3',
+};
+const withIsoLimits = (spec: ContainerCapacitySpec): ContainerCapacitySpec => {
+  const iso = ISO_LIMITS[ISO_FOR_TYPE[spec.code] || ''];
+  return iso ? { ...spec, tareKg: iso.tareKg, maxPayloadKg: iso.maxPayloadKg, maxGrossKg: iso.maxGrossKg } : spec;
+};
+
+const RAW_CONTAINER_TYPES: ContainerCapacitySpec[] = [
   { code: "20'GP", label: "20' General Purpose", tareKg: 2300, maxPayloadKg: 28180, maxGrossKg: 30480, maxCbm: 33.2, teu: 1 },
   { code: "40'GP", label: "40' General Purpose", tareKg: 3750, maxPayloadKg: 26730, maxGrossKg: 30480, maxCbm: 67.7, teu: 2 },
   { code: "40'HC", label: "40' High Cube", tareKg: 3950, maxPayloadKg: 28600, maxGrossKg: 32550, maxCbm: 76.3, teu: 2 },
@@ -80,6 +93,8 @@ export const CONTAINER_TYPES: ContainerCapacitySpec[] = [
   { code: "20'OT", label: "20' Open Top", tareKg: 2360, maxPayloadKg: 28120, maxGrossKg: 30480, maxCbm: 32.5, teu: 1 },
   { code: "40'FR", label: "40' Flat Rack", tareKg: 5000, maxPayloadKg: 40000, maxGrossKg: 45000, maxCbm: 62.0, teu: 2 },
 ];
+
+export const CONTAINER_TYPES: ContainerCapacitySpec[] = RAW_CONTAINER_TYPES.map(withIsoLimits);
 
 export function normalizeContainerTypeCode(rawType?: string): string {
   const clean = (rawType || "40'HC").trim().toUpperCase().replace(/\s+/g, '');
