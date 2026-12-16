@@ -242,3 +242,14 @@ export function findLegacyZeroGstInvoices(invoices: Invoice[] = []): Invoice[] {
     return Number(inv.subtotal || inv.grandTotal || 0) > 0;
   });
 }
+
+/**
+ * P1: the route (POL -> POD) is printed once, in the voyage strip. Older lines carry it inside the description
+ * ("Ocean Freight INMUN -> AEJEA", "(INMUN -> AEJEA)", "INMUN -> AEJEA · Job X"); this removes it from the line text.
+ */
+export function stripRouteText(text?: string): string {
+  let t = String(text || '');
+  t = t.replace(/\s*\(\s*[A-Z]{5}\s*(?:->|→|-|–)\s*[A-Z]{5}\s*\)/g, '');
+  t = t.replace(/\s*[A-Z]{5}\s*(?:->|→)\s*[A-Z]{5}\s*·?\s*/g, ' ');
+  return t.replace(/\s{2,}/g, ' ').replace(/^[\s·]+|[\s·]+$/g, '').trim();
+}

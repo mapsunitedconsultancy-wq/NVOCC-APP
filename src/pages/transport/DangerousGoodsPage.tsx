@@ -14,6 +14,9 @@ import {
 import { getPortDisplayName } from '../../utils/portUtils';
 import { CONTAINER_TYPES, validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { formatLocalDateTimeISO } from '../../lib/time';
+import { nextDgdNumber } from '../../lib/dgdNumber';
+import { resolveDocPrefix } from '../../lib/manifestDocs';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import {
   Flame,
   Search,
@@ -42,12 +45,14 @@ export const DangerousGoodsPage: React.FC = () => {
     parties,
     firmDetails,
     currentUser,
+    numberingConfig,
     createApprovalRequest,
     approvalRequests,
     addAuditLog,
     showToast,
     setActivePrintDoc
   } = useApp();
+  const docPrefixForDgd = resolveDocPrefix(numberingConfig as any, !isNewTenantWorkspace());
 
   const [activeTab, setActiveTab] = useState<'shipments' | 'un_lookup' | 'segregation' | 'dgd_builder'>('shipments');
   const [searchQuery, setSearchQuery] = useState('');
@@ -217,6 +222,7 @@ export const DangerousGoodsPage: React.FC = () => {
     }
     const newDg: DangerousGoodsItem = {
       id: 'dg-' + Date.now(),
+      declarationNumber: nextDgdNumber(dgShipments, docPrefixForDgd),
       shipmentId: linkedShip?.id || linkedHbl?.shipmentId || '',
       hblNumber: linkedHbl?.hblNumber || hblNumber.trim(),
       containerNumber: containerNumber.trim().toUpperCase() || undefined,

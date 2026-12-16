@@ -32,7 +32,7 @@ import { getPortDisplayName } from '../../utils/portUtils';
 import { buildTrackingUrl } from '../../lib/tenantPrintGate';
 import { RecordMblModal } from './RecordMblModal';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
-import { formatSystemTimestamp, formatDateStandard } from '../../utils/systemClock';
+import { formatSystemTimestamp, formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
 import { reconcileMblRecord } from '../../lib/iso6346';
 import { reconciledBadgeText, summariseMblReconciliation } from '../../lib/mblReconView';
@@ -162,7 +162,7 @@ export const MblPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `Carrier_MBL_Manifest_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `MBL_Register_${formatDateStandard(getSystemDate())}.csv`;
     a.click();
     showToast('success', 'Carrier Manifest Exported', 'Downloaded full MBL ocean manifest in CSV format.');
   };

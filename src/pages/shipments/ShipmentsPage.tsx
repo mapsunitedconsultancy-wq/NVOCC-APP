@@ -10,7 +10,7 @@ import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { getToday, getVoyageDateFlags } from '../../lib/time';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
-import { formatDateStandard } from '../../utils/systemClock';
+import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import {
   Ship,
   Plus,
@@ -104,29 +104,30 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   const handleExportCSV = () => {
     const showFinance = canViewFinancialMetrics(currentUser.role);
     const headers = [
-      'Shipment ID', 'Shipper', 'Consignee', 'POL', 'POD', 'Carrier', 'Vessel', 'Status', 'Container', 'ETD', 'ETA',
-      ...(showFinance ? ['Revenue INR'] : []),
+      'Shipment ID', 'Shipper', 'Consignee', 'POL', 'POD', 'Carrier', 'Vessel / Voyage', 'Status', 'Container', 'ETD', 'ETA',
+      ...(showFinance ? ['Revenue (INR)'] : []),
     ];
+    const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
     const rows = filteredShipments.map(s => [
       s.id,
-      `"${s.shipperName}"`,
-      `"${s.consigneeName}"`,
+      s.shipperName,
+      s.consigneeName,
       s.polName,
       s.podName,
       s.carrierName,
-      `"${s.vesselName} ${s.voyageNumber}"`,
-      s.status,
+      [s.vesselName, s.voyageNumber].filter(Boolean).join(' '),
+      s.statusLabel || s.status,
       s.containers[0]?.containerNumber || '',
-      s.etd,
-      s.eta,
-      ...(showFinance ? [s.totalRevenueINR] : []),
-    ]);
+      formatDateStandard(s.etd),
+      formatDateStandard(s.eta),
+      ...(showFinance ? [Number(s.totalRevenueINR || 0).toFixed(2)] : []),
+    ].map(cell));
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.join(','), ...rows.map(e => e.join(','))].join('\n');
+    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.map(cell).join(','), ...rows.map(e => e.join(','))].join('\n');
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `Shipments_Export_${Date.now()}.csv`);
+    link.setAttribute('download', `Shipments_${formatDateStandard(getSystemDate())}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

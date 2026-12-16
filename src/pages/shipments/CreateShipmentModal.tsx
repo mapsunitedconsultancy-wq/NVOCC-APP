@@ -649,7 +649,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         })),
         totalFreightUSD: Math.round(chargeLines.filter(l => l.currency === 'USD').reduce((s, l) => s + l.sellAmount, 0)),
         numberOfOriginals: 3,
-        placeOfIssue: firmDetails?.city || firmDetails?.registeredAddress?.split(',').slice(-2, -1)[0]?.trim() || 'Gandhidham, Gujarat',
+        placeOfIssue: firmDetails?.city || firmDetails?.registeredAddress?.split(',').slice(-2, -1)[0]?.trim() || '',
         dateOfIssue: formatDateStandard(getSystemDate()),
         status: 'Draft',
         shippersLoadCountSeal: true,

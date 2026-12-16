@@ -309,6 +309,8 @@ export interface TransporterRateMatrix {
 // A7. Dangerous Goods (IMDG) Module
 export interface DangerousGoodsItem {
   id: string;
+  /** P9: the document number printed on the declaration (company numbering), set when it is created. */
+  declarationNumber?: string;
   shipmentId: string;
   hblNumber: string;
   unNumber: string;

@@ -294,13 +294,16 @@ export function isReservedDemoPrefix(prefix?: string | null): boolean {
  * - Any other company: ONLY its own document-prefix setting; never MAPS / LANDO; '' when not set yet.
  */
 export function resolveDocPrefix(
-  cfg: { docPrefix?: string; hblPrefix?: string } | null | undefined,
+  cfg: { docPrefix?: string; hblPrefix?: string; invoicePrefix?: string; quotePrefix?: string } | null | undefined,
   isDemoCompany: boolean
 ): string {
-  const own = String(cfg?.docPrefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-  if (isDemoCompany) return own || String(cfg?.hblPrefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '') || 'MAPS';
-  if (!own || isReservedDemoPrefix(own)) return '';
-  return own;
+  const clean = (v?: string) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  const own = clean(cfg?.docPrefix);
+  if (isDemoCompany) return own || clean(cfg?.hblPrefix) || 'MAPS';
+  if (own && !isReservedDemoPrefix(own)) return own;
+  // P6: the company saved one prefix in Settings (invoice, quote or HBL series): the IGM, EGM and VGM numbers use it too
+  const saved = [cfg?.invoicePrefix, cfg?.quotePrefix, cfg?.hblPrefix].map(clean).find(v => v && !isReservedDemoPrefix(v));
+  return saved || '';
 }
 
 /** Suggestion shown when a company has no prefix yet: the first letters of its name (never a reserved demo prefix). */

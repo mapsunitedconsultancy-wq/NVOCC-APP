@@ -1,3 +1,4 @@
+import { resolveHblHsCodes } from '../../lib/voyageReadiness';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getIssueDoBlockReason, isArrivalNoticeSentForHbl } from '../../lib/arrivalNoticeRules';
 import React, { useState } from 'react';
@@ -801,8 +802,9 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                     sizeType: c.sizeType,
                     grossWeightKg: c.grossWeightKg,
                     packageCount: c.packageCount,
-                    cargoDescription: c.cargoDescription,
-                    hsCode: '',
+                    // P6: cargo description and HS code come from the HBL when the line has none of its own
+                    cargoDescription: c.cargoDescription || (hbls.find(h => h.hblNumber === c.hblNumber)?.cargoDescription || ''),
+                    hsCode: resolveHblHsCodes(hbls.find(h => h.hblNumber === c.hblNumber), shipments.find(sh => sh.hblNo === c.hblNumber || sh.id === hbls.find(h => h.hblNumber === c.hblNumber)?.shipmentId)).join(', '),
                     lineMatched: evaluateIgmConsignmentMatch(c, mbls, hbls).matched,
                   }));
                   const realRef = isRealLodgmentRef(selectedIgm.lineIgmNumber);

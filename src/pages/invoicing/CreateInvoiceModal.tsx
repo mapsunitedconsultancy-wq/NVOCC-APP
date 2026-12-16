@@ -255,13 +255,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           ? Math.max(1, found.containerCount || found.containers?.length || 1)
           : 1;
         const unitRate = qty > 1 ? Number((chAmt / qty).toFixed(2)) : chAmt;
-        const routeTag = `${found.polCode || 'INMUN'} -> ${found.podCode || 'DEHAM'}`;
-        const builtDesc = buildRouteChargeDescription(ch.chargeName, found.polCode, found.podCode);
+        // P1: the route is printed once (in the voyage strip), so the line carries only the charge name
+        const builtDesc = (ch.chargeName || ch.chargeCode || 'Freight Charge').trim();
         return buildInitialLine({
           id: `shp-li-${idx}-${Date.now()}`,
           hsnSacCode: resolved.sacCode,
           description: builtDesc,
-          subDescription: `${routeTag} · Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
+          subDescription: `Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
           quantity: qty,
           unit: chUnit,
           rate: unitRate,
@@ -298,11 +298,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   };
 
   const addNewLineItem = (preset?: (typeof QUICK_CHARGE_PRESETS)[number]) => {
-    const polTag = (polName.split('·')[0] || '').trim() || 'INMUN';
-    const podTag = (podName.split('·')[0] || '').trim() || 'DEHAM';
-    const dynamicDesc = preset?.description
-      ? buildRouteChargeDescription(preset.description, polTag, podTag)
-      : '';
+    const dynamicDesc = preset?.description || '';
     setLineItems(prev => [
       ...prev,
       buildInitialLine(
@@ -310,7 +306,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           ? {
               hsnSacCode: preset.hsnSacCode,
               description: dynamicDesc,
-              subDescription: preset.description === 'Ocean Freight' ? `${polTag} -> ${podTag} · ${preset.subDescription}` : preset.subDescription,
+              subDescription: preset.subDescription,
               currency: preset.currency,
               rate: preset.rate,
               gstRate: resolveChargeGstRate(dynamicDesc, chargeMaster, taxRegime === 'EXPORT_LUT').gstRate,

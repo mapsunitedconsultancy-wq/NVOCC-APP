@@ -154,13 +154,13 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
       const gstin = (inv.billToGstin || '').trim();
       const receiver = inv.billToPartyName.replace(/"/g, '""');
       const invNo = inv.invoiceNumber;
-      const invDate = inv.invoiceDate;
-      const invVal = inv.grandTotal;
-      const pos = inv.placeOfSupply ? inv.placeOfSupply.slice(0, 2) : (firmDetails?.gstin?.slice(0, 2) || '24');
+      const invDate = formatDateStandard(inv.invoiceDate); // GST offline tool format dd-mmm-yyyy
+      const invVal = Number(inv.grandTotal || 0).toFixed(2);
+      const pos = inv.placeOfSupply ? inv.placeOfSupply.slice(0, 2) : (firmDetails?.gstin?.slice(0, 2) || '');
       const rate = inv.lineItems && inv.lineItems.length > 0
         ? Math.max(...inv.lineItems.map(li => Number(li.gstRate || 0)))
         : (inv.isExport ? 0 : 18);
-      const taxable = inv.subtotal;
+      const taxable = Number(inv.subtotal || 0).toFixed(2);
       const invTypeLabel = inv.invoiceType === 'Credit Note' ? 'Credit/Debit Note' : inv.isExport ? 'Export With/Without Pay (LUT)' : 'Regular B2B';
       return `"${gstin}","${receiver}","${invNo}","${invDate}","${invVal}","${pos}","${inv.isReverseCharge ? 'Y' : 'N'}","","${invTypeLabel}","","${rate}","${taxable}","0"`;
     }).join('\n');

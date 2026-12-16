@@ -231,3 +231,74 @@ test('L4: MBL Link to Booking fills containers, TEU and weight', () => {
   assert.match(m, /setTotalWeightKg\(w\)/);
   assert.match(m, /COSCO Shipping Lines/);
 });
+
+// ─────────────────────────────────────────────────────────────────────────────
+// PART P
+// ─────────────────────────────────────────────────────────────────────────────
+test('P1: the route is printed once: it is removed from the invoice line text', async () => {
+  const { stripRouteText } = await import('../utils/invoiceUtils.ts');
+  assert.equal(stripRouteText('Ocean Freight INMUN -> AEJEA'), 'Ocean Freight');
+  assert.equal(stripRouteText('Terminal Handling (INMUN -> AEJEA)'), 'Terminal Handling');
+  assert.equal(stripRouteText('INMUN -> AEJEA · Job MT-000123'), 'Job MT-000123');
+  assert.equal(stripRouteText('Documentation Charges'), 'Documentation Charges');
+  const src = read('../pages/invoicing/CreateInvoiceModal.tsx');
+  assert.ok(!/'INMUN'|'DEHAM'/.test(src), 'no fake default ports on the invoice builder');
+});
+
+test('P1: ETD / ETA on the invoice print are DD-MMM-YYYY', () => {
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /const effEtd = formatDateStandard\(/);
+  assert.match(pm, /const effEta = formatDateStandard\(/);
+  assert.match(pm, /effIsImportInv/);
+});
+
+test('P1/R26: no UPI id means no QR and no "UPI: —"', async () => {
+  const { UpiQr } = await import('../components/common/UpiQr.tsx');
+  assert.equal((UpiQr as any)({ upiId: '' }), null);
+  assert.equal((UpiQr as any)({ upiId: 'not a upi id' }), null);
+  assert.notEqual((UpiQr as any)({ upiId: 'shop@okbank', payeeName: 'Shop' }), null);
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /\{bankUpi && \(/);
+});
+
+test('P6: IGM / EGM / VGM numbers use the company\'s saved prefix', async () => {
+  const md = await import('./manifestDocs.ts');
+  assert.equal(md.resolveDocPrefix({ invoicePrefix: 'MT' }, false), 'MT');
+  assert.equal(md.resolveDocPrefix({ docPrefix: 'XY', invoicePrefix: 'MT' }, false), 'XY');
+  assert.equal(md.resolveDocPrefix({}, false), '');
+  assert.equal(md.resolveDocPrefix({ invoicePrefix: 'MAPS' }, false), '', 'a reserved demo prefix is never used by another company');
+  const src = read('../pages/manifests/ImportManifestPage.tsx');
+  assert.match(src, /resolveHblHsCodes\(hbls\.find/);
+});
+
+test('P9: the DG declaration prints a document number, never "dg-<timestamp>"', async () => {
+  const d = await import('./dgdNumber.ts');
+  const all = [{ id: 'dg-1797331963267' }, { id: 'dg-1797331999999' }];
+  assert.equal(d.dgdNumberFor(all[0], all, 'MT', '26-27'), 'MT/DGD/26-27/0001');
+  assert.equal(d.dgdNumberFor(all[1], all, 'MT', '26-27'), 'MT/DGD/26-27/0002');
+  assert.equal(d.dgdNumberFor({ id: 'x', declarationNumber: 'MT/DGD/26-27/0009' }, all, 'MT', '26-27'), 'MT/DGD/26-27/0009');
+  assert.equal(d.nextDgdNumber(all, 'MT', '26-27'), 'MT/DGD/26-27/0003');
+  assert.ok(!/dg-\d+/.test(d.dgdNumberFor(all[0], all, '', '26-27')));
+  assert.match(read('../components/common/PrintModal.tsx'), /dgdNumberFor\(data/);
+});
+
+test('P12: the DO print has dates in DD-MMM-YYYY, the company bank and the seal block', () => {
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /formatDateStandard\(data\.doDate\)/);
+  assert.match(pm, /data-do-bank/);
+  assert.match(pm, /data-do-seal/);
+});
+
+test('P13: reports and CSV downloads use DD-MMM-YYYY and carry no MAPS text', () => {
+  const ship = read('../pages/shipments/ShipmentsPage.tsx');
+  assert.match(ship, /formatDateStandard\(s\.etd\)/);
+  assert.ok(!/Shipments_Export_\$\{Date\.now\(\)\}/.test(ship));
+  const inv = read('../pages/invoicing/InvoicingPage.tsx');
+  assert.match(inv, /formatDateStandard\(inv\.invoiceDate\)/);
+});
+
+test('P14: the letterhead address comes from Firm Identity only', () => {
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.ok(!/Registered Address Not Configured/.test(pm));
+  assert.ok(!/Gandhidham, Gujarat'/.test(read('../pages/shipments/CreateShipmentModal.tsx')));
+});

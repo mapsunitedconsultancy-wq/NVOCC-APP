@@ -2,6 +2,8 @@ import { buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import { isImportJob } from '../../lib/importRoute';
+import { dgdNumberFor } from '../../lib/dgdNumber';
+import { stripRouteText } from '../../utils/invoiceUtils';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UpiQr } from './UpiQr';
@@ -35,7 +37,7 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -2049,11 +2051,11 @@ export const PrintModal: React.FC = () => {
                       <div className="space-y-1">
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">DO Date:</span>
-                          <span className="font-bold text-black uppercase">{data.doDate}</span>
+                          <span className="font-bold text-black uppercase">{formatDateStandard(data.doDate) || data.doDate}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">Arrival Date:</span>
-                          <span className="font-bold text-black uppercase">{data.arrivalDate}</span>
+                          <span className="font-bold text-black uppercase">{formatDateStandard(data.arrivalDate) || data.arrivalDate}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">Discharge Port:</span>
@@ -2065,7 +2067,7 @@ export const PrintModal: React.FC = () => {
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">BL Date:</span>
-                          <span className="font-bold text-black uppercase">{data.blDate}</span>
+                          <span className="font-bold text-black uppercase">{formatDateStandard(data.blDate) || data.blDate}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[120px] shrink-0 text-black">No. of Packages:</span>
@@ -2084,7 +2086,7 @@ export const PrintModal: React.FC = () => {
                         {doView.validTill && (
                           <div className="flex items-baseline" data-do-validity>
                             <span className="w-[120px] shrink-0 text-black">DO Valid Till:</span>
-                            <span className="font-bold text-black uppercase">{doView.validTill}</span>
+                            <span className="font-bold text-black uppercase">{formatDateStandard(doView.validTill) || doView.validTill}</span>
                           </div>
                         )}
                         {doView.depositText && (
@@ -2157,7 +2159,7 @@ export const PrintModal: React.FC = () => {
                                 {c.sizeType}
                               </td>
                               <td className="border-r border-b border-black py-1.5 px-3 text-black uppercase text-center font-normal leading-normal">
-                                {c.doValidTill || fallbackDoValidTill}
+                                {formatDateStandard(c.doValidTill || fallbackDoValidTill) || (c.doValidTill || fallbackDoValidTill)}
                               </td>
                             </tr>
                           ))}
@@ -2189,6 +2191,18 @@ export const PrintModal: React.FC = () => {
                       {doView.depot.contact || doView.depot.email ? `CONT: ${doView.depot.contact}${doView.depot.contact && doView.depot.email ? ' / ' : ''}${doView.depot.email ? `MAIL ID : ${doView.depot.email}` : ''}` : ''}
                     </p>
                   </div>
+
+                  {/* P12: the company's own primary bank (for the security deposit / payments), only when one is set up */}
+                  {(() => {
+                    const doBank = getPrimaryBankAccount(firmDetails);
+                    if (!doBank?.accountNumber) return null;
+                    return (
+                      <div className="border-b border-black px-4 py-2 text-[9px] leading-snug text-black bg-white" data-do-bank>
+                        <span className="font-bold uppercase">Bank details: </span>
+                        {[doBank.accountName || firmDetails?.legalName, doBank.bankName, `A/C ${doBank.accountNumber}`, doBank.ifsc ? `IFSC ${doBank.ifsc}` : '', doBank.upiId ? `UPI ${doBank.upiId}` : ''].filter(Boolean).join(' · ')}
+                      </div>
+                    );
+                  })()}
 
                   {/* Footer / Sign-off */}
                   <div className="px-4 py-3 text-[9.5px] leading-relaxed min-h-[110px] flex flex-col justify-between bg-white">
@@ -2764,9 +2778,9 @@ export const PrintModal: React.FC = () => {
                                 {String(idx + 1).padStart(2, '0')}
                               </td>
                               <td className="py-2.5 px-2 text-[#111111]">
-                                <span className="font-semibold">{item.description}</span>
-                                {item.subDescription && (
-                                  <span className="italic text-[#71717A] font-normal"> · {item.subDescription}</span>
+                                <span className="font-semibold">{stripRouteText(item.description) || item.description}</span>
+                                {stripRouteText(item.subDescription) && (
+                                  <span className="italic text-[#71717A] font-normal"> · {stripRouteText(item.subDescription)}</span>
                                 )}
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
@@ -3437,7 +3451,7 @@ export const PrintModal: React.FC = () => {
                       <h2 className="text-base font-black text-rose-950 font-serif leading-tight">
                         MULTIMODAL DANGEROUS GOODS DECLARATION
                       </h2>
-                      <p className="text-[8.5px] text-zinc-600 font-mono mt-1">Ref No: <strong>{data.id || 'DGD-REF-PENDING'}</strong></p>
+                      <p className="text-[8.5px] text-zinc-600 font-mono mt-1">Ref No: <strong>{dgdNumberFor(data, dgShipments || [], docPrefix)}</strong></p>
                     </div>
                     <div className="text-[9px] text-zinc-600 pt-1 border-t border-rose-200">
                       <span>IMDG Amendment: <strong>{dgdAmendment}</strong></span>
