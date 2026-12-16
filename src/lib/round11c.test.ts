@@ -723,3 +723,360 @@ test('C7: a typed SI fills its own fields; the SI links to a booking; no placeho
   assert.doesNotMatch(page, /Saurashtra/);
   assert.doesNotMatch(page, /Gemini|AiSensy/);
 });
+
+// ── C8 / E: dashboard shows only the company's own, real data ────────────────────────────────
+const dv = await import('./dashboardView.ts');
+
+test('C8: import jobs never carry export cut-off countdowns', () => {
+  const jobs = [
+    { id: 'IMP1', jobType: 'Import', status: 'at_port', siCutoff: '2026-12-16 10:00', docCutoff: '2026-12-16 12:00' },
+    { id: 'EXP1', jobType: 'Export', status: 'booked', siCutoff: '2026-12-16 10:00' },
+    { id: 'EXP2', jobType: 'Export', status: 'sailed' },
+  ];
+  assert.deepEqual(dv.jobsWithCutoffs(jobs).map((j: any) => j.id), ['EXP1']);
+  const prio = dv.buildTodaysPriority({ shipments: jobs, invoices: [], now: new Date(2026, 11, 15, 9, 0), today: new Date(2026, 11, 15), cutoffHours: 48 });
+  assert.ok(prio.every(p => p.jobId !== 'IMP1'), 'no import countdown in Today\'s Priority');
+});
+
+test('C8/E4: the vessel tracker lists import arrivals (S5), sorted by date; export sailings only when there is no import', () => {
+  const today = new Date(2026, 11, 15);
+  const jobs = [
+    { id: 'S5', jobType: 'Import', status: 'at_port', statusLabel: 'At Port', vesselName: 'MSC B', voyageNumber: '2W', eta: '2026-12-22', podName: 'Mundra', containers: [{ equipmentType: "40'HC" }] },
+    { id: 'S9', jobType: 'Import', status: 'on_vessel', vesselName: 'MSC A', voyageNumber: '1W', eta: '19-Dec-2026', podName: 'Mundra', containers: [{ equipmentType: "20'GP" }] },
+    { id: 'S1', jobType: 'Export', status: 'booked', vesselName: 'X', etd: '2026-12-18', polName: 'Mundra' },
+    { id: 'OLD', jobType: 'Import', status: 'delivered', vesselName: 'Z', eta: '2026-12-01' },
+  ];
+  const t = dv.buildVesselTracker(jobs, today);
+  assert.equal(t.mode, 'import');
+  assert.deepEqual(t.rows.map(r => r.jobId), ['S9', 'S5'], 'import jobs only, nearest ETA first');
+  assert.equal(t.rows[0].date, '19-Dec-2026');
+  assert.equal(t.rows[0].port, 'Mundra');
+  assert.equal(t.rows[0].status, 'on vessel', 'status words come from the job');
+  assert.equal(t.rows[1].status, 'At Port');
+  const onlyExports = dv.buildVesselTracker(jobs.filter(j => j.jobType === 'Export'), today);
+  assert.equal(onlyExports.mode, 'export');
+  assert.match(onlyExports.title, /export sailings/i);
+  assert.equal(onlyExports.dateLabel, 'ETD');
+  assert.equal(dv.buildVesselTracker([], today).mode, 'none');
+});
+
+test('E3: Today\'s Priority is built from real data, or says nothing urgent', () => {
+  const now = new Date(2026, 11, 15, 9, 0);
+  const today = new Date(2026, 11, 15);
+  assert.deepEqual(dv.buildTodaysPriority({ shipments: [], invoices: [], now, today }), []);
+  const jobs = [
+    { id: 'E1', jobType: 'Export', status: 'booked', cyCutoff: '2026-12-16 08:00' },
+    { id: 'E2', jobType: 'Export', status: 'booked', cyCutoff: '2026-12-30 08:00' },
+    { id: 'E3', jobType: 'Export', status: 'sailed' },
+  ];
+  const inv = [{ id: 'I1', status: 'Issued', invoiceType: 'Tax Invoice', balanceDue: 5000, dueDate: '2026-12-01' }];
+  const out = dv.buildTodaysPriority({ shipments: jobs, invoices: inv, now, today });
+  assert.ok(out.some(p => p.kind === 'cutoff' && p.jobId === 'E1'), 'cut-off within 48h');
+  assert.ok(!out.some(p => p.jobId === 'E2'), 'a cut-off 2 weeks away is not urgent');
+  assert.ok(out.some(p => p.kind === 'egm'), 'EGM due');
+  assert.ok(out.some(p => p.kind === 'invoice' && /1 invoice overdue/.test(p.text)));
+});
+
+test('E5: the last 24h summary counts only the last 24 hours of real records', () => {
+  const now = new Date(Date.UTC(2026, 11, 15, 6, 0)); // 11:30 IST
+  const logs = [
+    { timestamp: '15 Dec 2026 09:00 AM IST' },
+    { timestamp: '14 Dec 2026 10:00 PM IST' },
+    { timestamp: '13 Dec 2026 10:00 AM IST' },
+    { timestamp: 'not a time' },
+  ];
+  const sum = dv.buildLast24h({
+    auditLogs: logs,
+    invoices: [
+      { status: 'Issued', invoiceType: 'Tax Invoice', invoiceDate: '2026-12-15', grandTotal: 118000 },
+      { status: 'Issued', invoiceType: 'Tax Invoice', invoiceDate: '2026-12-01', grandTotal: 99999 },
+      { status: 'Draft', invoiceType: 'Tax Invoice', invoiceDate: '2026-12-15', grandTotal: 5 },
+    ],
+    shipments: [{ createdDate: '2026-12-15' }, { createdDate: '2026-12-10' }],
+    now,
+    cutoffsMetPercent: null,
+  });
+  assert.equal(sum.actions, 2, 'two audit rows inside 24h; the old and unreadable rows are not counted');
+  assert.equal(sum.invoicedINR, 118000, 'only the real invoice raised today');
+  assert.equal(sum.invoicesRaised, 1);
+  assert.equal(sum.newBookings, 1);
+  assert.equal(sum.cutoffsMetPercent, null);
+});
+
+test('C8: no fixed shipper score, no fake doc count, real lane, real active sailings', () => {
+  const job = { id: 'S1', hblNo: 'H1', mblNo: 'M1', cargoDescription: 'Tiles', hsCode: '6907', containers: [{ containerNumber: 'MSKU1234565' }] };
+  assert.deepEqual(dv.docCompleteness(job, { hbls: [], invoices: [] }), { count: 4, total: 5, pct: 80 });
+  assert.equal(dv.docCompleteness(job, { hbls: [], invoices: [{ shipmentId: 'S1', status: 'Issued' }] }).count, 5);
+  assert.equal(dv.docCompleteness({ id: 'S2', containers: [] }, { hbls: [], invoices: [] }).count, 0);
+  assert.equal(dv.isRealLane({ polCode: 'INMUN', podCode: 'INMUN' }), false, 'no Mundra to Mundra lane');
+  assert.equal(dv.isRealLane({ polCode: 'INMUN', podCode: 'AEJEA' }), true);
+  assert.equal(dv.isRealLane({ polName: 'Mundra (INMUN)', podName: 'Mundra' }), false);
+  assert.equal(dv.activeSailingCount([{ vesselName: 'A', voyageNumber: '1' }, { vesselName: 'a', voyageNumber: '1' }, { vesselName: 'B', voyageNumber: '2' }, { vesselName: '' }, { vesselName: 'C', status: 'cancelled' }]), 2);
+  assert.equal(dv.formatDashDate('2027-01-20'), '20-Jan-2027');
+  assert.equal(dv.formatDashDate(''), '');
+  assert.equal(dv.formatDashDateTime('2027-01-20 14:00'), '20-Jan-2027 14:00');
+});
+
+test('E: dashboard source has independent columns and none of the fake claims', () => {
+  const page = read('../pages/dashboard/DashboardPage.tsx');
+  assert.match(page, /data-dash-col="left"/);
+  assert.match(page, /data-dash-col="right"/);
+  assert.match(page, /data-todays-priority/);
+  assert.match(page, /Nothing urgent today/);
+  assert.match(page, /data-check-margin/);
+  for (const bad of [/Shipper Score/, /AIS vessel telemetry/, /APSEZ \/ MICT/, /ICEGATE & banking desk/, /MAPS Operational/, /Gandhidham/, /, Gujarat/, /w-\[78%\]/, /Mundra Arrivals/, /ETA Mundra/, /Renewal Queued/, /getShipperHealth/, /charCodeAt/]) {
+    assert.doesNotMatch(page, bad, `dashboard no longer contains ${bad}`);
+  }
+  assert.match(page, /marginNeedsCheck\(pnl\)/);
+  assert.match(page, /buildVesselTracker\(/);
+  assert.match(page, /isRealLane/);
+});
+
+// ── C9: invoice print ────────────────────────────────────────────────────────────────────────
+const inv = await import('./invoicePrintView.ts');
+
+test('C9: "Weight (VGM)" is the VGM (weighed figure when entered), never the cargo weight', () => {
+  const job = { id: 'S1', grossWeight: 20000, containers: [{ vgmWeight: 0 }] };
+  assert.equal(inv.invoiceVgmWeightText(job, []), 'VGM not declared yet', 'cargo weight is never shown as the VGM');
+  const decl = [
+    { shipmentId: 'S1', containerNumber: 'A1', method: 'METHOD_1', vgmWeightKg: 24000, weighbridgeReadingKg: 24310, status: 'Verified' },
+    { shipmentId: 'S1', containerNumber: 'A2', method: 'METHOD_2', vgmWeightKg: 23000, status: 'Draft' },
+    { shipmentId: 'S2', containerNumber: 'B1', method: 'METHOD_2', vgmWeightKg: 99999, status: 'Verified' },
+    { shipmentId: 'S1', containerNumber: 'A3', method: 'METHOD_2', vgmWeightKg: 11111, status: 'Rejected' },
+  ];
+  assert.equal(inv.declaredVgmKg(job, decl), 47310);
+  assert.equal(inv.invoiceVgmWeightText(job, decl), '47,310 KG');
+  assert.equal(inv.declaredVgmKg({ id: 'S3', containers: [{ vgmWeight: 20100 }, { vgmWeight: 20200 }] }, []), 40300, 'falls back to the VGM saved on the containers');
+});
+
+test('C9: the LUT chip shows only when no GST is charged; no fixed ARN; bank block is from Settings', () => {
+  assert.equal(inv.showLutChip({ isExportZeroRated: true, igstAmount: 0 }), true);
+  assert.equal(inv.showLutChip({ isExportZeroRated: true, igstAmount: 1800 }), false, 'GST charged -> no LUT chip');
+  assert.equal(inv.showLutChip({ isExportZeroRated: false }), false);
+  assert.equal(inv.lutReference({}, {}), '');
+  assert.equal(inv.lutReference({ lutArn: 'AD123' }, { lutNumber: 'ZZ' }), 'AD123');
+  assert.equal(inv.lutReference({}, { lutNumber: 'ZZ9' }), 'ZZ9');
+  const print = read('../components/common/PrintModal.tsx');
+  assert.doesNotMatch(print, /AD240326001928K/);
+  assert.match(print, /showLutChip\(data\)/);
+  assert.match(print, /invoiceVgmWeightText\(/);
+  assert.match(print, /getPrimaryBankAccount\(firmDetails\)/, 'bank block: already read from Settings > Bank Accounts');
+  assert.doesNotMatch(print, /\|\| 'Gandhidham'/);
+});
+
+// ── C10 / F9: arrival notice ─────────────────────────────────────────────────────────────────
+const an = await import('./arrivalNoticeView.ts');
+
+test('C10: vessel name once, ETA from the job, origin from the real shipper / agent, free time from the job', () => {
+  assert.equal(an.noticeVesselVoyage('MSC ALPHA V.650W - ETA MUNDRA 19-DEC-2026', '650W'), 'MSC ALPHA / 650W');
+  assert.equal(an.noticeVesselVoyage('MSC ALPHA', '650W'), 'MSC ALPHA / 650W');
+  assert.equal(an.noticeVesselVoyage('', ''), '');
+  const notice: any = an.buildArrivalNoticeFromIgmLine({
+    igm: { vesselName: 'MSC ALPHA', voyageNumber: '650W', eta: '', agentOrigin: 'Overseas Agent (Verified Entry)', lineIgmNumber: '', lineIgmDate: '' },
+    line: { hblNumber: 'H1', mblNumber: 'M1', consignee: 'Kutch Traders', containerNumber: 'MSKU1234565', sizeType: "40'HC", packageCount: '2400 BAGS', grossWeightKg: 24500 },
+    job: { eta: '2026-12-19', freeDaysQty: 14, shipperName: 'Colombo Metals Ltd', originPortName: 'Colombo', podName: 'Mundra', cfsName: 'Gateway CFS', hsCode: '7602' },
+    parties: [{ id: 'P1', name: 'Kutch Traders', address: 'Plot 5, GIDC', city: 'Gandhidham', pincode: '370201', country: 'India', email: 'imports@kutch.example', phone: '+91 90000 00000' }],
+    firm: {}, now: '15-Dec-2026', id: 'an-1',
+  });
+  assert.equal(notice.eta, '19-Dec-2026');
+  assert.equal(notice.polName, 'Colombo');
+  assert.equal(notice.shipperName, 'Colombo Metals Ltd');
+  assert.equal(notice.grantedFreeDays, 14);
+  assert.equal(notice.freeDaysExpiryDate, '02-Jan-2027');
+  assert.equal(notice.cfsName, 'Gateway CFS');
+  assert.equal(notice.consigneeAddress, 'Plot 5, GIDC, Gandhidham, 370201, India');
+  assert.equal(notice.consigneeEmail, 'imports@kutch.example', 'recipient is the consignee\'s own Party Master email');
+  assert.deepEqual(notice.charges, [], 'no invented charges');
+  assert.equal(notice.totalPayableINR, 0);
+  assert.equal(notice.containers[0].packagesText, '2,400 BAGS');
+  // nothing in the records -> blank, never OVERSEAS EXPORTER / MUNDRA / 14 days
+  const bare: any = an.buildArrivalNoticeFromIgmLine({
+    igm: { vesselName: 'X' }, line: { hblNumber: 'H2', mblNumber: 'M2', consignee: 'Nobody Ltd' }, job: null, parties: [], firm: {}, now: 'n', id: 'a2',
+  });
+  assert.equal(bare.shipperName, '');
+  assert.equal(bare.polName, '');
+  assert.equal(bare.podName, '');
+  assert.equal(bare.grantedFreeDays, 0);
+  assert.equal(bare.cfsName, '');
+  assert.deepEqual(bare.containers, [], 'no empty container row');
+  assert.deepEqual(bare.hsCodes, []);
+});
+
+test('F9: packages with unit, weight with KG, firm address with city + PIN, Mark Acknowledged only after sent', () => {
+  assert.equal(an.packagesWithUnit('2400'), '2,400 PKGS');
+  assert.equal(an.packagesWithUnit('80 drums'), '80 DRUMS');
+  assert.equal(an.packagesWithUnit(''), '');
+  assert.equal(an.weightWithKg(24500), '24,500.000 KG');
+  assert.equal(an.weightWithKg(0), '');
+  assert.deepEqual(an.realContainerRows([{ containerNumber: '' }, { containerNumber: 'MSKU1234565' }, {}]).length, 1);
+  assert.equal(an.firmAddressLine({ registeredAddress: 'Plot 1, Sector 2', city: 'Mundra', pincode: '370421' }), 'Plot 1, Sector 2, Mundra - 370421');
+  assert.equal(an.firmAddressLine({ registeredAddress: 'Plot 1, Mundra, Gujarat 370421', city: 'Mundra', pincode: '370421' }), 'Plot 1, Mundra, Gujarat 370421', 'city and PIN are not repeated');
+  assert.equal(an.canMarkAcknowledged('DRAFT'), false);
+  assert.equal(an.canMarkAcknowledged('SENT'), true);
+  assert.equal(an.canMarkAcknowledged('ACKNOWLEDGED'), false);
+  assert.equal(an.noticeRecipient('Email', { consigneeName: 'Unknown Co' }, []), '', 'no recipient -> blank, never a prefilled outside address');
+  const page = read('../pages/arrival-notices/ArrivalNoticePage.tsx');
+  assert.doesNotMatch(page, /consignee-desk\.com|9825011223|OVERSEAS EXPORTER|PORT OF LOADING'|'439W'|41890|'382499'/);
+  assert.match(page, /canMarkAcknowledged\(selectedNotice\.status\)/);
+  const print = read('../components/common/PrintModal.tsx');
+  assert.match(print, /showsPageImages/, 'arrival notice preview is rendered as the PDF page image');
+  assert.doesNotMatch(print, /LOTKACSND2601005|RKG INTERNATIONAL|ALUMINIUM SCRAP TAINT|'JEDDAH'|ICD SANAND, INDIA/);
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// PART C (C12): Dangerous Goods form
+// ════════════════════════════════════════════════════════════════════════════════════════════
+const dg = await import('./dgForm.ts');
+
+test('C12: DG form has no preselected packing group, no made-up net weight, and needs EmS + package count', () => {
+  const empty = { unNumber: '', properShippingName: '', imdgClass: '', packingGroup: '' as const, netQuantityKg: 0, grossWeightKg: 0, emsNumber: '', packageCount: '', packageKind: '', emergencyContact: '' };
+  const problems = dg.dgFormProblems(empty);
+  assert.ok(problems.includes('Packing group'));
+  assert.ok(problems.includes('EmS'));
+  assert.ok(problems.includes('Package count'));
+  assert.ok(problems.includes('Net quantity (KG)'));
+  const ok = { ...empty, unNumber: 'UN1950', properShippingName: 'AEROSOLS', imdgClass: '2.1', packingGroup: 'II' as const, netQuantityKg: 900, grossWeightKg: 1000, emsNumber: 'F-D, S-U', packageCount: '80', packageKind: 'steel drums', emergencyContact: '+91 00000 00000' };
+  assert.deepEqual(dg.dgFormProblems(ok), []);
+  assert.equal(dg.dgPackageText('80', 'steel drums'), '80 STEEL DRUMS');
+  const page = read('../pages/transport/DangerousGoodsPage.tsx');
+  assert.match(page, /data-dg-packing-group/);
+  assert.match(page, /data-dg-ems-packages/);
+  assert.match(page, /— Select packing group —/);
+  assert.doesNotMatch(page, /'F-E, S-D'|'24 JUMBO BAGS'|'80 STEEL DRUMS'/);
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// PART C (C13): smaller items
+// ════════════════════════════════════════════════════════════════════════════════════════════
+const cfleet = await import('./containerFleet.ts');
+const cimp = await import('./containerImport.ts');
+const pform = await import('./partyForm.ts');
+const mdocs = await import('./manifestDocs.ts');
+const egmAudit = await import('./egmAudit.ts');
+
+test('C13: Container Control never shows an export as ARRIVED; an import is ARRIVED only once at the port', () => {
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Export', status: 'booked' } as any), 'BOOKING');
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Export', status: 'draft' } as any), 'BOOKING');
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Export', status: 'loaded' } as any), 'LEO/LOADED');
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Export', status: 'sailed' } as any), 'IN TRANSIT');
+  for (const status of ['draft', 'booked', 'pickup_scheduled', 'at_cfs', 'customs_cleared', 'at_port', 'loaded', 'on_vessel', 'sailed', 'transhipment', 'discharged', 'destination_cfs', 'delivered', 'delayed', 'cancelled']) {
+    assert.notEqual(cfleet.containerStageForJob({ jobType: 'Export', status } as any), 'ARRIVED', `export ${status}`);
+  }
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'sailed' } as any), 'CONFIRMED');
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'at_port' } as any), 'ARRIVED');
+  assert.equal(cfleet.containerStageForJob({ jobType: 'Import', status: 'discharged' } as any), 'DISCHARGED');
+});
+
+test('C13: the CFS location comes from the job (Indian side for an import), never the overseas origin port', () => {
+  assert.equal(cfleet.cfsLocationForJob({ jobType: 'Import', polName: 'Antwerp, Belgium', podName: 'Mundra, India', fpodName: 'ICD Tughlakabad' } as any), 'ICD Tughlakabad');
+  assert.equal(cfleet.cfsLocationForJob({ jobType: 'Import', polName: 'Antwerp, Belgium', podName: 'Mundra, India' } as any), 'Mundra, India');
+  assert.equal(cfleet.cfsLocationForJob({ jobType: 'Export', polName: 'Mundra, India', placeOfReceipt: 'Gandhidham' } as any), 'Gandhidham');
+  assert.equal(cfleet.cfsLocationForJob({ jobType: 'Import' } as any), '', 'blank when the job has none, never a guessed city');
+  const src = read('./containerFleet.ts');
+  assert.doesNotMatch(src, /'Mundra'/);
+});
+
+test('C13: free time comes from the job and the HBL value is written onto the job', () => {
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /freeDaysQty: hblFree/);
+  assert.match(ctx, /updateShipment\(existing\.shipmentId, \{ freeDaysQty/);
+  const dd = read('./ddTariffs.ts');
+  assert.match(dd, /job\.freeDaysQty/);
+});
+
+test('C13: bulk container import reads the user file only, with real checks per row', () => {
+  const jobs = [{ id: 'JOB-1', bookingNo: 'BKG-9', jobType: 'Import' }, { id: 'JOB-2', jobType: 'Export' }];
+  const csv = [
+    'Container #,Job,Equipment Type,CFS Depot,Free Days,Seal #',
+    'MSKU1234565,JOB-1,40HC,Some CFS,14,SL1',
+    'MSKU1234566,JOB-1,40HC,,,',          // bad check digit
+    'MSKU1234565,JOB-1,40HC,,,',          // repeated in the file
+    'TEMU6000003,NOPE,20GP,,,',           // unknown job
+    'TEMU6000019,BKG-9,,,,',              // no equipment
+  ].join('\n');
+  const r = cimp.parseContainerImport(csv, jobs, []);
+  assert.equal(r.rows.length, 1);
+  assert.equal(r.rows[0].shipmentId, 'JOB-1');
+  assert.equal(r.rows[0].equipmentType, "40'HC");
+  assert.equal(r.rows[0].freeTimeDays, 14);
+  assert.equal(r.rows[0].direction, 'Import');
+  assert.equal(r.rejected.length, 4);
+  assert.ok(r.rejected.some(x => /ISO 6346/.test(x.reason)));
+  assert.ok(r.rejected.some(x => /No job of yours/.test(x.reason)));
+  assert.ok(r.rejected.some(x => /Equipment type/.test(x.reason)));
+  assert.equal(cimp.parseContainerImport('Name\nx', jobs, []).rejected.length, 1, 'missing columns are reported');
+  const modal = read('../components/container-control/BulkImportContainersModal.tsx');
+  assert.doesNotMatch(modal, /Krishna Ceramics|Balaji Exim|MAPS-2404|Overseas Importer LLC|sampleBulkContainers|Mundra & Kandla Terminal Zone/);
+  assert.match(modal, /parseContainerImport/);
+});
+
+test('C13: the public container view and tracking page have no sample ids or MAPS contact details', () => {
+  const view = read('../components/container-control/PublicContainerTrackingView.tsx');
+  assert.doesNotMatch(view, /MAPS-HBL-|MSKU2345671|919825011492|Gandhidham Terminal|DRAFT-CC-EST|INMUN/);
+  assert.match(view, /data-container-not-found/);
+  const track = read('../pages/tracking/PublicTrackingPage.tsx');
+  assert.doesNotMatch(track, /MAPS-240342/);
+  const app = read('../App.tsx');
+  assert.doesNotMatch(app, /MAPS-240342|MSKU2345671/);
+  const wa = read('../components/common/WhatsAppPreviewModal.tsx');
+  assert.doesNotMatch(wa, /MAPS-240342/);
+});
+
+test('C13: party country never becomes "IndiaIndia"; rating shows one decimal; no invented defaults', () => {
+  assert.equal(pform.cleanCountryName('IndiaIndia'), 'India');
+  assert.equal(pform.cleanCountryName('India India'), 'India');
+  assert.equal(pform.cleanCountryName('india'), 'India');
+  assert.equal(pform.cleanCountryName('Germany'), 'Germany');
+  assert.equal(pform.cleanCountryName(''), '');
+  assert.equal(pform.ratingText(4.9), '4.9 / 5');
+  assert.equal(pform.ratingText(5), '5 / 5');
+  assert.equal(pform.ratingText(4.94), '4.9 / 5');
+  assert.equal(pform.ratingText(0), 'Not rated yet');
+  const page = read('../pages/parties/PartyMasterPage.tsx');
+  assert.match(page, /data-party-country/);
+  assert.match(page, /onFocus=\{e => e\.target\.select\(\)\}/);
+  assert.doesNotMatch(page, /'Germany'|'Authorized Representative'|'Industrial Estate'/);
+});
+
+test('C13: job numbers and marks use the company prefix; MAPS only for the demo company', () => {
+  assert.equal(mdocs.resolveJobPrefix({ docPrefix: 'ACM' }, false, 'Acme Freight'), 'ACM');
+  assert.equal(mdocs.resolveJobPrefix({ docPrefix: 'MAPS' }, false, 'Acme Freight'), 'AF', 'reserved prefix is never used by another company');
+  assert.equal(mdocs.resolveJobPrefix({}, false, ''), 'JOB');
+  assert.equal(mdocs.resolveJobPrefix({ docPrefix: '' , hblPrefix: 'MAPS' }, true, 'Maps Freight'), 'MAPS');
+  const modal = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.doesNotMatch(modal, /`MAPS-24|`MAPS \//);
+  assert.match(modal, /resolveJobPrefix\(/);
+});
+
+test('C13: an import ETD is never pre-filled with today and a past ETD is allowed for an import', () => {
+  const modal = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(modal, /jobType === 'Import'\) setEtdValue\(''\)/);
+  assert.match(modal, /jobType !== 'Import' && !isNaN\(etdDateObj\.getTime\(\)\) && daysBetween\(getToday\(\), etdDateObj\) < 0/);
+  assert.match(modal, /jobType !== 'Import' && !isNaN\(etdParsed\.getTime\(\)\)/);
+});
+
+test('C13: quote, IGM upload, SI ingest and EGM draft actions are written to the audit log', () => {
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /addAuditLog\('Created Quote', 'Quotes'/);
+  assert.match(ctx, /addAuditLog\('Uploaded Inward Manifest \(IGM\)', 'IGM'/);
+  assert.match(ctx, /addAuditLog\('Ingested Shipping Instruction', 'SI'/);
+  const f = (id: string, extra: any = {}) => ({ id, vesselVoyage: 'MV TEST 001W', vesselName: 'MV TEST', voyageNumber: '001W', hblCount: 2, containerCount: 3, amendments: [], status: 'Draft', ...extra });
+  const created = egmAudit.egmAuditEntries([], [f('e1') as any]);
+  assert.equal(created.length, 1);
+  assert.equal(created[0].action, 'Created EGM Draft');
+  assert.equal(egmAudit.egmAuditEntries([f('e1') as any], [f('e1') as any]).length, 0, 'no change -> no entry');
+  const filed = egmAudit.egmAuditEntries([f('e1') as any], [f('e1', { status: 'Filed', iemNumber: 'IEM1' }) as any]);
+  assert.equal(filed[0].action, 'Filed EGM to ICEGATE');
+  const amended = egmAudit.egmAuditEntries([f('e1', { status: 'Filed' }) as any], [f('e1', { status: 'Amended', amendments: [{ id: 'a1', reasonCode: 'DGFT-01' }] }) as any]);
+  assert.equal(amended[0].action, 'Amended EGM');
+  assert.equal(created[0].eventId, egmAudit.egmAuditEntries([], [f('e1') as any])[0].eventId, 'same event -> same id (never logged twice)');
+  const page = read('../pages/manifests/ExportManifestPage.tsx');
+  assert.match(page, /egmAuditEntries\(egmFilings, updated\)/);
+});
+
+test('F11: cargo manifest overrides log the user and a reason in the audit log (already fixed)', () => {
+  const page = read('../pages/manifests/CargoManifestPage.tsx');
+  assert.match(page, /'MANIFEST_OVERRIDE'/);
+  assert.match(page, /Reason: \$\{editingRow\.reason\.trim\(\)\}/);
+  assert.match(page, /currentUser\.name/);
+});

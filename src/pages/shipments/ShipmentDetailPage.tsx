@@ -316,7 +316,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         ]
       }
     });
-    showToast('success', 'EGM Manifest Generated', `Auto-pulled ${shipment.hblNo || 'MAPS-HBL-246483-01'} onto ${shipment.vesselName} ${shipment.voyageNumber} manifest.`);
+    showToast('success', 'EGM Manifest Generated', `Auto-pulled ${shipment.hblNo || 'the HBL'} onto ${shipment.vesselName} ${shipment.voyageNumber} manifest.`);
   };
 
   const handleAddEvent = () => {

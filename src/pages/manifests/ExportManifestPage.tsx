@@ -4,6 +4,7 @@ import { EgmFilingModule } from '../../egm-filing';
 import { EgmFiling, EgmConsignmentDetail } from '../../egm-filing/types';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { egmTotals, egmVgmCoverage, resolveEgmLines } from '../../egm-filing/utils/egmLines';
+import { egmAuditEntries } from '../../lib/egmAudit';
 
 /**
  * Round 11b: wires the EGM module to the print modal. Every manifest line is
@@ -19,6 +20,7 @@ export const ExportManifestPage: React.FC = () => {
   const {
     egmFilings,
     setEgmFilings,
+    addAuditLog,
     sailings,
     showToast,
     currentUser,
@@ -78,7 +80,13 @@ export const ExportManifestPage: React.FC = () => {
         sailings={sailings}
         lineSource={lineSource}
         currentUser={currentUser ? { name: currentUser.name, title: currentUser.role } : undefined}
-        onFilingsChange={updated => setEgmFilings(updated)}
+        onFilingsChange={updated => {
+          // Every draft / filing / amendment is written to the audit log with the user and time
+          egmAuditEntries(egmFilings, updated).forEach(e =>
+            addAuditLog(e.action, 'EGM', e.entityId, e.details, undefined, undefined, e.eventId)
+          );
+          setEgmFilings(updated);
+        }}
         onToast={(type, title, desc) => showToast(type, title, desc)}
         onPrintEgm={handlePrintEgm}
       />

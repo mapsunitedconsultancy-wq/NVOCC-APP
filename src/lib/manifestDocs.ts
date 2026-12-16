@@ -325,3 +325,15 @@ export function cleanDocPrefixInput(raw: string | null | undefined, isDemoCompan
   if (!isDemoCompany && isReservedDemoPrefix(v)) return '';
   return v;
 }
+
+/**
+ * Round 11c: the prefix used on job numbers and marks. A company uses its own document prefix, then the
+ * letters suggested from its name, then "JOB". Only the demo company may use MAPS.
+ */
+export function resolveJobPrefix(
+  cfg: { docPrefix?: string; hblPrefix?: string } | null | undefined,
+  isDemoCompany: boolean,
+  companyName?: string | null
+): string {
+  return resolveDocPrefix(cfg, isDemoCompany) || suggestDocPrefix(companyName) || 'JOB';
+}

@@ -1,3 +1,5 @@
+import { cleanCountryName, ratingText } from '../../lib/partyForm';
+import { demoSample } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
@@ -35,7 +37,7 @@ export const PartyMasterPage: React.FC = () => {
   const [newType, setNewType] = useState<Party['type']>('Shipper');
   const [newCountry, setNewCountry] = useState('India');
   const [newCity, setNewCity] = useState('');
-  const [newState, setNewState] = useState('Gujarat');
+  const [newState, setNewState] = useState(demoSample('Gujarat', ''));
   const [newAddress, setNewAddress] = useState('');
   const [newPincode, setNewPincode] = useState('');
   const [newGstin, setNewGstin] = useState('');
@@ -54,7 +56,7 @@ export const PartyMasterPage: React.FC = () => {
     setNewType('Shipper');
     setNewCountry('India');
     setNewCity('');
-    setNewState('Gujarat');
+    setNewState(demoSample('Gujarat', ''));
     setNewAddress('');
     setNewPincode('');
     setNewGstin('');
@@ -135,6 +137,9 @@ export const PartyMasterPage: React.FC = () => {
     }
 
     const isDomestic = newType !== 'Consignee' && newType !== 'Overseas Agent';
+    if (!isDomestic && !cleanCountryName(newCountry)) {
+      errors.country = 'Country is required for an overseas party.';
+    }
     if (newGstin.trim()) {
       if (!gstinCheck.isValid) {
         errors.gstin = gstinCheck.message || 'Invalid GSTIN checksum.';
@@ -178,7 +183,7 @@ export const PartyMasterPage: React.FC = () => {
       name: newName.trim(),
       code: `${newName.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || 'PRTY'}-${newCity.trim().substring(0, 3).toUpperCase()}`,
       type: newType,
-      country: newCountry.trim() || (isDomestic ? 'India' : 'Germany'),
+      country: cleanCountryName(newCountry) || 'India',
       city: newCity.trim(),
       state: isDomestic ? newState.trim() : undefined,
       address: newAddress.trim(),
@@ -187,13 +192,13 @@ export const PartyMasterPage: React.FC = () => {
       pan: (newPan.trim() || (newGstin.trim().length >= 12 ? newGstin.trim().substring(2, 12) : '')).toUpperCase() || undefined,
       iec: newIec.trim().toUpperCase() || undefined,
       vatTaxId: !isDomestic ? newVatTaxId.trim().toUpperCase() || undefined : undefined,
-      primaryContactName: newContactName.trim() || 'Authorized Representative',
+      primaryContactName: newContactName.trim(),
       email: newEmail.trim(),
       phone: newPhone.trim(),
       creditTermsDays: Number(newCreditDays) || 0,
       creditLimitINR: Number(newCreditLimit) || 0,
       outstandingBalanceINR: 0,
-      rating: 5,
+      rating: 0,
       lastTransactionDate: '—',
       shipmentCount: 0,
     };
@@ -378,7 +383,7 @@ export const PartyMasterPage: React.FC = () => {
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(Math.round(totalBilledINR))}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
-                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{Number(detailParty.rating || 0).toFixed(1).replace(/\.0$/, '')} / 5</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{ratingText(detailParty.rating)}</span></div>
                   </div>
                 </div>
 
@@ -816,7 +821,7 @@ export const PartyMasterPage: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <div className="flex items-center gap-0.5 text-amber-400">
                         <Star className="w-3.5 h-3.5 fill-current" />
-                        <span className="text-[11px] font-bold">{Number(party.rating || 0).toFixed(1).replace(/\.0$/, '')}</span>
+                        <span className="text-[11px] font-bold">{Number(party.rating) > 0 ? ratingText(party.rating).replace(' / 5', '') : '—'}</span>
                       </div>
 
                       {!party.deleted_at ? (
@@ -1027,7 +1032,10 @@ export const PartyMasterPage: React.FC = () => {
                   type="text"
                   value={newCountry}
                   onChange={e => setNewCountry(e.target.value)}
-                  placeholder="e.g. India / Germany"
+                  onFocus={e => e.target.select()}
+                  onBlur={() => setNewCountry(cleanCountryName(newCountry))}
+                  placeholder="e.g. India"
+                  data-party-country
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
@@ -1405,6 +1413,7 @@ export const PartyMasterPage: React.FC = () => {
                     const cols = line.split(',').map(c => c.trim());
                     const [name, pType, city, country, address, gstinVal, email, phone] = cols;
                     if (!name) { errs.push(`Row ${idx + 1}: Missing Name`); return; }
+                    if (!city || !address) { errs.push(`Row ${idx + 1} (${name}): Missing ${!city ? 'City' : 'Address'}`); return; }
                     const cleanG = (gstinVal || '').toUpperCase();
                     if (cleanG) {
                       const chk = validateGSTIN(cleanG);
@@ -1417,18 +1426,18 @@ export const PartyMasterPage: React.FC = () => {
                       name,
                       code: `${name.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'IMP'}-${idx}`,
                       type: (pType as Party['type']) || 'Shipper',
-                      city: city || 'Mundra',
-                      country: country || 'India',
-                      address: address || city || 'Industrial Estate',
+                      city,
+                      country: cleanCountryName(country || '') || 'India',
+                      address,
                       gstin: cleanG || undefined,
                       pan: cleanG ? cleanG.slice(2, 12) : undefined,
-                      primaryContactName: 'Authorized Representative',
+                      primaryContactName: '',
                       email: email || '',
                       phone: phone || '',
                       creditTermsDays: 30,
                       creditLimitINR: 0,
                       outstandingBalanceINR: 0,
-                      rating: 5,
+                      rating: 0,
                       lastTransactionDate: '—',
                       shipmentCount: 0,
                     });

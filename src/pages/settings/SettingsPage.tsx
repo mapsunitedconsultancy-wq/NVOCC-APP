@@ -334,7 +334,7 @@ export const SettingsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `MAPS_Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
+    a.download = `Audit_Log_${new Date().toISOString().slice(0, 10)}.csv`;
     a.click();
     showToast('success', 'Audit Log Exported', 'Downloaded CSV history');
   };

@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { X, Upload, FileSpreadsheet, CheckCircle2, AlertTriangle, ArrowRight, Loader2 } from 'lucide-react';
-import { validateISO6346 } from '../../utils/formatters';
+import { parseContainerImport, ContainerImportReject } from '../../lib/containerImport';
 
 interface BulkImportContainersModalProps {
   isOpen: boolean;
@@ -12,66 +12,58 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
   isOpen,
   onClose
 }) => {
-  const { addContainer, managedContainers, showToast } = useApp();
+  const { addContainer, managedContainers, shipments, showToast } = useApp();
   const [isProcessing, setIsProcessing] = useState(false);
   const [importCompleted, setImportCompleted] = useState(false);
   const [importedCount, setImportedCount] = useState(0);
+  const [rejected, setRejected] = useState<ContainerImportReject[]>([]);
+  const fileRef = useRef<HTMLInputElement>(null);
 
   if (!isOpen) return null;
 
-  // 50 realistic bulk container records
-  const sampleBulkContainers = [
-    { containerNo: 'MSKU8829101', type: "40'HC", shipper: 'Krishna Ceramics Pvt Ltd', cfs: 'Allcargo Logistics CFS, Mundra', freeDays: 7 },
-    { containerNo: 'MEDU7718292', type: "20'GP", shipper: 'Balaji Exim Solutions', cfs: 'Transworld Terminals, Mundra', freeDays: 7 },
-    { containerNo: 'CMAU9912040', type: "40'HC", shipper: 'Apex Polyplast Ltd', cfs: 'PSA Ameya, Mundra', freeDays: 10 },
-    { containerNo: 'HLXU3341907', type: "20'GP", shipper: 'Maruti Minerals & Chemicals', cfs: 'Mundhra CFS, Mundra', freeDays: 7 },
-    { containerNo: 'ONEY5512044', type: "40'HC", shipper: 'Sun Agro Exports', cfs: 'Saurashtra Freight, Mundra', freeDays: 7 },
-    { containerNo: 'COSU6612093', type: "20'GP", shipper: 'Dev Salt & Marine Chemicals', cfs: 'Fairdeal Supply Chain, Kandla', freeDays: 14 },
-    { containerNo: 'MSKU1124906', type: "40'HC", shipper: 'Royal Pipes & Fittings', cfs: 'Hind Terminals 1, Mundra', freeDays: 7 },
-    { containerNo: 'MEDU4491203', type: "20'GP", shipper: 'Kutch Timber Traders', cfs: 'Hind Terminals 2, Kandla', freeDays: 7 },
-    { containerNo: 'CMAU2210490', type: "40'HC", shipper: 'Krishna Ceramics Pvt Ltd', cfs: 'Landmark / APM Terminals CFS, Mundra', freeDays: 10 },
-    { containerNo: 'HLXU8812044', type: "20'GP", shipper: 'Balaji Exim Solutions', cfs: 'Ashutosh Logistics, Mundra', freeDays: 7 }
-  ];
-
-  const handleSimulateImport = () => {
+  // Reads the CSV the user picks. Every row must be a valid ISO 6346 number on one of
+  // the company's own jobs; nothing is invented and nothing is added from a sample list.
+  const handleFile = async (file: File | undefined) => {
+    if (!file) return;
     setIsProcessing(true);
-    setTimeout(() => {
-      let imported = 0;
-      const existingSet = new Set(managedContainers.map(c => c.containerNumber.toUpperCase()));
-      sampleBulkContainers.forEach((item, idx) => {
-        if (!validateISO6346(item.containerNo).isValid || existingSet.has(item.containerNo.toUpperCase())) return;
-        existingSet.add(item.containerNo.toUpperCase());
-        imported++;
+    try {
+      const text = await file.text();
+      const parsed = parseContainerImport(
+        text,
+        shipments.filter(s => !s.deleted_at),
+        managedContainers.map(c => c.containerNumber)
+      );
+      parsed.rows.forEach(row => {
         addContainer({
-          containerNumber: item.containerNo,
-          shipmentId: `MAPS-2404${(10 + idx)}`,
-          shipperName: item.shipper,
-          consigneeName: 'Overseas Importer LLC',
-          carrierName: item.containerNo.startsWith('MSK') ? 'Maersk Line' : item.containerNo.startsWith('MED') ? 'MSC' : item.containerNo.startsWith('CMA') ? 'CMA CGM' : 'Hapag-Lloyd',
-          carrierScac: item.containerNo.slice(0, 4),
-          equipmentType: item.type as any,
-          cargoType: 'General Cargo',
-          sealNumber: `SEAL-${881200 + idx}`,
-          direction: idx % 2 === 0 ? 'Import' : 'Export',
-          currentStage: idx % 2 === 0 ? 'AT CFS' : 'STUFFING',
-          cfsName: item.cfs,
-          cfsLocation: 'Mundra & Kandla Terminal Zone',
-          freeTimeDays: item.freeDays,
-          grossWeightKg: item.type.includes('40') ? 27500 : 21800,
-          vgmWeightKg: item.type.includes('40') ? 27500 : 21800
+          containerNumber: row.containerNumber,
+          shipmentId: row.shipmentId,
+          equipmentType: row.equipmentType as any,
+          direction: row.direction,
+          cfsName: row.cfsName,
+          freeTimeDays: row.freeTimeDays,
+          sealNumber: row.sealNumber,
+          currentStage: row.direction === 'Export' ? 'STUFFING' : 'AT CFS',
         });
       });
-
-      setIsProcessing(false);
+      setRejected(parsed.rejected);
+      setImportedCount(parsed.rows.length);
       setImportCompleted(true);
-      setImportedCount(imported);
-      showToast('success', 'Bulk Import Succeeded', `${imported} ISO-6346 verified containers added to live fleet.`);
-    }, 1200);
+      if (parsed.rows.length > 0) {
+        showToast('success', 'Containers imported', `${parsed.rows.length} container(s) added from your file.`);
+      } else {
+        showToast('warning', 'Nothing imported', 'No row in the file could be added. See the list for the reason.');
+      }
+    } catch {
+      showToast('error', 'Could not read the file', 'Choose a .csv file with a Container # column and a Job column.');
+    } finally {
+      setIsProcessing(false);
+      if (fileRef.current) fileRef.current.value = '';
+    }
   };
 
   return (
     <div className="fixed inset-0 z-50 overflow-y-auto bg-black/85 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 animate-fade-in no-print">
-      <div className="relative w-full max-w-xl bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl overflow-hidden flex flex-col">
+      <div className="relative w-full max-w-xl bg-[#0F1D33] border border-[#26395A] rounded-2xl shadow-2xl overflow-hidden flex flex-col" data-bulk-import>
         {/* Header */}
         <div className="px-6 py-4 border-b border-[#1C2D4A] bg-[#16263F] flex items-center justify-between">
           <div className="flex items-center gap-2.5">
@@ -83,7 +75,7 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
                 Bulk Container Import (Excel / EDI)
               </h2>
               <p className="text-[11px] text-[#A8A299]">
-                Automated ISO 6346 checksum verification & D&D calendar calibration
+                ISO 6346 check-digit verification on every row
               </p>
             </div>
           </div>
@@ -96,48 +88,61 @@ export const BulkImportContainersModal: React.FC<BulkImportContainersModalProps>
         <div className="p-6 space-y-4 text-xs">
           {!importCompleted ? (
             <>
-              {/* Dropzone */}
+              <input
+                ref={fileRef}
+                type="file"
+                accept=".csv,text/csv"
+                className="hidden"
+                data-bulk-file
+                onChange={e => handleFile(e.target.files?.[0])}
+              />
               <div
-                onClick={handleSimulateImport}
+                onClick={() => fileRef.current?.click()}
                 className="border-2 border-dashed border-[#26395A] hover:border-[#E88B2A] rounded-2xl p-8 text-center cursor-pointer transition-colors bg-[#16263F]/50 flex flex-col items-center justify-center gap-2 group"
               >
                 <div className="w-12 h-12 rounded-full bg-[#E88B2A]/20 text-[#E88B2A] flex items-center justify-center group-hover:scale-110 transition-transform">
                   {isProcessing ? <Loader2 className="w-6 h-6 animate-spin" /> : <Upload className="w-6 h-6" />}
                 </div>
                 <h3 className="font-bold text-[#F4EFE6] text-sm">
-                  {isProcessing ? 'Validating ISO 6346 & Ingesting Fleet...' : 'Click to Upload Excel Manifest (XLSX / CSV)'}
+                  {isProcessing ? 'Reading your file…' : 'Click to choose a CSV file'}
                 </h3>
                 <p className="text-[11px] text-[#A8A299] max-w-sm">
-                  Columns supported: Container #, Equipment Type, Shipper Name, CFS Depot, Free Days, Seal #
+                  Columns: Container #, Job (your job no. or booking no.), Equipment Type, CFS Depot, Free Days, Seal #
                 </p>
-                <span className="mt-2 px-3 py-1 rounded-full text-[10px] font-semibold bg-[#0A1628] border border-[#26395A] text-[#E88B2A]">
-                  Click to simulate 10 Verified Containers Import
-                </span>
               </div>
 
-              {/* Sample format hint */}
               <div className="bg-[#16263F] border border-[#26395A] rounded-xl p-3.5 space-y-2">
                 <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">
-                  Automated Checksum Protection:
+                  How rows are checked:
                 </span>
                 <p className="text-[11px] text-[#F4EFE6] leading-relaxed">
-                  Every row undergoes international ISO 6346 mod-11 check-digit validation. Invalid numbers are automatically flagged for CHA review before D&D clocks initialize.
+                  Each row needs a valid ISO 6346 container number, an equipment type and one of your own jobs. Rows that fail are listed with the reason and are not added.
                 </p>
               </div>
             </>
           ) : (
-            <div className="py-6 text-center space-y-4">
+            <div className="py-4 text-center space-y-4">
               <div className="w-14 h-14 rounded-full bg-emerald-950 text-emerald-400 border border-emerald-800 flex items-center justify-center mx-auto shadow-lg">
                 <CheckCircle2 className="w-8 h-8" />
               </div>
               <div>
-                <h3 className="text-base font-bold text-[#F4EFE6]">
-                  {importedCount} Containers Successfully Imported!
+                <h3 className="text-base font-bold text-[#F4EFE6]" data-bulk-result>
+                  {importedCount} Container{importedCount === 1 ? '' : 's'} Imported
                 </h3>
-                <p className="text-xs text-[#A8A299] mt-1">
-                  100% ISO 6346 check-digit pass • D&D clocks running • CFS tariffs assigned
-                </p>
+                {rejected.length > 0 && (
+                  <p className="text-xs text-amber-300 mt-1">{rejected.length} row(s) were not added</p>
+                )}
               </div>
+              {rejected.length > 0 && (
+                <ul className="text-left max-h-40 overflow-y-auto space-y-1 bg-[#16263F] border border-[#26395A] rounded-xl p-3" data-bulk-rejected>
+                  {rejected.map(r => (
+                    <li key={`${r.line}-${r.containerNumber}`} className="text-[11px] text-[#F4EFE6] flex gap-2">
+                      <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                      <span>Line {r.line}{r.containerNumber ? ` · ${r.containerNumber}` : ''}: {r.reason}</span>
+                    </li>
+                  ))}
+                </ul>
+              )}
               <button
                 onClick={onClose}
                 className="px-6 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-md transition-colors"

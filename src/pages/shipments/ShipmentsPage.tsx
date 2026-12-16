@@ -121,7 +121,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     const encodedUri = encodeURI(csvContent);
     const link = document.createElement('a');
     link.setAttribute('href', encodedUri);
-    link.setAttribute('download', `MAPS_Shipments_Export_${Date.now()}.csv`);
+    link.setAttribute('download', `Shipments_Export_${Date.now()}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);

@@ -328,6 +328,8 @@ export interface DangerousGoodsItem {
   netQuantityKg: number;
   grossWeightKg: number;
   packageType: string;
+  /** Number of packages (the package type holds the count and the kind, e.g. "80 STEEL DRUMS"). */
+  packageCount?: number;
   emergencyContact: string;
   consigneeNotice: string;
 }

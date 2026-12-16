@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
+import { resolveJobPrefix } from '../../lib/manifestDocs';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
@@ -35,7 +36,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts, numberingConfig } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -252,14 +253,25 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   // A brand-new company starts with a blank vessel, blank dates and blank charges.
   // Only the demo company keeps the sample vessel / dates / charges.
   const isNewCompany = isNewTenantWorkspace();
+  const jobPrefix = resolveJobPrefix(numberingConfig, !isNewCompany, firmDetails?.tradeName || firmDetails?.legalName);
   const [vesselName, setVesselName] = useState(isNewCompany ? '' : 'MSC JADE');
   const [voyageNumber, setVoyageNumber] = useState(isNewCompany ? '' : '437W');
-  const [etd, setEtd] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 5)));
+  const [etd, setEtdValue] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 5)));
+  // An import's ETD is the date the vessel left the overseas origin port (usually already past).
+  // It is never pre-filled with today; it stays blank until the user (or the quote) gives it.
+  const [etdTouched, setEtdTouched] = useState(false);
+  const setEtd = (value: string) => { setEtdTouched(true); setEtdValue(value); };
   const [eta, setEta] = useState(() => (isNewCompany ? '' : addDaysFormatted(sysNow, 26)));
   const [cyCutoff, setCyCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 3)} 18:00`));
   const [siCutoff, setSiCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 2)} 12:00`));
   const [vgmCutoff, setVgmCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 3)} 10:00`));
   const [docCutoff, setDocCutoff] = useState(() => (isNewCompany ? '' : `${addDaysFormatted(sysNow, 2)} 17:00`));
+  useEffect(() => {
+    if (etdTouched) return;
+    if (jobType === 'Import') setEtdValue('');
+    else if (!isNewCompany) setEtdValue(addDaysFormatted(getSystemDate(), 5));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [jobType]);
 
   // Step 6: Dynamic Multi-Line Charges (L3)
   interface BookingChargeLine {
@@ -347,8 +359,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const isCreditBreached = availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit;
 
   const handleSave = () => {
-    const nextSeq = Math.floor(1000 + Math.random() * 9000);
-    const newId = `MAPS-24${nextSeq}`;
+    const yy = String(getSystemDate().getFullYear()).slice(-2);
+    let newId = '';
+    do {
+      newId = `${jobPrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
+    } while (shipments.some(sh => sh.id === newId));
+    const nextSeq = newId.slice(-4);
 
     // Nothing can be finished with a required step empty: run every step's checks first.
     const failingBeforeSave = firstFailingStep(7);
@@ -376,7 +392,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     // Q2 & AL3: Parse ETD/ETA and block past ETD or inverted schedule dates
     const etdDateObj = parseStandardDate(etd);
     const etaDateObj = parseStandardDate(eta);
-    if (!isNaN(etdDateObj.getTime()) && daysBetween(getToday(), etdDateObj) < 0) {
+    if (jobType !== 'Import' && !isNaN(etdDateObj.getTime()) && daysBetween(getToday(), etdDateObj) < 0) {
       setStepError(`ETD (${etd}) cannot be in the past. Update ETD to today or a future sailing date.`);
       showToast('error', 'Future ETD Required (Q2)', `ETD (${etd}) is in the past.`);
       return;
@@ -542,7 +558,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       grossWeight,
       netWeight: Math.round(grossWeight * 0.98),
       volumeCbm,
-      marksAndNumbers: `MAPS / ${consignee.code} / ${newId}`,
+      marksAndNumbers: `${jobPrefix} / ${consignee.code} / ${newId}`,
       isHazardous,
       unNumber: isHazardous ? unNumber : undefined,
       dgApprovalNo: isHazardous ? (dgApprovalNo.trim() || undefined) : undefined,
@@ -606,7 +622,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         fpodCode: fpod.code,
         fpodName: `${fpod.name}, ${fpod.country}`,
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,
-        marksAndNumbers: `MAPS / ${consignee.code} / ${newId}`,
+        marksAndNumbers: `${jobPrefix} / ${consignee.code} / ${newId}`,
         containerAndSeals: mappedContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
         packageCountAndType: `${packagesCount} ${packageType}`,
         cargoDescription: cargoDesc,
@@ -732,12 +748,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         return { title: 'Vessel Required', msg: 'Enter the vessel name and voyage number before continuing.', toast: 'Vessel and voyage are required.' };
       }
       if (!etd.trim()) {
-        return { title: 'ETD Required', msg: 'Enter the ETD (sailing date) before continuing.', toast: 'Enter the sailing date.' };
+        return { title: 'ETD Required', msg: jobType === 'Import' ? 'Enter the ETD (the date the vessel left the origin port) before continuing.' : 'Enter the ETD (sailing date) before continuing.', toast: 'Enter the sailing date.' };
       }
       const etdParsed = parseStandardDate(etd);
       const todayStart = new Date();
       todayStart.setHours(0, 0, 0, 0);
-      if (!isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
+      if (jobType !== 'Import' && !isNaN(etdParsed.getTime()) && etdParsed.getTime() < todayStart.getTime()) {
         return { title: 'Past ETD Blocked (Q2)', msg: `ETD (${etd}) cannot be in the past. Select today or a future sailing date.`, toast: 'Select a current or future sailing ETD.' };
       }
     }

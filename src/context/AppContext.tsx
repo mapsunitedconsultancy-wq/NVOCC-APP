@@ -2471,7 +2471,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setMbls(prev => applyHblParent(prev, hbl.hblNumber, hbl.mblNumber));
     // update linked shipment's hblNo if not set
     if (hbl.shipmentId) {
-      updateShipment(hbl.shipmentId, { hblNo: hbl.hblNumber });
+      // The free days written on the HBL are the free days of the job (Container Control, DO and arrival notice read the job)
+      const hblFree = Number(hbl.freeDaysQty);
+      updateShipment(hbl.shipmentId, { hblNo: hbl.hblNumber, ...(hblFree > 0 ? { freeDaysQty: hblFree } : {}) });
     }
     // BRD2: warn (does not block) when another open HBL has the same shipper, weight, vessel and MBL
     const twin = findDuplicateOpenHbl(hbl, hbls);
@@ -2510,6 +2512,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const diff = formatAuditDiff(existing as any, updates as any);
     setHbls(prev => prev.map(h => h.id === id ? { ...h, ...updates } : h));
+    if (existing?.shipmentId && Number(updates.freeDaysQty) > 0) {
+      updateShipment(existing.shipmentId, { freeDaysQty: Number(updates.freeDaysQty) });
+    }
     // MBL2: if the parent MBL changed, move this HBL between the MBLs' lists
     if (existing && updates.mblNumber !== undefined && updates.mblNumber !== existing.mblNumber) {
       setMbls(prev => applyHblParent(prev, existing.hblNumber, updates.mblNumber || ''));
@@ -3336,6 +3341,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addIgmRecord = (record: IgmRecord) => {
     if (blockBadContainers(record, 'Import manifest')) return;
     setIgmRecords(prev => [record, ...prev]);
+    addAuditLog('Uploaded Inward Manifest (IGM)', 'IGM', record.vesselVoyage || record.id, `IGM added for ${record.vesselVoyage || 'vessel'} with ${record.hblCount} HBL(s)`);
     showToast('success', 'Inward Manifest Added', `${record.vesselVoyage} added with ${record.hblCount} HBLs.`);
   };
 
@@ -3429,6 +3435,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addShippingInstruction = (si: ShippingInstruction) => {
     const autoParsed = hydrateAndAutoParseSi(si);
     setShippingInstructions(prev => [autoParsed, ...prev]);
+    addAuditLog('Ingested Shipping Instruction', 'SI', autoParsed.id, `SI received via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% auto-parsed)`);
     showToast('success', 'Shipping Instruction Received', `Logged via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% auto-parsed)`);
   };
 
@@ -3590,6 +3597,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addSalesQuotation = (q: SalesQuotation) => {
     const cleanQ = ensureQuoteValidity(q);
     setSalesQuotations(prev => [cleanQ, ...prev]);
+    addAuditLog('Created Quote', 'Quotes', cleanQ.quoteNumber, `Quote ${cleanQ.quoteNumber} created for ${cleanQ.customerName}`);
     showToast('success', 'Quote Added to Pipeline', `${cleanQ.quoteNumber} created for ${cleanQ.customerName}`);
   };
 

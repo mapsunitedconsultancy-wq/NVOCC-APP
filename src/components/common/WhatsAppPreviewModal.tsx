@@ -96,7 +96,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
     if (!found) return;
     const raw = found[lang]
       .replace(/\{\{party\}\}/g, recipientName)
-      .replace(/\{\{ref\}\}/g, shipmentId || 'MAPS-240342');
+      .replace(/\{\{ref\}\}/g, shipmentId || '');
     setMessageText(raw);
   };
 
@@ -322,7 +322,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
             </span>
             <div className="flex flex-wrap gap-1 text-[10px]">
               {[
-                buildTrackingUrl(null, shipmentId || 'MAPS-240342'),
+                buildTrackingUrl(null, shipmentId || ''),
                 `ETA: ${formatDateStandard(getSystemDate())}`,
                 'Mundra APSEZ Berth 2',
                 'Container: MSKU2345671',

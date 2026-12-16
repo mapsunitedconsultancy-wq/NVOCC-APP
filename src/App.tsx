@@ -217,7 +217,7 @@ const AppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-4 sm:p-8">
         <PublicTrackingPage
-          initialShipmentId={viewParam || 'MAPS-240342'}
+          initialShipmentId={viewParam || ''}
           isAuthenticated={true}
           onNavigateHome={() => setActiveView('tracking_hub')}
         />
@@ -230,7 +230,7 @@ const AppContent: React.FC = () => {
     return (
       <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6]">
         <PublicContainerTrackingView
-          containerNumber={viewParam || 'MSKU2345671'}
+          containerNumber={viewParam || ''}
           onBack={() => setActiveView('container_control')}
         />
         <ToastContainer />

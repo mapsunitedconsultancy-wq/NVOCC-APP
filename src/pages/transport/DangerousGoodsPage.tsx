@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { dgFormProblems, dgPackageText, type PackingGroup } from '../../lib/dgForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
 import { DangerousGoodsItem, UnReferenceItem } from '../../types/v4Types';
@@ -65,7 +66,11 @@ export const DangerousGoodsPage: React.FC = () => {
   const [unNumber, setUnNumber] = useState(demoSample('UN1230', ''));
   const [properShippingName, setProperShippingName] = useState(demoSample('METHANOL', ''));
   const [imdgClass, setImdgClass] = useState(demoSample('3 (6.1)', ''));
-  const [packingGroup, setPackingGroup] = useState<'I' | 'II' | 'III'>('II');
+  // Round 11c (C12): no packing group preselected; EmS and the package count / type are their own fields
+  const [packingGroup, setPackingGroup] = useState<'I' | 'II' | 'III' | ''>('');
+  const [emsNumber, setEmsNumber] = useState('');
+  const [packageCount, setPackageCount] = useState('');
+  const [packageKind, setPackageKind] = useState('');
   const [flashPoint, setFlashPoint] = useState(demoSample('11°C c.c.', ''));
   const [hblNumber, setHblNumber] = useState('');
   const [containerNumber, setContainerNumber] = useState('');
@@ -130,6 +135,7 @@ export const DangerousGoodsPage: React.FC = () => {
     setProperShippingName(spec?.properShippingName || item.properShippingName);
     setImdgClass(spec ? `${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}` : item.imdgClass);
     setPackingGroup(spec?.packingGroup || item.packingGroup);
+    setEmsNumber(spec?.ems || '');
     setFlashPoint(resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass));
     setActiveTab('dgd_builder');
     showToast('info', 'UN Substance Selected', `Pre-filled ${item.unNumber} (${item.properShippingName}) with flash point ${resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass)}.`);
@@ -163,6 +169,14 @@ export const DangerousGoodsPage: React.FC = () => {
         return;
       }
     }
+    const missingFields = dgFormProblems({
+      unNumber: cleanUn, properShippingName, imdgClass, packingGroup, netQuantityKg: Number(netQuantityKg), grossWeightKg: Number(grossWeightInputKg),
+      emsNumber, packageCount, packageKind, emergencyContact,
+    });
+    if (missingFields.length > 0) {
+      showToast('error', 'DGD Blocked: please fill', missingFields.join(', '));
+      return;
+    }
     if (Number(netQuantityKg) > Number(grossWeightInputKg)) {
       showToast('error', 'Invalid Weights', 'Net hazardous quantity cannot exceed total gross mass.');
       return;
@@ -183,15 +197,16 @@ export const DangerousGoodsPage: React.FC = () => {
       unNumber: cleanUn,
       properShippingName: properShippingName.trim(),
       imdgClass: imdgClass.trim(),
-      packingGroup,
+      packingGroup: packingGroup as PackingGroup,
       flashPoint,
       marinePollutant: spec?.marinePollutant ?? false,
       segregationGroup: spec?.segregationGroup || 'None',
-      emsNumber: spec?.ems || 'F-E, S-D',
+      emsNumber: emsNumber.trim(),
       status: 'DGD Submitted',
       netQuantityKg: Number(netQuantityKg),
       grossWeightKg: Number(grossWeightInputKg),
-      packageType: 'PACKAGES',
+      packageType: dgPackageText(packageCount, packageKind),
+      packageCount: Number(String(packageCount).replace(/,/g, '')),
       emergencyContact,
       consigneeNotice: ''
     });
@@ -209,15 +224,16 @@ export const DangerousGoodsPage: React.FC = () => {
       unNumber: cleanUn,
       properShippingName: properShippingName.trim(),
       imdgClass: imdgClass.trim(),
-      packingGroup,
+      packingGroup: packingGroup as PackingGroup,
       flashPoint: resolveDgFlashPoint(cleanUn, flashPoint, imdgClass),
       marinePollutant: spec?.marinePollutant ?? imdgClass.startsWith('9'),
       segregationGroup: spec?.segregationGroup || 'None',
-      emsNumber: spec?.ems || 'F-E, S-D',
+      emsNumber: emsNumber.trim(),
       status: 'DGD Submitted',
       netQuantityKg: Number(netQuantityKg),
       grossWeightKg: Number(grossWeightInputKg),
-      packageType: spec?.physicalState === 'SOLID' ? '24 JUMBO BAGS (1000KG)' : '80 STEEL DRUMS 220L',
+      packageType: dgPackageText(packageCount, packageKind),
+      packageCount: Number(String(packageCount).replace(/,/g, '')),
       emergencyContact,
       consigneeNotice: resolveDgHandlingNote(cleanUn, imdgClass, spec?.marinePollutant)
     };
@@ -742,7 +758,7 @@ export const DangerousGoodsPage: React.FC = () => {
                   required
                   value={hblNumber}
                   onChange={e => setHblNumber(e.target.value)}
-                  placeholder="e.g., MAPS-HBL-240398-01"
+                  placeholder="House B/L number"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
               </div>
@@ -765,6 +781,7 @@ export const DangerousGoodsPage: React.FC = () => {
                       setProperShippingName(spec.properShippingName);
                       setImdgClass(`${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}`);
                       setPackingGroup(spec.packingGroup);
+                      setEmsNumber(spec.ems || '');
                       setFlashPoint(spec.flashPoint);
                     }
                   }}
@@ -826,9 +843,12 @@ export const DangerousGoodsPage: React.FC = () => {
                 <label className="text-[#A8A299] block mb-1">Packing Group:</label>
                 <select
                   value={packingGroup}
+                  required
+                  data-dg-packing-group
                   onChange={e => setPackingGroup(e.target.value as any)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
+                  <option value="">— Select packing group —</option>
                   <option value="I">PG I (Great Danger)</option>
                   <option value="II">PG II (Medium Danger)</option>
                   <option value="III">PG III (Minor Danger)</option>
@@ -851,7 +871,7 @@ export const DangerousGoodsPage: React.FC = () => {
                 <input
                   type="number"
                   required
-                  value={netQuantityKg}
+                  value={netQuantityKg || ''}
                   onChange={e => setNetQuantityKg(Number(e.target.value))}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
@@ -861,7 +881,7 @@ export const DangerousGoodsPage: React.FC = () => {
                 <input
                   type="number"
                   required
-                  value={grossWeightInputKg}
+                  value={grossWeightInputKg || ''}
                   onChange={e => setGrossWeightInputKg(Number(e.target.value))}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
@@ -873,6 +893,42 @@ export const DangerousGoodsPage: React.FC = () => {
                   required
                   value={emergencyContact}
                   onChange={e => setEmergencyContact(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+
+            <div data-dg-ems-packages className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-[#A8A299] block mb-1">EmS (Emergency Schedule) *</label>
+                <input
+                  type="text"
+                  required
+                  value={emsNumber}
+                  onChange={e => setEmsNumber(e.target.value)}
+                  placeholder="e.g. F-E, S-D"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Package Count *</label>
+                <input
+                  type="number"
+                  min={1}
+                  required
+                  value={packageCount}
+                  onChange={e => setPackageCount(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Package Type *</label>
+                <input
+                  type="text"
+                  required
+                  value={packageKind}
+                  onChange={e => setPackageKind(e.target.value)}
+                  placeholder="e.g. Steel drums 220L"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
