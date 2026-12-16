@@ -115,6 +115,9 @@ export const ContainerControlPage: React.FC = () => {
   // Sub-Module 4: CFS Calculator State (5 steps)
   const [cfsStep, setCfsStep] = useState<number>(1);
   const [selectedCfsId, setSelectedCfsId] = useState<string>('cfs-allcargo-mun');
+  // Round 11c fix 2 (Part 2.5): track the job to save the CFS estimate to;
+  // default to the first active shipment but let the user pick any shipment.
+  const [selectedCfsJobId, setSelectedCfsJobId] = useState<string>('');
   const [selectedEquipType, setSelectedEquipType] = useState<string>("40'HC");
   const [selectedCargoType, setSelectedCargoType] = useState<'General Cargo' | 'Hazardous / DG' | 'Reefer' | 'ODC / OOG'>('General Cargo');
   const [cfsDays, setCfsDays] = useState<number>(7);
@@ -758,9 +761,12 @@ export const ContainerControlPage: React.FC = () => {
                             </span>
                           </td>
 
-                          {/* Shipper */}
+                          {/* Shipper / Account — Round 11c fix 2 (Part 2.5):
+                              for import jobs the billing party is the consignee, not the shipper. */}
                           <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
-                            {c.shipperName}
+                            {(c.direction || '').toUpperCase() === 'IMPORT'
+                              ? (c.consigneeName || c.shipperName || '—')
+                              : (c.shipperName || '—')}
                             {c.isHold && (
                               <span className="text-[9.5px] text-rose-400 block font-semibold truncate">
                                 ⚠ {c.holdReason?.split(':')[0]}
@@ -1332,11 +1338,16 @@ export const ContainerControlPage: React.FC = () => {
               {/* Step 1: Pick CFS (12 CFS Grid) */}
               <div className="space-y-2">
                 <label className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center justify-between">
-                  <span>Step 1: Pick Container Freight Station (12 Mundra & Kandla Facilities)</span>
+                  <span>Step 1: Pick Container Freight Station (Reference tariffs)</span>
                   <span className="text-[10px] text-[#E88B2A] font-mono">
                     Selected: {CFS_TARIFF_MASTER.find(c => c.id === selectedCfsId)?.name}
                   </span>
                 </label>
+                {/* Round 11c fix 2 (Part 2.5): label these as reference tariffs so they do not
+                    read as the company's own rate card. */}
+                <p className="text-[10px] text-[#A8A299] font-mono">
+                  Reference tariffs — industry rate card for calculator previews; not your company's billed rates.
+                </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
                   {CFS_TARIFF_MASTER.map(cfs => {
                     const isSelected = selectedCfsId === cfs.id;
@@ -1544,14 +1555,37 @@ export const ContainerControlPage: React.FC = () => {
 
               {/* Action Buttons */}
               <div className="space-y-2 pt-2">
+                {/* Round 11c fix 2 (Part 2.5): pick the job explicitly so this does not save
+                    to the first shipment every time. */}
+                <div className="space-y-1">
+                  <label className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">
+                    Save to Job
+                  </label>
+                  <select
+                    value={selectedCfsJobId}
+                    onChange={e => setSelectedCfsJobId(e.target.value)}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1.5 text-xs text-[#F4EFE6] font-mono"
+                  >
+                    <option value="">— Select a job —</option>
+                    {shipments.map(s => (
+                      <option key={s.id} value={s.id}>
+                        {s.id} · {s.shipperName || s.consigneeName || ''}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <button
                   onClick={() => {
-                    const firstShipment = shipments[0]?.id;
-                    if (!firstShipment) {
-                      showToast('error', 'No job yet', 'Create a job first, then save the CFS charges to it.');
+                    const target = selectedCfsJobId || '';
+                    if (!target) {
+                      showToast('error', 'Pick a job first', 'Choose which job to save these CFS charges to.');
                       return;
                     }
-                    saveCfsChargeToShipment(firstShipment, {
+                    if (!shipments.some(s => s.id === target)) {
+                      showToast('error', 'Job not found', `Shipment ${target} is no longer in the list.`);
+                      return;
+                    }
+                    saveCfsChargeToShipment(target, {
                       cfsName: cfsCalculationResult.cfs.name,
                       total: cfsCalculationResult.breakdown.total,
                       subtotal: cfsCalculationResult.breakdown.subtotal
