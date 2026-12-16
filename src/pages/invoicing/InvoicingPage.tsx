@@ -11,13 +11,16 @@ import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
+import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules';
+import { splitCollected } from '../../lib/invoicePrintView';
+import { classifyGstr1Invoice, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails } = useApp();
+  const { invoices, recordPayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -83,7 +86,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   // Real count behind the "Total Open Receivables" card: the company's own unpaid invoices
   const unpaidInvoices = activeNonCnInvoices.filter(inv => (inv.balanceDue || 0) > 0);
   const unpaidCustomerCount = new Set(unpaidInvoices.map(inv => inv.billToPartyName)).size;
-  const totalCollected = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.amountPaid || 0), 0);
+  // A5: collections never exceed an invoice's total; any extra is shown apart as "Advance / excess received"
+  const totalCollected = activeNonCnInvoices.reduce((sum, inv) => sum + splitCollected(inv).collected, 0);
+  const totalExcessReceived = activeNonCnInvoices.reduce((sum, inv) => sum + splitCollected(inv).excess, 0);
   const receivables = summarizeReceivables(invoices);
   const overdueInvoices = receivables.overdueInvoices;
   const totalOverdueAmount = receivables.overdueTotal;
@@ -113,6 +118,10 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const handleConfirmCancel = () => {
     if (!cancelTargetInvoice) return;
+    if (!canCancelInvoiceRole(currentUser?.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin or Finance user can cancel an invoice.');
+      return;
+    }
     if (!cancelReason.trim()) {
       showToast('error', 'Reason Required', 'Enter a cancellation reason for the GST audit trail.');
       return;
@@ -143,26 +152,31 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
       );
       return;
     }
-    const exportable = invoices.filter(inv => inv.status !== 'Cancelled');
+    // A2: this file is the B2B table (registered Indian bill-to). Foreign, unregistered and credit-note rows have their own
+    // tables in Reports > GSTR-1; cancelled invoices are never listed.
+    const live = invoices.filter(inv => inv.status !== 'Cancelled');
+    const exportable = live.filter(inv => classifyGstr1Invoice(inv, parties).table === '4A');
     if (exportable.length === 0) {
-      showToast('warning', 'No Active Invoices', 'There are no active invoices to export.');
+      showToast('warning', 'No B2B Invoices', live.length > 0
+        ? 'None of the active invoices is a B2B invoice (registered Indian customer). Foreign and unregistered customers are in Reports > GSTR-1.'
+        : 'There are no active invoices to export.');
       return;
     }
 
     const headers = 'GSTIN/UIN of Recipient,Receiver Name,Invoice Number,Invoice Date,Invoice Value,Place Of Supply,Reverse Charge,Applicable % of Tax Rate,Invoice Type,E-Commerce GSTIN,Rate,Taxable Value,Cess Amount\n';
     const rows = exportable.map(inv => {
+      const cls = classifyGstr1Invoice(inv, parties);
       const gstin = (inv.billToGstin || '').trim();
       const receiver = inv.billToPartyName.replace(/"/g, '""');
       const invNo = inv.invoiceNumber;
       const invDate = formatDateStandard(inv.invoiceDate); // GST offline tool format dd-mmm-yyyy
       const invVal = Number(inv.grandTotal || 0).toFixed(2);
-      const pos = inv.placeOfSupply ? inv.placeOfSupply.slice(0, 2) : (firmDetails?.gstin?.slice(0, 2) || '');
+      const pos = cls.formattedPos || cls.posCode;
       const rate = inv.lineItems && inv.lineItems.length > 0
         ? Math.max(...inv.lineItems.map(li => Number(li.gstRate || 0)))
-        : (inv.isExport ? 0 : 18);
+        : 18;
       const taxable = Number(inv.subtotal || 0).toFixed(2);
-      const invTypeLabel = inv.invoiceType === 'Credit Note' ? 'Credit/Debit Note' : inv.isExport ? 'Export With/Without Pay (LUT)' : 'Regular B2B';
-      return `"${gstin}","${receiver}","${invNo}","${invDate}","${invVal}","${pos}","${inv.isReverseCharge ? 'Y' : 'N'}","","${invTypeLabel}","","${rate}","${taxable}","0"`;
+      return `"${gstin}","${receiver}","${invNo}","${invDate}","${invVal}","${pos}","${inv.isReverseCharge ? 'Y' : 'N'}","","Regular B2B","","${rate}","${taxable}","0"`;
     }).join('\n');
 
     const blob = new Blob([headers + rows], { type: 'text/csv' });
@@ -171,7 +185,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     a.href = url;
     a.download = `GSTR-1_B2B_Returns_${getSystemDateISO().slice(0, 7)}.csv`;
     a.click();
-    showToast('success', 'GSTR-1 B2B Return Exported', `${exportable.length} active records exported for GST Portal offline tool.`);
+    const skipped = live.length - exportable.length;
+    showToast('success', 'GSTR-1 B2B Return Exported', `${exportable.length} B2B invoice(s) exported for the GST Portal offline tool${skipped > 0 ? `; ${skipped} other invoice(s) (foreign, unregistered, credit notes) are in Reports > GSTR-1` : ''}.`);
   };
 
   return (
@@ -195,11 +210,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     ? 'bg-purple-950 text-purple-300 border border-purple-800'
                     : exactInvoiceMatch.status === 'Paid'
                     ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
-                    : exactInvoiceMatch.status === 'Overdue'
+                    : exactInvoiceMatch.status === 'Overdue' || exactInvoiceMatch.status === 'Cancelled'
                     ? 'bg-rose-950 text-rose-300 border border-rose-800'
                     : 'bg-amber-950 text-amber-300 border border-amber-800'
                 }`}>
-                  {exactInvoiceMatch.invoiceType === 'Credit Note' ? 'Adjusted' : exactInvoiceMatch.status}
+                  {exactInvoiceMatch.invoiceType === 'Credit Note' ? 'Adjusted' : exactInvoiceMatch.status === 'Cancelled' ? 'CANCELLED' : exactInvoiceMatch.status}
                 </span>
                 <span className="text-xs text-[#A8A299]">{exactInvoiceMatch.invoiceType}</span>
               </div>
@@ -233,13 +248,16 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   >
                     Record Payment
                   </button>
-                  <button
-                    onClick={() => { setCancelTargetInvoice(exactInvoiceMatch); setCancelReason(''); }}
-                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800 font-semibold"
-                  >
-                    <Ban className="w-3.5 h-3.5" />
-                    Cancel
-                  </button>
+                  {!cancelBlockReason(exactInvoiceMatch, currentUser?.role) && (
+                    <button
+                      onClick={() => { setCancelTargetInvoice(exactInvoiceMatch); setCancelReason(''); }}
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800 font-semibold"
+                      title="Cancel this unpaid invoice (Super Admin / Finance, reason is logged)"
+                    >
+                      <Ban className="w-3.5 h-3.5" />
+                      Cancel invoice
+                    </button>
+                  )}
                 </>
               )}
               {exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Credit Note' && (
@@ -265,8 +283,16 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5">
               <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Billed To Party</span>
               <p className="font-bold text-sm text-[#F4EFE6]">{exactInvoiceMatch.billToPartyName}</p>
-              <p className="font-mono text-[#A8A299]">GSTIN: {exactInvoiceMatch.billToGstin || '—'}</p>
-              <p className="text-[#A8A299]">Place of Supply: {exactInvoiceMatch.placeOfSupply || '24 — Gujarat'}</p>
+              {(() => {
+                const bt = resolveInvoiceBillTo(exactInvoiceMatch, parties);
+                return (
+                  <>
+                    <p className="font-mono text-[#A8A299]">{bt.foreign ? 'Tax ID / VAT' : 'GSTIN'}: {(bt.foreign ? (exactInvoiceMatch.billToVatId || exactInvoiceMatch.billToGstin) : exactInvoiceMatch.billToGstin) || '—'}</p>
+                    {bt.foreign && <p className="text-[#A8A299]">Country: {bt.country || '—'}</p>}
+                    <p className="text-[#A8A299]">Place of Supply: {bt.foreign ? '96 — Other Country' : (bt.posCode ? `${bt.posCode} — ${bt.stateName}` : '—')}</p>
+                  </>
+                );
+              })()}
             </div>
 
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5 font-mono">
@@ -389,6 +415,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           <span className="text-[10px] font-bold text-emerald-300 uppercase tracking-wider">Total Realized Collections (Excl. CN)</span>
           <p className="text-xl font-bold font-mono text-emerald-300 mt-1">{formatINR(totalCollected)}</p>
           <p className="text-[10px] text-emerald-400/80 mt-0.5">Recorded invoice receipts</p>
+          {totalExcessReceived > 0 && (
+            <p className="text-[10px] text-sky-300 mt-0.5" data-excess-received>
+              + {formatINR(totalExcessReceived)} Advance / excess received (not counted as collections)
+            </p>
+          )}
         </div>
       </div>
 
@@ -506,9 +537,12 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 <tr>
                   <th className="p-3">Invoice Ref</th>
                   <th className="p-3">Customer</th>
-                  <th className="p-3">Payment Terms / Mode</th>
+                  <th className="p-3">Payment Terms</th>
+                  <th className="p-3">Payment Mode</th>
+                  <th className="p-3">UTR / Reference</th>
                   <th className="p-3 text-right">Billed (₹)</th>
                   <th className="p-3 text-right">Paid (₹)</th>
+                  <th className="p-3 text-right">TDS (₹)</th>
                   <th className="p-3 text-right">Balance (₹)</th>
                   <th className="p-3">Settlement Status</th>
                 </tr>
@@ -519,8 +553,16 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
                     <td className="p-3 font-sans text-[#F4EFE6]">{inv.billToPartyName}</td>
                     <td className="p-3 font-sans text-[#A8A299]">{inv.paymentTerms || 'Due on Receipt'}</td>
+                    <td className="p-3 font-sans text-[#A8A299]">{inv.receiptMode || '—'}</td>
+                    <td className="p-3 text-[#A8A299]">{inv.receiptUtr || '—'}</td>
                     <td className="p-3 text-right text-zinc-300">{formatINR(Math.round(inv.grandTotal))}</td>
-                    <td className="p-3 text-right font-bold text-emerald-400">{formatINR(Math.round(inv.amountPaid || 0))}</td>
+                    <td className="p-3 text-right font-bold text-emerald-400">
+                      {formatINR(Math.round(splitCollected(inv).collected))}
+                      {splitCollected(inv).excess > 0 && (
+                        <span className="block text-[9px] font-sans font-normal text-sky-300">+ {formatINR(Math.round(splitCollected(inv).excess))} advance / excess received</span>
+                      )}
+                    </td>
+                    <td className="p-3 text-right text-[#A8A299]">{Number(inv.tdsDeductedINR) > 0 ? formatINR(Math.round(inv.tdsDeductedINR || 0)) : '—'}</td>
                     <td className="p-3 text-right font-bold text-amber-300">{formatINR(Math.round(inv.balanceDue || 0))}</td>
                     <td className="p-3 font-sans">
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
@@ -670,12 +712,14 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           ? 'bg-purple-950 text-purple-300 border border-purple-800'
                           : inv.status === 'Paid'
                           ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                          : inv.status === 'Cancelled'
+                          ? 'bg-zinc-800 text-zinc-300 border border-zinc-600 line-through decoration-rose-400'
                           : isInvoiceOverdue(inv)
                           ? 'bg-rose-950 text-rose-300 border border-rose-800'
                           : 'bg-amber-950 text-amber-300 border border-amber-800'
                       }`}
                     >
-                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
+                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
                     </span>
                   </td>
                   <td onClick={e => e.stopPropagation()} className="p-3 text-right font-sans">
@@ -702,13 +746,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           >
                             Record Pay
                           </button>
-                          <button
-                            onClick={() => { setCancelTargetInvoice(inv); setCancelReason(''); }}
-                            className="p-1.5 rounded bg-rose-950/70 text-rose-300 hover:bg-rose-900 border border-rose-800/70 shrink-0"
-                            title="Cancel Invoice (with Audit Reason)"
-                          >
-                            <Ban className="w-3.5 h-3.5" />
-                          </button>
+                          {!cancelBlockReason(inv, currentUser?.role) && (
+                            <button
+                              onClick={() => { setCancelTargetInvoice(inv); setCancelReason(''); }}
+                              className="p-1.5 rounded bg-rose-950/70 text-rose-300 hover:bg-rose-900 border border-rose-800/70 shrink-0"
+                              title="Cancel invoice (unpaid only, reason is logged)"
+                            >
+                              <Ban className="w-3.5 h-3.5" />
+                            </button>
+                          )}
                         </>
                       )}
                       {inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && (

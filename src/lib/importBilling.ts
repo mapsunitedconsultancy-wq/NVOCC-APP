@@ -30,8 +30,8 @@ export function isIndianParty(party: Rec | undefined | null): boolean {
   return isIndianCountry(party.country);
 }
 
-export function taxIdLabel(country?: string): 'GSTIN' | 'VAT ID' {
-  return isIndianCountry(country) ? 'GSTIN' : 'VAT ID';
+export function taxIdLabel(country?: string): 'GSTIN' | 'Tax ID / VAT' {
+  return isIndianCountry(country) ? 'GSTIN' : 'Tax ID / VAT';
 }
 
 export interface PartyBillingProfile {

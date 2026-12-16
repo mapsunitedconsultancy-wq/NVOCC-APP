@@ -65,7 +65,8 @@ import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../l
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
-import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
+import { cancelBlockReason } from '../lib/invoiceRules';
+import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateCompanyPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -487,6 +488,7 @@ interface AppContextType {
   allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
   ensureNumberingPrefix: () => boolean;
+  getCompanyPrefix: () => string;
   peekNextDocNumber: (docType: 'INVOICE' | 'CN') => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
@@ -2808,6 +2810,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const cancelInvoice = (invoiceId: string, reason: string) => {
     const target = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!target || !reason.trim()) return;
+    // A3: only a Super Admin / Finance user, only an unpaid invoice (checked here as well as on the screen)
+    const blocked = cancelBlockReason(target, currentUser.role);
+    if (blocked) {
+      addAuditLog('Blocked Invoice Cancellation', 'Invoicing', target.invoiceNumber, `${blocked} (${currentUser.name}, ${currentUser.role})`);
+      showToast('error', 'Cannot Cancel Invoice', blocked);
+      return;
+    }
     setInvoices(prev => prev.map(inv => (inv.id === target.id ? {
       ...inv,
       status: 'Cancelled',
@@ -2815,7 +2824,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelledAt: formatSystemTimestamp(),
       balanceDue: 0,
     } : inv)));
-    addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Reason: ${reason.trim()}`, target.status, 'Cancelled');
+    addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Cancelled by ${currentUser.name} (${currentUser.role}). Reason: ${reason.trim()}`, target.status, 'Cancelled');
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };
 
@@ -4471,20 +4480,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // R6: no suggestion made from the company name; the person types the prefix they want
     const suggestion = '';
     let typed = '';
+    let typedRaw: string | null = null;
     try {
-      typed = cleanTypedPrefix(
-        window.prompt(
-          'Your document numbers (HBL, invoice, quote, delivery order) need a short prefix for your company, for example ACME.\n\nType 2 to 6 letters or numbers:',
-          suggestion
-        )
+      typedRaw = window.prompt(
+        'Your document numbers (job, quote, HBL, invoice, delivery order, VGM, EGM, IGM) need a short prefix for your company, for example MT.\n\nType 2 to 4 letters:',
+        suggestion
       );
     } catch {}
-    if (typed && isReservedDemoPrefix(typed)) {
-      showToast('error', 'Prefix Not Usable', 'MAPS and LANDO are reserved for the demo company. Choose your own 2 to 6 letter prefix.');
+    // A4: 2 to 4 letters; MAP and MAPS belong to the original MAPS company only
+    const prefixCheck = validateCompanyPrefix(typedRaw, !NEW_TENANT);
+    if (typedRaw && !prefixCheck.ok) {
+      showToast('error', 'Prefix Not Usable', prefixCheck.message);
       return false;
     }
+    typed = prefixCheck.ok ? cleanTypedPrefix(prefixCheck.prefix) : '';
     if (!typed) {
-      showToast('error', 'Numbering Prefix Needed', 'Enter a short company prefix (2 to 6 letters or numbers) to create numbered documents. You can also set it in Settings > Document Numbering Series.');
+      showToast('error', 'Numbering Prefix Needed', 'Enter a short company prefix (2 to 4 letters, for example MT) to create numbered documents. You can also set it in Settings > Document Numbering Series.');
       return false;
     }
     typedPrefixRef.current = typed;
@@ -4512,7 +4523,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       invoicePrefix: fill(numberingConfig.invoicePrefix, typed),
       quotePrefix: fill(numberingConfig.quotePrefix, typed),
       doPrefix: fill(numberingConfig.doPrefix, `${typed}DO`),
+      docPrefix: fill(numberingConfig.docPrefix || '', typed),
     };
+  };
+
+  // The company's own short prefix (2 to 4 letters) as the numbering will use it right now; '' when not set yet
+  const getCompanyPrefix = (): string => {
+    const cfg = effectiveNumberingConfig();
+    return pickSavedCompanyPrefix({ ...cfg, docPrefix: cfg.docPrefix || '' }, '', !NEW_TENANT);
   };
 
   const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
@@ -5266,6 +5284,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateNumberingConfig,
         allocateNextDocNumber,
         ensureNumberingPrefix,
+        getCompanyPrefix,
         peekNextDocNumber,
         sailings,
         selectedSailingId,

@@ -6,7 +6,7 @@
  * - Table 12 (HSN/SAC Summary) & Table 13 (Document Summary)
  * - Pre-export validation checks blocking invalid JSON filing
  */
-import { Invoice } from '../types';
+import { Invoice, Party } from '../types';
 import { validateGSTIN } from '../utils/validators';
 
 export interface GstStateEntry {
@@ -79,29 +79,88 @@ export function formatPlaceOfSupply(codeOrName?: string, fallbackStateName?: str
 
 export type Gstr1TableCode = '4A' | '5A' | '6A' | '7' | '9B';
 
-export function classifyGstr1Invoice(inv: Invoice): {
+const GSTIN_SHAPE = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;
+const isIndiaName = (c?: string) => /^(india|in|ind|bharat|republic of india)$/i.test(String(c || '').trim());
+const normName = (v?: string) => String(v || '').trim().toLowerCase().replace(/\s+/g, ' ');
+
+/** A 2-digit state code that is a real Indian state / UT (96 and 97 are not states). */
+export function isIndianStateCode(code?: string): boolean {
+  const c = String(code || '').trim();
+  return INDIAN_STATES.some(s => s.code === c && s.code !== '96' && s.code !== '97');
+}
+
+export interface InvoiceBillTo {
+  /** True when the billed party is outside India (country is not India and it has no Indian GSTIN). */
+  foreign: boolean;
+  country: string;
+  hasGstin: boolean;
+  /** 96 for a foreign party, else the Indian state code of the party (from its GSTIN, else its address state). '' when unknown. */
+  posCode: string;
+  stateCode: string;
+  stateName: string;
+}
+
+/**
+ * Round 11c fix 4 (A1): who is really billed on a saved invoice and where the supply is made.
+ * A party whose country is not India gets place of supply 96 (Other Country), never an Indian state code.
+ * An Indian party's state comes from its GSTIN (first two digits), else its address state; the invoice's own
+ * stored state code is only the last resort (old invoices defaulted it to 24 for every party).
+ */
+export function resolveInvoiceBillTo(inv: Partial<Invoice>, parties?: Party[]): InvoiceBillTo {
+  const gstin = String(inv.billToGstin || '').trim().toUpperCase();
+  const hasGstin = GSTIN_SHAPE.test(gstin);
+  const list = parties || [];
+  const party =
+    list.find(p => p.id && p.id === inv.billToPartyId) ||
+    list.find(p => normName(p.name) && normName(p.name) === normName(inv.billToPartyName));
+  const country = String((inv as any).billToCountry || party?.country || '').trim();
+
+  let foreign = false;
+  if (!hasGstin) {
+    if (country) foreign = !isIndiaName(country);
+    else if (inv.shipToCountry && !isIndiaName(inv.shipToCountry) && normName(inv.shipToPartyName) === normName(inv.billToPartyName)) foreign = true;
+    else if (/^96\b/.test(String(inv.placeOfSupply || '').trim()) || String(inv.billToStateCode || '').trim() === '96') foreign = true;
+  }
+  if (foreign) {
+    return { foreign: true, country: country || String(inv.shipToCountry || '').trim(), hasGstin: false, posCode: '96', stateCode: '', stateName: '' };
+  }
+
+  let code = hasGstin && isIndianStateCode(gstin.slice(0, 2)) ? gstin.slice(0, 2) : '';
+  if (!code && party?.state) code = extractStateCode(party.state, '');
+  if (!code && isIndianStateCode(String(inv.billToStateCode || '').trim())) code = String(inv.billToStateCode).trim();
+  if (!code && inv.billToState) code = extractStateCode(inv.billToState, '');
+  if (!code && inv.placeOfSupply) code = extractStateCode(inv.placeOfSupply, '');
+  if (!isIndianStateCode(code)) code = '';
+  const entry = INDIAN_STATES.find(s => s.code === code);
+  return { foreign: false, country: country || 'India', hasGstin, posCode: code, stateCode: code, stateName: entry?.name || String(inv.billToState || '').trim() };
+}
+
+/** CGST+SGST or IGST for a place of supply: foreign and other-state supplies are IGST, the company's own state is CGST+SGST. */
+export function taxSplitFor(args: { foreign: boolean; posCode: string; firmStateCode: string }): 'IGST' | 'CGST_SGST' {
+  if (args.foreign) return 'IGST';
+  if (!args.posCode || !args.firmStateCode) return 'CGST_SGST';
+  return args.posCode === args.firmStateCode ? 'CGST_SGST' : 'IGST';
+}
+
+export function classifyGstr1Invoice(inv: Invoice, parties?: Party[]): {
   table: Gstr1TableCode;
   exportType?: 'WPAY' | 'WOPAY';
   posCode: string;
   formattedPos: string;
   reason: string;
 } {
+  const billTo = resolveInvoiceBillTo(inv, parties);
   const buyerGstin = (inv.billToGstin || '').trim().toUpperCase();
-  const hasDomesticGstin = Boolean(buyerGstin && /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(buyerGstin));
-  const rawPosCode = extractStateCode(
-    inv.placeOfSupply || inv.billToStateCode || (hasDomesticGstin ? buyerGstin.slice(0, 2) : ''),
-    inv.shipToCountry ? `${inv.billToState || ''} ${inv.shipToCountry}` : inv.billToState
-  );
-  const posCode = rawPosCode || (hasDomesticGstin ? buyerGstin.slice(0, 2) : inv.isExport ? '96' : '');
-  const formattedPos = formatPlaceOfSupply(posCode || inv.placeOfSupply, inv.billToState);
+  const hasDomesticGstin = !billTo.foreign && billTo.hasGstin && Boolean(buyerGstin);
+  const posCode = billTo.posCode;
+  const formattedPos = posCode ? formatPlaceOfSupply(posCode) : (inv.placeOfSupply || '').trim();
 
   if (inv.invoiceType === 'Credit Note' || inv.invoiceType === 'Debit Note') {
     return { table: '9B', posCode, formattedPos, reason: 'Credit / Debit Note' };
   }
 
-  // Strictly 6A ONLY when place of supply is Other Country (96) and recipient has no Indian GSTIN
-  const isOverseasSupply = posCode === '96' || (inv.isExport && !hasDomesticGstin && Boolean(inv.shipToCountry && !/^india$/i.test(inv.shipToCountry)));
-  if (isOverseasSupply) {
+  // A foreign bill-to is always the export / overseas section with POS 96, never B2C local
+  if (billTo.foreign) {
     const hasTax = (inv.totalTax || 0) > 0;
     return {
       table: '6A',
@@ -153,9 +212,21 @@ export interface Gstr1ValidationIssue {
   message: string;
 }
 
+/**
+ * Round 11c fix 4 (A2): the pre-export checks. Every failure is listed by invoice number, and the screen may say
+ * "verified" only when this returns no issue at all.
+ *
+ *  - supplier GSTIN valid; recipient GSTIN: 15 characters, real state code, checksum (Indian bill-to only)
+ *  - place of supply present
+ *  - B2B rows have a GSTIN
+ *  - invoice numbers unique in the period
+ *  - no CGST/SGST on an inter-state or foreign invoice, no IGST on an intra-state one
+ *  - lines add up to the saved taxable value and tax, and total = taxable + tax (+ round-off)
+ */
 export function validateGstr1Invoices(
   periodInvoices: Invoice[],
-  firmDetails?: { gstin?: string; legalName?: string; lutNumber?: string } | null
+  firmDetails?: { gstin?: string; legalName?: string; lutNumber?: string } | null,
+  parties?: Party[]
 ): Gstr1ValidationIssue[] {
   const issues: Gstr1ValidationIssue[] = [];
 
@@ -170,10 +241,35 @@ export function validateGstr1Invoices(
   }
 
   const firmState = firmDetails?.gstin?.slice(0, 2) || '';
+  const live = periodInvoices.filter(inv => inv.status !== 'Cancelled');
 
-  for (const inv of periodInvoices) {
-    if (inv.status === 'Cancelled') continue;
-    const cls = classifyGstr1Invoice(inv);
+  // Invoice numbers must be unique inside the period
+  const seen = new Map<string, number>();
+  for (const inv of live) {
+    const key = String(inv.invoiceNumber || '').trim().toUpperCase();
+    if (key) seen.set(key, (seen.get(key) || 0) + 1);
+  }
+  seen.forEach((count, key) => {
+    if (count > 1) {
+      issues.push({
+        severity: 'error',
+        invoiceNumber: key,
+        code: 'DUPLICATE_INVOICE_NUMBER',
+        message: `${key}: this invoice number is used ${count} times in the period. Cancel the duplicate.`,
+      });
+    }
+  });
+
+  for (const inv of live) {
+    const cls = classifyGstr1Invoice(inv, parties);
+    const billTo = resolveInvoiceBillTo(inv, parties);
+    const cgst = Number(inv.cgstAmount || 0);
+    const sgst = Number(inv.sgstAmount || 0);
+    const igst = Number(inv.igstAmount || 0);
+
+    if (!inv.invoiceNumber) {
+      issues.push({ severity: 'error', invoiceNumber: '(blank)', code: 'NUMBER_MISSING', message: `Invoice billed to ${inv.billToPartyName || 'unknown party'} has no invoice number.` });
+    }
 
     if (!cls.posCode) {
       issues.push({
@@ -184,14 +280,23 @@ export function validateGstr1Invoices(
       });
     }
 
-    if (inv.billToGstin) {
-      const buyerCheck = validateGSTIN(inv.billToGstin);
+    // GSTIN checks apply to an Indian bill-to only (a foreign party has a VAT / tax id, not a GSTIN)
+    const gstinText = String(inv.billToGstin || '').trim();
+    if (!billTo.foreign && gstinText) {
+      const buyerCheck = validateGSTIN(gstinText);
       if (!buyerCheck.isValid) {
         issues.push({
           severity: 'error',
           invoiceNumber: inv.invoiceNumber,
           code: 'BUYER_GSTIN_INVALID',
           message: `${inv.invoiceNumber} (${inv.billToPartyName}): ${buyerCheck.message}`,
+        });
+      } else if (!isIndianStateCode(gstinText.slice(0, 2))) {
+        issues.push({
+          severity: 'error',
+          invoiceNumber: inv.invoiceNumber,
+          code: 'BUYER_GSTIN_STATE',
+          message: `${inv.invoiceNumber} (${inv.billToPartyName}): GSTIN ${gstinText} starts with ${gstinText.slice(0, 2)}, which is not a valid state code.`,
         });
       }
     } else if (cls.table === '4A') {
@@ -212,7 +317,7 @@ export function validateGstr1Invoices(
       });
     }
 
-    if (inv.isExport && inv.billToGstin && cls.table !== '6A' && cls.table !== '9B' && (inv.totalTax || 0) === 0) {
+    if (inv.isExport && inv.billToGstin && !billTo.foreign && cls.table !== '6A' && cls.table !== '9B' && (inv.totalTax || 0) === 0) {
       issues.push({
         severity: 'error',
         invoiceNumber: inv.invoiceNumber,
@@ -221,7 +326,7 @@ export function validateGstr1Invoices(
       });
     }
 
-    // Verify saved line totals match header tax & subtotal
+    // Saved lines must add up to the saved header (taxable value and tax)
     const fx = Number(inv.exchangeRate || 1);
     let lineTaxSum = 0;
     let lineSubSum = 0;
@@ -233,7 +338,7 @@ export function validateGstr1Invoices(
         : (li.gstAmount || ((li.amount || 0) * (li.gstRate || 0)) / 100);
     }
 
-    const headerTax = (inv.cgstAmount || 0) + (inv.sgstAmount || 0) + (inv.igstAmount || 0);
+    const headerTax = cgst + sgst + igst;
     if ((inv.lineItems?.length || 0) > 0 && Math.abs(headerTax - lineTaxSum) > 5) {
       issues.push({
         severity: 'error',
@@ -244,30 +349,52 @@ export function validateGstr1Invoices(
     }
     if ((inv.lineItems?.length || 0) > 0 && Math.abs((inv.subtotal || 0) - lineSubSum) > 5) {
       issues.push({
-        severity: 'warning',
+        severity: 'error',
         invoiceNumber: inv.invoiceNumber,
         code: 'SUBTOTAL_MISMATCH',
         message: `${inv.invoiceNumber}: Taxable value ₹${(inv.subtotal || 0).toFixed(2)} differs from line sum ₹${lineSubSum.toFixed(2)}.`,
       });
     }
-
-    if (firmState && cls.posCode && cls.posCode !== '96' && inv.invoiceType !== 'Credit Note') {
-      const sameState = cls.posCode === firmState;
-      if (sameState && (inv.igstAmount || 0) > 0) {
+    // Total = taxable + tax (+ round-off, never more than ₹1 apart)
+    if (inv.invoiceType !== 'Credit Note') {
+      const expectedTotal = Number(inv.subtotal || 0) + headerTax;
+      if (Math.abs(Number(inv.grandTotal || 0) - expectedTotal) > 1.01) {
         issues.push({
           severity: 'error',
           invoiceNumber: inv.invoiceNumber,
-          code: 'IGST_ON_INTRASTATE',
-          message: `${inv.invoiceNumber}: Intra-state POS ${cls.formattedPos} has IGST instead of CGST+SGST.`,
+          code: 'TOTAL_MISMATCH',
+          message: `${inv.invoiceNumber}: Invoice value ₹${Number(inv.grandTotal || 0).toFixed(2)} is not taxable ₹${Number(inv.subtotal || 0).toFixed(2)} + tax ₹${headerTax.toFixed(2)}.`,
         });
       }
-      if (!sameState && ((inv.cgstAmount || 0) > 0 || (inv.sgstAmount || 0) > 0)) {
+    }
+
+    // CGST/SGST only for a supply inside the company's own state; IGST for every other state and for a foreign party
+    if (inv.invoiceType !== 'Credit Note') {
+      if (billTo.foreign && (cgst > 0 || sgst > 0)) {
         issues.push({
           severity: 'error',
           invoiceNumber: inv.invoiceNumber,
-          code: 'CGST_ON_INTERSTATE',
-          message: `${inv.invoiceNumber}: Inter-state POS ${cls.formattedPos} has CGST/SGST instead of IGST.`,
+          code: 'CGST_ON_FOREIGN',
+          message: `${inv.invoiceNumber} (${inv.billToPartyName}, ${billTo.country || 'overseas'}): place of supply is 96 Other Country but CGST/SGST was charged. Cancel this invoice and raise it again.`,
         });
+      } else if (!billTo.foreign && firmState && cls.posCode) {
+        const sameState = cls.posCode === firmState;
+        if (sameState && igst > 0) {
+          issues.push({
+            severity: 'error',
+            invoiceNumber: inv.invoiceNumber,
+            code: 'IGST_ON_INTRASTATE',
+            message: `${inv.invoiceNumber}: Intra-state POS ${cls.formattedPos} has IGST instead of CGST+SGST.`,
+          });
+        }
+        if (!sameState && (cgst > 0 || sgst > 0)) {
+          issues.push({
+            severity: 'error',
+            invoiceNumber: inv.invoiceNumber,
+            code: 'CGST_ON_INTERSTATE',
+            message: `${inv.invoiceNumber}: Inter-state POS ${cls.formattedPos} has CGST/SGST instead of IGST.`,
+          });
+        }
       }
     }
   }
@@ -275,13 +402,13 @@ export function validateGstr1Invoices(
   return issues;
 }
 
-export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode = '24'): Gstr1HsnSummaryRow[] {
+export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode = '24', parties?: Party[]): Gstr1HsnSummaryRow[] {
   const map = new Map<string, Gstr1HsnSummaryRow>();
 
   for (const inv of activeInvoices) {
     const sign = inv.invoiceType === 'Credit Note' ? -1 : 1;
     const fx = Number(inv.exchangeRate || 1);
-    const cls = classifyGstr1Invoice(inv);
+    const cls = classifyGstr1Invoice(inv, parties);
     const isInter = cls.posCode === '96' || (firmStateCode && cls.posCode && cls.posCode !== firmStateCode) || (inv.igstAmount || 0) > 0;
 
     for (const li of inv.lineItems || []) {

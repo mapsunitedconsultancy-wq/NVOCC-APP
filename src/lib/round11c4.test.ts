@@ -1,0 +1,213 @@
+/**
+ * Round 11c fix 4: the last fix round before the sales demo.
+ * Pure rules are tested directly; screen wiring that cannot run without a browser is checked as source text,
+ * in the same style as the earlier round tests.
+ */
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
+
+const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
+
+const gst = await import('./gstCompliance.ts');
+const num = await import('./invoiceNumbering.ts');
+const ipv = await import('./invoicePrintView.ts');
+const irules = await import('./invoiceRules.ts');
+const md = await import('./manifestDocs.ts');
+
+const GUJ = '24AAKCK4521P1Z7'; // valid, Gujarat
+const MAH = '27AAPFU0939F1ZV'; // valid, Maharashtra
+const FIRM = { gstin: GUJ, legalName: 'Test Freight Pvt Ltd', lutNumber: 'AD240000000001A' };
+
+const party = (over: any) => ({ id: 'p1', name: 'Party', country: 'India', city: '', state: '', address: '', ...over });
+const inv = (over: any) => ({
+  id: 'MT/26-27/0001', invoiceNumber: 'MT/26-27/0001', invoiceType: 'Tax Invoice', status: 'Issued',
+  invoiceDate: '10-Dec-2026', dueDate: '24-Dec-2026',
+  billToPartyId: 'p1', billToPartyName: 'Party', billToGstin: '', billToState: '', billToStateCode: '', placeOfSupply: '',
+  isExport: false, isReverseCharge: false,
+  lineItems: [{ id: 'l1', hsnSacCode: '996511', description: 'Freight', quantity: 1, unit: 'JOB', rate: 1000, currency: 'INR', amount: 1000, gstRate: 18, gstAmount: 180, totalAmount: 1180 }],
+  subtotal: 1000, cgstAmount: 90, sgstAmount: 90, igstAmount: 0, totalTax: 180, roundOff: 0, grandTotal: 1180,
+  amountPaid: 0, balanceDue: 1180, paymentTerms: '14 Days', ...over,
+});
+
+// ─── A1: place of supply for foreign parties ───────────────────────────────────────────────
+test('A1: a party whose country is not India gets place of supply 96 and no Indian state code', () => {
+  const belgian = party({ id: 'be', name: 'Schelde Chemie NV', country: 'Belgium', city: 'Antwerp' });
+  // the old invoice: state code 24 and "Antwerp" as the state, CGST + SGST charged
+  const old = inv({ billToPartyId: 'be', billToPartyName: 'Schelde Chemie NV', billToState: 'Antwerp', billToStateCode: '24', placeOfSupply: '24 — Gujarat' });
+  const r = gst.resolveInvoiceBillTo(old, [belgian] as any);
+  assert.equal(r.foreign, true);
+  assert.equal(r.posCode, '96');
+  assert.equal(r.stateCode, '');
+  assert.equal(r.country, 'Belgium');
+});
+
+test('A1: an Indian party takes its state from its GSTIN, else its address state', () => {
+  const withGstin = gst.resolveInvoiceBillTo(inv({ billToGstin: MAH, billToStateCode: '24', placeOfSupply: '24 — Gujarat' }), []);
+  assert.equal(withGstin.foreign, false);
+  assert.equal(withGstin.posCode, '27', 'the GSTIN wins over a stored default of 24');
+  const noGstin = gst.resolveInvoiceBillTo(inv({ billToPartyId: 'x', billToPartyName: 'Surat Trader' }), [party({ id: 'x', name: 'Surat Trader', state: 'Maharashtra' })] as any);
+  assert.equal(noGstin.posCode, '27');
+});
+
+test('A1: foreign and other-state supplies are IGST; only the company\'s own state is CGST + SGST', () => {
+  assert.equal(gst.taxSplitFor({ foreign: true, posCode: '96', firmStateCode: '24' }), 'IGST');
+  assert.equal(gst.taxSplitFor({ foreign: false, posCode: '27', firmStateCode: '24' }), 'IGST');
+  assert.equal(gst.taxSplitFor({ foreign: false, posCode: '24', firmStateCode: '24' }), 'CGST_SGST');
+});
+
+// ─── A2: GSTR-1 grouping and validation ────────────────────────────────────────────────────
+test('A2: registered Indian -> B2B, unregistered Indian -> B2C by state, foreign -> export with POS 96', () => {
+  const b2b = gst.classifyGstr1Invoice(inv({ billToGstin: MAH, igstAmount: 180, cgstAmount: 0, sgstAmount: 0 }) as any, []);
+  assert.equal(b2b.table, '4A');
+  assert.equal(b2b.posCode, '27');
+  const b2c = gst.classifyGstr1Invoice(inv({ billToPartyId: 'u', billToPartyName: 'Retail Co' }) as any, [party({ id: 'u', name: 'Retail Co', state: 'Gujarat' })] as any);
+  assert.equal(b2c.table, '7');
+  assert.equal(b2c.posCode, '24');
+  const belgian = party({ id: 'be', name: 'Schelde Chemie NV', country: 'Belgium' });
+  const foreign = gst.classifyGstr1Invoice(inv({ billToPartyId: 'be', billToPartyName: 'Schelde Chemie NV', billToStateCode: '24', placeOfSupply: '24 — Gujarat' }) as any, [belgian] as any);
+  assert.equal(foreign.table, '6A', 'never B2C local');
+  assert.equal(foreign.posCode, '96');
+});
+
+test('A2: the validation lists every failure by invoice number and is clean only when every check passes', () => {
+  const clean = inv({ billToGstin: GUJ });
+  assert.deepEqual(gst.validateGstr1Invoices([clean] as any, FIRM, []), []);
+
+  const belgian = party({ id: 'be', name: 'Schelde Chemie NV', country: 'Belgium' });
+  const bad = inv({ id: 'MT/26-27/0002', invoiceNumber: 'MT/26-27/0002', billToPartyId: 'be', billToPartyName: 'Schelde Chemie NV', isExport: true });
+  const codes = (list: any[]) => gst.validateGstr1Invoices(list as any, FIRM, [belgian] as any).map(i => `${i.invoiceNumber}:${i.code}`);
+  assert.ok(codes([bad]).includes('MT/26-27/0002:CGST_ON_FOREIGN'), 'CGST/SGST on a foreign invoice is an error that names the invoice');
+
+  const dup = codes([inv({ billToGstin: GUJ }), inv({ billToGstin: GUJ })]);
+  assert.ok(dup.some(c => c.endsWith(':DUPLICATE_INVOICE_NUMBER')));
+
+  const badGstin = codes([inv({ billToGstin: '24AAKCK4521P1Z9' })]);
+  assert.ok(badGstin.some(c => c.endsWith(':BUYER_GSTIN_INVALID')));
+  const badState = codes([inv({ billToGstin: '99AAKCK4521P1Z7' })]);
+  assert.ok(badState.some(c => /BUYER_GSTIN/.test(c)), 'a GSTIN with an unknown state code fails');
+
+  const wrongTotal = codes([inv({ billToGstin: GUJ, grandTotal: 5000 })]);
+  assert.ok(wrongTotal.some(c => c.endsWith(':TOTAL_MISMATCH')));
+
+  const interWithCgst = codes([inv({ billToGstin: MAH })]);
+  assert.ok(interWithCgst.some(c => c.endsWith(':CGST_ON_INTERSTATE')));
+
+  const noPos = codes([inv({ billToPartyId: 'zz', billToPartyName: 'Nowhere Ltd' })]);
+  // an unregistered party with no state at all has no place of supply
+  assert.ok(noPos.some(c => c.endsWith(':POS_MISSING')));
+});
+
+test('A2: a cancelled invoice is left out of the GSTR-1 checks and counted as cancelled', () => {
+  const cancelled = inv({ status: 'Cancelled', billToGstin: '', grandTotal: 1 });
+  assert.deepEqual(gst.validateGstr1Invoices([cancelled] as any, FIRM, []), []);
+  const doc = gst.computeGstr1DocSummary([inv({ billToGstin: GUJ }), cancelled] as any);
+  assert.equal(doc[0].cancelled, 1);
+  assert.equal(doc[0].netIssued, 1);
+});
+
+// ─── A3: one invoice series per company per financial year ─────────────────────────────────
+test('A3: the next number looks at every invoice of the year whatever prefix the older rows used', () => {
+  const used = ['MAP/26-27/0001', 'MAPS/26-27/0001', 'MAP/26-27/0002', 'MAPS/26-27/0002', 'MAPS/25-26/0099'];
+  assert.equal(num.nextSeriesSeq(used, 'MT', '26-27', false, 1, '26-27'), 3);
+  assert.equal(num.nextSeriesSeq(used, 'MT', '27-28', false, 50, '26-27'), 1, 'a new financial year restarts at 0001');
+  assert.equal(num.highestUsedSeqAnyPrefix(used, '26-27', false), 2);
+});
+
+test('A3: a running number already used in the year is refused, whatever its prefix', () => {
+  const used = ['MAP/26-27/0001', 'MAPS/26-27/0002'];
+  const ok = { prefix: 'MT', fy: '26-27', isCreditNote: false };
+  assert.equal(num.validateSeriesNumber('MT/26-27/0003', ok, used), null);
+  assert.match(num.validateSeriesNumber('MT/26-27/0002', ok, used) || '', /Running number 0002/);
+  assert.match(num.validateSeriesNumber('MT/26-27/0001', ok, used) || '', /already used/);
+});
+
+test('A3: the 16-character GST limit is kept (PREFIX/FY/NNNN)', () => {
+  assert.equal(num.buildSeriesNumber('MT', '26-27', 3, false), 'MT/26-27/0003');
+  assert.ok(num.buildSeriesNumber('ABCD', '26-27', 1234, false).length <= 16);
+});
+
+test('A3: only a Super Admin or Finance user can cancel an unpaid invoice', () => {
+  assert.equal(irules.canCancelInvoiceRole('super_admin'), true);
+  assert.equal(irules.canCancelInvoiceRole('finance'), true);
+  assert.equal(irules.canCancelInvoiceRole('operations'), false);
+  assert.equal(irules.cancelBlockReason({ status: 'Issued', amountPaid: 0 }, 'finance'), null);
+  assert.match(irules.cancelBlockReason({ status: 'Issued', amountPaid: 0 }, 'sales') || '', /Super Admin or Finance/);
+  assert.match(irules.cancelBlockReason({ status: 'Partially Paid', amountPaid: 500 }, 'super_admin') || '', /unpaid/);
+  assert.match(irules.cancelBlockReason({ status: 'Cancelled' }, 'super_admin') || '', /already cancelled/);
+});
+
+test('A3: cancelInvoice checks the role and the unpaid rule and logs who did it', () => {
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /cancelBlockReason\(target, currentUser\.role\)/);
+  assert.match(ctx, /Cancelled by \$\{currentUser\.name\}/);
+  const page = read('../pages/invoicing/InvoicingPage.tsx');
+  assert.match(page, /cancelBlockReason\(inv, currentUser\?\.role\)/);
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /data-cancelled-banner/);
+  assert.match(pm, /data\.status === 'Cancelled'/);
+});
+
+// ─── A4: numbering for a new company ───────────────────────────────────────────────────────
+test('A4: the company prefix is 2 to 4 letters and MAP / MAPS are blocked for any other company', () => {
+  assert.equal(num.cleanTypedPrefix('mt'), 'MT');
+  assert.equal(num.cleanTypedPrefix('M'), '');
+  assert.equal(num.cleanTypedPrefix('ABCDE'), '');
+  assert.equal(num.validateCompanyPrefix('MT', false).ok, true);
+  assert.equal(num.validateCompanyPrefix('MAP', false).ok, false);
+  assert.equal(num.validateCompanyPrefix('maps', false).ok, false);
+  assert.equal(num.validateCompanyPrefix('MAPS', true).ok, true, 'the original MAPS company keeps its prefix');
+  assert.equal(num.validateCompanyPrefix('TOOLONG', false).ok, false);
+  assert.equal(md.isReservedDemoPrefix('MAP'), true);
+});
+
+test('A4: job, quote, HBL, invoice, DO and the document series use the one prefix; the first job asks for it', () => {
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /docPrefix: \(prev\.docPrefix \|\| ''\)\.trim\(\) \? prev\.docPrefix : typed/);
+  const job = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(job, /ensureNumberingPrefix\(\)\) return;\s*\n\s*const livePrefix/);
+  const settings = read('../pages/settings/SettingsPage.tsx');
+  assert.doesNotMatch(settings, /demoSample\('MUNJEA', 'POLPOD'\)/, 'the HBL preview shows real port codes');
+  assert.match(settings, /generateIndustryHblNumber\(\{/);
+});
+
+// ─── A5: invoice print details ─────────────────────────────────────────────────────────────
+test('A5: an all-INR invoice prints no USD rate and no "freight in USD" term; GST % shows on every line', () => {
+  assert.equal(ipv.invoiceHasForeignCurrencyLine([{ currency: 'INR' }]), false);
+  assert.equal(ipv.invoiceHasForeignCurrencyLine([{ currency: 'INR' }, { currency: 'USD' }]), true);
+  const terms = ['1. Payment is due.', '3. Freight in USD settled at RBI reference rate on invoice date.'];
+  assert.deepEqual(ipv.termsWithoutFxLine(terms, false), ['1. Payment is due.']);
+  assert.deepEqual(ipv.termsWithoutFxLine(terms, true), terms);
+  assert.equal(ipv.lineGstPercent({ gstRate: 18 }), 18);
+  assert.equal(ipv.lineGstPercent({ gstRate: 0 }), 0);
+  assert.equal(ipv.lineGstPercent({ amount: 1000, gstAmount: 90 } as any), 9);
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /\{hasUsd && \(\s*<div>\s*<p className="text-\[8px\] font-bold tracking-\[0\.16em\] text-\[#C2640A\] uppercase mb-1">\s*EXCHANGE RATE/);
+  assert.match(pm, /termsWithoutFxLine\(termsList/);
+});
+
+test('A5: collections never exceed the invoice total; the extra is shown as advance / excess received', () => {
+  assert.deepEqual(ipv.splitCollected({ amountPaid: 130000, grandTotal: 127401 }), { collected: 127401, excess: 2599 });
+  assert.deepEqual(ipv.splitCollected({ amountPaid: 500, grandTotal: 1000 }), { collected: 500, excess: 0 });
+  const page = read('../pages/invoicing/InvoicingPage.tsx');
+  assert.match(page, /Advance \/ excess received/);
+});
+
+test('H4/A1: no placeholder "Attn", rates on the tax rows, a Country row for a foreign bill-to', () => {
+  assert.equal(ipv.cleanAttn('Authorized Representative'), '');
+  assert.equal(ipv.cleanAttn('  Rohan Mehta '), 'Rohan Mehta');
+  assert.equal(ipv.taxRowRateText([{ gstRate: 18 }], 'CGST'), '9%');
+  assert.equal(ipv.taxRowRateText([{ gstRate: 18 }], 'IGST'), '18%');
+  assert.equal(ipv.taxRowRateText([{ gstRate: 5 }, { gstRate: 18 }], 'SGST'), '2.5% / 9%');
+  assert.equal(ipv.taxRowRateText([{ gstRate: 0 }], 'IGST'), '');
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /billToInfo\.foreign \? 'TAX ID \/ VAT' : 'GSTIN'/);
+  assert.match(pm, /COUNTRY<\/span>\s*\n\s*<span className="font-semibold text-\[#111111\]">\{billToInfo\.country/);
+});
+
+test('H4: the LUT Export button looks selected only while no GST is charged', () => {
+  const modal = read('../pages/invoicing/CreateInvoiceModal.tsx');
+  assert.match(modal, /shownRegime === 'EXPORT_LUT' \? 'bg-emerald-500/);
+  assert.match(modal, /const isInterStateSupply = billToForeign \|\|/);
+  assert.match(modal, /billToForeign \? 'Tax ID \/ VAT' : 'GSTIN'/);
+});

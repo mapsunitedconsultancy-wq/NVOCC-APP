@@ -14,6 +14,8 @@ import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
 import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin } from '../../lib/userAdmin';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
+import { stripDoSuffix, validateCompanyPrefix } from '../../lib/invoiceNumbering';
+import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { buildIntegrationRows } from '../../lib/integrationStatus';
 import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
 import {
@@ -45,6 +47,7 @@ export const SettingsPage: React.FC = () => {
     setCompanySeal,
     numberingConfig,
     updateNumberingConfig,
+    shipments,
     hbls,
     invoices,
     deliveryOrders,
@@ -74,6 +77,13 @@ export const SettingsPage: React.FC = () => {
     if (activeTab === 'users') refreshRoster().catch(() => {});
   }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
   const [numForm, setNumForm] = useState(numberingConfig);
+  // A4: the HBL number preview uses real port codes: the latest export job's route, else an example route (Mundra to Jebel Ali)
+  const hblPreviewRoute = (() => {
+    const job = (shipments || []).find(sh => sh.polCode && (sh.fpodCode || sh.podCode));
+    return job
+      ? { pol: String(job.polCode), pod: String(job.fpodCode || job.podCode), isExample: false }
+      : { pol: 'INMUN', pod: 'AEJEA', isExample: true };
+  })();
   // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
   useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
   const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
@@ -1805,7 +1815,16 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'PREFIX'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'PREFIX'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
+                Preview: {generateIndustryHblNumber({
+                  prefix: numForm.hblPrefix || 'PREFIX',
+                  polCode: hblPreviewRoute.pol,
+                  fpodCode: hblPreviewRoute.pod,
+                  yearTwoDigit: getCurrentFinancialYear().slice(0, 2),
+                  serial: numForm.hblNextSeq,
+                  serialWidth: numForm.hblSerialWidth,
+                  mode: numForm.hblFormatMode,
+                })}
+                <span className="font-sans text-[#A8A299]"> (route {hblPreviewRoute.pol} → {hblPreviewRoute.pod}{hblPreviewRoute.isExample ? ', example' : ''})</span>
               </p>
             </div>
 
@@ -1929,7 +1948,7 @@ export const SettingsPage: React.FC = () => {
               Preview: {(numForm.docPrefix || 'PREFIX')}/VGM/{getCurrentFinancialYear()}/0001 · {(numForm.docPrefix || 'PREFIX')}/EGM/{getCurrentFinancialYear()}/0001 · {(numForm.docPrefix || 'PREFIX')}/IGM/{getCurrentFinancialYear()}/0001
             </p>
             {isNewTenantWorkspace() && (
-              <p className="font-sans text-[10px] text-[#A8A299]">MAPS and LANDO are reserved for the demo company and cannot be used here.</p>
+              <p className="font-sans text-[10px] text-[#A8A299]">MAP, MAPS and LANDO belong to the original MAPS company and cannot be used here.</p>
             )}
           </div>
 
@@ -1937,6 +1956,22 @@ export const SettingsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                // A4: a prefix the user has just changed must be 2 to 4 letters, and MAP / MAPS only for the original MAPS company
+                const changedPrefixes: Array<[string, string, string]> = [
+                  ['HBL', numForm.hblPrefix, numberingConfig.hblPrefix],
+                  ['Invoice', numForm.invoicePrefix, numberingConfig.invoicePrefix],
+                  ['Quote', numForm.quotePrefix, numberingConfig.quotePrefix],
+                  ['Delivery Order', stripDoSuffix(numForm.doPrefix), stripDoSuffix(numberingConfig.doPrefix)],
+                  ['Document', numForm.docPrefix || '', numberingConfig.docPrefix || ''],
+                ];
+                for (const [label, now, before] of changedPrefixes) {
+                  if (!(now || '').trim() || (now || '').trim().toUpperCase() === (before || '').trim().toUpperCase()) continue;
+                  const chk = validateCompanyPrefix(now, !isNewTenantWorkspace());
+                  if (!chk.ok) {
+                    showToast('error', `${label} Prefix Not Usable`, chk.message);
+                    return;
+                  }
+                }
                 const typedDoc = (numForm.docPrefix || '').trim();
                 const cleanDoc = cleanDocPrefixInput(typedDoc, !isNewTenantWorkspace());
                 if (typedDoc && !cleanDoc) {

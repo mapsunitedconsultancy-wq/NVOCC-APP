@@ -37,7 +37,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts, numberingConfig, sailings } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -366,13 +366,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const isCreditBreached = creditLimitSet && (availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit);
 
   const handleSave = () => {
-    const yy = String(getSystemDate().getFullYear()).slice(-2);
-    let newId = '';
-    do {
-      newId = `${jobPrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
-    } while (shipments.some(sh => sh.id === newId));
-    const nextSeq = newId.slice(-4);
-
     // Nothing can be finished with a required step empty: run every step's checks first.
     const failingBeforeSave = firstFailingStep(7);
     if (failingBeforeSave) {
@@ -380,6 +373,16 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       reportProblem(failingBeforeSave.problem);
       return;
     }
+
+    // A4: the first document a new company creates asks once for the company's short prefix (job numbers use it too)
+    if (!ensureNumberingPrefix()) return;
+    const livePrefix = isNewCompany ? (getCompanyPrefix() || jobPrefix) : jobPrefix;
+    const yy = String(getSystemDate().getFullYear()).slice(-2);
+    let newId = '';
+    do {
+      newId = `${livePrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
+    } while (shipments.some(sh => sh.id === newId));
+    const nextSeq = newId.slice(-4);
 
     const shipper = parties.find(p => p.id === selectedShipperId);
     const consignee = parties.find(p => p.id === selectedConsigneeId);

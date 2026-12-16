@@ -588,6 +588,10 @@ export interface Invoice {
   billToPan?: string;
   billToState: string;
   billToStateCode: string;
+  /** Country of the billed party (fix 4 A1). A party outside India is billed with place of supply 96 and no Indian state code. */
+  billToCountry?: string;
+  /** Tax ID / VAT number of a foreign billed party (a GSTIN is kept in billToGstin for Indian parties only). */
+  billToVatId?: string;
 
   shipToPartyName?: string;
   shipToAddress?: string;
