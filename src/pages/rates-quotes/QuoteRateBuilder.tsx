@@ -325,7 +325,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
               : opt
           )
         : selectedCarrier && freightBuyUsdPerCtr > 0
-        ? [{ carrier: selectedCarrier, transitDays: transitDays || 21, baseFreightUSD: freightBuyUsdPerCtr, surchargesUSD: 0, totalUSD: freightBuyUsdPerCtr, validTill: quote.validTill, frequency: 'Weekly' }]
+        ? [{ carrier: selectedCarrier, transitDays: transitDays || 0, baseFreightUSD: freightBuyUsdPerCtr, surchargesUSD: 0, totalUSD: freightBuyUsdPerCtr, validTill: quote.validTill, frequency: 'Weekly' }]
         : quote.carrierOptions;
 
     onSave({
@@ -374,7 +374,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
               <option value="">Pull Next Sailing from Sailing Hub...</option>
               {sailings.map(s => (
                 <option key={s.id} value={s.id}>
-                  {s.carrierName} · {s.vesselName} ({s.voyageNo}) · ETD {s.etd} · {s.polCode}→{s.podCode}
+                  {s.carrierName} · {s.vesselName} ({s.voyageNo}) · ETD {formatDateStandard(s.etd)} · {s.polCode}→{s.podCode}
                 </option>
               ))}
             </select>
@@ -605,7 +605,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                       type="number"
                       min={0}
                       value={line.buyRate}
-                      onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
+                      onFocus={e => e.currentTarget.select()}
+                    onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
                       className={`${inputCls} font-mono text-amber-300 text-right`}
                     />
                   </div>
@@ -616,6 +617,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                     type="number"
                     min={0}
                     value={line.rate}
+                    onFocus={e => e.currentTarget.select()}
                     onChange={e => updateLine(line.id, { rate: Number(e.target.value) })}
                     className={`${inputCls} font-mono text-emerald-400 font-bold text-right`}
                   />
@@ -700,7 +702,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                         type="number"
                         min={0}
                         value={line.buyRate}
-                        onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
+                        onFocus={e => e.currentTarget.select()}
+                    onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
                         className="w-20 bg-[#0A1628] border border-[#26395A] rounded-lg px-2 py-1 text-right font-mono text-amber-300 focus:outline-none focus:border-[#E88B2A]"
                       />
                     </td>
@@ -710,7 +713,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                       type="number"
                       min={0}
                       value={line.rate}
-                      onChange={e => updateLine(line.id, { rate: Number(e.target.value) })}
+                      onFocus={e => e.currentTarget.select()}
+                    onChange={e => updateLine(line.id, { rate: Number(e.target.value) })}
                       className="w-20 bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1 text-right font-mono text-emerald-400 font-bold focus:outline-none focus:border-[#E88B2A]"
                     />
                   </td>

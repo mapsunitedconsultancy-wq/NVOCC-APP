@@ -309,7 +309,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POL:</span><span className="text-emerald-400 font-bold">{getPortDisplayName(detailHbl.portOfLoading, detailHbl.polCode)}</span></div>
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POD:</span><span className="text-sky-400 font-bold">{getPortDisplayName(detailHbl.portOfDischarge, detailHbl.podCode)}</span></div>
             <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Place of Delivery:</span><span className="text-[#F4EFE6]">{sanitizePortText(detailHbl.fpodName || detailHbl.placeOfDelivery) || getPortDisplayName(detailHbl.portOfDischarge, detailHbl.podCode)}</span></div>
-            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Originals / Issue:</span><span className="text-[#F4EFE6]">{detailHbl.numberOfOriginals || 3} Orig • {detailHbl.dateOfIssue}</span></div>
+            <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Originals / Issue:</span><span className="text-[#F4EFE6]">{detailHbl.numberOfOriginals || 3} Orig • {formatDateStandard(detailHbl.dateOfIssue)}</span></div>
           </div>
         </div>
 

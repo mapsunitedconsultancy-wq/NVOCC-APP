@@ -11,9 +11,23 @@ import {
   computeGstr1HsnSummary,
   computeGstr1DocSummary,
 } from '../../lib/gstCompliance';
-import { formatSystemTimestamp, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
+import { formatSystemTimestamp, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
 import { validateGSTIN } from '../../utils/validators';
+
+/** GSTR-1 amounts always show 2 decimals with Indian grouping. */
+const inr2 = (n: number | undefined | null): string =>
+  `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+/** GSTN portal date format (the only place a numeric date is kept): DD-MM-YYYY. */
+const govDate = (iso?: string): string => {
+  const d = parseStandardDate(String(iso || ''));
+  if (isNaN(d.getTime())) return String(iso || '');
+  const f = formatDateStandard(d).split('-');
+  const monthIndex = ['Jan','Feb','Mar','Apr','May','Jun','Jul','Aug','Sep','Oct','Nov','Dec'].indexOf(f[1]);
+  return `${f[0]}-${String(monthIndex + 1).padStart(2, '0')}-${f[2]}`;
+};
+const num2 = (n: number | undefined | null): string =>
+  (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
   const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers } = useApp();
@@ -151,9 +165,9 @@ export const ReportsPage: React.FC = () => {
       b2b: table4aB2B.map(({ inv, cls }) => ({
         ctin: inv.billToGstin || '',
         invNo: inv.invoiceNumber,
-        invDt: inv.invoiceDate,
+        invDt: govDate(inv.invoiceDate),
         val: Number((inv.grandTotal || 0).toFixed(2)),
-        pos: cls.posCode || '24',
+        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         cgst: Number((inv.cgstAmount || 0).toFixed(2)),
         sgst: Number((inv.sgstAmount || 0).toFixed(2)),
@@ -161,15 +175,15 @@ export const ReportsPage: React.FC = () => {
       })),
       b2cl: classifiedGstr.filter(r => r.cls.table === '5A').map(({ inv, cls }) => ({
         invNo: inv.invoiceNumber,
-        invDt: inv.invoiceDate,
+        invDt: govDate(inv.invoiceDate),
         val: Number((inv.grandTotal || 0).toFixed(2)),
-        pos: cls.posCode || '24',
+        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         igst: Number((inv.igstAmount || 0).toFixed(2)),
       })),
       b2cs: classifiedGstr.filter(r => r.cls.table === '7').map(({ inv, cls }) => ({
         invNo: inv.invoiceNumber,
-        pos: cls.posCode || '24',
+        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         cgst: Number((inv.cgstAmount || 0).toFixed(2)),
         sgst: Number((inv.sgstAmount || 0).toFixed(2)),
@@ -178,7 +192,7 @@ export const ReportsPage: React.FC = () => {
       exp: table6aExports.map(({ inv, cls }) => ({
         exp_typ: cls.exportType || 'WOPAY',
         invNo: inv.invoiceNumber,
-        invDt: inv.invoiceDate,
+        invDt: govDate(inv.invoiceDate),
         val: Number((inv.grandTotal || 0).toFixed(2)),
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         igst: Number((inv.igstAmount || 0).toFixed(2)),
@@ -187,9 +201,9 @@ export const ReportsPage: React.FC = () => {
       cdnr: table9bCreditNotes.map(({ inv, cls }) => ({
         ctin: inv.billToGstin || '',
         ntNo: inv.invoiceNumber,
-        ntDt: inv.invoiceDate,
+        ntDt: govDate(inv.invoiceDate),
         againstInv: inv.creditNoteForInvoiceId || '',
-        pos: cls.posCode || '24',
+        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         cgst: Number((inv.cgstAmount || 0).toFixed(2)),
         sgst: Number((inv.sgstAmount || 0).toFixed(2)),
@@ -224,29 +238,29 @@ export const ReportsPage: React.FC = () => {
         s.carrierName,
         s.vesselName,
         s.voyageNumber,
-        s.containers[0]?.containerNumber || 'TBD',
+        s.containers[0]?.containerNumber || '',
         s.statusLabel,
-        s.etd,
-        s.eta
+        formatDateStandard(s.etd),
+        formatDateStandard(s.eta)
       ]);
     } else if (activeReport === 'gst') {
       if (!validateGSTIN(firmDetails?.gstin || '').isValid) {
         showToast('error', 'Firm GSTIN Missing or Invalid', 'Configure a valid 15-char GSTIN in Tenant Settings before exporting GSTR-1.');
         return;
       }
-      headers = ['Section', 'Invoice Number', 'Invoice Date', 'Recipient GSTIN', 'Recipient Name', 'Place of Supply', 'Taxable Amount', 'CGST', 'SGST', 'IGST', 'Grand Total'];
+      headers = ['Section', 'Invoice Number', 'Invoice Date', 'Recipient GSTIN', 'Recipient Name', 'Place of Supply', 'Taxable Amount (INR)', 'CGST (INR)', 'SGST (INR)', 'IGST (INR)', 'Invoice Value (INR)'];
       rows = classifiedGstr.map(({ inv, cls }) => [
         `${cls.table} (${cls.reason})`,
         inv.invoiceNumber,
-        inv.invoiceDate,
+        formatDateStandard(inv.invoiceDate),
         inv.billToGstin || '',
         inv.billToPartyName,
         cls.formattedPos || inv.placeOfSupply || '—',
-        inv.subtotal,
-        inv.cgstAmount || 0,
-        inv.sgstAmount || 0,
-        inv.igstAmount || 0,
-        inv.grandTotal
+        (Number(inv.subtotal) || 0).toFixed(2),
+        (Number(inv.cgstAmount) || 0).toFixed(2),
+        (Number(inv.sgstAmount) || 0).toFixed(2),
+        (Number(inv.igstAmount) || 0).toFixed(2),
+        (Number(inv.grandTotal) || 0).toFixed(2)
       ]);
     } else if (activeReport === 'volume') {
       headers = ['Region', 'TEU Count', 'Share Pct', 'Revenue INR'];
@@ -277,7 +291,7 @@ export const ReportsPage: React.FC = () => {
     const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
     link.href = url;
-    link.setAttribute('download', `MAPS_${activeReport.toUpperCase()}_REPORT_${new Date().toISOString().slice(0, 10)}.csv`);
+    link.setAttribute('download', `${activeReport.toUpperCase()}_REPORT_${formatDateStandard(getSystemDateISO())}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
@@ -374,10 +388,10 @@ export const ReportsPage: React.FC = () => {
                       <td className="p-2.5 font-sans text-sky-400 font-semibold">{getPortDisplayName(s.podName, s.podCode)}</td>
                       <td className="p-2.5 font-sans text-zinc-300">{s.carrierName}</td>
                       <td className="p-2.5 font-sans text-zinc-300">{s.vesselName} ({s.voyageNumber})</td>
-                      <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</td>
+                      <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || '—'}</td>
                       <td className="p-2.5 font-sans text-emerald-400">{s.statusLabel}</td>
-                      <td className="p-2.5 text-zinc-400">{s.etd || '—'}</td>
-                      <td className="p-2.5 text-zinc-400">{s.eta || '—'}</td>
+                      <td className="p-2.5 text-zinc-400">{formatDateStandard(s.etd) || '—'}</td>
+                      <td className="p-2.5 text-zinc-400">{formatDateStandard(s.eta) || '—'}</td>
                     </tr>
                   ))
                 )}
@@ -579,22 +593,22 @@ export const ReportsPage: React.FC = () => {
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[10px] font-sans text-[#A8A299] block">Table 4A — B2B Domestic</span>
               <strong className="text-[#F4EFE6] text-base">{table4aB2B.length} invoices</strong>
-              <span className="block text-[10px] text-amber-300">{formatINR(table4aB2B.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
+              <span className="block text-[10px] text-amber-300">{inr2(table4aB2B.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[10px] font-sans text-[#A8A299] block">Table 5A / 7 — B2CL &amp; B2CS</span>
               <strong className="text-sky-300 text-base">{tableB2c.length} invoices</strong>
-              <span className="block text-[10px] text-sky-300">{formatINR(tableB2c.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
+              <span className="block text-[10px] text-sky-300">{inr2(tableB2c.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[10px] font-sans text-[#A8A299] block">Table 6A — Zero-Rated / Export</span>
               <strong className="text-emerald-400 text-base">{table6aExports.length} invoices</strong>
-              <span className="block text-[10px] text-emerald-300">{formatINR(table6aExports.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
+              <span className="block text-[10px] text-emerald-300">{inr2(table6aExports.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[10px] font-sans text-[#A8A299] block">Table 9B — Credit / Debit Notes</span>
               <strong className="text-purple-300 text-base">{table9bCreditNotes.length} notes</strong>
-              <span className="block text-[10px] text-purple-300">{formatINR(table9bCreditNotes.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
+              <span className="block text-[10px] text-purple-300">{inr2(table9bCreditNotes.reduce((s, r) => s + (r.inv.grandTotal || 0), 0))}</span>
             </div>
           </div>
 
@@ -634,11 +648,11 @@ export const ReportsPage: React.FC = () => {
                     <td className="p-2.5 text-zinc-300">{inv.billToGstin || '—'}</td>
                     <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{inv.billToPartyName}</td>
                     <td className="p-2.5 text-zinc-400">{cls.formattedPos || '—'}</td>
-                    <td className="p-2.5 text-right">₹{(inv.subtotal || 0).toLocaleString('en-IN')}</td>
-                    <td className="p-2.5 text-right text-zinc-400">₹{(inv.cgstAmount || 0).toLocaleString('en-IN')}</td>
-                    <td className="p-2.5 text-right text-zinc-400">₹{(inv.sgstAmount || 0).toLocaleString('en-IN')}</td>
-                    <td className="p-2.5 text-right text-zinc-400">₹{(inv.igstAmount || 0).toLocaleString('en-IN')}</td>
-                    <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(inv.grandTotal)}</td>
+                    <td className="p-2.5 text-right">{inr2(inv.subtotal)}</td>
+                    <td className="p-2.5 text-right text-zinc-400">{inr2(inv.cgstAmount)}</td>
+                    <td className="p-2.5 text-right text-zinc-400">{inr2(inv.sgstAmount)}</td>
+                    <td className="p-2.5 text-right text-zinc-400">{inr2(inv.igstAmount)}</td>
+                    <td className="p-2.5 text-right font-bold text-emerald-400">{inr2(inv.grandTotal)}</td>
                   </tr>
                 ))}
               </tbody>
@@ -666,9 +680,9 @@ export const ReportsPage: React.FC = () => {
                     <tr key={`${h.sacCode}-${h.gstRate}`}>
                       <td className="p-2 font-bold text-[#F4EFE6]">{h.sacCode}</td>
                       <td className="p-2 text-right text-[#A8A299]">{h.gstRate}%</td>
-                      <td className="p-2 text-right">{h.taxableValueINR.toLocaleString('en-IN')}</td>
-                      <td className="p-2 text-right text-amber-300">{h.totalTaxINR.toLocaleString('en-IN')}</td>
-                      <td className="p-2 text-right font-bold text-emerald-400">{h.totalValueINR.toLocaleString('en-IN')}</td>
+                      <td className="p-2 text-right">{num2(h.taxableValueINR)}</td>
+                      <td className="p-2 text-right text-amber-300">{num2(h.totalTaxINR)}</td>
+                      <td className="p-2 text-right font-bold text-emerald-400">{num2(h.totalValueINR)}</td>
                     </tr>
                   ))}
                   {hsnSummaryRows.length === 0 && (

@@ -32,14 +32,14 @@ import { getPortDisplayName } from '../../utils/portUtils';
 import { buildTrackingUrl } from '../../lib/tenantPrintGate';
 import { RecordMblModal } from './RecordMblModal';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
-import { formatSystemTimestamp } from '../../utils/systemClock';
+import { formatSystemTimestamp, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
 import { reconcileMblRecord } from '../../lib/iso6346';
 import { reconciledBadgeText, summariseMblReconciliation } from '../../lib/mblReconView';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
 export const MblPage: React.FC = () => {
-  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView, addAuditLog } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -156,7 +156,7 @@ export const MblPage: React.FC = () => {
   const exportMblManifestCsv = () => {
     const headers = 'MBL Number,Carrier,SCAC,Booking Ref,Vessel & Voyage,POL,POD,ETD,ETA,Total TEU,Gross Wt (KG),Freight (USD),Payment Status,Status,Containers,Linked HBLs\n';
     const rows = filteredMbls.map(m => 
-      `"${m.mblNumber}","${m.carrierName}","${m.carrierScac || ''}","${m.carrierBookingRef}","${m.vesselVoyage}","${m.pol}","${m.pod}","${m.etd}","${m.eta}","${m.totalTeu}","${m.totalWeightKg}","${m.freightAmountUSD}","${m.paymentStatus}","${m.status}","${m.containerNumbers.join('; ')}","${m.linkedHbls.join('; ')}"`
+      `"${m.mblNumber}","${m.carrierName}","${m.carrierScac || ''}","${m.carrierBookingRef}","${m.vesselVoyage}","${m.pol}","${m.pod}","${formatDateStandard(m.etd)}","${formatDateStandard(m.eta)}","${m.totalTeu}","${m.totalWeightKg}","${m.freightAmountUSD}","${m.paymentStatus}","${m.status}","${m.containerNumbers.join('; ')}","${m.linkedHbls.join('; ')}"`
     ).join('\n');
     const blob = new Blob([headers + rows], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -248,8 +248,8 @@ export const MblPage: React.FC = () => {
                   <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Routing &amp; Schedule</span>
                   <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POL:</span><span className="text-emerald-400 font-bold">{detailMbl.pol}</span></div>
                   <div className="flex justify-between"><span className="text-[#A8A299] font-sans">POD:</span><span className="text-sky-400 font-bold">{detailMbl.pod}</span></div>
-                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">ETD:</span><span className="text-[#F4EFE6]">{detailMbl.etd}</span></div>
-                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">ETA:</span><span className="text-[#F4EFE6]">{detailMbl.eta}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">ETD:</span><span className="text-[#F4EFE6]">{formatDateStandard(detailMbl.etd)}</span></div>
+                  <div className="flex justify-between"><span className="text-[#A8A299] font-sans">ETA:</span><span className="text-[#F4EFE6]">{formatDateStandard(detailMbl.eta)}</span></div>
                 </div>
 
                 <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
@@ -589,6 +589,19 @@ export const MblPage: React.FC = () => {
                 <div className="flex items-center justify-between text-[10px] text-[#A8A299] pt-1 border-t border-[#1C2D4A]/60">
                   <span>Change Status:</span>
                   <div className="flex items-center gap-1">
+                    {mbl.status === 'Carrier Draft' && (
+                      <button
+                        onClick={() => {
+                          if (!window.confirm(`Mark MBL ${mbl.mblNumber} as Issued by the carrier?\n\nUse this once the carrier has issued the final Master B/L.`)) return;
+                          updateMBL(mbl.id, { status: 'Issued' });
+                          addAuditLog('Issued MBL (final)', 'MBL', mbl.mblNumber, `${currentUser.name} marked ${mbl.mblNumber} as Issued (was Carrier Draft).`);
+                        }}
+                        className="text-blue-300 hover:underline font-semibold"
+                        title="The carrier has issued the final Master B/L"
+                      >
+                        Issue MBL (final)
+                      </button>
+                    )}
                     {mbl.status !== 'Originals Received' && (
                       <button
                         onClick={() => updateMBL(mbl.id, { status: 'Originals Received' })}

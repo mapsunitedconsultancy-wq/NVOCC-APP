@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
-import { getSystemDate, parseStandardDate } from '../../utils/systemClock';
+import { getSystemDate, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { validateGSTIN, validatePAN, validateIEC, findPartyGstinIssues } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
 
@@ -537,8 +537,8 @@ export const PartyMasterPage: React.FC = () => {
                           return (
                             <tr key={inv.id} className="hover:bg-[#16263F]/40">
                               <td className="p-2.5 font-bold text-[#F4EFE6]">{inv.invoiceNumber}</td>
-                              <td className="p-2.5 text-[#A8A299]">{inv.invoiceDate}</td>
-                              <td className="p-2.5 text-[#A8A299]">{inv.dueDate}</td>
+                              <td className="p-2.5 text-[#A8A299]">{formatDateStandard(inv.invoiceDate)}</td>
+                              <td className="p-2.5 text-[#A8A299]">{formatDateStandard(inv.dueDate)}</td>
                               <td className="p-2.5">
                                 <span className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                                   overdue > 60 ? 'bg-rose-950 text-rose-300' : overdue > 0 ? 'bg-amber-950 text-amber-300' : 'bg-emerald-950 text-emerald-300'

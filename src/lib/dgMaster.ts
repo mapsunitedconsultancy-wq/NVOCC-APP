@@ -240,3 +240,73 @@ export function validateDgdRequiredFields(ctx: {
   if (blank(ctx.carrierName)) missing.push('Carrier (MBL Shipping Line)');
   return missing;
 }
+
+/** R27: the full IMDG class list (used by the booking wizard, DG screen and quote), so no class is missing. */
+export const IMDG_CLASS_OPTIONS: Array<{ value: string; label: string }> = [
+  { value: 'Class 1.1 — Explosives (mass explosion)', label: 'Class 1.1 — Explosives (mass explosion)' },
+  { value: 'Class 1.2 — Explosives (projection)', label: 'Class 1.2 — Explosives (projection)' },
+  { value: 'Class 1.3 — Explosives (fire / minor blast)', label: 'Class 1.3 — Explosives (fire / minor blast)' },
+  { value: 'Class 1.4 — Explosives (no significant hazard)', label: 'Class 1.4 — Explosives (no significant hazard)' },
+  { value: 'Class 1.5 — Very insensitive explosives', label: 'Class 1.5 — Very insensitive explosives' },
+  { value: 'Class 1.6 — Extremely insensitive articles', label: 'Class 1.6 — Extremely insensitive articles' },
+  { value: 'Class 2.1 — Flammable Gas', label: 'Class 2.1 — Flammable Gas' },
+  { value: 'Class 2.2 — Non-flammable, Non-toxic Gas', label: 'Class 2.2 — Non-flammable, Non-toxic Gas' },
+  { value: 'Class 2.3 — Toxic Gas', label: 'Class 2.3 — Toxic Gas' },
+  { value: 'Class 3 — Flammable Liquid', label: 'Class 3 — Flammable Liquid' },
+  { value: 'Class 4.1 — Flammable Solid', label: 'Class 4.1 — Flammable Solid' },
+  { value: 'Class 4.2 — Spontaneously Combustible', label: 'Class 4.2 — Spontaneously Combustible' },
+  { value: 'Class 4.3 — Dangerous When Wet', label: 'Class 4.3 — Dangerous When Wet' },
+  { value: 'Class 5.1 — Oxidizer', label: 'Class 5.1 — Oxidizer' },
+  { value: 'Class 5.2 — Organic Peroxide', label: 'Class 5.2 — Organic Peroxide' },
+  { value: 'Class 6.1 — Toxic', label: 'Class 6.1 — Toxic' },
+  { value: 'Class 6.2 — Infectious Substance', label: 'Class 6.2 — Infectious Substance' },
+  { value: 'Class 7 — Radioactive', label: 'Class 7 — Radioactive' },
+  { value: 'Class 8 — Corrosive', label: 'Class 8 — Corrosive' },
+  { value: 'Class 9 — Misc Dangerous', label: 'Class 9 — Misc Dangerous' },
+];
+
+/**
+ * HS headings that are usually Dangerous Goods. Only a SUGGESTION: the booking is never ticked for the person.
+ * Returns a short reason, or '' when the code is not on the list.
+ */
+const DG_HS_HINTS: Array<{ prefix: string; reason: string }> = [
+  { prefix: '2710', reason: 'petroleum oils (usually Class 3)' },
+  { prefix: '2711', reason: 'petroleum gases (Class 2.1)' },
+  { prefix: '2901', reason: 'acyclic hydrocarbons (usually Class 3)' },
+  { prefix: '2902', reason: 'cyclic hydrocarbons (usually Class 3)' },
+  { prefix: '2905', reason: 'acyclic alcohols (often Class 3)' },
+  { prefix: '2909', reason: 'ethers (often Class 3)' },
+  { prefix: '2914', reason: 'ketones (often Class 3)' },
+  { prefix: '2915', reason: 'acetates / acids (often Class 3 or 8)' },
+  { prefix: '2801', reason: 'halogens (Class 2.3 / 8)' },
+  { prefix: '2804', reason: 'hydrogen and gases (Class 2)' },
+  { prefix: '2807', reason: 'sulphuric acid (Class 8)' },
+  { prefix: '2808', reason: 'nitric acid (Class 8)' },
+  { prefix: '2815', reason: 'caustic soda / potash (Class 8)' },
+  { prefix: '2836', reason: 'carbonates / peroxides (may be DG)' },
+  { prefix: '3208', reason: 'paints and varnishes (often Class 3)' },
+  { prefix: '3209', reason: 'paints and varnishes (often Class 3)' },
+  { prefix: '3210', reason: 'paints and varnishes (often Class 3)' },
+  { prefix: '3303', reason: 'perfumes (often Class 3)' },
+  { prefix: '3402', reason: 'surface-active agents (may be Class 8 / 9)' },
+  { prefix: '3601', reason: 'propellent powders (Class 1)' },
+  { prefix: '3602', reason: 'explosives (Class 1)' },
+  { prefix: '3603', reason: 'fuses / detonators (Class 1)' },
+  { prefix: '3604', reason: 'fireworks (Class 1)' },
+  { prefix: '3605', reason: 'matches (Class 4.1)' },
+  { prefix: '3606', reason: 'lighters / ferro-cerium (Class 4.1 / 2.1)' },
+  { prefix: '3808', reason: 'pesticides (Class 6.1 / 9)' },
+  { prefix: '3811', reason: 'fuel additives (often Class 3 / 9)' },
+  { prefix: '3824', reason: 'chemical products (may be DG)' },
+  { prefix: '8507', reason: 'lithium batteries (Class 9)' },
+  { prefix: '8506', reason: 'lithium cells (Class 9)' },
+  { prefix: '2850', reason: 'hydrides (may be DG)' },
+  { prefix: '3002', reason: 'vaccines / cultures (may be Class 6.2)' },
+];
+
+export function suggestDgForHs(hs?: string): string {
+  const digits = String(hs || '').replace(/\D/g, '');
+  if (digits.length < 4) return '';
+  const hit = DG_HS_HINTS.find(h => digits.startsWith(h.prefix));
+  return hit ? `HS ${digits} (${hit.reason}) is usually Dangerous Goods.` : '';
+}

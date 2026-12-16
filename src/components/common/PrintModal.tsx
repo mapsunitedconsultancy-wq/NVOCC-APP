@@ -1,9 +1,11 @@
 import { buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
+import { isImportJob } from '../../lib/importRoute';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, QrCode, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
+import { UpiQr } from './UpiQr';
+import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
 import { formatINR, formatINRFull, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { readCachedBrandingAsset } from '../../services/brandingService';
@@ -757,16 +759,17 @@ export const PrintModal: React.FC = () => {
       type === 'QUOTE' ? data.quoteNumber :
       type === 'DGD' ? `${data.unNumber || 'UN'}_${data.hblNumber || 'DGD'}` :
       type === 'ARRIVAL_NOTICE' ? (data.hblNumber || data.lineIgmNumber || 'ARRIVAL') :
-      type === 'VGM' ? (data.containerNumber || data.id || 'VGM') :
-      type === 'EGM' ? (data.egmNumber || data.vesselVoyage || data.id || 'EGM') :
-      type === 'IGM' ? (data.igmNumber || data.vesselVoyage || data.id || 'IGM') :
+      type === 'VGM' ? (buildVgmPrintModel(data, printCtx).vgmNumber || data.containerNumber || 'VGM') :
+      type === 'EGM' ? (buildEgmPrintModel(data, printCtx).egmNumber || 'EGM') :
+      type === 'IGM' ? (buildIgmPrintModel(data, printCtx).igmNumber || 'IGM') :
       type === 'COVER_NOTE' ? (data.policyNumber || data.id || 'COVER_NOTE') :
       type === 'CREDIT_NOTE' ? (data.creditNoteNumber || 'CREDIT_NOTE') :
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
       'Document'
     ).replace(/[^a-zA-Z0-9_-]/g, '_');
 
-    const fileName = `${type}_${cleanDocNumber}.pdf`;
+    // R26: files are named <TYPE>_<number>.pdf, with the type shown once (EGM_<number>.pdf, not EGM_EGM_<number>.pdf)
+    const fileName = new RegExp(`^${type}[_-]`, 'i').test(cleanDocNumber) ? `${cleanDocNumber}.pdf` : `${type}_${cleanDocNumber}.pdf`;
 
     // Fast path: if preview PDF blob is already generated, download directly!
     if (pdfBlobUrl) {
@@ -2204,6 +2207,16 @@ export const PrintModal: React.FC = () => {
                       ) : (
                         <div className="h-10"></div>
                       )}
+                      {/* R26: the company seal from Settings prints in the seal block, only when one has been uploaded */}
+                      {effectiveSealUrl && data.status !== 'DRAFT' && (
+                        <img
+                          src={effectiveSealUrl}
+                          alt="Company Seal"
+                          data-do-seal
+                          className="h-14 max-w-[160px] object-contain my-1"
+                          crossOrigin="anonymous"
+                        />
+                      )}
                       <p className="font-bold text-black">As Agents.</p>
                     </div>
                     <p className="font-bold text-black mt-2">
@@ -2414,13 +2427,15 @@ export const PrintModal: React.FC = () => {
               const effVesselVoyage = data.vesselVoyage
                 || (linkedInvShipment ? `${linkedInvShipment.vesselName} / ${linkedInvShipment.voyageNumber}` : '')
                 || (linkedInvHbl ? `${linkedInvHbl.oceanVessel} / ${linkedInvHbl.voyageNo}` : '—');
-              const effEtd = data.etdDate || linkedInvShipment?.etd || '—';
+              const effEtd = formatDateStandard(data.etdDate || linkedInvShipment?.etd || '') || '—';
               const effPol = data.polName || (linkedInvShipment ? `${linkedInvShipment.polCode || ''} · ${linkedInvShipment.polName}`.replace(/^\s*·\s*/, '') : '') || linkedInvHbl?.portOfLoading || '—';
               const effPod = data.podName || (linkedInvShipment ? `${linkedInvShipment.podCode || ''} · ${linkedInvShipment.podName}`.replace(/^\s*·\s*/, '') : '') || linkedInvHbl?.portOfDischarge || '—';
-              const effEta = data.etaDate || linkedInvShipment?.eta || '—';
+              const effEta = formatDateStandard(data.etaDate || linkedInvShipment?.eta || '') || '—';
               const effCargo = data.cargoDescription || linkedInvShipment?.cargoDescription || linkedInvHbl?.cargoDescription || '—';
               // "Weight (VGM)" is the VGM, never the cargo gross weight
               const effWeight = invoiceVgmWeightText(linkedInvShipment || (data.shipmentId ? { id: data.shipmentId } : null), vgmDeclarations || []);
+              // R26: an import job has no VGM and its voyage ETD is not the buyer's concern, so both cells are left out
+              const effIsImportInv = Boolean(linkedInvShipment && isImportJob(linkedInvShipment));
               const effRef = data.referenceNo || linkedInvShipment?.referenceNo || linkedInvShipment?.id || '—';
 
               const effShipToName = data.shipToPartyName || linkedInvShipment?.consigneeName || linkedInvHbl?.consigneeText?.split('\n')[0] || '—';
@@ -2463,12 +2478,12 @@ export const PrintModal: React.FC = () => {
 
               const primaryBank = getPrimaryBankAccount(firmDetails);
               const bankAcName = primaryBank?.accountName || firmDetails?.legalName || firmDetails?.tradeName || '—';
-              const bankAcNo = primaryBank?.accountNumber || '— (Configure in Tenant Settings)';
+              const bankAcNo = primaryBank?.accountNumber || '—';
               const bankNameLabel = primaryBank ? `${primaryBank.bankName}${primaryBank.branch ? `, ${primaryBank.branch}` : ''}` : '—';
               const bankIfsc = primaryBank?.ifsc || '—';
               const bankSwift = primaryBank?.swift || '—';
               const rawBankUpi = (primaryBank?.upiId || '').trim();
-              const bankUpi = rawBankUpi && !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(rawBankUpi) ? rawBankUpi : '—';
+              const bankUpi = rawBankUpi && !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(rawBankUpi) ? rawBankUpi : '';
 
               const hasValidIrn = Boolean(data.irnNumber && !String(data.irnNumber).startsWith('a7f3c21e'));
 
@@ -2477,8 +2492,12 @@ export const PrintModal: React.FC = () => {
                 ? rawWords
                 : rawWords.replace(/^Rupees\s+/i, 'Indian Rupees ');
 
+              // P1: saved terms are a list of lines. They are joined by new lines (never String(array), which glued them with ".,")
+              const savedTerms = Array.isArray(data.termsConditions)
+                ? data.termsConditions.map((t: any) => String(t || '').trim()).filter(Boolean).join('\n')
+                : String(data.termsConditions || '');
               const termsList = String(
-                data.termsConditions ||
+                savedTerms ||
                 [
                   '1. Payment is due by the due date shown on this invoice.',
                   firmDetails?.city ? `2. All disputes subject to ${firmDetails.city} jurisdiction only.` : '2. All disputes subject to the jurisdiction of the seller\'s registered office.',
@@ -2550,12 +2569,12 @@ export const PrintModal: React.FC = () => {
                       </div>
 
                       <p className="text-[9.5px] text-[#52525B] leading-[1.45] mt-2.5">
-                        {firmDetails?.legalName || 'Firm Legal Name Not Configured'} · {firmDetails?.registeredAddress || 'Registered Address Not Configured'}
+                        {[firmDetails?.legalName, firmDetails?.registeredAddress].filter(Boolean).join(' · ')}
                       </p>
 
                       <div className="mt-1.5 text-[9px] text-[#3F3F46] space-y-0.5">
                         <div className="flex items-center gap-4">
-                          <span><span className="text-[#71717A]">GSTIN:</span> <strong className="font-mono text-[#111111]">{firmDetails?.gstin || '— (Not Set)'}</strong></span>
+                          <span><span className="text-[#71717A]">GSTIN:</span> <strong className="font-mono text-[#111111]">{firmDetails?.gstin || '—'}</strong></span>
                           <span><span className="text-[#71717A]">CIN:</span> <strong className="font-mono text-[#111111]">{(firmDetails as any)?.cin || '—'}</strong></span>
                         </div>
                         <div className="flex items-center gap-4">
@@ -2682,10 +2701,12 @@ export const PrintModal: React.FC = () => {
                         <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">VESSEL / VOYAGE</p>
                         <p className="font-semibold text-[#111111] mt-0.5">{effVesselVoyage}</p>
                       </div>
+                      {!effIsImportInv && (
                       <div>
                         <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">ETD POL</p>
                         <p className="font-semibold text-[#111111] mt-0.5">{effEtd}</p>
                       </div>
+                      )}
 
                       <div>
                         <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">POL</p>
@@ -2703,10 +2724,12 @@ export const PrintModal: React.FC = () => {
                         <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">CARGO</p>
                         <p className="font-semibold text-[#111111] mt-0.5">{effCargo}</p>
                       </div>
+                      {!effIsImportInv && (
                       <div>
                         <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">WEIGHT (VGM)</p>
                         <p className="font-mono font-semibold text-[#111111] mt-0.5">{effWeight}</p>
                       </div>
+                      )}
                       <div>
                         <p className="text-[7.5px] tracking-[0.14em] text-[#71717A] uppercase">PO / REFERENCE</p>
                         <p className="font-mono font-semibold text-[#111111] mt-0.5 break-words">{effRef}</p>
@@ -2747,7 +2770,10 @@ export const PrintModal: React.FC = () => {
                                 )}
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
-                                {item.hsnSacCode || '996521'}
+                                {item.hsnSacCode || '—'}
+                                {item.gstRate !== undefined && item.gstRate !== null && (
+                                  <div className="text-[7.5px] font-normal text-[#71717A]" data-line-gst>GST {Number(item.gstRate)}%</div>
+                                )}
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
                                 {ccy}
@@ -2877,8 +2903,12 @@ export const PrintModal: React.FC = () => {
                         <span className="font-mono font-bold text-[#111111]">{bankIfsc}</span>
                         <span className="text-[#71717A] tracking-[0.1em] uppercase">SWIFT</span>
                         <span className="font-mono font-bold text-[#111111]">{bankSwift}</span>
-                        <span className="text-[#71717A] tracking-[0.1em] uppercase">UPI</span>
-                        <span className="font-mono font-semibold text-[#111111]">{bankUpi}</span>
+                        {bankUpi && (
+                          <>
+                            <span className="text-[#71717A] tracking-[0.1em] uppercase">UPI</span>
+                            <span className="font-mono font-semibold text-[#111111]">{bankUpi}</span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -2906,9 +2936,11 @@ export const PrintModal: React.FC = () => {
                   {/* ── FOOTER: E-INVOICE IRN / QR & AUTHORISED SIGNATORY ── */}
                   <div className="border-t border-[#E5E0D8] pt-3 flex justify-between items-end">
                     <div className="flex items-center gap-2.5">
-                      <div className="w-8 h-8 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0">
-                        <QrCode className="w-full h-full text-[#111111]" />
-                      </div>
+                      {bankUpi && (
+                        <div className="w-14 h-14 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0" data-upi-qr>
+                          <UpiQr upiId={bankUpi} payeeName={bankAcName} size={50} note={data.invoiceNumber} />
+                        </div>
+                      )}
                       <div className="text-[8.5px] leading-[1.45]">
                         {hasValidIrn ? (
                           <p className="text-[#3F3F46]">
@@ -2976,10 +3008,12 @@ export const PrintModal: React.FC = () => {
                     </div>
                   </div>
                   <div className="text-right shrink-0">
-                    <h2 className="text-xl font-bold font-serif text-zinc-950 uppercase">FREIGHT QUOTATION</h2>
+                    <h2 className="text-xl font-bold font-serif text-zinc-950 uppercase" data-quote-title>
+                      {(!data.stage || data.stage === 'Quote Drafted' || data.stage === 'RFQ Received') ? 'DRAFT QUOTATION' : 'QUOTATION'}
+                    </h2>
                     <p className="font-mono font-bold text-xs mt-1">{data.quoteNumber}</p>
-                    {data.issueDate && <p className="text-zinc-600 text-[10px]">Issued: {data.issueDate}</p>}
-                    <p className="text-zinc-700 font-semibold text-[10px]">Valid Until: {data.validUntil}</p>
+                    {data.issueDate && <p className="text-zinc-600 text-[10px]">Issued: {formatDateStandard(data.issueDate)}</p>}
+                    <p className="text-zinc-700 font-semibold text-[10px]">Valid Until: {formatDateStandard(data.validUntil) || '—'}</p>
                   </div>
                 </div>
 
@@ -2994,17 +3028,19 @@ export const PrintModal: React.FC = () => {
                         {data.shipperGstin ? `GSTIN: ${data.shipperGstin}` : ''} {data.shipperIec ? `· IEC: ${data.shipperIec}` : ''}
                       </p>
                     )}
-                    <p className="text-zinc-700 mt-1">
-                      <strong>Attn:</strong> {data.shipperContactName || 'Export Desk'}{data.shipperContactRole ? ` (${data.shipperContactRole})` : ''}
-                    </p>
+                    {data.shipperContactName && (
+                      <p className="text-zinc-700 mt-1">
+                        <strong>Attn:</strong> {data.shipperContactName}{data.shipperContactRole ? ` (${data.shipperContactRole})` : ''}
+                      </p>
+                    )}
                     <p className="text-zinc-600">{data.customerEmail || '—'}{data.customerPhone ? ` • ${data.customerPhone}` : ''}</p>
                   </div>
                   <div>
                     <span className="text-[9px] font-bold text-zinc-500 uppercase">Consignee:</span>
-                    <p className="font-bold text-zinc-900">{data.consigneeName || 'TO ORDER'}</p>
+                    <p className="font-bold text-zinc-900">{data.consigneeName || '—'}</p>
                     {data.consigneeAddress && <p className="text-zinc-600 text-[9.5px]">{data.consigneeAddress}</p>}
                     {data.consigneeVatEori && <p className="font-mono text-[9.5px] text-zinc-700">VAT / EORI: {data.consigneeVatEori}</p>}
-                    <p className="text-zinc-600 mt-1"><strong>Notify Party:</strong> {data.notifyParty || 'Same as Consignee'}</p>
+                    <p className="text-zinc-600 mt-1"><strong>Notify Party:</strong> {data.notifyParty || '—'}</p>
                   </div>
                   <div>
                     <span className="text-[9px] font-bold text-zinc-500 uppercase">Routing, Service &amp; Schedule:</span>
@@ -3013,9 +3049,11 @@ export const PrintModal: React.FC = () => {
                     {data.fpodName && data.fpodName !== data.podName && (
                       <p className="text-zinc-700"><strong>FPOD:</strong> {data.fpodName}</p>
                     )}
-                    <p className="text-zinc-700 mt-0.5">
-                      <strong>Terms:</strong> {data.incoterm || 'CIF'} &bull; {data.serviceType || 'FCL'} ({data.serviceScope || 'CY-to-CY'})
-                    </p>
+                    {(data.incoterm || data.serviceType) && (
+                      <p className="text-zinc-700 mt-0.5">
+                        <strong>Terms:</strong> {[data.incoterm, data.serviceType ? `${data.serviceType}${data.serviceScope ? ` (${data.serviceScope})` : ''}` : ''].filter(Boolean).join(' • ')}
+                      </p>
+                    )}
                     {/* The carrier is printed only when one was chosen on the quote */}
                     {(data.carrierName || data.vesselName) && (
                       <p className="text-zinc-700" data-quote-carrier>
@@ -3024,7 +3062,7 @@ export const PrintModal: React.FC = () => {
                     )}
                     {(data.etd || data.eta) && (
                       <p className="font-mono text-[9.5px] text-zinc-600">
-                        ETD {data.etd || '—'} &rarr; ETA {data.eta || '—'}{Number(data.transitDays) > 0 ? ` (${data.transitDays}d)` : ''}
+                        ETD {formatDateStandard(data.etd) || '—'} &rarr; ETA {formatDateStandard(data.eta) || '—'}{Number(data.transitDays) > 0 ? ` (${data.transitDays}d)` : ''}
                       </p>
                     )}
                     {/* The one and only free-time line of the quote */}
@@ -3043,7 +3081,7 @@ export const PrintModal: React.FC = () => {
                     {data.hsCode && <span className="font-mono text-zinc-700"> (ITC-HS: {data.hsCode})</span>}
                   </div>
                   <div className="font-mono text-zinc-800">
-                    Gross Wt: <strong>{(data.cargoWeightKg || 24000).toLocaleString()} KG</strong> &bull; Vol: <strong>{data.volumeCbm || 58} CBM</strong>
+                    Gross Wt: <strong>{data.cargoWeightKg ? `${Number(data.cargoWeightKg).toLocaleString('en-IN')} KG` : '— KG'}</strong> &bull; Vol: <strong>{data.volumeCbm ? `${data.volumeCbm} CBM` : '— CBM'}</strong>
                     {data.packagesText ? ` · ${data.packagesText}` : ''}
                   </div>
                   {data.isHazardous && (
@@ -3054,7 +3092,7 @@ export const PrintModal: React.FC = () => {
                 </div>
 
                 {/* Section 6: Multi-Currency Charge Lines (No Internal Buy/Margin Rendered) */}
-                {Array.isArray(data.chargeLines) && data.chargeLines.length > 0 ? (
+                {Array.isArray(data.chargeLines) && data.chargeLines.filter((l: any) => Number(l.amount) > 0).length > 0 ? (
                   <div className="border border-zinc-300 rounded overflow-hidden mb-3">
                     <div className="overflow-x-auto">
                     <table className="w-full text-left text-[10.5px] min-w-[540px]">
@@ -3070,7 +3108,7 @@ export const PrintModal: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-200 font-mono">
-                        {data.chargeLines.map((line: any, idx: number) => (
+                        {data.chargeLines.filter((l: any) => Number(l.amount) > 0).map((line: any, idx: number) => (
                           <tr key={line.id || idx} className="bg-white">
                             <td className="p-1.5 font-bold text-zinc-900">{line.code}</td>
                             <td className="p-1.5 font-sans text-zinc-800">{line.description}</td>
@@ -3118,34 +3156,44 @@ export const PrintModal: React.FC = () => {
                 {(() => {
                   const qPrimaryBank = getPrimaryBankAccount(firmDetails);
                   const qRawUpi = (qPrimaryBank?.upiId || '').trim();
-                  const qUpi = qRawUpi && !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(qRawUpi) ? qRawUpi : '—';
+                  const qUpi = qRawUpi && !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(qRawUpi) ? qRawUpi : '';
                   const isQuoteDraft = !data.stage || data.stage === 'Quote Drafted' || data.stage === 'RFQ Received';
+                  // P2: one credit value everywhere — the quote's own payment term sets the number printed in the T&C text too
+                  const qCreditDays = (String(data.paymentTerms || '').match(/(\d{1,3})\s*days?/i) || [])[1];
+                  const qTermsBody = String(data.termsConditions || '')
+                    .replace(/(credit[^.\n]*?)\b\d{1,3}\s*days?\b/gi, (m: string, pre: string) => (qCreditDays ? `${pre}${qCreditDays} Days` : m));
+                  const qSignerName = data.signatoryName || '';
+                  const qSignerRole = data.signatoryRole || '';
                   return (
                     <>
+                {(qPrimaryBank || qUpi) && (
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mb-3 items-center p-3 rounded border border-zinc-300 bg-white text-[10px]">
-                  <div className="sm:col-span-2 space-y-1 text-zinc-700">
-                    <p className="font-bold text-zinc-900 uppercase text-[9.5px]">Remittance &amp; Advance Booking UPI</p>
+                  <div className={`${qUpi ? 'sm:col-span-2' : 'sm:col-span-3'} space-y-1 text-zinc-700`}>
+                    <p className="font-bold text-zinc-900 uppercase text-[9.5px]">Remittance Details</p>
                     <p><strong>Beneficiary:</strong> {qPrimaryBank?.accountName || firmDetails.legalName}</p>
                     <p><strong>Bank:</strong> {qPrimaryBank?.bankName || '—'} · A/C {qPrimaryBank?.accountNumber || '—'}</p>
-                    <p><strong>IFSC / SWIFT / UPI:</strong> {qPrimaryBank?.ifsc || '—'} · {qPrimaryBank?.swift || '—'} · <span className="font-mono font-bold text-zinc-900">{qUpi}</span></p>
+                    <p><strong>IFSC{qPrimaryBank?.swift ? ' / SWIFT' : ''}{qUpi ? ' / UPI' : ''}:</strong> {[qPrimaryBank?.ifsc || '—', qPrimaryBank?.swift, qUpi].filter(Boolean).join(' · ')}</p>
                   </div>
-                  <div className="flex flex-col items-center justify-center border-l border-zinc-200 pl-3 text-center">
-                    <QrCode className="w-12 h-12 text-zinc-900" />
-                    <span className="text-[8.5px] font-mono font-bold text-zinc-600 mt-1">UPI: {qUpi}</span>
-                  </div>
+                  {qUpi && (
+                    <div className="flex flex-col items-center justify-center border-l border-zinc-200 pl-3 text-center" data-upi-qr>
+                      <UpiQr upiId={qUpi} payeeName={qPrimaryBank?.accountName || firmDetails.legalName} size={64} note={data.quoteNumber} />
+                      <span className="text-[8.5px] font-mono font-bold text-zinc-600 mt-1">UPI: {qUpi}</span>
+                    </div>
+                  )}
                 </div>
+                )}
 
                 <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-end">
                   <div className="sm:col-span-2 text-[9.5px] text-zinc-600 space-y-1 whitespace-pre-line">
-                    <p className="font-bold text-zinc-800">Terms &amp; Conditions ({data.paymentTerms || 'Credit 15 Days'}):</p>
-                    <p>{data.termsConditions || 'Rate subject to carrier space & equipment availability at Port of Loading.'}</p>
+                    <p className="font-bold text-zinc-800">Terms &amp; Conditions{data.paymentTerms ? ` (${data.paymentTerms})` : ''}:</p>
+                    {qTermsBody && <p>{qTermsBody}</p>}
                   </div>
                   <div className="border-t sm:border-t-0 sm:border-l border-zinc-300 pl-3 text-right text-[10px]">
                     {!isQuoteDraft && effectiveSignatureUrl && (
                       <img src={effectiveSignatureUrl} alt="Authorized Signatory" className="h-9 ml-auto mb-1 object-contain" crossOrigin="anonymous" />
                     )}
-                    <p className="font-bold text-zinc-900">{isQuoteDraft ? 'DRAFT QUOTATION' : (data.signatoryName || firmDetails.legalName)}</p>
-                    <p className="text-zinc-600 text-[9px]">{data.signatoryRole || 'Commercial Desk'} &bull; {data.issueDate || data.validUntil}</p>
+                    <p className="font-bold text-zinc-900">{isQuoteDraft ? 'DRAFT — NOT YET SENT' : (qSignerName || firmDetails.legalName)}</p>
+                    <p className="text-zinc-600 text-[9px]">{[isQuoteDraft ? qSignerName : '', qSignerRole].filter(Boolean).join(' • ')}{(isQuoteDraft ? qSignerName || qSignerRole : qSignerRole) ? ' • ' : ''}{formatDateStandard(data.issueDate || data.validUntil)}</p>
                   </div>
                 </div>
                     </>

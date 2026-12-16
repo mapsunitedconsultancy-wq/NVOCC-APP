@@ -235,6 +235,8 @@ interface AppContextType {
   switchUserRole: (role: UserRole) => void;
   canSwitchRoles: boolean;
   users: User[];
+  /** R28: re-read Settings > Users from the company users table. */
+  refreshRoster: () => Promise<void>;
   addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
   updateUser: (id: string, updates: Partial<User>) => void;
   /** Super Admin: create a real login (server-side) linked to this same company, then reveal the password once. */
@@ -302,7 +304,7 @@ interface AppContextType {
 
   // Data & Mutators
   shipments: Shipment[];
-  addShipment: (shipment: Shipment) => void;
+  addShipment: (shipment: Shipment, options?: { silent?: boolean }) => void;
   updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => void;
   deleteShipment: (id: string) => void;
   togglePinShipment: (id: string) => void;
@@ -598,16 +600,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           parsed.role === 'operations' || parsed.role === 'finance' || parsed.role === 'sales' || parsed.role === 'customer' || parsed.role === 'super_admin'
             ? parsed.role
             : 'super_admin';
-        const personalName = /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test((parsed.name || '').trim());
         const fallbackRoleUser = MOCK_USERS.find(u => u.role === normalizedRole) || MOCK_USERS[0];
         return {
           ...fallbackRoleUser,
           ...parsed,
           role: normalizedRole,
-          name: personalName || parsed.name === 'Shipping Company Owner' ? fallbackRoleUser.name : (parsed.name || fallbackRoleUser.name),
+          name: parsed.name === 'Shipping Company Owner' ? fallbackRoleUser.name : (parsed.name || fallbackRoleUser.name),
           title: (!parsed.title || parsed.title === 'Shipping Company Owner') ? fallbackRoleUser.title : parsed.title,
           department: (!parsed.department || parsed.department === 'Executive Ownership') ? fallbackRoleUser.department : parsed.department,
-          avatar: personalName || parsed.avatar === 'OW' ? fallbackRoleUser.avatar : (parsed.avatar || fallbackRoleUser.avatar),
+          avatar: parsed.avatar === 'OW' ? fallbackRoleUser.avatar : (parsed.avatar || fallbackRoleUser.avatar),
         };
       } catch {
         // fallback
@@ -2325,7 +2326,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Actions
   // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
-  const addShipment = (shipment: Shipment) => {
+  const addShipment = (shipment: Shipment, options?: { silent?: boolean }) => {
     const sealCheck = findSealConflicts(shipment.containers || [], shipment.id, shipments);
     if (sealCheck.hasConflict) {
       showToast('error', 'Duplicate Seal Number', sealCheck.message);
@@ -2374,7 +2375,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setShipments(prev => [enrichedShipment, ...prev]);
     addAuditLog('Created Booking', 'Shipments', shipment.id, `${shipment.shipperName} · ${shipment.polCode} → ${shipment.podCode} (${shipment.containers.length} ctr)`);
-    showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved without invented customs/vault records or auto-invoicing.');
+    if (!options?.silent) showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved.');
   };
 
   const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => {
@@ -3244,7 +3245,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       } catch {}
     }
 
-    addAuditLog('Archived Party', 'CRM', target.code, `Soft-deleted party ${target.name} (deleted_at=${deletedAt})`);
+    addAuditLog('Archived Party', 'CRM', target.code, `Archived party ${target.name} on ${deletedAt.slice(0, 10)}`);
     showToast('warning', 'Party Archived', `${target.name} moved to Archived Parties.`);
     return { success: true, linkedShipments: [] };
   };
@@ -5141,6 +5142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         viewParam,
         setViewParam,
         shipments,
+        refreshRoster: () => loadRosterRef.current(),
         addShipment,
         updateShipment,
         deleteShipment,

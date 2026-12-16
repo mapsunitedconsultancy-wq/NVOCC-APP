@@ -367,7 +367,7 @@ export const ArrivalNoticePage: React.FC = () => {
                   <tr key={an.id} className="hover:bg-[#16263F]/50 transition-colors">
                     <td className="p-3 font-mono">
                       <span className="font-bold text-[#E88B2A] block">{an.hblNumber}</span>
-                      <span className="text-[10px] text-[#A8A299]">Notice: {an.noticeDate}</span>
+                      <span className="text-[10px] text-[#A8A299]">Notice: {formatDateStandard(an.noticeDate)}</span>
                       {resolvedIgmNo && (
                         <span className="text-[10px] text-[#A8A299] block">
                           IGM: {resolvedIgmNo}{(liveIgm?.lineIgmDate || an.lineIgmDate) ? ` (${liveIgm?.lineIgmDate || an.lineIgmDate})` : ''}

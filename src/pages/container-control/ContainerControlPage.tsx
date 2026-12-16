@@ -1908,8 +1908,8 @@ export const ContainerControlPage: React.FC = () => {
                       <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
                       <td className="p-3 font-sans font-medium text-[#F4EFE6]">{inv.customerName}</td>
                       <td className="p-3 font-sans text-[#A8A299]">{inv.billingModel}</td>
-                      <td className="p-3 text-[#A8A299]">{inv.invoiceDate}</td>
-                      <td className="p-3 text-[#F4EFE6]">{inv.dueDate}</td>
+                      <td className="p-3 text-[#A8A299]">{formatDateStandard(inv.invoiceDate)}</td>
+                      <td className="p-3 text-[#F4EFE6]">{formatDateStandard(inv.dueDate)}</td>
                       <td className="p-3 text-right text-[#A8A299]">₹{inv.subtotal.toLocaleString('en-IN')}</td>
                       <td className="p-3 text-right font-bold text-emerald-400">₹{inv.totalINR.toLocaleString('en-IN')}</td>
                       <td className="p-3 font-sans">

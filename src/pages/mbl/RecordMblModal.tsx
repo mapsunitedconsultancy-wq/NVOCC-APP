@@ -5,7 +5,7 @@ import { MBL } from '../../types';
 import { PortSelect } from '../../components/common/PortSelect';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { portLabel, findPort, getAllPorts } from '../../lib/portList';
-import { findDuplicateMbl, duplicateMblMessage, suggestMblTotals } from '../../lib/mblForm';
+import { findDuplicateMbl, duplicateMblMessage, suggestMblTotals, teuOfEquipment } from '../../lib/mblForm';
 import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar, Upload, AlertTriangle } from 'lucide-react';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { validateISO6346 } from '../../utils/validators';
@@ -24,7 +24,19 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     { name: 'Maersk Line', scac: 'MAEU', prefix: 'MAEU' },
     { name: 'CMA CGM', scac: 'CMDU', prefix: 'CMDU' },
     { name: 'Hapag-Lloyd', scac: 'HLCU', prefix: 'HLCU' },
-    { name: 'Ocean Network Express (ONE)', scac: 'ONEY', prefix: 'ONEU' }
+    { name: 'Ocean Network Express (ONE)', scac: 'ONEY', prefix: 'ONEU' },
+    { name: 'COSCO Shipping Lines', scac: 'COSU', prefix: 'COSU' },
+    { name: 'Evergreen Line', scac: 'EGLV', prefix: 'EGHU' },
+    { name: 'ZIM Integrated Shipping', scac: 'ZIMU', prefix: 'ZIMU' },
+    { name: 'HMM (Hyundai Merchant Marine)', scac: 'HDMU', prefix: 'HMMU' },
+    { name: 'Yang Ming Marine Transport', scac: 'YMLU', prefix: 'YMLU' },
+    { name: 'OOCL (Orient Overseas Container Line)', scac: 'OOLU', prefix: 'OOLU' },
+    { name: 'PIL (Pacific International Lines)', scac: 'PCIU', prefix: 'PCIU' },
+    { name: 'Wan Hai Lines', scac: 'WHLC', prefix: 'WHLU' },
+    { name: 'X-Press Feeders', scac: 'XPRS', prefix: 'XPRU' },
+    { name: 'Gold Star Line', scac: 'GSLL', prefix: 'GSLU' },
+    { name: 'Emirates Shipping Line', scac: 'ESPU', prefix: 'ESPU' },
+    { name: 'SeaLead Shipping', scac: 'SLSL', prefix: 'SLSU' },
   ];
 
   // Start clean/empty (MBL1)
@@ -100,6 +112,23 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     if (!pod && podP) setPod(portLabel(podP));
     if (!etd.trim() && job.etd) setEtd(String(job.etd));
     if (!eta.trim() && job.eta) setEta(String(job.eta));
+    // L4: containers, TEU and weight come from the job's own boxes and the HBLs already issued on it
+    const jobBoxes = (job.containers || []).filter((c: any) => String(c.containerNumber || '').trim());
+    if (!containerInput.trim() && jobBoxes.length > 0) {
+      setContainerInput(jobBoxes.map((c: any) => String(c.containerNumber).trim().toUpperCase()).join(', '));
+    }
+    const jobHbls = hbls.filter(h => h.shipmentId === job.id);
+    if (selectedHbls.length === 0 && jobHbls.length > 0) setSelectedHbls(jobHbls.map(h => h.hblNumber));
+    if (!teuTouched && !Number(totalTeu)) {
+      const teu = jobBoxes.reduce((sum: number, c: any) => sum + teuOfEquipment(c.equipmentType), 0);
+      if (teu > 0) setTotalTeu(teu);
+    }
+    if (!weightTouched && !Number(totalWeightKg)) {
+      const fromBoxes = jobBoxes.reduce((sum: number, c: any) => sum + (Number(c.grossWeight) || (Number(c.cargoWeight) || 0) + (Number(c.tareWeight) || 0)), 0);
+      const fromHbls = jobHbls.reduce((sum, h) => sum + (Number(h.grossWeightKg) || 0), 0);
+      const w = fromHbls || fromBoxes || Number((job as any).grossWeight) || 0;
+      if (w > 0) setTotalWeightKg(w);
+    }
   };
 
   const handleUploadCarrierPdf = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -239,7 +268,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       uploadedCopyName: uploadedCopyName || undefined,
       uploadedCopyUrl: uploadedCopyUrl || undefined,
       shipperName: (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase(),
-      consigneeName: 'TO ORDER OF DESTINATION AGENT',
+      consigneeName: String((shipments.find(sh => sh.id === linkedShipmentId) as any)?.agentName || '').toUpperCase(),
       dateOfIssue: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
       placeOfIssue: firmDetails?.city || pol.trim()
     };

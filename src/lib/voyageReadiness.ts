@@ -609,3 +609,55 @@ export function checkVoyage(
     activeDgItems,
   };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────
+// P10: which field blocks the export, per B/L and container, and where to fix it
+// ─────────────────────────────────────────────────────────────────────────────
+
+export interface VoyageBlocker {
+  hblNumber: string;
+  container: string;
+  /** Short field name, e.g. "VGM", "Seal number", "HS code". */
+  field: string;
+  message: string;
+  /** Screen that fixes it, and what to open there. */
+  fix: { view: 'hbl' | 'vgm' | 'shipments' | 'cha_tracker' | 'dangerous_goods' | 'sailing_hub' | 'tdr'; label: string; param?: string };
+}
+
+const BLOCKER_FIELDS: Array<{ re: RegExp; field: string; view: VoyageBlocker['fix']['view']; label: string }> = [
+  { re: /VGM/i, field: 'VGM', view: 'vgm', label: 'Open VGM' },
+  { re: /seal/i, field: 'Seal number', view: 'hbl', label: 'Open B/L' },
+  { re: /HS Code/i, field: 'HS code', view: 'hbl', label: 'Open B/L' },
+  { re: /Shipping Bill/i, field: 'Shipping Bill number', view: 'cha_tracker', label: 'Open Customs / CHA' },
+  { re: /LEO/i, field: 'LEO date', view: 'cha_tracker', label: 'Open Customs / CHA' },
+  { re: /Cargo Description|Cargo description/i, field: 'Cargo description', view: 'hbl', label: 'Open B/L' },
+  { re: /Shipper/i, field: 'Shipper', view: 'hbl', label: 'Open B/L' },
+  { re: /Consignee/i, field: 'Consignee', view: 'hbl', label: 'Open B/L' },
+  { re: /Notify/i, field: 'Notify party', view: 'hbl', label: 'Open B/L' },
+  { re: /FPOD|Final Port/i, field: 'Final port of delivery', view: 'hbl', label: 'Open B/L' },
+  { re: /gross weight|Net weight|weight/i, field: 'Weight', view: 'hbl', label: 'Open B/L' },
+  { re: /Package/i, field: 'Package count', view: 'hbl', label: 'Open B/L' },
+  { re: /ISO|container number|check digit|Container No/i, field: 'Container number', view: 'hbl', label: 'Open B/L' },
+  { re: /DG|IMDG|UN number|Dangerous/i, field: 'Dangerous goods', view: 'dangerous_goods', label: 'Open Dangerous Goods' },
+  { re: /No containers/i, field: 'Containers', view: 'hbl', label: 'Open B/L' },
+  { re: /no linked HBL|has no linked HBL/i, field: 'House B/L', view: 'hbl', label: 'Create B/L' },
+  { re: /0 linked HBLs/i, field: 'House B/L', view: 'hbl', label: 'Create B/L' },
+];
+
+/** Turns the plain error lines of checkVoyage into one row per problem with the field and the screen that fixes it. */
+export function classifyVoyageErrors(errors: string[], hbls: Array<{ hblNumber?: string; shipmentId?: string }> = []): VoyageBlocker[] {
+  return (errors || []).map(raw => {
+    const m = raw.match(/^B\/L\s+([^\s:/]+)(?:\s*\/\s*([^:]+?))?:\s*(.*)$/);
+    const booking = raw.match(/^Booking\s+(\S+)/);
+    const hblNumber = m ? m[1] : '';
+    const container = m && m[2] ? m[2].trim() : '';
+    const message = m ? m[3] : raw;
+    const rule = BLOCKER_FIELDS.find(r => r.re.test(m ? m[3] : raw));
+    const hbl = hbls.find(h => h.hblNumber === hblNumber);
+    const fix: VoyageBlocker['fix'] = rule
+      ? { view: rule.view, label: rule.label, param: rule.view === 'vgm' ? container || undefined : rule.view === 'hbl' ? hblNumber || undefined : hbl?.shipmentId }
+      : { view: 'hbl', label: 'Open B/L', param: hblNumber || undefined };
+    if (booking) fix.param = booking[1], fix.view = 'shipments', fix.label = 'Open job';
+    return { hblNumber: hblNumber || (booking ? booking[1] : ''), container, field: rule?.field || 'Details', message, fix };
+  });
+}

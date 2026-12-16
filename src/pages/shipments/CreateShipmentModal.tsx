@@ -1,3 +1,4 @@
+import { IMDG_CLASS_OPTIONS, suggestDgForHs } from '../../lib/dgMaster';
 import React, { useEffect, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
@@ -606,7 +607,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       isPinned: true
     };
 
-    addShipment(newShipment);
+    addShipment(newShipment, { silent: Boolean(initialQuote) });
     if (generatedHblNo) {
       addHBL({
         id: generatedHblNo,
@@ -744,6 +745,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       }
       if (!hsCheck.isValid) {
         return { title: 'Validation Blocked', msg: hsCheck.message || 'HS code must be 8 digits', toast: 'HS code must be 8 digits (ITC-HS format)' };
+      }
+      if (isHazardous && !dgClass.trim()) {
+        return { title: 'IMDG Class Required', msg: 'Dangerous Goods is ticked. Select the IMDG class before continuing.', toast: 'Select the IMDG class.' };
       }
       if (!vgmCheck.isValid) {
         const m = vgmCheck.message || 'VGM weight must be greater than container tare weight';
@@ -1001,7 +1005,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
             <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 2 — Trade Parties</h4>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Shipper (Indian Exporter)</label>
+                <label className="block text-[#A8A299] mb-1 font-medium">{jobType === 'Import' ? 'Shipper (Overseas Exporter)' : 'Shipper (Indian Exporter)'}</label>
                 <select
                   value={selectedShipperId}
                   onChange={e => {
@@ -1022,7 +1026,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
 
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">Consignee (Buyer)</label>
+                <label className="block text-[#A8A299] mb-1 font-medium">{jobType === 'Import' ? 'Consignee (Indian Importer — billed)' : 'Consignee (Buyer)'}</label>
                 <select
                   value={selectedConsigneeId}
                   onChange={e => {
@@ -1498,6 +1502,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
               {/* DG / IMDG Classification Toggle & Fields (L10) */}
               <div className="pt-2 border-t border-[#26395A] space-y-2.5">
+                {!isHazardous && suggestDgForHs(hsCode) && (
+                  <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px] flex items-center justify-between gap-2" data-dg-suggestion>
+                    <span>{suggestDgForHs(hsCode)} Tick "Dangerous Goods" below if this cargo is classified.</span>
+                    <button type="button" onClick={() => setIsHazardous(true)} className="px-2 py-1 rounded bg-amber-500 text-slate-950 font-bold text-[10px] shrink-0">Mark as DG</button>
+                  </div>
+                )}
                 <label className="flex items-center gap-2 cursor-pointer text-xs font-semibold text-[#F4EFE6]">
                   <input
                     type="checkbox"
@@ -1517,12 +1527,10 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                         onChange={e => setDgClass(e.target.value)}
                         className="w-full bg-[#0F1D33] border border-rose-800/60 rounded p-1.5 text-[#F4EFE6] text-xs"
                       >
-                        <option value="Class 3 — Flammable Liquid">Class 3 — Flammable Liquid</option>
-                        <option value="Class 4.1 — Flammable Solid">Class 4.1 — Flammable Solid</option>
-                        <option value="Class 5.1 — Oxidizer">Class 5.1 — Oxidizer</option>
-                        <option value="Class 6.1 — Toxic">Class 6.1 — Toxic</option>
-                        <option value="Class 8 — Corrosive">Class 8 — Corrosive</option>
-                        <option value="Class 9 — Misc Dangerous">Class 9 — Misc Dangerous</option>
+                        <option value="">Select IMDG class…</option>
+                        {IMDG_CLASS_OPTIONS.map(o => (
+                          <option key={o.value} value={o.value}>{o.label}</option>
+                        ))}
                       </select>
                     </div>
                     <div>
@@ -1805,12 +1813,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                     ...prev,
                     {
                       id: `bchg-${Date.now()}`,
-                      chargeCode: 'MSC',
-                      chargeName: 'Additional Local Handling Charge',
+                      // R27: a new line starts empty. The person types the name and amounts.
+                      chargeCode: '',
+                      chargeName: '',
                       category: 'Misc',
                       currency: 'INR',
-                      sellAmount: 2500,
-                      buyCostAmount: 1500,
+                      sellAmount: 0,
+                      buyCostAmount: 0,
                       paymentTerm: 'Prepaid',
                     },
                   ])

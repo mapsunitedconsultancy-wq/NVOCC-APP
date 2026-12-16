@@ -575,8 +575,15 @@ export const DEFAULT_TENANT_ID = '00000000-0000-0000-0000-000000000001';
 export async function loadTrustedAuthUser<T extends Record<string, any>>(user: T): Promise<T> {
   if (!user || !isSupabaseConfigured || !supabase || !(user as any).id) return user;
   try {
-    const { data } = await supabase.from('users').select('role, tenant_id, status').eq('id', (user as any).id).maybeSingle();
-    return mergeTrustedProfile(user, data as any);
+    const { data } = await supabase.from('users').select('role, tenant_id, status, name').eq('id', (user as any).id).maybeSingle();
+    const merged: any = mergeTrustedProfile(user, data as any);
+    // R24: show the name saved on the company users row when the login itself carries none (admin-created users).
+    const savedName = String((data as any)?.name || '').trim();
+    const metaName = String(merged?.user_metadata?.full_name || '').trim();
+    if (savedName && !metaName) {
+      merged.user_metadata = { ...(merged.user_metadata || {}), full_name: savedName };
+    }
+    return merged as T;
   } catch {
     return user;
   }
@@ -599,17 +606,17 @@ export async function syncUserToDatabase(
     // never from user_metadata, and an existing row's role, company and status are never overwritten from the browser.
     const { data: existingRow } = await supabase
       .from('users')
-      .select('role, tenant_id, status')
+      .select('role, tenant_id, status, name, email, phone, title, department, contact_person')
       .eq('id', user.id)
       .maybeSingle();
     user = mergeTrustedProfile(user, existingRow as any);
     const meta = user.user_metadata || {};
     const email = user.email || meta.email || '';
-    const isLegacyPerson = (val?: string) =>
-      Boolean(val && /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(val.trim()));
+    // R24/R28: a real person's name is kept as typed. It is never swapped for the role label.
+    const isLegacyPerson = (_val?: string) => false;
 
     const rawName = meta.full_name || user.name || email.split('@')[0] || 'Super Admin';
-    const name = isLegacyPerson(rawName) ? 'Super Admin' : rawName;
+    const name = rawName;
     const phone = meta.phone || user.phone || firm?.phone || '';
     // Round 11 fix 1: never take the role from user_metadata (the person can edit it). Trusted sources only.
     const role = resolveTrustedRole(user);
@@ -736,6 +743,13 @@ export async function syncUserToDatabase(
       delete safePayload.role;
       delete safePayload.tenant_id;
       delete safePayload.status;
+      // R28: a person's saved name, login e-mail and profile details are never replaced by what this sign-in carries
+      // (for example the Super Admin's details). A blank saved value may still be filled in.
+      const saved = existingRow as Record<string, any>;
+      for (const key of ['name', 'email', 'phone', 'title', 'department', 'contact_person'] as const) {
+        if (String(saved[key] || '').trim()) delete safePayload[key];
+      }
+      if (String(saved.name || '').trim()) delete safePayload.avatar;
     }
     let { data: savedUser, error: userError } = await supabase
       .from('users')
@@ -1063,10 +1077,10 @@ export function formatSupabaseUser(authUser: any): User {
     role === 'sales' ? 'Sales Manager' :
     role === 'customer' ? 'Customer (Krishna Ceramics)' :
     'Super Admin';
-  const rawName = meta.full_name || email.split('@')[0];
-  const name = /^(aman\s*dana|utsav\s*(panchal|joshi)|seema\s*(dana|patel)|rahul\s*(mehta|sharma|verma))$/i.test(rawName.trim())
-    ? defaultRoleLabel
-    : rawName;
+  // R24: the header and greeting show the logged-in person's own name. A real name is never swapped for the role label;
+  // with no saved name the e-mail's first part is shown (e.g. "rahul" -> "Rahul"), not the role.
+  const emailName = String(email.split('@')[0] || '').replace(/[._-]+/g, ' ').trim().replace(/\b([a-z])/g, (m: string) => m.toUpperCase());
+  const name = String(meta.full_name || meta.name || '').trim() || emailName || defaultRoleLabel;
   const initials = name
     .split(' ')
     .map((n: string) => n[0])

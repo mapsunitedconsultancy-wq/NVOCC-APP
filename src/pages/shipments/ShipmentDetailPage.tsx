@@ -234,9 +234,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (newStatus === 'delivered' && shipment.eta) {
       const etaDate = parseStandardDate(shipment.eta);
       if (etaDate && !isNaN(etaDate.getTime()) && daysBetween(today, etaDate) > 1) {
-        const msg = `Lifecycle Transition Blocked (T-27): Shipment ${shipment.id} has future ETA (${shipment.eta}). Cannot mark DELIVERED before vessel arrival.`;
+        const msg = `Lifecycle Transition Blocked (T-27): Shipment ${shipment.id} has future ETA (${formatDateStandard(shipment.eta)}). Cannot mark DELIVERED before vessel arrival.`;
         setLeoAlert(msg);
-        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark DELIVERED while ETA (${shipment.eta}) is in the future.`);
+        showToast('error', 'Impossible Lifecycle Transition', `Cannot mark DELIVERED while ETA (${formatDateStandard(shipment.eta)}) is in the future.`);
         return;
       }
     }
@@ -269,7 +269,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     if (shipment.atd) {
       const atdObj = parseStandardDate(shipment.atd);
       if (!isNaN(leoObj.getTime()) && !isNaN(atdObj.getTime()) && daysBetween(leoObj, atdObj) < 0) {
-        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${leoDateVal}) cannot be after vessel ATD (${shipment.atd}).`);
+        showToast('error', 'Invalid LEO Date (G5)', `LEO date (${formatDateStandard(leoDateVal)}) cannot be after vessel ATD (${formatDateStandard(shipment.atd)}).`);
         return;
       }
     }
@@ -679,7 +679,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {voyageFlags.arrivalNotUpdated && (
               <div className="flex items-center gap-1.5 text-rose-200 font-semibold">
                 <AlertTriangle className="w-3.5 h-3.5 text-rose-400 shrink-0" />
-                <span>Arrival not updated: voyage ETA ({shipment.eta}) has passed but no arrival is recorded on this job.</span>
+                <span>Arrival not updated: voyage ETA ({formatDateStandard(shipment.eta)}) has passed but no arrival is recorded on this job.</span>
               </div>
             )}
             {cutoffErrs.map(err => (
@@ -891,11 +891,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </div>
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">ETD {polLabel}:</span>
-                <span className="text-emerald-400 font-bold">{shipment.etd}</span>
+                <span className="text-emerald-400 font-bold">{formatDateStandard(shipment.etd)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">ETA {podLabel}:</span>
-                <span className="text-sky-400 font-bold">{shipment.eta}</span>
+                <span className="text-sky-400 font-bold">{formatDateStandard(shipment.eta)}</span>
               </div>
               {/* Round 11c fix 2 (Part 1.7): export cutoffs do not apply to import jobs. */}
               {!isImport && (
@@ -906,11 +906,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">SI Cutoff:</span>
-                    <span>{shipment.siCutoff}</span>
+                    <span>{formatDateStandard(shipment.siCutoff)}</span>
                   </div>
                   <div className="flex justify-between text-[#A8A299]">
                     <span className="font-sans">VGM Cutoff:</span>
-                    <span>{shipment.vgmCutoff}</span>
+                    <span>{formatDateStandard(shipment.vgmCutoff)}</span>
                   </div>
                 </div>
               )}

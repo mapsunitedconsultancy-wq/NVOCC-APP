@@ -136,7 +136,7 @@ export const CommunicationHubPage: React.FC = () => {
     } else if (upper.includes('STATUS')) {
       const target = shipments.find(s => upper.includes(s.id.toUpperCase())) || shipments[0];
       botReply = target
-        ? `Live Status (${target.id}): ${target.statusLabel} on ${target.vesselName}. ETA ${target.podName}: ${target.eta}.${firmTrackBase ? ` Track: ${firmTrackBase}/${target.id}` : ''}`
+        ? `Live Status (${target.id}): ${target.statusLabel} on ${target.vesselName}. ETA ${target.podName}: ${formatDateStandard(target.eta)}.${firmTrackBase ? ` Track: ${firmTrackBase}/${target.id}` : ''}`
         : 'No shipment matched your query.';
     } else if (upper.includes('DO')) {
       const targetDo = deliveryOrders[0];

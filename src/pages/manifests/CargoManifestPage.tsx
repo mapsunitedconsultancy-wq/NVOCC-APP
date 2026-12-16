@@ -1,3 +1,4 @@
+import { VoyageBlockers } from '../../components/common/VoyageBlockers';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildCargoManifestRows, cargoBlockSectionStatus, validateCargoManifestExport } from '../../utils/sailingGenerators';
@@ -279,17 +280,7 @@ export const CargoManifestPage: React.FC = () => {
 
       {/* Pre-Export Validation */}
       {!validation.isValid ? (
-        <div className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-1">
-          <div className="flex items-center gap-2 text-rose-300 font-bold">
-            <AlertTriangle className="w-4 h-4" />
-            <span>Cargo Manifest Export Blocked ({validation.errors.length} compliance error{validation.errors.length === 1 ? '' : 's'}):</span>
-          </div>
-          <ul className="list-disc pl-6 text-rose-200 space-y-0.5">
-            {validation.errors.map((err, i) => (
-              <li key={i}>{err}</li>
-            ))}
-          </ul>
-        </div>
+        <VoyageBlockers title="Cargo Manifest Export Blocked" errors={validation.errors} hbls={linkedHbls} />
       ) : (
         <div className="bg-emerald-950/30 border border-emerald-800/70 rounded-xl p-2.5 flex items-center justify-between text-emerald-300">
           <div className="flex items-center gap-2">

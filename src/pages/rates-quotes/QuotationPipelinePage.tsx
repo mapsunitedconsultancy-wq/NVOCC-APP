@@ -168,6 +168,8 @@ export const QuotationPipelinePage: React.FC = () => {
       type: 'QUOTE',
       data: {
         quoteNumber: quote.quoteNumber,
+        // P2/R26: the title and footer follow the quote's own status (DRAFT only while it is a draft)
+        stage: quote.stage,
         issueDate: quote.issueDate || todayIso,
         validUntil: quote.validTill,
         customerName: quote.customerName,
@@ -177,11 +179,11 @@ export const QuotationPipelinePage: React.FC = () => {
         customerEmail: quote.shipperContact?.email || matchedParty?.email || '',
         customerPhone: quote.shipperContact?.phone || matchedParty?.phone || '',
         shipperContactName: quote.shipperContact?.name || matchedParty?.primaryContactName || '',
-        shipperContactRole: quote.shipperContact?.role || 'Export Coordinator',
-        consigneeName: quote.consigneeName || 'TO ORDER',
+        shipperContactRole: quote.shipperContact?.role || '',
+        consigneeName: quote.consigneeName || '',
         consigneeAddress: quote.consigneeAddress || '',
         consigneeVatEori: quote.consigneeVatEori || '',
-        notifyParty: quote.notifyParty || 'Same as Consignee',
+        notifyParty: quote.notifyParty || '',
         placeOfReceipt: quote.placeOfReceipt || '',
         polName: getPortDisplayName(quote.pol, quote.polCode),
         podName: getPortDisplayName(quote.pod, quote.podCode),
@@ -193,8 +195,8 @@ export const QuotationPipelinePage: React.FC = () => {
         equipmentRows: quote.equipmentRows,
         commodity: quote.commodity,
         hsCode: quote.hsCode || '',
-        cargoWeightKg: quote.cargoWeightKg || 24000,
-        volumeCbm: quote.volumeCbm || 58,
+        cargoWeightKg: quote.cargoWeightKg || 0,
+        volumeCbm: quote.volumeCbm || 0,
         packagesText: quote.packagesText || '',
         isHazardous: quote.isHazardous,
         unNumber: quote.unNumber,
@@ -207,20 +209,20 @@ export const QuotationPipelinePage: React.FC = () => {
         voyageNo: quote.voyageNo || '',
         etd: quote.etd || '',
         eta: quote.eta || '',
-        transitDays: quote.transitDays || preferredCarrier?.transitDays || 21,
-        freeDaysPod: quote.freeDaysPod ?? getCarrierDefaultFreeDays(quote.selectedCarrier || preferredCarrier?.carrier),
+        transitDays: quote.transitDays || preferredCarrier?.transitDays || 0,
+        freeDaysPod: quote.freeDaysPod ?? 0,
         chargeLines: hydratedLines.map(({ buyRate: _omitBuy, ...customerLine }) => customerLine),
         fxRates: fx,
         currencyTotals: fin.currencyTotals,
         baseFreightUSD: totalUsdDisplay,
         surchargesUSD: 0,
-        localChargesINR: quote.originChargesINR ?? 18500,
+        localChargesINR: quote.originChargesINR ?? 0,
         destinationChargesINR: quote.destinationChargesINR ?? 0,
         totalPriceINR: totalSellINR,
-        paymentTerms: quote.paymentTerms || 'Credit 15 Days from B/L Date',
+        paymentTerms: quote.paymentTerms || '',
         termsConditions: quote.termsConditions,
-        signatoryName: quote.signatoryName || users[0]?.name || currentUser.name,
-        signatoryRole: quote.signatoryRole || users[0]?.title || currentUser.title,
+        signatoryName: quote.signatoryName || currentUser.name || '',
+        signatoryRole: quote.signatoryRole || currentUser.title || '',
         upiId: (quote.upiId && quote.upiId !== 'mapsfreight@hdfcbank' ? quote.upiId : '') || getPrimaryBankAccount(firmDetails)?.upiId || '',
       },
     });
@@ -258,7 +260,7 @@ export const QuotationPipelinePage: React.FC = () => {
       `• Carrier / Schedule: ${quote.selectedCarrier || 'Maersk'} ${quote.vesselName ? `(${quote.vesselName} ${quote.voyageNo || ''})` : ''} · Free Days POD: ${quote.freeDaysPod ?? 14}\n` +
       `• Total Quote Value (INR Eqv.): ₹${canonical.totalSellINR.toLocaleString('en-IN')}\n` +
       `• Payment Terms: ${quote.paymentTerms}\n` +
-      `• Valid Until: ${quote.validTill}\n\n` +
+      `• Valid Until: ${formatDateStandard(quote.validTill)}\n\n` +
       `${getPrimaryBankAccount(firmDetails)?.upiId ? `UPI Advance Remittance ID: ${getPrimaryBankAccount(firmDetails)!.upiId}\n\n` : ''}` +
       `Regards,\n${quote.signatoryName || currentUser.name}\n${firmDetails.legalName}`
     );
@@ -289,7 +291,7 @@ export const QuotationPipelinePage: React.FC = () => {
   // ══════════════════════════════════════════════════════════════════════════
   const handleConvertToBooking = (quote: SalesQuotation) => {
     if (isQuoteExpired(quote.validTill, todayIso)) {
-      showToast('error', 'Quote Expired', `Quote ${quote.quoteNumber} expired on ${quote.validTill}. Renew validity before converting to a booking.`);
+      showToast('error', 'Quote Expired', `Quote ${quote.quoteNumber} expired on ${formatDateStandard(quote.validTill)}. Renew validity before converting to a booking.`);
       return;
     }
     openBookingFromQuote(quote);
@@ -452,6 +454,10 @@ export const QuotationPipelinePage: React.FC = () => {
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
     .reduce((acc, q) => acc + q.offeredRateUSD * q.containerCount, 0);
+  // L2: the KPI cards show rupees like the quote cards do (total sell in INR); the USD freight stays as a note.
+  const totalPipelineValueINR = salesQuotations
+    .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
+    .reduce((acc, q) => acc + (getCanonicalQuoteTotals(q).totalSellINR || 0), 0);
 
   const handleCreateRfq = (e: React.FormEvent) => {
     e.preventDefault();
@@ -603,9 +609,10 @@ export const QuotationPipelinePage: React.FC = () => {
       termsConditions,
       fxRates: DEFAULT_FX_RATES,
       chargeLines: initialLines,
-      selectedCarrier: 'Maersk',
-      freeDaysPod: getCarrierDefaultFreeDays('Maersk'),
-      carrierOptions: [
+      // P2: a new company's quote starts with NO carrier, free days or carrier rows: they are typed on the rate builder
+      selectedCarrier: isNewTenantWorkspace() ? '' : 'Maersk',
+      freeDaysPod: isNewTenantWorkspace() ? 0 : getCarrierDefaultFreeDays('Maersk'),
+      carrierOptions: isNewTenantWorkspace() ? [] : [
         { carrier: 'Maersk', transitDays: 21, baseFreightUSD: Math.round(offeredNum * 0.82), surchargesUSD: Math.round(offeredNum * 0.08), totalUSD: Math.round(offeredNum * 0.9), validTill: validUntil, frequency: 'Weekly (ME2)' },
         { carrier: 'MSC', transitDays: 23, baseFreightUSD: Math.round(offeredNum * 0.8), surchargesUSD: Math.round(offeredNum * 0.07), totalUSD: Math.round(offeredNum * 0.87), validTill: validUntil, frequency: '2 sailings/week' },
         { carrier: 'CMA CGM', transitDays: 24, baseFreightUSD: Math.round(offeredNum * 0.84), surchargesUSD: Math.round(offeredNum * 0.09), totalUSD: Math.round(offeredNum * 0.93), validTill: validUntil, frequency: 'Weekly (EPIC)' },
@@ -742,9 +749,9 @@ export const QuotationPipelinePage: React.FC = () => {
             </span>
           </div>
           <span className="text-2xl font-black text-[#F4EFE6] font-mono">
-            ${totalPipelineValueUSD.toLocaleString()}
+            ₹{Math.round(totalPipelineValueINR).toLocaleString('en-IN')}
           </span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">Total active deal volume</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">Total active deal volume · USD {totalPipelineValueUSD.toLocaleString('en-US')} freight</span>
         </div>
         )}
 
@@ -901,7 +908,7 @@ export const QuotationPipelinePage: React.FC = () => {
               <div className="flex flex-wrap items-center gap-2 text-[#A8A299]">
                 <span>Issue: <strong className="font-mono text-[#F4EFE6]">{detailQuote.issueDate || detailQuote.createdAt || todayIso}</strong></span>
                 <span>&bull;</span>
-                <span>Valid Until: <strong className={`font-mono ${expired ? 'text-rose-400' : 'text-emerald-400'}`}>{detailQuote.validTill}</strong></span>
+                <span>Valid Until: <strong className={`font-mono ${expired ? 'text-rose-400' : 'text-emerald-400'}`}>{formatDateStandard(detailQuote.validTill)}</strong></span>
                 {editingValidityDays !== null ? (
                   <span className="inline-flex items-center gap-1.5 ml-1">
                     <input
@@ -1037,7 +1044,7 @@ export const QuotationPipelinePage: React.FC = () => {
                   <div>
                     <span className="text-[#A8A299] block text-[10px] uppercase">Gross Wt &amp; Volume</span>
                     <strong className="font-mono text-[#F4EFE6]">
-                      {(detailQuote.cargoWeightKg || 24000).toLocaleString()} KG · {detailQuote.volumeCbm || 58} CBM
+                      {detailQuote.cargoWeightKg ? `${detailQuote.cargoWeightKg.toLocaleString('en-IN')} KG` : '— KG'} · {detailQuote.volumeCbm ? `${detailQuote.volumeCbm} CBM` : '— CBM'}
                     </strong>
                     {detailQuote.packagesText && <span className="block text-[10px] text-[#A8A299]">{detailQuote.packagesText}</span>}
                   </div>
@@ -2153,7 +2160,7 @@ export const QuotationPipelinePage: React.FC = () => {
                   </h3>
                   <div className="space-y-1.5 font-mono text-xs">
                     <span className="text-2xl font-black text-emerald-400 block">
-                      {wonQuotes + lostQuotes > 0 ? `$${Math.round(totalPipelineValueUSD * (winRate / 100)).toLocaleString()}` : '—'}
+                      {wonQuotes + lostQuotes > 0 ? `₹${Math.round(totalPipelineValueINR * (winRate / 100)).toLocaleString('en-IN')}` : '—'}
                     </span>
                     <p className="font-sans text-[11px] text-[#A8A299]">
                       {wonQuotes + lostQuotes > 0 ? `Weighted by your own ${winRate}% win rate` : 'No won or lost quotes yet to base a forecast on'}
@@ -2219,7 +2226,7 @@ export const QuotationPipelinePage: React.FC = () => {
             `Dear ${waModalQuote.shipperContact?.name || waModalQuote.customerName}, please find Quotation *${waModalQuote.quoteNumber}* ` +
             `(${getPortDisplayName(waModalQuote.pol)} -> ${getPortDisplayName(waModalQuote.pod)}, ${formatEquipmentSummary(waModalQuote)}). ` +
             `Offer Value: ₹${getCanonicalQuoteTotals(waModalQuote).totalSellINR.toLocaleString('en-IN')}. ` +
-            `Valid Until: ${waModalQuote.validTill}.${getPrimaryBankAccount(firmDetails)?.upiId ? ` Booking advance UPI: ${getPrimaryBankAccount(firmDetails)!.upiId}.` : ''}`
+            `Valid Until: ${formatDateStandard(waModalQuote.validTill)}.${getPrimaryBankAccount(firmDetails)?.upiId ? ` Booking advance UPI: ${getPrimaryBankAccount(firmDetails)!.upiId}.` : ''}`
           }
         />
       )}

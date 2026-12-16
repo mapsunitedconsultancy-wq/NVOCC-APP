@@ -87,7 +87,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [dueDate, setDueDate] = useState(dueDisplay);
   const [placeOfSupply, setPlaceOfSupply] = useState(formatPlaceOfSupply(firmStateCode, firmDetails?.state || 'Gujarat'));
   const [isReverseCharge, setIsReverseCharge] = useState(false);
-  const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('EXPORT_LUT');
+  const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('INTRA');
   const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('PER_LINE');
   const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_SYSTEM_ROE);
   const [exchangeRateRefDate, setExchangeRateRefDate] = useState(todayDisplay);
@@ -564,7 +564,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       isOpen={isOpen}
       onClose={onClose}
       title="Create GST Tax Invoice"
-      subtitle="Full editable builder matching MAPS Tax Invoice PDF template — multi-currency (USD/INR), GST, Bank & Terms"
+      subtitle="Editable invoice builder — multi-currency (USD/INR), GST, bank details & terms"
       maxWidth="6xl"
     >
       <div className="space-y-5 text-xs">

@@ -558,8 +558,8 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       )}
                     </div>
                     <div className="flex justify-between mt-0.5 text-[10px] text-[#A8A299]">
-                      <span className="whitespace-nowrap">{bar && bar.etd ? `ETD ${bar.etd}` : 'ETD not set'}</span>
-                      <span className="whitespace-nowrap">{bar && bar.eta ? `ETA ${bar.eta}` : 'ETA not set'}</span>
+                      <span className="whitespace-nowrap">{bar && bar.etd ? `ETD ${formatDateStandard(bar.etd)}` : 'ETD not set'}</span>
+                      <span className="whitespace-nowrap">{bar && bar.eta ? `ETA ${formatDateStandard(bar.eta)}` : 'ETA not set'}</span>
                     </div>
                   </div>
                 );
