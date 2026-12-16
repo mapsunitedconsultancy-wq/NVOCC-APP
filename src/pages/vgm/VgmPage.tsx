@@ -5,6 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { VgmDeclaration, EquipmentType } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { getEquipmentSpec, EQUIPMENT_MASTER } from '../../utils/equipmentMaster';
+import { isVgmAcknowledged } from '../../lib/vgmChecks';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import {
@@ -30,6 +31,8 @@ export const VgmPage: React.FC = () => {
     parties,
     currentUser,
     setActivePrintDoc,
+    addAuditLog,
+    firmDetails,
     showToast
   } = useApp();
 
@@ -49,7 +52,7 @@ export const VgmPage: React.FC = () => {
     cargo: demoSample(24900, 0) as number,
     packing: demoSample(580, 0) as number,
     signatory: '',
-    designation: demoSample('Authorized Weighing Signatory', ''),
+    designation: '',
   });
   const [selectedShipmentId, setSelectedShipmentId] = useState(() => blankForm().shipmentId);
   const activeShipment = shipments.find(s => s.id === selectedShipmentId);
@@ -120,19 +123,37 @@ export const VgmPage: React.FC = () => {
   const exceedsMaxGross = limitCheck.exceeds;
   const belowTare = limitCheck.belowTare;
 
+  // R17 / P7: the cargo weight of a box is that box's own weight: the figure stored on the box, else the job's cargo split
+  // evenly over its boxes. Never the whole job's cargo on one box.
+  const boxCargoKg = (job: any, box: any): number => {
+    const own = Number(box?.cargoWeight) || 0;
+    if (own > 0) return own;
+    const total = Number(job?.grossWeight) || 0;
+    const n = Math.max(1, (job?.containers || []).length);
+    return total > 0 ? Math.round(total / n) : 0;
+  };
+  const fillFromBox = (job: any, box: any) => {
+    if (!box) return;
+    setEquipmentType(getEquipmentSpec(box.equipmentType || "40'HC").type);
+    setCargoWeightKg(boxCargoKg(job, box));
+  };
   const handleShipmentChange = (sId: string) => {
     setSelectedShipmentId(sId);
     const shp = shipments.find(s => s.id === sId);
     if (shp) {
       const cntr = shp.containers?.[0];
-      const spec = getEquipmentSpec(cntr?.equipmentType || "40'HC");
       setContainerNumber(cntr?.containerNumber || '');
-      setEquipmentType(spec.type);
-      setCargoWeightKg(shp.grossWeight || shp.netWeight || 0);
-      // The weighbridge reading is a measured figure: it is never pre-filled from cargo + tare (B5)
-      const sp = parties.find(p => p.id === shp.shipperId || p.name.toLowerCase() === (shp.shipperName || '').toLowerCase());
-      if (sp?.primaryContactName) setSignatoryName(sp.primaryContactName);
+      if (cntr) fillFromBox(shp, cntr);
+      else setCargoWeightKg(Number(shp.grossWeight) || 0);
+      // The weighbridge reading is a measured figure: it is never pre-filled from cargo + tare (B5).
+      // The signatory is the person who signs, typed or set in Settings; it is not taken from the shipper's contact.
     }
+  };
+  const handleContainerTyped = (raw: string) => {
+    const no = raw.toUpperCase();
+    setContainerNumber(no);
+    const box = activeShipment?.containers?.find(c => (c.containerNumber || '').toUpperCase() === no);
+    if (box) fillFromBox(activeShipment, box);
   };
 
   const handleSubmitVgm = (e: React.FormEvent) => {
@@ -178,11 +199,44 @@ export const VgmPage: React.FC = () => {
       signatoryDesignation,
       signedAt: formatDateStandard(getSystemDate()),
       vgmCutoff: activeShipment?.vgmCutoff || formatDateStandard(getSystemDate()),
-      status: 'Verified'
+      // P7: a new VGM is a Draft until the person marks it verified
+      status: 'Draft'
     };
 
     addVgmDeclaration(newVgm);
     setShowCreateModal(false);
+  };
+
+  // P7: Draft -> Verified is a deliberate action, logged
+  const handleMarkVerified = (vgm: VgmDeclaration) => {
+    if (!(Number(vgm.vgmWeightKg) > 0)) {
+      showToast('error', 'Cannot Verify', 'The VGM weight is empty. Open the declaration and enter the weights first.');
+      return;
+    }
+    updateVgmDeclaration(vgm.id, { status: 'Verified', signedAt: formatDateStandard(getSystemDate()) });
+    addAuditLog('Marked VGM Verified', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgm.id} (${vgm.containerNumber}) as verified.`);
+    showToast('success', 'VGM Verified', `${vgm.containerNumber} is marked verified.`);
+  };
+
+  // R4 / P8: carrier acknowledged / accepted by terminal, marked by hand with an optional reference, logged in the audit log
+  const [ackAsk, setAckAsk] = useState<{ vgm: VgmDeclaration; kind: 'carrier' | 'terminal' } | null>(null);
+  const [ackRef, setAckRef] = useState('');
+  const confirmAck = () => {
+    if (!ackAsk) return;
+    const { vgm, kind } = ackAsk;
+    const ref = ackRef.trim();
+    const when = formatDateStandard(getSystemDate());
+    if (kind === 'carrier') {
+      updateVgmDeclaration(vgm.id, { status: 'Acknowledged', lineAckRef: ref || vgm.lineAckRef || '', submittedToLineAt: vgm.submittedToLineAt || when, carrierAckMarkedBy: currentUser.name });
+      addAuditLog('Marked VGM Carrier Acknowledged', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgm.id} (${vgm.containerNumber}) as acknowledged by the carrier${ref ? `, ref ${ref}` : ''}.`);
+      showToast('success', 'Carrier Acknowledged', `${vgm.containerNumber} is marked acknowledged by the carrier.`);
+    } else {
+      updateVgmDeclaration(vgm.id, { terminalAcceptedAt: when, terminalAcceptedRef: ref, terminalAcceptedBy: currentUser.name, status: vgm.status === 'Draft' ? 'Verified' : vgm.status });
+      addAuditLog('Marked VGM Accepted by Terminal', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgm.id} (${vgm.containerNumber}) as accepted by the terminal${ref ? `, ref ${ref}` : ''}.`);
+      showToast('success', 'Accepted by Terminal', `${vgm.containerNumber} is marked accepted by the terminal.`);
+    }
+    setAckAsk(null);
+    setAckRef('');
   };
 
   const handleTransmitToLine = (vgm: VgmDeclaration) => {
@@ -371,7 +425,7 @@ export const VgmPage: React.FC = () => {
                     </td>
                     <td className="p-3 font-sans">
                       <span className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${
-                        v.status === 'Acknowledged'
+                        isVgmAcknowledged(v)
                           ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
                           : v.status === 'Submitted to Line' || v.status === 'Verified'
                           ? 'bg-blue-950 text-blue-300 border-blue-800'
@@ -382,10 +436,41 @@ export const VgmPage: React.FC = () => {
                       {v.lineAckRef && (
                         <span className="block text-[10px] text-[#A8A299] font-mono mt-0.5">{v.lineAckRef}</span>
                       )}
+                      {v.terminalAcceptedAt && (
+                        <span className="block text-[10px] text-emerald-400 font-sans mt-0.5">
+                          Accepted by terminal {v.terminalAcceptedAt}{v.terminalAcceptedRef ? ` · ${v.terminalAcceptedRef}` : ''}
+                        </span>
+                      )}
                     </td>
                     <td className="p-3 text-right font-sans">
                       <div className="flex items-center justify-end gap-1.5">
-                        {v.status !== 'Acknowledged' && (
+                        {v.status === 'Draft' && (
+                          <button
+                            onClick={() => handleMarkVerified(v)}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-blue-950 hover:bg-blue-900 text-blue-200 border border-blue-800 font-semibold text-[11px]"
+                          >
+                            <CheckCircle2 className="w-3 h-3" /> Mark verified
+                          </button>
+                        )}
+                        {v.status !== 'Draft' && v.status !== 'Rejected' && !v.terminalAcceptedAt && (
+                          <button
+                            onClick={() => { setAckRef(''); setAckAsk({ vgm: v, kind: 'terminal' }); }}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold text-[11px]"
+                            title="The terminal accepted this VGM (logged in the audit log)"
+                          >
+                            Mark accepted by terminal
+                          </button>
+                        )}
+                        {v.status !== 'Draft' && v.status !== 'Acknowledged' && v.status !== 'Rejected' && (
+                          <button
+                            onClick={() => { setAckRef(v.lineAckRef || ''); setAckAsk({ vgm: v, kind: 'carrier' }); }}
+                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-emerald-300 border border-[#26395A] font-semibold text-[11px]"
+                            title="The carrier acknowledged this VGM (logged in the audit log)"
+                          >
+                            Mark carrier acknowledged
+                          </button>
+                        )}
+                        {v.status !== 'Acknowledged' && v.status !== 'Draft' && (
                           <button
                             onClick={() => handleTransmitToLine(v)}
                             className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-semibold text-[11px]"
@@ -406,14 +491,14 @@ export const VgmPage: React.FC = () => {
                                 // Round 11 fix 1 (B12): vessel IMO from the sailing, booking ref and DG approval from the booking;
                                 // blank when the record has none
                                 imoNumber: sailing?.imoNumber || '',
-                                bookingRef: shp?.bookingNo || v.shipmentId,
+                                bookingRef: shp?.bookingNo || '',
                                 dgApprovalNo: shp?.dgApprovalNo || shp?.carrierApprovalRef || '',
                                 dgApprovalValidTill: shp?.dgApprovalValidTill || '',
                                 shipperName: shp?.shipperName || sp?.name || '',
                                 shipperAddress: shp?.shipperAddress || sp?.address || '',
                                 shipperIec: (sp as any)?.iec || (shp as any)?.shipperIec || '',
                                 shipperGstin: (sp as any)?.gstin || (shp as any)?.shipperGstin || '',
-                                shipperAuthorizedPerson: sp?.primaryContactName || v.signatoryName || '',
+                                shipperAuthorizedPerson: '',
                                 vesselName: shp?.vesselName || '',
                                 voyageNumber: shp?.voyageNumber || '',
                                 polCode: shp?.polCode || '',
@@ -437,6 +522,37 @@ export const VgmPage: React.FC = () => {
           </table>
         </div>
       </div>
+
+      {/* R4 / P8: mark acknowledged / accepted by hand */}
+      <Modal
+        isOpen={Boolean(ackAsk)}
+        onClose={() => setAckAsk(null)}
+        title={ackAsk?.kind === 'terminal' ? 'Mark VGM accepted by terminal' : 'Mark VGM carrier acknowledged'}
+        subtitle={ackAsk ? `${ackAsk.vgm.containerNumber} · ${ackAsk.vgm.id}` : ''}
+        maxWidth="md"
+      >
+        <div className="space-y-3 text-xs">
+          <p className="text-[#A8A299]">
+            {ackAsk?.kind === 'terminal'
+              ? 'Use this when the terminal has confirmed the VGM. It is saved in the audit log with your name.'
+              : 'Use this when the shipping line has confirmed the VGM (VERMAS). It is saved in the audit log with your name.'}
+          </p>
+          <div>
+            <label className="block text-[#A8A299] font-semibold mb-1">Reference (optional)</label>
+            <input
+              type="text"
+              value={ackRef}
+              onChange={e => setAckRef(e.target.value)}
+              placeholder="Acknowledgement / terminal reference"
+              className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+            />
+          </div>
+          <div className="flex justify-end gap-2">
+            <button type="button" onClick={() => setAckAsk(null)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Cancel</button>
+            <button type="button" onClick={confirmAck} className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">Confirm</button>
+          </div>
+        </div>
+      </Modal>
 
       {/* Create VGM Modal */}
       <Modal
@@ -467,9 +583,13 @@ export const VgmPage: React.FC = () => {
               <input
                 type="text"
                 value={containerNumber}
-                onChange={e => setContainerNumber(e.target.value.toUpperCase())}
+                onChange={e => handleContainerTyped(e.target.value)}
+                list="vgm-job-boxes"
                 className={`w-full bg-[#16263F] border rounded-lg p-2 font-mono font-bold text-[#F4EFE6] ${containerCheck.isValid ? 'border-emerald-700' : 'border-rose-500'}`}
               />
+              <datalist id="vgm-job-boxes">
+                {(activeShipment?.containers || []).map(c => <option key={c.containerNumber} value={c.containerNumber}>{c.equipmentType}</option>)}
+              </datalist>
               {containerNumber.trim() && (
                 <p className={`text-[10px] mt-1 font-semibold ${containerCheck.isValid ? 'text-emerald-400' : 'text-rose-400'}`}>
                   {containerCheck.message}
@@ -483,11 +603,15 @@ export const VgmPage: React.FC = () => {
                 onChange={e => setEquipmentType(e.target.value as EquipmentType)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
-                {EQUIPMENT_MASTER.map(eq => (
-                  <option key={eq.isoCode} value={eq.type}>
-                    {eq.type} (Tare: {eq.tareKg} kg, Max: {eq.maxGrossKg} kg)
-                  </option>
-                ))}
+                {EQUIPMENT_MASTER.map(eq => {
+                  // the list shows the same ISO table values the calculation uses (one source)
+                  const lim = resolveContainerLimits({ isoCode: eq.isoCode, equipmentType: eq.type });
+                  return (
+                    <option key={eq.isoCode} value={eq.type}>
+                      {eq.type} (Tare: {lim.tareKg.toLocaleString('en-IN')} kg, Max: {lim.maxGrossKg.toLocaleString('en-IN')} kg)
+                    </option>
+                  );
+                })}
               </select>
             </div>
           </div>

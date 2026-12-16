@@ -89,7 +89,7 @@ test('booking wizard: step tabs go through the same checks and Save re-checks ev
   assert.match(src, /onClick=\{\(\) => goToStep\(st\.s\)\}/);
   assert.match(src, /firstFailingStep\(7\)/);
   assert.ok(!/onClick=\{\(\) => setStep\(st\.s\)\}/.test(src));
-  assert.match(src, /Pending — select a shipper/);
+  assert.match(src, /Pending — select the \$\{jobType === 'Import' \? 'consignee' : 'shipper'\}/);
 });
 
 test('delivery order gates: waiver is Finance or Super Admin only and is logged', () => {

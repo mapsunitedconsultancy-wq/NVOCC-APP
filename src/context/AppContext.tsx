@@ -1995,7 +1995,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (target && target.direction !== 'Import' && (newStage === 'GATE-IN' || newStage === 'LEO/LOADED')) {
       const hasOverride = /\[VGM OVERRIDE:\s*\S+/i.test(notes || '');
       const hasAckVgm = vgmDeclarations.some(v => {
-        if (v.status !== 'Acknowledged') return false;
+        if (!(v.status === 'Acknowledged' || Boolean((v as any).terminalAcceptedAt))) return false;
         const cntrMatch = v.containerNumber.trim().toUpperCase() === target.containerNumber.trim().toUpperCase();
         const shipMatch = !target.shipmentId || v.shipmentId === target.shipmentId;
         return cntrMatch && shipMatch;

@@ -12,6 +12,12 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
   return (
     <div data-doc="vgm" className="relative font-sans text-[9.5px] bg-white text-zinc-950 pb-0">
       {m.showDraft && <DocWatermark text="DRAFT — CHECK BEFORE FILING" />}
+      {(!m.officerName || !m.cbLicence) && (
+        <div className="no-print mx-6 mt-2 mb-1 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-[10px] text-amber-900" data-html2canvas-ignore="true">
+          Settings is missing {[!m.officerName && 'the authorised officer name', !m.cbLicence && 'the CB licence number'].filter(Boolean).join(' and ')}.
+          Add {(!m.officerName && !m.cbLicence) ? 'them' : 'it'} under Settings → Firm Identity so this VGM prints complete.
+        </div>
+      )}
 
       <DocHeaderBand
         header={m.header}
@@ -185,11 +191,12 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
           <div className="text-[8.5px] mt-1">
             Named VGM officer: <strong>{m.officerName || '—'}</strong>
             {m.officerDesignation && <> · {m.officerDesignation}</>}
+            {m.cbLicence && <> · CB Licence: {m.cbLicence}</>}
           </div>
         </DocCard>
         <DocCard caption="BOX 7 · Carrier acknowledgement (VERMAS)">
-          <div className="font-mono text-[9.5px]">{m.lineAckRef || '— PENDING TRANSMISSION —'}</div>
-          <div className="text-[8.5px] text-zinc-700 mt-0.5">No ICEGATE/VERMAS transmission has been recorded for this certificate.</div>
+          <div className="font-mono text-[9.5px]">{m.lineAckRef || (m.isAcknowledged ? 'ACKNOWLEDGED' : '— PENDING TRANSMISSION —')}</div>
+          {!m.isAcknowledged && <div className="text-[8.5px] text-zinc-700 mt-0.5">No ICEGATE/VERMAS transmission has been recorded for this certificate.</div>}
         </DocCard>
       </div>
 
@@ -209,6 +216,7 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
       <div className="relative z-20 mx-6 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
         <DocCard caption="BOX 9 · Shipper / authorised representative">
           <div className="font-bold">{m.officerName || '—'}</div>
+          {m.officerDesignation && <div className="text-[8.5px]">{m.officerDesignation}</div>}
           <div>For: {m.shipper.name || '—'}</div>
           <div className="text-[8.5px] font-mono">
             DG Approval: {m.dgApprovalNo || '—'} · Valid till: {m.dgApprovalValidTill || '—'}

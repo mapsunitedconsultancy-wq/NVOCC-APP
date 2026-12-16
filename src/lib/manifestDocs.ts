@@ -249,9 +249,9 @@ export function checkIec(iec?: string | null): IecResult {
 
 const normCntr = (c?: string) => String(c || '').replace(/\s+/g, '').toUpperCase();
 
-/** A VGM counts as accepted when the carrier has acknowledged it (VERMAS accepted). */
-export function isVgmAccepted(status?: string): boolean {
-  return status === 'Acknowledged';
+/** A VGM counts as accepted for EGM Box 11 when it is Verified or later (Submitted, Acknowledged, or accepted by the terminal). */
+export function isVgmAccepted(status?: string, terminalAcceptedAt?: string): boolean {
+  return status === 'Acknowledged' || status === 'Verified' || status === 'Submitted to Line' || Boolean(terminalAcceptedAt);
 }
 
 export interface VgmCoverage {
@@ -263,13 +263,13 @@ export interface VgmCoverage {
 
 export function vgmCoverage(
   containerNumbers: Array<string | undefined>,
-  declarations: Array<{ containerNumber: string; status?: string }>
+  declarations: Array<{ containerNumber: string; status?: string; terminalAcceptedAt?: string }>
 ): VgmCoverage {
   const wanted = Array.from(new Set(containerNumbers.map(normCntr).filter(Boolean)));
   const accepted: string[] = [];
   const missing: string[] = [];
   for (const c of wanted) {
-    const ok = declarations.some(d => normCntr(d.containerNumber) === c && isVgmAccepted(d.status));
+    const ok = declarations.some(d => normCntr(d.containerNumber) === c && isVgmAccepted(d.status, d.terminalAcceptedAt));
     (ok ? accepted : missing).push(c);
   }
   return { total: wanted.length, allAccepted: wanted.length > 0 && missing.length === 0, accepted, missing };

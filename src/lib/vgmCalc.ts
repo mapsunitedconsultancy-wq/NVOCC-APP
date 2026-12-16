@@ -24,6 +24,12 @@ export const ISO_LIMITS: Record<string, IsoLimits> = {
   '45R1': { isoCode: '45R1', tareKg: 4880, maxPayloadKg: 27680, maxGrossKg: 32560 },
   '42P3': { isoCode: '42P3', tareKg: 5700, maxPayloadKg: 39300, maxGrossKg: 45000 },
   '22U1': { isoCode: '22U1', tareKg: 2400, maxPayloadKg: 28080, maxGrossKg: 30480 },
+  // Round 11c fix 3: the same values the equipment list shows, so the list and the calculation never disagree
+  'L5G1': { isoCode: 'L5G1', tareKg: 4800, maxPayloadKg: 27700, maxGrossKg: 32500 },
+  '42U1': { isoCode: '42U1', tareKg: 4300, maxPayloadKg: 26180, maxGrossKg: 30480 },
+  '22P1': { isoCode: '22P1', tareKg: 2700, maxPayloadKg: 31000, maxGrossKg: 33700 },
+  '22T1': { isoCode: '22T1', tareKg: 3700, maxPayloadKg: 26780, maxGrossKg: 30480 },
+  '42T1': { isoCode: '42T1', tareKg: 5200, maxPayloadKg: 28800, maxGrossKg: 34000 },
 };
 
 /** Trade shorthand / equipment type -> ISO code used by the table above. */
@@ -31,6 +37,11 @@ const TYPE_TO_ISO: Record<string, string> = {
   "20'GP": '22G1', "20'DV": '22G1', '20GP': '22G1', '20DV': '22G1', "20'": '22G1',
   "40'GP": '42G1', "40'DV": '42G1', '40GP': '42G1', '40DV': '42G1', "40'": '42G1',
   "40'HC": '45G1', '40HC': '45G1', "40'HQ": '45G1', '40HQ': '45G1',
+  "45'HC": 'L5G1', '45HC': 'L5G1', "45'": 'L5G1',
+  "40'OT": '42U1', '40OT': '42U1',
+  "20'FR": '22P1', '20FR': '22P1',
+  "20'TK": '22T1', '20TK': '22T1',
+  "40'TK": '42T1', '40TK': '42T1',
   "20'RF": '22R1', '20RF': '22R1',
   "40'RF": '45R1', '40RF': '45R1', "40'HC RF": '45R1', "40'HCRF": '45R1',
   "20'OT": '22U1', '20OT': '22U1',

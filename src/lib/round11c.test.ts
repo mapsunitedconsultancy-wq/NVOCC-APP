@@ -543,7 +543,7 @@ test('C5: the DO PDF carries only the record\'s own details, validity and deposi
   });
   assert.equal(view.deliverTo, 'ACME TRADERS');
   assert.equal(view.validTill, '25-12-2026');
-  assert.equal(view.depositText, 'Rs 25,000');
+  assert.equal(view.depositText, '₹ 25,000');
   assert.equal(view.netWt, '24.900 MT');
   assert.equal(view.hsCode, '');
   assert.equal(view.packages, '');

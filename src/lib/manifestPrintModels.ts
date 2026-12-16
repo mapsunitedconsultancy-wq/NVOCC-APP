@@ -129,6 +129,7 @@ export interface VgmPrintModel {
   shipper: { name: string; address: string; iec: string; gstin: string };
   officerName: string;
   officerDesignation: string;
+  cbLicence: string;
   dgApprovalNo: string;
   dgApprovalValidTill: string;
   lineAckRef: string;
@@ -171,7 +172,8 @@ export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
   const headroom = vgmHeadroomKg(limits.maxGrossKg, total);
   const serial = d.vgmSerial ?? d.serial;
   const num = docNumber('VGM', d.vgmNumber, ctx, serial);
-  const isAcknowledged = d.status === 'Acknowledged' && Boolean(str(d.lineAckRef));
+  // Acknowledged by the carrier (reference optional when marked by hand) or accepted by the terminal
+  const isAcknowledged = d.status === 'Acknowledged' || Boolean(d.terminalAcceptedAt);
   const sizeType = str(d.equipmentType) || spec.type;
 
   return {
@@ -208,7 +210,8 @@ export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
     vesselName: str(d.vesselName),
     voyageNumber: str(d.voyageNumber),
     imoNumber: str(d.imoNumber),
-    bookingRef: str(d.bookingRef || d.shipmentId),
+    // P7: the real booking number only; an internal job id is never printed as a booking number
+    bookingRef: str(d.bookingRef),
     hblNumber: str(d.hblNumber || d.hblNo),
     shipper: {
       name: str(d.shipperName),
@@ -217,8 +220,10 @@ export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
       gstin: str(d.shipperGstin),
     },
     // B12: the named VGM officer comes from the record, then the company settings; blank when unknown
-    officerName: str(d.vgmOfficerName || d.signatoryName || d.shipperAuthorizedPerson || ctx.firm.vgmOfficerName),
-    officerDesignation: str(d.signatoryDesignation || ctx.firm.vgmOfficerDesignation),
+    // P7: Settings (Firm Identity) first, then what was typed on the declaration; blank when unknown
+    officerName: str(ctx.firm.vgmOfficerName || d.vgmOfficerName || d.signatoryName),
+    officerDesignation: str(ctx.firm.vgmOfficerDesignation || d.signatoryDesignation),
+    cbLicence: str(ctx.firm.customsBrokerLicence),
     dgApprovalNo: str(d.dgApprovalNo),
     dgApprovalValidTill: str(d.dgApprovalValidTill),
     lineAckRef: str(d.lineAckRef),

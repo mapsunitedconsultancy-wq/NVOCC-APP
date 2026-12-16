@@ -1,3 +1,4 @@
+import { isVgmAcknowledged } from './vgmChecks.ts';
 import {
   HBL,
   HblContainerItem,
@@ -101,6 +102,56 @@ export interface VoyageValidationResult {
 }
 
 const norm = (val?: string) => (val || '').trim().toUpperCase().replace(/\s+/g, ' ');
+
+const alnum = (val?: string) => (val || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+
+/** R29: every 8-digit HS code already entered for a B/L: the B/L itself, its lines/containers, then the job/booking. */
+export function resolveHblHsCodes(hbl: any, shipment?: any): string[] {
+  const raw: string[] = [];
+  const push = (v: unknown) => {
+    if (Array.isArray(v)) v.forEach(push);
+    else if (typeof v === 'string' && v.trim()) raw.push(...v.split(/[,;\s/|]+/));
+  };
+  push(hbl?.hsCodes);
+  push(hbl?.hsCode);
+  (hbl?.containers || []).forEach((c: any) => { push(c?.hsCode); push(c?.hsCodes); });
+  (hbl?.lines || hbl?.cargoLines || hbl?.items || []).forEach((l: any) => { push(l?.hsCode); push(l?.hsCodes); });
+  if (raw.filter(x => x.trim()).length === 0 && shipment) {
+    push(shipment.hsCodes);
+    push(shipment.hsCode);
+  }
+  const seen = new Set<string>();
+  const out: string[] = [];
+  for (const r of raw) {
+    const t = r.trim();
+    if (!t || seen.has(t)) continue;
+    seen.add(t);
+    out.push(t);
+  }
+  return out;
+}
+
+/** R29: Shipping Bill and LEO already entered for a B/L, from the B/L, the job and the customs-broker (CHA) record linked to it. */
+export function resolveHblCustoms(
+  hbl: any,
+  shipment: any,
+  chaList: any[]
+): { sbNo: string; leoDate: string; hasSb: boolean; hasLeo: boolean } {
+  const hblKey = alnum(hbl?.hblNumber);
+  const jobKeys = new Set([hbl?.shipmentId, shipment?.id, shipment?.bookingNo, shipment?.jobNumber].filter(Boolean).map((x: string) => alnum(x)));
+  const linked = (chaList || []).filter(j => {
+    if (j?.direction === 'Import') return false;
+    if (hblKey && alnum(j.hblNumber) === hblKey) return true;
+    return Boolean(j.shipmentId) && jobKeys.has(alnum(j.shipmentId));
+  });
+  const sbFromHbl = (hbl?.shippingBills || []).find((b: any) => (b?.sbNo || '').trim());
+  const leoFromHbl = (hbl?.shippingBills || []).find((b: any) => (b?.leoDate || '').trim());
+  const sbFromCha = linked.find(j => (j.shippingBillNumber || '').trim());
+  const leoFromCha = linked.find(j => (j.leoDate || '').trim() || j.currentStage === 'LEO' || j.currentStage === 'Loaded');
+  const sbNo = (sbFromHbl?.sbNo || shipment?.shippingBillNo || sbFromCha?.shippingBillNumber || '').trim();
+  const leoDate = (leoFromHbl?.leoDate || shipment?.leoDate || leoFromCha?.leoDate || (leoFromCha ? leoFromCha.currentStage : '') || '').trim();
+  return { sbNo, leoDate, hasSb: Boolean(sbNo), hasLeo: Boolean(leoDate) };
+}
 
 const PLACEHOLDER_SEALS = new Set([
   '',
@@ -359,16 +410,18 @@ export function checkVoyage(
       errors.push(`B/L ${hbl.hblNumber}: Missing Final Port of Delivery (FPOD).`);
     }
 
+    // R29: a missing free-days clause is a warning, not a block
     const freeDays = resolveHblFreeDaysClause(hbl, shipment);
     if (!freeDays) {
-      errors.push(`B/L ${hbl.hblNumber}: Missing destination free days clause.`);
+      warnings.push(`B/L ${hbl.hblNumber}: Destination free days clause is not entered.`);
     }
 
-    // 8-digit HS Code check
-    if (!hbl.hsCodes || hbl.hsCodes.length === 0) {
+    // 8-digit HS Code check: reads what is already entered on the B/L, its lines and the job
+    const hsList = resolveHblHsCodes(hbl, shipment);
+    if (hsList.length === 0) {
       errors.push(`B/L ${hbl.hblNumber}: Missing 8-digit HS Code.`);
     } else {
-      for (const hs of hbl.hsCodes) {
+      for (const hs of hsList) {
         if (!/^\d{8}$/.test((hs || '').trim())) {
           errors.push(`B/L ${hbl.hblNumber}: HS Code '${hs}' must be 8 digits (ITC-HS).`);
         }
@@ -395,18 +448,12 @@ export function checkVoyage(
     }
 
     // Customs clearance check: Shipping Bill + LEO
-    const chaMatches = chaList.filter(
-      j =>
-        j.direction !== 'Import' &&
-        ((hbl.shipmentId && j.shipmentId === hbl.shipmentId) || norm(j.hblNumber) === norm(hbl.hblNumber))
-    );
     if (opts.requireCustomsClearance) {
-      const sb = hbl.shippingBills?.[0];
-      const chaCleared = chaMatches.some(j => (j.shippingBillNumber || j.boeNumber) && (j.leoDate || j.currentStage === 'LEO' || j.currentStage === 'Loaded'));
-      if (!sb?.sbNo?.trim() && !chaMatches.some(j => j.shippingBillNumber || j.boeNumber)) {
+      const customs = resolveHblCustoms(hbl, shipment, chaList);
+      if (!customs.hasSb) {
         errors.push(`B/L ${hbl.hblNumber}: Missing Export Shipping Bill number.`);
       }
-      if (!sb?.leoDate?.trim() && !chaCleared) {
+      if (!customs.hasLeo) {
         errors.push(`B/L ${hbl.hblNumber}: Let Export Order (LEO) date missing.`);
       }
     }
@@ -482,7 +529,7 @@ export function checkVoyage(
         // VGM1: Require Acknowledged VGMDeclaration matching containerNumber AND HBL/Shipment
         const matchingAckVgm = vgmList.find(v => {
           if (norm(v.containerNumber) !== norm(c.containerNumber)) return false;
-          if (v.status !== 'Acknowledged') return false;
+          if (!isVgmAcknowledged(v as any)) return false;
           const linkMatches =
             (v.hblNumber && norm(v.hblNumber) === norm(hbl.hblNumber)) ||
             (v.shipmentId && hbl.shipmentId && v.shipmentId === hbl.shipmentId);
@@ -501,7 +548,7 @@ export function checkVoyage(
             );
             if (anyVgm) {
               errors.push(
-                `B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM (${anyVgm.id}) is '${anyVgm.status}' — must be 'Acknowledged' by carrier (VGM1).`
+                `B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM (${anyVgm.id}) is '${anyVgm.status}' — mark it "Carrier acknowledged" or "Accepted by terminal" on the VGM screen (VGM1).`
               );
             } else {
               errors.push(

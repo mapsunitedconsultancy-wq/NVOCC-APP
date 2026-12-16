@@ -723,7 +723,9 @@ test('B12: VGM Box 4 IMO, Box 6 named VGM officer, Box 9 DG approval no. and val
   assert.equal(known.dgApprovalNo, 'VGM/GJ/2024/0817');
   assert.equal(known.dgApprovalValidTill, '31-Aug-2027');
   const onRecord = pm.buildVgmPrintModel({ containerNumber: 'X', vgmOfficerName: 'Record Person' }, ctx({ firm: firm({ vgmOfficerName: 'Firm Person' }) }));
-  assert.equal(onRecord.officerName, 'Record Person', 'the record wins over the company default');
+  assert.equal(onRecord.officerName, 'Firm Person', 'P7: the authorised officer comes from Settings first');
+  const onlyRecord = pm.buildVgmPrintModel({ containerNumber: 'X', vgmOfficerName: 'Record Person' }, ctx());
+  assert.equal(onlyRecord.officerName, 'Record Person', 'with nothing in Settings the typed name still prints');
   const vgmSrc = read('../components/common/prints/VgmPrint.tsx');
   assert.match(vgmSrc, /m\.imoNumber/);
   assert.match(vgmSrc, /m\.officerName/);

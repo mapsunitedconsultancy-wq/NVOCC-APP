@@ -120,6 +120,12 @@ export interface VgmDeclaration {
   signedAt?: string;
   submittedToLineAt?: string;
   lineAckRef?: string;
+  /** Marked by hand as acknowledged by the carrier (R4), with who did it. */
+  carrierAckMarkedBy?: string;
+  /** Marked by hand as accepted by the terminal (P8). */
+  terminalAcceptedAt?: string;
+  terminalAcceptedRef?: string;
+  terminalAcceptedBy?: string;
   vgmCutoff?: string;
   status: 'Draft' | 'Verified' | 'Submitted to Line' | 'Acknowledged' | 'Rejected';
 }
