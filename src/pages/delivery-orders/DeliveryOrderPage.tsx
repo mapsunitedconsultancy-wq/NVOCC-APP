@@ -166,10 +166,10 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleMarkDelivered = (doId: string) => {
-    updateDeliveryOrder(doId, {
+    const ok = updateDeliveryOrder(doId, {
       status: 'Delivered'
     });
-    showToast('success', 'Cargo Delivered', 'Empty container return window countdown initiated.');
+    if (ok) showToast('success', 'Cargo Delivered', 'The job is now marked Delivered.');
   };
 
   const exportRegisterCsv = () => {

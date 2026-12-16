@@ -36,7 +36,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts, numberingConfig } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts, numberingConfig, sailings } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -1588,6 +1588,32 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         {step === 5 && (
           <div className="space-y-4">
             <h4 className="font-semibold text-sm text-[#F4EFE6]">Step 5 — Vessel, Voyage &amp; Cutoffs</h4>
+            {/* R21: pick a sailing that already exists in the Sailing Hub; the fields below can still be typed */}
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-medium">Pick from Sailing Hub (optional)</label>
+              <select
+                value=""
+                onChange={e => {
+                  const sl = (sailings || []).find(x => x.id === e.target.value);
+                  if (!sl) return;
+                  setVesselName(sl.vesselName || '');
+                  setVoyageNumber(sl.voyageNo || '');
+                  if (sl.etd) setEtd(formatDateStandard(sl.etd));
+                  if (sl.eta) setEta(formatDateStandard(sl.eta));
+                  if (sl.cyCutoff) setCyCutoff(sl.cyCutoff);
+                  if (sl.vgmCutoff) setVgmCutoff(sl.vgmCutoff);
+                  if (sl.docCutoff) setDocCutoff(sl.docCutoff);
+                }}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              >
+                <option value="">{(sailings || []).length === 0 ? 'No sailings in the Sailing Hub yet: type the vessel below' : 'Select a sailing…'}</option>
+                {(sailings || []).filter(sl => sl.status !== 'CLOSED').map(sl => (
+                  <option key={sl.id} value={sl.id}>
+                    {sl.vesselName} / {sl.voyageNo} · {[sl.polName || sl.polCode, sl.podName || sl.podCode].filter(Boolean).join(' → ')}{sl.etd ? ` · ETD ${formatDateStandard(sl.etd)}` : ''}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">Vessel Name</label>

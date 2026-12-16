@@ -224,12 +224,40 @@ export function computeJobPnl(
   const plannedHeadOrder = [...headOrder];
 
   // 2. Collect ALL Active Invoices minus Credit Notes for this job
-  const activeInvoices = (allInvoices || []).filter(
-    inv =>
-      (inv.shipmentId === job.id || (job.hblNo && (inv.houseBlNo === job.hblNo || inv.hblId === job.hblNo))) &&
-      inv.status !== 'Cancelled' &&
-      inv.invoiceType !== 'Credit Note'
-  );
+  // R19: every invoice counts once, even if the same record is in the list twice
+  const seenInvoiceKeys = new Set<string>();
+  const activeInvoices = (allInvoices || []).filter(inv => {
+    const linked = inv.shipmentId === job.id || (job.hblNo && (inv.houseBlNo === job.hblNo || inv.hblId === job.hblNo));
+    if (!linked || inv.status === 'Cancelled' || inv.invoiceType === 'Credit Note') return false;
+    const key = String(inv.invoiceNumber || inv.id || '').trim().toUpperCase();
+    if (key) {
+      if (seenInvoiceKeys.has(key)) return false;
+      seenInvoiceKeys.add(key);
+    }
+    return true;
+  });
+  // R19: an invoice line lands on the planned head of the same charge (by name / code), so planned and invoiced
+  // revenue of one charge are never added together under two different head names.
+  const plannedHeadByName = new Map<string, string>();
+  for (const ch of job.charges || []) {
+    if (ch.isCost) continue;
+    const head = ch.category || inferHeadCategory(ch.chargeName, ch.chargeCode);
+    for (const key of [ch.chargeName, ch.chargeCode]) {
+      const k = String(key || '').trim().toLowerCase();
+      if (k) plannedHeadByName.set(k, head);
+    }
+  }
+  const headForInvoiceLine = (desc: string, sac: string): string => {
+    const d = String(desc || '').trim().toLowerCase();
+    if (d) {
+      const exact = plannedHeadByName.get(d);
+      if (exact) return exact;
+      for (const [name, head] of plannedHeadByName) {
+        if (name.length >= 3 && (d.includes(name) || name.includes(d))) return head;
+      }
+    }
+    return inferHeadCategory(desc, sac);
+  };
   const linkedCreditNotes = (allInvoices || []).filter(
     cn =>
       cn.invoiceType === 'Credit Note' &&
@@ -250,7 +278,7 @@ export function computeJobPnl(
     } else {
       let invSum = 0;
       for (const li of lines) {
-        const head = inferHeadCategory(li.description, li.hsnSacCode);
+        const head = headForInvoiceLine(li.description, li.hsnSacCode);
         touchHead(head);
         const lineInr =
           (li as any).taxableAmountINR !== undefined && Number((li as any).taxableAmountINR) > 0

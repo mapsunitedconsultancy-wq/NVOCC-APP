@@ -64,7 +64,7 @@ import { buildDoNumber, resolveDoSeriesBase } from '../lib/doJobPicker';
 import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../lib/igmLine';
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
-import { isReservedDemoPrefix } from '../lib/manifestDocs';
+import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
 import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
@@ -1959,7 +1959,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
     if (doItem.shipmentId) {
       setShipments(prev => prev.map(sh => sh.id === doItem.shipmentId
-        ? { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString() }
+        // R20: issuing the DO moves an import job on from "booked" (cargo is at the destination, DO issued)
+        ? { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString(),
+            ...(sh.status !== 'delivered' && sh.status !== 'cancelled' ? { status: 'destination_cfs' as const, statusLabel: 'DO Issued' } : {}) }
         : sh));
     }
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
@@ -1970,7 +1972,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
     if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
+    // R27: delivery cannot be marked before the vessel's ETA
+    if (existing && updates.status === 'Delivered' && existing.status !== 'Delivered') {
+      const job = shipments.find(sh => sh.id === existing.shipmentId);
+      const eta = parseManifestDate(job?.eta || existing.arrivalDate);
+      const today = getSystemDate();
+      if (eta && eta.getTime() > new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) {
+        showToast('error', 'Cannot Mark Delivered Yet', `The vessel is due on ${formatDateStandard(eta)}. Cargo can be marked delivered on or after the arrival date.`);
+        return false;
+      }
+    }
     setDeliveryOrders(prev => prev.map(d => d.id === id || d.doNumber === id ? { ...d, ...updates } : d));
+    // R20: marking the DO delivered moves the job to Delivered (dashboard card and DSR read the job status)
+    if (existing && updates.status === 'Delivered' && existing.shipmentId) {
+      setShipments(prev => prev.map(sh => sh.id === existing.shipmentId ? { ...sh, status: 'delivered' as const, statusLabel: 'Delivered' } : sh));
+      addAuditLog('Marked Delivered', 'Delivery Order', existing.doNumber, `Delivery Order ${existing.doNumber} marked delivered; job ${existing.shipmentId} is now Delivered.`);
+    }
     showToast('info', `DO Updated`, 'Delivery Order updated.');
     return true;
   };
@@ -2375,7 +2392,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const filing = vgmDeclarations.find(
           v => v.containerNumber.trim().toUpperCase() === c.containerNumber.trim().toUpperCase() && (!v.shipmentId || v.shipmentId === id)
         );
-        return !filing || filing.status !== 'Acknowledged';
+        return !filing || !(filing.status === 'Acknowledged' || Boolean((filing as any).terminalAcceptedAt));
       });
       if (missingVgm.length > 0 && !options?.vgmOverrideReason?.trim()) {
         const missingList = missingVgm.map(c => c.containerNumber).join(', ');
@@ -4626,6 +4643,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return changed ? next : prev;
     });
   }, [sailings]);
+
+  // R21: a vessel / voyage typed on a booking or job is listed in the Sailing Hub (once); a sailing deleted later stays deleted
+  useEffect(() => {
+    const normV = (v?: string) => String(v || '').trim().toUpperCase().replace(/\s+/g, ' ');
+    const normY = (v?: string) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+    let listed: Set<string>;
+    try { listed = new Set<string>(JSON.parse(localStorage.getItem('maps_sailing_autolisted') || '[]')); } catch { listed = new Set<string>(); }
+    const have = new Set(sailings.map(sl => `${normV(sl.vesselName)}|${normY(sl.voyageNo)}`));
+    const fresh: Sailing[] = [];
+    for (const j of shipments as any[]) {
+      if (j.deleted_at || j.status === 'cancelled') continue;
+      const key = `${normV(j.vesselName)}|${normY(j.voyageNumber)}`;
+      if (!normV(j.vesselName) || !normY(j.voyageNumber) || have.has(key) || listed.has(key)) continue;
+      have.add(key);
+      listed.add(key);
+      fresh.push({
+        id: `sail-job-${normY(j.vesselName).slice(0, 12)}-${normY(j.voyageNumber)}`,
+        vesselName: String(j.vesselName).trim(),
+        voyageNo: String(j.voyageNumber).trim(),
+        carrierName: String(j.carrierName || '').trim(),
+        slotOperatorName: '',
+        polCode: String(j.polCode || j.originPortCode || '').trim(),
+        polName: String(j.polName || j.originPortName || '').trim(),
+        podCode: String(j.podCode || '').trim(),
+        podName: String(j.podName || '').trim(),
+        etd: String(j.etd || '').trim(),
+        eta: String(j.eta || '').trim(),
+        docCutoff: String(j.docCutoff || '').trim(),
+        vgmCutoff: String(j.vgmCutoff || '').trim(),
+        cyCutoff: String(j.cyCutoff || '').trim(),
+        customsCutoff: '',
+        status: 'OPEN',
+        hblIds: [],
+      });
+    }
+    if (fresh.length === 0) return;
+    try { localStorage.setItem('maps_sailing_autolisted', JSON.stringify([...listed])); } catch {}
+    setSailings(prev => [...fresh, ...prev]);
+    addAuditLog('Listed job voyage(s) in Sailing Hub', 'Sailing Hub', fresh[0].id, `${fresh.length} voyage(s) from bookings / jobs added to the Sailing Hub.`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shipments, sailings]);
 
   const addSailing = (s: Sailing) => {
     const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
