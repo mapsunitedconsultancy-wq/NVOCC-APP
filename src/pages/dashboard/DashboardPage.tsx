@@ -453,8 +453,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   const getDocCompleteness = (shipment: any) => docCompleteness(shipment, { hbls: hbls as any[], invoices: invoices as any[] });
 
-  const getProfitabilityBadge = (pnl: { totalRevenueINR: number; marginINR: number; marginPercent: number }) => {
+  const getProfitabilityBadge = (pnl: { totalRevenueINR: number; marginINR: number; marginPercent: number; awaitingRebill?: boolean }) => {
     const { marginINR, marginPercent } = pnl;
+    // D7: every invoice of the job is credited and nothing was billed again: no margin figure
+    if (pnl.awaitingRebill) {
+      return { label: 'Invoice credited — re-bill needed', badgeClass: 'bg-amber-950 text-amber-300 border-amber-700/60', dotClass: 'bg-amber-400', check: false };
+    }
     const label = `${formatINR(marginINR)} (${marginPercent}%)`;
     if (marginNeedsCheck(pnl)) {
       return { label, badgeClass: 'bg-rose-950 text-rose-300 border-rose-700/60', dotClass: 'bg-rose-400', check: true };

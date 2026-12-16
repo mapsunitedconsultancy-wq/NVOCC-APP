@@ -1,3 +1,4 @@
+import { creditedLabel } from '../../lib/creditNotes';
 import React, { useState, useEffect, useRef } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -129,9 +130,11 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         subtitle: `Total: ${formatINR(inv.grandTotal)} • Balance: ${formatINR(inv.balanceDue)}`,
         category: 'invoice',
         // Same rule as the invoice register: an open invoice past its due date reads Overdue
-        badge: isInvoiceOverdue(inv) ? 'Overdue' : inv.status,
+        badge: creditedLabel(inv, invoices) || (isInvoiceOverdue(inv) ? 'Overdue' : inv.status),
         badgeColor:
-          inv.status === 'Paid'
+          creditedLabel(inv, invoices)
+            ? 'bg-purple-950 text-purple-300 border-purple-800'
+            : inv.status === 'Paid'
             ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
             : isInvoiceOverdue(inv) || inv.status === 'Overdue'
             ? 'bg-rose-950 text-rose-300 border-rose-800'

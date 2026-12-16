@@ -375,7 +375,7 @@ export function validateGstr1Invoices(
           severity: 'error',
           invoiceNumber: inv.invoiceNumber,
           code: 'CGST_ON_FOREIGN',
-          message: `${inv.invoiceNumber} (${inv.billToPartyName}, ${billTo.country || 'overseas'}): place of supply is 96 Other Country but CGST/SGST was charged. Cancel this invoice and raise it again.`,
+          message: `${inv.invoiceNumber} (${inv.billToPartyName}, ${billTo.country || 'overseas'}): this export invoice carries CGST/SGST (an export carries IGST only, or 0% under LUT). It is left out of the GSTR-1 sections and totals until it is cancelled and raised again.`,
         });
       } else if (!billTo.foreign && firmState && cls.posCode) {
         const sameState = cls.posCode === firmState;

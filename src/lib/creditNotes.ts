@@ -1,0 +1,86 @@
+/**
+ * Round 11c fix 5 (D4 / D5): credit notes mirror the invoice lines they reverse, and an invoice that has been fully
+ * credited is shown as "Credited" (never PAID) and is left out of collections and outstanding.
+ */
+import type { Invoice } from '../types';
+
+type Inv = Invoice & Record<string, any>;
+const r2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
+
+/** The saved fields of a credit note that reverse `orig` by `creditAmountINR` (the grand total being credited). */
+export function mirrorCreditNoteFields(orig: Inv, creditAmountINR: number, reason: string, stamp: string) {
+  const origTotal = Number(orig.grandTotal || 0);
+  const full = origTotal > 0 && Math.abs(origTotal - creditAmountINR) <= 1.01;
+  const f = full ? 1 : origTotal > 0 ? creditAmountINR / origTotal : 1;
+  const lines = (orig.lineItems || []).map((li, i) => ({
+    ...li,
+    id: `cn-li-${stamp}-${i}`,
+    description: i === 0 ? `Credit against ${orig.invoiceNumber}: ${li.description}` : `Credit against ${orig.invoiceNumber}: ${li.description}`,
+    amount: full ? Number(li.amount || 0) : r2(Number(li.amount || 0) * f),
+    gstAmount: full ? Number(li.gstAmount || 0) : r2(Number(li.gstAmount || 0) * f),
+    totalAmount: full ? Number(li.totalAmount || 0) : r2(Number(li.totalAmount || 0) * f),
+    ...(li as any).taxableAmountINR !== undefined ? { taxableAmountINR: full ? (li as any).taxableAmountINR : r2(Number((li as any).taxableAmountINR) * f) } : {},
+  }));
+  let subtotal = full ? Number(orig.subtotal || 0) : r2(Number(orig.subtotal || 0) * f);
+  const cgst = full ? Number(orig.cgstAmount || 0) : r2(Number(orig.cgstAmount || 0) * f);
+  const sgst = full ? Number(orig.sgstAmount || 0) : r2(Number(orig.sgstAmount || 0) * f);
+  const igst = full ? Number(orig.igstAmount || 0) : r2(Number(orig.igstAmount || 0) * f);
+  const totalTax = r2(cgst + sgst + igst);
+  let roundOff = full ? Number(orig.roundOff || 0) : 0;
+  // taxable + tax + round-off must equal the credited total; any rounding difference is absorbed in the round-off
+  roundOff = r2(creditAmountINR - subtotal - totalTax);
+  if (Math.abs(roundOff) > 1.01) { subtotal = r2(creditAmountINR - totalTax); roundOff = 0; }
+  return { lineItems: lines, subtotal, cgstAmount: cgst, sgstAmount: sgst, igstAmount: igst, totalTax, roundOff, grandTotal: r2(creditAmountINR) };
+}
+
+/** An old credit note kept the whole amount as taxable with no tax heads, while the invoice it reverses carried GST. */
+export function creditNoteNeedsMirror(cn: Inv, orig?: Inv | null): boolean {
+  if (!cn || cn.invoiceType !== 'Credit Note' || !orig) return false;
+  if (Number(orig.totalTax || 0) <= 0 && (orig.lineItems || []).every(l => Number(l.gstRate || 0) === 0)) return false;
+  const cnTax = Number(cn.cgstAmount || 0) + Number(cn.sgstAmount || 0) + Number(cn.igstAmount || 0);
+  return cnTax === 0 && Number(cn.totalTax || 0) === 0 && Math.abs(Number(cn.subtotal || 0) - Number(cn.grandTotal || 0)) < 1.01;
+}
+
+export function findCreditedInvoice(cn: Inv, all: Inv[]): Inv | undefined {
+  const key = String(cn.creditNoteForInvoiceId || '').trim();
+  if (!key) return undefined;
+  return all.find(i => i.invoiceType !== 'Credit Note' && (i.invoiceNumber === key || i.id === key));
+}
+
+/** Stored credit notes put right: same tax split as the invoice they reverse (full or part). */
+export function normalizeCreditNotes<T extends Inv>(all: T[]): T[] {
+  let changed = false;
+  const out = all.map(inv => {
+    if (inv.invoiceType !== 'Credit Note') return inv;
+    const orig = findCreditedInvoice(inv, all);
+    if (!creditNoteNeedsMirror(inv, orig)) return inv;
+    changed = true;
+    const fields = mirrorCreditNoteFields(orig!, Number(inv.grandTotal || 0), String(inv.notes || ''), String(inv.id));
+    return { ...inv, ...fields, lineItems: fields.lineItems.map((l, i) => ({ ...l, id: `${inv.id}-li-${i}` })) } as T;
+  });
+  return changed ? out : all;
+}
+
+export function creditedTotalINR(inv: Inv, all: Inv[]): number {
+  if (!inv || inv.invoiceType === 'Credit Note') return 0;
+  return (all || [])
+    .filter(c => c.invoiceType === 'Credit Note' && c.status !== 'Cancelled' && (c.creditNoteForInvoiceId === inv.invoiceNumber || c.creditNoteForInvoiceId === inv.id))
+    .reduce((s, c) => s + Number(c.grandTotal || 0), 0);
+}
+
+export function isFullyCredited(inv: Inv, all: Inv[]): boolean {
+  if (!inv || inv.invoiceType === 'Credit Note' || inv.status === 'Cancelled') return false;
+  const total = Number(inv.grandTotal || 0);
+  return total > 0 && creditedTotalINR(inv, all) >= total - 1.01;
+}
+
+/** "Credited", "Credited — refund due" (money was received), or null when the invoice is not fully credited. */
+export function creditedLabel(inv: Inv, all: Inv[]): 'Credited' | 'Credited — refund due' | null {
+  if (!isFullyCredited(inv, all)) return null;
+  return Number(inv.amountPaid || 0) > 0.5 ? 'Credited — refund due' : 'Credited';
+}
+
+/** The status word to show for an invoice: the credited wording wins over a stored "Paid". */
+export function invoiceStatusWord(inv: Inv, all: Inv[]): string {
+  return creditedLabel(inv, all) || inv.status;
+}

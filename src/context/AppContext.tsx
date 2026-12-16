@@ -54,6 +54,7 @@ import {
   parseStandardDate
 } from '../utils/systemClock';
 import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
+import { mirrorCreditNoteFields, normalizeCreditNotes } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
@@ -1853,6 +1854,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDdExchangeRate(companyFx.rate, companyFx.date);
   }
 
+  // D4: a credit note saved the old way (whole amount as taxable, no tax heads) is put right: same taxable value and tax heads as its invoice
+  useEffect(() => {
+    const fixed = normalizeCreditNotes(invoices as any[]) as Invoice[];
+    if (fixed === (invoices as any)) return;
+    const changedNos = fixed.filter((f, i) => f !== invoices[i]).map(f => f.invoiceNumber);
+    setInvoices(fixed);
+    changedNos.forEach(no => addAuditLog('Credit Note Corrected', 'Invoicing', no, 'Taxable value and tax heads set to match the invoice it reverses.'));
+  }, [invoices]);
+
   const [parties, setParties] = useState<Party[]>(() => {
     const local = localStorage.getItem('maps_parties');
     const base: Party[] = local ? JSON.parse(local) : seed(MOCK_PARTIES);
@@ -3069,6 +3079,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (!ensureNumberingPrefix()) return null;
     const cnNumber = allocateNextDocNumber('CN');
+    // D4: the credit note reverses the same lines, taxable value and tax heads as the invoice (in full, or in the same proportion)
+    const mirrored = mirrorCreditNoteFields(orig as any, creditAmountINR, reason, String(Date.now()));
     const cn: Invoice = {
       ...orig,
       id: cnNumber,
@@ -3077,26 +3089,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       invoiceDate: formatDateStandard(getSystemDate()),
       dueDate: formatDateStandard(getSystemDate()),
       creditNoteForInvoiceId: orig.invoiceNumber,
-      lineItems: [{
-        id: `cn-li-${Date.now()}`,
-        hsnSacCode: orig.lineItems?.[0]?.hsnSacCode || '996799',
-        description: `Credit Adjustment against ${orig.invoiceNumber}: ${reason}`,
-        quantity: 1,
-        unit: 'JOB',
-        rate: creditAmountINR,
-        currency: 'INR',
-        amount: creditAmountINR,
-        gstRate: 0,
-        gstAmount: 0,
-        totalAmount: creditAmountINR,
-      }],
-      subtotal: creditAmountINR,
-      cgstAmount: 0,
-      sgstAmount: 0,
-      igstAmount: 0,
-      totalTax: 0,
-      roundOff: 0,
-      grandTotal: creditAmountINR,
+      lineItems: mirrored.lineItems as any,
+      subtotal: mirrored.subtotal,
+      cgstAmount: mirrored.cgstAmount,
+      sgstAmount: mirrored.sgstAmount,
+      igstAmount: mirrored.igstAmount,
+      totalTax: mirrored.totalTax,
+      roundOff: mirrored.roundOff,
+      grandTotal: mirrored.grandTotal,
       amountPaid: 0,
       balanceDue: 0,
       status: 'Issued',

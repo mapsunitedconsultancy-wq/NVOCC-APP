@@ -231,3 +231,115 @@ test('C4/C6/C7: no fake scanner on Container Control, CSV labels, sample-rates c
   assert.ok(src.includes('Sample rates — set your own'));
   assert.ok(!/Excel/.test(read('../components/container-control/BulkImportContainersModal.tsx').split('\n').filter(l => /title|label|Excel/.test(l) && !/^\s*\/\//.test(l)).join('\n')));
 });
+
+// ───────────────────────── PART D: money and GST ─────────────────────────
+const g1 = await import('./gstr1Rows.ts');
+const cnm = await import('./creditNotes.ts');
+const pnl = await import('./jobPnl.ts');
+
+const line = (amount: number, gstRate: number, over: Record<string, any> = {}) => ({ id: 'l' + amount, hsnSacCode: '996511', description: 'x', quantity: 1, unit: 'JOB', rate: amount, currency: 'INR', amount, gstRate, gstAmount: (amount * gstRate) / 100, totalAmount: amount * (1 + gstRate / 100), ...over });
+const navlakhi: any = {
+  id: 'MT/26-27/0003', invoiceNumber: 'MT/26-27/0003', invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '2026-12-02',
+  billToGstin: '24AAACN1234A1Z5', billToPartyName: 'Navlakhi', billToState: 'Gujarat', billToStateCode: '24', placeOfSupply: '24',
+  lineItems: [line(54762.5, 0), line(17000, 18)], subtotal: 71762.5, cgstAmount: 1530, sgstAmount: 1530, igstAmount: 0, totalTax: 3060, grandTotal: 74822.5, amountPaid: 0, balanceDue: 74822.5,
+};
+
+test('D1: a mixed-rate invoice has one row per rate; the 0% part is never counted at 18%', () => {
+  const rows = g1.invoiceRateRows(navlakhi);
+  assert.deepEqual(rows.map(r => r.rate), [0, 18]);
+  assert.equal(rows[0].taxable, 54762.5);
+  assert.equal(rows[0].cgst + rows[0].sgst + rows[0].igst, 0);
+  assert.equal(rows[1].taxable, 17000);
+  assert.equal(rows[1].cgst + rows[1].sgst, 3060);
+  assert.equal(rows.reduce((s, r) => s + r.taxable, 0), 71762.5);
+});
+
+test('D1: IGST invoices put the tax in IGST, one row per rate', () => {
+  const rows = g1.invoiceRateRows({ ...navlakhi, cgstAmount: 0, sgstAmount: 0, igstAmount: 3060 });
+  assert.equal(rows[1].igst, 3060);
+  assert.equal(rows[1].cgst, 0);
+});
+
+test('D2: place of supply is exactly NN-State Name', () => {
+  assert.equal(g1.posPortalText('24'), '24-Gujarat');
+  assert.equal(g1.posPortalText('24 — Gujarat'), '24-Gujarat');
+  assert.equal(g1.posPortalText('96'), '96-Other Countries');
+});
+
+test('D3: an invoice to a party outside India is EXP - WPAY with IGST, WOPAY under LUT - with port code and shipping bill', () => {
+  const gst = gstMod;
+  const foreign: any = { ...navlakhi, id: 'MT/26-27/0004', invoiceNumber: 'MT/26-27/0004', billToGstin: '', billToPartyName: 'Sohar Metal Trading', billToCountry: 'Oman', billToStateCode: '96', placeOfSupply: '96', cgstAmount: 0, sgstAmount: 0, igstAmount: 0, totalTax: 0, lineItems: [line(1000, 0)], subtotal: 1000, grandTotal: 1000, shipmentId: 'MT-9' };
+  const wopay = gst.classifyGstr1Invoice(foreign, []);
+  assert.equal(wopay.table, '6A');
+  assert.equal(wopay.exportType, 'WOPAY');
+  const wpay = gst.classifyGstr1Invoice({ ...foreign, igstAmount: 180, totalTax: 180, grandTotal: 1180, lineItems: [line(1000, 18)] }, []);
+  assert.equal(wpay.exportType, 'WPAY');
+  const x = g1.exportInfoFor(foreign, [{ id: 'MT-9', polCode: 'INMUN', shippingBillNo: '1234567', shippingBillDate: '2026-12-05' } as any]);
+  assert.deepEqual(x, { portCode: 'INMUN', sbNo: '1234567', sbDate: '2026-12-05' });
+  assert.deepEqual(g1.exportInfoFor(foreign, []), { portCode: '', sbNo: '', sbDate: '' });
+});
+const gstMod = await import('./gstCompliance.ts');
+
+const inv5: any = {
+  id: 'MT/26-27/0005', invoiceNumber: 'MT/26-27/0005', invoiceType: 'Tax Invoice', status: 'Paid', invoiceDate: '2026-12-05', shipmentId: 'MT-263475',
+  billToGstin: '24AAACN1234A1Z5', billToPartyName: 'Navlakhi', billToStateCode: '24', placeOfSupply: '24',
+  lineItems: [line(573125, 0, { }), ], subtotal: 573125, cgstAmount: 2295, sgstAmount: 2295, igstAmount: 0, totalTax: 4590, grandTotal: 577715, amountPaid: 0, balanceDue: 0,
+};
+inv5.lineItems = [line(573125 - 25500, 0), line(25500, 18)];
+const oldCn: any = { ...inv5, id: 'MT/26-27/CN/0001', invoiceNumber: 'MT/26-27/CN/0001', invoiceType: 'Credit Note', creditNoteForInvoiceId: 'MT/26-27/0005', lineItems: [line(577715, 0)], subtotal: 577715, cgstAmount: 0, sgstAmount: 0, igstAmount: 0, totalTax: 0, grandTotal: 577715, balanceDue: 0, status: 'Issued' };
+
+test('D4: a credit note mirrors the taxable value and tax heads of the invoice it reverses', () => {
+  const fixed = cnm.normalizeCreditNotes([inv5, oldCn]);
+  const cn = fixed.find((i: any) => i.invoiceType === 'Credit Note') as any;
+  assert.equal(cn.subtotal, 573125);
+  assert.equal(cn.cgstAmount, 2295);
+  assert.equal(cn.sgstAmount, 2295);
+  assert.equal(cn.grandTotal, 577715);
+  assert.equal(cn.subtotal + cn.totalTax, cn.grandTotal);
+  // already right: untouched (same array back)
+  assert.equal(cnm.normalizeCreditNotes(fixed), fixed);
+});
+
+test('D4: a part credit keeps the same proportions and adds up to the credited total', () => {
+  const f = cnm.mirrorCreditNoteFields(inv5, 288857.5, 'part', 'x');
+  assert.equal(Math.round((f.subtotal + f.totalTax + f.roundOff) * 100) / 100, 288857.5);
+  assert.ok(Math.abs(f.cgstAmount - 1147.5) < 0.01);
+});
+
+test('D4: job P&L compares taxable with taxable', () => {
+  const job: any = { id: 'MT-263475', jobType: 'Import', charges: [], totalCostINR: 0, containers: [] };
+  const r = pnl.computeJobPnl(job, [inv5, oldCn] as any, []);
+  assert.equal(r.actualInvoicedRevenueINR, 0); // 573,125 taxable - 573,125 taxable credit
+  assert.equal(r.awaitingRebill, true);
+});
+
+test('D5: a fully credited invoice reads Credited, never PAID; Credited - refund due when money was received', () => {
+  const all = cnm.normalizeCreditNotes([inv5, oldCn]) as any[];
+  assert.equal(cnm.creditedLabel(inv5, all), 'Credited');
+  assert.equal(cnm.invoiceStatusWord(inv5, all), 'Credited');
+  assert.equal(cnm.creditedLabel({ ...inv5, amountPaid: 577715 }, all), 'Credited — refund due');
+  assert.equal(cnm.isFullyCredited(navlakhi, all), false);
+  assert.equal(cnm.invoiceStatusWord(navlakhi, all), 'Issued');
+});
+
+test('D6: an export-section invoice with CGST / SGST is listed and held back', () => {
+  const bad: any = { ...navlakhi, id: 'MAP/26-27/0002', invoiceNumber: 'MAP/26-27/0002', billToGstin: '', billToPartyName: 'Schelde Chemie NV', billToCountry: 'Belgium', cgstAmount: 1395, sgstAmount: 1395, igstAmount: 0 };
+  const v = g1.exportSectionViolations([bad, navlakhi], []);
+  assert.deepEqual(v.map(i => i.invoiceNumber), ['MAP/26-27/0002']);
+  const issues = gstMod.validateGstr1Invoices([bad], { gstin: '24AAACM1234A1Z5' } as any, []);
+  assert.ok(issues.some(i => i.invoiceNumber === 'MAP/26-27/0002' && i.code === 'CGST_ON_FOREIGN'));
+});
+
+test('D7: a job with no credit has no awaiting-rebill flag and keeps its margin formula', () => {
+  const job: any = { id: 'MT-1', jobType: 'Import', charges: [], totalCostINR: 0, containers: [] };
+  const r = pnl.computeJobPnl(job, [{ ...navlakhi, shipmentId: 'MT-1' }] as any, []);
+  assert.equal(r.awaitingRebill, false);
+  assert.equal(r.actualInvoicedRevenueINR, 71763);
+});
+
+test('D1/D3: reports and invoicing exports are built from the per-rate rows and the EXP section', () => {
+  const rep = read('../pages/reports/ReportsPage.tsx');
+  assert.ok(rep.includes('invoiceRateRows') && rep.includes("EXP (${cls.exportType") && rep.includes('portCode: x.portCode'));
+  assert.ok(read('../pages/invoicing/InvoicingPage.tsx').includes('invoiceRateRows(inv).map'));
+  assert.ok(rep.includes('awaiting re-bill'));
+});

@@ -1002,7 +1002,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </div>
               <div className="flex justify-between pt-1 border-t border-[#1C2D4A]">
                 <span className="text-[#A8A299] font-sans">Gross Margin:</span>
-                <span className="text-emerald-400 font-bold">{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)</span>
+                {unifiedPnl.awaitingRebill
+                  ? <span className="text-amber-300 font-bold">Invoice credited — re-bill needed</span>
+                  : <span className="text-emerald-400 font-bold">{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)</span>}
               </div>
             </div>
           </div>
@@ -1468,8 +1470,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </div>
               {canViewFinancialMetrics(currentUser.role) && (
                 <>
-                  <span className={`font-mono font-bold text-sm ${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    True Margin: {formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)
+                  <span className={`font-mono font-bold text-sm ${unifiedPnl.awaitingRebill ? 'text-amber-300' : unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {unifiedPnl.awaitingRebill ? 'True Margin: Invoice credited — re-bill needed' : `True Margin: ${formatINR(unifiedPnl.marginINR)} (${unifiedPnl.marginPercent}%)`}
                     {marginBasisNow !== 'Actual' && <span className="ml-1.5 text-[10px] font-sans font-semibold text-[#A8A299]">{marginBasisNow === 'Estimate' ? 'Estimate' : 'Part estimate'}</span>}
                     {marginCheck && <span className="ml-1.5 text-[10px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
                   </span>

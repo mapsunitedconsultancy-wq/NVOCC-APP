@@ -25,9 +25,11 @@ export const IntelligencePage: React.FC = () => {
   const livePnlTotals = shipments.reduce(
     (acc, s) => {
       const p = computeJobPnl(s, invoices, vendorBills);
-      return { rev: acc.rev + p.totalRevenueINR, margin: acc.margin + p.marginINR };
+      // D7: a job whose invoices are all credited (not billed again) is left out of the margin totals
+      if (p.awaitingRebill) return { ...acc, rebill: acc.rebill + 1 };
+      return { rev: acc.rev + p.totalRevenueINR, margin: acc.margin + p.marginINR, rebill: acc.rebill };
     },
-    { rev: 0, margin: 0 }
+    { rev: 0, margin: 0, rebill: 0 }
   );
 
   const insights = [
@@ -84,7 +86,7 @@ export const IntelligencePage: React.FC = () => {
       type: 'Portfolio Summary',
       severity: 'success' as const,
       title: `${activeShipmentsCount} Active Jobs • ${activeContainersCount} Containers • ${sailings.filter(s => s.status !== 'CLOSED').length} Open Sailings`,
-      description: `Cumulative portfolio revenue is ${formatINR(livePnlTotals.rev)} with a net margin of ${formatINR(livePnlTotals.margin)}.`,
+      description: `Cumulative portfolio revenue is ${formatINR(livePnlTotals.rev)} with a net margin of ${formatINR(livePnlTotals.margin)}.${livePnlTotals.rebill > 0 ? ` ${livePnlTotals.rebill} job${livePnlTotals.rebill === 1 ? '' : 's'} awaiting re-bill (left out).` : ''}`,
       action: 'Open Financial MIS',
       targetView: 'reports',
       targetParam: undefined
