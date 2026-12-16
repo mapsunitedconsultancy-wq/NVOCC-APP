@@ -67,6 +67,8 @@ import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
 import { resolveUsesOfProduct } from '../lib/usesOfProduct';
 import { cancelBlockReason } from '../lib/invoiceRules';
+import { isSamePort, samePortMessage } from '../lib/importRoute';
+import { reconcileImportJobStatus } from '../lib/importJobStatus';
 import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateCompanyPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
@@ -1974,6 +1976,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  // C5: an import job follows its Delivery Order (issued -> "DO Issued", delivered -> "Delivered"), also for a DO saved without a job link
+  useEffect(() => {
+    if (deliveryOrders.length === 0) return;
+    if (!shipments.some(sh => reconcileImportJobStatus(sh as any, deliveryOrders as any))) return;
+    setShipments(prev => prev.map(sh => {
+      const patch = reconcileImportJobStatus(sh as any, deliveryOrders as any);
+      return patch ? ({ ...sh, ...patch } as typeof sh) : sh;
+    }));
+  }, [deliveryOrders, shipments]);
+
   const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
     if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
@@ -2488,6 +2500,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addHBL = (hbl: HBL) => {
+    if (isSamePort(hbl.portOfLoading, hbl.portOfDischarge)) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(hbl.portOfLoading));
+      addAuditLog('Blocked HBL Save', 'HBL', hbl.hblNumber, `Refused: ${hbl.portOfLoading} to ${hbl.portOfDischarge}`);
+      return;
+    }
     const hblSealCheck = findSealConflicts(hbl.containers || [], hbl.shipmentId, shipments);
     if (hblSealCheck.hasConflict) {
       showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
@@ -2536,6 +2553,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateHBL = (id: string, updates: Partial<HBL>) => {
     const existing = hbls.find(h => h.id === id);
+    if (existing && (updates.portOfLoading !== undefined || updates.portOfDischarge !== undefined)) {
+      const pol = updates.portOfLoading ?? existing.portOfLoading;
+      const pod = updates.portOfDischarge ?? existing.portOfDischarge;
+      if (isSamePort(pol, pod)) {
+        showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
+        return;
+      }
+    }
     if (updates.containers) {
       const hblSealCheck = findSealConflicts(updates.containers, existing?.shipmentId, shipments, existing?.containers || []);
       if (hblSealCheck.hasConflict) {
@@ -2587,6 +2612,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
+    if (isSamePort(mbl.pol, mbl.pod)) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(mbl.pol));
+      addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: ${mbl.pol} to ${mbl.pod}`);
+      return;
+    }
     // MBL2: an MBL with a listed issue (carrier vs vessel, POD, weight ...) needs a Director's logged reason
     // C11: a second MBL with the same number is refused and the warning names the number (it used to merge silently)
     const dupMbl = findDuplicateMbl(mbls, mbl.mblNumber, mbl.id);
@@ -2637,6 +2667,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateMBL = (id: string, updates: Partial<MBL> & { directorOverrideReason?: string }) => {
     const existing = mbls.find(m => m.id === id);
+    if (existing && (updates.pol !== undefined || updates.pod !== undefined)) {
+      const pol = updates.pol ?? existing.pol;
+      const pod = updates.pod ?? existing.pod;
+      if (isSamePort(pol, pod)) {
+        showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
+        return;
+      }
+    }
     if (updates.containerNumbers && blockBadContainers({ containerNumbers: updates.containerNumbers }, 'MBL')) return;
     if (existing) {
       const { directorOverrideReason, ...cleanUpdates } = updates;

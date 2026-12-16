@@ -31,7 +31,7 @@ import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { consigneeAddressFor, enrichArrivalNotice, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
 import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
-import { annexureTotals, dgLine, mblContainerRows, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
+import { annexureTotals, dgLine, mblContainerRows, mblParties, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -2253,6 +2253,7 @@ export const PrintModal: React.FC = () => {
               const mblPol = mblRoute.isImport ? (mblRoute.originMissing ? '—' : mblRoute.polName) : (data.pol || '—');
               const mblPod = (mblRoute.isImport ? mblRoute.podName : data.pod) || '—';
               const mblTotalKg = Number(data.totalWeightKg) > 0 ? Number(data.totalWeightKg) : 0;
+              const mblParty = mblParties(data, mblJob, firmDetails, parties as any[]);
               return (
               <div className="relative z-10">
                 {/* Internal Carrier MBL Record Summary Header (MBL3: Not carrier-issued B/L) */}
@@ -2280,30 +2281,32 @@ export const PrintModal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* MBL Particulars Box */}
+                {/* MBL Particulars Box (C2: import = overseas agent -> the company; export = the company -> destination agent) */}
                 <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 text-xs">
-                  <div className="p-3 border-r-2 border-zinc-900 min-h-[95px]">
+                  <div className="p-3 border-r-2 border-zinc-900 min-h-[95px]" data-mbl-shipper>
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">
-                      Shipper (Freight Forwarder / Consolidator):
+                      {mblParty.isImport ? 'Shipper (Origin Agent / Forwarder):' : 'Shipper (Freight Forwarder / Consolidator):'}
                     </span>
                     <p className="font-bold text-zinc-950 text-[11px] uppercase">
-                      {firmDetails.legalName}
+                      {mblParty.shipper.name || '—'}
                     </p>
                     <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">
-                      {firmDetails.registeredAddress || '—'}<br />
-                      GSTIN: {firmDetails.gstin || '—'}
+                      {mblParty.shipper.address}
+                      {mblParty.shipper.gstin ? <><br />GSTIN: {mblParty.shipper.gstin}</> : null}
                     </p>
                   </div>
 
-                  <div className="p-3 min-h-[95px]">
+                  <div className="p-3 min-h-[95px]" data-mbl-consignee>
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">
-                      Consignee / Destination Agent:
+                      {mblParty.isImport ? 'Consignee:' : 'Consignee / Destination Agent:'}
                     </span>
                     <p className="font-bold text-zinc-950 text-[11px] uppercase">
-                      {printable(data.consigneeName) || '—'}
+                      {mblParty.consignee.name || '—'}
                     </p>
-                    <p className="text-zinc-600 text-[10px] mt-0.5">
-                      {data.uploadedCopyName ? `Attached Carrier PDF: ${data.uploadedCopyName}` : 'Verify against uploaded shipping line original MBL'}
+                    <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">
+                      {mblParty.consignee.address}
+                      {mblParty.consignee.gstin ? <><br />GSTIN: {mblParty.consignee.gstin}</> : null}
+                      {data.uploadedCopyName ? <><br />Attached Carrier PDF: {data.uploadedCopyName}</> : null}
                     </p>
                   </div>
                 </div>
@@ -3302,7 +3305,7 @@ export const PrintModal: React.FC = () => {
                                 <div className="text-[8.5px] font-normal text-zinc-500">
                                   {h.sbNo ? `SB: ${h.sbNo}` : ''}
                                   {h.sbNo && h.leoDate ? ' · ' : ''}
-                                  {h.leoDate ? `LEO: ${h.leoDate}` : ''}
+                                  {h.leoDate ? `LEO: ${formatDateStandard(h.leoDate) || h.leoDate}` : ''}
                                 </div>
                               )}
                             </td>
@@ -3625,7 +3628,7 @@ export const PrintModal: React.FC = () => {
               const vesselVoy = noticeVesselVoyage(data.vesselName || data.vesselVoyage, data.voyageNo) || '—';
               const linkedIgmRecord = findIgmForNotice(igmRecords, { hblNumber: data.hblNumber, vesselName: data.vesselName, voyageNo: data.voyageNo });
               const liveIgmNumber = linkedIgmRecord?.lineIgmNumber || data.lineIgmNumber || '—';
-              const liveIgmDate = linkedIgmRecord?.lineIgmDate || data.lineIgmDate || '—';
+              const liveIgmDate = noticeDate(linkedIgmRecord?.lineIgmDate || data.lineIgmDate) || '—';
 
               const formatPdfContainerSize = (raw: string): string => {
                 const s = (raw || '').trim().toUpperCase();
@@ -3902,38 +3905,59 @@ export const PrintModal: React.FC = () => {
                     </table>
                   </div>
 
-                  {/* R9 / P5: charges payable at destination (from the import job), free days and bank details */}
-                  {(Array.isArray(data.charges) && data.charges.length > 0) && (
-                    <div className="border-b border-black px-4 py-3 bg-white">
-                      <div className="font-bold uppercase text-[9.5px] mb-1">CHARGES PAYABLE AT DESTINATION</div>
-                      <table className="w-full border-separate border-spacing-0 border-t border-l border-black text-[9px] leading-[1.45] bg-white">
-                        <thead>
-                          <tr>
-                            <th className="border-r border-b border-black py-1 px-2 text-left font-bold uppercase">DESCRIPTION</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">AMOUNT</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">GST %</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">GST</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">TOTAL</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {data.charges.map((c: any, i: number) => (
-                            <tr key={i} className="uppercase">
-                              <td className="border-r border-b border-black py-1 px-2">{c.description}</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.amountINR)}</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{c.gstRate}%</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.gstAmountINR)}</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.totalINR)}</td>
+                  {/* R9 / P5 / C1: charges payable at destination (the editable Charges block), free days and bank details */}
+                  {(Array.isArray(data.charges) && data.charges.length > 0) && (() => {
+                    const lines: any[] = data.charges;
+                    const sub = lines.reduce((a: number, c: any) => a + (Number(c.amountINR) || 0), 0);
+                    const gstSum = lines.reduce((a: number, c: any) => a + (Number(c.gstAmountINR) || 0), 0);
+                    const grand = lines.reduce((a: number, c: any) => a + (Number(c.totalINR) || 0), 0);
+                    const cell = 'border-r border-b border-black py-1 px-2';
+                    return (
+                      <div className="border-b border-black px-4 py-3 bg-white" data-notice-charges-table>
+                        <div className="font-bold uppercase text-[9.5px] mb-1">CHARGES PAYABLE AT DESTINATION</div>
+                        <table className="w-full border-separate border-spacing-0 border-t border-l border-black text-[9px] leading-[1.45] bg-white">
+                          <thead>
+                            <tr>
+                              <th className={`${cell} text-left font-bold uppercase`}>CHARGE</th>
+                              <th className={`${cell} text-left font-bold uppercase`}>CCY</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>RATE</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>QTY</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>AMOUNT (INR)</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>GST %</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>GST</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>TOTAL</th>
                             </tr>
-                          ))}
-                          <tr className="font-bold uppercase">
-                            <td className="border-r border-b border-black py-1 px-2" colSpan={4}>TOTAL PAYABLE</td>
-                            <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(data.totalPayableINR)}</td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                          </thead>
+                          <tbody>
+                            {lines.map((c: any, i: number) => (
+                              <tr key={i} className="uppercase">
+                                <td className={cell}>{c.description}</td>
+                                <td className={cell}>{c.currency || 'INR'}</td>
+                                <td className={`${cell} text-right`}>{c.rate !== undefined && c.rate !== null ? Number(c.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}</td>
+                                <td className={`${cell} text-right`}>{c.quantity ?? 1}</td>
+                                <td className={`${cell} text-right`}>{formatINRFull(c.amountINR)}</td>
+                                <td className={`${cell} text-right`}>{c.gstRate}%</td>
+                                <td className={`${cell} text-right`}>{formatINRFull(c.gstAmountINR)}</td>
+                                <td className={`${cell} text-right`}>{formatINRFull(c.totalINR)}</td>
+                              </tr>
+                            ))}
+                            <tr className="uppercase">
+                              <td className={cell} colSpan={7}>SUB TOTAL</td>
+                              <td className={`${cell} text-right`}>{formatINRFull(sub)}</td>
+                            </tr>
+                            <tr className="uppercase">
+                              <td className={cell} colSpan={7}>GST</td>
+                              <td className={`${cell} text-right`}>{formatINRFull(gstSum)}</td>
+                            </tr>
+                            <tr className="font-bold uppercase">
+                              <td className={cell} colSpan={7}>GRAND TOTAL PAYABLE</td>
+                              <td className={`${cell} text-right`}>{formatINRFull(grand)}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
                   {(Number(data.grantedFreeDays) > 0 || data.freeDaysExpiryDate) && (
                     <div className="border-b border-black px-4 py-2 bg-white uppercase text-[9px]">
                       FREE DAYS: <strong>{Number(data.grantedFreeDays) > 0 ? `${data.grantedFreeDays} DAYS` : '—'}</strong>
@@ -3947,6 +3971,11 @@ export const PrintModal: React.FC = () => {
                       {noticeBank.bankName && <div>BANK: <strong>{noticeBank.bankName}{noticeBank.branch ? `, ${noticeBank.branch}` : ''}</strong></div>}
                       {noticeBank.accountNumber && <div>A/C NO: <strong>{noticeBank.accountNumber}</strong>{noticeBank.ifsc ? <> &nbsp;·&nbsp; IFSC: <strong>{noticeBank.ifsc}</strong></> : null}</div>}
                       {noticeBank.upiId && <div>UPI: <strong>{noticeBank.upiId}</strong></div>}
+                      {noticeBank.upiId && Number(data.totalPayableINR) > 0 && (
+                        <div className="mt-1" data-notice-upi-qr>
+                          <UpiQr upiId={noticeBank.upiId} payeeName={noticeBank.accountName || firmDetails.legalName} amount={Number(data.totalPayableINR)} note={data.hblNumber} size={56} />
+                        </div>
+                      )}
                     </div>
                   )}
 

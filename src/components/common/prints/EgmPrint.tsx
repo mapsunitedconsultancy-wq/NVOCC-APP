@@ -1,6 +1,7 @@
 import React from 'react';
 import { egmDeclarationText, type EgmPrintModel } from '../../../lib/manifestPrintModels';
 import { DocBanner, DocBoxHeader, DocCard, DocFooter, DocHeaderBand, DocStrip, DocWatermark, fmtKg } from './ManifestParts';
+import { noticeDate } from '../../../lib/arrivalNoticeView';
 
 /** Export General Manifest, laid out like MAPS-ICEGATE-EGM-FORMAT. */
 export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: string; iec?: string; companyName: string } }> = ({ m, firm }) => {
@@ -39,7 +40,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
         <DocBanner
           tone={m.hoursLabel.startsWith('OVERDUE') ? 'red' : 'amber'}
           title="⚠ STATUTORY DEADLINE"
-          detail={<>Filing Due: <strong>{m.filingDeadline || '—'}</strong> (ATD + 7 days)</>}
+          detail={<>Filing Due: <strong>{noticeDate(m.filingDeadline) || '—'}</strong> (ATD + 7 days)</>}
           badge={m.isFiled ? 'FILED' : (m.hoursLabel || '7-DAY WINDOW')}
         />
       )}
@@ -59,7 +60,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
           {m.rotationNo && <div className="text-[8.5px] font-mono text-zinc-700">Rotation: {m.rotationNo}</div>}
         </DocCard>
         <DocCard caption="BOX 4 · Sailed (ATD)">
-          <div className="font-bold">{m.sailedDate || '—'}</div>
+          <div className="font-bold">{noticeDate(m.sailedDate) || '—'}</div>
           <div className="text-[8.5px] text-zinc-700">Berth: {m.berth || '—'}</div>
         </DocCard>
       </div>
@@ -156,7 +157,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
                   <td className={cell}>
                     <div className="font-mono">{l.sbNumber || '—'}</div>
                     {l.leoDate
-                      ? <div className="text-[8px] text-emerald-700 font-bold">LEO {l.leoDate}</div>
+                      ? <div className="text-[8px] text-emerald-700 font-bold">LEO {noticeDate(l.leoDate)}</div>
                       : <div className="text-[8px] text-rose-700 font-bold">LEO pending</div>}
                   </td>
                   <td className={`${cell} font-mono`}>{l.scheme || '—'}</td>
@@ -232,7 +233,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
         </DocCard>
       </div>
 
-      <DocFooter docId={m.egmNumber} middle={`Filing deadline: ${m.filingDeadline || '—'}`} draft={m.showDraft} />
+      <DocFooter docId={m.egmNumber} middle={`Filing deadline: ${noticeDate(m.filingDeadline) || '—'}`} draft={m.showDraft} />
     </div>
   );
 };

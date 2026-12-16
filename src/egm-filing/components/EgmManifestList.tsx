@@ -3,6 +3,7 @@ import { Search, ChevronRight, Download, Clock, AlertTriangle, CheckCircle2, Ref
 import { EgmFiling } from '../types';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { getSailedDaysAgoLabel } from '../utils/icegateExport';
+import { noticeDate } from '../../lib/arrivalNoticeView';
 
 interface EgmManifestListProps {
   filings: EgmFiling[];
@@ -112,7 +113,7 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
                   </td>
 
                   <td className="p-3.5 font-mono text-[#A8A299]">
-                    <span className="block text-[#F4EFE6]">{filing.sailedDate}</span>
+                    <span className="block text-[#F4EFE6]">{noticeDate(filing.sailedDate)}</span>
                     <span className="text-[10px] font-sans text-[#A8A299] block">
                       {getSailedDaysAgoLabel(filing.sailedDate).label}
                     </span>
@@ -125,7 +126,7 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
 
                   <td className="p-3.5 font-mono">
                     <span className={filing.status === 'Draft' ? 'text-amber-300 font-bold' : 'text-[#A8A299]'}>
-                      {filing.filingDeadline}
+                      {noticeDate(filing.filingDeadline)}
                     </span>
                     {filing.status === 'Draft' && (() => {
                       const isOverdue = filing.hoursRemaining <= 0;

@@ -14,6 +14,13 @@ const num = await import('./invoiceNumbering.ts');
 const ipv = await import('./invoicePrintView.ts');
 const irules = await import('./invoiceRules.ts');
 const md = await import('./manifestDocs.ts');
+const anv = await import('./arrivalNoticeView.ts');
+const pfacts = await import('./printFacts.ts');
+const iroute = await import('./importRoute.ts');
+const igmh = await import('./igmHeader.ts');
+const igml = await import('./igmLine.ts');
+const ijs = await import('./importJobStatus.ts');
+const sysclock = await import('../utils/systemClock.ts');
 
 const GUJ = '24AAKCK4521P1Z7'; // valid, Gujarat
 const MAH = '27AAPFU0939F1ZV'; // valid, Maharashtra
@@ -343,4 +350,130 @@ test('B5: an EGM line is VALIDATED only when the Shipping Bill number and LEO da
   const onlySb = egml.resolveEgmLine('MTMUNJEA260001', undefined, { ...src, hbls: [{ ...base, shippingBills: [{ sbNo: '7612345', sbDate: '2026-12-10', leoDate: '' }] }] });
   assert.equal(onlySb.validated, false);
   assert.match(read('../egm-filing/components/EgmDetailView.tsx'), /Pending SB\/LEO/);
+});
+
+
+// ─── PART C: import documents ───────────────────────────────────────────────────────────────
+const importJob: any = { id: 'J-IMP1', jobType: 'Import', direction: 'import', status: 'booked', hblNo: 'MTHBL001', mblNo: 'HLCUANR261187401', overseasAgentName: 'Scheldt Freight Partners NV', shipperName: 'Schelde Chemie NV', originPortName: 'Antwerp', podName: 'Mundra' };
+
+test('C1: an arrival notice charge line works out amount, GST and total; a blank row is dropped', () => {
+  const l = anv.buildNoticeChargeLine({ description: 'THC-D', currency: 'INR', rate: 5000, quantity: 2, gstRate: 18 });
+  assert.equal(l.amountINR, 10000);
+  assert.equal(l.gstAmountINR, 1800);
+  assert.equal(l.totalINR, 11800);
+  const usd = anv.buildNoticeChargeLine({ description: 'Ocean freight', currency: 'USD', rate: 100, quantity: 1, roe: 84, gstRate: 0 });
+  assert.equal(usd.amountINR, 8400);
+  assert.equal(usd.gstAmountINR, 0);
+  const rows = anv.cleanNoticeCharges([{ description: 'DO fee', rate: 2500 }, { description: '', rate: 0 }, { description: 'Cleaning', rate: 0 }]);
+  assert.equal(rows.length, 1);
+  assert.equal(rows[0].description, 'DO fee');
+  assert.deepEqual(anv.sumNoticeCharges([l, rows[0]]), { amount: 12500, gst: 2250, total: 14750 });
+});
+
+test('C1: the charges the person edited are kept, even when they removed every row', () => {
+  const ctx: any = { shipments: [{ ...importJob, charges: [{ chargeName: 'THC-D', amount: 5000, rate: 1, amountInINR: 5000, billedTo: 'consignee', paymentTerm: 'Collect' }] }], hbls: [], mbls: [] };
+  const fresh = anv.enrichArrivalNotice({ hblNumber: 'MTHBL001' }, ctx);
+  assert.ok(fresh.charges.length >= 1, 'prefilled from the job charges');
+  const kept = anv.enrichArrivalNotice({ hblNumber: 'MTHBL001', chargesEdited: true, charges: [] }, ctx);
+  assert.equal(kept.charges.length, 0, 'removed rows stay removed');
+  const edited = anv.enrichArrivalNotice({ hblNumber: 'MTHBL001', chargesEdited: true, charges: [anv.buildNoticeChargeLine({ description: 'DO fee', rate: 1000 })] }, ctx);
+  assert.equal(edited.charges.length, 1);
+  assert.equal(edited.totalPayableINR, 1180);
+  const src = read('../components/common/PrintModal.tsx');
+  assert.match(src, /data-notice-charges-table/);
+  assert.match(src, /GRAND TOTAL PAYABLE/);
+  assert.match(src, /data-notice-upi-qr/);
+  assert.match(read('../pages/arrival-notices/ArrivalNoticePage.tsx'), /data-notice-charges/);
+});
+
+test('C2: import MBL shipper is the overseas agent and the consignee is the company; export is the other way round', () => {
+  const firm = { legalName: 'Test Freight Pvt Ltd', registeredAddress: 'Plot 1, Gandhidham', gstin: GUJ };
+  const imp = pfacts.mblParties({ shipperName: 'MAPSTESTING' , consigneeName: '-' }, importJob, { ...firm, legalName: 'MAPSTESTING' }, []);
+  assert.equal(imp.isImport, true);
+  assert.equal(imp.shipper.name, 'Scheldt Freight Partners NV', 'the own company is never the import shipper');
+  assert.equal(imp.consignee.name, 'MAPSTESTING');
+  assert.equal(imp.consignee.gstin, GUJ);
+  const exp = pfacts.mblParties({}, { id: 'J1', jobType: 'Export', agentName: 'Gulf Agents LLC' }, firm, []);
+  assert.equal(exp.isImport, false);
+  assert.equal(exp.shipper.name, 'Test Freight Pvt Ltd');
+  assert.equal(exp.consignee.name, 'Gulf Agents LLC');
+  const none = pfacts.mblParties({}, { id: 'J2', jobType: 'Export', agentName: '' }, firm, []);
+  assert.equal(none.consignee.name, '');
+  assert.ok(none.warnings.length > 0, 'a blank consignee warns on screen');
+  const placeholder = pfacts.mblParties({}, { id: 'J3', jobType: 'Export', agentName: 'Jebel Ali Destination Agent (United Arab Emirates)' }, firm, []);
+  assert.equal(placeholder.consignee.name, '', 'a placeholder agent is never printed');
+  const modal = read('../pages/mbl/RecordMblModal.tsx');
+  assert.equal((modal.match(/setBookingRef\(/g) || []).length, 1, 'our booking number is never copied into the carrier booking reference (only the typing box sets it)');
+  assert.match(modal, /data-mbl-parties/);
+});
+
+test('C3: an import MBL loads at the origin port; the same port twice is refused', () => {
+  assert.equal(iroute.isSamePort('Mundra', 'Mundra (INMUN)'), true);
+  assert.equal(iroute.isSamePort('INMUN', 'Mundra'), false, 'a bare code is not matched against a name');
+  assert.equal(iroute.isSamePort('INMUN', 'Mundra (INMUN)'), true);
+  assert.equal(iroute.isSamePort('Antwerp', 'Mundra'), false);
+  const r = iroute.resolveJobRoute({ jobType: 'Import', polName: 'Mundra', podName: 'Mundra', podCode: 'INMUN', originPortName: '' });
+  assert.notEqual(r.polName, 'Mundra', 'no Mundra -> Mundra on an import');
+  assert.equal(r.originMissing, true);
+  const ok = iroute.resolveJobRoute({ jobType: 'Import', originPortName: 'Antwerp', originPortCode: 'BEANR', podName: 'Mundra', podCode: 'INMUN' });
+  assert.equal(ok.polName, 'Antwerp');
+  assert.equal(ok.podName, 'Mundra');
+  assert.match(iroute.samePortMessage('Mundra'), /Mundra/);
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /samePortMessage/);
+  assert.match(ctx, /Same Port of Loading and Discharge/);
+  assert.match(read('../pages/mbl/RecordMblModal.tsx'), /samePortMessage/);
+});
+
+test('C4: a pasted vessel line is split into vessel, voyage and ETA; a placeholder agent is never stored', () => {
+  const line = { ...igml.blankIgmLine(), vesselName: 'MAERSK MC-KINNEY MOLLER V.650W - ETA MUNDRA 19-DEC-2026', agentOrigin: 'Overseas Agent (Verified Entry)', hblNumber: 'H1', consignee: 'Test Importer' };
+  const rec: any = igml.buildIgmRecordFromLine(line, { id: 'igm1', lineMatched: false });
+  assert.equal(rec.vesselName, 'MAERSK MC-KINNEY MOLLER');
+  assert.equal(rec.voyageNumber, '650W');
+  assert.equal(rec.eta, '19-Dec-2026');
+  assert.match(String(rec.etaDate), /2026-12-19/);
+  assert.equal(rec.agentOrigin, '');
+  const shown = igmh.cleanIgmRecordText({ vesselName: 'MAERSK MC-KINNEY MOLLER V.650W - ETA MUNDRA 19-DEC-2026', agentOrigin: 'Overseas Agent (Verified Entry)' });
+  assert.equal(shown.vesselName, 'MAERSK MC-KINNEY MOLLER');
+  assert.equal(shown.voyageNumber, '650W');
+  assert.equal(shown.agentOrigin, '');
+  assert.equal(shown.agentMissing, true);
+  const clean = igmh.cleanIgmRecordText({ vesselName: 'MSC JADE', voyageNumber: '439W', eta: '2026-12-20', agentOrigin: 'Scheldt Freight Partners NV' });
+  assert.equal(clean.vesselName, 'MSC JADE');
+  assert.equal(clean.voyageNumber, '439W');
+  assert.equal(clean.agentOrigin, 'Scheldt Freight Partners NV');
+  assert.equal(clean.agentMissing, false);
+  assert.equal(igmh.cleanIgmAgent('MUNDRA DESTINATION AGENT'), '' );
+  assert.match(read('../pages/manifests/ImportManifestPage.tsx'), /data-igm-agent-warning/);
+});
+
+test('C5: issuing a DO and marking it delivered moves the import job', () => {
+  const doIssued: any = { id: 'DO1', doNumber: 'MTDO1', blNumber: 'MTHBL001', status: 'Issued' };
+  const toIssued = ijs.reconcileImportJobStatus(importJob, [doIssued]);
+  assert.ok(toIssued);
+  assert.equal(toIssued!.status, 'destination_cfs');
+  assert.equal(toIssued!.statusLabel, 'DO Issued');
+  const afterIssue = { ...importJob, ...toIssued };
+  assert.equal(ijs.reconcileImportJobStatus(afterIssue, [doIssued]), null, 'nothing more to change');
+  const toDelivered = ijs.reconcileImportJobStatus(afterIssue, [{ ...doIssued, status: 'Delivered' }]);
+  assert.equal(toDelivered!.status, 'delivered');
+  assert.equal(ijs.reconcileImportJobStatus({ ...afterIssue, status: 'delivered' }, [doIssued]), null, 'a job never moves backwards');
+  assert.equal(ijs.reconcileImportJobStatus({ ...importJob, jobType: 'Export', direction: 'export' }, [doIssued]), null);
+  assert.equal(ijs.reconcileImportJobStatus(importJob, [{ ...doIssued, blNumber: 'OTHER' }]), null, 'another job DO is not used');
+  const byJobId = ijs.reconcileImportJobStatus(importJob, [{ id: 'DO2', doNumber: 'MTDO2', blNumber: 'X', shipmentId: 'J-IMP1', status: 'Issued' }]);
+  assert.equal(byJobId!.status, 'destination_cfs');
+  assert.match(read('../context/AppContext.tsx'), /reconcileImportJobStatus/);
+});
+
+test('C6: arrival notice, IGM, DO and EGM dates read DD-MMM-YYYY', () => {
+  assert.equal(anv.noticeDate('2026-12-15'), '15-Dec-2026');
+  assert.equal(anv.noticeDate('22-12-2026'), '22-Dec-2026');
+  assert.equal(anv.noticeDate('01-01-2027'), '01-Jan-2027');
+  assert.equal(sysclock.formatDateStandard('01-01-2027'), '01-Jan-2027');
+  assert.equal(anv.noticeDate(''), '');
+  assert.match(read('../pages/delivery-orders/DeliveryOrderPage.tsx'), /Valid Till: \{formatDateStandard\(doItem\.validTillDate\)/);
+  assert.match(read('../egm-filing/components/EgmManifestList.tsx'), /noticeDate\(filing\.sailedDate\)/);
+  assert.match(read('../egm-filing/components/EgmManifestList.tsx'), /noticeDate\(filing\.filingDeadline\)/);
+  assert.match(read('../components/common/PrintModal.tsx'), /noticeDate\(linkedIgmRecord\?\.lineIgmDate/);
+  assert.match(read('../pages/arrival-notices/ArrivalNoticePage.tsx'), /noticeDate\(liveIgm\?\.lineIgmDate/);
 });

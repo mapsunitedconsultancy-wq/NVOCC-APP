@@ -986,6 +986,11 @@ export interface Sailing {
 
 export interface ArrivalNoticeChargeItem {
   description: string;
+  /** C1: currency, rate and quantity of the editable Charges block (amount = rate x quantity x ROE) */
+  currency?: string;
+  rate?: number;
+  quantity?: number;
+  roe?: number;
   amountINR: number;
   gstRate: number;
   gstAmountINR: number;
@@ -1039,6 +1044,8 @@ export interface ArrivalNoticeRecord {
     grossWeightKg: number;
   }[];
   charges: ArrivalNoticeChargeItem[];
+  /** C1: true once the person edited the Charges block (an empty block then stays empty) */
+  chargesEdited?: boolean;
   totalPayableINR: number;
   upiPaymentLink?: string;
   customBodyClauses?: string[];

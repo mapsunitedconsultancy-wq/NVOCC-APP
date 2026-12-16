@@ -279,7 +279,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       shippingBillDate: shipment.shippingBillDate || leoDateVal.trim()
     });
     setLeoAlert(null);
-    showToast('success', 'LEO Recorded', `Let Export Order (${leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
+    showToast('success', 'LEO Recorded', `Let Export Order (${formatDateStandard(leoDateVal) || leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
   };
 
   const handleJobFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -601,7 +601,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {shipment.leoDate ? (
               <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                LEO Recorded ({shipment.leoDate}) {shipment.shippingBillNo ? `• SB #${shipment.shippingBillNo}` : ''}
+                LEO Recorded ({formatDateStandard(shipment.leoDate) || shipment.leoDate}) {shipment.shippingBillNo ? `• SB #${shipment.shippingBillNo}` : ''}
               </span>
             ) : (shipment.status === 'loaded' || shipment.status === 'on_vessel' || shipment.status === 'sailed' || shipment.status === 'transhipment' || shipment.status === 'discharged' || shipment.status === 'delivered') ? (
               <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">

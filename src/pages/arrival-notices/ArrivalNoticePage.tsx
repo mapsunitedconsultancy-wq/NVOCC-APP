@@ -8,7 +8,8 @@ import { formatINR } from '../../utils/formatters';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
-import { buildArrivalNoticeFromIgmLine, canMarkAcknowledged, enrichArrivalNotice, noticeDate, noticeRecipient } from '../../lib/arrivalNoticeView';
+import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, noticeDate, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
+import { buildUpiLink } from '../../components/common/UpiQr';
 import {
   Bell,
   Mail,
@@ -43,10 +44,7 @@ function addDaysFormatted(baseDateStr: string, days: number): string {
   if (!base) return 'On Arrival + Free Days';
   const next = new Date(base.getTime());
   next.setDate(next.getDate() + days);
-  const dd = String(next.getDate()).padStart(2, '0');
-  const mm = String(next.getMonth() + 1).padStart(2, '0');
-  const yyyy = next.getFullYear();
-  return `${dd}-${mm}-${yyyy}`;
+  return formatDocDate(next);
 }
 
 function getEtaAlertStatus(etaStr: string, status: ArrivalNoticeRecord['status']): 'CRITICAL_72H' | 'UPCOMING' | 'NORMAL' {
@@ -76,6 +74,7 @@ export const ArrivalNoticePage: React.FC = () => {
     firmDetails,
     parties,
     setActivePrintDoc,
+    addAuditLog,
     showToast
   } = useApp();
 
@@ -93,6 +92,9 @@ export const ArrivalNoticePage: React.FC = () => {
   const [editFreeExpiry, setEditFreeExpiry] = useState('');
   const [editCfs, setEditCfs] = useState('');
   const [editNotifyParty, setEditNotifyParty] = useState('');
+  // C1: the editable Charges block (charge head, currency, rate, quantity, GST %); amounts are worked out from these
+  type ChargeDraft = { description: string; currency: string; rate: string; quantity: string; roe: string; gstRate: string };
+  const [editCharges, setEditCharges] = useState<ChargeDraft[]>([]);
 
   // Quick dispatch recipient modal
   const [dispatchTarget, setDispatchTarget] = useState<{
@@ -189,27 +191,47 @@ export const ArrivalNoticePage: React.FC = () => {
     setEditFreeExpiry(an.freeDaysExpiryDate);
     setEditCfs(an.cfsName);
     setEditNotifyParty(an.notifyPartyName);
+    setEditCharges((an.charges || []).map(c => ({
+      description: c.description,
+      currency: c.currency || 'INR',
+      rate: String(c.rate ?? c.amountINR ?? ''),
+      quantity: String(c.quantity ?? 1),
+      roe: String(c.roe ?? 1),
+      gstRate: String(c.gstRate ?? 18),
+    })));
   };
+
+  const chargeDraftLines = editCharges.map(r => buildNoticeChargeLine({ ...r, rate: r.rate === '' ? 0 : r.rate }));
+  const chargeDraftTotals = sumNoticeCharges(cleanNoticeCharges(editCharges).map(l => l));
+  const setChargeField = (i: number, field: keyof ChargeDraft, value: string) =>
+    setEditCharges(prev => prev.map((r, idx) => (idx === i ? { ...r, [field]: value } : r)));
 
   const handleSaveNoticeEdits = () => {
     if (!editingNotice) return;
-    updateArrivalNotice(editingNotice.id, {
+    const lines = cleanNoticeCharges(editCharges);
+    const totals = sumNoticeCharges(lines);
+    const upiId = getPrimaryBankAccount(firmDetails)?.upiId;
+    const patch: Partial<ArrivalNoticeRecord> = {
       grantedFreeDays: editFreeDays,
       freeDaysExpiryDate: editFreeExpiry,
       cfsName: editCfs,
-      notifyPartyName: editNotifyParty.trim() || 'SAME AS CONSIGNEE'
-    });
+      notifyPartyName: editNotifyParty.trim() || 'SAME AS CONSIGNEE',
+      charges: lines,
+      chargesEdited: true,
+      totalPayableINR: totals.total,
+      // the payment link follows the grand total; a company without a UPI ID has none
+      upiPaymentLink: upiId && totals.total > 0 ? buildUpiLink(upiId, firmDetails.tradeName || firmDetails.legalName, { amount: totals.total, note: editingNotice.hblNumber }) : '',
+    };
+    updateArrivalNotice(editingNotice.id, patch);
+    const before = (editingNotice.charges || []).reduce((a, c) => a + (Number(c.totalINR) || 0), 0);
+    if (JSON.stringify(editingNotice.charges || []) !== JSON.stringify(lines)) {
+      addAuditLog('Edited Arrival Notice Charges', 'Arrival Notice', editingNotice.hblNumber, `${lines.length} charge line(s), grand total ${formatINR(totals.total)} (was ${formatINR(before)})`);
+    }
     if (selectedNotice?.id === editingNotice.id) {
-      setSelectedNotice({
-        ...editingNotice,
-        grantedFreeDays: editFreeDays,
-        freeDaysExpiryDate: editFreeExpiry,
-        cfsName: editCfs,
-        notifyPartyName: editNotifyParty.trim() || 'SAME AS CONSIGNEE'
-      });
+      setSelectedNotice({ ...editingNotice, ...patch } as ArrivalNoticeRecord);
     }
     setEditingNotice(null);
-    showToast('success', 'Arrival Notice Updated', `Saved free-day expiry & notify settings for ${editingNotice.hblNumber}.`);
+    showToast('success', 'Arrival Notice Updated', `Saved free-day expiry, notify and charges for ${editingNotice.hblNumber}.`);
   };
 
   const openDispatchModal = (notice: ArrivalNoticeRecord, channel: 'Email' | 'WhatsApp') => {
@@ -370,7 +392,7 @@ export const ArrivalNoticePage: React.FC = () => {
                       <span className="text-[10px] text-[#A8A299]">Notice: {formatDateStandard(an.noticeDate)}</span>
                       {resolvedIgmNo && (
                         <span className="text-[10px] text-[#A8A299] block">
-                          IGM: {resolvedIgmNo}{(liveIgm?.lineIgmDate || an.lineIgmDate) ? ` (${liveIgm?.lineIgmDate || an.lineIgmDate})` : ''}
+                          IGM: {resolvedIgmNo}{(liveIgm?.lineIgmDate || an.lineIgmDate) ? ` (${noticeDate(liveIgm?.lineIgmDate || an.lineIgmDate)})` : ''}
                         </span>
                       )}
                     </td>
@@ -442,7 +464,7 @@ export const ArrivalNoticePage: React.FC = () => {
                         <button
                           type="button"
                           onClick={() => openEditModal(an)}
-                          title="Edit Free Days / CFS / Notify"
+                          title="Edit Free Days / CFS / Notify / Charges"
                           className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] shrink-0"
                         >
                           <Edit3 className="w-3 h-3" />
@@ -614,8 +636,8 @@ export const ArrivalNoticePage: React.FC = () => {
       <Modal
         isOpen={Boolean(editingNotice)}
         onClose={() => setEditingNotice(null)}
-        title={`Edit Notice Terms — ${editingNotice?.hblNumber || ''}`}
-        maxWidth="lg"
+        title={`Edit Notice Terms & Charges — ${editingNotice?.hblNumber || ''}`}
+        maxWidth="4xl"
       >
         <div className="space-y-3 text-xs">
           <div>
@@ -662,6 +684,65 @@ export const ArrivalNoticePage: React.FC = () => {
               onChange={e => setEditCfs(e.target.value)}
               className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6]"
             />
+          </div>
+
+          {/* C1: Charges block. Prefilled from the import job's charges when it has them; add, edit or remove rows. */}
+          <div data-notice-charges className="space-y-2 pt-1">
+            <div className="flex items-center justify-between">
+              <label className="font-bold text-[#A8A299]">Charges payable at destination</label>
+              <button
+                type="button"
+                onClick={() => setEditCharges(prev => [...prev, { description: '', currency: 'INR', rate: '', quantity: '1', roe: '1', gstRate: '18' }])}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold"
+              >
+                <Plus className="w-3 h-3" /> <span>Add charge</span>
+              </button>
+            </div>
+            {editCharges.length === 0 ? (
+              <p className="text-[#A8A299]">No charges yet. Add a row for THC-D, DO fee, cleaning, documentation and so on; nothing is added for you.</p>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-[11px]">
+                  <thead className="text-[#A8A299] uppercase text-[10px]">
+                    <tr>
+                      <th className="py-1 pr-2">Charge head</th>
+                      <th className="py-1 pr-2">Currency</th>
+                      <th className="py-1 pr-2 text-right">Rate</th>
+                      <th className="py-1 pr-2 text-right">Qty</th>
+                      <th className="py-1 pr-2 text-right">ROE</th>
+                      <th className="py-1 pr-2 text-right">Amount (INR)</th>
+                      <th className="py-1 pr-2 text-right">GST %</th>
+                      <th className="py-1 pr-2 text-right">GST</th>
+                      <th className="py-1 pr-2 text-right">Total</th>
+                      <th className="py-1"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1C2D4A]">
+                    {editCharges.map((r, i) => (
+                      <tr key={i}>
+                        <td className="py-1 pr-2"><input type="text" value={r.description} onChange={e => setChargeField(i, 'description', e.target.value)} placeholder="e.g. THC-D" className="w-full min-w-[120px] rounded bg-[#16263F] border border-[#26395A] px-2 py-1 text-[#F4EFE6]" /></td>
+                        <td className="py-1 pr-2">
+                          <select value={r.currency} onChange={e => setChargeField(i, 'currency', e.target.value)} className="rounded bg-[#16263F] border border-[#26395A] px-1.5 py-1 text-[#F4EFE6]">
+                            {['INR', 'USD', 'EUR', 'AED'].map(c => <option key={c} value={c}>{c}</option>)}
+                          </select>
+                        </td>
+                        <td className="py-1 pr-2"><input type="number" min={0} value={r.rate} onFocus={e => e.target.select()} onChange={e => setChargeField(i, 'rate', e.target.value)} className="w-20 rounded bg-[#16263F] border border-[#26395A] px-2 py-1 text-right font-mono text-[#F4EFE6]" /></td>
+                        <td className="py-1 pr-2"><input type="number" min={0} value={r.quantity} onFocus={e => e.target.select()} onChange={e => setChargeField(i, 'quantity', e.target.value)} className="w-14 rounded bg-[#16263F] border border-[#26395A] px-2 py-1 text-right font-mono text-[#F4EFE6]" /></td>
+                        <td className="py-1 pr-2"><input type="number" min={0} value={r.currency === 'INR' ? '1' : r.roe} disabled={r.currency === 'INR'} onFocus={e => e.target.select()} onChange={e => setChargeField(i, 'roe', e.target.value)} className="w-16 rounded bg-[#16263F] border border-[#26395A] px-2 py-1 text-right font-mono text-[#F4EFE6] disabled:opacity-50" /></td>
+                        <td className="py-1 pr-2 text-right font-mono">{formatINR(chargeDraftLines[i].amountINR)}</td>
+                        <td className="py-1 pr-2"><input type="number" min={0} max={28} value={r.gstRate} onFocus={e => e.target.select()} onChange={e => setChargeField(i, 'gstRate', e.target.value)} className="w-14 rounded bg-[#16263F] border border-[#26395A] px-2 py-1 text-right font-mono text-[#F4EFE6]" /></td>
+                        <td className="py-1 pr-2 text-right font-mono">{formatINR(chargeDraftLines[i].gstAmountINR)}</td>
+                        <td className="py-1 pr-2 text-right font-mono font-bold">{formatINR(chargeDraftLines[i].totalINR)}</td>
+                        <td className="py-1 text-right"><button type="button" aria-label="Remove charge" onClick={() => setEditCharges(prev => prev.filter((_, idx) => idx !== i))} className="px-2 py-1 rounded bg-rose-950/60 border border-rose-800 text-rose-300 font-bold">×</button></td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="font-mono">
+                    <tr><td colSpan={5} className="pt-2 text-right text-[#A8A299]">Sub total</td><td className="pt-2 pr-2 text-right">{formatINR(chargeDraftTotals.amount)}</td><td></td><td className="pt-2 pr-2 text-right">{formatINR(chargeDraftTotals.gst)}</td><td className="pt-2 pr-2 text-right font-bold text-[#E88B2A]">{formatINR(chargeDraftTotals.total)}</td><td></td></tr>
+                  </tfoot>
+                </table>
+              </div>
+            )}
           </div>
 
           <div className="flex justify-end gap-2 pt-2">

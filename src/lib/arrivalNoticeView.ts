@@ -11,6 +11,7 @@
  *  - "Mark Acknowledged" is offered only after the notice was sent.
  */
 import { formatDocDate, parseManifestDate, parseVesselLine } from './manifestDocs';
+import { getDefaultFxRate } from './jobPnl';
 
 type Rec = Record<string, any>;
 
@@ -184,6 +185,12 @@ export function buildArrivalNoticeFromIgmLine(input: NoticeBuildInput): Rec {
 
 export interface NoticeChargeLine {
   description: string;
+  /** C1: the editable block has charge head, currency, rate, quantity, amount, GST %, GST amount and total */
+  currency?: string;
+  rate?: number;
+  quantity?: number;
+  /** exchange rate to INR for a foreign-currency line (1 for INR) */
+  roe?: number;
   amountINR: number;
   gstRate: number;
   gstAmountINR: number;
@@ -191,6 +198,23 @@ export interface NoticeChargeLine {
 }
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
+
+/** One line of the Charges block, worked out from what was typed: amount = rate x quantity (x ROE when not INR); GST on the INR amount. */
+export function buildNoticeChargeLine(input: { description: string; currency?: string; rate: number | string; quantity?: number | string; roe?: number | string; gstRate?: number | string }): NoticeChargeLine {
+  const currency = String(input.currency || 'INR').toUpperCase();
+  const rate = Number(input.rate) || 0;
+  const quantity = input.quantity === undefined || input.quantity === '' ? 1 : Number(input.quantity) || 0;
+  const roe = currency === 'INR' ? 1 : Number(input.roe) > 0 ? Number(input.roe) : getDefaultFxRate(currency);
+  const gstRate = Number(input.gstRate) >= 0 && String(input.gstRate ?? '') !== '' ? Number(input.gstRate) : 18;
+  const amountINR = r2(rate * quantity * roe);
+  const gstAmountINR = r2((amountINR * gstRate) / 100);
+  return { description: String(input.description || '').trim(), currency, rate, quantity, roe, amountINR, gstRate, gstAmountINR, totalINR: r2(amountINR + gstAmountINR) };
+}
+
+/** Lines with a charge head and an amount; a blank row is dropped. */
+export function cleanNoticeCharges(rows: Array<Parameters<typeof buildNoticeChargeLine>[0]>): NoticeChargeLine[] {
+  return (rows || []).filter(r => String(r.description || '').trim() && Number(r.rate) > 0).map(buildNoticeChargeLine);
+}
 
 /** The import job's charges the consignee pays at destination (THC-D, DO fee ...), each with its GST and total. */
 export function noticeChargeLines(
@@ -209,7 +233,16 @@ export function noticeChargeLines(
     const master = chargeMaster.find(m => (m.code && m.code === c.chargeCode) || (m.name && m.name.toLowerCase() === String(c.chargeName || '').toLowerCase()));
     const gstRate = master && Number.isFinite(Number(master.gstRate)) ? Number(master.gstRate) : 18;
     const gst = r2((amount * gstRate) / 100);
-    out.push({ description: String(c.chargeName || c.chargeCode || '').trim(), amountINR: amount, gstRate, gstAmountINR: gst, totalINR: r2(amount + gst) });
+    const currency = String(c.sellCurrency || c.currency || 'INR').toUpperCase();
+    const unitRate = Number(c.sellRate ?? c.amount) || 0;
+    out.push({
+      description: String(c.chargeName || c.chargeCode || '').trim(),
+      currency,
+      rate: unitRate,
+      quantity: 1,
+      roe: currency === 'INR' ? 1 : Number(c.rate) > 0 ? Number(c.rate) : getDefaultFxRate(currency),
+      amountINR: amount, gstRate, gstAmountINR: gst, totalINR: r2(amount + gst),
+    });
   }
   return out;
 }
@@ -264,7 +297,8 @@ export function enrichArrivalNotice(
   const own = realContainerRows(notice.containers);
   const containers = own.length > 1 ? own : realContainerRows(hblBoxes).length > own.length ? realContainerRows(hblBoxes) : own.length > 0 ? own : realContainerRows(jobBoxes);
 
-  const lines = Array.isArray(notice.charges) && notice.charges.length > 0 ? (notice.charges as NoticeChargeLine[]) : noticeChargeLines(job, ctx.chargeMaster);
+  // C1: once the person has edited the Charges block, their rows are used as they are (even an empty block)
+  const lines = notice.chargesEdited === true || (Array.isArray(notice.charges) && notice.charges.length > 0) ? ((notice.charges || []) as NoticeChargeLine[]) : noticeChargeLines(job, ctx.chargeMaster);
   const totals = sumNoticeCharges(lines);
   const hs = Array.isArray(notice.hsCodes) && notice.hsCodes.length > 0 ? notice.hsCodes : (Array.isArray(hbl?.hsCodes) && hbl.hsCodes.length > 0 ? hbl.hsCodes : (hbl?.hsCode ? [hbl.hsCode] : Array.isArray(job?.hsCodes) ? job.hsCodes : job?.hsCode ? [job.hsCode] : []));
 
@@ -286,6 +320,6 @@ export function enrichArrivalNotice(
     freeDaysExpiryDate: expiry,
     containers,
     charges: lines,
-    totalPayableINR: lines.length > 0 ? totals.total : Number(notice.totalPayableINR) || 0,
+    totalPayableINR: lines.length > 0 || notice.chargesEdited === true ? totals.total : Number(notice.totalPayableINR) || 0,
   };
 }
