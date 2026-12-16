@@ -589,7 +589,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           id: 'ev-init',
           timestamp: formatSystemTimestamp(),
           title: 'Booking Confirmed with Carrier',
-          location: 'Gandhidham Head Office',
+          // Round 11c fix 2 (Part 3.7): read the company's own office address instead of a fixed city.
+          location: (firmDetails?.registeredAddress?.split(',').map(s => s.trim()).filter(Boolean).slice(-2, -1)[0] || 'Head Office'),
           description: `Booking confirmed with ${carrier.name} on ${vesselName} ${voyageNumber}`,
           category: 'booking',
           source: 'MANUAL',

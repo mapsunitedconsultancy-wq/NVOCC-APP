@@ -216,6 +216,15 @@ export const SailingHubPage: React.FC = () => {
       </div>
 
       {/* Sailings Cards */}
+      {/* Round 11c fix 2 (Part 3.6): show a clean empty state when no sailings are saved. */}
+      {filteredSailings.length === 0 && (
+        <div className="p-10 rounded-xl bg-[#0F1D33] border border-dashed border-[#26395A] text-center">
+          <p className="text-sm text-[#F4EFE6] font-semibold">No sailings yet</p>
+          <p className="text-xs text-[#A8A299] mt-1 font-mono">
+            Save a vessel sailing from the form above to see it appear here.
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
         {filteredSailings.map(s => {
           const val = checkVoyage(

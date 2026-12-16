@@ -2035,15 +2035,23 @@ export const QuotationPipelinePage: React.FC = () => {
                   <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A] block">
                     Recent Quotes for {customerName || 'Shipper'}
                   </span>
-                  {salesQuotations
-                    .filter(q => q.customerName.toLowerCase().includes((customerName || '').toLowerCase()))
-                    .slice(0, 5)
-                    .map(q => (
+                  {/* Round 11c fix 2 (Part 3.3): stay empty until a shipper is picked. */}
+                  {!customerName?.trim() ? (
+                    <p className="text-[11px] text-[#6E6A64]">Pick a shipper to see their recent quotes.</p>
+                  ) : (() => {
+                    const matches = salesQuotations.filter(
+                      q => q.customerName.toLowerCase().includes(customerName.toLowerCase())
+                    ).slice(0, 5);
+                    if (matches.length === 0) {
+                      return <p className="text-[11px] text-[#6E6A64]">No quotes yet for this shipper.</p>;
+                    }
+                    return matches.map(q => (
                       <div key={q.id} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex justify-between">
                         <span className="font-mono text-[#E88B2A]">{q.quoteNumber}</span>
                         <span className="font-mono text-[#F4EFE6]">${q.offeredRateUSD} ({q.stage})</span>
                       </div>
-                    ))}
+                    ));
+                  })()}
                 </div>
               </div>
             </div>
