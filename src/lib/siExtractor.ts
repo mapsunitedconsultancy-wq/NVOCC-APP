@@ -1,4 +1,5 @@
 import { validateContainerLoadCapacity, validateContainerNo } from './iso6346';
+import { findPort, portLabel } from './portList';
 
 /**
  * Deterministic Source-Only Shipping Instruction & Manifest Extractor (Group 5e: SI1, IGM2)
@@ -76,6 +77,21 @@ const SI_LABELS =
 const SI_VALUE_END = `(?=\\s*(?:[|;\\r\\n]|\\s(?:${SI_LABELS})(?![A-Za-z])\\s*[:\\-]\\s)|\\s*$)`;
 function labelRegex(labelAlt: string): RegExp {
   return new RegExp(`\\b(?:${labelAlt})(?![A-Za-z])\\s*[:\\-]\\s*(.+?)${SI_VALUE_END}`, 'i');
+}
+
+/**
+ * F1: plain labelled text with no colon, e.g. "Vessel MAERSK KUTCH 652W, POL Mundra, POD Jebel Ali, HS 39021000".
+ * The value runs to the next comma, semicolon, line end or label. Used only when the colon form found nothing.
+ */
+function looseLabelRegex(labelAlt: string): RegExp {
+  return new RegExp(`\\b(?:${labelAlt})(?![A-Za-z])\\s+(?!(?:${SI_LABELS})(?![A-Za-z]))(.+?)(?=\\s*[,;|\\r\\n]|\\s(?:${SI_LABELS})(?![A-Za-z])\\s|\\s*$)`, 'i');
+}
+
+/** A port written in the text matched to the app's port list: "Mundra" -> "Mundra (INMUN)". Unknown names stay as typed. */
+function matchPortField(f: ExtractedFieldProvenance<string>): ExtractedFieldProvenance<string> {
+  if (!f.value) return f;
+  const hit = findPort(f.value);
+  return hit ? { ...f, value: portLabel(hit) } : f;
 }
 
 const SI_PACKAGE_UNITS = 'Boxes|Cartons|Bags|Jumbo Bags|Bulk Bags?|Pallets|Drums|Bundles|Packages|Pkgs|Pieces|Pcs|Rolls|Crates|Cases|Barrels|Sacks|Bales|Coils|Reels';
@@ -167,11 +183,22 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
   const shipperIec = extractIdentifier(shipperRaw.sourceSpan || raw, IEC_PATTERN, 92);
   const consigneeName = pickLine(raw, labelRegex('consignee|buyer'), 95);
   const notifyParty = pickLine(raw, labelRegex('notify(?:\\s*party)?'), 94);
-  const pol = pickLine(raw, labelRegex('port\\s*of\\s*loading|loading\\s*port|pol'), 97);
-  const pod = pickLine(raw, labelRegex('port\\s*of\\s*discharge|discharge\\s*port|discharge|pod|destination'), 96);
+  const POL_LABELS = 'port\\s*of\\s*loading|loading\\s*port|pol';
+  const POD_LABELS = 'port\\s*of\\s*discharge|discharge\\s*port|discharge|pod|destination';
+  const pol = matchPortField(pickLine(raw, labelRegex(POL_LABELS), 97).value ? pickLine(raw, labelRegex(POL_LABELS), 97) : pickLine(raw, looseLabelRegex(POL_LABELS), 92));
+  const pod = matchPortField(pickLine(raw, labelRegex(POD_LABELS), 96).value ? pickLine(raw, labelRegex(POD_LABELS), 96) : pickLine(raw, looseLabelRegex(POD_LABELS), 92));
   const cargoDescription = pickLine(raw, labelRegex('commodity|cargo(?:\\s*description)?|goods|description'), 95);
-  const hsCode = pickLine(raw, /\b(?:hs\s*code|hsn|itc[-\s]*hs)\s*[:\-]?\s*(\d{4,8})/i, 99);
-  const vesselVoyage = pickLine(raw, labelRegex('vessel\\s*(?:\\/?\\s*voy(?:age)?)?|vsl\\s*\\/?\\s*voy'), 93);
+  const hsCode = pickLine(raw, /\b(?:hs(?:\s*code)?|hsn|itc[-\s]*hs)\s*[:\-]?\s*(\d{4,8})/i, 99);
+  const VESSEL_LABELS = 'vessel\\s*(?:\\/?\\s*voy(?:age)?)?|vsl\\s*\\/?\\s*voy';
+  const vesselColon = pickLine(raw, labelRegex(VESSEL_LABELS), 93);
+  const vesselRaw = vesselColon.value ? vesselColon : pickLine(raw, looseLabelRegex(VESSEL_LABELS), 90);
+  // "MAERSK KUTCH 652W" -> "MAERSK KUTCH / 652W" (a last word with a digit is the voyage)
+  const vesselVoyage = (() => {
+    const v = vesselRaw.value;
+    const m = /^(.*\S)\s+(?!\/)([A-Z]{0,3}\d[A-Z0-9-]{1,7})$/i.exec(v);
+    if (!v || /\//.test(v) || /\b(?:voy|voyage|v\.)/i.test(v) || !m) return vesselRaw;
+    return { ...vesselRaw, value: `${m[1]} / ${m[2].toUpperCase()}` };
+  })();
 
   // Equipment summary e.g. "10 x 20' Dry Containers", "2x20GP", "1x40HC"
   let equipmentSummary = pickLine(raw, labelRegex('quantity|equipment|cntr\\s*qty'), 94);
@@ -219,11 +246,24 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
   // Extract explicit ISO container numbers without duplicating identical numbers
   const rawCntrs = Array.from(new Set(raw.toUpperCase().match(/\b[A-Z]{4}\d{7}\b/g) || []));
   const statedType = statedEquipmentType(equipmentSummary.value || raw);
+  const sealFor = (code: string): string => {
+    // "MSKU1234567 / MH123456", "MSKU1234567 seal MH123456" or "MSKU1234567, seal no: MH123456" on the container's line
+    const line = raw.split(/\r?\n/).find(l => l.toUpperCase().includes(code)) || '';
+    const after = line.slice(line.toUpperCase().indexOf(code) + code.length);
+    const m = /^\s*(?:[,;]\s*)?(?:\/|-|seal(?:\s*(?:no|#))?\s*[:\-]?)\s*([A-Z0-9-]{4,})/i.exec(after);
+    if (m && !/^[A-Z]{4}\d{7}$/i.test(m[1])) return m[1].toUpperCase();
+    // a single seal named once in the text, for a single container
+    if (rawCntrs.length === 1) {
+      const one = /\bseals?(?:\s*(?:no|#))?\s*[:\-]?\s*([A-Z0-9-]{4,})/i.exec(raw);
+      if (one) return one[1].toUpperCase();
+    }
+    return '';
+  };
   const containers = rawCntrs.map(code => {
     const iso = validateContainerNo(code);
     return {
       containerNumber: code,
-      sealNumber: '',
+      sealNumber: sealFor(code),
       // Never assumed: a size is shown only when the text states it
       sizeType: statedType,
       isoValid: iso.valid,
@@ -246,8 +286,10 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
     equipmentSummary.value ? equipmentSummary : { confidence: containers.length > 0 ? 95 : 0 },
     hsCode,
   ];
-  const sumConf = trackedFields.reduce((acc, f) => acc + f.confidence, 0);
-  const overallConfidence = Math.round(sumConf / trackedFields.length);
+  // F1: the confidence is the share of the SI fields that were found (each found field counts its own confidence)
+  const searched = [...trackedFields, vesselVoyage, packageCount];
+  const sumConf = searched.reduce((acc, f) => acc + f.confidence, 0);
+  const overallConfidence = Math.round(sumConf / searched.length);
 
   const inferredEqType = statedType;
   const capRes = inferredEqType

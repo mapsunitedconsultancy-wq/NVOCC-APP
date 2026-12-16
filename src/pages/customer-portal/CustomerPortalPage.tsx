@@ -1,4 +1,4 @@
-import { portalCustomerName } from '../../lib/portalIdentity';
+import { portalCustomerName, portalViewAsParties } from '../../lib/portalIdentity';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -18,15 +18,26 @@ export const CustomerPortalPage: React.FC = () => {
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
-  const customerName = portalCustomerName({
+  // F2: a Super Admin can preview the portal as any party that has at least one job (read-only)
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const [viewAsName, setViewAsName] = useState('');
+  const ownName = portalCustomerName({
     isNewCompany: isNewTenantWorkspace(),
     demoName: 'Krishna Ceramics',
     userName: currentUser?.name,
     userRole: currentUser?.role,
     companyName: firmDetails?.tradeName || firmDetails?.legalName,
   }).trim();
+  const viewAsOptions = isSuperAdmin ? portalViewAsParties(parties as any[], shipments as any[]) : [];
+  const readOnlyPreview = isSuperAdmin && Boolean(viewAsName);
+  const customerName = readOnlyPreview ? viewAsName : ownName;
   const sameName = (a?: string) => Boolean(customerName) && (a || '').toLowerCase().includes(customerName.toLowerCase());
   const customerParty = parties.find(p => !p.deleted_at && p.name.toLowerCase() === customerName.toLowerCase());
+  // the company's own profile line (address and GSTIN) when the portal is the company's own and the party has no details
+  const profileName = String(firmDetails?.tradeName || firmDetails?.legalName || '').trim();
+  const companyProfileLine = profileName && !readOnlyPreview
+    ? [firmDetails?.registeredAddress, firmDetails?.gstin ? `GSTIN: ${firmDetails.gstin}` : ''].map(x => String(x || '').trim()).filter(Boolean).join(' • ') || profileName
+    : '';
   const customerShipments = shipments.filter(s => sameName(s.shipperName));
   const customerInvoices = invoices.filter(i => sameName(i.billToPartyName));
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
@@ -141,18 +152,33 @@ export const CustomerPortalPage: React.FC = () => {
             {customerName ? `${customerName} Export Desk` : 'Export Desk'}
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            {[customerParty?.address || (isNewTenantWorkspace() ? '' : 'Lalpar Ceramic Zone, Morbi, Gujarat'), (customerParty?.gstin || (isNewTenantWorkspace() ? '' : '24AAKCK4521P1Z7')) ? `GSTIN: ${customerParty?.gstin || '24AAKCK4521P1Z7'}` : ''].filter(Boolean).join(' • ') || 'Company details not added yet'}
+            {[customerParty?.address || (isNewTenantWorkspace() ? '' : 'Lalpar Ceramic Zone, Morbi, Gujarat'), (customerParty?.gstin || (isNewTenantWorkspace() ? '' : '24AAKCK4521P1Z7')) ? `GSTIN: ${customerParty?.gstin || '24AAKCK4521P1Z7'}` : ''].filter(Boolean).join(' • ') || companyProfileLine || 'Company details not added yet'}
           </p>
+          {isSuperAdmin && (
+            <div className="mt-2 flex items-center gap-2">
+              <label htmlFor="portal-view-as" className="text-[10px] font-bold uppercase text-[#A8A299]">View as customer</label>
+              <select
+                id="portal-view-as"
+                value={viewAsName}
+                onChange={e => setViewAsName(e.target.value)}
+                className="bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
+              >
+                <option value="">My own portal</option>
+                {viewAsOptions.map(n => <option key={n} value={n}>{n}</option>)}
+              </select>
+              {readOnlyPreview && <span className="text-[10px] text-amber-300">Preview only — nothing here can be changed</span>}
+            </div>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
-          <button
+          {!readOnlyPreview && <button
             onClick={() => setShowSiForm(true)}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold transition-all shadow-md shadow-[#E88B2A]/20 cursor-pointer"
           >
             <FileText className="w-4 h-4 stroke-[2.5]" />
             Submit SI
-          </button>
+          </button>}
           {hasRealWhatsapp && (
             <a
               href={waHref}
@@ -310,7 +336,7 @@ export const CustomerPortalPage: React.FC = () => {
                     >
                       PDF
                     </button>
-                    {inv.balanceDue > 0 && hasRealUpi && (
+                    {inv.balanceDue > 0 && hasRealUpi && !readOnlyPreview && (
                       <button
                         type="button"
                         onClick={() => setUpiPayInvoice(inv)}
@@ -335,7 +361,7 @@ export const CustomerPortalPage: React.FC = () => {
             </span>
           </div>
 
-          <form onSubmit={handlePortalDocUpload} className="space-y-2.5">
+          {readOnlyPreview ? null : <form onSubmit={handlePortalDocUpload} className="space-y-2.5">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <select
                 value={uploadShipmentId}
@@ -382,7 +408,7 @@ export const CustomerPortalPage: React.FC = () => {
             >
               <Upload className="w-3.5 h-3.5" /> Upload Document to Operations Desk
             </button>
-          </form>
+          </form>}
 
           <div className="space-y-1.5 max-h-[120px] overflow-y-auto pt-1 border-t border-[#1C2D4A]">
             {customerDocuments.map(doc => (

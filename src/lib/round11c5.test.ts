@@ -445,3 +445,55 @@ test('E7: DO autofill drops quote marks, uses DD-MMM-YYYY and fills the MBL numb
   assert.equal(doModal.linkedMblNumber({ id: 'J1', mblNo: '' }, [{ shipmentId: 'J1', mblNumber: 'HLCU123' }], []), 'HLCU123');
   assert.equal(doModal.linkedMblNumber({ id: 'J1', mblNo: 'MB1' }, [{ shipmentId: 'J1', mblNumber: 'HLCU123' }], []), 'MB1');
 });
+
+// ───────────────────────────── Part F ─────────────────────────────
+const si = await import('./siExtractor.ts');
+const hon = await import('./commHonesty.ts');
+const portal = await import('./portalIdentity.ts');
+
+test('F1: plain labelled SI text gives POL, POD, vessel, HS, container, seal, packages and weight', () => {
+  const r = si.extractShippingInstructionFromText('Shipper: Maps Exports\nConsignee: Gulf Trading LLC\nVessel MAERSK KUTCH 652W, POL Mundra, POD Jebel Ali, Commodity: Acrylic Resin, HS 39021000\n1 x 20GP MSKU1234565 / MH123456, 80 Drums, Gross Wt 18,500 KG');
+  assert.equal(r.fields.pol.value, 'Mundra (INMUN)');
+  assert.equal(r.fields.pod.value, 'Jebel Ali (AEJEA)');
+  assert.equal(r.fields.vesselVoyage.value, 'MAERSK KUTCH / 652W');
+  assert.equal(r.fields.hsCode.value, '39021000');
+  assert.equal(r.fields.packageCount.value, '80 DRUMS');
+  assert.equal(r.fields.grossWeightKg.value, 18500);
+  assert.equal(r.containers[0].containerNumber, 'MSKU1234565');
+  assert.equal(r.containers[0].sealNumber, 'MH123456');
+  assert.ok(r.overallConfidence >= 80);
+  const none = si.extractShippingInstructionFromText('please ship the goods asap');
+  assert.equal(none.fields.pol.value, '');
+  assert.equal(none.overallConfidence, 0);
+});
+
+test('F2: a Super Admin can preview the portal as a party that has at least one job; it is read-only', () => {
+  const names = portal.portalViewAsParties(
+    [{ name: 'Schelde Chemie NV' }, { name: 'Unused Party' }, { name: 'Gone Ltd', deleted_at: 'x' }],
+    [{ shipperName: 'schelde chemie nv' }, { shipperName: 'Gone Ltd' }]
+  );
+  assert.deepEqual(names, ['Schelde Chemie NV']);
+  const page = read('../pages/customer-portal/CustomerPortalPage.tsx');
+  assert.ok(page.includes('View as customer') && page.includes('readOnlyPreview') && page.includes('companyProfileLine'));
+});
+
+test('F3: with no gateway a message reads Not sent (simulation), the job tab says Not connected, and test text is hidden', () => {
+  assert.equal(hon.commStatusLabel('Sent'), 'Not sent (simulation)');
+  assert.equal(hon.commStatusLabel('Failed'), 'Failed');
+  assert.equal(hon.commGatewayLabel(), 'Gateway: Not connected');
+  assert.equal(hon.cleanCommBody('Settlement received (Ref: SWIFT-TEST-MT0004) thanks'), 'Settlement received thanks');
+  assert.ok(!read('../pages/shipments/ShipmentDetailPage.tsx').includes('Gateway: Connected'));
+  assert.ok(read('../context/AppContext.tsx').includes("status: msg.status === 'Failed' ? 'Failed' : 'Not sent'"));
+});
+
+test('F4: the Document Vault no longer shows the dead scanned-invoice button', () => {
+  assert.ok(!read('../pages/documents/DocumentVaultPage.tsx').includes('Create Shipment from Scanned Invoice'));
+});
+
+test('F5: a received wire is a credit; the statement prints only ledger rows', () => {
+  const acc = read('../pages/accounting/AgentAccountingPage.tsx');
+  assert.ok(acc.includes("type: 'Credit',\n      description: `SWIFT Wire Settlement"));
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.ok(!pm.includes('HBL-240342-01') && !pm.includes('Profit Share Split Mundra-Hamburg'));
+  assert.ok(pm.includes('No ledger entries for this agent yet.'));
+});

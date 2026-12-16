@@ -679,8 +679,8 @@ test('C7: one-line SI text puts each value in its own field (shipper, consignee,
   const f = one.fields;
   assert.equal(f.shipperName.value, 'ABC Exports Pvt Ltd');
   assert.equal(f.consigneeName.value, 'XYZ Trading LLC');
-  assert.equal(f.pol.value, 'Mundra');
-  assert.equal(f.pod.value, 'Jebel Ali');
+  assert.equal(f.pol.value, 'Mundra (INMUN)');
+  assert.equal(f.pod.value, 'Jebel Ali (AEJEA)');
   assert.equal(f.cargoDescription.value, 'Ceramic Tiles');
   assert.equal(f.hsCode.value, '69072100');
   assert.equal(f.grossWeightKg.value, 24500);

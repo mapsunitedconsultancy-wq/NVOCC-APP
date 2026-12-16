@@ -56,6 +56,7 @@ import { PortSelect } from '../../components/common/PortSelect';
 import { Modal } from '../../components/common/Modal';
 import type { PortEntry } from '../../lib/portList';
 import jsPDF from 'jspdf';
+import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
 
 interface ShipmentDetailProps {
   shipmentId: string;
@@ -1711,7 +1712,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span className="font-bold text-sm text-[#F4EFE6]">
               WhatsApp & Email Dispatch Log for {shipment.id}
             </span>
-            <span className="text-[10px] text-emerald-400 font-mono">Gateway: Connected</span>
+            <span className="text-[10px] text-amber-300 font-mono">{commGatewayLabel()}</span>
           </div>
 
           <div className="space-y-3">
@@ -1726,7 +1727,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     </span>
                     <span className="text-[10px] font-mono text-[#A8A299]">{msg.timestamp}</span>
                   </div>
-                  <p className="text-zinc-200">{msg.body}</p>
+                  <p className="text-zinc-200">{cleanCommBody(msg.body)}</p>
+                  <p className="text-[10px] font-bold uppercase text-amber-300">{commStatusLabel(msg.status)}</p>
                 </div>
               ))
             )}

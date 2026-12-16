@@ -57,7 +57,8 @@ export const AgentAccountingPage: React.FC = () => {
       id: 'tx-' + Date.now(),
       agentId: agent.id,
       date: formatDateStandard(getToday()),
-      type: 'Debit',
+      // F5: money received from the agent reduces what the agent owes, so it is booked on the credit side
+      type: 'Credit',
       description: `SWIFT Wire Settlement (Ref: ${swiftRef})`,
       shipmentId: 'SETTLEMENT-SWIFT',
       hblNo: 'DIRECT-WIRE',

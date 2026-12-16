@@ -3536,13 +3536,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const sendMessage = (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => {
     const timestamp = formatSystemTimestamp();
+    // F3: no WhatsApp / e-mail gateway is connected, so a message is saved as a draft and is never reported as sent
     const newMsg: CommunicationMessage = {
       ...msg,
+      status: msg.status === 'Failed' ? 'Failed' : 'Not sent',
       id: 'msg-' + Date.now(),
       timestamp
     };
     setCommunications(prev => [newMsg, ...prev]);
-    showToast('success', `${msg.channel} Message Sent`, `Dispatched to ${msg.recipient}`);
+    showToast('info', `${msg.channel} message saved (not sent)`, `No gateway is connected. Kept as a draft for ${msg.recipient}.`);
   };
 
   // ══════════════════════════════════════════════════════════════════════════

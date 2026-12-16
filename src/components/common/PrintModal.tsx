@@ -3413,22 +3413,19 @@ export const PrintModal: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 font-mono">
-                    <tr>
-                      <td className="p-1.5 font-sans">{formatDateStandard(addDays(getSystemDate(), -2)).replace(/-/g, ' ')}</td>
-                      <td className="p-1.5 font-sans">Destination THC & DO Fee</td>
-                      <td className="p-1.5">HBL-240342-01</td>
-                      <td className="p-1.5 text-right font-bold text-rose-700">140.00</td>
-                      <td className="p-1.5 text-right">-</td>
-                      <td className="p-1.5 text-center font-sans text-emerald-700 font-bold">Matched</td>
-                    </tr>
-                    <tr>
-                      <td className="p-1.5 font-sans">{formatDateStandard(addDays(getSystemDate(), -6)).replace(/-/g, ' ')}</td>
-                      <td className="p-1.5 font-sans">Profit Share Split Mundra-Hamburg</td>
-                      <td className="p-1.5">HBL-240310-01</td>
-                      <td className="p-1.5 text-right">-</td>
-                      <td className="p-1.5 text-right font-bold text-emerald-700">350.00</td>
-                      <td className="p-1.5 text-center font-sans text-emerald-700 font-bold">Matched</td>
-                    </tr>
+                    {(Array.isArray(data.transactions) ? data.transactions : []).map((tx: any) => (
+                      <tr key={tx.id}>
+                        <td className="p-1.5 font-sans">{tx.date || '—'}</td>
+                        <td className="p-1.5 font-sans">{tx.description || '—'}</td>
+                        <td className="p-1.5">{tx.hblNo || '—'}</td>
+                        <td className="p-1.5 text-right font-bold text-rose-700">{tx.type === 'Debit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-right font-bold text-emerald-700">{tx.type === 'Credit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-center font-sans font-bold">{tx.status || '—'}</td>
+                      </tr>
+                    ))}
+                    {(!Array.isArray(data.transactions) || data.transactions.length === 0) && (
+                      <tr><td colSpan={6} className="p-3 text-center font-sans text-zinc-500">No ledger entries for this agent yet.</td></tr>
+                    )}
                   </tbody>
                 </table>
               </div>
