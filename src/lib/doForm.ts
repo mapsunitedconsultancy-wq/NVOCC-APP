@@ -161,7 +161,7 @@ export interface DoPrintView {
   depositText: string;
 }
 
-const inr = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
+const inr = (n: number) => `₹ ${Math.round(n).toLocaleString('en-IN')}`;
 
 export function buildDoPrintView(data: any): DoPrintView {
   const d = data || {};

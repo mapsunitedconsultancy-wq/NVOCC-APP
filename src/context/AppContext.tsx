@@ -2075,7 +2075,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Invalid Container ISO 6346', iso.message);
       return;
     }
-    const dup = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
+    const dup = findActiveContainerConflicts(cleanNo, containerData.shipmentId, shipments, mbls);
     if (dup.hasConflict) {
       showToast('error', 'Duplicate Active Container', dup.message);
       return;

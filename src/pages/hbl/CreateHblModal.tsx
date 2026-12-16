@@ -1,3 +1,4 @@
+import { enteredNetWeight } from '../../lib/printFacts';
 import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
 import React, { useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -128,10 +129,10 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
           packageCount: Math.round((shipment.packagesCount || demoSample(450, 0)) / shipment.containers.length),
           packageDescription: (shipment.packageType || demoSample('WOODEN CRATES', '')).toUpperCase(),
           grossWeightKg: gross,
-          // Net weight and volume come from the job; never worked out as a share of gross or of the box size
-          netWeightKg: Number(c.cargoWeight) > 0 ? Number(c.cargoWeight) : (Number(shipment.netWeight) > 0 ? Math.round(Number(shipment.netWeight) / shipment.containers.length) : 0),
+          // Net weight is shown only when it was entered; never worked out as a share of gross or of the box size
+          netWeightKg: enteredNetWeight(shipment.grossWeight, shipment.netWeight) > 0 ? Math.round(enteredNetWeight(shipment.grossWeight, shipment.netWeight) / shipment.containers.length) : 0,
           volumeCbm: Number(shipment.volumeCbm) > 0 ? Number((Number(shipment.volumeCbm) / shipment.containers.length).toFixed(1)) : demoSample(58.4, 0),
-          vgmKg: gross + spec.tareKg,
+          vgmKg: 0,
           vgmMethod: 'Method 1'
         };
       });
@@ -272,9 +273,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               packageCount: Math.round((selected.packagesCount || demoSample(450, 0)) / selected.containers.length),
               packageDescription: (selected.packageType || 'PACKAGES').toUpperCase(),
               grossWeightKg: gross,
-              netWeightKg: Number(c.cargoWeight) > 0 ? Number(c.cargoWeight) : (Number(selected.netWeight) > 0 ? Math.round(Number(selected.netWeight) / selected.containers.length) : 0),
+              netWeightKg: enteredNetWeight(selected.grossWeight, selected.netWeight) > 0 ? Math.round(enteredNetWeight(selected.grossWeight, selected.netWeight) / selected.containers.length) : 0,
               volumeCbm: Number((selected.volumeCbm / selected.containers.length).toFixed(1)) || demoSample(50, 0),
-              vgmKg: gross + spec.tareKg,
+              vgmKg: 0,
               vgmMethod: 'Method 1'
             };
           })
@@ -328,7 +329,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
         }
         const gross = Number(merged.grossWeightKg) || 0;
         const tare = Number(merged.tareKg) || getEquipmentSpec(merged.containerType).tareKg;
-        merged.vgmKg = gross + tare;
+        merged.vgmKg = 0; // the VGM comes from the VGM record, never worked out here
         return merged;
       })
     );
@@ -477,10 +478,10 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       mblNumber: parentMblNumber,
       shipperName: shipperName.toUpperCase(),
       shipperAddress,
-      consigneeText: consigneeText || 'TO ORDER OF SHIPPER',
-      notifyPartyText: notifyParty || 'SAME AS CONSIGNEE',
+      consigneeText: consigneeText.trim(),
+      notifyPartyText: notifyParty.trim(),
       deliveryContact: deliveryAgentText,
-      preCarriageBy: shipment?.preCarriageBy || (shipment?.modeOfTransport?.includes('Rail') ? 'Rail Transport / ICD' : 'Road Transport / Factory Stuffing'),
+      preCarriageBy: shipment?.preCarriageBy || '',
       placeOfReceipt,
       oceanVessel: vesselName.toUpperCase(),
       voyageNo: voyageNumber.toUpperCase(),
@@ -491,9 +492,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       fpodCode: fpodCode.toUpperCase(),
       fpodName: sanitizedFpod || resolvedDeliveryPlace,
       placeOfDelivery: resolvedDeliveryPlace,
-      marksAndNumbers: marksAndNumbers || 'AS PER INVOICE',
+      marksAndNumbers: marksAndNumbers.trim(),
       containerAndSeals: hblContainers
-        .map(c => `${c.containerNumber} (${c.containerType}) / Seal: ${c.sealNumber} | VGM: ${(c.vgmKg || 0).toLocaleString()} KG`)
+        .map(c => `${c.containerNumber} (${c.containerType}) / Seal: ${c.sealNumber}`)
         .join('\n'),
       packageCountAndType: `${totalPackages} ${hblContainers[0]?.packageDescription || 'PACKAGES'}`,
       cargoDescription: cargoDescription.toUpperCase(),

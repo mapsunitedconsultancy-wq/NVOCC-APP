@@ -8,6 +8,7 @@ import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode } from '../../lib/
 import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
+import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
@@ -17,7 +18,7 @@ interface CreateInvoiceModalProps {
 
 const DEFAULT_TERMS = [
   'Payment due within 14 days. Late payment attracts interest @ 18% p.a.',
-  'All disputes subject to Gandhidham, Kutch jurisdiction only.',
+  'All disputes subject to the jurisdiction of the seller\'s registered office.',
   'Freight in USD settled at RBI reference rate on invoice date.',
   'Cargo released only upon full payment and valid BL.',
   'E-invoice IRN & QR generated as per CBIC notification.'
@@ -96,6 +97,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   // 2. Bill To (Clean Empty Default — Select Party or Shipment Job)
   const [selectedPartyId, setSelectedPartyId] = useState('');
+  // R1: once the user picks or types a Bill To, choosing a job never overwrites it
+  const [billToTouched, setBillToTouched] = useState(false);
+  const [shipToTouched, setShipToTouched] = useState(false);
   const [billToPartyName, setBillToPartyName] = useState('');
   const [billToAddress, setBillToAddress] = useState('');
   const [billToAttn, setBillToAttn] = useState('');
@@ -170,34 +174,37 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
   }, [isOpen, previewNumber, firmDetails?.legalName, firmDetails?.tradeName, firmDetails?.lutNumber, primaryBank?.accountNumber]);
 
-  const applyCustomerParty = (partyId: string) => {
+  const applyCustomerParty = (partyId: string, fromJob = false) => {
     setSelectedPartyId(partyId);
+    if (!fromJob) setBillToTouched(true);
     const found = parties.find(p => p.id === partyId);
     if (!found) return;
+    // R1: state code, place of supply and CGST+SGST / IGST follow the bill-to party. A foreign party gets no Indian state code.
+    const profile = partyBillingProfile(found, firmStateCode, firmDetails?.state || '');
     setBillToPartyName(found.name);
     setBillToAddress(found.address || '');
-    setBillToAttn(found.primaryContactName ? `${found.primaryContactName} · Accounts` : 'Accounts Department');
-    setBillToGstin(found.gstin || '');
-    const stCode = found.gstin?.slice(0, 2) || extractStateCode(found.state, found.country) || firmStateCode;
-    const stName = found.state || (found.country && !/^india$/i.test(found.country) ? 'Other Country' : 'Gujarat');
-    setBillToStateCode(stCode);
-    setBillToState(stName);
-    setBillToPan(found.pan || (found.gstin ? found.gstin.slice(2, 12) : ''));
-    setPlaceOfSupply(formatPlaceOfSupply(stCode, stName));
-    if (stCode === '96') setTaxRegime('EXPORT_LUT');
-    else if (stCode === firmStateCode) setTaxRegime('INTRA');
-    else setTaxRegime('INTER');
+    setBillToAttn(found.primaryContactName ? found.primaryContactName : '');
+    setBillToGstin(profile.indian ? (found.gstin || '') : (found.vatTaxId || ''));
+    setBillToStateCode(profile.stateCode);
+    setBillToState(profile.stateName);
+    setBillToPan(profile.indian ? (found.pan || (found.gstin ? found.gstin.slice(2, 12) : '')) : '');
+    setPlaceOfSupply(profile.placeOfSupply);
+    setTaxRegime(profile.regime);
   };
 
-  const applyShipToParty = (partyId: string) => {
+  const applyShipToParty = (partyId: string, fromJob = false) => {
     setSelectedShipToId(partyId);
+    if (!fromJob) setShipToTouched(true);
     const found = parties.find(p => p.id === partyId);
     if (!found) return;
+    const indian = isIndianParty(found);
     setShipToPartyName(found.name);
     setShipToAddress(found.address || '');
-    setShipToAttn(found.primaryContactName ? `${found.primaryContactName} · Imports` : 'Imports Desk');
-    setShipToVatId(found.vatTaxId || found.gstin || '');
-    setShipToCountry(found.country || '');
+    setShipToAttn(found.primaryContactName || '');
+    // R1: an Indian party's tax id is its GSTIN (no EORI); a foreign party keeps VAT ID / EORI
+    setShipToVatId(indian ? (found.gstin || '') : (found.vatTaxId || ''));
+    setShipToEori(indian ? '' : shipToEori);
+    setShipToCountry(found.country || (indian ? 'India' : ''));
   };
 
   const applyShipmentDetails = (shipmentId: string) => {
@@ -224,9 +231,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setReferenceNo(found.referenceNo || found.id);
     if (found.roe || found.exchangeRate) setExchangeRate(getEffectiveJobRoe(found, DEFAULT_SYSTEM_ROE));
 
-    const isExportJob = found.direction !== 'IMPORT' && (found.polCode || '').toUpperCase().startsWith('IN') && !(found.podCode || '').toUpperCase().startsWith('IN');
-    if (found.shipperId) applyCustomerParty(found.shipperId);
-    if (found.consigneeId) applyShipToParty(found.consigneeId);
+    const isExportJob = !isImportJob(found) && (found.polCode || '').toUpperCase().startsWith('IN') && !(found.podCode || '').toUpperCase().startsWith('IN');
+    // R1: on an import job the Indian consignee is billed (never the overseas shipper); an export bills the shipper.
+    // A Bill To the user already picked or typed is never overwritten by choosing a job.
+    const defaults = defaultBillToPartyIds(found);
+    if (defaults.billToId && !billToTouched && !billToPartyName.trim()) applyCustomerParty(defaults.billToId, true);
+    if (defaults.shipToId && !shipToTouched && !shipToPartyName.trim()) applyShipToParty(defaults.shipToId, true);
     if (isExportJob) {
       setTaxRegime('EXPORT_LUT');
       setTaxCalculationBasis('PER_LINE');
@@ -703,7 +713,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 <input
                   type="text"
                   value={billToPartyName}
-                  onChange={e => setBillToPartyName(e.target.value)}
+                  onChange={e => { setBillToTouched(true); setBillToPartyName(e.target.value); }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6] font-semibold"
                 />
               </div>
@@ -790,7 +800,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 <input
                   type="text"
                   value={shipToPartyName}
-                  onChange={e => setShipToPartyName(e.target.value)}
+                  onChange={e => { setShipToTouched(true); setShipToPartyName(e.target.value); }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6] font-semibold"
                 />
               </div>
@@ -813,7 +823,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 />
               </div>
               <div>
-                <label className="block text-[10px] text-[#A8A299] mb-0.5">VAT ID</label>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">{taxIdLabel(shipToCountry)}</label>
                 <input
                   type="text"
                   value={shipToVatId}
@@ -830,15 +840,17 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
                 />
               </div>
-              <div>
-                <label className="block text-[10px] text-[#A8A299] mb-0.5">EORI / Tax Reg</label>
-                <input
-                  type="text"
-                  value={shipToEori}
-                  onChange={e => setShipToEori(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
-                />
-              </div>
+              {!isIndianCountry(shipToCountry) && (
+                <div>
+                  <label className="block text-[10px] text-[#A8A299] mb-0.5">EORI / Tax Reg</label>
+                  <input
+                    type="text"
+                    value={shipToEori}
+                    onChange={e => setShipToEori(e.target.value)}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                  />
+                </div>
+              )}
             </div>
           </div>
         </div>

@@ -10,6 +10,7 @@ import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
 import { canWaiveDoGate } from '../../lib/doRelease';
 import { listImportJobs, doNumberHint } from '../../lib/doJobPicker';
 import { PortSelect } from '../../components/common/PortSelect';
+import { enteredNetWeight } from '../../lib/printFacts';
 import { portLabel } from '../../lib/portList';
 import { DO_SIZE_TYPES, normaliseSizeType, containerSummary, formatWeightMt, deliverToLine, doIssueReadiness, companyDepots, type DepotOption } from '../../lib/doForm';
 
@@ -113,7 +114,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [hsCode, setHsCode] = useState(initialShipment?.hsCode || demoSample('76020010', ''));
   const [packageCount, setPackageCount] = useState(demoSample('1 LOT', ''));
   const [totalGrossWt, setTotalGrossWt] = useState(initialShipment ? formatWeightMt(initialShipment.grossWeight) : demoSample('25.730 MT', ''));
-  const [totalNetWt, setTotalNetWt] = useState(initialShipment ? formatWeightMt(initialShipment.netWeight) : demoSample('24.900 MT', ''));
+  const [totalNetWt, setTotalNetWt] = useState(initialShipment ? formatWeightMt(enteredNetWeight(initialShipment.grossWeight, initialShipment.netWeight)) : demoSample('24.900 MT', ''));
 
   // Containers
   // No default container type and no default valid-till date: both come from the job or from the person (C4)
@@ -174,7 +175,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     setPackageCount(s.packagesCount ? `${s.packagesCount}${s.packageType ? ` ${String(s.packageType).toUpperCase()}` : ''}` : '');
     // Net and gross are two separate figures from the job (MT, 3 decimals)
     setTotalGrossWt(formatWeightMt(s.grossWeight));
-    setTotalNetWt(formatWeightMt(s.netWeight));
+    setTotalNetWt(formatWeightMt(enteredNetWeight(s.grossWeight, s.netWeight)));
 
     if (s.containers && s.containers.length > 0) {
       const rows = s.containers.map(c => ({

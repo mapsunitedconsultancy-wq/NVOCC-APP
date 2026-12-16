@@ -24,8 +24,13 @@ import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { invoiceVgmWeightText, lutReference, showLutChip } from '../../lib/invoicePrintView';
 import { consigneeAddressFor, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
+import { isIndianCountry } from '../../lib/importBilling';
+import { UN_CATALOG } from '../../data/unCatalog';
+import { annexureTotals, dgLine, mblContainerRows, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
+
+const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
   const { activePrintDoc, setActivePrintDoc, setActiveView, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations } = useApp();
@@ -92,48 +97,8 @@ export const PrintModal: React.FC = () => {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [activePrintDoc, setActivePrintDoc]);
 
-  const getHblContainerRows = () => {
-    if (data.containers && Array.isArray(data.containers) && data.containers.length > 0) {
-      return data.containers;
-    }
-
-    const defaultContainers = [
-      { containerNumber: 'CBHU5692536', containerType: '20GP', sealNumber: '262547', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'CNCU1526300', containerType: '20GP', sealNumber: '262615', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'FCIU2348783', containerType: '20GP', sealNumber: '262619', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'LCUU0190645', containerType: '20GP', sealNumber: '262527', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'LCUU0193686', containerType: '20GP', sealNumber: '262624', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'MSCU1387966', containerType: '20GP', sealNumber: '262621', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'PMLU2036516', containerType: '20GP', sealNumber: '262535', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'RFCU2220078', containerType: '20GP', sealNumber: '262526', packageCount: '895', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'TCKU2294610', containerType: '20GP', sealNumber: '262549', packageCount: '992', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 },
-      { containerNumber: 'YMLU2830171', containerType: '20GP', sealNumber: '262608', packageCount: '900', packageDescription: 'BOXES', grossWeightKg: 27800.0, netWeightKg: 27400.0, volumeCbm: 0 }
-    ];
-
-    const text = data.containerAndSeals || '';
-    const containerMatches = text.match(/[A-Z]{4}\d{7}/g);
-    if (!containerMatches || containerMatches.length === 0) {
-      return defaultContainers;
-    }
-    const sealMatches = text.match(/KL\d+|SEAL[-:\s]*[A-Z0-9]+/gi) || ['KL789412'];
-    
-    return containerMatches.map((cntr: string, idx: number) => {
-      const gross = Math.round((data.grossWeightKg || 24000) / containerMatches.length);
-      const net = Math.round(gross * 0.92);
-      const cbm = Number(((data.measurementCbm || 65) / containerMatches.length).toFixed(1));
-      const seal = sealMatches[idx] ? sealMatches[idx].replace(/seal[-:\s]*/i, '') : `KL${789412 + idx}`;
-      return {
-        containerNumber: cntr,
-        containerType: cntr.includes('40') || cntr.startsWith('MSK') ? "40' HIGH CUBE DRY" : "20' STANDARD DRY",
-        sealNumber: seal,
-        packageCount: data.packageCountAndType || '1,100 BAGS ON PALLETS',
-        packageDescription: data.cargoDescription ? data.cargoDescription.split('\n')[0] : 'GENERAL CARGO (FCL/FCL)',
-        grossWeightKg: gross,
-        netWeightKg: net,
-        volumeCbm: cbm
-      };
-    });
-  };
+  // R3: container rows come only from the HBL's own list (or the numbers written on it). No sample boxes, no computed weights.
+  const getHblContainerRows = () => hblContainerRows(data);
 
   // Check if string contains modern CSS color functions that html2canvas cannot parse
   const hasModernColor = (s: unknown): s is string => {
@@ -1326,42 +1291,60 @@ export const PrintModal: React.FC = () => {
                1. HOUSE BILL OF LADING (HBL) — EXACT OFFICIAL TEMPLATE FORMAT
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'HBL' && (() => {
-              const blNumber = data.hblNumber || 'LCMUNJEALMU2600407';
+              const blNumber = data.hblNumber || '';
               const isDraft = data.status === 'Draft' || !data.status || blNumber.includes('DRAFT');
-              const blNumberDisplay = blNumber.includes('(DRAFT)') ? blNumber : (isDraft ? `${blNumber} (DRAFT)` : blNumber);
+              const blNumberDisplay = !blNumber ? '—' : blNumber.includes('(DRAFT)') ? blNumber : (isDraft ? `${blNumber} (DRAFT)` : blNumber);
 
               const linkedHblShp = shipments.find((s) => s.id === data.shipmentId || (data.hblNumber && s.hblNo === data.hblNumber));
               const linkedDestAgent = parties.find((p) => p.id === linkedHblShp?.overseasAgentId || (linkedHblShp?.overseasAgentName && p.name === linkedHblShp.overseasAgentName));
+              const linkedHblMbl = mbls.find((m) => m.mblNumber === parentMblNumber(data, mbls, shipments));
+              // R12 / R32: an import runs the overseas origin port -> the Indian discharge port, worked out from the job when the HBL has it missing
+              const hblRoute = routeForHbl(data, linkedHblShp, linkedHblMbl);
 
               const shipperName = data.shipperName || linkedHblShp?.shipperName || '';
               const shipperAddress = data.shipperAddress || linkedHblShp?.shipperAddress || '';
 
+              // P3 / R11: consignee and notify print the name AND the full address
               const consigneeFull = data.consigneeText || (linkedHblShp ? `${linkedHblShp.consigneeName}${linkedHblShp.consigneeAddress ? `\n${linkedHblShp.consigneeAddress}` : ''}` : '');
-              const consigneeLines = consigneeFull.split('\n').filter(Boolean);
-              const consigneeName = consigneeLines[0] || '';
-              const consigneeRest = consigneeLines.slice(1).join('\n');
+              const consigneeBlock = resolvePartyBlock(consigneeFull, linkedHblShp, parties, 'consignee');
+              const consigneeName = consigneeBlock.name;
+              const consigneeRest = consigneeBlock.address;
 
-              const notifyFull = data.notifyPartyText || data.notifyParty || data.consigneeText || (linkedHblShp?.notifyPartyName ? `${linkedHblShp.notifyPartyName}${linkedHblShp.notifyPartyAddress ? `\n${linkedHblShp.notifyPartyAddress}` : ''}` : consigneeFull);
-              const notifyLines = notifyFull.split('\n').filter(Boolean);
-              const notifyName = notifyLines[0] || '';
-              const notifyRest = notifyLines.slice(1).join('\n');
+              const notifyRaw = data.notifyPartyText || data.notifyParty || (linkedHblShp?.notifyPartyName ? `${linkedHblShp.notifyPartyName}${linkedHblShp.notifyPartyAddress ? `\n${linkedHblShp.notifyPartyAddress}` : ''}` : '');
+              const notifyResolved = resolvePartyBlock(notifyRaw, linkedHblShp, parties, 'notify');
+              // "SAME AS CONSIGNEE" (or nothing entered) prints the consignee's own name and address
+              const notifyName = notifyResolved.name || consigneeBlock.name;
+              const notifyRest = notifyResolved.name ? notifyResolved.address : consigneeBlock.address;
 
               const placeOfAcceptance = data.placeOfReceipt || data.placeOfAcceptance || linkedHblShp?.placeOfReceipt || '';
-              const preCarriageBy = data.preCarriageBy || linkedHblShp?.preCarriageBy || '';
-              const portOfLoading = getPortDisplayName(data.portOfLoading || linkedHblShp?.polName, data.polCode || linkedHblShp?.polCode) || '—';
+              const preCarriageBy = printable(data.preCarriageBy || linkedHblShp?.preCarriageBy || '');
+              const portOfLoading = (hblRoute.isImport && !hblRoute.originMissing ? hblRoute.polName : getPortDisplayName(data.portOfLoading || linkedHblShp?.polName, data.polCode || linkedHblShp?.polCode)) || '—';
               const portOfDischarge = getPortDisplayName(data.portOfDischarge || linkedHblShp?.podName, data.podCode || linkedHblShp?.podCode) || '—';
 
+              // R24: a destination agent prints only when the user chose or typed one; no placeholder text
               const rawDelivery = data.deliveryContact || data.destinationAgent || '';
               const agentDeliveryFallback = linkedDestAgent
-                ? `${linkedDestAgent.name.toUpperCase()} (DESTINATION AGENT)\n${(linkedDestAgent.address || '').toUpperCase()}${linkedDestAgent.email ? `\nEMAIL: ${linkedDestAgent.email.toUpperCase()}` : ''}${linkedDestAgent.phone ? `\nTEL: ${linkedDestAgent.phone}` : ''}`
-                : 'DESTINATION AGENT TO BE NOMINATED IN PARTY MASTER PRIOR TO RELEASE';
-              const deliveryContact = (rawDelivery && !/nomination pending|lancia|lancer|mapsai\.in/i.test(rawDelivery))
+                ? `${linkedDestAgent.name.toUpperCase()}\n${(linkedDestAgent.address || '').toUpperCase()}${linkedDestAgent.email ? `\nEMAIL: ${linkedDestAgent.email.toUpperCase()}` : ''}${linkedDestAgent.phone ? `\nTEL: ${linkedDestAgent.phone}` : ''}`
+                : '';
+              const deliveryContact = (rawDelivery && !/nomination pending|to be nominated|lancia|lancer|mapsai\.in|destination agent\)?$/i.test(rawDelivery.trim()))
                 ? rawDelivery
                 : agentDeliveryFallback;
               const deliveryLines = deliveryContact.split('\n').filter(Boolean);
 
-              const oceanVesselVoyage = `${data.oceanVessel || linkedHblShp?.vesselName || '—'} / ${data.voyageNo || linkedHblShp?.voyageNumber || '—'}`;
+              const oceanVesselVoyage = joinParts([data.oceanVessel || linkedHblShp?.vesselName, data.voyageNo || linkedHblShp?.voyageNumber]) || '—';
               const placeOfDelivery = sanitizePortText(data.placeOfDelivery || data.fpodName) || portOfDischarge;
+              const hblModes = printable(data.modesMeansOfTransport || data.modesOfTransport || linkedHblShp?.modeOfTransport) || (linkedHblShp?.mode === 'Ocean' ? 'SEA' : '');
+              const hblRouteText = printable(data.routePlaceOfTransport) || (portOfLoading !== '—' && portOfDischarge !== '—' ? `${portOfLoading} - ${portOfDischarge}` : '');
+              const hblService = (linkedHblShp?.serviceType || '').toUpperCase();
+              const hblMarks = printableMarks(data.marksAndNumbers, linkedHblShp?.id || data.shipmentId);
+              const hblDg = dgLine({
+                ...(linkedHblShp || {}),
+                ...(data.commodityClass === 'HAZARDOUS' ? { commodityClass: 'HAZARDOUS' } : {}),
+                unNumber: data.unNumber || linkedHblShp?.unNumber,
+                dgClass: data.dgClass || linkedHblShp?.dgClass,
+                packingGroup: data.packingGroup,
+                properShippingName: data.properShippingName,
+              }, unLookupForPrint);
 
               const containersList = getHblContainerRows();
               const summedContainerPkgs = containersList.reduce((sum: number, c: any) => sum + (Number(c.packageCount) || 0), 0);
@@ -1369,15 +1352,14 @@ export const PrintModal: React.FC = () => {
                 ? String(summedContainerPkgs)
                 : (data.packageCountAndType?.split(' ')[0] || data.packageCount || '—');
 
-              const defaultCargoDesc = `SAID TO CONTAIN / WEIGH & MEASURE`;
-              const cargoDescription = data.cargoDescription || defaultCargoDesc;
+              const cargoDescription = data.cargoDescription || '';
 
               const numericGross = typeof data.grossWeightKg === 'number'
                 ? data.grossWeightKg
                 : containersList.reduce((s: number, c: any) => s + (Number(c.grossWeightKg) || 0), 0);
               const rawNumericNet = typeof data.netWeightKg === 'number'
-                ? data.netWeightKg
-                : containersList.reduce((s: number, c: any) => s + (Number(c.netWeightKg) || 0), 0);
+                ? enteredNetWeight(numericGross, data.netWeightKg)
+                : containersList.reduce((s: number, c: any) => s + enteredNetWeight(c.grossWeightKg, c.netWeightKg), 0);
               const numericNet = numericGross > 0 && rawNumericNet > numericGross ? numericGross : rawNumericNet;
 
               const grossWtFormatted = numericGross > 0
@@ -1389,12 +1371,12 @@ export const PrintModal: React.FC = () => {
                 : '—';
 
               const isOnBoardRecorded = !isDraft && Boolean(linkedHblShp?.atd || data.shippedOnBoardDate);
-              const onBoardDateLabel = linkedHblShp?.atd || data.shippedOnBoardDate || '';
+              const onBoardDateLabel = formatDateStandard(linkedHblShp?.atd || data.shippedOnBoardDate || '');
 
-              const freightTerm = data.freightTerm ? `*FREIGHT ${data.freightTerm.toUpperCase()}*` : '*FREIGHT PREPAID*';
+              const freightTerm = data.freightTerm ? `*FREIGHT ${data.freightTerm.toUpperCase()}*` : '';
               const freightPayableAt = data.freightPayableAt || portOfLoading;
               const numberOfOriginals = data.numberOfOriginals ? `${data.numberOfOriginals} (${data.numberOfOriginals === 3 ? 'THREE' : data.numberOfOriginals})` : '3 (THREE)';
-              const placeAndDateOfIssue = `${data.placeOfIssue || firmDetails?.city || '—'}, ${data.dateOfIssue || formatDateStandard(getSystemDate()).toUpperCase()}`;
+              const placeAndDateOfIssue = joinParts([data.placeOfIssue || firmDetails?.city, formatDateStandard(data.dateOfIssue || getSystemDate()).toUpperCase()], ', ') || '—';
 
               // H3: NVOCC signs its own House B/L as Carrier using Tenant Legal Name — NEVER a shipping line's name
               const carrierName = (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase();
@@ -1547,7 +1529,7 @@ export const PrintModal: React.FC = () => {
                                   crossOrigin="anonymous"
                                 />
                               ) : (
-                                <span className="text-[8px] font-mono text-zinc-400 uppercase text-center px-2">
+                                <span className="no-print text-[8px] font-mono text-zinc-400 uppercase text-center px-2" data-html2canvas-ignore="true">
                                   Upload Official Carrier Seal in Settings
                                 </span>
                               )}
@@ -1655,11 +1637,11 @@ export const PrintModal: React.FC = () => {
                           </div>
                           <div className="p-1.5 min-h-[34px]">
                             <div className="font-bold uppercase text-[7px] text-black">MODES/MEANS OF TRANSPORT</div>
-                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.modesOfTransport || ''}</div>
+                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{hblModes}</div>
                           </div>
                           <div className="p-1.5 min-h-[34px]">
                             <div className="font-bold uppercase text-[7px] text-black">ROUTE/PLACE OF TRANSPORT</div>
-                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{data.routePlaceOfTransport || ''}</div>
+                            <div className="font-bold text-[8.5px] uppercase mt-0.5">{hblRouteText}</div>
                           </div>
                         </div>
 
@@ -1688,7 +1670,7 @@ export const PrintModal: React.FC = () => {
                           <div className="grid grid-cols-12 divide-x divide-black min-h-[320px] text-[8px] leading-tight bg-white">
                             {/* Col 1: Container / Marks */}
                             <div className="col-span-2 p-1.5 text-black font-mono text-[7.5px] whitespace-pre-line">
-                              {data.marksAndNumbers || ''}
+                              {hblMarks}
                             </div>
 
                             {/* Col 2: No of Pkgs */}
@@ -1705,6 +1687,9 @@ export const PrintModal: React.FC = () => {
                                 <div className="whitespace-pre-line text-[7.5px] leading-snug text-black">
                                   {cargoDescription}
                                 </div>
+                                {hblDg && (
+                                  <div className="font-bold text-[7.5px] leading-snug text-black uppercase mt-1">{hblDg}</div>
+                                )}
                               </div>
                             </div>
 
@@ -1731,10 +1716,12 @@ export const PrintModal: React.FC = () => {
                                 <div className="font-bold text-[10px] uppercase tracking-wide text-black">
                                   {freightTerm}
                                 </div>
-                                <div className="text-right text-[7.5px] font-bold text-black pr-2">
-                                  <div>FCL/FCL</div>
-                                  <div>CY/CY</div>
-                                </div>
+                                {(hblService === 'FCL' || hblService === 'LCL') && (
+                                  <div className="text-right text-[7.5px] font-bold text-black pr-2">
+                                    <div>{hblService}/{hblService}</div>
+                                    <div>{hblService === 'FCL' ? 'CY/CY' : 'CFS/CFS'}</div>
+                                  </div>
+                                )}
                                 {isDraft && (
                                   <div className="font-black text-[13px] tracking-widest text-black uppercase">
                                     DRAFT
@@ -1782,7 +1769,7 @@ export const PrintModal: React.FC = () => {
                             <p>
                               <strong className="font-bold">Jurisdiction and Law Clause: </strong>
                               {(firmDetails as any)?.lawJurisdiction ||
-                                'The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts in Gujarat, India.'}
+                                `The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts at ${joinParts([firmDetails?.city, (firmDetails as any)?.state], ', ') || 'the carrier\'s registered office'}, India.`}
                             </p>
                             <p>
                               <strong className="font-bold">Excess Value Description (Clause 6(4)): </strong>
@@ -1895,32 +1882,43 @@ export const PrintModal: React.FC = () => {
                                 <th className="py-1 px-1">Pkg Description</th>
                                 <th className="py-1 px-1 text-right">Gross Wt</th>
                                 <th className="py-1 px-1 text-right">Net Wt</th>
+                                <th className="py-1 px-1 text-right">VGM (KGS)</th>
                                 <th className="py-1 px-1 text-right">CBM</th>
                               </tr>
                             </thead>
                             <tbody className="divide-y divide-zinc-200">
-                              {containersList.map((cntr: any, idx: number) => (
+                              {containersList.map((cntr: any, idx: number) => {
+                                const vgmKg = vgmKgForContainer(vgmDeclarations, cntr.containerNumber, data.shipmentId);
+                                const fmt3 = (n: any) => Number(n) > 0 ? Number(n).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—';
+                                return (
                                 <tr key={idx} className="leading-snug">
                                   <td className="py-1 px-1 font-mono font-medium">{cntr.containerNumber}</td>
-                                  <td className="py-1 px-1 font-mono">{cntr.containerType || '20GP'}</td>
-                                  <td className="py-1 px-1 font-mono">{cntr.sealNumber}</td>
-                                  <td className="py-1 px-1">{cntr.packageCount}</td>
-                                  <td className="py-1 px-1 uppercase">{cntr.packageDescription || 'BOXES'}</td>
-                                  <td className="py-1 px-1 text-right font-mono">
-                                    {typeof cntr.grossWeightKg === 'number'
-                                      ? cntr.grossWeightKg.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
-                                      : (cntr.grossWeightKg || '—')}
-                                  </td>
-                                  <td className="py-1 px-1 text-right font-mono">
-                                    {typeof cntr.netWeightKg === 'number'
-                                      ? (typeof cntr.grossWeightKg === 'number' ? Math.min(cntr.netWeightKg, cntr.grossWeightKg) : cntr.netWeightKg).toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 })
-                                      : (cntr.netWeightKg || '—')}
-                                  </td>
-                                  <td className="py-1 px-1 text-right font-mono">
-                                    {cntr.volumeCbm !== undefined ? cntr.volumeCbm : '0'}
-                                  </td>
+                                  <td className="py-1 px-1 font-mono">{cntr.containerType || '—'}</td>
+                                  <td className="py-1 px-1 font-mono">{cntr.sealNumber || '—'}</td>
+                                  <td className="py-1 px-1">{cntr.packageCount || '—'}</td>
+                                  <td className="py-1 px-1 uppercase">{cntr.packageDescription || '—'}</td>
+                                  <td className="py-1 px-1 text-right font-mono">{fmt3(cntr.grossWeightKg)}</td>
+                                  <td className="py-1 px-1 text-right font-mono">{fmt3(enteredNetWeight(cntr.grossWeightKg, cntr.netWeightKg) > 0 ? Math.min(cntr.netWeightKg, Number(cntr.grossWeightKg) || cntr.netWeightKg) : 0)}</td>
+                                  <td className="py-1 px-1 text-right font-mono">{vgmKg ? `${vgmKg.toLocaleString('en-US')}.000` : ''}</td>
+                                  <td className="py-1 px-1 text-right font-mono">{Number(cntr.volumeCbm) > 0 ? cntr.volumeCbm : '—'}</td>
                                 </tr>
-                              ))}
+                                );
+                              })}
+                              {(() => {
+                                const tot = annexureTotals(containersList);
+                                const f3 = (n: number | null) => n ? n.toLocaleString('en-US', { minimumFractionDigits: 3, maximumFractionDigits: 3 }) : '—';
+                                return (
+                                  <tr className="border-t-2 border-black font-bold">
+                                    <td className="py-1 px-1 uppercase" colSpan={3}>Total ({containersList.length} container{containersList.length === 1 ? '' : 's'})</td>
+                                    <td className="py-1 px-1">{tot.packages ? tot.packages.toLocaleString('en-US') : '—'}</td>
+                                    <td className="py-1 px-1"></td>
+                                    <td className="py-1 px-1 text-right font-mono">{f3(tot.gross)}</td>
+                                    <td className="py-1 px-1 text-right font-mono">{f3(tot.net)}</td>
+                                    <td className="py-1 px-1"></td>
+                                    <td className="py-1 px-1 text-right font-mono">{tot.cbm ? Number(tot.cbm.toFixed(3)) : '—'}</td>
+                                  </tr>
+                                );
+                              })()}
                             </tbody>
                           </table>
                         </div>
@@ -2219,7 +2217,15 @@ export const PrintModal: React.FC = () => {
             {/* ══════════════════════════════════════════════════════════════════════════
                2. MASTER BILL OF LADING (MBL)
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'MBL' && (
+            {type === 'MBL' && (() => {
+              const mblJob = shipments.find((s) => s.id === data.shipmentId) || shipments.find((s) => s.mblNo === data.mblNumber);
+              const mblRows = mblContainerRows(data, mblJob, hbls, vgmDeclarations || []);
+              // R12 / P4: an import MBL prints the overseas origin POL -> the Indian POD, never the same port twice
+              const mblRoute = routeForMbl(data, mblJob);
+              const mblPol = mblRoute.isImport ? (mblRoute.originMissing ? '—' : mblRoute.polName) : (data.pol || '—');
+              const mblPod = (mblRoute.isImport ? mblRoute.podName : data.pod) || '—';
+              const mblTotalKg = Number(data.totalWeightKg) > 0 ? Number(data.totalWeightKg) : 0;
+              return (
               <div className="relative z-10">
                 {/* Internal Carrier MBL Record Summary Header (MBL3: Not carrier-issued B/L) */}
                 <div className="border-2 border-zinc-900 pb-3 mb-0 bg-zinc-900 text-white p-4 rounded-t-sm flex justify-between items-center">
@@ -2266,7 +2272,7 @@ export const PrintModal: React.FC = () => {
                       Consignee / Destination Agent:
                     </span>
                     <p className="font-bold text-zinc-950 text-[11px] uppercase">
-                      {data.consigneeName || 'DESTINATION AGENT (PER OVERSEAS PARTNER MASTER)'}
+                      {printable(data.consigneeName) || '—'}
                     </p>
                     <p className="text-zinc-600 text-[10px] mt-0.5">
                       {data.uploadedCopyName ? `Attached Carrier PDF: ${data.uploadedCopyName}` : 'Verify against uploaded shipping line original MBL'}
@@ -2282,15 +2288,15 @@ export const PrintModal: React.FC = () => {
                   </div>
                   <div className="p-2.5 border-r-2 border-zinc-900">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block">Port of Loading:</span>
-                    <span className="font-bold text-zinc-950 text-[11px]">{data.pol}</span>
+                    <span className="font-bold text-zinc-950 text-[11px]">{mblPol}</span>
                   </div>
                   <div className="p-2.5 border-r-2 border-zinc-900">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block">Port of Discharge:</span>
-                    <span className="font-bold text-zinc-950 text-[11px] text-sky-700">{data.pod}</span>
+                    <span className="font-bold text-zinc-950 text-[11px] text-sky-700">{mblPod}</span>
                   </div>
                   <div className="p-2.5">
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block">Transit ETD / ETA:</span>
-                    <span className="font-bold text-zinc-950 text-[10px] font-mono">{data.etd} &rarr; {data.eta}</span>
+                    <span className="font-bold text-zinc-950 text-[10px] font-mono">{formatDateStandard(data.etd) || '—'} &rarr; {formatDateStandard(data.eta) || '—'}</span>
                   </div>
                 </div>
 
@@ -2301,7 +2307,7 @@ export const PrintModal: React.FC = () => {
                       Master Container Manifest & VGM Certification:
                     </span>
                     <span className="font-mono text-[10px] font-bold text-emerald-700">
-                      Totals: {data.totalContainers || data.containerNumbers.length} Box ({data.totalTeu} TEU) • {data.totalWeightKg?.toLocaleString()} KG Gross
+                      Totals: {mblRows.length || data.totalContainers || 0} Box{Number(data.totalTeu) > 0 ? ` (${data.totalTeu} TEU)` : ''}{mblTotalKg > 0 ? ` • ${mblTotalKg.toLocaleString('en-IN')} KG Gross` : ''}
                     </span>
                   </div>
 
@@ -2318,21 +2324,23 @@ export const PrintModal: React.FC = () => {
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-zinc-200 font-mono">
-                        {data.containerNumbers.map((c: string, idx: number) => (
+                        {mblRows.map((row, idx) => (
                           <tr key={idx}>
-                            <td className="p-1.5 font-bold text-zinc-950">{c}</td>
-                            <td className="p-1.5 font-bold text-zinc-700">KL{789410 + idx}</td>
-                            <td className="p-1.5">40' HIGH CUBE DRY</td>
+                            <td className="p-1.5 font-bold text-zinc-950">{row.containerNumber}</td>
+                            <td className="p-1.5 font-bold text-zinc-700">{row.sealNumber || '—'}</td>
+                            <td className="p-1.5">{row.sizeType || '—'}</td>
                             <td className="p-1.5 font-sans">
-                              <span className="px-1.5 py-0.2 rounded text-[8.5px] bg-emerald-100 text-emerald-800 font-semibold">
-                                FCL / FCL
-                              </span>
+                              {mblJob?.serviceType ? (
+                                <span className="px-1.5 py-0.2 rounded text-[8.5px] bg-emerald-100 text-emerald-800 font-semibold">
+                                  {mblJob.serviceType} / {mblJob.serviceType}
+                                </span>
+                              ) : '—'}
                             </td>
                             <td className="p-1.5 text-right font-bold text-zinc-900">
-                              {(data.totalWeightKg / data.containerNumbers.length).toLocaleString('en-IN')} KG
+                              {row.vgmKg ? `${row.vgmKg.toLocaleString('en-IN')} KG` : ''}
                             </td>
                             <td className="p-1.5 font-sans">
-                              {(data.linkedHbls || []).map((h: string, hIdx: number) => (
+                              {row.hblNumbers.map((h: string, hIdx: number) => (
                                 <span key={`${h}-${idx}-${hIdx}`} className="inline-block px-1.5 py-0.2 rounded bg-zinc-100 border border-zinc-300 text-zinc-800 font-mono text-[9px] mr-1">
                                   {h}
                                 </span>
@@ -2349,11 +2357,11 @@ export const PrintModal: React.FC = () => {
                 <div className="border-x-2 border-b-2 border-zinc-900 p-3 grid grid-cols-3 text-xs bg-white">
                   <div>
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block">Total Ocean Freight:</span>
-                    <span className="font-mono text-base font-black text-emerald-700">{formatUSD(data.freightAmountUSD)}</span>
+                    <span className="font-mono text-base font-black text-emerald-700">{Number(data.freightAmountUSD) > 0 ? formatUSD(data.freightAmountUSD) : '—'}</span>
                   </div>
                   <div>
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block">Payment Status:</span>
-                    <span className="font-sans font-bold text-zinc-950 uppercase">{data.paymentStatus} at Origin (Mundra)</span>
+                    <span className="font-sans font-bold text-zinc-950 uppercase">{data.paymentStatus || '—'}</span>
                   </div>
                   <div>
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase block">Carrier BL Status:</span>
@@ -2378,7 +2386,7 @@ export const PrintModal: React.FC = () => {
                   <div className="flex flex-col justify-between items-end text-right">
                     <p className="text-[10px] font-bold text-zinc-950">
                       Logged By: {firmDetails?.legalName || firmDetails?.tradeName || 'NVOCC Operations'}<br />
-                      <span className="text-[8.5px] text-zinc-500">Port of Loading: {data.pol}</span>
+                      <span className="text-[8.5px] text-zinc-500">Port of Loading: {mblPol}</span>
                     </p>
                     <div className="mt-3 px-2.5 py-1 border border-zinc-400 rounded text-[8.5px] font-mono font-bold text-zinc-700 bg-white">
                       {data.uploadedCopyUrl ? `CARRIER COPY ATTACHED: ${data.uploadedCopyName}` : 'INTERNAL SUMMARY COPY'}
@@ -2386,7 +2394,8 @@ export const PrintModal: React.FC = () => {
                   </div>
                 </div>
               </div>
-            )}
+              );
+            })()}
 
             {/* ══════════════════════════════════════════════════════════════════════════
                3. TAX INVOICE TEMPLATE (MAPS-Tax-Invoice-Template.pdf Standard)
@@ -2418,6 +2427,7 @@ export const PrintModal: React.FC = () => {
               const effShipToAddress = data.shipToAddress || linkedConsigneeParty?.address || linkedInvHbl?.consigneeText || '—';
               const effShipToVat = data.shipToVatId || linkedConsigneeParty?.vatTaxId || linkedConsigneeParty?.gstin || '—';
               const effShipToCountry = data.shipToCountry || linkedConsigneeParty?.country || '—';
+              const shipToIsIndian = effShipToCountry === '—' ? /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(String(effShipToVat).trim().toUpperCase()) : isIndianCountry(effShipToCountry);
 
               const items: any[] = Array.isArray(data.lineItems) ? data.lineItems : [];
               const fxRate = Number(data.exchangeRate || DEFAULT_SYSTEM_ROE);
@@ -2484,7 +2494,7 @@ export const PrintModal: React.FC = () => {
               const shortBrandName = (firmDetails?.tradeName || firmDetails?.legalName || '—').trim();
               const placeOfSupplyText = data.placeOfSupply
                 ? data.placeOfSupply
-                : (data.billToStateCode && data.billToState ? `${data.billToStateCode} — ${data.billToState}` : (data.billToState || '24 — Gujarat'));
+                : (data.billToStateCode && data.billToState ? `${data.billToStateCode} — ${data.billToState}` : (data.billToState || '—'));
               const stateCodeText = data.billToStateCode
                 ? (data.billToState ? `${data.billToStateCode} — ${data.billToState}` : data.billToStateCode)
                 : (data.billToState || '—');
@@ -2606,12 +2616,20 @@ export const PrintModal: React.FC = () => {
                         )}
                       </div>
                       <div className="mt-2.5 pt-2 border-t border-[#EBE6DE] grid grid-cols-[78px_1fr] gap-y-0.5 text-[9px]">
-                        <span className="text-[#71717A] tracking-[0.12em] uppercase">GSTIN</span>
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">{data.billToStateCode ? 'GSTIN' : 'TAX ID'}</span>
                         <span className="font-mono font-bold text-[#111111]">{data.billToGstin || '—'}</span>
-                        <span className="text-[#71717A] tracking-[0.12em] uppercase">STATE CODE</span>
-                        <span className="font-semibold text-[#111111]">{stateCodeText}</span>
-                        <span className="text-[#71717A] tracking-[0.12em] uppercase">PAN</span>
-                        <span className="font-mono font-bold text-[#111111]">{derivedPan}</span>
+                        {data.billToStateCode && (
+                          <>
+                            <span className="text-[#71717A] tracking-[0.12em] uppercase">STATE CODE</span>
+                            <span className="font-semibold text-[#111111]">{stateCodeText}</span>
+                          </>
+                        )}
+                        {derivedPan !== '—' && (
+                          <>
+                            <span className="text-[#71717A] tracking-[0.12em] uppercase">PAN</span>
+                            <span className="font-mono font-bold text-[#111111]">{derivedPan}</span>
+                          </>
+                        )}
                       </div>
                     </div>
 
@@ -2627,12 +2645,16 @@ export const PrintModal: React.FC = () => {
                         )}
                       </div>
                       <div className="mt-2.5 pt-2 border-t border-[#EBE6DE] grid grid-cols-[78px_1fr] gap-y-0.5 text-[9px]">
-                        <span className="text-[#71717A] tracking-[0.12em] uppercase">VAT ID</span>
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">{shipToIsIndian ? 'GSTIN' : 'VAT ID'}</span>
                         <span className="font-mono font-bold text-[#111111]">{effShipToVat}</span>
                         <span className="text-[#71717A] tracking-[0.12em] uppercase">COUNTRY</span>
                         <span className="font-semibold text-[#111111]">{effShipToCountry}</span>
-                        <span className="text-[#71717A] tracking-[0.12em] uppercase">EORI</span>
-                        <span className="font-mono font-bold text-[#111111]">{data.shipToEori || '—'}</span>
+                        {!shipToIsIndian && (
+                          <>
+                            <span className="text-[#71717A] tracking-[0.12em] uppercase">EORI</span>
+                            <span className="font-mono font-bold text-[#111111]">{data.shipToEori || '—'}</span>
+                          </>
+                        )}
                       </div>
                     </div>
                   </div>

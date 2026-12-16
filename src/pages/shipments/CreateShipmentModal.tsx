@@ -351,12 +351,18 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const marginPercent = totalRevenueINR > 0 ? Math.round((marginINR / totalRevenueINR) * 1000) / 10 : 0;
 
   // Credit Limit Check Calculation (A-14)
-  const activeShipper = shippers.find(s => s.id === selectedShipperId) || shippers[0];
-  const shipperLimit = activeShipper?.creditLimitINR ?? 5000000;
+  // R2: an import job is credit-checked on the consignee (the Indian party that pays), an export on the shipper.
+  // No fallback to "the first shipper", and an empty credit limit means "no limit": a warning, never a block.
+  const creditParty = jobType === 'Import'
+    ? consignees.find(c => c.id === selectedConsigneeId)
+    : shippers.find(s => s.id === selectedShipperId);
+  const activeShipper = creditParty;
+  const creditLimitSet = Number(activeShipper?.creditLimitINR) > 0;
+  const shipperLimit = creditLimitSet ? Number(activeShipper?.creditLimitINR) : 0;
   const shipperOutstanding = activeShipper?.outstandingBalanceINR ?? 0;
   const bookingEstINR = totalRevenueINR;
-  const availableCredit = shipperLimit - shipperOutstanding;
-  const isCreditBreached = availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit;
+  const availableCredit = creditLimitSet ? shipperLimit - shipperOutstanding : 0;
+  const isCreditBreached = creditLimitSet && (availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit);
 
   const handleSave = () => {
     const yy = String(getSystemDate().getFullYear()).slice(-2);
@@ -556,9 +562,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       packagesCount,
       packageType,
       grossWeight,
-      netWeight: Math.round(grossWeight * 0.98),
+      netWeight: 0, // net weight is entered later; never worked out as a share of gross
       volumeCbm,
-      marksAndNumbers: `${jobPrefix} / ${consignee.code} / ${newId}`,
+      marksAndNumbers: '', // marks come only from what the user types; never an internal code
       isHazardous,
       unNumber: isHazardous ? unNumber : undefined,
       dgApprovalNo: isHazardous ? (dgApprovalNo.trim() || undefined) : undefined,
@@ -623,12 +629,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         fpodCode: fpod.code,
         fpodName: `${fpod.name}, ${fpod.country}`,
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,
-        marksAndNumbers: `${jobPrefix} / ${consignee.code} / ${newId}`,
+        marksAndNumbers: '', // marks come only from what the user types; never an internal code
         containerAndSeals: mappedContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
         packageCountAndType: `${packagesCount} ${packageType}`,
         cargoDescription: cargoDesc,
         grossWeightKg: grossWeight,
-        netWeightKg: Math.round(grossWeight * 0.98),
+        netWeightKg: 0,
         measurementCbm: volumeCbm,
         freightPayableAt: pol.name,
         freightTerm: chargeLines.some(l => l.paymentTerm === 'Collect') ? 'Collect' : 'Prepaid',
@@ -656,7 +662,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           packageCount: String(Math.round(packagesCount / Math.max(1, mappedContainers.length))),
           packageDescription: packageType,
           grossWeightKg: c.cargoWeight,
-          netWeightKg: Math.round(c.cargoWeight * 0.98),
+          netWeightKg: 0,
           volumeCbm: Math.round((volumeCbm / Math.max(1, mappedContainers.length)) * 10) / 10,
         })),
       });
@@ -1113,7 +1119,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <span className="font-bold text-xs text-[#F4EFE6] flex items-center gap-2">
-                      <span>Shipper Credit Exposure Check (A-14):</span>
+                      <span>{jobType === 'Import' ? 'Consignee' : 'Shipper'} Credit Exposure Check (A-14):</span>
                       <span className={`px-2 py-0.5 rounded text-[10px] uppercase font-bold ${
                         !isCreditBreached
                           ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
@@ -1123,7 +1129,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                           ? 'bg-sky-950 text-sky-300 border border-sky-700'
                           : 'bg-rose-900 text-rose-200 border border-rose-700'
                       }`}>
-                        {!isCreditBreached
+                        {!creditLimitSet
+                          ? 'No credit limit set'
+                          : !isCreditBreached
                           ? 'Credit Approved (Safe)'
                           : creditResolution === 'OVERRIDE'
                           ? `Credit Override by ${currentUser.name}`
@@ -1132,9 +1140,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                           : 'HOLD — Credit Limit Exceeded'}
                       </span>
                     </span>
-                    <p className="text-[11px] text-[#A8A299] mt-1">
+                    {!creditLimitSet && (
+                      <p className="text-[11px] text-amber-300 mt-1">
+                        No credit limit is set for {activeShipper.name}. The booking is not blocked. Set a limit in Party Master to enable the credit check.
+                      </p>
+                    )}
+                    {creditLimitSet && <p className="text-[11px] text-[#A8A299] mt-1">
                       Limit: <strong className="text-[#F4EFE6] font-mono">₹{shipperLimit.toLocaleString('en-IN')}</strong> • Outstanding: <strong className="text-amber-400 font-mono">₹{shipperOutstanding.toLocaleString('en-IN')}</strong> • Headroom: <strong className={`font-mono ${availableCredit < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>₹{availableCredit.toLocaleString('en-IN')}</strong> • Est. Booking: <strong className="text-[#F4EFE6] font-mono">₹{bookingEstINR.toLocaleString('en-IN')}</strong>
-                    </p>
+                    </p>}
                   </div>
                 </div>
 
@@ -1271,16 +1284,22 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 />
               </div>
               <div>
-                <label className="block text-[#A8A299] mb-1 font-medium">HS Code (ITC-HS Searchable)</label>
-                <select
+                <label className="block text-[#A8A299] mb-1 font-medium">HS Code (8-digit, ITC-HS)</label>
+                <input
+                  type="text"
+                  inputMode="numeric"
+                  maxLength={8}
+                  list="booking-hs-codes"
                   value={hsCode}
-                  onChange={e => setHsCode(e.target.value)}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] focus:border-[#E88B2A]"
-                >
+                  onChange={e => setHsCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
+                  placeholder="Type the 8-digit HS code"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:border-[#E88B2A]"
+                />
+                <datalist id="booking-hs-codes">
                   {MOCK_HS_CODES.map(h => (
-                    <option key={h.code} value={h.code}>{h.code} - {h.desc.substring(0, 24)}...</option>
+                    <option key={h.code} value={h.code}>{h.desc.slice(0, 40)}</option>
                   ))}
-                </select>
+                </datalist>
               </div>
             </div>
 
@@ -1609,7 +1628,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
             </div>
             {(() => {
               const chosenCarrier = carriers.find(cr => cr.id === selectedCarrierId);
-              const cvCheck = checkCarrierVesselMatch(chosenCarrier?.code, vesselName, '');
+              const cvCheck = checkCarrierVesselMatch(chosenCarrier?.code, vesselName, '', chosenCarrier?.name);
               if (cvCheck.ok) return null;
               return (
                 <div className="p-2.5 rounded-lg bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px] flex items-center gap-2">
@@ -1798,12 +1817,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
             <div className="grid grid-cols-1 md:grid-cols-2 gap-3 text-xs">
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Parties &amp; Credit Standing</span>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Shipper:</span><strong className="text-[#F4EFE6]">{selectedShipperId ? activeShipper?.name : '—'}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Shipper:</span><strong className="text-[#F4EFE6]">{selectedShipperId ? (shippers.find(x => x.id === selectedShipperId)?.name || parties.find(x => x.id === selectedShipperId)?.name || '—') : '—'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Consignee:</span><strong className="text-[#F4EFE6]">{consignees.find(c => c.id === selectedConsigneeId)?.name || '—'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Carrier:</span><strong className="text-[#F4EFE6]">{(carriers.find(c => c.id === selectedCarrierId) || carriers[0])?.name}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Credit Gate:</span>
                   <strong className={!selectedShipperId ? 'text-amber-300' : isCreditBreached && creditResolution === 'NONE' ? 'text-rose-400' : 'text-emerald-400'}>
-                    {!selectedShipperId ? 'Pending — select a shipper (Step 2)' : !isCreditBreached ? `Approved (Avail ₹${availableCredit.toLocaleString('en-IN')})` : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? '100% Advance Term' : 'Credit Hold'}
+                    {!activeShipper ? `Pending — select the ${jobType === 'Import' ? 'consignee' : 'shipper'} (Step 2)` : !creditLimitSet ? 'No credit limit set — not blocked' : !isCreditBreached ? `Approved (Avail ₹${availableCredit.toLocaleString('en-IN')})` : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? '100% Advance Term' : 'Credit Hold'}
                   </strong>
                 </div>
               </div>

@@ -209,7 +209,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       return;
     }
 
-    const vesselCheck = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber);
+    const vesselCheck = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber, selectedCarrier.name);
     if (!vesselCheck.ok) {
       showToast('error', 'MBL SCAC / Vessel Carrier Mismatch (BRD2)', vesselCheck.warnings[0]);
       return;
@@ -405,7 +405,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
               {containerInput.trim() && (() => {
                 const toks = containerInput.split(',').map(s => s.trim().toUpperCase()).filter(Boolean);
                 const bad = toks.map(t => ({ t, r: validateISO6346(t) })).filter(x => !x.r.isValid);
-                const dups = toks.map(t => findActiveContainerConflicts(t, mblNumber, shipments, mbls)).filter(c => c.hasConflict);
+                const dups = toks.map(t => findActiveContainerConflicts(t, mblNumber, shipments.filter(sh => sh.id !== linkedShipmentId), mbls)).filter(c => c.hasConflict);
                 if (bad.length === 0 && dups.length === 0) return null;
                 return (
                   <div className="mt-1 space-y-0.5 text-[10px] font-semibold text-rose-400">
@@ -415,7 +415,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
                 );
               })()}
               {(() => {
-                const vc = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber);
+                const vc = checkCarrierVesselMatch(selectedCarrier.scac, vesselVoyage, mblNumber, selectedCarrier.name);
                 if (vc.ok) return null;
                 return (
                   <div className="mt-1.5 p-2 rounded bg-amber-950/60 border border-amber-600/50 text-amber-300 text-[10px] flex items-center gap-1.5">

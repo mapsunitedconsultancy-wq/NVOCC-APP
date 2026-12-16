@@ -206,24 +206,31 @@ export const VESSEL_CARRIER_PREFIXES: Array<{ scacAliases: string[]; label: stri
 export function checkCarrierVesselMatch(
   carrierScac?: string,
   vesselName?: string,
-  mblNumber?: string
+  mblNumber?: string,
+  carrierName?: string
 ): { ok: boolean; warnings: string[] } {
   const warnings: string[] = [];
   const scac = (carrierScac || '').trim().toUpperCase();
   const vName = (vesselName || '').trim().toUpperCase();
   const mbl = (mblNumber || '').trim().toUpperCase();
+  const cName = (carrierName || '').trim().toUpperCase();
+  // R27: only a real 4-letter SCAC (or a carrier name) can be compared. An internal party code is not a SCAC and must never raise a warning.
+  const scacUsable = /^[A-Z]{4}$/.test(scac);
 
   // Check vessel ownership vs selected carrier SCAC
-  if (scac && vName) {
+  if ((scacUsable || cName) && vName) {
     for (const entry of VESSEL_CARRIER_PREFIXES) {
-      if (entry.keywords.test(vName) && !entry.scacAliases.includes(scac)) {
-        warnings.push(`Vessel "${vesselName}" belongs to ${entry.label}, which does not match carrier SCAC (${scac}). Verify slot charter or carrier.`);
+      if (!entry.keywords.test(vName)) continue;
+      const sameBySac = scacUsable && entry.scacAliases.includes(scac);
+      const sameByName = Boolean(cName) && (entry.keywords.test(cName) || cName.includes(entry.label.toUpperCase()) || entry.scacAliases.some(a => cName.includes(`(${a})`)));
+      if (!sameBySac && !sameByName) {
+        warnings.push(`Vessel "${vesselName}" belongs to ${entry.label}, which does not match the selected carrier${scacUsable ? ` (${scac})` : cName ? ` (${carrierName})` : ''}. Verify slot charter or carrier.`);
       }
     }
   }
 
   // Check MBL SCAC prefix vs carrier SCAC
-  if (mbl && mbl.length >= 4 && scac) {
+  if (mbl && mbl.length >= 4 && scacUsable) {
     const mblPrefix = mbl.slice(0, 4);
     const knownOwner = VESSEL_CARRIER_PREFIXES.find(e => e.scacAliases.includes(mblPrefix));
     if (knownOwner && !knownOwner.scacAliases.includes(scac)) {

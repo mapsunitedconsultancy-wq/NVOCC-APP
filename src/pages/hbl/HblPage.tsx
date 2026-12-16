@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { HBL } from '../../types';
 import {
@@ -16,11 +16,14 @@ import {
   Ship,
   MapPin,
   ArrowLeft,
-  ExternalLink
+  ExternalLink,
+  Loader2,
+  BadgeCheck
 } from 'lucide-react';
 import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
-import { getSystemDateISO } from '../../utils/systemClock';
+import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
+import { hblContainerRows, parentMblNumber, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import jsPDF from 'jspdf';
 
@@ -29,7 +32,50 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls, updateHBL, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+
+  // R13 / R32: the parent MBL and (on an import) the origin POL are worked out on display from the MBL list and the job.
+  // Nothing is saved or deleted; older HBLs simply show what the MBL / job already hold.
+  const hbls = useMemo(() => storedHbls.map(h => {
+    const job = shipments.find(sh => sh.id === h.shipmentId);
+    const mblNo = parentMblNumber(h, mbls, shipments);
+    const mbl = mbls.find(m => m.mblNumber === mblNo);
+    const route = routeForHbl(h, job, mbl);
+    const next: HBL = { ...h };
+    if (mblNo && !h.mblNumber) next.mblNumber = mblNo;
+    if (route.isImport && !route.originMissing && route.polName) {
+      next.portOfLoading = route.polName;
+      if (route.polCode) next.polCode = route.polCode;
+    }
+    return next;
+  }), [storedHbls, mbls, shipments]);
+
+  // R5: the button shows a spinner at once; the heavy preview opens on the next frame so the page never looks frozen.
+  const [openingId, setOpeningId] = useState<string | null>(null);
+  const openHblPrint = (target: HBL) => {
+    setOpeningId(target.id);
+    window.setTimeout(() => {
+      setActivePrintDoc({ type: 'HBL', data: target });
+      window.setTimeout(() => setOpeningId(null), 400);
+    }, 30);
+  };
+
+  // R30: a draft HBL becomes final only through this action (confirmed and written to the audit log).
+  const issueHblFinal = (target: HBL) => {
+    const missing: string[] = [];
+    if (!(target.shipperName || '').trim()) missing.push('shipper');
+    if (!(target.consigneeText || '').trim()) missing.push('consignee');
+    if (!(target.containerAndSeals || '').trim() && !(target.containers || []).length) missing.push('containers');
+    if (missing.length > 0) {
+      showToast('error', 'Cannot Issue Yet', `Fill in the ${missing.join(', ')} on this HBL before issuing it.`);
+      return;
+    }
+    const ok = window.confirm(`Issue ${target.hblNumber} as a final Bill of Lading?\n\nThe DRAFT mark will be removed and the company seal from Settings will print on it.`);
+    if (!ok) return;
+    updateHBL(target.id, { status: 'Issued', dateOfIssue: formatDateStandard(getSystemDate()), signatoryName: target.signatoryName || currentUser.name });
+    addAuditLog('Issued HBL (final)', 'HBL', target.hblNumber, `${currentUser.name} issued ${target.hblNumber} as a final Bill of Lading (was ${target.status}).`);
+    showToast('success', 'HBL Issued', `${target.hblNumber} is now a final Bill of Lading.`);
+  };
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -147,17 +193,15 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
       );
     }
 
-    const detailContainers = detailHbl.containers && detailHbl.containers.length > 0
+    // R3: only what was entered. No default type, seal or computed VGM; boxes come from the HBL's own list,
+    // else from the container numbers written on the HBL.
+    const detailContainers: any[] = detailHbl.containers && detailHbl.containers.length > 0
       ? detailHbl.containers
-      : [{
-          containerNumber: detailHbl.containerAndSeals?.split('\n')[0] || 'CONTAINER',
-          containerType: "40'HC",
-          sealNumber: 'ON FILE',
-          grossWeightKg: detailHbl.grossWeightKg,
-          netWeightKg: detailHbl.netWeightKg,
-          volumeCbm: detailHbl.measurementCbm,
-          vgmKg: detailHbl.grossWeightKg + 3950,
-        }];
+      : (detailHbl.containerAndSeals || '').split('\n').map(l => l.trim()).filter(Boolean).map(line => {
+          const no = (line.match(/[A-Z]{4}\d{7}/) || [''])[0];
+          const seal = (line.match(/Seal:\s*([A-Za-z0-9-]+)/i) || ['', ''])[1];
+          return no ? { containerNumber: no, containerType: '', sealNumber: seal } : null;
+        }).filter(Boolean);
 
     return (
       <div className="space-y-4 text-xs">
@@ -195,6 +239,16 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                 Open Shipment ({detailHbl.shipmentId})
               </button>
             )}
+            {detailHbl.status === 'Draft' && (
+              <button
+                onClick={() => issueHblFinal(detailHbl)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-950/70 hover:bg-blue-900 text-blue-200 border border-blue-700 font-semibold"
+                title="Remove the DRAFT mark and print the company seal"
+              >
+                <BadgeCheck className="w-3.5 h-3.5" />
+                Issue HBL (final)
+              </button>
+            )}
             {detailHbl.status === 'Issued' && (
               <button
                 onClick={() => handleStatusChange(detailHbl.id, 'Original Released')}
@@ -219,10 +273,11 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               WhatsApp
             </button>
             <button
-              onClick={() => setActivePrintDoc({ type: 'HBL', data: detailHbl })}
-              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold shadow-md"
+              onClick={() => openHblPrint(detailHbl)}
+              disabled={openingId === detailHbl.id}
+              className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] disabled:opacity-70 text-[#0A1628] font-bold shadow-md"
             >
-              <Download className="w-3.5 h-3.5" />
+              {openingId === detailHbl.id ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Download className="w-3.5 h-3.5" />}
               View &amp; Download HBL PDF
             </button>
           </div>
@@ -285,11 +340,11 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                 {detailContainers.map((c: any, idx: number) => (
                   <tr key={idx} className="hover:bg-[#16263F]/40">
                     <td className="p-2.5 font-bold text-[#E88B2A]">{c.containerNumber}</td>
-                    <td className="p-2.5 text-[#F4EFE6] font-sans">{c.containerType}</td>
-                    <td className="p-2.5 text-[#A8A299]">{c.sealNumber}</td>
-                    <td className="p-2.5 text-[#F4EFE6]">{Number(c.grossWeightKg || 0).toLocaleString()}</td>
-                    <td className="p-2.5 text-emerald-400">{Number(c.vgmKg || c.grossWeightKg || 0).toLocaleString()}</td>
-                    <td className="p-2.5 text-right text-sky-400">{Number(c.volumeCbm || 0).toFixed(1)}</td>
+                    <td className="p-2.5 text-[#F4EFE6] font-sans">{c.containerType || '—'}</td>
+                    <td className="p-2.5 text-[#A8A299]">{c.sealNumber || '—'}</td>
+                    <td className="p-2.5 text-[#F4EFE6]">{Number(c.grossWeightKg) > 0 ? Number(c.grossWeightKg).toLocaleString('en-IN') : '—'}</td>
+                    <td className="p-2.5 text-emerald-400">{(() => { const v = vgmKgForContainer(vgmDeclarations, c.containerNumber, detailHbl.shipmentId); return v ? v.toLocaleString('en-IN') : '—'; })()}</td>
+                    <td className="p-2.5 text-right text-sky-400">{Number(c.volumeCbm) > 0 ? Number(c.volumeCbm).toFixed(1) : '—'}</td>
                   </tr>
                 ))}
               </tbody>
@@ -515,6 +570,15 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     onClick={e => e.stopPropagation()}
                     className="flex flex-wrap items-center justify-start lg:justify-end gap-2 shrink-0"
                   >
+                    {hbl.status === 'Draft' && (
+                      <button
+                        onClick={() => issueHblFinal(hbl)}
+                        className="h-8 px-2.5 text-[11px] font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-blue-300 border border-[#26395A] whitespace-nowrap shrink-0 transition-colors"
+                        title="Remove the DRAFT mark and print the company seal"
+                      >
+                        Issue final
+                      </button>
+                    )}
                     {hbl.status === 'Issued' && (
                       <button
                         onClick={() => handleStatusChange(hbl.id, 'Original Released')}
@@ -551,11 +615,12 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                     </button>
 
                     <button
-                      onClick={() => setActivePrintDoc({ type: 'HBL', data: hbl })}
-                      className="h-8 flex items-center justify-center gap-1.5 min-w-[168px] px-3 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors shadow-sm whitespace-nowrap shrink-0"
+                      onClick={() => openHblPrint(hbl)}
+                      disabled={openingId === hbl.id}
+                      className="h-8 flex items-center justify-center gap-1.5 min-w-[168px] px-3 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] disabled:opacity-70 text-[#0A1628] transition-colors shadow-sm whitespace-nowrap shrink-0"
                       title="View and Download official House Bill of Lading PDF"
                     >
-                      <Download className="w-3.5 h-3.5 shrink-0" />
+                      {openingId === hbl.id ? <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" /> : <Download className="w-3.5 h-3.5 shrink-0" />}
                       <span>View & Download HBL</span>
                     </button>
                   </div>
@@ -644,28 +709,17 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                       <span className="text-[10px] font-bold uppercase text-[#E88B2A] block">
                         Container Manifest ({cntrCount})
                       </span>
-                      {(hbl.containers && hbl.containers.length > 0
-                        ? hbl.containers
-                        : [
-                            {
-                              containerNumber: hbl.containerAndSeals.split('\n')[0],
-                              containerType: "40'HC",
-                              sealNumber: 'VERIFIED',
-                              grossWeightKg: hbl.grossWeightKg,
-                              vgmKg: hbl.grossWeightKg + 3950
-                            }
-                          ]
-                      ).map((c: any, cIdx: number) => (
+                      {hblContainerRows(hbl).map((c: any, cIdx: number) => (
                         <div
                           key={cIdx}
                           className="flex flex-wrap items-center justify-between gap-2 p-2 rounded-lg bg-[#16263F] border border-[#26395A] font-mono"
                         >
                           <span className="text-[#F4EFE6] font-bold">
-                            {c.containerNumber} ({c.containerType})
+                            {c.containerNumber}{c.containerType ? ` (${c.containerType})` : ''}
                           </span>
-                          <span className="text-[#A8A299]">Seal: {c.sealNumber}</span>
+                          <span className="text-[#A8A299]">Seal: {c.sealNumber || '—'}</span>
                           <span className="text-emerald-400">
-                            VGM: {(c.vgmKg || c.grossWeightKg || 0).toLocaleString()} KG
+                            VGM: {(() => { const v = vgmKgForContainer(vgmDeclarations, c.containerNumber, hbl.shipmentId); return v ? `${v.toLocaleString('en-IN')} KG` : '—'; })()}
                           </span>
                         </div>
                       ))}
@@ -676,8 +730,8 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                         Structured Cargo &amp; Destination Terms
                       </span>
                       <p className="text-[#F4EFE6]">
-                        <strong>HS Codes:</strong> {hbl.hsCodes?.join(', ') || '69089090'} •{' '}
-                        <strong>Free Days:</strong> {hbl.freeDaysText || '14 DAYS FREE DETENTION'}
+                        <strong>HS Codes:</strong> {hbl.hsCodes?.join(', ') || '—'} •{' '}
+                        <strong>Free Days:</strong> {hbl.freeDaysText || '—'}
                       </p>
                       <p className="text-[#A8A299]">
                         <strong>Shipping Bills:</strong>{' '}
@@ -743,7 +797,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                       <div key={idx} className="flex justify-between font-mono text-[11px] bg-[#0F1D33] px-2 py-1 rounded border border-[#26395A]">
                         <span className="text-[#E88B2A] font-bold">{c.containerNumber} ({c.containerType})</span>
                         <span className="text-[#A8A299]">Seal: {c.sealNumber}</span>
-                        <span className="text-emerald-400">Gross: {(c.grossWeightKg || 0).toLocaleString()} KG | VGM: {(c.vgmKg || 0).toLocaleString()} KG</span>
+                        <span className="text-emerald-400">Gross: {Number(c.grossWeightKg) > 0 ? `${Number(c.grossWeightKg).toLocaleString('en-IN')} KG` : '—'} | VGM: {(() => { const v = vgmKgForContainer(vgmDeclarations, c.containerNumber, viewParticularsHbl.shipmentId); return v ? `${v.toLocaleString('en-IN')} KG` : '—'; })()}</span>
                       </div>
                     ))}
                   </div>
@@ -763,7 +817,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                 onClick={() => {
                   const target = viewParticularsHbl;
                   setViewParticularsHbl(null);
-                  setActivePrintDoc({ type: 'HBL', data: target });
+                  openHblPrint(target);
                 }}
                 className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
               >

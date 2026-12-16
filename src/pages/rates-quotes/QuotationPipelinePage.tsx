@@ -416,12 +416,8 @@ export const QuotationPipelinePage: React.FC = () => {
 
   const handleCommodityChange = (val: string) => {
     setCommodity(val);
-    // Suggest an HS code only while the HS box is still empty, and only from a real match on the description
-    const lower = val.trim().toLowerCase();
-    if (lower.length >= 3 && !hsCode) {
-      const matched = MOCK_HS_CODES.find(h => h.desc.toLowerCase().includes(lower));
-      if (matched) setHsCode(matched.code);
-    }
+    // R7: nothing is preselected. The HS box is typed by the user; the suggestions list helps them search.
+    setHsSearch(val.trim().length >= 3 ? val.trim() : '');
   };
 
   const resolvePortLabel = (code: string) => {

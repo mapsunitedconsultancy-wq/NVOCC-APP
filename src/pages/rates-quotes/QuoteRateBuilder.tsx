@@ -293,7 +293,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
         /cma/i.test(selectedCarrier) ? 'CMDU' :
         /one/i.test(selectedCarrier) ? 'ONEY' : '';
       if (scacGuess) {
-        const vesselChk = checkCarrierVesselMatch(scacGuess, `${vesselName}/${voyageNo}`, '');
+        const vesselChk = checkCarrierVesselMatch(scacGuess, `${vesselName}/${voyageNo}`, '', selectedCarrier);
         if (!vesselChk.ok) {
           onShowToast('error', 'Carrier / Vessel Mismatch (Q1)', vesselChk.warnings[0]);
           return;
