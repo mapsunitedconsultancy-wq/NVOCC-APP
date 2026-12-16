@@ -10,6 +10,7 @@
 import type { Sailing } from '../types';
 import { formatDocDate, parseManifestDate } from './manifestDocs';
 import { isImportJob } from './importRoute.ts';
+import { getNormalizedHblContainers, getVoyageLinkedHbls } from './voyageReadiness';
 
 type Rec = Record<string, any>;
 
@@ -60,6 +61,32 @@ export function tdrVoyages(sailings: Sailing[], shipments: Rec[], hbls: Rec[]): 
     add(h, h.oceanVessel || '', h.voyageNo || '');
   }
   return out;
+}
+
+/**
+ * B4: the TDR and Cargo Manifest pickers list only outbound voyages that really have containers: a linked HBL with containers,
+ * a job on the voyage with containers, or containers on an MBL of the voyage. An empty voyage is left out.
+ */
+export function voyageHasContainers(sailing: Sailing, state: { hbls?: Rec[]; mbls?: Rec[]; shipments?: Rec[] }): boolean {
+  const linked = getVoyageLinkedHbls(sailing, { hbls: (state.hbls || []) as any, mbls: (state.mbls || []) as any, shipments: (state.shipments || []) as any });
+  if (linked.some(h => getNormalizedHblContainers(h).some(c => String(c.containerNumber || '').trim()))) return true;
+  const key = voyageKey(sailing.vesselName, sailing.voyageNo);
+  for (const j of state.shipments || []) {
+    if (j.status === 'cancelled' || j.deleted_at || isImportJob(j)) continue;
+    if (voyageKey(j.vesselName, j.voyageNumber) !== key) continue;
+    if ((j.containers || []).some((c: Rec) => String(c?.containerNumber || '').trim())) return true;
+  }
+  const sVessel = norm(sailing.vesselName);
+  const sVoy = norm(sailing.voyageNo);
+  for (const m of state.mbls || []) {
+    const vv = norm(m.vesselVoyage);
+    if (vv.includes(sVessel) && vv.includes(sVoy) && (m.containerNumbers || []).some((c: string) => String(c || '').trim())) return true;
+  }
+  return false;
+}
+
+export function tdrVoyagesWithContainers(sailings: Sailing[], shipments: Rec[], hbls: Rec[], mbls: Rec[] = []): Sailing[] {
+  return tdrVoyages(sailings, shipments, hbls).filter(v => voyageHasContainers(v, { hbls, mbls, shipments }));
 }
 
 const EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;

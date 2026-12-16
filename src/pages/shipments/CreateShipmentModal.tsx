@@ -577,6 +577,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       commodityClass: isHazardous ? 'HAZARDOUS' : 'GENERAL',
       isTempControlled: containersList.some(c => c.equipmentType.includes('RF')),
       containers: mappedContainers,
+      // B4: the destination free days promised in the quote are kept on the job (the TDR and the arrival notice read them)
+      ...(Number(initialQuote?.freeDaysPod) > 0 ? { freeDaysQty: Number(initialQuote?.freeDaysPod), freeDaysType: 'DETENTION_AT_DESTINATION' as const } : {}),
       charges: chargeLines.map((line, idx): ChargeItem => ({
         id: `chg-${Date.now()}-${idx}`,
         chargeCode: line.chargeCode || 'BAS',

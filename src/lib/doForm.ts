@@ -54,6 +54,24 @@ export function formatWeightMt(kg: unknown): string {
   return `${(n / 1000).toFixed(3)} MT`;
 }
 
+/**
+ * B3: the net weight a DO prints. "21.560 MT" typed or copied from the job is printed only when it is not exactly 98% / 92% of the
+ * gross (a figure an older booking form worked out itself). Blank when nothing real was entered.
+ */
+export function printableNetWt(grossText: unknown, netText: unknown): string {
+  const kg = (t: unknown): number => {
+    const raw = String(t ?? '').trim();
+    const n = parseFloat(raw.replace(/,/g, '').replace(/[^0-9.]/g, ''));
+    if (!Number.isFinite(n) || n <= 0) return 0;
+    return /kg/i.test(raw) ? n : n * 1000;
+  };
+  const g = kg(grossText);
+  const n = kg(netText);
+  if (n <= 0) return '';
+  if (g > 0 && (Math.abs(n - Math.round(g * 0.98)) < 1 || Math.abs(n - Math.round(g * 0.92)) < 1)) return '';
+  return String(netText).trim();
+}
+
 /** "Deliver to" line: the party typed, always followed by "or bearer <consignee>". Never a made-up forwarder. */
 export function deliverToLine(raw: string | null | undefined, consignee: string | null | undefined): string {
   const party = String(raw || '').trim();
@@ -181,7 +199,7 @@ export function buildDoPrintView(data: any): DoPrintView {
     hsCode: String(d.hsCode || '').trim(),
     packages: String(d.packageCount || '').trim(),
     grossWt: String(d.totalGrossWt || '').trim(),
-    netWt: String(d.totalNetWt || '').trim(),
+    netWt: printableNetWt(d.totalGrossWt, d.totalNetWt),
     consigneeName,
     consigneeAddress: String(d.consigneeAddress || '').trim(),
     notifyParty: String(d.notifyParty || '').trim() || 'SAME AS CONSIGNEE',

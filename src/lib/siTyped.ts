@@ -1,3 +1,4 @@
+import { resolveUsesOfProduct } from './usesOfProduct';
 /**
  * Round 11c (C7): a Shipping Instruction typed into a form (no paste needed).
  * The typed values go straight into their own fields. The "original" text is just those same values as labelled lines,
@@ -10,6 +11,8 @@ export interface TypedSiInput {
   pod: string;
   cargoDescription: string;
   hsCode: string;
+  /** B1: prefilled from the HS code description when empty */
+  usesOfProduct?: string;
   packageCount: string;
   grossWeightKg: string;
   equipmentSummary: string;
@@ -34,7 +37,7 @@ export function buildTypedSi(si: TypedSiInput): { rawContent: string; parsedData
   const weight = Number(String(si.grossWeightKg).replace(/,/g, ''));
   const lines = [
     ['Shipper', si.shipperName], ['Consignee', si.consigneeName], ['POL', si.pol], ['POD', si.pod],
-    ['Cargo', si.cargoDescription], ['HS Code', si.hsCode], ['Packages', si.packageCount],
+    ['Cargo', si.cargoDescription], ['HS Code', si.hsCode], ['Uses of Product', si.usesOfProduct || ''], ['Packages', si.packageCount],
     ['Gross Weight', Number.isFinite(weight) && weight > 0 ? `${weight} KG` : ''],
     ['Equipment', si.equipmentSummary], ['Vessel', si.vesselVoyage],
   ].filter(([, v]) => t(String(v)) !== '').map(([k, v]) => `${k}: ${t(String(v))}`);
@@ -47,6 +50,7 @@ export function buildTypedSi(si: TypedSiInput): { rawContent: string; parsedData
       pod: t(si.pod) || undefined,
       cargoDescription: t(si.cargoDescription) || undefined,
       hsCode: t(si.hsCode) || undefined,
+      usesOfProduct: t(si.usesOfProduct || '') || resolveUsesOfProduct('', si.hsCode).toUpperCase() || undefined,
       packageCount: t(si.packageCount) || undefined,
       grossWeightKg: Number.isFinite(weight) && weight > 0 ? weight : undefined,
       equipmentSummary: t(si.equipmentSummary) || undefined,

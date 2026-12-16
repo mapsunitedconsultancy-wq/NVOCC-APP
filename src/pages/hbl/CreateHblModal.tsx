@@ -1,6 +1,7 @@
 import { enteredNetWeight } from '../../lib/printFacts';
+import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
@@ -171,7 +172,16 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   // Round 11c (C2): warn when the job, or the same shipper + goods, already has an HBL
   const existingForJob = findExistingHbls(hbls, { shipmentId: creationMode === 'shipment' ? selectedShipmentId : '', shipperName, cargoDescription });
   const [hsCodesInput, setHsCodesInput] = useState(shipment?.hsCodes?.join(', ') || shipment?.hsCode || demoSample('69089090', ''));
-  const [usesOfProduct, setUsesOfProduct] = useState(shipment?.usesOfProduct || demoSample('COMMERCIAL USE', ''));
+  // B1: "Uses of Product" is prefilled from the HS code description when empty, and stays editable
+  const [usesOfProduct, setUsesOfProduct] = useState(
+    shipment?.usesOfProduct || resolveUsesOfProduct('', shipment?.hsCodes || shipment?.hsCode).toUpperCase() || demoSample('COMMERCIAL USE', '')
+  );
+  useEffect(() => {
+    if (usesOfProduct.trim()) return;
+    const fromHs = resolveUsesOfProduct('', hsCodesInput);
+    if (fromHs) setUsesOfProduct(fromHs.toUpperCase());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hsCodesInput]);
   const [usedInIndustry, setUsedInIndustry] = useState(shipment?.usedInIndustry || '-');
   const [commodityClass, setCommodityClass] = useState<'GENERAL' | 'HAZARDOUS'>(
     shipment?.isHazardous ? 'HAZARDOUS' : (shipment?.commodityClass || 'GENERAL')
@@ -239,6 +249,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setParentMblNumber(selected.mblNo || '');
       setCargoDescription(selected.cargoDescription || demoSample('GENERAL MERCHANDISE', ''));
       setHsCodesInput(selected.hsCodes?.join(', ') || selected.hsCode || demoSample('69089090', ''));
+      setUsesOfProduct(selected.usesOfProduct || resolveUsesOfProduct('', selected.hsCodes || selected.hsCode).toUpperCase());
       setMarksAndNumbers(selected.marksAndNumbers || demoSample('AS PER INVOICE', ''));
       setFreightAmountUSD(deriveShipmentFreightUSD(selected));
       setFreeDaysQty(selected.freeDaysQty ?? demoSample(14, 0));
@@ -506,7 +517,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       commercialInvoices: commercialInvoices.filter(ci => ci.invoiceNo.trim()),
       shippingBills: shippingBills.filter(sb => sb.sbNo.trim()),
       batches: batchSpec.batchNo ? [batchSpec] : [],
-      usesOfProduct,
+      usesOfProduct: usesOfProduct.trim() || resolveUsesOfProduct('', hsList).toUpperCase(),
       usedInIndustry,
       commodityClass,
       freeDaysQty,

@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
+import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
@@ -50,6 +51,7 @@ export const ShippingInstructionsPage: React.FC = () => {
     voyageNo: string;
     cargoDescription: string;
     hsCode: string;
+    usesOfProduct: string;
     packageCountAndType: string;
     grossWeightKg: number;
     equipmentSummary: string;
@@ -174,6 +176,7 @@ export const ShippingInstructionsPage: React.FC = () => {
       voyageNo: matchedShip?.voyageNumber || voyPart || '',
       cargoDescription: si.parsedData.cargoDescription || '',
       hsCode: si.parsedData.hsCode || '',
+      usesOfProduct: si.parsedData.usesOfProduct || resolveUsesOfProduct('', si.parsedData.hsCode).toUpperCase(),
       packageCountAndType: si.parsedData.packageCount || '',
       grossWeightKg: Number(si.parsedData.grossWeightKg || 0),
       equipmentSummary: si.parsedData.equipmentSummary || '',
@@ -239,6 +242,7 @@ export const ShippingInstructionsPage: React.FC = () => {
       voyageNo: draftReviewModal.voyageNo.trim(),
       cargoDescription: draftReviewModal.cargoDescription.trim(),
       hsCodes: draftReviewModal.hsCode.trim() ? [draftReviewModal.hsCode.trim()] : undefined,
+      usesOfProduct: draftReviewModal.usesOfProduct.trim() || undefined,
       packageCountAndType: draftReviewModal.packageCountAndType.trim() || draftReviewModal.equipmentSummary.trim(),
       grossWeightKg: draftReviewModal.grossWeightKg,
       equipmentSummary: draftReviewModal.equipmentSummary.trim(),
@@ -570,6 +574,17 @@ export const ShippingInstructionsPage: React.FC = () => {
                     </div>
                   </div>
 
+                  <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]" data-si-uses-of-product>
+                    <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Uses of Product</label>
+                    <input
+                      type="text"
+                      value={selectedSi.parsedData.usesOfProduct ?? resolveUsesOfProduct('', selectedSi.parsedData.hsCode).toUpperCase()}
+                      onChange={e => handleUpdateSelectedSiField('usesOfProduct', e.target.value.toUpperCase())}
+                      placeholder="Filled from the HS code description; edit if needed"
+                      className="w-full bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 font-semibold text-[#F4EFE6]"
+                    />
+                  </div>
+
                   <div className="grid grid-cols-2 gap-2">
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
                       <label className="text-[10px] text-[#A8A299] block uppercase font-bold mb-1">Gross Weight (KG) *</label>
@@ -880,6 +895,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                     ['consigneeName', 'Consignee *'],
                     ['cargoDescription', 'Cargo description'],
                     ['hsCode', 'HS code'],
+                    ['usesOfProduct', 'Uses of Product'],
                     ['packageCount', 'Package count (e.g. 2,400 BAGS)'],
                     ['grossWeightKg', 'Gross weight (KG)'],
                     ['equipmentSummary', "Equipment (e.g. 2 x 20'GP)"],
@@ -1081,6 +1097,17 @@ export const ShippingInstructionsPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
                 />
               </div>
+            </div>
+
+            <div data-si-review-uses>
+              <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Uses of Product</label>
+              <input
+                type="text"
+                value={draftReviewModal.usesOfProduct}
+                onChange={e => setDraftReviewModal({ ...draftReviewModal, usesOfProduct: e.target.value.toUpperCase() })}
+                placeholder="Filled from the HS code description; edit if needed"
+                className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+              />
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">

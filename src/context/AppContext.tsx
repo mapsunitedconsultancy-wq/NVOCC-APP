@@ -65,6 +65,7 @@ import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../l
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
+import { resolveUsesOfProduct } from '../lib/usesOfProduct';
 import { cancelBlockReason } from '../lib/invoiceRules';
 import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateCompanyPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
@@ -416,6 +417,7 @@ interface AppContextType {
     voyageNo?: string;
     cargoDescription?: string;
     hsCodes?: string[];
+    usesOfProduct?: string;
     packageCountAndType?: string;
     grossWeightKg?: number;
     equipmentSummary?: string;
@@ -3556,6 +3558,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voyageNo?: string;
       cargoDescription?: string;
       hsCodes?: string[];
+      usesOfProduct?: string;
       packageCountAndType?: string;
       grossWeightKg?: number;
       equipmentSummary?: string;
@@ -3620,6 +3623,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       packageCountAndType: overrides?.packageCountAndType || si.parsedData.packageCount || '',
       cargoDescription: overrides?.cargoDescription || si.parsedData.cargoDescription || '',
       hsCodes: overrides?.hsCodes && overrides.hsCodes.length > 0 ? overrides.hsCodes : si.parsedData.hsCode ? [si.parsedData.hsCode] : undefined,
+      usesOfProduct: (overrides?.usesOfProduct || si.parsedData.usesOfProduct || resolveUsesOfProduct('', overrides?.hsCodes || si.parsedData.hsCode).toUpperCase()) || undefined,
       grossWeightKg: overrides?.grossWeightKg ?? si.parsedData.grossWeightKg ?? 0,
       measurementCbm: si.parsedData.volumeCbm || 0,
       freightPayableAt: finalPol || 'Mundra, India',

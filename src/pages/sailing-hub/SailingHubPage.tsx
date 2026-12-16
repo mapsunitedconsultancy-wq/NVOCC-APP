@@ -37,6 +37,7 @@ export const SailingHubPage: React.FC = () => {
     approvalRequests,
     firmDetails,
     parties,
+    salesQuotations,
     selectedSailingId,
     setSelectedSailingId,
     setActiveView,
@@ -135,6 +136,9 @@ export const SailingHubPage: React.FC = () => {
     const zipBlob = buildSailingPackZip(sailing, val.linkedHbls, firmDetails.legalName, {
       dgItems: dgShipments,
       parties,
+      shipments,
+      mbls,
+      salesQuotations,
     });
     const fname = `SAILING_PACK_${sailing.vesselName.replace(/\s+/g, '_')}_${sailing.voyageNo}.zip`;
     triggerFileDownload(zipBlob, fname);
@@ -233,7 +237,7 @@ export const SailingHubPage: React.FC = () => {
             { requireVgm: true, requireCustomsClearance: true, requireSeal: true, requireCleanGoods: true }
           );
           const linked = val.linkedHbls;
-          const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked, { sanitizeForAgent: true, dgItems: dgShipments });
+          const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked, { sanitizeForAgent: true, dgItems: dgShipments, shipments, salesQuotations });
           const isSelected = activeSailing?.id === s.id;
 
           return (
@@ -412,7 +416,7 @@ export const SailingHubPage: React.FC = () => {
                       {h.portOfLoading} &rarr; {h.portOfDischarge} &rarr; <strong className="text-emerald-400">{h.fpodName || h.placeOfDelivery}</strong>
                     </td>
                     <td className="p-2.5 text-right text-[#F4EFE6]">{h.grossWeightKg.toLocaleString()} KG</td>
-                    <td className="p-2.5 font-sans text-emerald-400">{h.freeDaysText || `${h.freeDaysQty || 14} DAYS FREE`}</td>
+                    <td className="p-2.5 font-sans text-emerald-400">{h.freeDaysText || (h.freeDaysQty ? `${h.freeDaysQty} DAYS FREE` : '—')}</td>
                   </tr>
                 ))}
               </tbody>

@@ -211,3 +211,136 @@ test('H4: the LUT Export button looks selected only while no GST is charged', ()
   assert.match(modal, /const isInterStateSupply = billToForeign \|\|/);
   assert.match(modal, /billToForeign \? 'Tax ID \/ VAT' : 'GSTIN'/);
 });
+
+// ─── PART B: export documents ─────────────────────────────────────────────────────────────
+const sg = await import('../utils/sailingGenerators.ts');
+const vr = await import('./voyageReadiness.ts');
+const uop = await import('./usesOfProduct.ts');
+const tdrv = await import('./tdrView.ts');
+const dof = await import('./doForm.ts');
+const egml = await import('../egm-filing/utils/egmLines.ts');
+const siTypedMod = await import('./siTyped.ts');
+
+const sailing: any = { id: 's1', vesselName: 'MAERSK KUTCH', voyageNo: '652W', polCode: 'INMUN', polName: 'Mundra', podCode: 'AEJEA', podName: 'Jebel Ali', etd: '2026-12-20', hblIds: [], status: 'OPEN', carrierName: 'Maersk' };
+const hblB: any = {
+  id: 'h1', hblNumber: 'MTMUNJEA260001', shipmentId: 'J1', mblNumber: 'MBL1', oceanVessel: 'MAERSK KUTCH', voyageNo: '652W',
+  polCode: 'INMUN', portOfLoading: 'Mundra', portOfDischarge: 'Jebel Ali', fpodName: 'Jebel Ali',
+  shipperName: 'Navlakhi Foods', shipperAddress: 'Mundra', consigneeText: 'Gulf Foods LLC', notifyPartyText: 'SAME AS CONSIGNEE',
+  cargoDescription: 'CERAMIC TILES', packageCountAndType: '100 CARTONS', grossWeightKg: 18000, netWeightKg: 17640,
+  hsCodes: [], containers: [
+    { containerNumber: 'MSKU1234565', containerType: "40'HC", sealNumber: 'SL12345', grossWeightKg: 18000, netWeightKg: 17640, packageCount: 100, hsCode: '69072100' },
+  ],
+};
+const jobB: any = { id: 'J1', status: 'booked', vesselName: 'MAERSK KUTCH', voyageNumber: '652W', hsCode: '', containers: [{ containerNumber: 'MSKU1234565' }] };
+
+test('B1: Uses of Product is prefilled from the HS code description and stays editable', () => {
+  assert.equal(uop.hsDescription('69072100'), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
+  assert.equal(uop.hsDescription('1234'), '', 'a short or unknown code gives nothing, not a guess');
+  assert.equal(uop.hsDescription('99999999'), '');
+  assert.equal(uop.resolveUsesOfProduct('', '69072100, 25081010'), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
+  assert.equal(uop.resolveUsesOfProduct('FLOORING', '69072100'), 'FLOORING', 'a typed value is never replaced');
+  assert.equal(uop.resolveUsesOfProduct('', ''), '');
+  const hbl = read('../pages/hbl/CreateHblModal.tsx');
+  assert.match(hbl, /resolveUsesOfProduct\('', hsList\)/);
+  const si = read('../pages/customs-cha/ShippingInstructionsPage.tsx');
+  assert.match(si, /data-si-uses-of-product/);
+  assert.match(si, /data-si-review-uses/);
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /usesOfProduct: \(overrides\?\.usesOfProduct \|\| si\.parsedData\.usesOfProduct/);
+  const typed = siTypedMod.buildTypedSi({ ...siTypedMod.blankTypedSi(), hsCode: '69072100' });
+  assert.equal(typed.parsedData.usesOfProduct, 'PORCELAIN POLISHED TILES WITH WATER ABSORPTION <= 0.5%');
+});
+
+test('B1: a missing Uses of Product is a warning on the Cargo Manifest, never a block', () => {
+  const v = sg.validateCargoManifestExport(sailing, [hblB], { requireVgm: true, requireCustomsClearance: false, state: { shipments: [jobB], vgmDeclarations: [] } });
+  assert.ok(v.warnings!.some(w => /Missing Uses of Product/.test(w)));
+  assert.ok(!v.errors.some(e => /Uses of Product/.test(e)));
+  // the warning names the B/L so the "Open B/L" link opens that exact HBL
+  const rows = vr.classifyVoyageErrors(v.warnings!, [hblB]);
+  const u = rows.find(r => r.field === 'Uses of product')!;
+  assert.equal(u.hblNumber, 'MTMUNJEA260001');
+  assert.equal(u.fix.view, 'hbl');
+  assert.equal(u.fix.param, 'MTMUNJEA260001');
+  const page = read('../pages/manifests/CargoManifestPage.tsx');
+  assert.match(page, /tone="warning"/);
+});
+
+test('B2: a VGM never blocks the TDR or the Cargo Manifest; a missing one is one warning per container', () => {
+  const noVgm = vr.checkVoyage(sailing, { hbls: [hblB], shipments: [jobB], vgmDeclarations: [] }, { requireVgm: true });
+  assert.ok(!noVgm.errors.some(e => /VGM/i.test(e)), 'no VGM error');
+  assert.equal(noVgm.warnings.filter(w => /VGM/.test(w)).length, 1);
+  for (const status of ['Verified', 'Submitted to Line', 'Acknowledged']) {
+    const r = vr.checkVoyage(sailing, { hbls: [hblB], shipments: [jobB], vgmDeclarations: [{ id: 'V1', containerNumber: 'MSKU1234565', hblNumber: hblB.hblNumber, shipmentId: 'J1', status, vgmWeightKg: 22000 } as any] }, { requireVgm: true });
+    assert.ok(!r.errors.some(e => /VGM/i.test(e)), status);
+    assert.ok(!r.warnings.some(w => /VGM/.test(w)), `${status} passes without even a warning`);
+  }
+  const terminal = vr.checkVoyage(sailing, { hbls: [hblB], shipments: [jobB], vgmDeclarations: [{ id: 'V1', containerNumber: 'MSKU1234565', hblNumber: hblB.hblNumber, status: 'Draft', terminalAcceptedAt: '2026-12-15', vgmWeightKg: 22000 } as any] }, { requireVgm: true });
+  assert.ok(!terminal.warnings.some(w => /VGM/.test(w)));
+  const draft = vr.checkVoyage(sailing, { hbls: [hblB], shipments: [jobB], vgmDeclarations: [{ id: 'V9', containerNumber: 'MSKU1234565', hblNumber: hblB.hblNumber, status: 'Draft', vgmWeightKg: 22000 } as any] }, { requireVgm: true });
+  assert.ok(draft.warnings.some(w => /V9.*Draft/.test(w)));
+  // the TDR check uses the same rules
+  const tdr = sg.validateTdrExport(sailing, [hblB], { requireVgm: true, requireSeal: true, state: { shipments: [jobB], vgmDeclarations: [] } });
+  assert.ok(!tdr.errors.some(e => /VGM/i.test(e)));
+  assert.ok(tdr.warnings!.some(w => /VGM/.test(w)));
+  const vgmPage = read('../pages/vgm/VgmPage.tsx');
+  assert.match(vgmPage, /Marked VGM Carrier Acknowledged/, 'the optional carrier-acknowledged action stays');
+  assert.match(vgmPage, /terminalAcceptedAt/, 'the optional accepted-by-terminal action stays');
+});
+
+test('B3: a net weight that is 98% of the gross is never printed; a real one is', () => {
+  const fake = sg.assembleCargoDescriptionBlock(hblB, hblB.containers[0], undefined, jobB);
+  assert.ok(!/NET WT/.test(fake), 'the 17640 (98% of 18000) is not printed');
+  assert.ok(/GROSS WT: 18000 KGS/.test(fake));
+  const real = sg.assembleCargoDescriptionBlock({ ...hblB, netWeightKg: 17500 }, { ...hblB.containers[0], netWeightKg: 17500 }, undefined, jobB);
+  assert.ok(/NET WT: 17500 KGS/.test(real));
+  // DO: "21.560 MT" is 98% of "22.000 MT"
+  assert.equal(dof.printableNetWt('22.000 MT', '21.560 MT'), '');
+  assert.equal(dof.printableNetWt('22.000 MT', '21.400 MT'), '21.400 MT');
+  assert.equal(dof.printableNetWt('22.000 MT', ''), '');
+  assert.equal(dof.buildDoPrintView({ totalGrossWt: '22.000 MT', totalNetWt: '21.560 MT' }).netWt, '');
+  assert.equal(dof.buildDoPrintView({ totalGrossWt: '22.000 MT', totalNetWt: '21.400 MT' }).netWt, '21.400 MT');
+  // a box size that was not entered prints blank (no "40HC" guess) and counts no TEU
+  assert.deepEqual(sg.equipmentSpecOrBlank(''), { tradeShorthand: '', teu: 0 });
+  assert.equal(sg.equipmentSpecOrBlank("40'HC").teu, 2);
+  const legacy = vr.getNormalizedHblContainers({ containerAndSeals: 'MSKU1234565 / SEAL 123456', grossWeightKg: 1000 } as any);
+  assert.equal(legacy[0].containerType, '');
+  const legacyTyped = vr.getNormalizedHblContainers({ containerAndSeals: "MSKU1234565 (20'GP) / SEAL 123456" } as any);
+  assert.equal(legacyTyped[0].containerType, "20'GP");
+});
+
+test('B4: the HS code column reads the HBL cargo lines; free days read the job and the quote; pickers need containers', () => {
+  const rows = sg.buildCargoManifestRows(sailing, [hblB], {}, [], [], { shipments: [jobB] });
+  assert.equal(rows[0].hsCode, '69072100', 'the 8-digit HS on the container line, not blank');
+  const st = sg.cargoBlockSectionStatus(hblB, hblB.containers[0], jobB);
+  assert.ok(!st.missing.includes('HS code'));
+  // TDR free days: HBL empty -> job -> quote
+  const fromJob = sg.buildTdrRows(sailing, [hblB], { shipments: [{ ...jobB, freeDaysQty: 14 }] }).rows[0].freeDaysText;
+  assert.equal(fromJob, '14 DAYS FREE DETENTION AT DESTINATION');
+  const fromQuote = sg.buildTdrRows(sailing, [hblB], { shipments: [jobB], salesQuotations: [{ bookingCreatedId: 'J1', freeDaysPod: 21 }] }).rows[0].freeDaysText;
+  assert.equal(fromQuote, '21 DAYS FREE DETENTION AT DESTINATION');
+  assert.equal(sg.buildTdrRows(sailing, [hblB], { shipments: [jobB] }).rows[0].freeDaysText, '', 'nothing entered, nothing invented');
+  assert.equal(vr.resolveHblFreeDaysClause({ ...hblB, freeDaysText: '07 DAYS FREE COMBINED DEM/DET' }, jobB), '07 DAYS FREE COMBINED DEM/DET');
+  // pickers
+  const empty: any = { ...sailing, id: 's2', vesselName: 'EMPTY VSL', voyageNo: '1E' };
+  const list = tdrv.tdrVoyagesWithContainers([sailing, empty], [jobB], [hblB], []);
+  assert.deepEqual(list.map(v => v.vesselName), ['MAERSK KUTCH']);
+  const importOnly = tdrv.tdrVoyagesWithContainers([{ ...sailing, polCode: 'AEJEA' }], [], [], []);
+  assert.equal(importOnly.length, 0, 'an inbound voyage is not an outbound voyage');
+  assert.match(read('../pages/tdr/TdrPage.tsx'), /tdrVoyagesWithContainers/);
+  assert.match(read('../pages/manifests/CargoManifestPage.tsx'), /tdrVoyagesWithContainers/);
+  assert.doesNotMatch(read('../pages/sailing-hub/SailingHubPage.tsx'), /freeDaysQty \|\| 14/);
+});
+
+test('B5: an EGM line is VALIDATED only when the Shipping Bill number and LEO date are both entered', () => {
+  const base: any = { hblNumber: 'MTMUNJEA260001', shipmentId: 'J1', shipperName: 'Navlakhi Foods', consigneeText: 'Gulf Foods', cargoDescription: 'TILES', grossWeightKg: 18000, hsCodes: ['69072100'], containers: [{ containerNumber: 'MSKU1234565', containerType: "40'HC", sealNumber: 'SL12345' }], shippingBills: [] };
+  const src: any = { hbls: [base], shipments: [jobB], vgmDeclarations: [], chaJobs: [] };
+  const open = egml.resolveEgmLine('MTMUNJEA260001', undefined, src);
+  assert.equal(open.pendingSbLeo, true);
+  assert.equal(open.validated, false);
+  const done = egml.resolveEgmLine('MTMUNJEA260001', undefined, { ...src, hbls: [{ ...base, shippingBills: [{ sbNo: '7612345', sbDate: '2026-12-10', leoDate: '2026-12-12' }] }] });
+  assert.equal(done.pendingSbLeo, false);
+  assert.equal(done.validated, true);
+  const onlySb = egml.resolveEgmLine('MTMUNJEA260001', undefined, { ...src, hbls: [{ ...base, shippingBills: [{ sbNo: '7612345', sbDate: '2026-12-10', leoDate: '' }] }] });
+  assert.equal(onlySb.validated, false);
+  assert.match(read('../egm-filing/components/EgmDetailView.tsx'), /Pending SB\/LEO/);
+});

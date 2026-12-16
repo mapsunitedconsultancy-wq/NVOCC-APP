@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildCargoManifestRows, cargoBlockSectionStatus, validateCargoManifestExport } from '../../utils/sailingGenerators';
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
-import { tdrVoyages } from '../../lib/tdrView';
+import { tdrVoyagesWithContainers } from '../../lib/tdrView';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { buildCargoManifestXlsxSpec } from '../../utils/sailingGenerators';
 import { downloadXlsx } from '../../utils/xlsxExporter';
@@ -41,7 +41,7 @@ export const CargoManifestPage: React.FC = () => {
 
   // Round 11c fix 2 (Part 1.8): the Cargo Manifest's voyage picker uses the same list as TDR — Sailing Hub sailings
   // plus every (vessel, voyage) pair that only appears on a job or HBL. This way an older job's voyage is not missed.
-  const voyages = useMemo(() => tdrVoyages(sailings, shipments as any, hbls as any), [sailings, shipments, hbls]);
+  const voyages = useMemo(() => tdrVoyagesWithContainers(sailings, shipments as any, hbls as any, mbls as any), [sailings, shipments, hbls, mbls]);
   const activeSailing = voyages.find(s => s.id === selectedSailingId) || voyages[0];
 
   // Manual Cargo Description overrides keyed by `${hblNumber}::${containerNumber}`
@@ -99,7 +99,7 @@ export const CargoManifestPage: React.FC = () => {
         overrides,
         state: { mbls, shipments, vgmDeclarations, dgShipments, chaJobs, approvalRequests, parties },
       })
-    : { isValid: false, errors: ['No active sailing selected.'] };
+    : { isValid: false, errors: ['No active sailing selected.'], warnings: [] as string[] };
 
   const handleExportXlsx = () => {
     if (!activeSailing || !validation.isValid) return;
@@ -279,6 +279,9 @@ export const CargoManifestPage: React.FC = () => {
       </div>
 
       {/* Pre-Export Validation */}
+      {(validation.warnings || []).length > 0 && (
+        <VoyageBlockers title="Cargo Manifest warnings" errors={validation.warnings || []} hbls={linkedHbls} tone="warning" />
+      )}
       {!validation.isValid ? (
         <VoyageBlockers title="Cargo Manifest Export Blocked" errors={validation.errors} hbls={linkedHbls} />
       ) : (
@@ -366,7 +369,7 @@ export const CargoManifestPage: React.FC = () => {
                           const h = linkedHbls.find(x => x.hblNumber === r.blNumber);
                           const c = h?.containers?.find(x => x.containerNumber === r.containerNo);
                           if (!h || !c) return null;
-                          const st = cargoBlockSectionStatus(h, c);
+                          const st = cargoBlockSectionStatus(h, c, shipments.find(sh => sh.id === h.shipmentId));
                           return (
                             <span
                               data-sections-status
