@@ -369,7 +369,14 @@ export const ShippingInstructionsPage: React.FC = () => {
           <span className="text-2xl font-black text-teal-400 font-mono">
             {shippingInstructions.filter(s => s.status === 'Converted to HBL Draft').length}
           </span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">100% automated parsing</span>
+          {/* Round 11c fix 2 (Part 1.14): show the real parse rate, never a fixed 100% claim. */}
+          <span className="text-[11px] text-[#A8A299] block mt-1">{(() => {
+            const total = shippingInstructions.length;
+            const parsed = shippingInstructions.filter(s => s.status === 'Converted to HBL Draft').length;
+            if (total === 0) return 'No SI records yet';
+            const pct = Math.round((parsed / total) * 100);
+            return `${pct}% parsed to HBL draft`;
+          })()}</span>
         </div>
       </div>
 

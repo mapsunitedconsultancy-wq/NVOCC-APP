@@ -310,15 +310,20 @@ export function buildPortfolioPulse(input: {
   openInvoices: number;
   openInvoicesTotalText: string;
   revenueText: string;
+  /** Round 11c fix 2 (Part 1.12): Sailing Hub's own saved sailings; when 0, say "vessel voyages" (built from jobs). */
+  savedSailings?: number;
 }): { text: string; impact: string } {
+  const sailingLabel = (input.savedSailings && input.savedSailings > 0)
+    ? `${input.activeSailings} active sailings`
+    : `${input.activeSailings} vessel voyages`;
   if (input.canViewFinance) {
     return {
-      text: `${input.openInvoices} issued/overdue invoices totaling ${input.openInvoicesTotalText} receivable across ${input.activeSailings} active sailings.`,
+      text: `${input.openInvoices} issued/overdue invoices totaling ${input.openInvoicesTotalText} receivable across ${sailingLabel}.`,
       impact: `${input.revenueText} Revenue`,
     };
   }
   return {
-    text: `${input.activeShipments} active shipments and ${input.activeBoxes} live containers across ${input.activeSailings} active sailings.`,
+    text: `${input.activeShipments} active shipments and ${input.activeBoxes} live containers across ${sailingLabel}.`,
     impact: `${input.activeBoxes} live containers`,
   };
 }

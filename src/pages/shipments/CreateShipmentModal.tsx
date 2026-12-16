@@ -511,7 +511,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       serviceType,
       incoterm,
       status: 'booked',
-      statusLabel: isCreditBreached && creditResolution === 'NONE' ? 'Credit Hold' : 'Booked (Awaiting CFS)',
+      statusLabel: isCreditBreached && creditResolution === 'NONE' ? 'Credit Hold' : jobType === 'Import' ? 'Booked' : 'Booked (Awaiting CFS)',
       createdDate: formatDateStandard(getSystemDate()),
       assignedTo: currentUser.name,
       shipperId: shipper.id,

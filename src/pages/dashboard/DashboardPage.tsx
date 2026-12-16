@@ -289,7 +289,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       .filter(item => item.daysLeft <= 14),
   ].sort((a, b) => a.daysLeft - b.daysLeft);
 
-  const behindVoyageJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).behindVoyage);
+  // Round 11c fix 2 (Part 1.7): "pre-sail on a departed voyage" is an export concept; imports are not flagged here.
+  const behindVoyageJobs = activeShipmentsList.filter(s => s.jobType !== 'Import' && getVoyageDateFlags(s, sailings).behindVoyage);
   const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).arrivalNotUpdated);
   const pendingLeoShipments = activeShipmentsList.filter(
     s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate
@@ -372,6 +373,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       openInvoices: pendingInvoices.length,
       openInvoicesTotalText: formatINR(pendingInvoicesTotal),
       revenueText: formatINR(totalRevenue),
+      savedSailings: (sailings || []).filter(s => !(s as any).deleted_at).length,
     });
     items.push({
       category: 'Live Fleet Summary',

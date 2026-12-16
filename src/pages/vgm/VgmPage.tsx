@@ -456,7 +456,8 @@ export const VgmPage: React.FC = () => {
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
                 <option value="">— Select the job / shipment —</option>
-                {shipments.filter(s => !(s as any).deleted_at).map(s => (
+                {/* Round 11c fix 2 (Part 1.7): VGM is an export obligation; only export jobs are listed. */}
+                {shipments.filter(s => !(s as any).deleted_at && s.jobType !== 'Import').map(s => (
                   <option key={s.id} value={s.id}>{s.id} — {s.shipperName}</option>
                 ))}
               </select>

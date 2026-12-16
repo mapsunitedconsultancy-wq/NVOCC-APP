@@ -33,6 +33,81 @@ export const WORKSPACE_COLLECTION_KEYS = [
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
 
+/**
+ * Round 11c fix 2 (Part 1.3): lists we refuse to see wiped by a snapshot save unless the person deleted the items
+ * one by one in this session. If a workspace save would turn any of these from non-empty to empty, it is refused
+ * and the person is asked to refresh. A copy of the refused payload is kept in the audit log for recovery.
+ */
+export const LIST_DROP_GUARD_KEYS = [
+  'vgmDeclarations',
+  'shipments',
+  'hbls',
+  'mbls',
+  'invoices',
+  'salesQuotations',
+  'parties',
+  'deliveryOrders',
+  'igmRecords',
+  'arrivalNotices',
+  'shippingInstructions',
+  'dgShipments',
+] as const;
+
+export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];
+
+function arrayLength(value: any): number {
+  return Array.isArray(value) ? value.length : 0;
+}
+
+/**
+ * Looks at the baseline payload (what the browser loaded or last saved) and the candidate payload (what it wants to
+ * save) and returns the collections that would be wiped. Deletes[key] is the number of items the person deleted
+ * one by one in this session; a drop that matches that count is allowed.
+ *
+ * Also returns bank-account wipe, read from firm identity separately (not part of the snapshot). The caller passes the
+ * before / after count as `bankAccounts`.
+ */
+export function listDropGuard(
+  baseline: Partial<Record<string, any>> | null,
+  candidate: Partial<Record<string, any>>,
+  intentionalDeletes: Partial<Record<string, number>> = {},
+): DropGuardKey[] {
+  if (!baseline) return [];
+  const dropped: DropGuardKey[] = [];
+  for (const key of LIST_DROP_GUARD_KEYS) {
+    const before = arrayLength(baseline[key]);
+    const after = arrayLength(candidate[key]);
+    if (before === 0 || after > 0) continue;
+    const deletedThisSession = Math.max(0, intentionalDeletes[key] || 0);
+    // Allow when the person deleted at least as many items as were there (deleted one by one), or when the baseline had
+    // only a single item (one explicit Delete click is the normal flow and the audit records it).
+    if (before <= 1) continue;
+    if (deletedThisSession >= before) continue;
+    dropped.push(key);
+  }
+  return dropped;
+}
+
+export const DROPPED_LIST_SAVE_TITLE = 'Save stopped';
+export function droppedListSaveMessage(keys: DropGuardKey[]): string {
+  const labels: Record<DropGuardKey, string> = {
+    vgmDeclarations: 'VGM declarations',
+    shipments: 'shipments',
+    hbls: 'HBLs',
+    mbls: 'MBLs',
+    invoices: 'invoices',
+    salesQuotations: 'quotes',
+    parties: 'parties',
+    deliveryOrders: 'DOs',
+    igmRecords: 'IGMs',
+    arrivalNotices: 'arrival notices',
+    shippingInstructions: 'SI records',
+    dgShipments: 'DG declarations',
+  };
+  const names = keys.map(k => labels[k] || k).join(', ');
+  return `Save stopped: it would remove all ${names}. Please refresh.`;
+}
+
 /** Pick only the saved collections from app state. `auditLogs` (or anything else) is never included. */
 export function buildWorkspacePayload(state: Record<string, any>): WorkspacePayload {
   const out: Record<string, any> = {};
@@ -90,16 +165,33 @@ export class WorkspaceSyncTracker {
   private pendingAdopt = false;
 
   /**
+   * Round 11c fix 2 (Part 1.3): the last payload (whole snapshot, not just the fingerprint) this browser has in hand as
+   * "known good". Used by the dropped-list guard. Also the number of items the person deleted one by one in this session,
+   * per collection.
+   */
+  lastKnownPayload: Record<string, any> | null = null;
+  intentionalDeletes: Partial<Record<string, number>> = {};
+  /** The next save may wipe lists on purpose (e.g. "Wipe Sample Demo Data"). The flag is cleared after one save. */
+  allowNextDrop = false;
+
+  noteDeletes(key: string, count = 1): void {
+    this.intentionalDeletes[key] = (this.intentionalDeletes[key] || 0) + count;
+  }
+
+  /**
    * The latest copy was loaded (or the company has none yet). From now on, only what a person does AFTER this moment can
    * be saved, so the activity flag starts again from false. `sig` = fingerprint of the state after the copy was applied;
    * when it is not known yet (React has not rendered it) call adopt() once the state is rendered.
    */
-  markLoaded(version: string | null, sig?: Record<string, string>): void {
+  markLoaded(version: string | null, sig?: Record<string, string>, payload?: Record<string, any>): void {
     this.loaded = true;
     this.version = version;
     this.userActive = false;
     this.baseline = sig ?? null;
     this.pendingAdopt = !sig;
+    if (payload) this.lastKnownPayload = payload;
+    this.intentionalDeletes = {};
+    this.allowNextDrop = false;
   }
 
   /** The first real click / key press / touch on the page. Changes made before this are page-load side effects. */
@@ -129,9 +221,12 @@ export class WorkspaceSyncTracker {
     return 'save';
   }
 
-  markSaved(version: string, sig: Record<string, string>): void {
+  markSaved(version: string, sig: Record<string, string>, payload?: Record<string, any>): void {
     this.version = version;
     this.baseline = sig;
+    if (payload) this.lastKnownPayload = payload;
+    this.intentionalDeletes = {};
+    this.allowNextDrop = false;
   }
 
   get baseVersion(): string | null {

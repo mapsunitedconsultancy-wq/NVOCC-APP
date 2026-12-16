@@ -418,7 +418,12 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                 Delivery Order (DO) Issuance
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Gandhidham • Mundra Port CFS Release & Empty Container Return Clearance
+                {(() => {
+                  const branch = (firmDetails as any)?.branch || (firmDetails as any)?.city || '';
+                  const port = (firmDetails as any)?.primaryPort || (firmDetails as any)?.polName || '';
+                  const bits = [branch, port].filter(Boolean).join(' • ');
+                  return bits ? `${bits} • CFS Release & Empty Container Return Clearance` : 'CFS Release & Empty Container Return Clearance';
+                })()}
               </p>
             </div>
           </div>
@@ -453,7 +458,10 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             </span>
           </div>
           <span className="text-2xl font-black text-[#F4EFE6] font-mono">{totalOrders}</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">Mundra Port import corridor</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">{(() => {
+            const port = (firmDetails as any)?.primaryPort || (firmDetails as any)?.polName || '';
+            return port ? `${port} import corridor` : 'Import corridor';
+          })()}</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">

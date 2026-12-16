@@ -20,6 +20,7 @@ import { computeDnD } from '../../lib/ddTariffs';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
+import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { buildRouteChargeDescription } from '../../utils/invoiceUtils';
 import {
   ArrowLeft,
@@ -147,18 +148,30 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const marginBasisNow = marginBasis(unifiedPnl, invoices.filter(i => i.shipmentId === shipment.id && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note').length);
   const marginCheck = marginNeedsCheck(unifiedPnl);
 
-  // Unified status progress pipeline (S3: covers sailed & transhipment consistently)
-  const stages = [
-    { key: 'booked', label: 'Booked' },
-    { key: 'at_cfs', label: 'At CFS' },
-    { key: 'at_port', label: 'Port Gate' },
-    { key: 'loaded', label: 'Loaded' },
-    { key: 'on_vessel', label: 'On Vessel' },
-    { key: 'sailed', label: 'Sailed' },
-    { key: 'transhipment', label: 'Transhipment' },
-    { key: 'discharged', label: 'Discharged' },
-    { key: 'delivered', label: 'Delivered' }
-  ];
+  // Unified status progress pipeline. Round 11c fix 2 (Part 1.7): imports show the import lifecycle, not the
+  // export cutoffs / gate stages.
+  const stages = isImport
+    ? [
+        { key: 'booked', label: 'Booked' },
+        { key: 'sailed', label: 'Sailed from origin' },
+        { key: 'transhipment', label: 'Transhipment' },
+        { key: 'discharged', label: 'Arrived' },
+        { key: 'at_port', label: 'IGM filed' },
+        { key: 'at_cfs', label: 'BoE' },
+        { key: 'loaded', label: 'DO issued' },
+        { key: 'delivered', label: 'Delivered' }
+      ]
+    : [
+        { key: 'booked', label: 'Booked' },
+        { key: 'at_cfs', label: 'At CFS' },
+        { key: 'at_port', label: 'Port Gate' },
+        { key: 'loaded', label: 'Loaded' },
+        { key: 'on_vessel', label: 'On Vessel' },
+        { key: 'sailed', label: 'Sailed' },
+        { key: 'transhipment', label: 'Transhipment' },
+        { key: 'discharged', label: 'Discharged' },
+        { key: 'delivered', label: 'Delivered' }
+      ];
 
   const currentStageIndex = stages.findIndex(st => st.key === shipment.status);
 
@@ -469,9 +482,19 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <CheckCircle2 className="w-3.5 h-3.5 text-sky-400" />
               IGM: {linkedIgm ? `${linkedIgm.lineIgmNumber} (${linkedIgm.status})` : 'Pending IGM Filing'}
             </span>
-            <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold">
-              Duty / BoE: Assessed (OOC)
-            </span>
+            {(() => {
+              // Round 11c fix 2 (Part 1.7): BoE status is "Not entered" until the user types a real number.
+              const boe = (shipment as any).boeNumber || (shipment as any).billOfEntryNumber || '';
+              const label = boe ? `Duty / BoE: ${boe}` : 'Duty / BoE: Not entered';
+              const cls = boe
+                ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
+                : 'bg-[#16263F] text-[#A8A299] border-[#26395A]';
+              return (
+                <span className={`px-2 py-0.5 rounded border font-mono font-semibold ${cls}`}>
+                  {label}
+                </span>
+              );
+            })()}
             <span className={`px-2 py-0.5 rounded border font-mono font-semibold ${
               linkedDo?.status === 'Pending Charges' || (linkedDo && !linkedDo.paymentCleared)
                 ? 'bg-amber-950 text-amber-300 border-amber-800'
@@ -740,14 +763,28 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <span className="text-[10px] text-[#6E6A64] uppercase">Place of Receipt:</span>
                 <p className="font-semibold text-[#F4EFE6]">{shipment.placeOfReceipt}</p>
               </div>
-              <div>
-                <span className="text-[10px] text-[#6E6A64] uppercase">Port of Loading (POL):</span>
-                <p className="font-bold text-emerald-400 text-sm">{shipment.polName} ({shipment.polCode})</p>
-              </div>
-              <div>
-                <span className="text-[10px] text-[#6E6A64] uppercase">Port of Discharge (POD):</span>
-                <p className="font-bold text-sky-400 text-sm">{shipment.podName} ({shipment.podCode})</p>
-              </div>
+              {(() => {
+                const route = resolveJobRoute({
+                  ...shipment,
+                  mbl: linkedHbl ? { polCode: linkedHbl.polCode, polName: linkedHbl.portOfLoading, podCode: linkedHbl.podCode, podName: linkedHbl.portOfDischarge } : null,
+                });
+                return (
+                  <>
+                    <div>
+                      <span className="text-[10px] text-[#6E6A64] uppercase">Port of Loading (POL):</span>
+                      {route.isImport && route.originMissing ? (
+                        <p className="font-bold text-rose-400 text-sm">{ORIGIN_MISSING_LABEL}</p>
+                      ) : (
+                        <p className="font-bold text-emerald-400 text-sm">{route.polName || '—'}{route.polCode ? ` (${route.polCode})` : ''}</p>
+                      )}
+                    </div>
+                    <div>
+                      <span className="text-[10px] text-[#6E6A64] uppercase">Port of Discharge (POD):</span>
+                      <p className="font-bold text-sky-400 text-sm">{route.podName || '—'}{route.podCode ? ` (${route.podCode})` : ''}</p>
+                    </div>
+                  </>
+                );
+              })()}
               <div>
                 <span className="text-[10px] text-[#6E6A64] uppercase">Place of Delivery:</span>
                 <p className="font-semibold text-[#F4EFE6]">{shipment.placeOfDelivery}</p>
@@ -777,20 +814,23 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <span className="text-[#A8A299] font-sans">ETA {podLabel}:</span>
                 <span className="text-sky-400 font-bold">{shipment.eta}</span>
               </div>
-              <div className="pt-2 border-t border-[#1C2D4A] space-y-1 text-[11px]">
-                <div className="flex justify-between text-rose-300">
-                  <span className="font-sans">CY Cutoff:</span>
-                  <span>{shipment.cyCutoff}</span>
+              {/* Round 11c fix 2 (Part 1.7): export cutoffs do not apply to import jobs. */}
+              {!isImport && (
+                <div className="pt-2 border-t border-[#1C2D4A] space-y-1 text-[11px]">
+                  <div className="flex justify-between text-rose-300">
+                    <span className="font-sans">CY Cutoff:</span>
+                    <span>{shipment.cyCutoff}</span>
+                  </div>
+                  <div className="flex justify-between text-[#A8A299]">
+                    <span className="font-sans">SI Cutoff:</span>
+                    <span>{shipment.siCutoff}</span>
+                  </div>
+                  <div className="flex justify-between text-[#A8A299]">
+                    <span className="font-sans">VGM Cutoff:</span>
+                    <span>{shipment.vgmCutoff}</span>
+                  </div>
                 </div>
-                <div className="flex justify-between text-[#A8A299]">
-                  <span className="font-sans">SI Cutoff:</span>
-                  <span>{shipment.siCutoff}</span>
-                </div>
-                <div className="flex justify-between text-[#A8A299]">
-                  <span className="font-sans">VGM Cutoff:</span>
-                  <span>{shipment.vgmCutoff}</span>
-                </div>
-              </div>
+              )}
             </div>
           </div>
 

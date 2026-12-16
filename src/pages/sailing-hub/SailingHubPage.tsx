@@ -4,6 +4,8 @@ import { Sailing } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { buildTdrRows, buildSailingPackZip } from '../../utils/sailingGenerators';
 import { checkVoyage, getVoyageLinkedHbls } from '../../lib/voyageReadiness';
+import { PortSelect } from '../../components/common/PortSelect';
+import { findPort } from '../../lib/portList';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { daysBetween, getToday } from '../../lib/time';
@@ -51,14 +53,15 @@ export const SailingHubPage: React.FC = () => {
   const [editEtd, setEditEtd] = useState('');
   const [editEta, setEditEta] = useState('');
   const [delayDaysDelta, setDelayDaysDelta] = useState(0);
-  const [vesselName, setVesselName] = useState('MSC ORION');
-  const [voyageNo, setVoyageNo] = useState('502W');
+  // Round 11c fix 2 (Part 1.15): the New Vessel Sailing form opens empty for every company.
+  const [vesselName, setVesselName] = useState('');
+  const [voyageNo, setVoyageNo] = useState('');
   // Round 11 fix 1 (B12): vessel IMO / flag are kept on the sailing so the VGM and EGM prints can show them (blank when unknown)
   const [imoNumber, setImoNumber] = useState('');
   const [vesselFlag, setVesselFlag] = useState('');
-  const [slotOperatorName, setSlotOperatorName] = useState('DIAMOND MARITIME');
-  const [polCode, setPolCode] = useState('INMUN');
-  const [podCode, setPodCode] = useState('AEJEA');
+  const [slotOperatorName, setSlotOperatorName] = useState('');
+  const [polCode, setPolCode] = useState('');
+  const [podCode, setPodCode] = useState('');
   const [selectedHblIds, setSelectedHblIds] = useState<string[]>([]);
 
   const slotOperators = parties.filter(p => (p.type === 'Slot Operator' || p.type === 'Carrier') && !p.deleted_at && !p.isSelf);
@@ -153,9 +156,10 @@ export const SailingHubPage: React.FC = () => {
       carrierName: slotOperatorName,
       slotOperatorName: slotOperatorName.toUpperCase(),
       polCode: polCode.toUpperCase(),
-      polName: polCode === 'INMUN' ? 'MUNDRA, INDIA' : polCode,
+      // Round 11c fix 2 (Part 1.15): name comes from the shared port list, no hard-coded ports.
+      polName: (() => { const p = findPort(polCode); return p ? (p.country ? `${p.name}, ${p.country}` : p.name) : polCode; })(),
       podCode: podCode.toUpperCase(),
-      podName: podCode === 'AEJEA' ? 'JEBEL ALI, UAE' : podCode === 'AEKLF' ? 'KHOR FAKKAN, UAE' : podCode,
+      podName: (() => { const p = findPort(podCode); return p ? (p.country ? `${p.name}, ${p.country}` : p.name) : podCode; })(),
       etd: addDaysFormatted(sysDate, 2),
       eta: addDaysFormatted(sysDate, 10),
       docCutoff: addDaysFormatted(sysDate, 0),
@@ -496,11 +500,12 @@ export const SailingHubPage: React.FC = () => {
             </div>
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">POL LOCODE</label>
-              <input type="text" value={polCode} onChange={e => setPolCode(e.target.value.toUpperCase())} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" maxLength={5} />
+              {/* Round 11c fix 2 (Part 1.15): use the shared port search (Settings > Ports) instead of a free-text box. */}
+              <PortSelect value={polCode} onChange={p => setPolCode(p.code)} placeholder="Type a port name or code…" />
             </div>
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">POD LOCODE</label>
-              <input type="text" value={podCode} onChange={e => setPodCode(e.target.value.toUpperCase())} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" maxLength={5} />
+              <PortSelect value={podCode} onChange={p => setPodCode(p.code)} placeholder="Type a port name or code…" />
             </div>
           </div>
           <div>

@@ -84,7 +84,7 @@ export const IntelligencePage: React.FC = () => {
       type: 'Portfolio Summary',
       severity: 'success' as const,
       title: `${activeShipmentsCount} Active Jobs • ${activeContainersCount} Containers • ${sailings.filter(s => s.status !== 'CLOSED').length} Open Sailings`,
-      description: `Cumulative portfolio revenue is ${formatINR(livePnlTotals.rev)} with net margin of ${formatINR(livePnlTotals.margin)} computed via shared computeJobPnl telemetry.`,
+      description: `Cumulative portfolio revenue is ${formatINR(livePnlTotals.rev)} with a net margin of ${formatINR(livePnlTotals.margin)}.`,
       action: 'Open Financial MIS',
       targetView: 'reports',
       targetParam: undefined

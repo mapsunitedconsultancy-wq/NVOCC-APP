@@ -83,7 +83,15 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const [blDate, setBlDate] = useState(() => demoSample(formatDateDMY(addDays(getSystemDate(), -43)), ''));
   const [vesselVoyage, setVesselVoyage] = useState(initialShipment ? `${initialShipment.vesselName || ''} / '${initialShipment.voyageNumber || ''}` : demoSample("EUPHORIA / 'E603WMUN", ''));
   const [arrivalDate, setArrivalDate] = useState(demoSample(defaultArrivalDate, ''));
-  const [loadPort, setLoadPort] = useState(getFullPortLabel(initialShipment?.polName, initialShipment?.polCode || demoSample('SOHAR', '')).toUpperCase());
+  // Round 11c fix 2 (Part 1.11 / 1.6): for an import DO, Load Port = the overseas origin, never the Indian port.
+  const [loadPort, setLoadPort] = useState(() => {
+    const isImport = initialShipment?.jobType === 'Import';
+    if (isImport) {
+      const originLabel = getFullPortLabel(initialShipment?.originPortName || initialShipment?.polName, initialShipment?.originPortCode || initialShipment?.polCode || '');
+      return originLabel.toUpperCase();
+    }
+    return getFullPortLabel(initialShipment?.polName, initialShipment?.polCode || demoSample('SOHAR', '')).toUpperCase();
+  });
   const [dischargePort, setDischargePort] = useState(getFullPortLabel(initialShipment?.podName, initialShipment?.podCode || demoSample('MUNDRA', '')).toUpperCase());
   const [finalPlaceOfDelivery, setFinalPlaceOfDelivery] = useState(getFullPortLabel(initialShipment?.placeOfDelivery || initialShipment?.podName, demoSample('MUNDRA', '')).toUpperCase());
   const [destuffingType, setDestuffingType] = useState<'FACTORY DE-STUFF' | 'CFS DE-STUFF' | 'DOCK DE-STUFF'>('FACTORY DE-STUFF');

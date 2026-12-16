@@ -9,6 +9,7 @@ import { shipmentDeleteBlockReason } from '../../lib/shipmentDelete';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { getToday, getVoyageDateFlags } from '../../lib/time';
+import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import {
   Ship,
   Plus,
@@ -388,7 +389,13 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         {shipment.consigneeName} ({shipment.consigneeCountry})
                       </td>
                       <td className="p-3 font-sans text-slate-300">
-                        {shipment.polCode} → <span className="text-sky-400 font-bold">{shipment.podCode}</span>
+                        {(() => {
+                          const route = resolveJobRoute(shipment as any);
+                          const polDisplay = route.isImport && route.originMissing
+                            ? <span className="text-rose-400 font-semibold">{ORIGIN_MISSING_LABEL}</span>
+                            : <>{route.polCode || route.polName || '—'}</>;
+                          return <>{polDisplay} → <span className="text-sky-400 font-bold">{route.podCode || route.podName || '—'}</span></>;
+                        })()}
                       </td>
                       <td className="p-3 text-[#F4EFE6]">
                         {shipment.containers[0]?.containerNumber || 'TBD'}

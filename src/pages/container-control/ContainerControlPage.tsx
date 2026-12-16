@@ -807,7 +807,8 @@ export const ContainerControlPage: React.FC = () => {
                                     </span>
                                   )}
                                   <span className="text-[10px] text-[#A8A299] block font-mono">
-                                    Start: {dd.startDateFormatted} • Exp: {dd.expiryDateISO} ({dd.freeDays}d free)
+                                    {/* Round 11c fix 2 (Part 1.10 / 3.1): both dates read DD-MMM-YYYY, the same format everywhere. */}
+                                    Start: {dd.startDateFormatted} • Exp: {dd.expiryDateFormatted} ({dd.freeDays}d free)
                                   </span>
                                 </td>
 

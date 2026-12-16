@@ -329,9 +329,12 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               <FileText className="w-6 h-6 text-[#E88B2A]" />
               House Bill of Lading (HBL) Register
             </h1>
-            <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800 hidden sm:inline-block">
-              MTO DG SHIPPING CERTIFIED
-            </span>
+            {/* Round 11c fix 2 (Part 1.14): the badge shows only when a real MTO licence number is saved in Settings. */}
+            {(firmDetails as any)?.mtoLicenceNumber && (
+              <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800 hidden sm:inline-block">
+                MTO · {(firmDetails as any).mtoLicenceNumber}
+              </span>
+            )}
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
             {filteredHbls.length} Active Bills of Lading{firmDetails?.legalName ? ` • Carrier: ${firmDetails.legalName}` : ''}

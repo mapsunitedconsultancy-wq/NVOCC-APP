@@ -232,6 +232,25 @@ export async function allocateDocNumberRpc(
 }
 
 /**
+ * Round 11c fix 2 (Part 1.2): read-only fetch of the company's roster from public.users (tenant_id = this company).
+ * Super Admin sees every row this tenant has — so users missing from the browser snapshot (e.g. Operations Head, RAHUL)
+ * show again. Pure read; nothing is written.
+ */
+export async function fetchTenantUsers(tenantKey: string): Promise<any[] | null> {
+  if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
+  try {
+    const { data, error } = await supabase
+      .from('users')
+      .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch')
+      .eq('tenant_id', tenantKey);
+    if (error || !Array.isArray(data)) return null;
+    return data;
+  } catch {
+    return null;
+  }
+}
+
+/**
  * Upserts a Party record into Supabase `parties` when normalized columns/UUIDs match.
  */
 export async function syncPartyToSupabase(tenantId: string | undefined, party: any): Promise<void> {

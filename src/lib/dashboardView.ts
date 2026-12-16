@@ -193,12 +193,22 @@ export interface Last24h {
 
 export function buildLast24h(input: { auditLogs: AnyJob[]; invoices: AnyJob[]; shipments: AnyJob[]; now: Date; cutoffsMetPercent: number | null }): Last24h {
   const since = input.now.getTime() - 24 * 3600_000;
-  const inWindow = (d: Date | null) => !!d && d.getTime() >= since && d.getTime() <= input.now.getTime() + 60_000;
+  const inWindow = (d: Date | null) => !!d && !isNaN(d.getTime()) && d.getTime() >= since && d.getTime() <= input.now.getTime() + 60_000;
   const actions = (input.auditLogs || []).filter(l => inWindow(parseAuditTimestamp(l.timestamp))).length;
-  // A record with no stored time (only a date) counts when that date is today (IST). A stored time must be inside the 24 hours.
+  // Round 11c fix 2 (Part 1.12): a record counts when ANY of its stored times is within the last 24 hours, and when none
+  // of them parses, when its date (DD-MM-YYYY or similar) is today (IST). The earlier version only read the first stamp
+  // and missed bookings whose `createdAt` was not a plain ISO timestamp, so "None yet" showed while 10 bookings were made.
   const today = new Date(input.now.getFullYear(), input.now.getMonth(), input.now.getDate());
   const recent = (stamp: unknown, dateOnly: unknown): boolean => {
-    if (stamp) return inWindow(new Date(String(stamp)));
+    const s = String(stamp ?? '').trim();
+    if (s) {
+      const direct = new Date(s);
+      if (!isNaN(direct.getTime()) && inWindow(direct)) return true;
+      const audit = parseAuditTimestamp(s);
+      if (audit && inWindow(audit)) return true;
+      const parsed = parseManifestDate(s);
+      if (parsed && inWindow(parsed)) return true;
+    }
     const d = parseManifestDate(String(dateOnly ?? ''));
     return !!d && wholeDaysBetween(d, today) === 0;
   };

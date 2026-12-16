@@ -167,7 +167,8 @@ export const TruckingJobsPage: React.FC = () => {
           <span className="text-2xl font-black text-amber-400 font-mono">
             {truckingTrips.filter(t => t.status === 'En Route' || t.status === 'Assigned').length}
           </span>
-          <span className="text-[11px] text-amber-300/80 block mt-1">Live tracking active</span>
+          {/* Round 11c fix 2 (Part 1.14): no claim of live tracking unless a tracking integration is connected. */}
+          <span className="text-[11px] text-amber-300/80 block mt-1">On the road</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
