@@ -15,12 +15,14 @@ import {
   getVendorBillLineRoe,
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
+import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
-import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
+import { resolveJobRoute, isImportJob, isSamePort, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
+import { applyContainerEdits, containerAndSealsText, fillHblContainers } from '../../lib/containerNumberEdit';
 import { buildRouteChargeDescription } from '../../utils/invoiceUtils';
 import {
   ArrowLeft,
@@ -63,6 +65,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     parties,
     firmDetails,
     hbls,
+    updateHBL,
     deliveryOrders,
     igmRecords,
     vgmDeclarations,
@@ -93,6 +96,28 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   // R22: edit the route (POL / POD / place of delivery) after booking; the change is written to the audit log
   const [routeEdit, setRouteEdit] = useState<null | { pol: PortEntry | null; pod: PortEntry | null; polText: string; podText: string; delivery: string }>(null);
   
+  // H1: container numbers are optional at booking; they are entered here when the carrier / depot gives them
+  const [cntrEdit, setCntrEdit] = useState<null | Array<{ containerNumber: string; sealNumber: string }>>(null);
+  const saveContainerNumbers = () => {
+    if (!cntrEdit || !shipment) return;
+    for (const row of cntrEdit) {
+      const no = row.containerNumber.trim();
+      if (!no) continue;
+      const iso = validateISO6346(no);
+      if (!iso.isValid) { showToast('error', 'Invalid Container Number', `${no}: ${iso.message}`); return; }
+    }
+    const updatedBoxes = applyContainerEdits(shipment.containers, cntrEdit);
+    updateShipment(shipment.id, { containers: updatedBoxes });
+    // The job's HBL(s) pick up the numbers where their own fields are still blank (nothing typed on the HBL is overwritten).
+    for (const h of hbls.filter(x => x.shipmentId === shipment.id)) {
+      const filled = fillHblContainers(h.containers, updatedBoxes);
+      if (filled) updateHBL(h.id, { containers: filled, containerAndSeals: containerAndSealsText(filled) });
+    }
+    addAuditLog('Edited Container Numbers', 'Shipments', shipment.id, `${currentUser?.name || 'User'} entered container numbers on ${shipment.referenceNo || shipment.id}.`);
+    showToast('success', 'Container Numbers Saved', 'The job and its HBL now carry the container numbers.');
+    setCntrEdit(null);
+  };
+
   // Timeline add state
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
@@ -279,7 +304,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       shippingBillDate: shipment.shippingBillDate || leoDateVal.trim()
     });
     setLeoAlert(null);
-    showToast('success', 'LEO Recorded', `Let Export Order (${leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
+    showToast('success', 'LEO Recorded', `Let Export Order (${formatDateStandard(leoDateVal) || leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
   };
 
   const handleJobFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -408,7 +433,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   const saveRouteEdit = () => {
     if (!routeEdit) return;
-    const imp = shipment.jobType === 'Import';
+    // Round 11c fix 4 (F6): older jobs may carry only `direction`, not `jobType`; both mean import.
+    const imp = isImportJob(shipment);
     const before = imp
       ? `POL ${shipment.originPortName || shipment.originPortCode || '—'} → POD ${shipment.podName || shipment.podCode || '—'} → ${shipment.placeOfDelivery || '—'}`
       : `POL ${shipment.polName || shipment.polCode || '—'} → POD ${shipment.podName || shipment.podCode || '—'} → ${shipment.placeOfDelivery || '—'}`;
@@ -419,7 +445,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       else Object.assign(updates, { polCode: routeEdit.pol.code || routeEdit.pol.id, polName: label });
     }
     if (routeEdit.pod) {
-      Object.assign(updates, { podCode: routeEdit.pod.code || routeEdit.pod.id, podName: `${routeEdit.pod.name}, ${routeEdit.pod.country}` });
+      const podLabel = `${routeEdit.pod.name}, ${routeEdit.pod.country}`;
+      Object.assign(updates, { podCode: routeEdit.pod.code || routeEdit.pod.id, podName: podLabel });
+      // F6: an older job's final port (FPOD) that was just the old POD follows the new POD, so prints do not keep the old port.
+      if (!imp && shipment.fpodName && (isSamePort(shipment.fpodName, shipment.podName) || isSamePort(shipment.fpodCode, shipment.podCode))) {
+        Object.assign(updates, { fpodCode: routeEdit.pod.code || routeEdit.pod.id, fpodName: podLabel });
+      }
     }
     if (routeEdit.delivery.trim() !== (shipment.placeOfDelivery || '')) updates.placeOfDelivery = routeEdit.delivery.trim();
     if (Object.keys(updates).length === 0) { setRouteEdit(null); return; }
@@ -601,7 +632,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             {shipment.leoDate ? (
               <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-mono font-semibold flex items-center gap-1">
                 <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-                LEO Recorded ({shipment.leoDate}) {shipment.shippingBillNo ? `• SB #${shipment.shippingBillNo}` : ''}
+                LEO Recorded ({formatDateStandard(shipment.leoDate) || shipment.leoDate}) {shipment.shippingBillNo ? `• SB #${shipment.shippingBillNo}` : ''}
               </span>
             ) : (shipment.status === 'loaded' || shipment.status === 'on_vessel' || shipment.status === 'sailed' || shipment.status === 'transhipment' || shipment.status === 'discharged' || shipment.status === 'delivered') ? (
               <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-mono font-semibold flex items-center gap-1">
@@ -816,7 +847,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Overseas Agent:</span>
-              <p className="font-medium text-[#F4EFE6]">{shipment.agentName}</p>
+              {printable(shipment.agentName) ? (
+                <p className="font-medium text-[#F4EFE6]">{shipment.agentName}</p>
+              ) : (
+                <p className="text-[11px] font-semibold text-amber-300" data-agent-missing>Not entered: add the overseas / destination agent before issuing the HBL.</p>
+              )}
             </div>
           </div>
 
@@ -827,7 +862,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <button
                 type="button"
                 onClick={() => {
-                  const imp = shipment.jobType === 'Import';
+                  const imp = isImportJob(shipment);
                   setRouteEdit({
                     pol: null,
                     pod: null,
@@ -1138,8 +1173,49 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <span className="font-bold text-sm text-[#F4EFE6]">
                 Assigned Containers Inventory & ISO 6346 Validation
               </span>
-              <span className="text-[#A8A299]">{shipment.containers.length} Container Tracked</span>
+              <span className="text-[#A8A299] flex items-center gap-2">
+                {shipment.containers.length} Container Tracked
+                <button
+                  type="button"
+                  onClick={() => setCntrEdit(shipment.containers.map(c => ({ containerNumber: c.containerNumber || '', sealNumber: c.sealNumber || '' })))}
+                  className="px-2 py-0.5 rounded bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold text-[10px]"
+                  data-container-edit-btn
+                >
+                  {shipment.containers.some(c => !(c.containerNumber || '').trim()) ? 'Enter container numbers' : 'Edit container numbers'}
+                </button>
+              </span>
             </div>
+            {shipment.containers.some(c => !(c.containerNumber || '').trim()) && (
+              <p className="text-[11px] text-amber-300" data-container-missing-note>
+                Container number not entered yet. It is needed before gate-in, the VGM and issuing the HBL.
+              </p>
+            )}
+            {cntrEdit && (
+              <div className="rounded-lg border border-[#26395A] bg-[#16263F] p-3 space-y-2" data-container-edit>
+                {cntrEdit.map((row, i) => (
+                  <div key={i} className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <input
+                      type="text"
+                      value={row.containerNumber}
+                      placeholder={`Container ${i + 1} number (e.g. MSKU2345619)`}
+                      onChange={e => setCntrEdit(prev => prev ? prev.map((r, ri) => ri === i ? { ...r, containerNumber: e.target.value.toUpperCase() } : r) : prev)}
+                      className="bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono"
+                    />
+                    <input
+                      type="text"
+                      value={row.sealNumber}
+                      placeholder="Seal number (optional)"
+                      onChange={e => setCntrEdit(prev => prev ? prev.map((r, ri) => ri === i ? { ...r, sealNumber: e.target.value.toUpperCase() } : r) : prev)}
+                      className="bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono"
+                    />
+                  </div>
+                ))}
+                <div className="flex justify-end gap-2">
+                  <button type="button" onClick={() => setCntrEdit(null)} className="px-3 py-1 rounded bg-[#0F1D33] text-[#A8A299]">Cancel</button>
+                  <button type="button" onClick={saveContainerNumbers} className="px-3 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">Save</button>
+                </div>
+              </div>
+            )}
 
             <div className="border border-[#26395A] rounded-lg overflow-x-auto">
               <table className="w-full text-left min-w-[700px]">
@@ -1166,8 +1242,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     return (
                       <tr key={c.id} className="hover:bg-[#16263F]/40 font-mono">
                         <td className="p-3 font-bold text-[#E88B2A]">
-                          {c.containerNumber}
-                          {check.isValid ? (
+                          {c.containerNumber || '—'}
+                          {!(c.containerNumber || '').trim() ? (
+                            <span className="block text-[9px] text-amber-400 font-sans font-normal">Not entered yet</span>
+                          ) : check.isValid ? (
                             <span className="block text-[9px] text-emerald-400 font-sans font-normal">ISO 6346 Verified Checksum</span>
                           ) : (
                             <span className="block text-[9px] text-amber-400 font-sans font-normal">{check.message}</span>

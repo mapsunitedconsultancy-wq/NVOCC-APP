@@ -1,5 +1,6 @@
 import { DEMO_TENANT_KEY, workspaceOwnerForUser } from '../lib/tenantWorkspace';
 import { appMetadataRole, demoRoleForEmail, mergeTrustedProfile, resolveTrustedRole } from '../lib/trustedIdentity';
+import { displayUserName } from '../lib/userAdmin';
 import { supabase, isSupabaseConfigured } from './supabase';
 import { User, UserRole } from '../types';
 import { validateGSTIN, validatePAN, validatePhoneIN, validateEmail, normalizePhoneIN } from '../utils/validators';
@@ -580,7 +581,12 @@ export async function loadTrustedAuthUser<T extends Record<string, any>>(user: T
     // R24: show the name saved on the company users row when the login itself carries none (admin-created users).
     const savedName = String((data as any)?.name || '').trim();
     const metaName = String(merged?.user_metadata?.full_name || '').trim();
-    if (savedName && !metaName) {
+    // D3: a person who is not a Super Admin never shows as "Super Admin": that label on their login is replaced by the name
+    // saved on their company users row (or, failing that, by the name from their e-mail in formatSupabaseUser).
+    const isAdminLabel = (n: string) => /^super\s*admin$/i.test(n);
+    const trustedRole = String(merged?.app_metadata?.role || '');
+    const metaIsWrongLabel = Boolean(metaName) && isAdminLabel(metaName) && trustedRole !== '' && trustedRole !== 'super_admin';
+    if (savedName && (!metaName || metaIsWrongLabel) && !(isAdminLabel(savedName) && trustedRole !== 'super_admin')) {
       merged.user_metadata = { ...(merged.user_metadata || {}), full_name: savedName };
     }
     return merged as T;
@@ -1080,7 +1086,7 @@ export function formatSupabaseUser(authUser: any): User {
   // R24: the header and greeting show the logged-in person's own name. A real name is never swapped for the role label;
   // with no saved name the e-mail's first part is shown (e.g. "rahul" -> "Rahul"), not the role.
   const emailName = String(email.split('@')[0] || '').replace(/[._-]+/g, ' ').trim().replace(/\b([a-z])/g, (m: string) => m.toUpperCase());
-  const name = String(meta.full_name || meta.name || '').trim() || emailName || defaultRoleLabel;
+  const name = displayUserName(String(meta.full_name || meta.name || '').trim() || emailName || defaultRoleLabel, role, email);
   const initials = name
     .split(' ')
     .map((n: string) => n[0])

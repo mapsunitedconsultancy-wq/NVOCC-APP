@@ -25,7 +25,7 @@ export function derivePrefixFromName(name?: string): string {
   if (words.length === 0) return '';
   const raw = words.length === 1 ? words[0].slice(0, 4) : words.map(w => w[0]).join('').slice(0, 4);
   // Round 11 fix 1: MAPS / LANDO belong to the demo company only ("Mapstesting" must not become MAPS).
-  if (['MAPS', 'LANDO'].includes(raw)) return words[0].slice(0, 3);
+  if (['MAPS', 'MAP', 'LANDO'].includes(raw)) return words[0].slice(0, 3) === 'MAP' ? words[0].slice(0, 2) : words[0].slice(0, 3);
   return raw;
 }
 
@@ -71,7 +71,9 @@ export function normalizeNumberingForNewCompany<T extends {
   };
 }
 
-const RESERVED_FOR_DEMO = ['MAPS', 'MAPSDO', 'LANDO'];
+const RESERVED_FOR_DEMO = ['MAPS', 'MAP', 'MAPSDO', 'MAPDO', 'LANDO'];
+/** Round 11c fix 4 (A4): MAP and MAPS are also blocked as the prefix of any company other than the original MAPS company. */
+export const BLOCKED_COMPANY_PREFIXES = ['MAP', 'MAPS', 'MAPDO', 'MAPSDO', 'LANDO'];
 
 /**
  * R6: the prefix the company SAVED in Settings (invoice, quote, HBL or document prefix), never one made from its name.
@@ -135,10 +137,25 @@ export function numberingPrefixMissing(config: { hblPrefix: string; invoicePrefi
   return ![config.hblPrefix, config.invoicePrefix, config.quotePrefix, config.doPrefix].every(v => (v || '').trim());
 }
 
-/** Turns what the user typed into a safe prefix (2–6 letters/numbers) or '' when it is not usable. */
+/** Turns what the user typed into a safe prefix (2 to 4 letters) or '' when it is not usable. */
 export function cleanTypedPrefix(raw: string | null | undefined): string {
-  const v = String(raw || '').toUpperCase().replace(/[^A-Z0-9]/g, '').slice(0, 6);
-  return v.length >= 2 ? v : '';
+  const v = String(raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+  return v.length >= 2 && v.length <= 4 ? v : '';
+}
+
+/**
+ * Round 11c fix 4 (A4): the one check for a company's short numbering prefix, used by the first-time question and by
+ * Settings. 2 to 4 letters; MAP, MAPS (and LANDO) only for the original MAPS company.
+ */
+export function validateCompanyPrefix(raw: string | null | undefined, isOriginalMapsCompany: boolean): { ok: boolean; prefix: string; message: string } {
+  const letters = String(raw || '').toUpperCase().replace(/[^A-Z]/g, '');
+  if (letters.length < 2 || letters.length > 4) {
+    return { ok: false, prefix: '', message: 'Type 2 to 4 letters, for example MT.' };
+  }
+  if (!isOriginalMapsCompany && BLOCKED_COMPANY_PREFIXES.includes(letters)) {
+    return { ok: false, prefix: '', message: 'MAP and MAPS belong to the original MAPS company. Choose your own 2 to 4 letter prefix.' };
+  }
+  return { ok: true, prefix: letters, message: '' };
 }
 
 export function buildSeriesNumber(prefix: string, fy: string, seq: number, isCreditNote: boolean): string {
@@ -165,6 +182,28 @@ export function highestUsedSeq(usedNumbers: string[], prefix: string, fy: string
 }
 
 /**
+ * Round 11c fix 4 (A3): ONE series per company per financial year. The highest running number is looked up across
+ * EVERY invoice of the company in that year, whatever prefix the older rows used (MAP/26-27/0002 and MAPS/26-27/0002
+ * are the same running number 0002), so a number is never handed out twice.
+ */
+export function highestUsedSeqAnyPrefix(usedNumbers: string[], fy: string, isCreditNote: boolean): number {
+  let max = 0;
+  for (const n of usedNumbers || []) {
+    const p = parseSeriesNumber(n);
+    if (p && p.fy === fy && p.isCreditNote === isCreditNote) max = Math.max(max, p.seq);
+  }
+  return max;
+}
+
+/** The invoice numbers of the same year and series that already carry this running number (any prefix). */
+export function numbersUsingRunningSeq(usedNumbers: string[], fy: string, isCreditNote: boolean, seq: number): string[] {
+  return (usedNumbers || []).filter(n => {
+    const p = parseSeriesNumber(n);
+    return Boolean(p && p.fy === fy && p.isCreditNote === isCreditNote && p.seq === seq);
+  });
+}
+
+/**
  * counterSeq = the running counter saved in settings, counterFy = the financial year that counter belongs to.
  * A counter from an older financial year is ignored (the new year restarts at 0001).
  */
@@ -178,7 +217,7 @@ export function nextSeriesSeq(
 ): number {
   const counterApplies = counterFy === undefined || counterFy === fy;
   const fromCounter = counterApplies ? Math.max(1, Number(counterSeq) || 1) : 1;
-  return Math.max(fromCounter, highestUsedSeq(usedNumbers, prefix, fy, isCreditNote) + 1);
+  return Math.max(fromCounter, highestUsedSeqAnyPrefix(usedNumbers, fy, isCreditNote) + 1);
 }
 
 /** Returns a plain-English problem with a number being saved, or null when it is fine. */
@@ -200,6 +239,11 @@ export function validateSeriesNumber(
   }
   if ((usedNumbers || []).some(n => (n || '').trim().toUpperCase() === cleaned.toUpperCase())) {
     return `Number ${cleaned} has already been used. Each invoice number can be used only once.`;
+  }
+  // A3: the running number is unique for the whole financial year, whatever prefix an older invoice carried
+  const sameRunning = numbersUsingRunningSeq(usedNumbers, parsed.fy, parsed.isCreditNote, parsed.seq);
+  if (sameRunning.length > 0) {
+    return `Running number ${String(parsed.seq).padStart(4, '0')} of ${parsed.fy} is already used by ${sameRunning[0]}. Each running number can be used only once in a financial year.`;
   }
   return null;
 }

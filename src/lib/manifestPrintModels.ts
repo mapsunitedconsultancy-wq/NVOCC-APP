@@ -127,14 +127,34 @@ export interface VgmPrintModel {
   bookingRef: string;
   hblNumber: string;
   shipper: { name: string; address: string; iec: string; gstin: string };
+  /** The company's own VGM officer: the person submitting ON BEHALF of the shipper (never the shipper's signatory). */
   officerName: string;
   officerDesignation: string;
+  /** H2: the SHIPPER's authorised signatory, entered on the VGM; blank until entered. */
+  shipperSignatoryName: string;
+  shipperSignatoryDesignation: string;
   cbLicence: string;
   dgApprovalNo: string;
   dgApprovalValidTill: string;
   lineAckRef: string;
   isAcknowledged: boolean;
+  /** H3: what really happened to this VGM: nothing yet, verified by us, sent, carrier acknowledged, terminal accepted. */
+  stage: VgmStage;
   showDraft: boolean;
+}
+
+export type VgmStage = 'draft' | 'verified' | 'sent' | 'carrier' | 'terminal';
+
+/** H3: the banner says "transmitted" only when a send was recorded; a hand-marked or verified VGM is never called sent. */
+export function vgmStage(d: any): VgmStage {
+  if (!d) return 'draft';
+  if (d.terminalAcceptedAt) return 'terminal';
+  if (d.status === 'Acknowledged' && d.carrierAckMarkedBy) return 'carrier';
+  if ((d.status === 'Acknowledged' || d.status === 'Submitted to Line') && d.submittedToLineAt) return 'sent';
+  if (d.status === 'Acknowledged') return 'carrier';
+  if (d.status === 'Submitted to Line') return 'sent';
+  if (d.status === 'Verified') return 'verified';
+  return 'draft';
 }
 
 export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
@@ -223,12 +243,17 @@ export function buildVgmPrintModel(data: any, ctx: PrintCtx): VgmPrintModel {
     // P7: Settings (Firm Identity) first, then what was typed on the declaration; blank when unknown
     officerName: str(ctx.firm.vgmOfficerName || d.vgmOfficerName || d.signatoryName),
     officerDesignation: str(ctx.firm.vgmOfficerDesignation || d.signatoryDesignation),
+    // H2: the shipper's own signatory, typed on the VGM. The company's officer is never printed as the shipper's signatory.
+    shipperSignatoryName: str(d.shipperSignatoryName),
+    shipperSignatoryDesignation: str(d.shipperSignatoryDesignation),
     cbLicence: str(ctx.firm.customsBrokerLicence),
     dgApprovalNo: str(d.dgApprovalNo),
     dgApprovalValidTill: str(d.dgApprovalValidTill),
     lineAckRef: str(d.lineAckRef),
     isAcknowledged,
-    showDraft: !ctx.firm.manifestFormatsApproved || !isAcknowledged,
+    stage: vgmStage(d),
+    // A verified VGM is no longer a draft: only an unverified one carries the DRAFT mark (H3)
+    showDraft: !ctx.firm.manifestFormatsApproved || vgmStage(d) === 'draft',
   };
 }
 

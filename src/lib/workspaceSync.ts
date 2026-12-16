@@ -29,6 +29,7 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'shipments', 'hbls', 'mbls', 'invoices', 'vendorBills', 'salesQuotations', 'parties', 'managedContainers',
   'vgmDeclarations', 'dgShipments', 'chaJobs', 'igmRecords', 'shippingInstructions', 'deliveryOrders',
   'arrivalNotices', 'approvalRequests', 'sailings', 'documents', 'chargeMaster', 'numberingConfig', 'communications', 'customPorts',
+  'customRoles',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;

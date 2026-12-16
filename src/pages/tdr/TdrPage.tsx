@@ -5,7 +5,7 @@ import { buildTdrRows, buildTdrXlsxSpec, validateTdrExport } from '../../utils/s
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { downloadXlsx } from '../../utils/xlsxExporter';
 import { validateContainerNo } from '../../lib/iso6346';
-import { isEmail, tdrAgentRecipient, tdrContainerText, tdrDateText, tdrVoyages } from '../../lib/tdrView';
+import { isEmail, tdrAgentRecipient, tdrContainerText, tdrDateText, tdrVoyagesWithContainers } from '../../lib/tdrView';
 import {
   FileSpreadsheet,
   Download,
@@ -29,6 +29,7 @@ export const TdrPage: React.FC = () => {
     chaJobs,
     approvalRequests,
     parties,
+    salesQuotations,
     firmDetails,
     sendMessage,
     addAuditLog,
@@ -36,7 +37,7 @@ export const TdrPage: React.FC = () => {
   } = useApp();
 
   // Every voyage that has jobs is listed, not only the saved sailings
-  const voyages = tdrVoyages(sailings, shipments, hbls);
+  const voyages = tdrVoyagesWithContainers(sailings, shipments, hbls, mbls);
   const activeSailing = voyages.find(s => s.id === selectedSailingId) || voyages[0];
   const recipient = tdrAgentRecipient(activeSailing, shipments, parties);
   const [agentEmail, setAgentEmail] = useState(recipient.email);
@@ -51,7 +52,7 @@ export const TdrPage: React.FC = () => {
     : [];
 
   const { rows, totalTeu, totalGrossKg } = activeSailing
-    ? buildTdrRows(activeSailing, linkedHbls, { sanitizeForAgent: true, dgItems: dgShipments, mbls })
+    ? buildTdrRows(activeSailing, linkedHbls, { sanitizeForAgent: true, dgItems: dgShipments, mbls, shipments, salesQuotations })
     : { rows: [], totalTeu: 0, totalGrossKg: 0 };
 
   const validation = activeSailing
@@ -69,7 +70,7 @@ export const TdrPage: React.FC = () => {
       showToast('error', 'TDR Export Blocked', 'Fix all validation offenders before exporting TDR.');
       return;
     }
-    const spec = buildTdrXlsxSpec(activeSailing, linkedHbls, firmDetails.legalName, { sanitizeForAgent: true, dgItems: dgShipments, mbls });
+    const spec = buildTdrXlsxSpec(activeSailing, linkedHbls, firmDetails.legalName, { sanitizeForAgent: true, dgItems: dgShipments, mbls, shipments, salesQuotations });
     const filename = `TDR - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`;
     downloadXlsx(spec, filename);
     addAuditLog('Exported TDR (.xlsx)', 'TDR Onboard List', activeSailing.id, `Exported ONBOARD LIST (${rows.length} containers, ${totalTeu} TEU)`);
@@ -154,6 +155,9 @@ export const TdrPage: React.FC = () => {
       </div>
 
       {/* Pre-Export Validation Box (Part D-3) */}
+      {(validation.warnings || []).length > 0 && (
+        <VoyageBlockers title="TDR warnings" errors={validation.warnings || []} hbls={linkedHbls} tone="warning" />
+      )}
       {!validation.isValid ? (
         <VoyageBlockers title="TDR Export Blocked" errors={validation.errors} hbls={linkedHbls} />
       ) : (

@@ -8,11 +8,13 @@ import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import {
   classifyGstr1Invoice,
   validateGstr1Invoices,
+  resolveInvoiceBillTo,
   computeGstr1HsnSummary,
   computeGstr1DocSummary,
 } from '../../lib/gstCompliance';
 import { formatSystemTimestamp, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
+import { buildCsv } from '../../lib/csvCell';
 import { validateGSTIN } from '../../utils/validators';
 
 /** GSTR-1 amounts always show 2 decimals with Indian grouping. */
@@ -30,7 +32,7 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties } = useApp();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
@@ -129,7 +131,7 @@ export const ReportsPage: React.FC = () => {
 
   const activeGstrInvoices = periodFilteredInvoices.filter(inv => inv.status !== 'Cancelled');
   const classifiedGstr = activeGstrInvoices.map(inv => {
-    const cls = classifyGstr1Invoice(inv);
+    const cls = classifyGstr1Invoice(inv, parties);
     const fx = Number(inv.exchangeRate || 1);
     const lineTaxSum = (inv.lineItems || []).reduce((s, li) => {
       const inrAmt = String(li.currency || 'INR').toUpperCase() === 'USD' ? (li.amount || 0) * fx : (li.amount || 0);
@@ -143,9 +145,9 @@ export const ReportsPage: React.FC = () => {
   const table6aExports = classifiedGstr.filter(r => r.cls.table === '6A');
   const table9bCreditNotes = classifiedGstr.filter(r => r.cls.table === '9B');
   const tableB2c = classifiedGstr.filter(r => r.cls.table === '5A' || r.cls.table === '7');
-  const hsnSummaryRows = computeGstr1HsnSummary(activeGstrInvoices, firmDetails?.gstin?.slice(0, 2) || '24');
+  const hsnSummaryRows = computeGstr1HsnSummary(activeGstrInvoices, firmDetails?.gstin?.slice(0, 2) || '24', parties);
   const docSummaryRows = computeGstr1DocSummary(periodFilteredInvoices);
-  const gstrIssues = validateGstr1Invoices(activeGstrInvoices, firmDetails);
+  const gstrIssues = validateGstr1Invoices(activeGstrInvoices, firmDetails, parties);
   const gstrErrors = gstrIssues.filter(i => i.severity === 'error');
 
   const handleExportGstr1Json = () => {
@@ -167,7 +169,7 @@ export const ReportsPage: React.FC = () => {
         invNo: inv.invoiceNumber,
         invDt: govDate(inv.invoiceDate),
         val: Number((inv.grandTotal || 0).toFixed(2)),
-        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
+        pos: cls.posCode,
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         cgst: Number((inv.cgstAmount || 0).toFixed(2)),
         sgst: Number((inv.sgstAmount || 0).toFixed(2)),
@@ -177,13 +179,13 @@ export const ReportsPage: React.FC = () => {
         invNo: inv.invoiceNumber,
         invDt: govDate(inv.invoiceDate),
         val: Number((inv.grandTotal || 0).toFixed(2)),
-        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
+        pos: cls.posCode,
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         igst: Number((inv.igstAmount || 0).toFixed(2)),
       })),
       b2cs: classifiedGstr.filter(r => r.cls.table === '7').map(({ inv, cls }) => ({
         invNo: inv.invoiceNumber,
-        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
+        pos: cls.posCode,
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         cgst: Number((inv.cgstAmount || 0).toFixed(2)),
         sgst: Number((inv.sgstAmount || 0).toFixed(2)),
@@ -203,7 +205,7 @@ export const ReportsPage: React.FC = () => {
         ntNo: inv.invoiceNumber,
         ntDt: govDate(inv.invoiceDate),
         againstInv: inv.creditNoteForInvoiceId || '',
-        pos: cls.posCode || (firmDetails?.gstin || '').slice(0, 2),
+        pos: cls.posCode,
         taxable: Number((inv.subtotal || 0).toFixed(2)),
         cgst: Number((inv.cgstAmount || 0).toFixed(2)),
         sgst: Number((inv.sgstAmount || 0).toFixed(2)),
@@ -253,9 +255,9 @@ export const ReportsPage: React.FC = () => {
         `${cls.table} (${cls.reason})`,
         inv.invoiceNumber,
         formatDateStandard(inv.invoiceDate),
-        inv.billToGstin || '',
+        resolveInvoiceBillTo(inv, parties).foreign ? '' : (inv.billToGstin || ''),
         inv.billToPartyName,
-        cls.formattedPos || inv.placeOfSupply || '—',
+        cls.formattedPos || '—',
         (Number(inv.subtotal) || 0).toFixed(2),
         (Number(inv.cgstAmount) || 0).toFixed(2),
         (Number(inv.sgstAmount) || 0).toFixed(2),
@@ -282,10 +284,7 @@ export const ReportsPage: React.FC = () => {
       rows = dwellRows.map(d => [d.cfsName, d.boxes, d.avgDays, d.maxDays]);
     }
 
-    const csvContent = [
-      headers.join(','),
-      ...rows.map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(','))
-    ].join('\n');
+    const csvContent = buildCsv(headers, rows);
 
     const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
     const url = URL.createObjectURL(blob);
@@ -458,12 +457,18 @@ export const ReportsPage: React.FC = () => {
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Cost (Booked / Est.)</span>
               <strong className="text-amber-300 text-base">{formatINR(totalPnlCost)}</strong>
+              {pnlRows.some(r => r.costSource !== 'Actual') && (
+                <span className="ml-1.5 px-1 rounded text-[9px] font-sans font-bold uppercase bg-[#0F1D33] border border-[#26395A] text-[#A8A299]" data-est-tag title="Some of this cost is an estimate, not a booked vendor bill">est.</span>
+              )}
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Net Operating Margin</span>
               <strong className={`text-base ${totalPnlMargin >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
                 {formatINR(totalPnlMargin)} ({totalPnlMarginPct}%)
               </strong>
+              {pnlRows.some(r => r.costSource !== 'Actual') && (
+                <span className="ml-1.5 px-1 rounded text-[9px] font-sans font-bold uppercase bg-[#0F1D33] border border-[#26395A] text-[#A8A299]" data-est-tag title="The margin uses estimated cost on some jobs">est.</span>
+              )}
             </div>
           </div>
 
@@ -488,11 +493,16 @@ export const ReportsPage: React.FC = () => {
                     <td className="p-2.5 font-sans text-[#F4EFE6]">{row.shipment.shipperName}</td>
                     <td className="p-2.5 font-sans text-[#A8A299]">{getPortDisplayName(row.shipment.podName, row.shipment.podCode)}</td>
                     <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(row.revenueINR)}</td>
-                    <td className="p-2.5 text-right text-amber-300">{formatINR(row.costINR)}</td>
-                    <td className={`p-2.5 text-right font-bold ${row.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    <td className={`p-2.5 text-right ${row.costSource === 'Actual' ? 'text-amber-300' : 'text-amber-300/60 italic'}`}>
+                      {formatINR(row.costINR)}
+                      {row.costSource !== 'Actual' && (
+                        <span className="ml-1 px-1 rounded text-[9px] font-sans not-italic font-bold uppercase bg-[#16263F] border border-[#26395A] text-[#A8A299]" data-est-tag title={row.costSource === 'Mixed' ? 'Part of this cost is an estimate' : 'This cost is an estimate, not a booked vendor bill'}>est.</span>
+                      )}
+                    </td>
+                    <td className={`p-2.5 text-right font-bold ${row.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'} ${row.costSource === 'Actual' ? '' : 'opacity-70'}`}>
                       {formatINR(row.marginINR)}
                     </td>
-                    <td className="p-2.5 text-right text-zinc-300">{row.marginPct.toFixed(1)}%</td>
+                    <td className={`p-2.5 text-right text-zinc-300 ${row.costSource === 'Actual' ? '' : 'opacity-70'}`}>{row.marginPct.toFixed(1)}%</td>
                     <td className="p-2.5 font-sans text-[10px]">
                       <span className={`px-2 py-0.5 rounded font-bold ${
                         row.costSource === 'Actual'
@@ -574,17 +584,17 @@ export const ReportsPage: React.FC = () => {
                   ? `${gstrErrors.length} blocking error(s) — JSON export locked until fixed`
                   : gstrIssues.length > 0
                   ? `0 blocking errors (${gstrIssues.length} warning)`
-                  : 'All return tables, GSTINs, POS codes & line tax totals verified'}
+                  : 'Verified — all checks passed: GSTIN format and state code, place of supply, B2B GSTIN, unique invoice numbers, CGST/SGST vs IGST, line and invoice totals.'}
               </span>
             </div>
             {gstrIssues.length > 0 && (
               <ul className="mt-2 space-y-1 pl-6 list-disc text-[11px] font-mono">
-                {gstrIssues.slice(0, 10).map((iss, idx) => (
+                {gstrIssues.slice(0, 40).map((iss, idx) => (
                   <li key={`${iss.code}-${idx}`} className={iss.severity === 'error' ? 'text-rose-300' : 'text-amber-300'}>
                     [{iss.code}] {iss.message}
                   </li>
                 ))}
-                {gstrIssues.length > 10 && <li>...and {gstrIssues.length - 10} more issues</li>}
+                {gstrIssues.length > 40 && <li>...and {gstrIssues.length - 40} more issues</li>}
               </ul>
             )}
           </div>
@@ -645,7 +655,7 @@ export const ReportsPage: React.FC = () => {
                       </span>
                     </td>
                     <td className="p-2.5 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
-                    <td className="p-2.5 text-zinc-300">{inv.billToGstin || '—'}</td>
+                    <td className="p-2.5 text-zinc-300">{resolveInvoiceBillTo(inv, parties).foreign ? '—' : (inv.billToGstin || '—')}</td>
                     <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{inv.billToPartyName}</td>
                     <td className="p-2.5 text-zinc-400">{cls.formattedPos || '—'}</td>
                     <td className="p-2.5 text-right">{inr2(inv.subtotal)}</td>

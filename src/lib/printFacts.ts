@@ -9,7 +9,7 @@ type Rec = Record<string, any>;
 const clean = (v: unknown): string => (v === undefined || v === null ? '' : String(v)).trim();
 
 /** Placeholder words that must never print (rule 3). */
-const PLACEHOLDER_RE = /^(overseas exporter|review required|review|tbd|authorized representative|overseas agent \(verified entry\)|to order of destination agent|jebel ali destination agent|mundra destination agent|—|-)$/i;
+const PLACEHOLDER_RE = /^(overseas exporter|overseas agent|review required|review|tbd|authorized representative|overseas agent \(verified entry\)|to order of destination agent|jebel ali destination agent|mundra destination agent|—|-)$|^[a-z .'-]+ destination agent\s*(\([^)]*\))?$/i;
 export function printable(v: unknown): string {
   const s = clean(v);
   return s && !PLACEHOLDER_RE.test(s) ? s : '';
@@ -17,6 +17,46 @@ export function printable(v: unknown): string {
 /** "—" for an empty value so a print never shows a blank cell that looks like a bug. */
 export function orDash(v: unknown): string {
   return printable(v) || '—';
+}
+
+/**
+ * C2 / H6: the shipper and consignee an MBL prints.
+ *  - Import MBL: shipper = the overseas agent / origin forwarder on the job, consignee = the company itself.
+ *  - Export MBL: shipper = the company, consignee = the destination agent on the job (or typed on the MBL).
+ * Helper text is never printed; a blank party is returned as '' and the caller warns.
+ */
+export function mblParties(
+  mbl: Rec | undefined | null,
+  job: Rec | undefined | null,
+  firm: Rec | undefined | null,
+  parties: Rec[] = []
+): { isImport: boolean; shipper: { name: string; address: string; gstin: string }; consignee: { name: string; address: string; gstin: string }; warnings: string[] } {
+  const isImport = isImportJob({ jobType: job?.jobType, direction: job?.direction });
+  const ownName = clean(firm?.legalName) || clean(firm?.tradeName);
+  const own = { name: ownName, address: clean(firm?.registeredAddress), gstin: clean(firm?.gstin) };
+  const isOwn = (n: string) => Boolean(n) && n.toUpperCase() === ownName.toUpperCase();
+  const addressOf = (name: string): string => {
+    const party = (parties || []).find(p => clean(p.name).toUpperCase() === name.toUpperCase());
+    if (!party) return '';
+    const addr = clean(party.address);
+    const country = clean(party.country);
+    return [addr, country && !new RegExp(country, 'i').test(addr) ? country : ''].filter(Boolean).join('\n');
+  };
+  const warnings: string[] = [];
+  let shipper = own;
+  let consignee = { name: '', address: '', gstin: '' };
+  if (isImport) {
+    let name = printable(mbl?.shipperName);
+    if (!name || isOwn(name)) name = printable(job?.overseasAgentName) || printable(job?.shipperName);
+    shipper = { name, address: name ? addressOf(name) : '', gstin: '' };
+    consignee = own;
+    if (!name) warnings.push('Shipper is blank: add the overseas agent / origin forwarder on the job.');
+  } else {
+    const name = printable(mbl?.consigneeName) || printable(job?.agentName);
+    consignee = { name, address: name ? addressOf(name) : '', gstin: '' };
+    if (!name) warnings.push('Consignee is blank: this job has no destination agent. Add one on the job.');
+  }
+  return { isImport, shipper, consignee, warnings };
 }
 
 /** R13 / R32: the parent MBL of an HBL, derived on display from the HBL, the MBL's own list or the job. No data changes. */

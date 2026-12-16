@@ -117,6 +117,11 @@ export interface VgmDeclaration {
   weighbridgeDate?: string;
   signatoryName: string;
   signatoryDesignation: string;
+  /** H3: the company's own VGM series number (PREFIX/VGM/26-27/0001); older records show their id instead. */
+  vgmNumber?: string;
+  /** H2: the SHIPPER's authorised signatory (a person at the shipper, blank until entered). Printed in the shipper boxes. */
+  shipperSignatoryName?: string;
+  shipperSignatoryDesignation?: string;
   signedAt?: string;
   submittedToLineAt?: string;
   lineAckRef?: string;
@@ -588,6 +593,10 @@ export interface Invoice {
   billToPan?: string;
   billToState: string;
   billToStateCode: string;
+  /** Country of the billed party (fix 4 A1). A party outside India is billed with place of supply 96 and no Indian state code. */
+  billToCountry?: string;
+  /** Tax ID / VAT number of a foreign billed party (a GSTIN is kept in billToGstin for Indian parties only). */
+  billToVatId?: string;
 
   shipToPartyName?: string;
   shipToAddress?: string;
@@ -982,6 +991,11 @@ export interface Sailing {
 
 export interface ArrivalNoticeChargeItem {
   description: string;
+  /** C1: currency, rate and quantity of the editable Charges block (amount = rate x quantity x ROE) */
+  currency?: string;
+  rate?: number;
+  quantity?: number;
+  roe?: number;
   amountINR: number;
   gstRate: number;
   gstAmountINR: number;
@@ -1035,6 +1049,8 @@ export interface ArrivalNoticeRecord {
     grossWeightKg: number;
   }[];
   charges: ArrivalNoticeChargeItem[];
+  /** C1: true once the person edited the Charges block (an empty block then stays empty) */
+  chargesEdited?: boolean;
   totalPayableINR: number;
   upiPaymentLink?: string;
   customBodyClauses?: string[];

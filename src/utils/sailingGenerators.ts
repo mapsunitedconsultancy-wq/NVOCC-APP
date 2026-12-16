@@ -3,11 +3,15 @@ import { formatDateStandard } from './systemClock';
 import { getEquipmentSpec } from './equipmentMaster';
 import { validateISO6346 } from './validators';
 import { XlsxCell, XlsxSheetSpec, buildXlsxBytes, buildZipBlob, ZipEntry } from './xlsxExporter';
+import { enteredNetWeight } from '../lib/printFacts';
+import { resolveUsesOfProduct } from '../lib/usesOfProduct';
 import {
   checkVoyage,
   getNormalizedHblContainers,
   getVoyageActiveDgItems,
   resolveConsigneeBlock,
+  resolveHblHsCodes,
+  quoteForJob,
   resolveHblFreeDaysClause,
   VoyageReadinessState,
 } from '../lib/voyageReadiness';
@@ -31,6 +35,15 @@ export interface TdrRow {
 export interface ValidationResult {
   isValid: boolean;
   errors: string[];
+  /** B2: things to check that never block a download (a missing VGM, a missing "Uses of Product" ...). */
+  warnings?: string[];
+}
+
+/** B3: the size / TEU of a box. A type that was not entered gives a blank size and 0 TEU, never a "40HC" guess. */
+export function equipmentSpecOrBlank(type?: string): { tradeShorthand: string; teu: number } {
+  if (!String(type || '').trim()) return { tradeShorthand: '', teu: 0 };
+  const spec = getEquipmentSpec(type);
+  return { tradeShorthand: spec.tradeShorthand, teu: spec.teu };
 }
 
 export function getHblContainersNormalized(hbl: HBL): HblContainerItem[] {
@@ -80,7 +93,7 @@ export function validateTdrExport(
       requireCleanGoods: options?.requireCleanGoods,
     }
   );
-  return { isValid: res.isValid, errors: res.errors };
+  return { isValid: res.isValid, errors: res.errors, warnings: res.warnings };
 }
 
 /**
@@ -93,6 +106,9 @@ export function buildTdrRows(
     sanitizeForAgent?: boolean;
     dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string; packingGroup?: string; containerNumber?: string; containerType?: string; grossWeightKg?: number; properShippingName?: string; vesselName?: string; voyageNo?: string }>;
     mbls?: MBL[];
+    /** B4: the jobs and the quotes they were booked from, so the destination free days are read from the job / quote / HBL */
+    shipments?: Shipment[];
+    salesQuotations?: Array<{ bookingCreatedId?: string; freeDaysPod?: number }>;
     lclContainers?: Array<{ containerNumber: string; equipmentType?: string; portOfLoading?: string; portOfDischarge?: string; totalWeightKg?: number; vesselVoyage?: string }>;
   }
 ): { rows: TdrRow[]; totalTeu: number; totalGrossKg: number } {
@@ -109,6 +125,7 @@ export function buildTdrRows(
     if (matchingDg) {
       seenDgKeys.add(`${matchingDg.hblNumber || ''}::${matchingDg.unNumber || ''}`);
     }
+    const hblShipment = (options?.shipments || []).find(sh => sh.id === hbl.shipmentId);
     const isHaz = hbl.commodityClass === 'HAZARDOUS' || Boolean(matchingDg);
     const dcLabel = matchingDg
       ? `IMDG ${matchingDg.imdgClass || ''} / ${matchingDg.unNumber || ''}${matchingDg.packingGroup ? ` / PG ${matchingDg.packingGroup}` : ''}`.trim()
@@ -118,10 +135,10 @@ export function buildTdrRows(
 
     for (const c of cntrs) {
       if (c.containerNumber) seenCntrs.add(c.containerNumber.toUpperCase());
-      const spec = getEquipmentSpec(c.containerType || c.isoSizeType || "40'HC");
+      const spec = equipmentSpecOrBlank(c.containerType || c.isoSizeType);
       const addrClean = sanitize ? sanitizeShipperForAgent(hbl.shipperAddress) : hbl.shipperAddress;
       const shipperBlock = [hbl.shipperName, addrClean].filter(Boolean).join('\n').trim();
-      const freeText = resolveHblFreeDaysClause(hbl);
+      const freeText = resolveHblFreeDaysClause(hbl, hblShipment, quoteForJob(hbl.shipmentId, options?.salesQuotations));
       rawRows.push({
         blNumber: hbl.hblNumber,
         containerNo: c.containerNumber,
@@ -146,7 +163,7 @@ export function buildTdrRows(
     if (seenDgKeys.has(dgKey)) continue;
     const cntrNo = (dg.containerNumber || 'CONTAINER TBA').toUpperCase();
     if (dg.containerNumber) seenCntrs.add(cntrNo);
-    const spec = getEquipmentSpec(dg.containerType || "20'GP");
+    const spec = equipmentSpecOrBlank(dg.containerType);
     rawRows.push({
       blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
       containerNo: cntrNo,
@@ -176,16 +193,16 @@ export function buildTdrRows(
       rawRows.push({
         blNumber: mbl.mblNumber,
         containerNo: cNo,
-        sizeShorthand: '40HC',
+        sizeShorthand: '',
         dc: '-',
-        grossWeightKg: Math.round((mbl.totalWeightKg || 0) / Math.max(1, (mbl.containerNumbers || []).length)),
+        grossWeightKg: 0,
         commClass: 'GENERAL',
         polName: mbl.pol.toUpperCase(),
         podName: mbl.pod.toUpperCase(),
         fpodName: mbl.pod.toUpperCase(),
         shipperCustomerBlock: mbl.shipperName || mbl.carrierName,
         freeDaysText: 'MBL SLOT',
-        teu: 2,
+        teu: 0,
       });
     }
   }
@@ -211,6 +228,8 @@ export function buildTdrXlsxSpec(
     sanitizeForAgent?: boolean;
     dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string; packingGroup?: string; containerNumber?: string; containerType?: string; grossWeightKg?: number; properShippingName?: string; vesselName?: string; voyageNo?: string }>;
     mbls?: MBL[];
+    shipments?: Shipment[];
+    salesQuotations?: Array<{ bookingCreatedId?: string; freeDaysPod?: number }>;
   }
 ): XlsxSheetSpec {
   const { rows, totalTeu, totalGrossKg } = buildTdrRows(sailing, hbls, options);
@@ -249,7 +268,7 @@ export function buildTdrXlsxSpec(
       { row: rowIdx, col: 3, value: r.containerNo, style: 'default' },
       { row: rowIdx, col: 4, value: r.sizeShorthand, style: 'default' },
       { row: rowIdx, col: 5, value: r.dc, style: 'default' },
-      { row: rowIdx, col: 6, value: r.grossWeightKg, isNumber: true, style: 'default' },
+      { row: rowIdx, col: 6, value: r.grossWeightKg > 0 ? r.grossWeightKg : '', isNumber: r.grossWeightKg > 0, style: 'default' },
       { row: rowIdx, col: 7, value: r.commClass, style: 'default' },
       { row: rowIdx, col: 8, value: r.polName, style: 'default' },
       { row: rowIdx, col: 9, value: r.podName, style: 'default' },
@@ -298,7 +317,8 @@ export function buildTdrXlsxSpec(
 export function assembleCargoDescriptionBlock(
   hbl: HBL,
   cntr: HblContainerItem,
-  customOverride?: string
+  customOverride?: string,
+  shipment?: Shipment
 ): string {
   if (customOverride && customOverride.trim()) return customOverride.trim();
 
@@ -311,7 +331,8 @@ export function assembleCargoDescriptionBlock(
 
   const grossKg = Number(cntr.grossWeightKg || hbl.grossWeightKg || 0);
   // Net weight is only what the HBL / container records say: it is never worked out from gross
-  const netKg = Number(cntr.netWeightKg || hbl.netWeightKg || 0);
+  // (B3: a figure that is exactly 98% or 92% of the gross was worked out by an older form, so it is treated as not entered)
+  const netKg = enteredNetWeight(grossKg, cntr.netWeightKg || hbl.netWeightKg || 0);
   const goods = String(hbl.cargoDescription || '').split('\n')[0].trim();
   if (netKg > 0) lines.push(`${(netKg / 1000).toFixed(3)} MT OF ${goods}`);
   else if (goods) lines.push(goods);
@@ -328,7 +349,8 @@ export function assembleCargoDescriptionBlock(
     lines.push(parts.join('  '));
   }
 
-  const hsJoined = (hbl.hsCodes && hbl.hsCodes.length > 0) ? hbl.hsCodes.join(', ') : '';
+  // B4: the HS codes come from the HBL, its cargo lines / containers, then the job (the same reading the checks use)
+  const hsJoined = resolveHblHsCodes(hbl, shipment).join(', ');
   if (hsJoined) {
     lines.push(`HS CODE: ${hsJoined}`);
   }
@@ -368,15 +390,15 @@ export const CARGO_BLOCK_SECTIONS = [
   'Total packages', 'Net weight of goods', 'Packing', 'Batch / dates', 'HS code', 'Invoice', 'Shipping bill', 'Net & gross weight', 'IEC',
 ] as const;
 
-export function cargoBlockSectionStatus(hbl: HBL, cntr: HblContainerItem): { present: string[]; missing: string[] } {
-  const net = Number(cntr.netWeightKg || hbl.netWeightKg || 0);
+export function cargoBlockSectionStatus(hbl: HBL, cntr: HblContainerItem, shipment?: Shipment): { present: string[]; missing: string[] } {
+  const net = enteredNetWeight(cntr.grossWeightKg || hbl.grossWeightKg || 0, cntr.netWeightKg || hbl.netWeightKg || 0);
   const first = hbl.batches?.[0];
   const has: boolean[] = [
     Boolean(cntr.packageCount ?? String(hbl.packageCountAndType || '').split(' ')[0]),
     net > 0,
     Boolean(first?.packingSpec),
     Boolean(first?.batchNo || first?.mfgDate || first?.expiryDate),
-    Boolean(hbl.hsCodes && hbl.hsCodes.length > 0),
+    resolveHblHsCodes(hbl, shipment).length > 0,
     Boolean(hbl.commercialInvoices?.some(i => i.invoiceNo)),
     Boolean(hbl.shippingBills?.some(b => b.sbNo)),
     net > 0 && Number(cntr.grossWeightKg || hbl.grossWeightKg || 0) > 0,
@@ -434,14 +456,16 @@ export function buildCargoManifestRows(
       d => (d.hblNumber && d.hblNumber === hbl.hblNumber) || (d.shipmentId && d.shipmentId === hbl.shipmentId)
     );
     for (const d of dgMatches) coveredDg.add(`${d.hblNumber || ''}::${d.unNumber || ''}`);
+    const hblJob = (extra.shipments || []).find(sh => sh.id === hbl.shipmentId);
+    const hsText = resolveHblHsCodes(hbl, hblJob).join(', ');
     const dgTag = dgMatches
       .map(d => `\n[HAZMAT: IMDG Class ${d.imdgClass || ''} · ${d.unNumber || ''}${d.packingGroup ? ` · PG ${d.packingGroup}` : ''}${d.properShippingName ? ` · ${d.properShippingName}` : ''}]`)
       .join('');
 
     for (const c of cntrs) {
       const overrideKey = `${hbl.hblNumber}::${c.containerNumber}`;
-      const spec = getEquipmentSpec(c.containerType || c.isoSizeType || "40'HC");
-      const baseDesc = assembleCargoDescriptionBlock(hbl, c, overrides[overrideKey]);
+      const spec = equipmentSpecOrBlank(c.containerType || c.isoSizeType);
+      const baseDesc = assembleCargoDescriptionBlock(hbl, c, overrides[overrideKey], hblJob);
       if (c.containerNumber) seenContainers.add(c.containerNumber.toUpperCase());
       rows.push({
         blNumber: hbl.hblNumber,
@@ -454,10 +478,10 @@ export function buildCargoManifestRows(
         sealNumber: c.sealNumber || '',
         packageCountAndType: c.packageCount ? `${c.packageCount} ${c.packageDescription || 'PKGS'}` : (hbl.packageCountAndType || ''),
         grossWeightKg: Number(c.grossWeightKg || hbl.grossWeightKg || 0),
-        hsCode: (hbl.hsCodes && hbl.hsCodes.length > 0 ? hbl.hsCodes.join(', ') : ''),
+        hsCode: hsText,
         cargoDescriptionBlock: baseDesc + (overrides[overrideKey] ? '' : dgTag),
-        usesOfProduct: hbl.usesOfProduct || '',
-        usedInIndustry: hbl.usedInIndustry || '',
+        usesOfProduct: String(hbl.usesOfProduct || (c as any).usesOfProduct || hblJob?.usesOfProduct || '').trim(),
+        usedInIndustry: hbl.usedInIndustry || hblJob?.usedInIndustry || '',
         shipperBlock: [hbl.shipperName, sanitizeShipperForAgent(hbl.shipperAddress)].filter(Boolean).join('\n').trim(),
         consigneeBlock: resolveConsigneeBlock(hbl, parties),
         notifyBlock: hbl.notifyPartyText.trim(),
@@ -475,7 +499,7 @@ export function buildCargoManifestRows(
     const k = `${dg.hblNumber || ''}::${dg.unNumber || ''}`;
     if (coveredDg.has(k)) continue;
     if (dg.containerNumber) seenContainers.add(dg.containerNumber.toUpperCase());
-    const spec = getEquipmentSpec(dg.containerType || "20'GP");
+    const spec = equipmentSpecOrBlank(dg.containerType);
     rows.push({
       blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
       vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
@@ -565,11 +589,15 @@ export function validateCargoManifestExport(
     }
   );
   const errors = [...base.errors];
-  const rows = buildCargoManifestRows(sailing, hbls, options?.overrides, options?.state?.dgShipments, options?.state?.parties);
+  // B1 / B2: a missing "Uses of Product" and a missing VGM are warnings; the download stays enabled
+  const warnings = [...base.warnings];
+  const rows = buildCargoManifestRows(sailing, hbls, options?.overrides, options?.state?.dgShipments, options?.state?.parties, { shipments: options?.state?.shipments, mbls: options?.state?.mbls });
   for (const r of rows) {
-    if (!r.usesOfProduct) errors.push(`${r.blNumber} / ${r.containerNo}: Missing Uses of Product.`);
+    if (!r.usesOfProduct && r.blNumber && hbls.some(h => h.hblNumber === r.blNumber)) {
+      warnings.push(`B/L ${r.blNumber} / ${r.containerNo}: Missing Uses of Product.`);
+    }
   }
-  return { isValid: errors.length === 0, errors };
+  return { isValid: errors.length === 0, errors, warnings };
 }
 
 /**
@@ -633,7 +661,7 @@ export function buildCargoManifestXlsxSpec(
       { row: rowIdx, col: 8, value: r.containerSize, style: 'default' },
       { row: rowIdx, col: 9, value: r.sealNumber, style: 'default' },
       { row: rowIdx, col: 10, value: r.packageCountAndType, style: 'default' },
-      { row: rowIdx, col: 11, value: r.grossWeightKg, isNumber: true, style: 'default' },
+      { row: rowIdx, col: 11, value: r.grossWeightKg > 0 ? r.grossWeightKg : '', isNumber: r.grossWeightKg > 0, style: 'default' },
       { row: rowIdx, col: 12, value: r.hsCode, style: 'default' },
       { row: rowIdx, col: 13, value: r.cargoDescriptionBlock, style: 'wrap' },
       { row: rowIdx, col: 14, value: r.usesOfProduct, style: 'default' },
@@ -697,11 +725,14 @@ export function buildSailingPackZip(
   options?: {
     dgItems?: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }>;
     parties?: Party[];
+    shipments?: Shipment[];
+    mbls?: MBL[];
+    salesQuotations?: Array<{ bookingCreatedId?: string; freeDaysPod?: number }>;
   }
 ): Blob {
   const safeName = `${sailing.vesselName}_${sailing.voyageNo}`.replace(/[^A-Z0-9_-]/gi, '_');
-  const tdrBytes = buildXlsxBytes(buildTdrXlsxSpec(sailing, hbls, firmLegalName, { sanitizeForAgent: true, dgItems: options?.dgItems }));
-  const manifestBytes = buildXlsxBytes(buildCargoManifestXlsxSpec(sailing, hbls, {}, options?.dgItems, options?.parties));
+  const tdrBytes = buildXlsxBytes(buildTdrXlsxSpec(sailing, hbls, firmLegalName, { sanitizeForAgent: true, dgItems: options?.dgItems, shipments: options?.shipments, salesQuotations: options?.salesQuotations }));
+  const manifestBytes = buildXlsxBytes(buildCargoManifestXlsxSpec(sailing, hbls, {}, options?.dgItems, options?.parties, { shipments: options?.shipments, mbls: options?.mbls }));
 
   const egmCsv = [
     'HBL_NO,MBL_NO,POL,POD,FPOD,SB_NO,SB_DATE,LEO_DATE,GROSS_KG,CONTAINERS',

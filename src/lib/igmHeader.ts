@@ -134,3 +134,34 @@ export function resolveIgmHeader(record: IgmHeaderRecord, src: IgmHeaderSources)
     overseasAgentName: s(job?.overseasAgentName) || (/^overseas agent \(verified entry\)$/i.test(s(record.agentOrigin)) ? '' : s(record.agentOrigin)),
   };
 }
+
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Round 11c fix 4 (C4): the IGM list shows the vessel, voyage and ETA in their own fields, and never a placeholder agent.
+// ─────────────────────────────────────────────────────────────────────────────
+
+const PLACEHOLDER_AGENT = /^(overseas agent(\s*\(verified entry\))?|overseas exporter|review required|review|tbd|not found in text|n\/a|na|-|—)$|destination agent\s*(\([^)]*\))?$/i;
+
+/** An agent text that is a placeholder ("Overseas Agent (Verified Entry)") is no agent: blank. */
+export function cleanIgmAgent(raw?: string | null): string {
+  const v = s(raw);
+  return v && !PLACEHOLDER_AGENT.test(v) ? v : '';
+}
+
+/**
+ * Display clean-up for a stored IGM record: "MAERSK MC-KINNEY MOLLER V.650W - ETA MUNDRA 19-DEC-2026" is shown as vessel
+ * "MAERSK MC-KINNEY MOLLER", voyage "650W", ETA 19-Dec-2026. The record itself is never changed or deleted.
+ */
+export function cleanIgmRecordText(r: { vesselVoyage?: string; vesselName?: string; voyageNumber?: string; eta?: string; agentOrigin?: string }): {
+  vesselName: string; voyageNumber: string; vesselVoyage: string; eta: string; agentOrigin: string; agentMissing: boolean;
+} {
+  const raw = s(r.vesselName) || s(r.vesselVoyage);
+  const dirty = /\sV\.?\s*[A-Z0-9]|\sETA\b/i.test(` ${raw} ${s(r.vesselVoyage)}`);
+  const parsed = parseVesselLine(dirty ? (/\sETA\b/i.test(raw) || /\sV\.?\s*[A-Z0-9]/i.test(raw) ? raw : s(r.vesselVoyage)) : raw);
+  const vesselName = dirty ? (parsed.vessel || raw) : raw;
+  const voyageNumber = s(r.voyageNumber).replace(/^V\.?\s*/i, '') || (dirty ? parsed.voyage : '') || parseVesselLine(s(r.vesselVoyage)).voyage;
+  const vesselVoyage = voyageNumber ? `${vesselName} / ${voyageNumber}` : vesselName;
+  const eta = s(r.eta) || (dirty ? parsed.eta : '');
+  const agentOrigin = cleanIgmAgent(r.agentOrigin);
+  return { vesselName, voyageNumber, vesselVoyage, eta, agentOrigin, agentMissing: !agentOrigin };
+}

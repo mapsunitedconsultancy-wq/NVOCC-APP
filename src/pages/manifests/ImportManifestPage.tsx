@@ -8,7 +8,7 @@ import { addDays, daysBetween, getToday } from '../../lib/time';
 import { parseStandardDate } from '../../utils/systemClock';
 import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
-import { resolveIgmHeader } from '../../lib/igmHeader';
+import { cleanIgmAgent, cleanIgmRecordText, resolveIgmHeader } from '../../lib/igmHeader';
 import { companyHomePort, getAllPorts } from '../../lib/portList';
 import { PortSelect } from '../../components/common/PortSelect';
 import { blankIgmLine, buildIgmRecordFromLine, igmLineFromJob, igmLineProblems, listIgmPickupJobs, lineToConsignment, sizeTypeFromText, type IgmLineInput } from '../../lib/igmLine';
@@ -97,7 +97,7 @@ export const ImportManifestPage: React.FC = () => {
 
   const filteredRecords = enrichedRecords.filter(r => {
     const matchesSearch =
-      r.vesselVoyage.toLowerCase().includes(searchQuery.toLowerCase()) ||
+      cleanIgmRecordText(r).vesselVoyage.toLowerCase().includes(searchQuery.toLowerCase()) ||
       r.agentOrigin.toLowerCase().includes(searchQuery.toLowerCase()) ||
       r.lineIgmNumber.toLowerCase().includes(searchQuery.toLowerCase());
     if (!matchesSearch) return false;
@@ -776,7 +776,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                         </span>
                       </div>
                       <p className="text-xs text-[#A8A299]">
-                        Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{etaValue || 'Not known yet'}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
+                        Agent Origin: <strong className="text-[#F4EFE6]">{cleanIgmAgent(selectedIgm.agentOrigin) || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{etaValue || 'Not known yet'}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
                       </p>
                     </>
                   );
@@ -1065,13 +1065,14 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                     <tr key={record.id} className="hover:bg-[#16263F]/50 transition-colors">
                       <td className="p-3.5">
                         <span className="font-bold text-[#F4EFE6] font-mono block">
-                          {record.vesselVoyage}
+                          {cleanIgmRecordText(record).vesselVoyage}
                         </span>
-                        <span className="text-[10px] text-[#A8A299] block">{record.vesselName}</span>
+                        <span className="text-[10px] text-[#A8A299] block">{cleanIgmRecordText(record).vesselName}</span>
                       </td>
 
                       <td className="p-3.5 text-[#A8A299]">
-                        <span className="font-medium text-[#F4EFE6] block">{record.agentOrigin}</span>
+                        <span className="font-medium text-[#F4EFE6] block">{cleanIgmRecordText(record).agentOrigin || '—'}</span>
+                        {cleanIgmRecordText(record).agentMissing && <span className="text-[10px] text-amber-300 block" data-igm-agent-warning>Origin agent not entered</span>}
                       </td>
 
                       <td className="p-3.5 font-mono">

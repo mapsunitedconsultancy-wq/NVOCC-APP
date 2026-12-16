@@ -12,6 +12,9 @@ import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { PortSelect } from '../../components/common/PortSelect';
 import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
+import { bookingContainerCheck, isBlankContainer } from '../../lib/containerRequired';
+import { importPresetLines, sailingsForJob } from '../../lib/importWizard';
+import { creditPosition } from '../../lib/creditHold';
 import {
   findActiveContainerConflicts,
   validateContainerLoadCapacity,
@@ -37,7 +40,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, customPorts, numberingConfig, sailings } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -301,6 +304,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     setChargeLines(isNewCompany ? lines.map(l => ({ ...l, sellAmount: 0, buyCostAmount: 0 })) : lines);
 
   const applyLaneChargeTemplate = (preset: 'europe_fcl' | 'gulf_fcl' | 'lcl_cfs') => {
+    // H7: on an import the presets add IMPORT lines (destination handling, delivery order, documentation), never export lines.
+    if (jobType === 'Import') {
+      setTemplateLines(importPresetLines(preset, polCode, podCode).map((l, i) => ({
+        id: `tpl-imp-${preset}-${i + 1}`, ...l, sellAmount: 0, buyCostAmount: 0, paymentTerm: 'Prepaid' as const,
+      })));
+      showToast('info', 'Import Charge Lines Added', 'Import charge lines added. Enter the amounts.');
+      return;
+    }
     if (preset === 'europe_fcl') {
       setTemplateLines([
         { id: 'tpl-1', chargeCode: 'BAS', chargeName: `Ocean Freight (${polCode} -> ${podCode})`, category: 'Ocean Freight', currency: 'USD', sellAmount: 2850, buyCostAmount: 2420, paymentTerm: 'Prepaid' },
@@ -330,7 +341,10 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
   // Validation & Equipment Spec across all added containers
   const eqSpec = getEquipmentSpec(equipmentType);
-  const containerChecks = containersList.map(c => validateISO6346(c.containerNumber));
+  // Round 11c fix 4 (H1): the container is usually not known at booking. A blank row is fine; a typed number must pass ISO 6346.
+  const containerChecks = containersList.map(c => (isBlankContainer(c.containerNumber)
+    ? { ...bookingContainerCheck(c.containerNumber), checkDigit: undefined as number | undefined }
+    : { ...validateISO6346(c.containerNumber), blank: false }));
   const containerCheck = containerChecks[0] || validateISO6346(containerNumber);
   const allContainersValid = containerChecks.every(chk => chk.isValid);
   const hsCheck = validateHSCode(hsCode);
@@ -360,19 +374,14 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const activeShipper = creditParty;
   const creditLimitSet = Number(activeShipper?.creditLimitINR) > 0;
   const shipperLimit = creditLimitSet ? Number(activeShipper?.creditLimitINR) : 0;
-  const shipperOutstanding = activeShipper?.outstandingBalanceINR ?? 0;
   const bookingEstINR = totalRevenueINR;
-  const availableCredit = creditLimitSet ? shipperLimit - shipperOutstanding : 0;
-  const isCreditBreached = creditLimitSet && (availableCredit < 0 || (shipperOutstanding + bookingEstINR) > shipperLimit);
+  // G1: what the party owes comes from its real open invoices (the stored figure on the party is never updated)
+  const creditPos = creditPosition(activeShipper, invoices, bookingEstINR);
+  const shipperOutstanding = creditPos.outstanding;
+  const availableCredit = creditPos.available;
+  const isCreditBreached = creditPos.overLimit;
 
   const handleSave = () => {
-    const yy = String(getSystemDate().getFullYear()).slice(-2);
-    let newId = '';
-    do {
-      newId = `${jobPrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
-    } while (shipments.some(sh => sh.id === newId));
-    const nextSeq = newId.slice(-4);
-
     // Nothing can be finished with a required step empty: run every step's checks first.
     const failingBeforeSave = firstFailingStep(7);
     if (failingBeforeSave) {
@@ -380,6 +389,16 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       reportProblem(failingBeforeSave.problem);
       return;
     }
+
+    // A4: the first document a new company creates asks once for the company's short prefix (job numbers use it too)
+    if (!ensureNumberingPrefix()) return;
+    const livePrefix = isNewCompany ? (getCompanyPrefix() || jobPrefix) : jobPrefix;
+    const yy = String(getSystemDate().getFullYear()).slice(-2);
+    let newId = '';
+    do {
+      newId = `${livePrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
+    } while (shipments.some(sh => sh.id === newId));
+    const nextSeq = newId.slice(-4);
 
     const shipper = parties.find(p => p.id === selectedShipperId);
     const consignee = parties.find(p => p.id === selectedConsigneeId);
@@ -472,8 +491,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         ((p.country || '').toLowerCase() === (fpod.country || '').toLowerCase() ||
           (p.city || '').toLowerCase() === (fpod.name || '').toLowerCase())
     );
-    const resolvedAgentId = matchedAgent?.id || `agent-${fpod.code.toLowerCase()}`;
-    const resolvedAgentName = matchedAgent?.name || `${fpod.name} Destination Agent (${fpod.country})`;
+    // E6: no destination agent is invented. With no matching agent in Party Master the job's agent stays empty (the job page warns).
+    const resolvedAgentId = matchedAgent?.id || '';
+    const resolvedAgentName = matchedAgent?.name || '';
 
     const perUnitCargoWeight = Math.round(grossWeight / Math.max(1, containersList.length));
     const mappedContainers: ContainerItem[] = containersList.map((cDraft, idx) => {
@@ -554,10 +574,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       etd,
       eta,
       transitDays: 30,
-      cyCutoff,
-      siCutoff,
-      vgmCutoff,
-      docCutoff,
+      // H7: an import has no export cutoffs
+      cyCutoff: jobType === 'Import' ? '' : cyCutoff,
+      siCutoff: jobType === 'Import' ? '' : siCutoff,
+      vgmCutoff: jobType === 'Import' ? '' : vgmCutoff,
+      docCutoff: jobType === 'Import' ? '' : docCutoff,
       cargoDescription: cargoDesc,
       hsCode,
       packagesCount,
@@ -574,6 +595,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       commodityClass: isHazardous ? 'HAZARDOUS' : 'GENERAL',
       isTempControlled: containersList.some(c => c.equipmentType.includes('RF')),
       containers: mappedContainers,
+      // B4: the destination free days promised in the quote are kept on the job (the TDR and the arrival notice read them)
+      ...(Number(initialQuote?.freeDaysPod) > 0 ? { freeDaysQty: Number(initialQuote?.freeDaysPod), freeDaysType: 'DETENTION_AT_DESTINATION' as const } : {}),
       charges: chargeLines.map((line, idx): ChargeItem => ({
         id: `chg-${Date.now()}-${idx}`,
         chargeCode: line.chargeCode || 'BAS',
@@ -608,6 +631,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     };
 
     addShipment(newShipment, { silent: Boolean(initialQuote) });
+    if (!resolvedAgentName) {
+      showToast('warning', 'Destination Agent Not Set', 'No overseas agent was chosen for this job, so none will print. Add one in Party Master before issuing the HBL.');
+    }
     if (generatedHblNo) {
       addHBL({
         id: generatedHblNo,
@@ -631,7 +657,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         fpodName: `${fpod.name}, ${fpod.country}`,
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,
         marksAndNumbers: '', // marks come only from what the user types; never an internal code
-        containerAndSeals: mappedContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
+        containerAndSeals: mappedContainers.filter(c => c.containerNumber).map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
         packageCountAndType: `${packagesCount} ${packageType}`,
         cargoDescription: cargoDesc,
         grossWeightKg: grossWeight,
@@ -714,9 +740,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (n === 4) {
       if (!cargoDesc.trim()) {
         return { title: 'Missing Cargo Description', msg: 'Cargo description is required.', toast: 'Enter cargo description.' };
-      }
-      if (containersList.some(c => !c.containerNumber.trim())) {
-        return { title: 'Missing Container Number', msg: 'Enter container number for every container row.', toast: 'Container number cannot be empty.' };
       }
       if (!allContainersValid) {
         const firstInvalid = containerChecks.find(c => !c.isValid);
@@ -1149,6 +1172,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                         No credit limit is set for {activeShipper.name}. The booking is not blocked. Set a limit in Party Master to enable the credit check.
                       </p>
                     )}
+                    {creditPos.overdueCount > 0 && (
+                      <p className="text-[11px] text-amber-300 mt-1" data-credit-overdue-warning>
+                        {activeShipper.name} has {creditPos.overdueCount} overdue invoice{creditPos.overdueCount === 1 ? '' : 's'} (up to {creditPos.overdueDays} days late). The booking is not blocked for this.
+                      </p>
+                    )}
                     {creditLimitSet && <p className="text-[11px] text-[#A8A299] mt-1">
                       Limit: <strong className="text-[#F4EFE6] font-mono">₹{shipperLimit.toLocaleString('en-IN')}</strong> • Outstanding: <strong className="text-amber-400 font-mono">₹{shipperOutstanding.toLocaleString('en-IN')}</strong> • Headroom: <strong className={`font-mono ${availableCredit < 0 ? 'text-rose-400' : 'text-emerald-400'}`}>₹{availableCredit.toLocaleString('en-IN')}</strong> • Est. Booking: <strong className="text-[#F4EFE6] font-mono">₹{bookingEstINR.toLocaleString('en-IN')}</strong>
                     </p>}
@@ -1374,7 +1402,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                             }}
                             placeholder="e.g. MSKU2345619"
                             className={`w-full bg-[#16263F] border rounded-lg p-1.5 text-[#F4EFE6] font-mono text-xs ${
-                              rowCheck.isValid ? 'border-emerald-500/80' : 'border-rose-500'
+                              rowCheck.blank ? 'border-[#26395A]' : rowCheck.isValid ? 'border-emerald-500/80' : 'border-rose-500'
                             }`}
                           />
                         </div>
@@ -1404,7 +1432,11 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                       </div>
 
                       <div className="flex items-center justify-between text-[10px]">
-                        {rowCheck.isValid ? (
+                        {rowCheck.blank ? (
+                          <span className="text-[#A8A299] flex items-center gap-1" data-container-optional>
+                            Optional at booking. Add it before gate-in, VGM or issuing the HBL.
+                          </span>
+                        ) : rowCheck.isValid ? (
                           <span className="text-emerald-400 flex items-center gap-1 font-semibold">
                             <Check className="w-3 h-3" /> Valid ISO 6346 (Check digit: {rowCheck.checkDigit})
                           </span>
@@ -1608,14 +1640,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   setVoyageNumber(sl.voyageNo || '');
                   if (sl.etd) setEtd(formatDateStandard(sl.etd));
                   if (sl.eta) setEta(formatDateStandard(sl.eta));
-                  if (sl.cyCutoff) setCyCutoff(sl.cyCutoff);
-                  if (sl.vgmCutoff) setVgmCutoff(sl.vgmCutoff);
-                  if (sl.docCutoff) setDocCutoff(sl.docCutoff);
+                  // H7: export cutoffs belong to an export only
+                  if (jobType !== 'Import') {
+                    if (sl.cyCutoff) setCyCutoff(sl.cyCutoff);
+                    if (sl.vgmCutoff) setVgmCutoff(sl.vgmCutoff);
+                    if (sl.docCutoff) setDocCutoff(sl.docCutoff);
+                  }
                 }}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
-                <option value="">{(sailings || []).length === 0 ? 'No sailings in the Sailing Hub yet: type the vessel below' : 'Select a sailing…'}</option>
-                {(sailings || []).filter(sl => sl.status !== 'CLOSED').map(sl => (
+                <option value="">{sailingsForJob(sailings, jobType).length === 0 ? (jobType === 'Import' ? 'No inbound (import) sailings in the Sailing Hub yet: type the vessel below' : 'No sailings in the Sailing Hub yet: type the vessel below') : 'Select a sailing…'}</option>
+                {sailingsForJob(sailings, jobType).map(sl => (
                   <option key={sl.id} value={sl.id}>
                     {sl.vesselName} / {sl.voyageNo} · {[sl.polName || sl.polCode, sl.podName || sl.podCode].filter(Boolean).join(' → ')}{sl.etd ? ` · ETD ${formatDateStandard(sl.etd)}` : ''}
                   </option>
@@ -1672,7 +1707,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               );
             })()}
 
-            <div className="p-3.5 bg-[#16263F] rounded-xl border border-[#26395A] space-y-3">
+            {jobType !== 'Import' && (
+            <div className="p-3.5 bg-[#16263F] rounded-xl border border-[#26395A] space-y-3" data-export-cutoffs>
               <div className="flex items-center justify-between">
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
                   Mandatory Liner &amp; Terminal Cutoffs
@@ -1718,6 +1754,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 </div>
               </div>
             </div>
+            )}
           </div>
         )}
 
@@ -1867,13 +1904,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <div className="flex justify-between"><span className="text-[#A8A299]">POL → POD:</span><strong className="text-sky-300">{getPortDisplayName(polCode, polCode)} → {getPortDisplayName(podCode, podCode)}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Final Destination (FPOD):</span><strong className="text-emerald-400">{getPortDisplayName(fpodCode, fpodCode)}{fpodCode !== podCode ? ' (Transhipment)' : ''}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Vessel / Voy:</span><strong className="text-[#F4EFE6] font-mono">{vesselName} / {voyageNumber}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">CY / VGM Cutoff:</span><strong className="text-amber-300 font-mono">{cyCutoff} · {vgmCutoff}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">SI / Doc Cutoff:</span><strong className="text-[#F4EFE6] font-mono">{siCutoff} · {docCutoff}</strong></div>
+                {jobType !== 'Import' && (
+                  <>
+                    <div className="flex justify-between"><span className="text-[#A8A299]">CY / VGM Cutoff:</span><strong className="text-amber-300 font-mono">{cyCutoff} · {vgmCutoff}</strong></div>
+                    <div className="flex justify-between"><span className="text-[#A8A299]">SI / Doc Cutoff:</span><strong className="text-[#F4EFE6] font-mono">{siCutoff} · {docCutoff}</strong></div>
+                  </>
+                )}
               </div>
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Equipment &amp; Cargo Summary</span>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Containers ({containersList.length}):</span><strong className="text-[#F4EFE6] font-mono">{containersList.map(c => c.containerNumber).join(', ')}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Containers ({containersList.length}):</span><strong className="text-[#F4EFE6] font-mono">{containersList.map(c => c.containerNumber).filter(Boolean).join(', ') || 'Not entered yet'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Cargo / VGM:</span><strong className="text-[#F4EFE6]">{grossWeight.toLocaleString('en-IN')} KG · VGM {vgmWeight.toLocaleString('en-IN')} KG</strong></div>
                 {canViewFinancialMetrics(currentUser.role) && (
                   <>

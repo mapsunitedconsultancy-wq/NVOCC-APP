@@ -26,11 +26,14 @@ import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../l
 import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { invoiceVgmWeightText, lutReference, showLutChip } from '../../lib/invoicePrintView';
+import { cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine } from '../../lib/invoicePrintView';
+import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
+import { quoteSigner } from '../../lib/quoteSigner';
+import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
 import { consigneeAddressFor, enrichArrivalNotice, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
 import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
-import { annexureTotals, dgLine, mblContainerRows, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
+import { annexureTotals, dgLine, mblContainerRows, mblParties, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -1331,7 +1334,9 @@ export const PrintModal: React.FC = () => {
               const agentDeliveryFallback = linkedDestAgent
                 ? `${linkedDestAgent.name.toUpperCase()}\n${(linkedDestAgent.address || '').toUpperCase()}${linkedDestAgent.email ? `\nEMAIL: ${linkedDestAgent.email.toUpperCase()}` : ''}${linkedDestAgent.phone ? `\nTEL: ${linkedDestAgent.phone}` : ''}`
                 : '';
-              const deliveryContact = (rawDelivery && !/nomination pending|to be nominated|lancia|lancer|mapsai\.in|destination agent\)?$/i.test(rawDelivery.trim()))
+              // E6: a placeholder such as "Jebel Ali Destination Agent (United Arab Emirates)" is never printed (first line is checked as typed)
+              const rawDeliveryName = String(rawDelivery).split('\n')[0].replace(/\s*\(DESTINATION AGENT\)\s*$/i, '').trim();
+              const deliveryContact = (rawDelivery && printable(rawDeliveryName) && !/nomination pending|to be nominated|lancia|lancer|mapsai\.in|destination agent\)?$/i.test(rawDelivery.trim()))
                 ? rawDelivery
                 : agentDeliveryFallback;
               const deliveryLines = deliveryContact.split('\n').filter(Boolean);
@@ -1425,7 +1430,7 @@ export const PrintModal: React.FC = () => {
                         <h1 className="text-[13px] font-bold tracking-wider uppercase text-black font-sans text-center">
                           COMBINED TRANSPORT BILL OF LADING
                         </h1>
-                        <div className="w-28 text-right text-[7px] font-bold uppercase text-black truncate">
+                        <div className="w-40 text-right text-[7px] font-bold uppercase text-black leading-tight break-words" data-hbl-firm-name>
                           {firmDetails?.tradeName || firmDetails?.legalName || ''}
                         </div>
                       </div>
@@ -1674,7 +1679,14 @@ export const PrintModal: React.FC = () => {
                           {/* Cargo Particulars Body */}
                           <div className="grid grid-cols-12 divide-x divide-black min-h-[320px] text-[8px] leading-tight bg-white">
                             {/* Col 1: Container / Marks */}
-                            <div className="col-span-2 p-1.5 text-black font-mono text-[7.5px] whitespace-pre-line">
+                            <div className="col-span-2 p-1.5 text-black font-mono text-[7.5px] whitespace-pre-line" data-hbl-containers>
+                              {/* H8: the containers (and seals, only when entered) print here on a draft exactly as on the final */}
+                              {containersList.filter((c: any) => (c.containerNumber || '').trim()).map((c: any, ci: number) => (
+                                <div key={`${c.containerNumber}-${ci}`} className="mb-1">
+                                  <div className="font-bold">{c.containerNumber}</div>
+                                  {(c.sealNumber || '').trim() && <div>SEAL: {c.sealNumber}</div>}
+                                </div>
+                              ))}
                               {hblMarks}
                             </div>
 
@@ -1945,6 +1957,8 @@ export const PrintModal: React.FC = () => {
             {type === 'DO' && (() => {
               // Round 11c (C5): everything printed comes from the DO record; blank when unknown, never a sample value
               const doView = buildDoPrintView(data);
+              // E1/E3: seal and signature stamp only on an issued (final) delivery order
+              const doSigned = ['Issued', 'Delivered', 'Expired'].includes(String(data.status || ''));
               const consigneeName = doView.consigneeName;
               const deliverToText = doView.deliverTo;
               const cfsLine1 = doView.cfsLine1;
@@ -1968,12 +1982,14 @@ export const PrintModal: React.FC = () => {
                   <div className="border-b border-black py-2.5 px-4 flex items-center justify-between gap-3 bg-white">
                     {/* Brand Logo (Same as Company Seal) */}
                     <div className="w-36 shrink-0 flex items-center justify-start">
-                      <img
-                        src={effectiveLogoUrl || effectiveSealUrl || ''}
-                        alt=""
-                        className={`max-h-14 max-w-[140px] object-contain ${!effectiveLogoUrl && !effectiveSealUrl ? 'hidden' : ''}`}
-                        crossOrigin="anonymous"
-                      />
+                      {effectiveLogoUrl && (
+                        <img
+                          src={effectiveLogoUrl}
+                          alt="Firm Logo"
+                          className="max-h-14 max-w-[140px] object-contain"
+                          crossOrigin="anonymous"
+                        />
+                      )}
                     </div>
 
                     {/* Centered Company Details */}
@@ -2211,7 +2227,9 @@ export const PrintModal: React.FC = () => {
                         For {firmDetails?.tradeName || firmDetails?.legalName || ''}
                         {firmDetails?.legalName && firmDetails?.tradeName && firmDetails.legalName.trim() !== firmDetails.tradeName.trim() ? ` (${firmDetails.legalName})` : ''},
                       </p>
-                      {effectiveSignatureUrl ? (
+                      {/* E1/E3: the signature stamp and the seal print only on an ISSUED delivery order, and only when the company uploaded them.
+                          The "computer-generated" line is the other choice: it prints only when neither is printed. */}
+                      {doSigned && effectiveSignatureUrl ? (
                         <img
                           src={effectiveSignatureUrl}
                           alt="Authorized Signature"
@@ -2221,8 +2239,7 @@ export const PrintModal: React.FC = () => {
                       ) : (
                         <div className="h-10"></div>
                       )}
-                      {/* R26: the company seal from Settings prints in the seal block, only when one has been uploaded */}
-                      {effectiveSealUrl && data.status !== 'DRAFT' && (
+                      {doSigned && effectiveSealUrl && (
                         <img
                           src={effectiveSealUrl}
                           alt="Company Seal"
@@ -2233,9 +2250,11 @@ export const PrintModal: React.FC = () => {
                       )}
                       <p className="font-bold text-black">As Agents.</p>
                     </div>
-                    <p className="font-bold text-black mt-2">
-                      Please note this is a computer-generated document, hence no signature and stamp required.
-                    </p>
+                    {!(doSigned && (effectiveSealUrl || effectiveSignatureUrl)) && (
+                      <p className="font-bold text-black mt-2" data-do-computer-generated>
+                        Please note this is a computer-generated document, hence no signature and stamp required.
+                      </p>
+                    )}
                   </div>
                 </div>
               );
@@ -2252,6 +2271,7 @@ export const PrintModal: React.FC = () => {
               const mblPol = mblRoute.isImport ? (mblRoute.originMissing ? '—' : mblRoute.polName) : (data.pol || '—');
               const mblPod = (mblRoute.isImport ? mblRoute.podName : data.pod) || '—';
               const mblTotalKg = Number(data.totalWeightKg) > 0 ? Number(data.totalWeightKg) : 0;
+              const mblParty = mblParties(data, mblJob, firmDetails, parties as any[]);
               return (
               <div className="relative z-10">
                 {/* Internal Carrier MBL Record Summary Header (MBL3: Not carrier-issued B/L) */}
@@ -2279,30 +2299,32 @@ export const PrintModal: React.FC = () => {
                   </div>
                 </div>
 
-                {/* MBL Particulars Box */}
+                {/* MBL Particulars Box (C2: import = overseas agent -> the company; export = the company -> destination agent) */}
                 <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 text-xs">
-                  <div className="p-3 border-r-2 border-zinc-900 min-h-[95px]">
+                  <div className="p-3 border-r-2 border-zinc-900 min-h-[95px]" data-mbl-shipper>
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">
-                      Shipper (Freight Forwarder / Consolidator):
+                      {mblParty.isImport ? 'Shipper (Origin Agent / Forwarder):' : 'Shipper (Freight Forwarder / Consolidator):'}
                     </span>
                     <p className="font-bold text-zinc-950 text-[11px] uppercase">
-                      {firmDetails.legalName}
+                      {mblParty.shipper.name || '—'}
                     </p>
                     <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">
-                      {firmDetails.registeredAddress || '—'}<br />
-                      GSTIN: {firmDetails.gstin || '—'}
+                      {mblParty.shipper.address}
+                      {mblParty.shipper.gstin ? <><br />GSTIN: {mblParty.shipper.gstin}</> : null}
                     </p>
                   </div>
 
-                  <div className="p-3 min-h-[95px]">
+                  <div className="p-3 min-h-[95px]" data-mbl-consignee>
                     <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">
-                      Consignee / Destination Agent:
+                      {mblParty.isImport ? 'Consignee:' : 'Consignee / Destination Agent:'}
                     </span>
                     <p className="font-bold text-zinc-950 text-[11px] uppercase">
-                      {printable(data.consigneeName) || '—'}
+                      {mblParty.consignee.name || '—'}
                     </p>
-                    <p className="text-zinc-600 text-[10px] mt-0.5">
-                      {data.uploadedCopyName ? `Attached Carrier PDF: ${data.uploadedCopyName}` : 'Verify against uploaded shipping line original MBL'}
+                    <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">
+                      {mblParty.consignee.address}
+                      {mblParty.consignee.gstin ? <><br />GSTIN: {mblParty.consignee.gstin}</> : null}
+                      {data.uploadedCopyName ? <><br />Attached Carrier PDF: {data.uploadedCopyName}</> : null}
                     </p>
                   </div>
                 </div>
@@ -2523,24 +2545,44 @@ export const PrintModal: React.FC = () => {
                 .split('\n')
                 .map((l) => l.trim())
                 .filter(Boolean);
+              // A5: an all-INR invoice never prints the "freight in USD settled at RBI rate" term
+              const termsListShown = termsWithoutFxLine(termsList, invoiceHasForeignCurrencyLine(items));
 
               const shortBrandName = (firmDetails?.tradeName || firmDetails?.legalName || '—').trim();
-              const placeOfSupplyText = data.placeOfSupply
-                ? data.placeOfSupply
-                : (data.billToStateCode && data.billToState ? `${data.billToStateCode} — ${data.billToState}` : (data.billToState || '—'));
-              const stateCodeText = data.billToStateCode
-                ? (data.billToState ? `${data.billToStateCode} — ${data.billToState}` : data.billToStateCode)
-                : (data.billToState || '—');
-              const derivedPan = data.billToPan || (data.billToGstin && data.billToGstin.length >= 12 ? data.billToGstin.slice(2, 12) : '—');
+              // A1: a party outside India prints "Country: Belgium" and place of supply 96 - never an Indian state code
+              const billToInfo = resolveInvoiceBillTo(data, parties);
+              const placeOfSupplyText = billToInfo.foreign
+                ? '96 — Other Country'
+                : (billToInfo.posCode
+                  ? `${billToInfo.posCode} — ${billToInfo.stateName}`
+                  : (data.placeOfSupply || '—'));
+              const stateCodeText = billToInfo.foreign
+                ? ''
+                : (billToInfo.stateCode ? `${billToInfo.stateCode} — ${billToInfo.stateName}` : (data.billToState || '—'));
+              const billToTaxId = billToInfo.foreign ? (data.billToVatId || data.billToGstin || '—') : (data.billToGstin || '—');
+              const derivedPan = billToInfo.foreign ? '—' : (data.billToPan || (data.billToGstin && data.billToGstin.length >= 12 ? data.billToGstin.slice(2, 12) : '—'));
               const fmt2 = (val: number) => Number(val || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
               const fmtUsd2 = (val: number) => Number(val || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
               return (
                 <div
                   id="tax-invoice-doc"
-                  className="bg-white text-[#111111] mx-auto select-text"
+                  className="bg-white text-[#111111] mx-auto select-text relative"
                   style={{ width: '760px', padding: '10px 14px', fontFamily: 'Inter, system-ui, -apple-system, sans-serif' }}
                 >
+                  {data.status === 'Cancelled' && (
+                    <>
+                      <div data-cancelled-banner className="mb-2 border-2 border-[#B91C1C] text-[#B91C1C] text-center font-bold tracking-[0.3em] text-[13px] py-1">
+                        CANCELLED{data.cancellationReason ? ` — ${data.cancellationReason}` : ''}
+                      </div>
+                      <div
+                        data-cancelled-watermark
+                        style={{ position: 'absolute', top: '38%', left: '12%', transform: 'rotate(-24deg)', fontSize: '110px', fontWeight: 800, color: 'rgba(185,28,28,0.14)', letterSpacing: '0.12em', pointerEvents: 'none', zIndex: 2 }}
+                      >
+                        CANCELLED
+                      </div>
+                    </>
+                  )}
                   {effectiveLetterheadUrl && (
                     <div className="mb-3 pb-2 border-b border-[#E5E0D8] flex justify-center">
                       <img
@@ -2562,16 +2604,7 @@ export const PrintModal: React.FC = () => {
                             className="max-h-11 max-w-[140px] object-contain shrink-0"
                             crossOrigin="anonymous"
                           />
-                        ) : (
-                          <div className="w-9 h-9 rounded-[6px] bg-[#D96B0C] flex items-center justify-center shrink-0">
-                            <svg viewBox="0 0 24 24" className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                              <line x1="8" y1="4" x2="8" y2="20" />
-                              <line x1="16" y1="4" x2="16" y2="20" />
-                              <line x1="4" y1="8" x2="20" y2="8" />
-                              <line x1="4" y1="16" x2="20" y2="16" />
-                            </svg>
-                          </div>
-                        )}
+                        ) : null}
                         <div className="min-w-0">
                           <h1 className={`${shortBrandName.length > 42 ? 'text-[14px]' : shortBrandName.length > 26 ? 'text-[17px]' : 'text-[20px]'} font-bold text-[#111111] tracking-tight leading-tight break-words`}>
                             {shortBrandName}
@@ -2644,14 +2677,19 @@ export const PrintModal: React.FC = () => {
                         <p className="text-[9.5px] text-[#52525B] whitespace-pre-line leading-[1.45] mt-1">
                           {data.billToAddress || '—'}
                         </p>
-                        {data.billToAttn && (
-                          <p className="text-[9px] text-[#71717A] mt-0.5">Attn: {data.billToAttn}</p>
+                        {cleanAttn(data.billToAttn) && (
+                          <p className="text-[9px] text-[#71717A] mt-0.5">Attn: {cleanAttn(data.billToAttn)}</p>
                         )}
                       </div>
                       <div className="mt-2.5 pt-2 border-t border-[#EBE6DE] grid grid-cols-[78px_1fr] gap-y-0.5 text-[9px]">
-                        <span className="text-[#71717A] tracking-[0.12em] uppercase">{data.billToStateCode ? 'GSTIN' : 'TAX ID'}</span>
-                        <span className="font-mono font-bold text-[#111111]">{data.billToGstin || '—'}</span>
-                        {data.billToStateCode && (
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">{billToInfo.foreign ? 'TAX ID / VAT' : 'GSTIN'}</span>
+                        <span className="font-mono font-bold text-[#111111]">{billToTaxId}</span>
+                        {billToInfo.foreign ? (
+                          <>
+                            <span className="text-[#71717A] tracking-[0.12em] uppercase">COUNTRY</span>
+                            <span className="font-semibold text-[#111111]">{billToInfo.country || '—'}</span>
+                          </>
+                        ) : (
                           <>
                             <span className="text-[#71717A] tracking-[0.12em] uppercase">STATE CODE</span>
                             <span className="font-semibold text-[#111111]">{stateCodeText}</span>
@@ -2673,12 +2711,12 @@ export const PrintModal: React.FC = () => {
                         <p className="text-[9.5px] text-[#52525B] whitespace-pre-line leading-[1.45] mt-1">
                           {effShipToAddress}
                         </p>
-                        {data.shipToAttn && (
-                          <p className="text-[9px] text-[#71717A] mt-0.5">Attn: {data.shipToAttn}</p>
+                        {cleanAttn(data.shipToAttn) && (
+                          <p className="text-[9px] text-[#71717A] mt-0.5">Attn: {cleanAttn(data.shipToAttn)}</p>
                         )}
                       </div>
                       <div className="mt-2.5 pt-2 border-t border-[#EBE6DE] grid grid-cols-[78px_1fr] gap-y-0.5 text-[9px]">
-                        <span className="text-[#71717A] tracking-[0.12em] uppercase">{shipToIsIndian ? 'GSTIN' : 'VAT ID'}</span>
+                        <span className="text-[#71717A] tracking-[0.12em] uppercase">{shipToIsIndian ? 'GSTIN' : 'TAX ID / VAT'}</span>
                         <span className="font-mono font-bold text-[#111111]">{effShipToVat}</span>
                         <span className="text-[#71717A] tracking-[0.12em] uppercase">COUNTRY</span>
                         <span className="font-semibold text-[#111111]">{effShipToCountry}</span>
@@ -2785,9 +2823,7 @@ export const PrintModal: React.FC = () => {
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
                                 {item.hsnSacCode || '—'}
-                                {item.gstRate !== undefined && item.gstRate !== null && (
-                                  <div className="text-[7.5px] font-normal text-[#71717A]" data-line-gst>GST {Number(item.gstRate)}%</div>
-                                )}
+                                <div className="text-[7.5px] font-normal text-[#71717A]" data-line-gst>GST {lineGstPercent(item)}%</div>
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
                                 {ccy}
@@ -2824,7 +2860,7 @@ export const PrintModal: React.FC = () => {
                           {amountInWords}
                         </p>
                       </div>
-                      {(hasUsd || data.exchangeRate) && (
+                      {hasUsd && (
                         <div>
                           <p className="text-[8px] font-bold tracking-[0.16em] text-[#C2640A] uppercase mb-1">
                             EXCHANGE RATE
@@ -2866,17 +2902,17 @@ export const PrintModal: React.FC = () => {
                           </div>
                         ) : igstVal > 0 ? (
                           <div className="flex justify-between items-center text-[#52525B]">
-                            <span>IGST</span>
+                            <span>IGST{taxRowRateText(items, 'IGST') ? ` @ ${taxRowRateText(items, 'IGST')}` : ''}</span>
                             <span className="font-mono text-[#111111]">₹ {fmt2(igstVal)}</span>
                           </div>
                         ) : (
                           <>
                             <div className="flex justify-between items-center text-[#52525B]">
-                              <span>CGST</span>
+                              <span>CGST{taxRowRateText(items, 'CGST') ? ` @ ${taxRowRateText(items, 'CGST')}` : ''}</span>
                               <span className="font-mono text-[#111111]">₹ {fmt2(cgstVal)}</span>
                             </div>
                             <div className="flex justify-between items-center text-[#52525B]">
-                              <span>SGST</span>
+                              <span>SGST{taxRowRateText(items, 'SGST') ? ` @ ${taxRowRateText(items, 'SGST')}` : ''}</span>
                               <span className="font-mono text-[#111111]">₹ {fmt2(sgstVal)}</span>
                             </div>
                           </>
@@ -2931,7 +2967,7 @@ export const PrintModal: React.FC = () => {
                         PAYMENT TERMS &amp; CONDITIONS
                       </p>
                       <div className="space-y-1 text-[8.8px] text-[#52525B] leading-[1.38]">
-                        {termsList.map((line, idx) => {
+                        {termsListShown.map((line, idx) => {
                           const match = line.match(/^(\d+\.)\s*(.*)$/);
                           if (match) {
                             return (
@@ -3144,6 +3180,9 @@ export const PrintModal: React.FC = () => {
                         Total Estimated Offer (INR Eqv.): <span className="text-amber-700">{formatINR(data.totalPriceINR)}</span>
                       </div>
                     </div>
+                    {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
+                      <div className="px-2.5 pb-2 text-[9.5px] font-semibold text-zinc-700 text-right" data-quote-gst-extra>{GST_EXTRA_LINE}</div>
+                    )}
                   </div>
                 ) : (
                   <div className="border border-zinc-300 rounded p-4 mb-3 bg-zinc-50 space-y-2 font-mono text-[11px]">
@@ -3163,6 +3202,9 @@ export const PrintModal: React.FC = () => {
                       <span>Total Estimated Quote Value (INR Eqv.):</span>
                       <span className="font-mono text-base text-amber-700">{formatINR(data.totalPriceINR)}</span>
                     </div>
+                    {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
+                      <div className="text-right font-sans text-[9.5px] font-semibold text-zinc-700" data-quote-gst-extra>{GST_EXTRA_LINE}</div>
+                    )}
                   </div>
                 )}
 
@@ -3174,10 +3216,11 @@ export const PrintModal: React.FC = () => {
                   const isQuoteDraft = !data.stage || data.stage === 'Quote Drafted' || data.stage === 'RFQ Received';
                   // P2: one credit value everywhere — the quote's own payment term sets the number printed in the T&C text too
                   const qCreditDays = (String(data.paymentTerms || '').match(/(\d{1,3})\s*days?/i) || [])[1];
-                  const qTermsBody = String(data.termsConditions || '')
-                    .replace(/(credit[^.\n]*?)\b\d{1,3}\s*days?\b/gi, (m: string, pre: string) => (qCreditDays ? `${pre}${qCreditDays} Days` : m));
-                  const qSignerName = data.signatoryName || '';
-                  const qSignerRole = data.signatoryRole || '';
+                  const qTermsBody = quoteTermsText(String(data.termsConditions || '')
+                    .replace(/(credit[^.\n]*?)\b\d{1,3}\s*days?\b/gi, (m: string, pre: string) => (qCreditDays ? `${pre}${qCreditDays} Days` : m)), data.freeDaysPod);
+                  // E4: the logged-in person's real name and designation; a role label or an invented designation is never printed
+                  const qSignerName = quoteSigner(data, currentUser).name;
+                  const qSignerRole = quoteSigner(data, currentUser).designation;
                   return (
                     <>
                 {(qPrimaryBank || qUpi) && (
@@ -3278,7 +3321,7 @@ export const PrintModal: React.FC = () => {
                                 <div className="text-[8.5px] font-normal text-zinc-500">
                                   {h.sbNo ? `SB: ${h.sbNo}` : ''}
                                   {h.sbNo && h.leoDate ? ' · ' : ''}
-                                  {h.leoDate ? `LEO: ${h.leoDate}` : ''}
+                                  {h.leoDate ? `LEO: ${formatDateStandard(h.leoDate) || h.leoDate}` : ''}
                                 </div>
                               )}
                             </td>
@@ -3315,8 +3358,8 @@ export const PrintModal: React.FC = () => {
                   </div>
                 </div>
                 <div className="bg-zinc-100 p-3 rounded mb-3 text-[11px]">
-                  <strong>Agent:</strong> {data.agentName || 'Hamburg Shipping Services GmbH'}<br />
-                  <span className="text-zinc-600">Ledger Currency: {data.currency || 'EUR'} | Net Balance: {data.balance || 'EUR 4,280 (Credit)'}</span>
+                  <strong>Agent:</strong> {data.agentName || '—'}<br />
+                  <span className="text-zinc-600">Ledger Currency: {data.currency || '—'} | Net Balance: {data.balance || '—'}</span>
                 </div>
                 <table className="w-full border border-zinc-300 text-[10px] text-left">
                   <thead className="bg-zinc-200 font-bold border-b border-zinc-300">
@@ -3601,7 +3644,7 @@ export const PrintModal: React.FC = () => {
               const vesselVoy = noticeVesselVoyage(data.vesselName || data.vesselVoyage, data.voyageNo) || '—';
               const linkedIgmRecord = findIgmForNotice(igmRecords, { hblNumber: data.hblNumber, vesselName: data.vesselName, voyageNo: data.voyageNo });
               const liveIgmNumber = linkedIgmRecord?.lineIgmNumber || data.lineIgmNumber || '—';
-              const liveIgmDate = linkedIgmRecord?.lineIgmDate || data.lineIgmDate || '—';
+              const liveIgmDate = noticeDate(linkedIgmRecord?.lineIgmDate || data.lineIgmDate) || '—';
 
               const formatPdfContainerSize = (raw: string): string => {
                 const s = (raw || '').trim().toUpperCase();
@@ -3878,38 +3921,59 @@ export const PrintModal: React.FC = () => {
                     </table>
                   </div>
 
-                  {/* R9 / P5: charges payable at destination (from the import job), free days and bank details */}
-                  {(Array.isArray(data.charges) && data.charges.length > 0) && (
-                    <div className="border-b border-black px-4 py-3 bg-white">
-                      <div className="font-bold uppercase text-[9.5px] mb-1">CHARGES PAYABLE AT DESTINATION</div>
-                      <table className="w-full border-separate border-spacing-0 border-t border-l border-black text-[9px] leading-[1.45] bg-white">
-                        <thead>
-                          <tr>
-                            <th className="border-r border-b border-black py-1 px-2 text-left font-bold uppercase">DESCRIPTION</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">AMOUNT</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">GST %</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">GST</th>
-                            <th className="border-r border-b border-black py-1 px-2 text-right font-bold uppercase">TOTAL</th>
-                          </tr>
-                        </thead>
-                        <tbody>
-                          {data.charges.map((c: any, i: number) => (
-                            <tr key={i} className="uppercase">
-                              <td className="border-r border-b border-black py-1 px-2">{c.description}</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.amountINR)}</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{c.gstRate}%</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.gstAmountINR)}</td>
-                              <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(c.totalINR)}</td>
+                  {/* R9 / P5 / C1: charges payable at destination (the editable Charges block), free days and bank details */}
+                  {(Array.isArray(data.charges) && data.charges.length > 0) && (() => {
+                    const lines: any[] = data.charges;
+                    const sub = lines.reduce((a: number, c: any) => a + (Number(c.amountINR) || 0), 0);
+                    const gstSum = lines.reduce((a: number, c: any) => a + (Number(c.gstAmountINR) || 0), 0);
+                    const grand = lines.reduce((a: number, c: any) => a + (Number(c.totalINR) || 0), 0);
+                    const cell = 'border-r border-b border-black py-1 px-2';
+                    return (
+                      <div className="border-b border-black px-4 py-3 bg-white" data-notice-charges-table>
+                        <div className="font-bold uppercase text-[9.5px] mb-1">CHARGES PAYABLE AT DESTINATION</div>
+                        <table className="w-full border-separate border-spacing-0 border-t border-l border-black text-[9px] leading-[1.45] bg-white">
+                          <thead>
+                            <tr>
+                              <th className={`${cell} text-left font-bold uppercase`}>CHARGE</th>
+                              <th className={`${cell} text-left font-bold uppercase`}>CCY</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>RATE</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>QTY</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>AMOUNT (INR)</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>GST %</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>GST</th>
+                              <th className={`${cell} text-right font-bold uppercase`}>TOTAL</th>
                             </tr>
-                          ))}
-                          <tr className="font-bold uppercase">
-                            <td className="border-r border-b border-black py-1 px-2" colSpan={4}>TOTAL PAYABLE</td>
-                            <td className="border-r border-b border-black py-1 px-2 text-right">{formatINRFull(data.totalPayableINR)}</td>
-                          </tr>
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
+                          </thead>
+                          <tbody>
+                            {lines.map((c: any, i: number) => (
+                              <tr key={i} className="uppercase">
+                                <td className={cell}>{c.description}</td>
+                                <td className={cell}>{c.currency || 'INR'}</td>
+                                <td className={`${cell} text-right`}>{c.rate !== undefined && c.rate !== null ? Number(c.rate).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : ''}</td>
+                                <td className={`${cell} text-right`}>{c.quantity ?? 1}</td>
+                                <td className={`${cell} text-right`}>{formatINRFull(c.amountINR)}</td>
+                                <td className={`${cell} text-right`}>{c.gstRate}%</td>
+                                <td className={`${cell} text-right`}>{formatINRFull(c.gstAmountINR)}</td>
+                                <td className={`${cell} text-right`}>{formatINRFull(c.totalINR)}</td>
+                              </tr>
+                            ))}
+                            <tr className="uppercase">
+                              <td className={cell} colSpan={7}>SUB TOTAL</td>
+                              <td className={`${cell} text-right`}>{formatINRFull(sub)}</td>
+                            </tr>
+                            <tr className="uppercase">
+                              <td className={cell} colSpan={7}>GST</td>
+                              <td className={`${cell} text-right`}>{formatINRFull(gstSum)}</td>
+                            </tr>
+                            <tr className="font-bold uppercase">
+                              <td className={cell} colSpan={7}>GRAND TOTAL PAYABLE</td>
+                              <td className={`${cell} text-right`}>{formatINRFull(grand)}</td>
+                            </tr>
+                          </tbody>
+                        </table>
+                      </div>
+                    );
+                  })()}
                   {(Number(data.grantedFreeDays) > 0 || data.freeDaysExpiryDate) && (
                     <div className="border-b border-black px-4 py-2 bg-white uppercase text-[9px]">
                       FREE DAYS: <strong>{Number(data.grantedFreeDays) > 0 ? `${data.grantedFreeDays} DAYS` : '—'}</strong>
@@ -3923,6 +3987,11 @@ export const PrintModal: React.FC = () => {
                       {noticeBank.bankName && <div>BANK: <strong>{noticeBank.bankName}{noticeBank.branch ? `, ${noticeBank.branch}` : ''}</strong></div>}
                       {noticeBank.accountNumber && <div>A/C NO: <strong>{noticeBank.accountNumber}</strong>{noticeBank.ifsc ? <> &nbsp;·&nbsp; IFSC: <strong>{noticeBank.ifsc}</strong></> : null}</div>}
                       {noticeBank.upiId && <div>UPI: <strong>{noticeBank.upiId}</strong></div>}
+                      {noticeBank.upiId && Number(data.totalPayableINR) > 0 && (
+                        <div className="mt-1" data-notice-upi-qr>
+                          <UpiQr upiId={noticeBank.upiId} payeeName={noticeBank.accountName || firmDetails.legalName} amount={Number(data.totalPayableINR)} note={data.hblNumber} size={56} />
+                        </div>
+                      )}
                     </div>
                   )}
 

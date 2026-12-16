@@ -46,6 +46,26 @@ function clean(s?: string | null): string {
   return (s || '').trim();
 }
 
+function portKeys(raw?: string | null): { code: string; name: string } {
+  const t = clean(raw);
+  const code = (t.match(/\(([A-Za-z]{5})\)/)?.[1] || (/^[A-Za-z]{5}$/.test(t) ? t : '')).toUpperCase();
+  const name = t.replace(/\s*\([^)]*\)/g, '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  return { code, name: /^[A-Z]{5}$/.test(name) && code ? '' : name };
+}
+
+/** C3: true when two port texts ("Mundra", "Mundra (INMUN)", "INMUN") are the same port. */
+export function isSamePort(a?: string | null, b?: string | null): boolean {
+  const x = portKeys(a);
+  const y = portKeys(b);
+  if (x.code && y.code && x.code === y.code) return true;
+  return Boolean(x.name && y.name && x.name === y.name);
+}
+
+/** C3: the message shown when a bill of lading would load and discharge at the same port. */
+export function samePortMessage(port: string): string {
+  return `Port of loading and port of discharge are both ${clean(port)}. A bill of lading needs two different ports: change one of them.`;
+}
+
 export function isImportJob(input: Pick<JobRouteInput, 'jobType' | 'direction'>): boolean {
   const j = clean(input.jobType).toLowerCase();
   const d = clean(input.direction).toLowerCase();
@@ -75,9 +95,12 @@ export function resolveJobRoute(input: JobRouteInput): JobRoute {
     { code: '', name: clean(input.placeOfReceipt) },
   ];
   let chosen = { code: '', name: '' };
+  const podText = clean(input.podName) || clean(input.podCode);
   for (const c of candidates) {
     if (!c.code && !c.name) continue;
     if (c.code && isIndianCode(c.code)) continue; // Indian code is POD, never POL on an import
+    // C3: a candidate that is the same port as the Indian POD is not an origin (an import never prints Mundra -> Mundra)
+    if (podText && (isSamePort(c.name || c.code, podText) || isSamePort(c.code, clean(input.podCode)))) continue;
     chosen = c;
     break;
   }

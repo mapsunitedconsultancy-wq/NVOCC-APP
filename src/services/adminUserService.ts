@@ -76,7 +76,7 @@ export function adminResetPassword(userId: string, password: string): Promise<Ad
   return callAdmin({ action: 'reset_password', userId, password });
 }
 
-export function adminUpdateRole(userId: string, role: AdminRole): Promise<AdminApiResult> {
+export function adminUpdateRole(userId: string, role: AdminRole | string): Promise<AdminApiResult> {
   return callAdmin({ action: 'update_role', userId, role });
 }
 
@@ -90,4 +90,9 @@ export function adminSetActive(userId: string, active: boolean): Promise<AdminAp
 
 export function adminUpdateEmail(userId: string, email: string): Promise<AdminApiResult<{ id: string; email: string }>> {
   return callAdmin({ action: 'update_email', userId, email });
+}
+
+/** D2: remove a user's login. The server checks the caller (active Super Admin of the same company) and refuses yourself and the last Super Admin. */
+export function adminDeleteUser(userId: string): Promise<AdminApiResult<{ id: string }>> {
+  return callAdmin({ action: 'delete_user', userId });
 }

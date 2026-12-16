@@ -7,7 +7,8 @@
  * - The ETA is saved as a real date (YYYY-MM-DD) so the inbound-vessel counts work.
  */
 import type { IgmRecord, IgmConsignment } from '../types/v4Types';
-import { igmEtaIso } from './manifestDocs';
+import { igmEtaIso, parseVesselLine } from './manifestDocs';
+import { cleanIgmAgent } from './igmHeader';
 import { listImportJobs } from './doJobPicker';
 
 export interface IgmLineInput {
@@ -117,17 +118,21 @@ export function buildIgmRecordFromLine(
   line: IgmLineInput,
   opts: { id: string; lineMatched: boolean }
 ): IgmRecord {
-  const vessel = line.vesselName.trim();
-  const voyage = line.voyageNumber.trim().replace(/^V\.?\s*/i, '');
-  const etaDate = igmEtaIso({ eta: line.eta });
+  // C4: a pasted line like "MAERSK ... V.650W - ETA MUNDRA 19-DEC-2026" is split into vessel, voyage and ETA before it is saved
+  const parsedLine = parseVesselLine(line.vesselName);
+  const vessel = (parsedLine.vessel || line.vesselName).trim();
+  const voyage = (line.voyageNumber.trim() || parsedLine.voyage).replace(/^V\.?\s*/i, '');
+  const lineEta = line.eta.trim() || parsedLine.eta;
+  const etaDate = igmEtaIso({ eta: lineEta });
   const igmNum = line.lineIgmNumber.trim();
   return {
     id: opts.id,
     vesselVoyage: voyage ? `${vessel} / ${voyage}` : vessel,
     vesselName: vessel,
     voyageNumber: voyage,
-    agentOrigin: line.agentOrigin.trim(),
-    eta: line.eta.trim(),
+    // a placeholder agent is never stored: the agent stays empty and the screen warns
+    agentOrigin: cleanIgmAgent(line.agentOrigin),
+    eta: lineEta,
     etaDate,
     originPortCode: line.originPortCode.trim(),
     originPortName: line.originPortName.trim(),

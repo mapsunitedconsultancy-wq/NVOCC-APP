@@ -107,6 +107,8 @@ export interface ShippingInstruction {
     pod?: string;
     cargoDescription?: string;
     hsCode?: string;
+    /** B1: what the goods are used for; prefilled from the HS code description, editable */
+    usesOfProduct?: string;
     packageCount?: string;
     grossWeightKg?: number;
     volumeCbm?: number;

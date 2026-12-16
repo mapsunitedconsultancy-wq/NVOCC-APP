@@ -232,7 +232,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                 {detailEffectiveStatus}
               </span>
               <span className="text-xs font-mono text-[#A8A299]">
-                Valid Till: <strong className="text-emerald-400">{detailDo.validTillDate}</strong>
+                Valid Till: <strong className="text-emerald-400">{formatDateStandard(detailDo.validTillDate) || detailDo.validTillDate}</strong>
               </span>
             </div>
           </div>
@@ -341,7 +341,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                     <td className="p-2.5 font-bold text-[#E88B2A]">{c.containerNumber}</td>
                     <td className="p-2.5 text-[#F4EFE6]">{c.sizeType}</td>
                     <td className="p-2.5 text-[#A8A299]">{c.sealNumber}</td>
-                    <td className="p-2.5 text-emerald-400">{c.doValidTill || detailDo.validTillDate}</td>
+                    <td className="p-2.5 text-emerald-400">{formatDateStandard(c.doValidTill || detailDo.validTillDate) || c.doValidTill || detailDo.validTillDate}</td>
                   </tr>
                 ))}
               </tbody>
@@ -359,7 +359,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             onClose={() => setSelectedDoForWa(null)}
             recipientName={selectedDoForWa.consigneeName}
             docTitle={`Delivery Order ${selectedDoForWa.doNumber}`}
-            defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
+            defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${formatDateStandard(selectedDoForWa.validTillDate) || selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
           />
         )}
 
@@ -723,7 +723,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                     ))}
                   </div>
                   <span className="text-[11px] text-emerald-400 font-semibold block mt-1">
-                    Valid Till: {doItem.validTillDate}
+                    Valid Till: {formatDateStandard(doItem.validTillDate) || doItem.validTillDate}
                   </span>
                 </div>
               </div>
@@ -739,7 +739,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           onClose={() => setSelectedDoForWa(null)}
           recipientName={selectedDoForWa.consigneeName}
           docTitle={`Delivery Order ${selectedDoForWa.doNumber}`}
-          defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
+          defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${formatDateStandard(selectedDoForWa.validTillDate) || selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
         />
       )}
 

@@ -1,4 +1,4 @@
-import { isVgmAcknowledged } from './vgmChecks.ts';
+import { isVgmCertified } from './vgmChecks.ts';
 import {
   HBL,
   HblContainerItem,
@@ -11,6 +11,7 @@ import {
 import { ApprovalRequest, ChaJob, DangerousGoodsItem, EgmFiling, SalesQuotation } from '../types/v4Types';
 import { formatDateDMY } from '../utils/systemClock';
 import { validateContainerNo } from './iso6346';
+import { isImportJob } from './importRoute';
 
 /**
  * Single Source of Truth for Voyage Schedule Lookup (`sailings` / `vessel_voyages`)
@@ -192,10 +193,12 @@ export function getNormalizedHblContainers(hbl: HBL): HblContainerItem[] {
   const cntrNo = firstMatch ? firstMatch[1].toUpperCase() : '';
   if (!cntrNo) return [];
   const extractedSeal = extractSealFromContainerAndSeals(hbl.containerAndSeals);
+  // B3: the box type is read from the HBL text "(40'HC)" when it is written there; it is never assumed
+  const typeFromText = ((hbl.containerAndSeals || '').match(/\(([^)]+)\)/) || ['', ''])[1].trim();
   return [
     {
       containerNumber: cntrNo,
-      containerType: "40'HC",
+      containerType: typeFromText,
       sealNumber: extractedSeal,
       grossWeightKg: hbl.grossWeightKg || 0,
       netWeightKg: hbl.netWeightKg || 0,
@@ -206,7 +209,7 @@ export function getNormalizedHblContainers(hbl: HBL): HblContainerItem[] {
 /**
  * Resolve free-days clause from HBL / Shipment in ONE helper so validator & TDR Column L never disagree (TDR1).
  */
-export function resolveHblFreeDaysClause(hbl: HBL, shipment?: Shipment): string {
+export function resolveHblFreeDaysClause(hbl: HBL, shipment?: Shipment, quote?: { freeDaysPod?: number } | null): string {
   if (hbl.freeDaysText && hbl.freeDaysText.trim()) {
     return hbl.freeDaysText.trim();
   }
@@ -227,7 +230,17 @@ export function resolveHblFreeDaysClause(hbl: HBL, shipment?: Shipment): string 
     const qty = String(Number(shipment.freeDaysQty)).padStart(2, '0');
     return `${qty} DAYS FREE DETENTION AT DESTINATION`;
   }
+  // B4: the quote the job was booked from (free days at the destination port)
+  if (Number(quote?.freeDaysPod) > 0) {
+    return `${String(Number(quote!.freeDaysPod)).padStart(2, '0')} DAYS FREE DETENTION AT DESTINATION`;
+  }
   return '';
+}
+
+/** B4: the quote a job was booked from (its bookingCreatedId is the job id). */
+export function quoteForJob<Q extends { bookingCreatedId?: string }>(shipmentId: string | undefined, quotes: Q[] | undefined): Q | undefined {
+  if (!shipmentId) return undefined;
+  return (quotes || []).find(q => q.bookingCreatedId === shipmentId);
 }
 
 /**
@@ -448,7 +461,9 @@ export function checkVoyage(
     }
 
     // Customs clearance check: Shipping Bill + LEO
-    if (opts.requireCustomsClearance) {
+    // Round 11c fix 4 (F4): an import voyage never asks for an EXPORT Shipping Bill or LEO date.
+    const importVoyageBl = isImportJob({ jobType: (shipment as any)?.jobType, direction: (shipment as any)?.direction });
+    if (opts.requireCustomsClearance && !importVoyageBl) {
       const customs = resolveHblCustoms(hbl, shipment, chaList);
       if (!customs.hasSb) {
         errors.push(`B/L ${hbl.hblNumber}: Missing Export Shipping Bill number.`);
@@ -498,6 +513,10 @@ export function checkVoyage(
       if (!c.grossWeightKg || c.grossWeightKg <= 0) {
         errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Zero or missing gross weight.`);
       }
+      // B3 / R-c: a box size that was not entered prints blank; the screen says so
+      if (!String(c.containerType || c.isoSizeType || '').trim()) {
+        warnings.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Container size / type is not entered (it prints blank).`);
+      }
       if (c.netWeightKg && c.grossWeightKg && c.netWeightKg > c.grossWeightKg) {
         errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: Net weight (${c.netWeightKg} kg) exceeds Gross weight (${c.grossWeightKg} kg).`);
       }
@@ -526,40 +545,32 @@ export function checkVoyage(
       }
 
       if (opts.requireVgm) {
-        // VGM1: Require Acknowledged VGMDeclaration matching containerNumber AND HBL/Shipment
-        const matchingAckVgm = vgmList.find(v => {
-          if (norm(v.containerNumber) !== norm(c.containerNumber)) return false;
-          if (!isVgmAcknowledged(v as any)) return false;
-          const linkMatches =
+        // B2 (Aman's decision): a VGM never blocks the TDR, the Cargo Manifest, the Sailing Pack or the pre-alert.
+        // A Verified, Carrier-acknowledged or Terminal-accepted VGM passes. A missing one is a WARNING line per container.
+        const linkedVgm = (v: { containerNumber?: string; hblNumber?: string; shipmentId?: string }) =>
+          norm(v.containerNumber) === norm(c.containerNumber) &&
+          Boolean(
             (v.hblNumber && norm(v.hblNumber) === norm(hbl.hblNumber)) ||
-            (v.shipmentId && hbl.shipmentId && v.shipmentId === hbl.shipmentId);
-          return linkMatches;
-        });
+              (v.shipmentId && hbl.shipmentId && v.shipmentId === hbl.shipmentId)
+          );
+        const okVgm = vgmList.find(v => linkedVgm(v as any) && isVgmCertified(v as any));
 
-        // If the app passes vgmDeclarations explicitly, require Acknowledged record;
-        // fallback to legacy c.vgmKg ONLY when state.vgmDeclarations was not provided at all (unit tests without VGM list).
+        // Legacy c.vgmKg is read ONLY when state.vgmDeclarations was not provided at all (unit tests without a VGM list).
         if (state.vgmDeclarations !== undefined) {
-          if (!matchingAckVgm) {
-            const anyVgm = vgmList.find(
-              v =>
-                norm(v.containerNumber) === norm(c.containerNumber) &&
-                ((v.hblNumber && norm(v.hblNumber) === norm(hbl.hblNumber)) ||
-                  (v.shipmentId && hbl.shipmentId && v.shipmentId === hbl.shipmentId))
-            );
+          if (!okVgm) {
+            const anyVgm = vgmList.find(v => linkedVgm(v as any));
             if (anyVgm) {
-              errors.push(
-                `B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM (${anyVgm.id}) is '${anyVgm.status}' — mark it "Carrier acknowledged" or "Accepted by terminal" on the VGM screen (VGM1).`
+              warnings.push(
+                `B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM (${anyVgm.id}) is '${anyVgm.status}' — verify it on the VGM screen (VGM1).`
               );
             } else {
-              errors.push(
-                `B/L ${hbl.hblNumber} / ${c.containerNumber}: Missing Acknowledged SOLAS VGM declaration (VGM1).`
-              );
+              warnings.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: No SOLAS VGM declaration yet (VGM1).`);
             }
-          } else if (!matchingAckVgm.vgmWeightKg || matchingAckVgm.vgmWeightKg <= 0) {
-            errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: VGM weight must be > 0.`);
+          } else if (!okVgm.vgmWeightKg || okVgm.vgmWeightKg <= 0) {
+            warnings.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: VGM weight is not entered (VGM1).`);
           }
         } else if (!c.vgmKg || c.vgmKg <= 0) {
-          errors.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM weight not declared (VGM1).`);
+          warnings.push(`B/L ${hbl.hblNumber} / ${c.containerNumber}: SOLAS VGM weight not declared (VGM1).`);
         }
       }
     }
@@ -625,6 +636,7 @@ export interface VoyageBlocker {
 }
 
 const BLOCKER_FIELDS: Array<{ re: RegExp; field: string; view: VoyageBlocker['fix']['view']; label: string }> = [
+  { re: /Uses of Product/i, field: 'Uses of product', view: 'hbl', label: 'Open B/L' },
   { re: /VGM/i, field: 'VGM', view: 'vgm', label: 'Open VGM' },
   { re: /seal/i, field: 'Seal number', view: 'hbl', label: 'Open B/L' },
   { re: /HS Code/i, field: 'HS code', view: 'hbl', label: 'Open B/L' },

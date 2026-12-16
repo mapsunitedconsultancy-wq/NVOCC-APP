@@ -13,6 +13,7 @@ import {
 } from 'lucide-react';
 import { EgmFiling, EgmConsignmentDetail } from '../types';
 import { getSailedDaysAgoLabel } from '../utils/icegateExport';
+import { noticeDate } from '../../lib/arrivalNoticeView';
 import { EgmLineSource, egmTotals, resolveEgmLines } from '../utils/egmLines';
 
 interface EgmDetailViewProps {
@@ -83,8 +84,8 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
             </div>
             <p className="text-xs text-[#A8A299] mt-0.5">
               POL: <strong className="text-[#F4EFE6]">{filing.pol}</strong> &bull; POD:{' '}
-              <strong className="text-[#F4EFE6]">{filing.pod}</strong> &bull; Sailed: {filing.sailedDate} ({getSailedDaysAgoLabel(filing.sailedDate).label}) &bull; Deadline:{' '}
-              <span className="text-rose-400 font-bold">{filing.filingDeadline}</span>
+              <strong className="text-[#F4EFE6]">{filing.pod}</strong> &bull; Sailed: {noticeDate(filing.sailedDate)} ({getSailedDaysAgoLabel(filing.sailedDate).label}) &bull; Deadline:{' '}
+              <span className="text-rose-400 font-bold">{noticeDate(filing.filingDeadline)}</span>
             </p>
           </div>
         </div>

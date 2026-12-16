@@ -5,6 +5,8 @@ import { MBL } from '../../types';
 import { PortSelect } from '../../components/common/PortSelect';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { portLabel, findPort, getAllPorts } from '../../lib/portList';
+import { resolveJobRoute, isSamePort, samePortMessage } from '../../lib/importRoute';
+import { mblParties } from '../../lib/printFacts';
 import { findDuplicateMbl, duplicateMblMessage, suggestMblTotals, teuOfEquipment } from '../../lib/mblForm';
 import { X, Layers, Plus, Check, Ship, DollarSign, Boxes, Calendar, Upload, AlertTriangle } from 'lucide-react';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
@@ -43,6 +45,9 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
   const [selectedCarrier, setSelectedCarrier] = useState(carriers[0]);
   const [mblNumber, setMblNumber] = useState('');
   const [bookingRef, setBookingRef] = useState('');
+  // C2: shipper and consignee are filled from the linked job (import: overseas agent -> the company; export: the company -> destination agent) and stay editable
+  const [mblShipper, setMblShipper] = useState('');
+  const [mblConsignee, setMblConsignee] = useState('');
   // C11: the MBL is linked to a booking (job) of this company
   const [linkedShipmentId, setLinkedShipmentId] = useState('');
   // C11: figures the person typed are never overwritten by ticking an HBL
@@ -64,6 +69,9 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
   const [selectedHbls, setSelectedHbls] = useState<string[]>([]);
   const [uploadedCopyName, setUploadedCopyName] = useState('');
   const [uploadedCopyUrl, setUploadedCopyUrl] = useState('');
+
+  const linkedJob = shipments.find(sh => sh.id === linkedShipmentId);
+  const isImportMbl = Boolean(linkedJob && (linkedJob.jobType === 'Import' || (linkedJob as any).direction === 'IMPORT'));
 
   if (!isOpen) return null;
 
@@ -104,12 +112,21 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     setLinkedShipmentId(id);
     const job = shipments.find(sh => sh.id === id);
     if (!job) return;
-    if (!bookingRef.trim() && (job as any).bookingNo) setBookingRef(String((job as any).bookingNo));
+    // H6: the carrier booking reference is the shipping line's number; our own booking number is never copied into it.
     if (!vesselVoyage.trim() && job.vesselName) setVesselVoyage(`${job.vesselName}${job.voyageNumber ? ` / ${job.voyageNumber}` : ''}`);
-    const polP = findPort(job.polCode || job.polName, getAllPorts(customPorts));
-    const podP = findPort(job.podCode || job.podName, getAllPorts(customPorts));
-    if (!pol && polP) setPol(portLabel(polP));
+    // C3: an import MBL loads at the job's origin port and discharges at the Indian port
+    const route = resolveJobRoute({
+      jobType: job.jobType, direction: (job as any).direction,
+      polCode: job.polCode, polName: job.polName, podCode: job.podCode, podName: job.podName,
+      originPortCode: (job as any).originPortCode, originPortName: (job as any).originPortName, placeOfReceipt: (job as any).placeOfReceipt,
+    });
+    const polP = findPort(route.polCode || route.polName, getAllPorts(customPorts));
+    const podP = findPort(route.podCode || route.podName, getAllPorts(customPorts));
+    if (!pol && polP && !route.originMissing) setPol(portLabel(polP));
     if (!pod && podP) setPod(portLabel(podP));
+    const parts = mblParties({ shipperName: '', consigneeName: '' }, job, firmDetails, []);
+    if (!mblShipper.trim() && parts.shipper.name) setMblShipper(parts.shipper.name.toUpperCase());
+    if (!mblConsignee.trim() && parts.consignee.name) setMblConsignee(parts.consignee.name.toUpperCase());
     if (!etd.trim() && job.etd) setEtd(String(job.etd));
     if (!eta.trim() && job.eta) setEta(String(job.eta));
     // L4: containers, TEU and weight come from the job's own boxes and the HBLs already issued on it
@@ -151,6 +168,10 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     }
     if (!bookingRef.trim()) {
       showToast('error', 'Carrier Booking Reference Required', 'Enter the carrier booking reference, or link the MBL to a booking that has one.');
+      return;
+    }
+    if (isSamePort(pol, pod)) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
       return;
     }
     const dupMbl = findDuplicateMbl(mbls, mblNumber);
@@ -267,8 +288,8 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       reconciled: false,
       uploadedCopyName: uploadedCopyName || undefined,
       uploadedCopyUrl: uploadedCopyUrl || undefined,
-      shipperName: (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase(),
-      consigneeName: String((shipments.find(sh => sh.id === linkedShipmentId) as any)?.agentName || '').toUpperCase(),
+      shipperName: (mblShipper.trim() || (isImportMbl ? '' : (firmDetails?.legalName || firmDetails?.tradeName || ''))).toUpperCase(),
+      consigneeName: (mblConsignee.trim() || (isImportMbl ? (firmDetails?.legalName || firmDetails?.tradeName || '') : '')).toUpperCase(),
       dateOfIssue: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
       placeOfIssue: firmDetails?.city || pol.trim()
     };
@@ -385,6 +406,20 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
                 required
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6]"
               />
+            </div>
+          </div>
+
+          {/* C2: parties (filled from the linked job; edit if needed; a blank one is warned about, never given placeholder text) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-mbl-parties>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">{isImportMbl ? 'Shipper (overseas agent / origin forwarder)' : 'Shipper (your company)'}</label>
+              <input type="text" value={mblShipper || (isImportMbl ? '' : (firmDetails?.legalName || ''))} onChange={e => setMblShipper(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6] uppercase" />
+              {isImportMbl && !mblShipper.trim() && <p className="text-amber-300 text-[10px] mt-1">No overseas agent on this job. Enter the shipper, or add the agent on the job.</p>}
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">{isImportMbl ? 'Consignee (your company)' : 'Consignee (destination agent)'}</label>
+              <input type="text" value={mblConsignee || (isImportMbl ? (firmDetails?.legalName || '') : '')} onChange={e => setMblConsignee(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6] uppercase" />
+              {!isImportMbl && !mblConsignee.trim() && <p className="text-amber-300 text-[10px] mt-1">{linkedShipmentId ? 'This job has no destination agent. The consignee stays blank until you enter one.' : 'Enter the destination agent, or link a booking that has one.'}</p>}
             </div>
           </div>
 

@@ -41,3 +41,49 @@ export function showLutChip(inv: { isExportZeroRated?: boolean; cgstAmount?: num
 export function lutReference(inv: { lutArn?: string }, firm: { lutNumber?: string } | undefined | null): string {
   return String(inv?.lutArn || firm?.lutNumber || '').trim();
 }
+
+/**
+ * Round 11c fix 4 (A1, A5, H4): small decisions the invoice print makes from the saved invoice.
+ */
+
+/** A contact name that is really a placeholder is never printed ("Attn: Authorized Representative"). */
+export function cleanAttn(v?: string | null): string {
+  const t = String(v || '').trim();
+  if (!t) return '';
+  if (/^(authori[sz]ed representative|authori[sz]ed signatory|accounts? (team|department|payable)|n\/?a|na|-|—|tbd|to be confirmed)$/i.test(t)) return '';
+  return t;
+}
+
+/** The "Freight in USD settled at RBI rate" line and the exchange-rate block belong only to an invoice with a foreign-currency line. */
+export function invoiceHasForeignCurrencyLine(items: Array<{ currency?: string }> | undefined | null): boolean {
+  return (items || []).some(it => String(it?.currency || 'INR').toUpperCase() !== 'INR');
+}
+
+export function termsWithoutFxLine(lines: string[], hasForeignLine: boolean): string[] {
+  return hasForeignLine ? lines : lines.filter(l => !/freight in usd|rbi (reference )?rate/i.test(l));
+}
+
+/** GST % of one line: the saved rate, else worked out from the saved GST amount, else 0. */
+export function lineGstPercent(item: { gstRate?: number | null; gstAmount?: number | null; amount?: number | null; quantity?: number; rate?: number }): number {
+  if (item.gstRate !== undefined && item.gstRate !== null && !Number.isNaN(Number(item.gstRate))) return Number(item.gstRate);
+  const amt = Number(item.amount ?? (Number(item.quantity || 0) * Number(item.rate || 0)));
+  const gst = Number(item.gstAmount || 0);
+  return amt > 0 && gst > 0 ? Math.round((gst / amt) * 10000) / 100 : 0;
+}
+
+/** "9%" for CGST / SGST (half of the line rate) and "18%" for IGST; several rates are listed ("2.5% / 9%"). */
+export function taxRowRateText(items: Array<{ gstRate?: number | null; gstAmount?: number | null; amount?: number | null; quantity?: number; rate?: number }>, kind: 'CGST' | 'SGST' | 'IGST'): string {
+  const rates = Array.from(new Set((items || []).map(lineGstPercent).filter(r => r > 0))).sort((a, b) => a - b);
+  if (rates.length === 0) return '';
+  const shown = rates.map(r => (kind === 'IGST' ? r : r / 2));
+  return shown.map(r => `${Number(r.toFixed(2))}%`).join(' / ');
+}
+
+/** Collections on an invoice can never exceed its total; the extra is an advance / excess received (A5). */
+export function splitCollected(inv: { amountPaid?: number; grandTotal?: number; tdsDeductedINR?: number }): { collected: number; excess: number } {
+  const paid = Math.max(0, Number(inv.amountPaid) || 0);
+  const total = Math.max(0, Number(inv.grandTotal) || 0);
+  if (total <= 0) return { collected: paid, excess: 0 };
+  const collected = Math.min(paid, total);
+  return { collected, excess: Math.max(0, Math.round((paid - total) * 100) / 100) };
+}

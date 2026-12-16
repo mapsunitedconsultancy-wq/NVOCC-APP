@@ -55,6 +55,9 @@ import {
 } from '../utils/systemClock';
 import { computeDnD } from '../lib/ddTariffs';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
+import { blankContainerCount, containerNeededMessage, isBlankContainer } from '../lib/containerRequired';
+import { allocateVgmNumber } from '../lib/vgmNumbering';
+import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
@@ -65,7 +68,11 @@ import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../l
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
-import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
+import { resolveUsesOfProduct } from '../lib/usesOfProduct';
+import { cancelBlockReason } from '../lib/invoiceRules';
+import { isSamePort, resolveJobRoute, samePortMessage } from '../lib/importRoute';
+import { reconcileImportJobStatus } from '../lib/importJobStatus';
+import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateCompanyPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
   allocateDocNumberRpc,
@@ -186,10 +193,12 @@ import {
   buildUserRequestApproval, userRequestToForm, canChangeRole, canDeactivateUser, validatePassword,
   NewUserForm, AdminRole, isRealAuthId, rosterHasLogin, canCreateLoginForRoster, buildCreateLoginPayloadForRoster,
   describeLoginCreated, sanitizeSelfProfileUpdate, canChangeCompanySettings, validateEmailChange,
+  canDeactivateUserBy, canDeleteUserBy, planRoleDelete, validateRoleName, sanitizeRolePermissions, roleDisplayName, displayUserName,
+  canRenameRole,
 } from '../lib/userAdmin';
-import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, isAdminApiAvailable } from '../services/adminUserService';
+import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
-import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
+import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, type CustomRoleDef } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
@@ -247,8 +256,18 @@ interface AppContextType {
   createLoginForUser: (userId: string, password: string) => Promise<UserAdminResult>;
   /** Super Admin only (through the admin-users Edge Function): change a user's login email. */
   changeUserEmail: (userId: string, newEmail: string) => Promise<UserAdminResult>;
-  /** Super Admin: change a user's role (blocked for the last active Super Admin). */
-  changeUserRole: (userId: string, role: UserRole) => Promise<UserAdminResult>;
+  /** Super Admin: change a user's role (blocked for the last active Super Admin). A custom role id ("custom_<name>") is accepted. */
+  changeUserRole: (userId: string, role: UserRole | string) => Promise<UserAdminResult>;
+  /** D1: this company's own roles (name + the modules each can view and edit). */
+  customRoles: CustomRoleDef[];
+  /** D1: Super Admin adds a custom role. */
+  addCustomRole: (name: string, view: string[], edit: string[]) => UserAdminResult & { id?: string };
+  /** D1: Super Admin renames a custom role and/or changes what it can view and edit. */
+  updateCustomRole: (id: string, changes: { name?: string; view?: string[]; edit?: string[] }) => UserAdminResult;
+  /** D1: Super Admin deletes a custom role. If users hold it, `moveUsersTo` says which role they move to first. */
+  deleteCustomRole: (id: string, moveUsersTo?: string) => Promise<UserAdminResult>;
+  /** D2: Super Admin deletes a user's login (never yourself, never the last active Super Admin). Their records keep their name. */
+  deleteUser: (userId: string) => Promise<UserAdminResult>;
   /** Super Admin: change a user's branch. */
   changeUserBranch: (userId: string, branch: string) => Promise<UserAdminResult>;
   /** Super Admin: deactivate / reactivate a user (a deactivated user cannot log in). */
@@ -415,6 +434,7 @@ interface AppContextType {
     voyageNo?: string;
     cargoDescription?: string;
     hsCodes?: string[];
+    usesOfProduct?: string;
     packageCountAndType?: string;
     grossWeightKg?: number;
     equipmentSummary?: string;
@@ -487,6 +507,7 @@ interface AppContextType {
   allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
   ensureNumberingPrefix: () => boolean;
+  getCompanyPrefix: () => string;
   peekNextDocNumber: (docType: 'INVOICE' | 'CN') => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
@@ -566,6 +587,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { localStorage.setItem('maps_users_v1', JSON.stringify(users)); } catch {}
   }, [users]);
+
+  // D1: this company's own roles. Loaded from the saved company workspace (so every user of the company gets the same
+  // definition); the browser copy only lets a reload open the right screens straight away.
+  const [customRoles, setCustomRoles] = useState<CustomRoleDef[]>(() => {
+    try {
+      const raw = localStorage.getItem('maps_custom_roles_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((r: any) => r && isCustomRoleId(r.id));
+      }
+    } catch {}
+    return [];
+  });
+  setCustomRoleRegistry(customRoles);
+  useEffect(() => {
+    try { localStorage.setItem('maps_custom_roles_v1', JSON.stringify(customRoles)); } catch {}
+  }, [customRoles]);
 
   const [chargeMaster, setChargeMaster] = useState<ChargeMasterItem[]>(() => {
     try {
@@ -1970,6 +2008,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  // C5: an import job follows its Delivery Order (issued -> "DO Issued", delivered -> "Delivered"), also for a DO saved without a job link
+  useEffect(() => {
+    if (deliveryOrders.length === 0) return;
+    if (!shipments.some(sh => reconcileImportJobStatus(sh as any, deliveryOrders as any))) return;
+    setShipments(prev => prev.map(sh => {
+      const patch = reconcileImportJobStatus(sh as any, deliveryOrders as any);
+      return patch ? ({ ...sh, ...patch } as typeof sh) : sh;
+    }));
+  }, [deliveryOrders, shipments]);
+
   const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
     if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
@@ -2333,9 +2381,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     for (const c of shipment.containers || []) {
+      // Round 11c fix 4 (H1): the container number is not known at booking; a typed one is still checked.
+      if (isBlankContainer(c.containerNumber)) continue;
       const iso = validateContainerNo(c.containerNumber);
       if (!iso.valid) {
-        showToast('error', 'Invalid ISO 6346 Container', `${c.containerNumber || '(blank)'}: ${iso.message}`);
+        showToast('error', 'Invalid ISO 6346 Container', `${c.containerNumber}: ${iso.message}`);
         return;
       }
       const dup = findActiveContainerConflicts(c.containerNumber, shipment.id, shipments, mbls);
@@ -2383,6 +2433,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const effectiveDirection = (updates.direction || existing?.direction || 'EXPORT').toUpperCase();
     const nextContainers = updates.containers || existing?.containers || [];
 
+    // H1: gate-in / loading is where a container number is really needed.
+    if (
+      effectiveDirection !== 'IMPORT' &&
+      updates.status &&
+      ['at_port', 'loaded', 'on_vessel'].includes(updates.status) &&
+      blankContainerCount(nextContainers) > 0
+    ) {
+      showToast('error', 'Container Number Needed', containerNeededMessage('gate-in', blankContainerCount(nextContainers)));
+      return;
+    }
+
     // VGM1: Block Export stage advancement to Gate-In (at_port), Loaded, or On Vessel without Acknowledged VGM unless audited override provided
     if (
       effectiveDirection !== 'IMPORT' &&
@@ -2414,9 +2475,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
       for (const c of updates.containers) {
+        if (isBlankContainer(c.containerNumber)) continue; // H1: optional until gate-in, VGM or HBL issue
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
-          showToast('error', 'Invalid Container ISO 6346', `${c.containerNumber || '(blank)'}: ${iso.message}`);
+          showToast('error', 'Invalid Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
           return;
         }
         const dup = findActiveContainerConflicts(c.containerNumber, id, shipments, mbls);
@@ -2484,19 +2546,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addHBL = (hbl: HBL) => {
+    if (isSamePort(hbl.portOfLoading, hbl.portOfDischarge)) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(hbl.portOfLoading));
+      addAuditLog('Blocked HBL Save', 'HBL', hbl.hblNumber, `Refused: ${hbl.portOfLoading} to ${hbl.portOfDischarge}`);
+      return;
+    }
     const hblSealCheck = findSealConflicts(hbl.containers || [], hbl.shipmentId, shipments);
     if (hblSealCheck.hasConflict) {
       showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
       return;
     }
+    // H1: a DRAFT HBL may still have no container number; issuing it (any status after Draft) needs one.
+    if (hbl.status && hbl.status !== 'Draft' && hbl.status !== 'Cancelled' && blankContainerCount(hbl.containers) > 0) {
+      showToast('error', 'Container Number Needed', containerNeededMessage('HBL issue', blankContainerCount(hbl.containers)));
+      return;
+    }
     for (const c of hbl.containers || []) {
-      const iso = validateContainerNo(c.containerNumber);
-      if (!iso.valid) {
-        showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
-        return;
+      if (!isBlankContainer(c.containerNumber)) {
+        const iso = validateContainerNo(c.containerNumber);
+        if (!iso.valid) {
+          showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
+          return;
+        }
       }
       if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
-        showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber}: Net weight cannot exceed gross weight.`);
+        showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber || 'Container'}: Net weight cannot exceed gross weight.`);
         return;
       }
       const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
@@ -2532,6 +2606,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateHBL = (id: string, updates: Partial<HBL>) => {
     const existing = hbls.find(h => h.id === id);
+    if (existing && (updates.portOfLoading !== undefined || updates.portOfDischarge !== undefined)) {
+      const pol = updates.portOfLoading ?? existing.portOfLoading;
+      const pod = updates.portOfDischarge ?? existing.portOfDischarge;
+      if (isSamePort(pol, pod)) {
+        showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
+        return;
+      }
+    }
+    // H1: moving a DRAFT HBL on to Issued (final) is where a container number is really needed.
+    if (existing && (existing.status === 'Draft') && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
+      const nextHblContainers = updates.containers || existing.containers || [];
+      if (blankContainerCount(nextHblContainers) > 0) {
+        showToast('error', 'Container Number Needed', containerNeededMessage('HBL issue', blankContainerCount(nextHblContainers)));
+        return;
+      }
+    }
     if (updates.containers) {
       const hblSealCheck = findSealConflicts(updates.containers, existing?.shipmentId, shipments, existing?.containers || []);
       if (hblSealCheck.hasConflict) {
@@ -2539,13 +2629,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
       for (const c of updates.containers) {
-        const iso = validateContainerNo(c.containerNumber);
-        if (!iso.valid) {
-          showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
-          return;
+        if (!isBlankContainer(c.containerNumber)) {
+          const iso = validateContainerNo(c.containerNumber);
+          if (!iso.valid) {
+            showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
+            return;
+          }
         }
         if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
-          showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber}: Net weight cannot exceed gross weight.`);
+          showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber || 'Container'}: Net weight cannot exceed gross weight.`);
           return;
         }
         const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
@@ -2583,6 +2675,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
+    if (isSamePort(mbl.pol, mbl.pod)) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(mbl.pol));
+      addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: ${mbl.pol} to ${mbl.pod}`);
+      return;
+    }
     // MBL2: an MBL with a listed issue (carrier vs vessel, POD, weight ...) needs a Director's logged reason
     // C11: a second MBL with the same number is refused and the warning names the number (it used to merge silently)
     const dupMbl = findDuplicateMbl(mbls, mbl.mblNumber, mbl.id);
@@ -2606,6 +2703,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     for (const c of mbl.containerNumbers || []) {
+      if (isBlankContainer(c)) continue; // H1: no number yet is fine on an MBL until the container is known
       const iso = validateContainerNo(c);
       if (!iso.valid) {
         showToast('error', 'Invalid MBL Container ISO 6346', `${c}: ${iso.message}`);
@@ -2633,6 +2731,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateMBL = (id: string, updates: Partial<MBL> & { directorOverrideReason?: string }) => {
     const existing = mbls.find(m => m.id === id);
+    if (existing && (updates.pol !== undefined || updates.pod !== undefined)) {
+      const pol = updates.pol ?? existing.pol;
+      const pod = updates.pod ?? existing.pod;
+      if (isSamePort(pol, pod)) {
+        showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
+        return;
+      }
+    }
     if (updates.containerNumbers && blockBadContainers({ containerNumbers: updates.containerNumbers }, 'MBL')) return;
     if (existing) {
       const { directorOverrideReason, ...cleanUpdates } = updates;
@@ -2808,6 +2914,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const cancelInvoice = (invoiceId: string, reason: string) => {
     const target = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!target || !reason.trim()) return;
+    // A3: only a Super Admin / Finance user, only an unpaid invoice (checked here as well as on the screen)
+    const blocked = cancelBlockReason(target, currentUser.role);
+    if (blocked) {
+      addAuditLog('Blocked Invoice Cancellation', 'Invoicing', target.invoiceNumber, `${blocked} (${currentUser.name}, ${currentUser.role})`);
+      showToast('error', 'Cannot Cancel Invoice', blocked);
+      return;
+    }
     setInvoices(prev => prev.map(inv => (inv.id === target.id ? {
       ...inv,
       status: 'Cancelled',
@@ -2815,7 +2928,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       cancelledAt: formatSystemTimestamp(),
       balanceDue: 0,
     } : inv)));
-    addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Reason: ${reason.trim()}`, target.status, 'Cancelled');
+    addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Cancelled by ${currentUser.name} (${currentUser.role}). Reason: ${reason.trim()}`, target.status, 'Cancelled');
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };
 
@@ -3547,6 +3660,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       voyageNo?: string;
       cargoDescription?: string;
       hsCodes?: string[];
+      usesOfProduct?: string;
       packageCountAndType?: string;
       grossWeightKg?: number;
       equipmentSummary?: string;
@@ -3611,6 +3725,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       packageCountAndType: overrides?.packageCountAndType || si.parsedData.packageCount || '',
       cargoDescription: overrides?.cargoDescription || si.parsedData.cargoDescription || '',
       hsCodes: overrides?.hsCodes && overrides.hsCodes.length > 0 ? overrides.hsCodes : si.parsedData.hsCode ? [si.parsedData.hsCode] : undefined,
+      usesOfProduct: (overrides?.usesOfProduct || si.parsedData.usesOfProduct || resolveUsesOfProduct('', overrides?.hsCodes || si.parsedData.hsCode).toUpperCase()) || undefined,
       grossWeightKg: overrides?.grossWeightKg ?? si.parsedData.grossWeightKg ?? 0,
       measurementCbm: si.parsedData.volumeCbm || 0,
       freightPayableAt: finalPol || 'Mundra, India',
@@ -4051,10 +4166,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const changeUserRole = async (userId: string, role: UserRole): Promise<UserAdminResult> => {
+  const changeUserRole = async (userId: string, role: UserRole | string): Promise<UserAdminResult> => {
     if (!canManageUsers(currentUser.role)) {
       showToast('error', 'Not Allowed', 'Only a Super Admin can change roles.');
       return { ok: false, error: 'Only a Super Admin can change roles.' };
+    }
+    if (isCustomRoleId(role) && !customRoles.some(r => r.id === role)) {
+      showToast('error', 'Role Not Found', 'That role no longer exists. Choose another role.');
+      return { ok: false, error: 'That role no longer exists.' };
     }
     const guard = canChangeRole(users as any, userId, role);
     if (!guard.allowed) {
@@ -4065,16 +4184,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const target = users.find(u => u.id === userId);
     let auditEventId: string | undefined;
     if (isAdminApiAvailable() && isRealAuthId(userId)) {
-      const res = await adminUpdateRole(userId, role as AdminRole);
+      const res = await adminUpdateRole(userId, role);
       if (!res.success) {
         showToast('error', 'Change Failed', res.error || 'The role could not be changed.');
         return { ok: false, error: res.error };
       }
       auditEventId = res.auditEventId;
     }
-    setUsers(prev => prev.map(u => u.id === userId ? { ...u, role } : u));
+    setUsers(prev => prev.map(u => u.id === userId ? { ...u, role: role as UserRole } : u));
     addAuditLog('Changed User Role', 'Users & Roles', target?.email || userId, `Role changed to ${role} by ${currentUser.name}`, `role: ${target?.role}`, `role: ${role}`, auditEventId);
-    showToast('success', 'Role Updated', `${target?.name || 'User'} is now ${role.replace('_', ' ')}.`);
+    showToast('success', 'Role Updated', `${target?.name || 'User'} is now ${roleDisplayName(role, customRoles)}.`);
     return { ok: true };
   };
 
@@ -4110,7 +4229,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: 'Only a Super Admin can deactivate users.' };
     }
     if (!active) {
-      const guard = canDeactivateUser(users as any, userId);
+      const guard = canDeactivateUserBy(users as any, userId, currentUser.id);
       if (!guard.allowed) {
         addAuditLog('Blocked Deactivate User', 'Users & Roles', userId, guard.reason || 'Blocked deactivate.');
         showToast('error', 'Blocked', guard.reason || 'That change is not allowed.');
@@ -4130,6 +4249,124 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, status: active ? 'active' : 'inactive' } : u));
     addAuditLog(active ? 'Reactivated User' : 'Deactivated User', 'Users & Roles', target?.email || userId, `${active ? 'Reactivated' : 'Deactivated'} by ${currentUser.name}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${target?.status}`, `status: ${active ? 'active' : 'inactive'}`, auditEventId);
     showToast(active ? 'success' : 'warning', active ? 'User Reactivated' : 'User Deactivated', `${target?.name || 'User'} ${active ? 'can sign in again.' : 'can no longer sign in.'}`);
+    return { ok: true };
+  };
+
+  /** D2: delete a user's login. Never yourself, never the last active Super Admin; the server checks the same rules. */
+  const deleteUser = async (userId: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can delete users.');
+      return { ok: false, error: 'Only a Super Admin can delete users.' };
+    }
+    const guard = canDeleteUserBy(users as any, userId, currentUser.id);
+    const target = users.find(u => u.id === userId);
+    if (!guard.allowed) {
+      addAuditLog('Blocked Delete User', 'Users & Roles', target?.email || userId, guard.reason || 'Blocked delete.');
+      showToast('error', 'Blocked', guard.reason || 'That user cannot be deleted.');
+      return { ok: false, error: guard.reason };
+    }
+    let auditEventId: string | undefined;
+    if (isAdminApiAvailable() && isRealAuthId(userId)) {
+      const res = await adminDeleteUser(userId);
+      if (!res.success) {
+        showToast('error', 'Delete Failed', res.error || 'The user could not be deleted.');
+        return { ok: false, error: res.error };
+      }
+      auditEventId = res.auditEventId;
+    }
+    setUsers(prev => prev.filter(u => u.id !== userId));
+    addAuditLog('Deleted User', 'Users & Roles', target?.email || userId, `${currentUser.name} deleted the login of ${target?.name || userId} (${roleDisplayName(target?.role, customRoles)}). Records they created keep their name.`, `user: ${target?.name || ''} <${target?.email || ''}>`, undefined, auditEventId);
+    showToast('warning', 'User Deleted', `${target?.name || 'The user'} can no longer sign in. Their past records keep their name.`);
+    return { ok: true };
+  };
+
+  /** D1: add a custom role (name + modules it can view and edit). */
+  const addCustomRole = (name: string, view: string[], edit: string[]): UserAdminResult & { id?: string } => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can add roles.');
+      return { ok: false, error: 'Only a Super Admin can add roles.' };
+    }
+    const check = validateRoleName(name, customRoles);
+    if (!check.valid) {
+      showToast('error', 'Check the Role', check.error || 'Enter a valid role name.');
+      return { ok: false, error: check.error };
+    }
+    const perms = sanitizeRolePermissions(view, edit);
+    if (perms.view.length === 0) {
+      showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
+      return { ok: false, error: 'Choose at least one module.' };
+    }
+    const role: CustomRoleDef = { id: check.id, name: check.name, view: perms.view, edit: perms.edit };
+    setCustomRoles(prev => [...prev, role]);
+    addAuditLog('Added Role', 'Users & Roles', role.id, `${currentUser.name} added the role "${role.name}". Can view ${perms.view.length} module(s), edit ${perms.edit.length}.`, undefined, `view: ${perms.view.join(', ')} | edit: ${perms.edit.join(', ')}`);
+    showToast('success', 'Role Added', `"${role.name}" can now be given to users.`);
+    return { ok: true, id: role.id };
+  };
+
+  /** D1: rename a custom role and/or change its permissions. The role id (and so who holds it) never changes. */
+  const updateCustomRole = (id: string, changes: { name?: string; view?: string[]; edit?: string[] }): UserAdminResult => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can change roles.');
+      return { ok: false, error: 'Only a Super Admin can change roles.' };
+    }
+    const existing = customRoles.find(r => r.id === id);
+    const renameGuard = canRenameRole(id);
+    if (!existing || !renameGuard.allowed) {
+      const msg = renameGuard.reason || 'That role no longer exists.';
+      showToast('error', 'Blocked', msg);
+      return { ok: false, error: msg };
+    }
+    let name = existing.name;
+    if (changes.name !== undefined && changes.name.trim() !== existing.name) {
+      // A rename keeps the id (it is what users hold), so only the shown name is checked for clashes.
+      const taken = customRoles.find(r => r.id !== id && r.name.trim().toLowerCase() === changes.name!.trim().toLowerCase());
+      const check = validateRoleName(changes.name, customRoles.filter(r => r.id !== id));
+      if (!check.valid || taken) {
+        const msg = check.error || `A role called "${taken?.name}" already exists.`;
+        showToast('error', 'Check the Role', msg);
+        return { ok: false, error: msg };
+      }
+      name = check.name;
+    }
+    const perms = sanitizeRolePermissions(changes.view ?? existing.view, changes.edit ?? existing.edit);
+    if (perms.view.length === 0) {
+      showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
+      return { ok: false, error: 'Choose at least one module.' };
+    }
+    const next: CustomRoleDef = { id, name, view: perms.view, edit: perms.edit };
+    setCustomRoles(prev => prev.map(r => r.id === id ? next : r));
+    if (name !== existing.name) {
+      addAuditLog('Renamed Role', 'Users & Roles', id, `${currentUser.name} renamed the role "${existing.name}" to "${name}".`, existing.name, name);
+    }
+    const permsChanged = existing.view.join(',') !== perms.view.join(',') || existing.edit.join(',') !== perms.edit.join(',');
+    if (permsChanged) {
+      addAuditLog('Changed Role Permissions', 'Users & Roles', id, `${currentUser.name} changed what "${name}" can view and edit.`, `view: ${existing.view.join(', ')} | edit: ${existing.edit.join(', ')}`, `view: ${perms.view.join(', ')} | edit: ${perms.edit.join(', ')}`);
+    }
+    showToast('success', 'Role Saved', `"${name}" was updated.`);
+    return { ok: true };
+  };
+
+  /** D1: delete a custom role. Users who hold it are moved to `moveUsersTo` first (the admin picks it from a list). */
+  const deleteCustomRole = async (id: string, moveUsersTo?: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can delete roles.');
+      return { ok: false, error: 'Only a Super Admin can delete roles.' };
+    }
+    const plan = planRoleDelete(users as any, id, customRoles, moveUsersTo);
+    const existing = customRoles.find(r => r.id === id);
+    if (!plan.allowed) {
+      showToast('error', plan.needsMove ? 'Move the Users First' : 'Blocked', plan.reason || 'That role cannot be deleted.');
+      return { ok: false, error: plan.reason };
+    }
+    const movedNames: string[] = [];
+    for (const holder of plan.holders) {
+      const res = await changeUserRole(holder.id, moveUsersTo!);
+      if (!res.ok) return { ok: false, error: res.error || 'A user could not be moved to the other role.' };
+      movedNames.push(users.find(u => u.id === holder.id)?.name || holder.id);
+    }
+    setCustomRoles(prev => prev.filter(r => r.id !== id));
+    addAuditLog('Deleted Role', 'Users & Roles', id, `${currentUser.name} deleted the role "${existing?.name || id}".${movedNames.length ? ` ${movedNames.join(', ')} moved to ${roleDisplayName(moveUsersTo, customRoles)}.` : ''}`, `role: ${existing?.name || id}`, undefined);
+    showToast('warning', 'Role Deleted', `"${existing?.name || id}" was deleted.`);
     return { ok: true };
   };
 
@@ -4290,6 +4527,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [vgmDeclarations]);
 
   const addVgmDeclaration = (vgm: VgmDeclaration) => {
+    if (isBlankContainer(vgm.containerNumber)) {
+      showToast('error', 'Container Number Needed', containerNeededMessage('VGM'));
+      return;
+    }
     const iso = validateContainerNo(vgm.containerNumber);
     if (!iso.valid) {
       showToast('error', 'Invalid VGM Container ISO 6346', `${vgm.containerNumber}: ${iso.message}`);
@@ -4300,7 +4541,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'VGM Max Payload Exceeded', cap.error);
       return;
     }
-    setVgmDeclarations(prev => [vgm, ...prev]);
+    // H3: a new VGM gets the company's own series number (PREFIX/VGM/26-27/0001), the same number everywhere.
+    let vgmRecord = vgm;
+    if (!(vgm.vgmNumber || '').trim()) {
+      if (!ensureNumberingPrefix()) return;
+      const vgmNo = allocateVgmNumber(vgmDeclarations, getCompanyPrefix(), getCurrentFinancialYear());
+      if (vgmNo) vgmRecord = { ...vgm, vgmNumber: vgmNo };
+    }
+    setVgmDeclarations(prev => [vgmRecord, ...prev]);
     addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString()} KG (Tare: ${vgm.tareWeightKg} KG)`);
     showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString()} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
   };
@@ -4471,20 +4719,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // R6: no suggestion made from the company name; the person types the prefix they want
     const suggestion = '';
     let typed = '';
+    let typedRaw: string | null = null;
     try {
-      typed = cleanTypedPrefix(
-        window.prompt(
-          'Your document numbers (HBL, invoice, quote, delivery order) need a short prefix for your company, for example ACME.\n\nType 2 to 6 letters or numbers:',
-          suggestion
-        )
+      typedRaw = window.prompt(
+        'Your document numbers (job, quote, HBL, invoice, delivery order, VGM, EGM, IGM) need a short prefix for your company, for example MT.\n\nType 2 to 4 letters:',
+        suggestion
       );
     } catch {}
-    if (typed && isReservedDemoPrefix(typed)) {
-      showToast('error', 'Prefix Not Usable', 'MAPS and LANDO are reserved for the demo company. Choose your own 2 to 6 letter prefix.');
+    // A4: 2 to 4 letters; MAP and MAPS belong to the original MAPS company only
+    const prefixCheck = validateCompanyPrefix(typedRaw, !NEW_TENANT);
+    if (typedRaw && !prefixCheck.ok) {
+      showToast('error', 'Prefix Not Usable', prefixCheck.message);
       return false;
     }
+    typed = prefixCheck.ok ? cleanTypedPrefix(prefixCheck.prefix) : '';
     if (!typed) {
-      showToast('error', 'Numbering Prefix Needed', 'Enter a short company prefix (2 to 6 letters or numbers) to create numbered documents. You can also set it in Settings > Document Numbering Series.');
+      showToast('error', 'Numbering Prefix Needed', 'Enter a short company prefix (2 to 4 letters, for example MT) to create numbered documents. You can also set it in Settings > Document Numbering Series.');
       return false;
     }
     typedPrefixRef.current = typed;
@@ -4512,7 +4762,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       invoicePrefix: fill(numberingConfig.invoicePrefix, typed),
       quotePrefix: fill(numberingConfig.quotePrefix, typed),
       doPrefix: fill(numberingConfig.doPrefix, `${typed}DO`),
+      docPrefix: fill(numberingConfig.docPrefix || '', typed),
     };
+  };
+
+  // The company's own short prefix (2 to 4 letters) as the numbering will use it right now; '' when not set yet
+  const getCompanyPrefix = (): string => {
+    const cfg = effectiveNumberingConfig();
+    return pickSavedCompanyPrefix({ ...cfg, docPrefix: cfg.docPrefix || '' }, '', !NEW_TENANT);
   };
 
   const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
@@ -4657,6 +4914,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (j.deleted_at || j.status === 'cancelled') continue;
       const key = `${normV(j.vesselName)}|${normY(j.voyageNumber)}`;
       if (!normV(j.vesselName) || !normY(j.voyageNumber) || have.has(key) || listed.has(key)) continue;
+      // H7: an import voyage loads at the overseas origin, never at the Indian discharge port (no Mundra to Mundra)
+      const legRoute = resolveJobRoute(j);
+      const legPolCode = legRoute.isImport ? (legRoute.originMissing ? '' : legRoute.polCode) : String(j.polCode || j.originPortCode || '').trim();
+      const legPolName = legRoute.isImport ? (legRoute.originMissing ? '' : legRoute.polName) : String(j.polName || j.originPortName || '').trim();
+      const legPodCode = legRoute.isImport ? legRoute.podCode : String(j.podCode || '').trim();
+      const legPodName = legRoute.isImport ? legRoute.podName : String(j.podName || '').trim();
+      if (isSameLegSailing({ polCode: legPolCode, polName: legPolName, podCode: legPodCode, podName: legPodName })) continue;
       have.add(key);
       listed.add(key);
       fresh.push({
@@ -4665,10 +4929,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         voyageNo: String(j.voyageNumber).trim(),
         carrierName: String(j.carrierName || '').trim(),
         slotOperatorName: '',
-        polCode: String(j.polCode || j.originPortCode || '').trim(),
-        polName: String(j.polName || j.originPortName || '').trim(),
-        podCode: String(j.podCode || '').trim(),
-        podName: String(j.podName || '').trim(),
+        polCode: legPolCode,
+        polName: legPolName,
+        podCode: legPodCode,
+        podName: legPodName,
         etd: String(j.etd || '').trim(),
         eta: String(j.eta || '').trim(),
         docCutoff: String(j.docCutoff || '').trim(),
@@ -4687,6 +4951,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [shipments, sailings]);
 
   const addSailing = (s: Sailing) => {
+    // H7: a sailing never loads and discharges at the same port
+    if (isSameLegSailing(s)) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(s.polName || s.polCode));
+      return;
+    }
     const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
     if (sailingCutoffErrors.length > 0) {
       showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
@@ -4806,7 +5075,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   liveStateRef.current = {
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
-    sailings, documents, chargeMaster, numberingConfig, communications, customPorts,
+    sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -4833,6 +5102,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.chargeMaster)) setChargeMaster(snap.chargeMaster!);
     if (take(snap.customPorts)) setCustomPorts(snap.customPorts!);
     if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
+    if (Array.isArray(snap.customRoles)) setCustomRoles(snap.customRoles.filter((r: any) => r && isCustomRoleId(r.id)));
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -4890,11 +5160,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // RAHUL, etc.) reappear. A row with a non-UUID id has no login; the UI shows "Create login" on it (Part 1.2).
     const normalizeRole = (r: string | null | undefined): UserRole => {
       if (r === 'super_admin' || r === 'operations' || r === 'finance' || r === 'sales' || r === 'customer') return r;
+      if (isCustomRoleId(r)) return r as UserRole; // D1: a company's own role is kept as it is
       return 'operations';
     };
     const remote: User[] = rows.map((r: any) => ({
       id: r.id || '',
-      name: r.name || (r.email || '').split('@')[0] || 'Team Member',
+      name: displayUserName(r.name, r.role, r.email),
       email: (r.email || '').toLowerCase(),
       phone: r.phone || '',
       role: normalizeRole(r.role),
@@ -5113,6 +5384,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         changeUserRole,
         changeUserBranch,
         setUserActive,
+        customRoles,
+        addCustomRole,
+        updateCustomRole,
+        deleteCustomRole,
+        deleteUser,
         requestNewUser,
         approveUserRequest,
         rejectUserRequest,
@@ -5266,6 +5542,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateNumberingConfig,
         allocateNextDocNumber,
         ensureNumberingPrefix,
+        getCompanyPrefix,
         peekNextDocNumber,
         sailings,
         selectedSailingId,

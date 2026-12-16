@@ -116,7 +116,7 @@ test('S1 / S2 / LCL1: ISO 6346 validator, payload caps, and active box conflict 
   assert.equal(conflict.hasConflict, true);
 });
 
-test('TDR1 / CM2 / DG3 / VGM1: voyage readiness includes all LCL+DG HBLs and blocks unacknowledged VGM / placeholder seal', () => {
+test('TDR1 / CM2 / DG3 / VGM1: voyage readiness includes all LCL+DG HBLs and warns on a missing VGM and blocks a placeholder seal', () => {
   const sailing = {
     id: 'SAIL-MSC-437W',
     vesselName: 'MSC JADE',
@@ -183,7 +183,9 @@ test('TDR1 / CM2 / DG3 / VGM1: voyage readiness includes all LCL+DG HBLs and blo
   assert.equal(check.isValid, false);
   assert.ok(check.errors.some(e => e.includes("placeholder container seal")));
   assert.ok(check.errors.some(e => e.includes('UN3077')));
-  assert.ok(check.errors.some(e => e.includes('VGM1')));
+  // Round 11c fix 4 (B2): a missing VGM is a warning, never a block
+  assert.ok(!check.errors.some(e => e.includes('VGM1')));
+  assert.ok(check.warnings.some(e => e.includes('VGM1')));
   assert.ok(check.errors.some(e => e.includes('internal/debug')));
 });
 

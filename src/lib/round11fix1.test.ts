@@ -662,10 +662,11 @@ test('B11: a non-demo company never gets MAPS (or LANDO) in its document numbers
 
   const mapstesting = md.suggestDocPrefix('Mapstesting');
   assert.notEqual(mapstesting, 'MAPS');
-  assert.equal(mapstesting, 'MAP');
+  assert.notEqual(mapstesting, 'MAP', 'fix 4 (A4): MAP is reserved for the original MAPS company too');
   assert.equal(md.suggestDocPrefix('Acme Logistics Pvt Ltd'), 'AL');
   assert.equal(md.suggestDocPrefix('Zenith'), 'ZENI');
-  assert.equal(inv.derivePrefixFromName('Mapstesting'), 'MAP');
+  assert.notEqual(inv.derivePrefixFromName('Mapstesting'), 'MAP');
+  assert.notEqual(inv.derivePrefixFromName('Mapstesting'), 'MAPS');
   assert.notEqual(inv.derivePrefixFromName('Maps Freight'), 'MAPS');
 
   assert.equal(md.cleanDocPrefixInput('maps', false), '', 'a non-demo company cannot type MAPS');

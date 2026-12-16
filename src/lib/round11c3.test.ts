@@ -29,7 +29,7 @@ test('R1: a foreign party gets no Indian state code and an Indian GSTIN is label
   assert.equal(foreign.stateCode, '');
   assert.equal(foreign.indian, false);
   assert.equal(ib.taxIdLabel('India'), 'GSTIN');
-  assert.equal(ib.taxIdLabel('United Arab Emirates'), 'VAT ID');
+  assert.equal(ib.taxIdLabel('United Arab Emirates'), 'Tax ID / VAT');
   const inter = ib.partyBillingProfile({ name: 'Delhi Co', gstin: '07AAAAA0000A1Z5' }, '24', 'Gujarat');
   assert.equal(inter.regime, 'INTER');
   const intra = ib.partyBillingProfile({ name: 'Surat Co', gstin: '24AAAAA0000A1Z5' }, '24', 'Gujarat');

@@ -9,6 +9,7 @@ import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
+import { creditPosition } from '../../lib/creditHold';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
@@ -107,6 +108,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [billToStateCode, setBillToStateCode] = useState(firmStateCode);
   const [billToState, setBillToState] = useState(firmDetails?.state || 'Gujarat');
   const [billToPan, setBillToPan] = useState('');
+  // A1: the country of the billed party decides the place of supply (outside India = 96 Other Country, IGST / zero-rated)
+  const [billToCountry, setBillToCountry] = useState('India');
+  const [billToVatId, setBillToVatId] = useState('');
+  const billToForeign = !isIndianCountry(billToCountry) && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(billToGstin.trim().toUpperCase());
 
   // 3. Ship To / Consignee (Clean Empty Default)
   const [selectedShipToId, setSelectedShipToId] = useState('');
@@ -156,7 +161,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [bankIfsc, setBankIfsc] = useState(primaryBank?.ifsc || '');
   const [bankSwift, setBankSwift] = useState(primaryBank?.swift || '');
   const [bankUpi, setBankUpi] = useState(primaryBank?.upiId || '');
-  const [termsText, setTermsText] = useState(DEFAULT_TERMS.filter(t => !t.includes('E-invoice IRN')).join('\n'));
+  // A5: the "freight in USD settled at RBI rate" term and exchange rate line appear only when a line is in foreign currency
+  const defaultTermsText = (hasUsd: boolean) =>
+    DEFAULT_TERMS.filter(t => !t.includes('E-invoice IRN') && (hasUsd || !/freight in usd/i.test(t))).join('\n');
+  const [termsText, setTermsText] = useState(defaultTermsText(false));
+  const [termsTouched, setTermsTouched] = useState(false);
   const [irnNumber, setIrnNumber] = useState('');
   const [ackNumber, setAckNumber] = useState('');
 
@@ -184,7 +193,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setBillToPartyName(found.name);
     setBillToAddress(found.address || '');
     setBillToAttn(found.primaryContactName ? found.primaryContactName : '');
-    setBillToGstin(profile.indian ? (found.gstin || '') : (found.vatTaxId || ''));
+    // A1: GSTIN only for an Indian party; a foreign party's tax id / VAT goes in its own field
+    setBillToGstin(profile.indian ? (found.gstin || '') : '');
+    setBillToVatId(profile.indian ? '' : (found.vatTaxId || ''));
+    setBillToCountry(profile.indian ? 'India' : (found.country || ''));
     setBillToStateCode(profile.stateCode);
     setBillToState(profile.stateName);
     setBillToPan(profile.indian ? (found.pan || (found.gstin ? found.gstin.slice(2, 12) : '')) : '');
@@ -205,6 +217,19 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setShipToVatId(indian ? (found.gstin || '') : (found.vatTaxId || ''));
     setShipToEori(indian ? '' : shipToEori);
     setShipToCountry(found.country || (indian ? 'India' : ''));
+  };
+
+  // A1: typing the country / GSTIN / state of the Bill To keeps place of supply and the tax split in step with it
+  const refreshBillToProfile = (patch: { country?: string; gstin?: string; state?: string }) => {
+    const country = patch.country ?? billToCountry;
+    const gstin = patch.gstin ?? billToGstin;
+    const state = patch.state ?? billToState;
+    const profile = partyBillingProfile({ name: billToPartyName || 'x', country, gstin, state }, firmStateCode, firmDetails?.state || '');
+    setBillToStateCode(profile.stateCode);
+    if (profile.indian) setBillToState(patch.state !== undefined ? patch.state : profile.stateName);
+    else setBillToState('');
+    setPlaceOfSupply(profile.placeOfSupply);
+    setTaxRegime(prev => (profile.indian ? (prev === 'EXPORT_LUT' && profile.regime !== 'EXPORT_LUT' ? prev : profile.regime) : 'EXPORT_LUT'));
   };
 
   const applyShipmentDetails = (shipmentId: string) => {
@@ -359,7 +384,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       );
     }
 
-    const isInterStateSupply = taxRegime === 'INTER' || (taxRegime === 'EXPORT_LUT' && billToStateCode && billToStateCode !== firmStateCode);
+    // A1: a party outside India never gets CGST/SGST: its tax is IGST, or nothing where the lines are zero-rated
+    const isInterStateSupply = billToForeign || taxRegime === 'INTER' || (taxRegime === 'EXPORT_LUT' && Boolean(billToStateCode) && billToStateCode !== firmStateCode);
     const cgstAmount = !isInterStateSupply ? Number((totalTaxINR / 2).toFixed(2)) : 0;
     const sgstAmount = !isInterStateSupply ? Number((totalTaxINR - cgstAmount).toFixed(2)) : 0;
     const igstAmount = isInterStateSupply ? Number(totalTaxINR.toFixed(2)) : 0;
@@ -382,7 +408,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       roundOff,
       grandTotal: finalTotal
     };
-  }, [lineItems, exchangeRate, taxRegime, taxCalculationBasis, autoRoundOff]);
+  }, [lineItems, exchangeRate, taxRegime, taxCalculationBasis, autoRoundOff, billToForeign, billToStateCode, firmStateCode]);
+
+  // H4: a button looks selected only for the tax that is really charged ("LUT Export" only while no GST is charged)
+  const shownRegime: 'INTRA' | 'INTER' | 'EXPORT_LUT' = totals.igstAmount > 0
+    ? 'INTER'
+    : totals.cgstAmount > 0 || totals.sgstAmount > 0
+    ? 'INTRA'
+    : taxRegime;
+
+  useEffect(() => {
+    if (!termsTouched) setTermsText(defaultTermsText(lineItems.some(l => l.currency === 'USD')));
+  }, [lineItems, termsTouched]);
 
   const currencyModeLabel = useMemo(() => {
     const hasUsd = lineItems.some(l => l.currency === 'USD');
@@ -414,7 +451,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       showToast('error', 'Missing Customer Name', 'Please enter Bill To party name.');
       return;
     }
-    if (billToGstin.trim()) {
+    if (!billToForeign && billToGstin.trim()) {
       const gstCheck = validateGSTIN(billToGstin);
       if (!gstCheck.isValid) {
         showToast('error', 'Invalid Buyer GSTIN Checksum', gstCheck.message);
@@ -498,10 +535,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       billToPartyName: billToPartyName.trim(),
       billToAddress: billToAddress.trim(),
       billToAttn: billToAttn.trim(),
-      billToGstin: billToGstin.trim(),
-      billToPan: billToPan.trim(),
-      billToState: billToState.trim(),
-      billToStateCode: billToStateCode.trim(),
+      billToGstin: billToForeign ? '' : billToGstin.trim(),
+      billToVatId: billToForeign ? billToVatId.trim() : '',
+      billToCountry: billToCountry.trim() || 'India',
+      billToPan: billToForeign ? '' : billToPan.trim(),
+      billToState: billToForeign ? '' : billToState.trim(),
+      billToStateCode: billToForeign ? '' : billToStateCode.trim(),
 
       shipToPartyName: shipToPartyName.trim(),
       shipToAddress: shipToAddress.trim(),
@@ -510,8 +549,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       shipToCountry: shipToCountry.trim(),
       shipToEori: shipToEori.trim(),
 
-      placeOfSupply: placeOfSupply.trim(),
-      isExport: taxRegime === 'EXPORT_LUT',
+      placeOfSupply: billToForeign ? '96 — Other Country' : placeOfSupply.trim(),
+      isExport: taxRegime === 'EXPORT_LUT' || billToForeign,
       isReverseCharge,
       currencyMode: currencyModeLabel,
       exchangeRate: totals.safeFx,
@@ -703,6 +742,20 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               </select>
             </div>
 
+            {/* G1: a bill-to party that is over its credit limit, or has overdue invoices, is flagged here (a warning; the credit hold itself is released on the job by Super Admin / Finance) */}
+            {(() => {
+              const billParty = parties.find(p => p.id === selectedPartyId) || parties.find(p => !p.deleted_at && p.name.trim().toLowerCase() === billToPartyName.trim().toLowerCase());
+              if (!billParty) return null;
+              const pos = creditPosition(billParty, invoices, 0);
+              if (!pos.overLimit && pos.overdueCount === 0) return null;
+              return (
+                <div className="rounded border border-amber-700 bg-amber-950/40 px-2.5 py-1.5 text-[11px] text-amber-200" data-credit-hold-warning>
+                  {pos.overLimit && <p><strong>Credit hold:</strong> {billParty.name} owes ₹{pos.outstanding.toLocaleString('en-IN')} against a limit of ₹{pos.limit.toLocaleString('en-IN')}. A Super Admin or Finance user releases the hold on the job.</p>}
+                  {pos.overdueCount > 0 && <p>{pos.overdueCount} overdue invoice{pos.overdueCount === 1 ? '' : 's'} (up to {pos.overdueDays} days late).</p>}
+                </div>
+              );
+            })()}
+
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
               <div className="sm:col-span-2">
                 <label className="block text-[10px] text-[#A8A299] mb-0.5">Company Name *</label>
@@ -732,33 +785,59 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 />
               </div>
               <div>
-                <label className="block text-[10px] text-[#A8A299] mb-0.5">GSTIN</label>
-                <input
-                  type="text"
-                  value={billToGstin}
-                  onChange={e => setBillToGstin(e.target.value.toUpperCase())}
-                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
-                />
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">{billToForeign ? 'Tax ID / VAT' : 'GSTIN'}</label>
+                {billToForeign ? (
+                  <input
+                    type="text"
+                    value={billToVatId}
+                    onChange={e => setBillToVatId(e.target.value.toUpperCase())}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                  />
+                ) : (
+                  <input
+                    type="text"
+                    value={billToGstin}
+                    onChange={e => { const v = e.target.value.toUpperCase(); setBillToGstin(v); refreshBillToProfile({ gstin: v }); }}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                  />
+                )}
               </div>
               <div>
-                <label className="block text-[10px] text-[#A8A299] mb-0.5">State Code &amp; State</label>
-                <div className="flex gap-1.5">
-                  <input
-                    type="text"
-                    value={billToStateCode}
-                    onChange={e => setBillToStateCode(e.target.value)}
-                    placeholder="24"
-                    className="w-14 bg-[#16263F] border border-[#26395A] rounded px-2 py-1.5 font-mono text-[#F4EFE6]"
-                  />
-                  <input
-                    type="text"
-                    value={billToState}
-                    onChange={e => setBillToState(e.target.value)}
-                    placeholder="Gujarat"
-                    className="flex-1 bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
-                  />
-                </div>
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">Country</label>
+                <input
+                  type="text"
+                  value={billToCountry}
+                  onChange={e => { setBillToTouched(true); setBillToCountry(e.target.value); refreshBillToProfile({ country: e.target.value }); }}
+                  placeholder="India"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
               </div>
+              {billToForeign ? (
+                <div>
+                  <label className="block text-[10px] text-[#A8A299] mb-0.5">Place of Supply</label>
+                  <div className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]">96 — Other Country</div>
+                </div>
+              ) : (
+                <div>
+                  <label className="block text-[10px] text-[#A8A299] mb-0.5">State Code &amp; State</label>
+                  <div className="flex gap-1.5">
+                    <input
+                      type="text"
+                      value={billToStateCode}
+                      onChange={e => setBillToStateCode(e.target.value)}
+                      placeholder="24"
+                      className="w-14 bg-[#16263F] border border-[#26395A] rounded px-2 py-1.5 font-mono text-[#F4EFE6]"
+                    />
+                    <input
+                      type="text"
+                      value={billToState}
+                      onChange={e => { setBillToState(e.target.value); refreshBillToProfile({ state: e.target.value }); }}
+                      placeholder="Gujarat"
+                      className="flex-1 bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                    />
+                  </div>
+                </div>
+              )}
               <div>
                 <label className="block text-[10px] text-[#A8A299] mb-0.5">PAN</label>
                 <input
@@ -1105,8 +1184,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <button
                 type="button"
                 onClick={() => setTaxRegime('INTRA')}
-                className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
-                  taxRegime === 'INTRA' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                disabled={billToForeign}
+                title={billToForeign ? 'A party outside India is never charged CGST + SGST' : undefined}
+                className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
+                  shownRegime === 'INTRA' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
               >
                 CGST + SGST (9% + 9%)
@@ -1115,7 +1196,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 type="button"
                 onClick={() => setTaxRegime('INTER')}
                 className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
-                  taxRegime === 'INTER' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                  shownRegime === 'INTER' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
               >
                 IGST (18%)
@@ -1124,7 +1205,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 type="button"
                 onClick={() => setTaxRegime('EXPORT_LUT')}
                 className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
-                  taxRegime === 'EXPORT_LUT' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
+                  shownRegime === 'EXPORT_LUT' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
               >
                 LUT Export (0%)
@@ -1254,7 +1335,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             <textarea
               rows={4}
               value={termsText}
-              onChange={e => setTermsText(e.target.value)}
+              onChange={e => { setTermsTouched(true); setTermsText(e.target.value); }}
               className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[11px] text-[#F4EFE6]"
             />
             <div className="grid grid-cols-2 gap-2">

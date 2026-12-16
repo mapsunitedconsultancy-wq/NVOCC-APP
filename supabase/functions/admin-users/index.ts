@@ -1,7 +1,7 @@
 // Round 11a — protected admin-users Edge Function.
 //
 // WHY THIS EXISTS
-//   Creating a real login, setting/resetting a password, and deactivating a user all need Supabase's
+//   Creating a real login, setting/resetting a password, and deactivating or deleting a user all need Supabase's
 //   service-role key. That key must NEVER reach the browser. So every one of those actions is performed
 //   here, server-side, after this function has checked that:
 //     1. the caller has a valid Supabase session (JWT in the Authorization header), and
@@ -40,6 +40,10 @@ const DEMO_SUFFIX = '@mapsfreight.com';
 const DEMO_EMAILS = ['info@mapsai.in'];
 const LEGACY_CUTOFF = Date.parse('2026-12-14T19:08:29+05:30');
 const CANONICAL_ROLES = ['super_admin', 'operations', 'finance', 'sales', 'customer'];
+// Round 11c fix 4 (D1): a company's own role is stored as "custom_<name>". It is never a Super Admin. What it may open is
+// defined in the company's workspace (Settings > Users, Roles & Logins) and applied by the app; the server only accepts the id.
+const CUSTOM_ROLE_PATTERN = /^custom_[a-z0-9_]{1,40}$/;
+const isAllowedRole = (r: unknown): r is string => typeof r === 'string' && (CANONICAL_ROLES.includes(r) || CUSTOM_ROLE_PATTERN.test(r));
 
 function json(body: unknown, status = 200): Response {
   return new Response(JSON.stringify(body), {
@@ -77,9 +81,9 @@ function initials(name: string): string {
 }
 
 const titleForRole = (r: string) =>
-  r === 'super_admin' ? 'Super Admin' : r === 'finance' ? 'Finance' : r === 'operations' ? 'Operations' : r === 'customer' ? 'Customer Portal' : 'Sales';
+  r === 'super_admin' ? 'Super Admin' : r === 'finance' ? 'Finance' : r === 'operations' ? 'Operations' : r === 'customer' ? 'Customer Portal' : CUSTOM_ROLE_PATTERN.test(r) ? 'Staff' : 'Sales';
 const deptForRole = (r: string) =>
-  r === 'super_admin' ? 'Management' : r === 'finance' ? 'Finance & Accounts' : r === 'operations' ? 'Operations' : r === 'customer' ? 'External Customer' : 'Commercial & Sales';
+  r === 'super_admin' ? 'Management' : r === 'finance' ? 'Finance & Accounts' : r === 'operations' ? 'Operations' : r === 'customer' ? 'External Customer' : CUSTOM_ROLE_PATTERN.test(r) ? 'General' : 'Commercial & Sales';
 
 // deno-lint-ignore no-explicit-any
 Deno.serve(async (req: Request) => {
@@ -212,7 +216,7 @@ Deno.serve(async (req: Request) => {
       const email = String(payload.email || '').trim().toLowerCase();
       const password = String(payload.password || '');
       const name = String(payload.name || '').trim();
-      const role = CANONICAL_ROLES.includes(payload.role) ? payload.role : 'operations';
+      const role = isAllowedRole(payload.role) ? payload.role : 'operations';
       const branch = String(payload.branch || '').trim();
       const title = String(payload.title || '').trim() || titleForRole(role);
       const phone = String(payload.phone || '').trim();
@@ -299,7 +303,7 @@ Deno.serve(async (req: Request) => {
 
     if (action === 'update_role') {
       const targetId = String(payload.userId || '');
-      const role = CANONICAL_ROLES.includes(payload.role) ? payload.role : null;
+      const role = isAllowedRole(payload.role) ? payload.role : null;
       if (!role) return json({ success: false, error: 'Invalid role.' }, 400);
       const t = await loadSameCompanyTarget(targetId);
       if (t.error) return t.error;
@@ -341,6 +345,10 @@ Deno.serve(async (req: Request) => {
       const active = Boolean(payload.active);
       const t = await loadSameCompanyTarget(targetId);
       if (t.error) return t.error;
+      // Checked here on the server, not only in the browser: nobody deactivates their own login.
+      if (!active && targetId === callerUser.id) {
+        return json({ success: false, error: 'You cannot deactivate your own login.' }, 409);
+      }
       // Protect the last active Super Admin from being deactivated.
       if (!active && t.row!.role === 'super_admin' && t.row!.status === 'active') {
         if ((await activeSuperAdminCount()) <= 1) {
@@ -356,6 +364,32 @@ Deno.serve(async (req: Request) => {
       if (upErr) return json({ success: false, error: upErr.message }, 400);
       await writeAudit(active ? 'Reactivated User' : 'Deactivated User', String(t.row!.email || targetId), `${active ? 'Reactivated' : 'Deactivated'} by ${callerName}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${t.row!.status}`, `status: ${active ? 'active' : 'inactive'}`);
       return json({ success: true, data: { id: targetId, status: active ? 'active' : 'inactive' } });
+    }
+
+    if (action === 'delete_user') {
+      // Round 11c fix 4 (D2): remove a login. The caller was already checked above (active Super Admin of this company),
+      // the target must be in the same company, and neither yourself nor the last active Super Admin can be deleted.
+      // Records the person created keep their name (names are stored as text on each record and in the audit log).
+      const targetId = String(payload.userId || '');
+      const t = await loadSameCompanyTarget(targetId);
+      if (t.error) return t.error;
+      if (targetId === callerUser.id) {
+        return json({ success: false, error: 'You cannot delete your own login.' }, 409);
+      }
+      if (t.row!.role === 'super_admin' && t.row!.status === 'active') {
+        if ((await activeSuperAdminCount()) <= 1) {
+          return json({ success: false, error: 'You cannot delete the last active Super Admin.' }, 409);
+        }
+      }
+      const { error: authDelErr } = await admin.auth.admin.deleteUser(targetId);
+      // A roster-only row has no login: "user not found" from Auth is fine, the profile row is still removed below.
+      if (authDelErr && !/not\s*found/i.test(authDelErr.message || '')) {
+        return json({ success: false, error: authDelErr.message || 'The login could not be deleted.' }, 400);
+      }
+      const { error: rowDelErr } = await admin.from('users').delete().eq('id', targetId).eq('tenant_id', callerTenantId);
+      if (rowDelErr) return json({ success: false, error: rowDelErr.message }, 400);
+      await writeAudit('Deleted User', String(t.row!.email || targetId), `${callerName} deleted the login of ${t.row!.name || t.row!.email || targetId} (${t.row!.role}). Records they created keep their name.`, `user: ${t.row!.name || ''} <${t.row!.email || ''}> role: ${t.row!.role}`, undefined);
+      return json({ success: true, data: { id: targetId } });
     }
 
     if (action === 'update_email') {

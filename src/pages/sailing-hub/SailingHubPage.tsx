@@ -6,6 +6,8 @@ import { buildTdrRows, buildSailingPackZip } from '../../utils/sailingGenerators
 import { checkVoyage, getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { PortSelect } from '../../components/common/PortSelect';
 import { findPort } from '../../lib/portList';
+import { isSameLegSailing, visibleSailings } from '../../lib/importWizard';
+import { samePortMessage } from '../../lib/importRoute';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { daysBetween, getToday } from '../../lib/time';
@@ -24,7 +26,7 @@ import {
 
 export const SailingHubPage: React.FC = () => {
   const {
-    sailings,
+    sailings: allSailings,
     addSailing,
     updateSailing,
     reportVesselDelay,
@@ -37,6 +39,7 @@ export const SailingHubPage: React.FC = () => {
     approvalRequests,
     firmDetails,
     parties,
+    salesQuotations,
     selectedSailingId,
     setSelectedSailingId,
     setActiveView,
@@ -44,6 +47,8 @@ export const SailingHubPage: React.FC = () => {
     showToast
   } = useApp();
 
+  // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
+  const sailings = React.useMemo(() => visibleSailings(allSailings), [allSailings]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [carrierFilter, setCarrierFilter] = useState('ALL');
   const [editingScheduleSailing, setEditingScheduleSailing] = useState<Sailing | null>(null);
@@ -135,6 +140,9 @@ export const SailingHubPage: React.FC = () => {
     const zipBlob = buildSailingPackZip(sailing, val.linkedHbls, firmDetails.legalName, {
       dgItems: dgShipments,
       parties,
+      shipments,
+      mbls,
+      salesQuotations,
     });
     const fname = `SAILING_PACK_${sailing.vesselName.replace(/\s+/g, '_')}_${sailing.voyageNo}.zip`;
     triggerFileDownload(zipBlob, fname);
@@ -146,6 +154,10 @@ export const SailingHubPage: React.FC = () => {
 
   const handleCreateSailing = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSameLegSailing({ polCode, podCode })) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(polCode));
+      return;
+    }
     const sysDate = getSystemDate();
     const newSailing: Sailing = {
       id: `SAIL-${vesselName.slice(0, 3).toUpperCase()}-${voyageNo.toUpperCase()}`,
@@ -233,7 +245,7 @@ export const SailingHubPage: React.FC = () => {
             { requireVgm: true, requireCustomsClearance: true, requireSeal: true, requireCleanGoods: true }
           );
           const linked = val.linkedHbls;
-          const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked, { sanitizeForAgent: true, dgItems: dgShipments });
+          const { rows, totalTeu, totalGrossKg } = buildTdrRows(s, linked, { sanitizeForAgent: true, dgItems: dgShipments, shipments, salesQuotations });
           const isSelected = activeSailing?.id === s.id;
 
           return (
@@ -271,7 +283,10 @@ export const SailingHubPage: React.FC = () => {
                     })()}
                   </div>
                   <p className="text-[11px] text-[#A8A299] mt-0.5 break-words">
-                    Slot Operator: <strong className="text-[#E88B2A]">{s.slotOperatorName}</strong> • {s.polName} &rarr; {s.podName}
+                    {(s.slotOperatorName || s.carrierName) && (
+                      <>Slot Operator: <strong className="text-[#E88B2A]" data-slot-operator>{s.slotOperatorName || s.carrierName}</strong> • </>
+                    )}
+                    {s.polName} &rarr; {s.podName}
                   </p>
                 </div>
 
@@ -412,7 +427,7 @@ export const SailingHubPage: React.FC = () => {
                       {h.portOfLoading} &rarr; {h.portOfDischarge} &rarr; <strong className="text-emerald-400">{h.fpodName || h.placeOfDelivery}</strong>
                     </td>
                     <td className="p-2.5 text-right text-[#F4EFE6]">{h.grossWeightKg.toLocaleString()} KG</td>
-                    <td className="p-2.5 font-sans text-emerald-400">{h.freeDaysText || `${h.freeDaysQty || 14} DAYS FREE`}</td>
+                    <td className="p-2.5 font-sans text-emerald-400">{h.freeDaysText || (h.freeDaysQty ? `${h.freeDaysQty} DAYS FREE` : '—')}</td>
                   </tr>
                 ))}
               </tbody>

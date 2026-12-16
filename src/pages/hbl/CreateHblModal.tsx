@@ -1,6 +1,7 @@
-import { enteredNetWeight } from '../../lib/printFacts';
+import { enteredNetWeight, printable } from '../../lib/printFacts';
+import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
@@ -27,6 +28,7 @@ import {
 import { EQUIPMENT_MASTER, getEquipmentSpec, generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { validateISO6346 } from '../../utils/validators';
+import { containerNeededMessage } from '../../lib/containerRequired';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findExistingHbls, duplicateHblWarning } from '../../lib/hblDuplicate';
@@ -171,7 +173,16 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   // Round 11c (C2): warn when the job, or the same shipper + goods, already has an HBL
   const existingForJob = findExistingHbls(hbls, { shipmentId: creationMode === 'shipment' ? selectedShipmentId : '', shipperName, cargoDescription });
   const [hsCodesInput, setHsCodesInput] = useState(shipment?.hsCodes?.join(', ') || shipment?.hsCode || demoSample('69089090', ''));
-  const [usesOfProduct, setUsesOfProduct] = useState(shipment?.usesOfProduct || demoSample('COMMERCIAL USE', ''));
+  // B1: "Uses of Product" is prefilled from the HS code description when empty, and stays editable
+  const [usesOfProduct, setUsesOfProduct] = useState(
+    shipment?.usesOfProduct || resolveUsesOfProduct('', shipment?.hsCodes || shipment?.hsCode).toUpperCase() || demoSample('COMMERCIAL USE', '')
+  );
+  useEffect(() => {
+    if (usesOfProduct.trim()) return;
+    const fromHs = resolveUsesOfProduct('', hsCodesInput);
+    if (fromHs) setUsesOfProduct(fromHs.toUpperCase());
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hsCodesInput]);
   const [usedInIndustry, setUsedInIndustry] = useState(shipment?.usedInIndustry || '-');
   const [commodityClass, setCommodityClass] = useState<'GENERAL' | 'HAZARDOUS'>(
     shipment?.isHazardous ? 'HAZARDOUS' : (shipment?.commodityClass || 'GENERAL')
@@ -239,6 +250,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setParentMblNumber(selected.mblNo || '');
       setCargoDescription(selected.cargoDescription || demoSample('GENERAL MERCHANDISE', ''));
       setHsCodesInput(selected.hsCodes?.join(', ') || selected.hsCode || demoSample('69089090', ''));
+      setUsesOfProduct(selected.usesOfProduct || resolveUsesOfProduct('', selected.hsCodes || selected.hsCode).toUpperCase());
       setMarksAndNumbers(selected.marksAndNumbers || demoSample('AS PER INVOICE', ''));
       setFreightAmountUSD(deriveShipmentFreightUSD(selected));
       setFreeDaysQty(selected.freeDaysQty ?? demoSample(14, 0));
@@ -341,7 +353,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   };
 
   // Validate all ISO 6346 container numbers
-  const invalidContainers = hblContainers.filter(c => !validateISO6346(c.containerNumber).isValid);
+  // H1: a blank number is allowed on a DRAFT; a typed number must still pass; the final issue needs every number.
+  const invalidContainers = hblContainers.filter(c => c.containerNumber.trim() && !validateISO6346(c.containerNumber).isValid);
+  const blankContainers = hblContainers.filter(c => !c.containerNumber.trim());
 
   // Totals aggregated across all containers (B-1)
   const totalPackages = hblContainers.reduce((s, c) => s + (Number(c.packageCount) || 0), 0);
@@ -360,10 +374,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     vesselName,
     voyageNumber,
     containerCount: hblContainers.length,
-    invalidContainerNumbers: invalidContainers.map(c => c.containerNumber || '(blank)'),
+    invalidContainerNumbers: invalidContainers.map(c => c.containerNumber),
+    blankContainerCount: blankContainers.length,
     totalCbm,
     cargoDescription,
-    hasDestinationAgent: Boolean(chosenDestAgentForCheck || shipment?.agentName),
+    hasDestinationAgent: Boolean(chosenDestAgentForCheck || printable(shipment?.agentName)),
     placeOfDelivery: sanitizePortText(placeOfDelivery) || sanitizePortText(fpodName) || sanitizePortText(podName) || '',
   };
   const stepProblem = (n: number) => hblStepProblem(n, hblFacts);
@@ -388,7 +403,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       return;
     }
     if (invalidContainers.length > 0) {
-      showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber || '(blank)').join(', ')}`);
+      showToast('error', 'ISO 6346 Checksum Error', `Invalid container number(s): ${invalidContainers.map(c => c.containerNumber).join(', ')}`);
+      return;
+    }
+    if (!asDraft && blankContainers.length > 0) {
+      showToast('error', 'Container Number Needed', containerNeededMessage('HBL issue', blankContainers.length));
       return;
     }
 
@@ -427,7 +446,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     }
 
     const chosenDestAgent = destAgents.find(a => a.id === selectedDestAgentId);
-    if (!asDraft && !chosenDestAgent && !shipment?.agentName) {
+    if (!asDraft && !chosenDestAgent && !printable(shipment?.agentName)) {
       showToast('error', 'Destination Agent Required (H3)', 'Select a Delivery / Destination Agent from Party Master before issuing an Original HBL.');
       return;
     }
@@ -451,6 +470,11 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
     // New company with no numbering prefix yet: ask for it now
     if (!hblNumber.trim() && !ensureNumberingPrefix()) return;
+
+    // H8: issuing final with no MBL linked yet is only a warning (the MBL can be linked later)
+    if (!asDraft && !parentMblNumber.trim()) {
+      showToast('warning', 'No MBL Linked Yet', 'This HBL is issued without a parent MBL. Link the MBL when the carrier gives it.');
+    }
 
     // Consume sequence number from configurable numbering engine
     const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
@@ -506,7 +530,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       commercialInvoices: commercialInvoices.filter(ci => ci.invoiceNo.trim()),
       shippingBills: shippingBills.filter(sb => sb.sbNo.trim()),
       batches: batchSpec.batchNo ? [batchSpec] : [],
-      usesOfProduct,
+      usesOfProduct: usesOfProduct.trim() || resolveUsesOfProduct('', hsList).toUpperCase(),
       usedInIndustry,
       commodityClass,
       freeDaysQty,
@@ -807,19 +831,22 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
 
               <div className="space-y-2">
                 {hblContainers.map((c, idx) => {
-                  const chk = validateISO6346(c.containerNumber);
+                  const rowBlank = !c.containerNumber.trim();
+                  const chk = rowBlank ? { isValid: true } : validateISO6346(c.containerNumber);
                   return (
                     <div key={c.id || idx} className="p-2.5 bg-[#0F1D33] rounded-lg border border-[#26395A] grid grid-cols-2 sm:grid-cols-8 gap-2 items-end">
                       <div className="sm:col-span-2">
                         <label className="text-[10px] text-[#A8A299] flex items-center justify-between mb-0.5">
                           <span>Container No *</span>
-                          {chk.isValid ? <span className="text-emerald-400 flex items-center gap-0.5"><Check className="w-3 h-3" /> ISO OK</span> : <span className="text-rose-400">Invalid!</span>}
+                          {rowBlank
+                            ? <span className="text-amber-300" data-container-needed-to-issue>Needed to issue final</span>
+                            : chk.isValid ? <span className="text-emerald-400 flex items-center gap-0.5"><Check className="w-3 h-3" /> ISO OK</span> : <span className="text-rose-400">Invalid!</span>}
                         </label>
                         <input
                           type="text"
                           value={c.containerNumber}
                           onChange={e => updateContainerRow(idx, { containerNumber: e.target.value.toUpperCase() })}
-                          className={`w-full bg-[#16263F] border rounded p-1.5 font-mono font-bold text-[#F4EFE6] ${chk.isValid ? 'border-emerald-700/60' : 'border-rose-500'}`}
+                          className={`w-full bg-[#16263F] border rounded p-1.5 font-mono font-bold text-[#F4EFE6] ${rowBlank ? 'border-amber-700/60' : chk.isValid ? 'border-emerald-700/60' : 'border-rose-500'}`}
                         />
                       </div>
 

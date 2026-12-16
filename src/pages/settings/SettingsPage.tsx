@@ -12,8 +12,12 @@ import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbo
 import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
-import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin } from '../../lib/userAdmin';
+import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, canDeleteUserBy, canDeactivateUserBy, roleDisplayName } from '../../lib/userAdmin';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { RolesPanel } from './RolesPanel';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
+import { stripDoSuffix, validateCompanyPrefix } from '../../lib/invoiceNumbering';
+import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { buildIntegrationRows } from '../../lib/integrationStatus';
 import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
 import {
@@ -45,6 +49,7 @@ export const SettingsPage: React.FC = () => {
     setCompanySeal,
     numberingConfig,
     updateNumberingConfig,
+    shipments,
     hbls,
     invoices,
     deliveryOrders,
@@ -61,6 +66,8 @@ export const SettingsPage: React.FC = () => {
     changeUserRole,
     changeUserBranch,
     setUserActive,
+    customRoles,
+    deleteUser,
     requestNewUser,
     approveUserRequest,
     rejectUserRequest,
@@ -74,6 +81,13 @@ export const SettingsPage: React.FC = () => {
     if (activeTab === 'users') refreshRoster().catch(() => {});
   }, [activeTab]); // eslint-disable-line react-hooks/exhaustive-deps
   const [numForm, setNumForm] = useState(numberingConfig);
+  // A4: the HBL number preview uses real port codes: the latest export job's route, else an example route (Mundra to Jebel Ali)
+  const hblPreviewRoute = (() => {
+    const job = (shipments || []).find(sh => sh.polCode && (sh.fpodCode || sh.podCode));
+    return job
+      ? { pol: String(job.polCode), pod: String(job.fpodCode || job.podCode), isExample: false }
+      : { pol: 'INMUN', pod: 'AEJEA', isExample: true };
+  })();
   // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
   useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
   const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
@@ -175,6 +189,10 @@ export const SettingsPage: React.FC = () => {
       if (res.password) setRevealPw({ email: target?.email || '', password: res.password, heading: noLogin ? 'Login Created' : 'Password Reset' });
     }
   };
+
+  // D2: Deactivate / Delete ask for a confirmation in the app's own dialog first.
+  const [userAction, setUserAction] = useState<{ kind: 'deactivate' | 'delete'; userId: string } | null>(null);
+  const actionTarget = userAction ? users.find(u => u.id === userAction.userId) : undefined;
 
   // Super Admin: change a user's login email (through the admin-users Edge Function; never from My Profile)
   const [emailDraft, setEmailDraft] = useState<Record<string, string>>({});
@@ -904,6 +922,9 @@ export const SettingsPage: React.FC = () => {
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Rendered in header blocks of HBLs, GST Tax Invoices, and Delivery Orders.
                 </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="logo">
+                  PNG with transparent background, at least 400 px wide. It is shown whole, never stretched.
+                </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
                   {logoPreview ? (
@@ -959,6 +980,9 @@ export const SettingsPage: React.FC = () => {
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Printed in the Carrier Seal box in the top-right quadrant of House Bills of Lading.
+                </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="seal">
+                  Square PNG with transparent background, at least 400 × 400 px. Prints only on issued documents.
                 </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center shadow-inner overflow-hidden">
@@ -1016,6 +1040,9 @@ export const SettingsPage: React.FC = () => {
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Wide letterhead graphic applied across top of printed Invoices, HBLs & Delivery Orders.
                 </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="letterhead">
+                  Wide PNG or JPG, at least 1600 px wide and about 4 times wider than tall. It is fitted inside the box, never stretched.
+                </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center overflow-hidden">
                   {letterheadPreview ? (
@@ -1069,6 +1096,9 @@ export const SettingsPage: React.FC = () => {
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Digital signature embedded in HBL carrier signing box & Invoice Authorised Signatory block.
+                </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="signature">
+                  PNG with transparent background, at least 400 px wide. Prints only on issued documents.
                 </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
@@ -1565,6 +1595,7 @@ export const SettingsPage: React.FC = () => {
                 <option value="sales">Sales</option>
                 <option value="customer">Customer</option>
                 <option value="super_admin">Super Admin</option>
+                {isSuperAdmin && customRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
               <input type="text" required placeholder="Branch (e.g. Head Office)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
               <input type="text" placeholder="Title (optional)" value={uTitle} onChange={e => setUTitle(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
@@ -1634,6 +1665,8 @@ export const SettingsPage: React.FC = () => {
             </div>
           )}
 
+          {isSuperAdmin && <RolesPanel />}
+
           <div className="border border-[#26395A] rounded-xl overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#16263F] text-[#A8A299] text-[10px] uppercase">
@@ -1644,6 +1677,7 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5">Branch</th>
                   {isSuperAdmin && <th className="p-2.5">Reset Password</th>}
                   <th className="p-2.5 text-right">Status</th>
+                  {isSuperAdmin && <th className="p-2.5 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
@@ -1690,6 +1724,8 @@ export const SettingsPage: React.FC = () => {
                         <option value="finance">finance</option>
                         <option value="sales">sales</option>
                         <option value="customer">customer</option>
+                        {customRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                        {u.role.startsWith('custom_') && !customRoles.some(r => r.id === u.role) && <option value={u.role}>{roleDisplayName(u.role, customRoles)}</option>}
                       </select>
                     </td>
                     <td className="p-2.5 text-[#A8A299]">
@@ -1741,11 +1777,73 @@ export const SettingsPage: React.FC = () => {
                         {u.status === 'active' ? 'Active' : 'Deactivated'}
                       </button>
                     </td>
+                    {isSuperAdmin && (
+                      <td className="p-2.5 text-right whitespace-nowrap">
+                        {(() => {
+                          const selfBlock = u.id === currentUser.id;
+                          const deactivateGuard = canDeactivateUserBy(users as any, u.id, currentUser.id);
+                          const deleteGuard = canDeleteUserBy(users as any, u.id, currentUser.id);
+                          return (
+                            <div className="flex gap-1.5 justify-end">
+                              {u.status === 'active' ? (
+                                <button
+                                  type="button"
+                                  data-user-deactivate
+                                  disabled={!deactivateGuard.allowed}
+                                  title={deactivateGuard.allowed ? 'They can no longer sign in. Their data and history stay.' : deactivateGuard.reason}
+                                  onClick={() => setUserAction({ kind: 'deactivate', userId: u.id })}
+                                  className="px-2 py-0.5 rounded border border-amber-800 bg-amber-950 text-amber-300 text-[10px] font-bold hover:bg-amber-900 disabled:opacity-40"
+                                >
+                                  Deactivate
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-user-reactivate
+                                  onClick={() => setUserActive(u.id, true)}
+                                  className="px-2 py-0.5 rounded border border-emerald-800 bg-emerald-950 text-emerald-300 text-[10px] font-bold hover:bg-emerald-900"
+                                >
+                                  Reactivate
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-user-delete
+                                disabled={!deleteGuard.allowed}
+                                title={selfBlock ? 'You cannot delete your own login.' : deleteGuard.allowed ? 'Remove this login. Their records keep their name.' : deleteGuard.reason}
+                                onClick={() => setUserAction({ kind: 'delete', userId: u.id })}
+                                className="px-2 py-0.5 rounded border border-rose-800 bg-rose-950 text-rose-300 text-[10px] font-bold hover:bg-rose-900 disabled:opacity-40"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          <ConfirmDialog
+            open={Boolean(userAction && actionTarget)}
+            tone={userAction?.kind === 'delete' ? 'danger' : 'primary'}
+            title={userAction?.kind === 'delete' ? `Delete ${actionTarget?.name || 'this user'}?` : `Deactivate ${actionTarget?.name || 'this user'}?`}
+            message={userAction?.kind === 'delete'
+              ? 'The login is removed and they can no longer sign in. Records they created keep their name for history. This is saved in the Audit Log and cannot be undone.'
+              : 'They can no longer sign in. Their data and history stay, and you can reactivate them later. This is saved in the Audit Log.'}
+            confirmLabel={userAction?.kind === 'delete' ? 'Delete user' : 'Deactivate'}
+            onCancel={() => setUserAction(null)}
+            onConfirm={async () => {
+              if (!userAction) return;
+              const { kind, userId } = userAction;
+              setUserAction(null);
+              if (kind === 'delete') await deleteUser(userId);
+              else await setUserActive(userId, false);
+            }}
+          />
         </div>
       )}
 
@@ -1805,7 +1903,16 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
               <p className="font-mono text-[11px] text-emerald-400 bg-[#0F1D33] p-1.5 rounded border border-[#26395A]">
-                Preview: {numForm.hblFormatMode === 'INDUSTRY' ? `${numForm.hblPrefix || 'PREFIX'}${demoSample('MUNJEA', 'POLPOD')}${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(numForm.hblSerialWidth, '0')}` : `${numForm.hblPrefix || 'PREFIX'}-HBL-${getCurrentFinancialYear().slice(0, 2)}${String(numForm.hblNextSeq).padStart(4, '0')}-01`}
+                Preview: {generateIndustryHblNumber({
+                  prefix: numForm.hblPrefix || 'PREFIX',
+                  polCode: hblPreviewRoute.pol,
+                  fpodCode: hblPreviewRoute.pod,
+                  yearTwoDigit: getCurrentFinancialYear().slice(0, 2),
+                  serial: numForm.hblNextSeq,
+                  serialWidth: numForm.hblSerialWidth,
+                  mode: numForm.hblFormatMode,
+                })}
+                <span className="font-sans text-[#A8A299]"> (route {hblPreviewRoute.pol} → {hblPreviewRoute.pod}{hblPreviewRoute.isExample ? ', example' : ''})</span>
               </p>
             </div>
 
@@ -1929,7 +2036,7 @@ export const SettingsPage: React.FC = () => {
               Preview: {(numForm.docPrefix || 'PREFIX')}/VGM/{getCurrentFinancialYear()}/0001 · {(numForm.docPrefix || 'PREFIX')}/EGM/{getCurrentFinancialYear()}/0001 · {(numForm.docPrefix || 'PREFIX')}/IGM/{getCurrentFinancialYear()}/0001
             </p>
             {isNewTenantWorkspace() && (
-              <p className="font-sans text-[10px] text-[#A8A299]">MAPS and LANDO are reserved for the demo company and cannot be used here.</p>
+              <p className="font-sans text-[10px] text-[#A8A299]">MAP, MAPS and LANDO belong to the original MAPS company and cannot be used here.</p>
             )}
           </div>
 
@@ -1937,6 +2044,22 @@ export const SettingsPage: React.FC = () => {
             <button
               type="button"
               onClick={() => {
+                // A4: a prefix the user has just changed must be 2 to 4 letters, and MAP / MAPS only for the original MAPS company
+                const changedPrefixes: Array<[string, string, string]> = [
+                  ['HBL', numForm.hblPrefix, numberingConfig.hblPrefix],
+                  ['Invoice', numForm.invoicePrefix, numberingConfig.invoicePrefix],
+                  ['Quote', numForm.quotePrefix, numberingConfig.quotePrefix],
+                  ['Delivery Order', stripDoSuffix(numForm.doPrefix), stripDoSuffix(numberingConfig.doPrefix)],
+                  ['Document', numForm.docPrefix || '', numberingConfig.docPrefix || ''],
+                ];
+                for (const [label, now, before] of changedPrefixes) {
+                  if (!(now || '').trim() || (now || '').trim().toUpperCase() === (before || '').trim().toUpperCase()) continue;
+                  const chk = validateCompanyPrefix(now, !isNewTenantWorkspace());
+                  if (!chk.ok) {
+                    showToast('error', `${label} Prefix Not Usable`, chk.message);
+                    return;
+                  }
+                }
                 const typedDoc = (numForm.docPrefix || '').trim();
                 const cleanDoc = cleanDocPrefixInput(typedDoc, !isNewTenantWorkspace());
                 if (typedDoc && !cleanDoc) {

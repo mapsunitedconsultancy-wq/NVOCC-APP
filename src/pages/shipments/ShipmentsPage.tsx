@@ -11,6 +11,7 @@ import { getActiveTelemetry } from '../../lib/jobPnl';
 import { getToday, getVoyageDateFlags } from '../../lib/time';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { buildCsv } from '../../lib/csvCell';
 import {
   Ship,
   Plus,
@@ -107,30 +108,34 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
       'Shipment ID', 'Shipper', 'Consignee', 'POL', 'POD', 'Carrier', 'Vessel / Voyage', 'Status', 'Container', 'ETD', 'ETA',
       ...(showFinance ? ['Revenue (INR)'] : []),
     ];
-    const cell = (v: unknown) => `"${String(v ?? '').replace(/"/g, '""')}"`;
-    const rows = filteredShipments.map(s => [
-      s.id,
-      s.shipperName,
-      s.consigneeName,
-      s.polName,
-      s.podName,
-      s.carrierName,
-      [s.vesselName, s.voyageNumber].filter(Boolean).join(' '),
-      s.statusLabel || s.status,
-      s.containers[0]?.containerNumber || '',
-      formatDateStandard(s.etd),
-      formatDateStandard(s.eta),
-      ...(showFinance ? [Number(s.totalRevenueINR || 0).toFixed(2)] : []),
-    ].map(cell));
+    // G4: the import POL is the overseas origin (never Mundra to Mundra); every container on the job is listed; no "undefined" or "NaN"
+    const rows = filteredShipments.map(s => {
+      const route = resolveJobRoute(s);
+      return [
+        s.id,
+        s.shipperName,
+        s.consigneeName,
+        route.isImport && route.originMissing ? '' : route.polName,
+        route.podName,
+        s.carrierName,
+        [s.vesselName, s.voyageNumber].filter(Boolean).join(' '),
+        s.statusLabel || s.status,
+        (s.containers || []).map(c => c.containerNumber).filter(Boolean).join('; '),
+        formatDateStandard(s.etd),
+        formatDateStandard(s.eta),
+        ...(showFinance ? [Number(s.totalRevenueINR || 0).toFixed(2)] : []),
+      ];
+    });
 
-    const csvContent = 'data:text/csv;charset=utf-8,' + [headers.map(cell).join(','), ...rows.map(e => e.join(','))].join('\n');
-    const encodedUri = encodeURI(csvContent);
+    const blob = new Blob([buildCsv(headers, rows)], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
     const link = document.createElement('a');
-    link.setAttribute('href', encodedUri);
+    link.href = url;
     link.setAttribute('download', `Shipments_${formatDateStandard(getSystemDate())}.csv`);
     document.body.appendChild(link);
     link.click();
     document.body.removeChild(link);
+    URL.revokeObjectURL(url);
     showToast('success', 'Export Generated', `Exported ${filteredShipments.length} shipments to CSV`);
   };
 

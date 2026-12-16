@@ -280,12 +280,12 @@ export function vgmCoverage(
 // ─────────────────────────────────────────────────────────────────────────────
 
 /** Prefixes that belong to the MAPS demo company only. */
-export const RESERVED_DEMO_PREFIXES = ['MAPS', 'LANDO'];
+export const RESERVED_DEMO_PREFIXES = ['MAPS', 'MAP', 'LANDO'];
 
 export function isReservedDemoPrefix(prefix?: string | null): boolean {
   const v = String(prefix || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
   // MAPSDO is the DO prefix the app derived from the demo name before a company set its own (Round 11c B6)
-  return RESERVED_DEMO_PREFIXES.includes(v) || v.startsWith('LANDO') || v === 'MAPSDO';
+  return RESERVED_DEMO_PREFIXES.includes(v) || v.startsWith('LANDO') || v === 'MAPSDO' || v === 'MAPDO';
 }
 
 /**

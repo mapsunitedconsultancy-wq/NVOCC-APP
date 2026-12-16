@@ -30,7 +30,7 @@ import { getNow } from '../../lib/time';
 import { useApp } from '../../context/AppContext';
 import { DEFAULT_CARRIER_SEAL_SVG, processImageFile } from '../../utils/imageUtils';
 import { canAccessModule } from '../../utils/rbac';
-import { canChangeCompanySettings } from '../../lib/userAdmin';
+import { roleText, canChangeCompanySettings } from '../../lib/userAdmin';
 
 interface AccountSettingsModalProps {
   isOpen: boolean;
@@ -41,7 +41,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { currentUser, updateCurrentUser, theme, toggleTheme, density, toggleDensity, showToast, companySeal, setCompanySeal, firmDetails, logout, setActiveView } = useApp();
+  const { currentUser, updateCurrentUser, theme, toggleTheme, density, toggleDensity, showToast, companySeal, setCompanySeal, firmDetails, logout, setActiveView, customRoles } = useApp();
 
   const [activeTab, setActiveTab] = useState<'profile' | 'seal' | 'preferences' | 'security' | 'notifications'>('profile');
   // The company HBL seal is a company-level setting: Super Admin only. A person's own login email is changed by a Super Admin.
@@ -137,7 +137,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                   Account Settings & Preferences
                 </h2>
                 <span className="px-2 py-0.5 rounded-full text-[10px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 capitalize">
-                  {currentUser.role.replace('_', ' ')}
+                  {roleText(currentUser.role, customRoles)}
                 </span>
               </div>
               <p className="text-xs text-[#A8A299]">

@@ -26,6 +26,7 @@ export interface WorkspaceSnapshot {
   chargeMaster?: any[];
   customPorts?: any[];
   numberingConfig?: any;
+  customRoles?: any[];
   updatedAt?: string;
 }
 
@@ -239,10 +240,14 @@ export async function allocateDocNumberRpc(
 export async function fetchTenantUsers(tenantKey: string): Promise<any[] | null> {
   if (!isSupabaseConfigured || !supabase || !tenantKey) return null;
   try {
-    const { data, error } = await supabase
+    // D3: the demo company's workspace key is "INMUN1" (a code), but its users rows carry the company's UUID, so filtering on the
+    // key matched nothing and users made through admin-users (RAHUL, Operations Head) never showed. A company key that is not a UUID
+    // is not used as a filter: the database already returns only this company's own rows (row-level security).
+    let query = supabase
       .from('users')
-      .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch')
-      .eq('tenant_id', tenantKey);
+      .select('id, email, name, phone, role, title, department, avatar, status, last_login, tenant_id, branch');
+    if (isUuid(tenantKey)) query = query.eq('tenant_id', tenantKey);
+    const { data, error } = await query;
     if (error || !Array.isArray(data)) return null;
     return data;
   } catch {
