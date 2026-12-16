@@ -27,6 +27,9 @@ export interface SiExtractionResult {
     vesselVoyage: ExtractedFieldProvenance;
     grossWeightKg: ExtractedFieldProvenance<number>;
     bookingRef: ExtractedFieldProvenance;
+    /** Round 11c fix 2 (Part 2.2): GSTIN and IEC fill their own fields and are stripped from the Shipper address. */
+    shipperGstin: ExtractedFieldProvenance;
+    shipperIec: ExtractedFieldProvenance;
   };
   containers: Array<{
     containerNumber: string;
@@ -133,11 +136,35 @@ function statedEquipmentType(text: string): string {
   return m[1] === '45' ? "45'HC" : "40'GP";
 }
 
+/** Round 11c fix 2 (Part 2.2): GSTIN / IEC pulled out of free text so they fill their own fields, not the Shipper address. */
+const GSTIN_PATTERN = /\b(\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z][Z][0-9A-Z])\b/;
+const IEC_PATTERN = /\b(?:IEC(?:\s*(?:CODE|NO|#))?\s*[:\-]?\s*)?(\d{10})\b/i;
+
+function extractIdentifier(raw: string, pat: RegExp, conf = 94): ExtractedFieldProvenance<string> {
+  const m = pat.exec(raw);
+  if (!m) return emptyProv();
+  return { value: m[1].toUpperCase(), sourceSpan: m[0].trim(), confidence: conf, inferred: false };
+}
+
+function stripIdentifiers(v: string): string {
+  let out = v;
+  out = out.replace(/\s*\bgstin?\b\s*[:\-#]?\s*\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z][Z][0-9A-Z]\b/gi, '');
+  out = out.replace(/\s*\bIEC\s*(?:CODE|NO|#)?\s*[:\-]?\s*\d{10}\b/gi, '');
+  out = out.replace(/\s*\b\d{2}[A-Z]{5}\d{4}[A-Z][1-9A-Z][Z][0-9A-Z]\b/g, '');
+  return out.replace(/[,;|\s]+$/, '').trim();
+}
+
 export function extractShippingInstructionFromText(rawContent: string): SiExtractionResult {
   const raw = rawContent || '';
 
   const bookingRef = pickLine(raw, labelRegex('booking\\s*(?:ref|no|#)?|bkg\\s*(?:ref|no)?'), 98);
-  const shipperName = pickLine(raw, labelRegex('shipper|exporter'), 95);
+  const shipperRaw = pickLine(raw, labelRegex('shipper|exporter'), 95);
+  const shipperName: ExtractedFieldProvenance<string> = shipperRaw.value
+    ? { ...shipperRaw, value: stripIdentifiers(shipperRaw.value) || shipperRaw.value }
+    : shipperRaw;
+  // GSTIN / IEC can appear anywhere in the pasted Shipper block; both fill their own fields.
+  const shipperGstin = extractIdentifier(shipperRaw.sourceSpan || raw, GSTIN_PATTERN, 97);
+  const shipperIec = extractIdentifier(shipperRaw.sourceSpan || raw, IEC_PATTERN, 92);
   const consigneeName = pickLine(raw, labelRegex('consignee|buyer'), 95);
   const notifyParty = pickLine(raw, labelRegex('notify(?:\\s*party)?'), 94);
   const pol = pickLine(raw, labelRegex('port\\s*of\\s*loading|loading\\s*port|pol'), 97);
@@ -241,6 +268,8 @@ export function extractShippingInstructionFromText(rawContent: string): SiExtrac
       vesselVoyage,
       grossWeightKg,
       bookingRef,
+      shipperGstin,
+      shipperIec,
     },
     containers,
     weightCapacityCheck: {

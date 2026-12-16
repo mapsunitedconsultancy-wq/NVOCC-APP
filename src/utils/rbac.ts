@@ -96,6 +96,8 @@ const PUBLIC_OR_AUTH_VIEWS = new Set([
   'register',
   'public_tracking',
   'ccontrol_public',
+  // Round 11c fix 2 (Part 2.7): the 404 view is reachable from any role.
+  'not_found',
 ]);
 
 export function canAccessModule(role: UserRole | string | undefined, moduleId: string): boolean {

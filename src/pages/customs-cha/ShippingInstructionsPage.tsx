@@ -66,7 +66,19 @@ export const ShippingInstructionsPage: React.FC = () => {
   const [newMode, setNewMode] = useState<'paste' | 'typed'>('paste');
   const [newShipmentId, setNewShipmentId] = useState('');
   const [typedSi, setTypedSi] = useState<TypedSiInput>(blankTypedSi());
-  const exportBookings = (shipments as any[]).filter(sh => !sh.deleted_at && sh.jobType !== 'Import');
+  // Round 11c fix 2 (Part 2.2): keep one row per booking id (no duplicate entries for different shippers).
+  const exportBookings = (() => {
+    const seen = new Set<string>();
+    const out: any[] = [];
+    for (const sh of shipments as any[]) {
+      if (sh.deleted_at || sh.jobType === 'Import') continue;
+      const key = (sh.id || sh.bookingNo || sh.referenceNo || '').toString().toUpperCase();
+      if (!key || seen.has(key)) continue;
+      seen.add(key);
+      out.push(sh);
+    }
+    return out;
+  })();
 
   // Filtered SIs
   const filteredSis = shippingInstructions.filter(si => {
@@ -369,7 +381,14 @@ export const ShippingInstructionsPage: React.FC = () => {
           <span className="text-2xl font-black text-teal-400 font-mono">
             {shippingInstructions.filter(s => s.status === 'Converted to HBL Draft').length}
           </span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">100% automated parsing</span>
+          {/* Round 11c fix 2 (Part 1.14): show the real parse rate, never a fixed 100% claim. */}
+          <span className="text-[11px] text-[#A8A299] block mt-1">{(() => {
+            const total = shippingInstructions.length;
+            const parsed = shippingInstructions.filter(s => s.status === 'Converted to HBL Draft').length;
+            if (total === 0) return 'No SI records yet';
+            const pct = Math.round((parsed / total) * 100);
+            return `${pct}% parsed to HBL draft`;
+          })()}</span>
         </div>
       </div>
 

@@ -96,16 +96,21 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   // Industry B/L Numbering Preview (B-7)
   // A company with no numbering prefix yet gets an empty number box; it is asked for the prefix when it saves.
   const hasHblPrefix = Boolean((numberingConfig.hblPrefix || '').trim());
-  const [hblNumber, setHblNumber] = useState(() =>
-    !hasHblPrefix ? '' : generateIndustryHblNumber({
+  // Round 11c fix 2 (Part 2.3): the HBL number is built only after a POD is chosen (the industry format needs it).
+  // A blank POD leaves the number empty; it fills in once the POD is set.
+  const [hblNumber, setHblNumber] = useState(() => {
+    if (!hasHblPrefix) return '';
+    const effectivePod = shipment?.fpodCode || shipment?.podCode || '';
+    if (!effectivePod) return '';
+    return generateIndustryHblNumber({
       prefix: numberingConfig.hblPrefix,
-      polCode: shipment?.polCode || demoSample('INMUN', ''),
-      fpodCode: shipment?.fpodCode || shipment?.podCode || demoSample('DEHAM', ''),
+      polCode: shipment?.polCode || '',
+      fpodCode: effectivePod,
       serial: numberingConfig.hblNextSeq,
       serialWidth: numberingConfig.hblSerialWidth,
       mode: numberingConfig.hblFormatMode
-    })
-  );
+    });
+  });
 
   // Step 2: Multi-Container Array (B-1)
   const [hblContainers, setHblContainers] = useState<HblContainerItem[]>(() => {
@@ -237,16 +242,20 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       setFreightAmountUSD(deriveShipmentFreightUSD(selected));
       setFreeDaysQty(selected.freeDaysQty ?? demoSample(14, 0));
       setFreeDaysType(selected.freeDaysType || 'DETENTION_AT_DESTINATION');
-      setHblNumber(
-        !hasHblPrefix ? '' : generateIndustryHblNumber({
+      // Round 11c fix 2 (Part 2.3): build the HBL number only after a POD is chosen.
+      setHblNumber((() => {
+        if (!hasHblPrefix) return '';
+        const effectivePod = selected.fpodCode || selected.podCode || '';
+        if (!effectivePod) return '';
+        return generateIndustryHblNumber({
           prefix: numberingConfig.hblPrefix,
-          polCode: selected.polCode || demoSample('INMUN', ''),
-          fpodCode: selected.fpodCode || selected.podCode || demoSample('DEHAM', ''),
+          polCode: selected.polCode || '',
+          fpodCode: effectivePod,
           serial: numberingConfig.hblNextSeq,
           serialWidth: numberingConfig.hblSerialWidth,
           mode: numberingConfig.hblFormatMode
-        })
-      );
+        });
+      })());
 
       if (selected.containers && selected.containers.length > 0) {
         setHblContainers(

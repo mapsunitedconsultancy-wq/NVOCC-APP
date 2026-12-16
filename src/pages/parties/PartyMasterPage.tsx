@@ -387,7 +387,7 @@ export const PartyMasterPage: React.FC = () => {
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Linked Shipments:</span><span className="text-[#F4EFE6] font-bold">{linkedShipments.length}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Total Billed:</span><span className="text-sky-400 font-bold">{formatINR(Math.round(totalBilledINR))}</span></div>
                     <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Outstanding Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(outstandingINR))}</span></div>
-                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{ratingText(detailParty.rating)}</span></div>
+                    <div className="flex justify-between"><span className="font-sans text-[#A8A299]">Rating:</span><span className="text-amber-400 font-bold">{Number(detailParty.rating) > 0 ? ratingText(detailParty.rating) : 'Not rated'}</span></div>
                   </div>
                 </div>
 
@@ -826,7 +826,7 @@ export const PartyMasterPage: React.FC = () => {
                     <div className="flex items-center gap-2">
                       <div className="flex items-center gap-0.5 text-amber-400">
                         <Star className="w-3.5 h-3.5 fill-current" />
-                        <span className="text-[11px] font-bold">{Number(party.rating) > 0 ? ratingText(party.rating).replace(' / 5', '') : '—'}</span>
+                        <span className="text-[11px] font-bold">{Number(party.rating) > 0 ? ratingText(party.rating).replace(' / 5', '') : 'Not rated'}</span>
                       </div>
 
                       {!party.deleted_at ? (
@@ -889,7 +889,12 @@ export const PartyMasterPage: React.FC = () => {
 
                 <div className="mt-3 pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
                   <span>{linkedShipments.length} Job{linkedShipments.length === 1 ? '' : 's'}</span>
-                  <span>Last: {party.lastTransactionDate}</span>
+                  {/* Round 11c fix 2 (Part 3.5): show last job date or "No jobs yet" (no fake date). */}
+                  <span>
+                    {linkedShipments.length > 0 && party.lastTransactionDate
+                      ? `Last: ${party.lastTransactionDate}`
+                      : 'No jobs yet'}
+                  </span>
                 </div>
               </div>
             );

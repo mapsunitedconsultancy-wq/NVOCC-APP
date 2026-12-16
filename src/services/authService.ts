@@ -797,10 +797,8 @@ export async function loginWithEmailPassword(
       const firm = meta.firm;
       const isOnboardingComplete = Boolean(meta.onboardingCompleted && firm?.legalName && firm?.gstin);
 
-      // Sync user profile to public.users on successful login
-      if (user) {
-        syncUserToDatabase(user, firm).catch(() => {});
-      }
+      // Round 11c fix 2 (Part 1.1): the browser never upserts public.users or public.tenants on login.
+      // The admin-users Edge Function manages user rows; firm identity goes through Settings > Save.
 
       return {
         success: true,

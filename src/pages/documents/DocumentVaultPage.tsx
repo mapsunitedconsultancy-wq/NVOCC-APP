@@ -171,6 +171,15 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
       </div>
 
       {/* Documents Grid */}
+      {/* Round 11c fix 2 (Part 3.6): show a clean empty state when the vault is empty. */}
+      {filteredDocs.length === 0 && (
+        <div className="p-10 rounded-xl bg-[#0F1D33] border border-dashed border-[#26395A] text-center">
+          <p className="text-sm text-[#F4EFE6] font-semibold">No documents yet</p>
+          <p className="text-xs text-[#A8A299] mt-1 font-mono">
+            Upload documents from a shipment or booking to see them here.
+          </p>
+        </div>
+      )}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
         {filteredDocs.map(doc => (
           <div

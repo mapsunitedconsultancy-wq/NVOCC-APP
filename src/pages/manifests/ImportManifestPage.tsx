@@ -753,17 +753,27 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                 <ArrowLeft className="w-4 h-4" />
               </button>
               <div>
-                <div className="flex items-center gap-2">
-                  <h2 className="text-base font-bold text-[#F4EFE6] font-mono">
-                    {selectedIgm.vesselVoyage}
-                  </h2>
-                  <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-teal-950 text-teal-300 border border-teal-800">
-                    {lineIgmShown(selectedIgm.lineIgmNumber) ? `Line IGM: ${lineIgmShown(selectedIgm.lineIgmNumber)} / Item ${selectedIgm.itemNumber}` : 'Line IGM no. not received'}
-                  </span>
-                </div>
-                <p className="text-xs text-[#A8A299]">
-                  Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{etaTextOf(selectedIgm) || 'Not known yet'}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
-                </p>
+                {(() => {
+                  // Round 11c fix 2 (Part 1.9): the title shows vessel + voyage only; ETA has its own field below.
+                  const header = resolveIgmHeader(selectedIgm, { mbls: mbls as any, shipments: shipments as any });
+                  const vesselLabel = [header.vesselName, header.voyageNumber].filter(Boolean).join(' / ');
+                  const etaValue = header.eta || etaTextOf(selectedIgm) || '';
+                  return (
+                    <>
+                      <div className="flex items-center gap-2">
+                        <h2 className="text-base font-bold text-[#F4EFE6] font-mono">
+                          {vesselLabel || selectedIgm.vesselVoyage}
+                        </h2>
+                        <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-teal-950 text-teal-300 border border-teal-800">
+                          {lineIgmShown(selectedIgm.lineIgmNumber) ? `Line IGM: ${lineIgmShown(selectedIgm.lineIgmNumber)} / Item ${selectedIgm.itemNumber}` : 'Line IGM no. not received'}
+                        </span>
+                      </div>
+                      <p className="text-xs text-[#A8A299]">
+                        Agent Origin: <strong className="text-[#F4EFE6]">{selectedIgm.agentOrigin || '—'}</strong> &bull; ETA: <strong className="text-sky-400">{etaValue || 'Not known yet'}</strong> &bull; Live Line Reconciliation: <span className="text-emerald-400 font-bold">{computeRecordMetrics(selectedIgm).matchPercentage}% ({computeRecordMetrics(selectedIgm).matchedCount}/{computeRecordMetrics(selectedIgm).hblCount})</span>
+                      </p>
+                    </>
+                  );
+                })()}
               </div>
             </div>
 

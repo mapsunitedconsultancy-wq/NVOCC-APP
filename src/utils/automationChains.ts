@@ -55,21 +55,26 @@ export interface AutomationResult {
 export function executeShipmentCreationChain(
   shipment: Shipment,
   parties: Party[],
-  user: string = 'Company Owner'
+  user: string = 'Company Owner',
+  numbering?: { prefix?: string; hblPrefix?: string }
 ): AutomationResult {
   const now = getSystemDate();
   const timestamp = formatSystemTimestamp(now);
   const actions: string[] = [];
+  // Round 11c fix 2 (Part 2.9): use the company's numbering prefix instead of the MAPS fallback.
+  const jobPrefix = (numbering?.prefix || '').trim() || shipment.id.split('-')[0] || 'JOB';
+  const hblPrefix = (numbering?.hblPrefix || `${jobPrefix}-HBL`).trim();
 
   actions.push(`1. Shipment ID ${shipment.id} locked with Indian FY 2024-25 sequencing`);
 
   // 1. Auto-create Draft HBL
-  const hblNumber = `MAPS-HBL-${shipment.id.replace('MAPS-', '')}-01`;
+  const idTail = shipment.id.replace(`${jobPrefix}-`, '');
+  const hblNumber = `${hblPrefix}-${idTail}-01`;
   const draftHbl: HBL = {
     id: hblNumber,
     hblNumber,
     shipmentId: shipment.id,
-    mblNumber: shipment.mblNo || `MEDU${Math.floor(1000000 + Math.random() * 9000000)}`,
+    mblNumber: shipment.mblNo || '',
     shipperName: shipment.shipperName,
     shipperAddress: shipment.shipperAddress,
     consigneeText: `TO ORDER OF ${shipment.consigneeName.toUpperCase()}`,
@@ -112,7 +117,8 @@ export function executeShipmentCreationChain(
   // 2. Auto-create Draft Invoice
   const fy = getCurrentFinancialYear();
   const sysNow = getSystemDate();
-  const invoiceNumber = `MAPS/${fy}/INV/${Math.floor(200 + Math.random() * 800)}`;
+  // Round 11c fix 2 (Part 2.9): use the company's prefix for the invoice number.
+  const invoiceNumber = `${jobPrefix}/${fy}/INV/${Math.floor(200 + Math.random() * 800)}`;
   const gstResult = calculateGST(
     shipment.totalRevenueINR,
     '24', // Gujarat origin (Gandhidham)
@@ -317,10 +323,13 @@ export function executeHblIssueChain(
 export function executeInvoiceCreationFromShipment(
   shipment: Shipment,
   user: string = 'Company Owner',
-  allocatedInvoiceNumber?: string
+  allocatedInvoiceNumber?: string,
+  numbering?: { prefix?: string }
 ): { invoice: Invoice; actions: string[] } {
   const now = getSystemDate();
-  const invoiceNumber = allocatedInvoiceNumber || `MAPS/${getCurrentFinancialYear(now)}/0001`;
+  // Round 11c fix 2 (Part 2.9): use the company's prefix for the invoice number fallback.
+  const fallbackPrefix = (numbering?.prefix || '').trim() || shipment.id.split('-')[0] || 'JOB';
+  const invoiceNumber = allocatedInvoiceNumber || `${fallbackPrefix}/${getCurrentFinancialYear(now)}/0001`;
 
   const isIntrastate = shipment.shipperGstin?.startsWith('24');
   const isExport = shipment.jobType === 'Export';

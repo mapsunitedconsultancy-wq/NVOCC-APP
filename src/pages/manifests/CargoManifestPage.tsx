@@ -2,6 +2,7 @@ import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildCargoManifestRows, cargoBlockSectionStatus, validateCargoManifestExport } from '../../utils/sailingGenerators';
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
+import { tdrVoyages } from '../../lib/tdrView';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { buildCargoManifestXlsxSpec } from '../../utils/sailingGenerators';
 import { downloadXlsx } from '../../utils/xlsxExporter';
@@ -37,7 +38,10 @@ export const CargoManifestPage: React.FC = () => {
     showToast
   } = useApp();
 
-  const activeSailing = sailings.find(s => s.id === selectedSailingId) || sailings[0];
+  // Round 11c fix 2 (Part 1.8): the Cargo Manifest's voyage picker uses the same list as TDR — Sailing Hub sailings
+  // plus every (vessel, voyage) pair that only appears on a job or HBL. This way an older job's voyage is not missed.
+  const voyages = useMemo(() => tdrVoyages(sailings, shipments as any, hbls as any), [sailings, shipments, hbls]);
+  const activeSailing = voyages.find(s => s.id === selectedSailingId) || voyages[0];
 
   // Manual Cargo Description overrides keyed by `${hblNumber}::${containerNumber}`
   const [overrides, setOverrides] = useState<Record<string, string>>({});
@@ -230,7 +234,8 @@ export const CargoManifestPage: React.FC = () => {
             onChange={e => setSelectedSailingId(e.target.value)}
             className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs font-mono font-bold text-[#F4EFE6]"
           >
-            {sailings.map(s => (
+            {voyages.length === 0 && <option value="">No voyages yet</option>}
+            {voyages.map(s => (
               <option key={s.id} value={s.id}>{s.vesselName} - {s.voyageNo} ({s.polCode})</option>
             ))}
           </select>

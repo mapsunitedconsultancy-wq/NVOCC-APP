@@ -1029,31 +1029,50 @@ export const PrintModal: React.FC = () => {
         </div>
 
         {/* Blocking Gate when Firm Identity is Incomplete (TS1) */}
+        {/* Round 11c fix 2 (Part 1.16): the block message is a clear checklist with links to the two settings pages. */}
         {isPrintBlocked ? (
           <div className="p-8 text-center space-y-4 bg-[#0A1628]">
             <div className="w-14 h-14 mx-auto rounded-full bg-rose-950/60 border border-rose-700 flex items-center justify-center text-rose-300">
               <AlertTriangle className="w-7 h-7" />
             </div>
-            <h3 className="text-lg font-bold text-[#F4EFE6]">Complete Firm Identity in Settings first</h3>
+            <h3 className="text-lg font-bold text-[#F4EFE6]">A few things to finish before this document can print</h3>
             <p className="text-xs text-[#A8A299] max-w-md mx-auto">
-              Customer-facing documents ({type}) cannot be printed or exported until your tenant firm profile, tax GSTIN, registered office address, and primary bank account are saved.
+              Customer-facing documents ({type}) need a company-domain email and a primary bank account on file. Fill in these fields and the document will print at once.
             </p>
-            <div className="max-w-sm mx-auto bg-[#0F1D33] border border-rose-800/60 rounded-xl p-3 text-left text-xs space-y-1">
-              <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Missing Required Tenant Fields:</div>
-              {missingFirmFields.map(f => (
-                <div key={f} className="text-[#F4EFE6] font-mono">• {f}</div>
-              ))}
+            <div className="max-w-sm mx-auto bg-[#0F1D33] border border-rose-800/60 rounded-xl p-3 text-left text-xs space-y-2">
+              <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Checklist:</div>
+              {missingFirmFields.map(f => {
+                const isBank = /bank|ifsc|account/i.test(f);
+                return (
+                  <div key={f} className="flex items-start justify-between gap-2">
+                    <span className="text-[#F4EFE6] font-mono">☐ {f}</span>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActivePrintDoc(null);
+                        setActiveView('settings');
+                      }}
+                      className="text-[10px] text-[#E88B2A] underline hover:text-[#F4EFE6]"
+                      title={isBank ? 'Open Settings > Bank Accounts' : 'Open Settings > Firm Identity'}
+                    >
+                      {isBank ? 'Open Bank Accounts' : 'Open Firm Identity'}
+                    </button>
+                  </div>
+                );
+              })}
             </div>
-            <button
-              type="button"
-              onClick={() => {
-                setActivePrintDoc(null);
-                setActiveView('settings');
-              }}
-              className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
-            >
-              Open Tenant Firm Settings
-            </button>
+            <div className="flex items-center justify-center gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  setActivePrintDoc(null);
+                  setActiveView('settings');
+                }}
+                className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs"
+              >
+                Open Settings
+              </button>
+            </div>
           </div>
         ) : (
         <>

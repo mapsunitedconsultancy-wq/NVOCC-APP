@@ -4,6 +4,7 @@ import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-rea
 import { StatusPill } from '../../components/common/StatusPill';
 import { deriveTrackingStatus, formatEtaDisplay } from '../../lib/time';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
+import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -152,16 +153,24 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
 
           {/* Route Display */}
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 p-4 rounded-xl bg-[#16263F] border border-[#26395A]">
+            {(() => {
+              const route = resolveJobRoute(shipment as any);
+              return (
+                <>
             <div>
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Loading</span>
-              <p className="text-base font-bold text-[#F4EFE6] mt-0.5">{getPortDisplayName(shipment.polName, shipment.polCode)}</p>
+              {route.isImport && route.originMissing ? (
+                <p className="text-base font-bold text-rose-400 mt-0.5">{ORIGIN_MISSING_LABEL}</p>
+              ) : (
+                <p className="text-base font-bold text-[#F4EFE6] mt-0.5">{getPortDisplayName(route.polName, route.polCode)}</p>
+              )}
               <p className="text-xs text-[#A8A299]">
                 {shipment.atd ? `Sailed (ATD): ${shipment.atd}` : `Scheduled ETD: ${shipment.etd || '—'}`}
               </p>
             </div>
             <div>
               <span className="text-[10px] uppercase font-bold text-[#6E6A64]">Port of Discharge</span>
-              <p className="text-base font-bold text-sky-400 mt-0.5">{getPortDisplayName(shipment.podName, shipment.podCode)}</p>
+              <p className="text-base font-bold text-sky-400 mt-0.5">{getPortDisplayName(route.podName, route.podCode)}</p>
               {(shipment.fpodName || shipment.placeOfDelivery) && (
                 <p className="text-[11px] text-emerald-400 font-semibold mt-0.5">
                   FPOD: {sanitizePortText(shipment.fpodName || shipment.placeOfDelivery)}
@@ -176,6 +185,9 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
                 );
               })()}
             </div>
+                </>
+              );
+            })()}
           </div>
 
           {/* Vessel Badge */}

@@ -196,8 +196,18 @@ export const TdrPage: React.FC = () => {
               <span className="col-span-10 font-bold text-[#E88B2A]">{activeSailing.vesselName} -{activeSailing.voyageNo}</span>
             </div>
             <div className="grid grid-cols-12">
-              <span className="col-span-2 font-bold text-[#A8A299]">A3 SAILED</span>
-              <span className="col-span-10 font-bold text-emerald-400">{tdrDateText(activeSailing.atd || activeSailing.etd) || 'Not set'}</span>
+              {(() => {
+                // Round 11c fix 2 (Part 1.14): the header reads "SAILED" only when the voyage really did; before that it says SCHEDULED.
+                const hasRealSail = Boolean(activeSailing.atd);
+                const label = hasRealSail ? 'A3 SAILED' : 'A3 SCHEDULED';
+                const value = tdrDateText(activeSailing.atd || activeSailing.etd) || 'Not set';
+                return (
+                  <>
+                    <span className="col-span-2 font-bold text-[#A8A299]">{label}</span>
+                    <span className={`col-span-10 font-bold ${hasRealSail ? 'text-emerald-400' : 'text-amber-300'}`}>{value}</span>
+                  </>
+                );
+              })()}
             </div>
           </div>
 

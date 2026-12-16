@@ -68,6 +68,7 @@ import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } f
 import {
   allocateDocNumberRpc,
   fetchAuditEvents,
+  fetchTenantUsers,
   insertAuditEvents,
   loadWorkspaceState,
   saveWorkspaceStateChecked,
@@ -87,6 +88,9 @@ import {
   workspaceSignature,
   STALE_SAVE_MESSAGE,
   STALE_SAVE_TITLE,
+  listDropGuard,
+  droppedListSaveMessage,
+  DROPPED_LIST_SAVE_TITLE,
   type AuditEventRow,
 } from '../lib/workspaceSync';
 import {
@@ -174,7 +178,7 @@ import {
   ensureFreshSupabaseSession,
   INTENDED_ROUTE_STORAGE_KEY
 } from '../services/supabase';
-import { formatSupabaseUser, signOutUser, isRegistrationComplete, syncUserToDatabase, loadTrustedAuthUser } from '../services/authService';
+import { formatSupabaseUser, signOutUser, isRegistrationComplete, loadTrustedAuthUser } from '../services/authService';
 import {
   canManageUsers, canRequestNewUser, validateNewUserForm, buildAdminCreatePayload, buildRosterUser,
   buildUserRequestApproval, userRequestToForm, canChangeRole, canDeactivateUser, validatePassword,
@@ -667,7 +671,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [auditLogs]);
 
   const formatAuditDiff = (prevObj: Record<string, any> | undefined, updates: Record<string, any>) => {
-    const keys = Object.keys(updates).filter(k => k !== 'firmUpdatedAt' && updates[k] !== undefined);
+    // Round 11c fix 2 (Part 2.1): only fields that actually changed appear in the audit row (party updates no longer
+    // list fields that were sent but not altered).
+    const keys = Object.keys(updates).filter(k => {
+      if (k === 'firmUpdatedAt') return false;
+      if (updates[k] === undefined) return false;
+      const before = prevObj ? prevObj[k] : undefined;
+      return JSON.stringify(before) !== JSON.stringify(updates[k]);
+    });
     const oldParts: string[] = [];
     const newParts: string[] = [];
     const summarize = (val: any): string => {
@@ -725,6 +736,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Round 11c: load / save of the company workspace. The functions are filled in further down, once all the lists exist.
   const loadLatestWorkspaceRef = useRef<(reason: 'load' | 'stale') => Promise<boolean>>(async () => false);
   const loadAuditLogRef = useRef<() => Promise<void>>(async () => {});
+  const loadRosterRef = useRef<() => Promise<void>>(async () => {});
 
   // Round 11c: the audit log has its own insert-only table (tenant_audit_events). Rows that could not be stored yet
   // (offline, session expired) wait in this browser's retry list and are sent again; they are never dropped.
@@ -1561,7 +1573,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch {}
         applyFirmAndBrandingFromAuthUser(session.user);
         if (reconcileWorkspaceOwner(session.user)) return;
-        syncUserToDatabase(session.user, firmDetailsRef.current || session.user.user_metadata?.firm).catch(() => {});
+        // Round 11c fix 2 (Part 1.1): never upsert the users / tenants rows from the browser on page load.
+        // Only the admin-users Edge Function creates or changes company user rows; firm identity is saved by
+        // saveFirmIdentityToSupabase when the person clicks Save in Settings > Firm Identity.
       }
     };
 
@@ -1603,6 +1617,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           // Load the latest saved company workspace (and its version) and the audit log. Nothing is written here.
           loadLatestWorkspaceRef.current('load').catch(() => {});
           loadAuditLogRef.current().catch(() => {});
+          // Round 11c fix 2 (Part 1.2): Users & Roles is read from public.users for this company (not the local snapshot).
+          loadRosterRef.current().catch(() => {});
         } else {
           clearAuthenticatedSession();
         }
@@ -2251,6 +2267,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Confirmation Needed', 'Type WIPE (or your company name) to confirm. Nothing was deleted.');
       return;
     }
+    // The dropped-list guard (Part 1.3) would refuse this save otherwise.
+    syncTrackerRef.current.allowNextDrop = true;
     setShipments([]);
     setHbls([]);
     setMbls([]);
@@ -3021,7 +3039,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const existing = parties.find(p => p.id === id);
     const diff = formatAuditDiff(existing as any, updates as any);
     setParties(prev => prev.map(p => p.id === id ? { ...p, ...updates } : p));
-    addAuditLog('Updated Party', 'CRM', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    // Round 11c fix 2 (Part 2.1): skip the audit row when nothing actually changed.
+    if (diff.keys.length > 0) {
+      addAuditLog('Updated Party', 'CRM', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+    }
     showToast('info', `Party Updated`, 'Record updated successfully.');
   };
 
@@ -3426,8 +3447,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         : undefined,
     };
     const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
+    // Round 11c fix 2 (Part 2.2): auto-link the SI to an existing booking when the text names a job / booking number.
+    let matchedShipmentId = si.matchedShipmentId;
+    if (!matchedShipmentId) {
+      const bookingRef = String(report.fields.bookingRef?.value || '').trim().toUpperCase();
+      const candidates = (shipments || []).filter((sh: any) => !sh.deleted_at && sh.jobType !== 'Import');
+      if (bookingRef) {
+        const byRef = candidates.find((sh: any) =>
+          String(sh.id || '').toUpperCase() === bookingRef ||
+          String(sh.bookingNo || '').toUpperCase() === bookingRef ||
+          String(sh.referenceNo || '').toUpperCase() === bookingRef
+        );
+        if (byRef) matchedShipmentId = byRef.id;
+      }
+      if (!matchedShipmentId) {
+        // Fall back to any job id that appears literally inside the pasted text.
+        const upper = String(si.rawContent || '').toUpperCase();
+        const byText = candidates.find((sh: any) => {
+          const id = String(sh.id || '').toUpperCase();
+          return id.length >= 5 && upper.includes(id);
+        });
+        if (byText) matchedShipmentId = byText.id;
+      }
+    }
     return {
       ...si,
+      matchedShipmentId,
       status: populatedFields >= 3 ? 'Parsed' : si.status,
       parsingConfidence: report.overallConfidence,
       parsedData,
@@ -3745,12 +3790,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (blockBadContainers(item, 'Dangerous goods')) return;
     setDgShipments(prev => [item, ...prev]);
     const unLabel = item.unNumber.toUpperCase().startsWith('UN') ? item.unNumber.toUpperCase() : `UN${item.unNumber}`;
+    // Round 11c fix 2 (Part 2.1): record DG declaration create event in the audit log.
+    addAuditLog('Created DG Declaration', 'Dangerous Goods', item.id || unLabel, `Added DG ${unLabel} (${item.properShippingName || ''}) for HBL ${item.hblNumber || '—'}`);
     showToast('warning', 'Dangerous Goods Manifested', `${unLabel} (${item.properShippingName}) recorded.`);
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
     if (blockBadContainers(updates, 'Dangerous goods')) return;
+    const before = dgShipments.find(d => d.id === id);
     setDgShipments(prev => prev.map(d => d.id === id ? { ...d, ...updates } : d));
+    // Round 11c fix 2 (Part 2.1): record DG update event with the changed fields.
+    if (before) {
+      const diff = formatAuditDiff(before as any, updates as any);
+      if (diff.keys.length > 0) {
+        addAuditLog('Updated DG Declaration', 'Dangerous Goods', id, `Updated ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+      }
+    }
   };
 
   const [approvalRequests, setApprovalRequests] = useState<ApprovalRequest[]>(() => {
@@ -4735,9 +4790,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch {}
       }
     }
-    syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null);
+    const basePayload = res.status === 'ok' ? buildWorkspacePayload(res.snapshot as any) : {};
+    syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null, undefined, basePayload);
     setWorkspaceEpoch(e => e + 1); // after React has applied the data, the effect below takes it as the starting point
     return true;
+  };
+
+  loadRosterRef.current = async () => {
+    const owner = OWNER_AT_MOUNT;
+    const rows = await fetchTenantUsers(owner);
+    if (!rows || getStoredWorkspaceOwner() !== owner) return;
+    // Build the Users & Roles view strictly from public.users. Rows missing from the local snapshot (Operations Head,
+    // RAHUL, etc.) reappear. A row with a non-UUID id has no login; the UI shows "Create login" on it (Part 1.2).
+    const normalizeRole = (r: string | null | undefined): UserRole => {
+      if (r === 'super_admin' || r === 'operations' || r === 'finance' || r === 'sales' || r === 'customer') return r;
+      return 'operations';
+    };
+    const remote: User[] = rows.map((r: any) => ({
+      id: r.id || '',
+      name: r.name || (r.email || '').split('@')[0] || 'Team Member',
+      email: (r.email || '').toLowerCase(),
+      phone: r.phone || '',
+      role: normalizeRole(r.role),
+      avatar: r.avatar || (r.name || '').split(/\s+/).map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'TM',
+      title: r.title || '',
+      department: r.department || '',
+      branch: r.branch || '',
+      status: r.status === 'inactive' ? 'inactive' : 'active',
+      lastLogin: r.last_login || '',
+    }) as User);
+    setUsers(prev => {
+      const byEmail = new Map<string, User>();
+      for (const u of remote) if (u.email) byEmail.set(u.email, u);
+      for (const u of prev) {
+        if (!u.email || byEmail.has(u.email)) continue;
+        // Keep local rows that are not in the database yet (pending, offline-created)
+        byEmail.set(u.email, u);
+      }
+      return [...byEmail.values()];
+    });
   };
 
   loadAuditLogRef.current = async () => {
@@ -4793,11 +4884,66 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
       if (tracker.decide(sig) !== 'save') return;
+      // Round 11c fix 2 (Part 1.3): refuse a save that would empty a non-empty list, unless the person deleted each
+      // item in this session, or explicit paths flagged this save as an intentional wipe (Wipe Sample Demo Data).
+      if (!tracker.allowNextDrop) {
+        const dropped = listDropGuard(tracker.lastKnownPayload, payload as any, tracker.intentionalDeletes);
+        if (dropped.length > 0) {
+          try {
+            const refusedEvent: AuditEventRow = {
+              tenant_id: OWNER_AT_MOUNT,
+              event_id: newAuditEventId(),
+              occurred_at: new Date().toISOString(),
+              ts_label: formatSystemTimestamp(new Date().toISOString()),
+              user_name: currentUser?.name || 'System',
+              user_id: currentUser?.id || null,
+              user_role: currentUser?.role || null,
+              action: 'Save refused: would drop lists',
+              module: 'Data Safety',
+              entity_id: dropped.join(','),
+              details: `Save refused to protect ${dropped.join(', ')}. Baseline had items, candidate had none.`,
+              old_value: null,
+              new_value: JSON.stringify({ droppedKeys: dropped, refusedPayloadSummary: Object.fromEntries(dropped.map(k => [k, (payload as any)[k]])) }).slice(0, 5000),
+              source: 'guard',
+            };
+            auditPendingRef.current = enqueueAuditRows(auditPendingRef.current, [refusedEvent]);
+            savePendingAudit();
+            setAuditLogs(prev => mergeAuditRows(prev, [auditRowToItem(refusedEvent, iso => formatSystemTimestamp(iso))]));
+            flushPendingAudit().catch(() => {});
+          } catch {}
+          showToast('error', DROPPED_LIST_SAVE_TITLE, droppedListSaveMessage(dropped));
+          const ok = await loadLatestWorkspaceRef.current('stale');
+          if (!ok) return;
+          return;
+        }
+      }
       const res = await saveWorkspaceStateChecked(OWNER_AT_MOUNT, payload as WorkspaceSnapshot, tracker.baseVersion);
       if (res.ok) {
-        tracker.markSaved(res.version, sig);
+        tracker.markSaved(res.version, sig, payload as any);
       } else if (res.reason === 'stale') {
-        // Someone else saved first. Nothing was overwritten. Show their latest data and ask for a re-check.
+        // Round 11c fix 2 (Part 1.4): a refused save is logged as "refused", not as a successful save.
+        try {
+          const refusedEvent: AuditEventRow = {
+            tenant_id: OWNER_AT_MOUNT,
+            event_id: newAuditEventId(),
+            occurred_at: new Date().toISOString(),
+            ts_label: formatSystemTimestamp(new Date().toISOString()),
+            user_name: currentUser?.name || 'System',
+            user_id: currentUser?.id || null,
+            user_role: currentUser?.role || null,
+            action: 'Save refused: older copy',
+            module: 'Data Safety',
+            entity_id: null,
+            details: 'Save refused by server because this copy was based on an older version. Latest data reloaded.',
+            old_value: null,
+            new_value: null,
+            source: 'guard',
+          };
+          auditPendingRef.current = enqueueAuditRows(auditPendingRef.current, [refusedEvent]);
+          savePendingAudit();
+          setAuditLogs(prev => mergeAuditRows(prev, [auditRowToItem(refusedEvent, iso => formatSystemTimestamp(iso))]));
+          flushPendingAudit().catch(() => {});
+        } catch {}
         const ok = await loadLatestWorkspaceRef.current('stale');
         if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
       }

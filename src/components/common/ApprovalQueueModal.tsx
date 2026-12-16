@@ -24,7 +24,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { approvalRequests, decideApprovalRequest, approveUserRequest, rejectUserRequest, currentUser, showToast } = useApp();
+  const { approvalRequests, decideApprovalRequest, approveUserRequest, rejectUserRequest, vendorBills, updateVendorBill, currentUser, showToast, setActiveView } = useApp();
 
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [userPw, setUserPw] = useState<Record<string, string>>({});
@@ -127,6 +127,75 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
 
         {/* Requests List */}
         <div className="p-4 sm:p-5 overflow-y-auto space-y-3 flex-1 text-xs">
+          {/* Round 11c fix 2 (Part 2.4): vendor bills awaiting approval surface here so
+              Finance / Super Admin can act on them from the same queue. */}
+          {(() => {
+            const canActOnBill = currentUser.role === 'super_admin' || currentUser.role === 'finance';
+            const pendingBills = (vendorBills || []).filter(b => b.status === 'Pending Approval');
+            if (pendingBills.length === 0) return null;
+            return (
+              <div className="rounded-xl border border-amber-800/40 bg-amber-950/20 p-3 space-y-2">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-xs font-bold text-amber-300 uppercase tracking-wider flex items-center gap-2">
+                    <DollarSign className="w-4 h-4" />
+                    Vendor Bills Pending Approval ({pendingBills.length})
+                  </h3>
+                  <span className="text-[10px] text-amber-300/70 font-mono">Requires FINANCE / SUPER ADMIN</span>
+                </div>
+                <div className="space-y-2">
+                  {pendingBills.map(b => (
+                    <div key={b.id} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-2">
+                          <span className="font-bold text-[#E88B2A] font-mono text-xs truncate">{b.billNumber}</span>
+                          <span className="text-[10px] text-[#A8A299] font-mono">{b.costCategory}</span>
+                        </div>
+                        <div className="text-[11px] text-[#F4EFE6] truncate">
+                          {b.vendorName} · {b.shipmentId || '—'}
+                        </div>
+                        <div className="text-[10px] text-[#A8A299] font-mono">
+                          ₹{(b.totalAmountINR || 0).toLocaleString('en-IN')}
+                        </div>
+                      </div>
+                      {canActOnBill ? (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateVendorBill(b.id, { status: 'Approved' });
+                              showToast('success', `Bill ${b.billNumber} Approved`, `${b.vendorName} · ₹${(b.totalAmountINR || 0).toLocaleString('en-IN')}`);
+                            }}
+                            className="px-2.5 py-1 rounded text-[11px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white"
+                          >
+                            Approve
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              updateVendorBill(b.id, { status: 'Disputed' });
+                              showToast('info', `Bill ${b.billNumber} Flagged`, 'Marked Disputed; follow up with the vendor.');
+                            }}
+                            className="px-2.5 py-1 rounded text-[11px] font-bold bg-rose-800 hover:bg-rose-700 text-white"
+                          >
+                            Dispute
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => { setActiveView('payables'); onClose(); }}
+                            className="px-2.5 py-1 rounded text-[11px] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A]"
+                          >
+                            Open
+                          </button>
+                        </div>
+                      ) : (
+                        <span className="text-[10px] text-[#A8A299] shrink-0">Waiting on Finance</span>
+                      )}
+                    </div>
+                  ))}
+                </div>
+              </div>
+            );
+          })()}
           {relevantRequests.map(req => (
             <div
               key={req.id}
@@ -242,7 +311,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
             </div>
           ))}
 
-          {relevantRequests.length === 0 && (
+          {relevantRequests.length === 0 && (vendorBills || []).filter(b => b.status === 'Pending Approval').length === 0 && (
             <div className="p-8 text-center text-[#A8A299]">
               No approval requests pending in your queue.
             </div>

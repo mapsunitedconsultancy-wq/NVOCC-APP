@@ -744,7 +744,11 @@ export const DangerousGoodsPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   <option value="">-- Optional: Pick Booking HBL --</option>
-                  {hbls.map(h => (
+                  {/* Round 11c fix 2 (Part 1.7): DG declarations are an export flow; list only HBLs linked to export jobs. */}
+                  {hbls.filter(h => {
+                    const linkedJob = shipments.find(s => s.id === h.shipmentId || s.hblNo === h.hblNumber);
+                    return !linkedJob || linkedJob.jobType !== 'Import';
+                  }).map(h => (
                     <option key={h.id} value={h.hblNumber}>
                       {h.hblNumber} — {h.shipperName}
                     </option>

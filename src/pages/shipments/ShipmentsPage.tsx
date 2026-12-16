@@ -9,6 +9,8 @@ import { shipmentDeleteBlockReason } from '../../lib/shipmentDelete';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { getToday, getVoyageDateFlags } from '../../lib/time';
+import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
+import { formatDateStandard } from '../../utils/systemClock';
 import {
   Ship,
   Plus,
@@ -388,7 +390,13 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         {shipment.consigneeName} ({shipment.consigneeCountry})
                       </td>
                       <td className="p-3 font-sans text-slate-300">
-                        {shipment.polCode} → <span className="text-sky-400 font-bold">{shipment.podCode}</span>
+                        {(() => {
+                          const route = resolveJobRoute(shipment as any);
+                          const polDisplay = route.isImport && route.originMissing
+                            ? <span className="text-rose-400 font-semibold">{ORIGIN_MISSING_LABEL}</span>
+                            : <>{route.polCode || route.polName || '—'}</>;
+                          return <>{polDisplay} → <span className="text-sky-400 font-bold">{route.podCode || route.podName || '—'}</span></>;
+                        })()}
                       </td>
                       <td className="p-3 text-[#F4EFE6]">
                         {shipment.containers[0]?.containerNumber || 'TBD'}
@@ -403,9 +411,10 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         </span>
                       </td>
                       <td className="p-3 text-zinc-300">
-                        {shipment.etd.split(' ')[0]} {shipment.etd.split(' ')[1]}
+                        {/* Round 11c fix 2 (Part 3.1): render ETD/ETA as DD-MMM-YYYY consistently. */}
+                        {formatDateStandard(shipment.etd) || '—'}
                         <span className="text-[10px] text-sky-400 block font-mono">
-                          ETA {shipment.eta.split(' ')[0]} {shipment.eta.split(' ')[1]}
+                          ETA {formatDateStandard(shipment.eta) || '—'}
                         </span>
                       </td>
                       <td className="p-3 font-sans text-zinc-400 text-[11px]">
@@ -490,7 +499,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       
                       <div className="mt-2 pt-1.5 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
                         <span>{s.containers[0]?.equipmentType || "40'HC"}</span>
-                        <span>ETA: {s.eta.split(' ')[0]} {s.eta.split(' ')[1]}</span>
+                        <span>ETA: {formatDateStandard(s.eta) || '—'}</span>
                       </div>
                     </div>
                   ))}
