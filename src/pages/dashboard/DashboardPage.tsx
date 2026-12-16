@@ -493,14 +493,14 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
       {/* 2. Today's Priority: built only from real records (cut-offs within 48h, EGM due, overdue invoices) */}
       <div data-todays-priority className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-2.5 sm:px-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
-        <div className="flex flex-wrap items-center gap-2 min-w-0">
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
           <div className="flex items-center gap-1.5 px-2 py-0.5 rounded-md bg-amber-500/20 text-[#E88B2A] font-bold text-[11px] uppercase tracking-wider shrink-0 border border-amber-500/40">
             <AlertCircle className="w-3.5 h-3.5 shrink-0" />
             <span>Today's Priority</span>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0">
+        <div className="flex flex-wrap items-center gap-2 text-[11px] min-w-0 flex-1 lg:justify-end">
           {todaysPriority.length === 0 && (
             <span data-priority-empty className="text-[#A8A299] px-2.5 py-1">Nothing urgent today</span>
           )}
@@ -547,10 +547,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           onClick={() => { if (canAccessModule(currentUser.role, 'container_control')) setActiveView('container_control'); }}
           className="bg-[#0F1D33] border border-teal-800/60 rounded-xl p-3 hover:border-teal-400 transition-all cursor-pointer group shadow-sm bg-gradient-to-br from-[#0F1D33] to-teal-950/25 min-w-0"
         >
-          <div className="flex items-center justify-between gap-1 text-teal-300">
-            <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 min-w-0 truncate">
+          <div className="flex flex-wrap items-center justify-between gap-x-1 gap-y-0.5 text-teal-300">
+            <span className="text-[10px] font-bold uppercase tracking-wider flex items-center gap-1 whitespace-nowrap">
               <Boxes className="w-3.5 h-3.5 text-teal-400 shrink-0" />
-              <span className="truncate">Container Control</span>
+              <span>Container Control</span>
             </span>
             <span className="text-[9px] px-1 py-0.2 rounded font-extrabold uppercase bg-teal-950 text-teal-300 border border-teal-800 shrink-0">
               LIVE
@@ -1114,8 +1114,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 uppercase">
                         {alert.type}
                       </span>
-                      <span className="font-mono text-rose-400 font-bold text-[10px] whitespace-nowrap">
-                        Expires {alert.expiry}
+                      <span className="font-mono text-rose-400 font-bold text-[10px]">
+                        {/^Expired/.test(alert.expiry) ? alert.expiry : `Expires ${alert.expiry}`}
                       </span>
                     </div>
                     <h4 className="font-semibold text-[#F4EFE6] text-[11px] break-words">{alert.title}</h4>
@@ -1258,7 +1258,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             {topLanes.slice(0, 4).map((l, i) => (
               <div key={i} className="p-2 rounded bg-[#16263F] border border-[#1C2D4A] flex items-center justify-between gap-2">
                 <div className="min-w-0 flex-1">
-                  <p className="font-semibold text-[#F4EFE6] text-[11px] truncate">{l.lane}</p>
+                  <p className="font-semibold text-[#F4EFE6] text-[11px] break-words" title={l.lane}>{l.lane}</p>
                   <p className="text-[10px] text-[#A8A299]">{l.teu} TEU this month</p>
                 </div>
                 <span className="font-mono text-emerald-400 font-bold text-[10px] shrink-0">{l.trend}</span>

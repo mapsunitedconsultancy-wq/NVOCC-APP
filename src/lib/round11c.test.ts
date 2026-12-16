@@ -1119,6 +1119,8 @@ test('E: the dashboard page has independent columns, one date format and no fake
   assert.match(page, /No data yet/);
   assert.match(page, /formatDashDate/);
   assert.doesNotMatch(page, /Real-time AIS|banking desk|Shipper Score|APSEZ \/ MICT|Renewal Queued/);
+  // an expired LC reads "Expired 36d ago", never "Expires Expired 36d ago"
+  assert.match(page, /\/\^Expired\/\.test\(alert\.expiry\)/);
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
