@@ -12,7 +12,9 @@ import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbo
 import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
-import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin } from '../../lib/userAdmin';
+import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, canDeleteUserBy, canDeactivateUserBy, roleDisplayName } from '../../lib/userAdmin';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { RolesPanel } from './RolesPanel';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
 import { stripDoSuffix, validateCompanyPrefix } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
@@ -64,6 +66,8 @@ export const SettingsPage: React.FC = () => {
     changeUserRole,
     changeUserBranch,
     setUserActive,
+    customRoles,
+    deleteUser,
     requestNewUser,
     approveUserRequest,
     rejectUserRequest,
@@ -185,6 +189,10 @@ export const SettingsPage: React.FC = () => {
       if (res.password) setRevealPw({ email: target?.email || '', password: res.password, heading: noLogin ? 'Login Created' : 'Password Reset' });
     }
   };
+
+  // D2: Deactivate / Delete ask for a confirmation in the app's own dialog first.
+  const [userAction, setUserAction] = useState<{ kind: 'deactivate' | 'delete'; userId: string } | null>(null);
+  const actionTarget = userAction ? users.find(u => u.id === userAction.userId) : undefined;
 
   // Super Admin: change a user's login email (through the admin-users Edge Function; never from My Profile)
   const [emailDraft, setEmailDraft] = useState<Record<string, string>>({});
@@ -1575,6 +1583,7 @@ export const SettingsPage: React.FC = () => {
                 <option value="sales">Sales</option>
                 <option value="customer">Customer</option>
                 <option value="super_admin">Super Admin</option>
+                {isSuperAdmin && customRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
               </select>
               <input type="text" required placeholder="Branch (e.g. Head Office)" value={uBranch} onChange={e => setUBranch(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
               <input type="text" placeholder="Title (optional)" value={uTitle} onChange={e => setUTitle(e.target.value)} className="bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
@@ -1644,6 +1653,8 @@ export const SettingsPage: React.FC = () => {
             </div>
           )}
 
+          {isSuperAdmin && <RolesPanel />}
+
           <div className="border border-[#26395A] rounded-xl overflow-x-auto">
             <table className="w-full text-left text-xs">
               <thead className="bg-[#16263F] text-[#A8A299] text-[10px] uppercase">
@@ -1654,6 +1665,7 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5">Branch</th>
                   {isSuperAdmin && <th className="p-2.5">Reset Password</th>}
                   <th className="p-2.5 text-right">Status</th>
+                  {isSuperAdmin && <th className="p-2.5 text-right">Actions</th>}
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
@@ -1700,6 +1712,8 @@ export const SettingsPage: React.FC = () => {
                         <option value="finance">finance</option>
                         <option value="sales">sales</option>
                         <option value="customer">customer</option>
+                        {customRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
+                        {u.role.startsWith('custom_') && !customRoles.some(r => r.id === u.role) && <option value={u.role}>{roleDisplayName(u.role, customRoles)}</option>}
                       </select>
                     </td>
                     <td className="p-2.5 text-[#A8A299]">
@@ -1751,11 +1765,73 @@ export const SettingsPage: React.FC = () => {
                         {u.status === 'active' ? 'Active' : 'Deactivated'}
                       </button>
                     </td>
+                    {isSuperAdmin && (
+                      <td className="p-2.5 text-right whitespace-nowrap">
+                        {(() => {
+                          const selfBlock = u.id === currentUser.id;
+                          const deactivateGuard = canDeactivateUserBy(users as any, u.id, currentUser.id);
+                          const deleteGuard = canDeleteUserBy(users as any, u.id, currentUser.id);
+                          return (
+                            <div className="flex gap-1.5 justify-end">
+                              {u.status === 'active' ? (
+                                <button
+                                  type="button"
+                                  data-user-deactivate
+                                  disabled={!deactivateGuard.allowed}
+                                  title={deactivateGuard.allowed ? 'They can no longer sign in. Their data and history stay.' : deactivateGuard.reason}
+                                  onClick={() => setUserAction({ kind: 'deactivate', userId: u.id })}
+                                  className="px-2 py-0.5 rounded border border-amber-800 bg-amber-950 text-amber-300 text-[10px] font-bold hover:bg-amber-900 disabled:opacity-40"
+                                >
+                                  Deactivate
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  data-user-reactivate
+                                  onClick={() => setUserActive(u.id, true)}
+                                  className="px-2 py-0.5 rounded border border-emerald-800 bg-emerald-950 text-emerald-300 text-[10px] font-bold hover:bg-emerald-900"
+                                >
+                                  Reactivate
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                data-user-delete
+                                disabled={!deleteGuard.allowed}
+                                title={selfBlock ? 'You cannot delete your own login.' : deleteGuard.allowed ? 'Remove this login. Their records keep their name.' : deleteGuard.reason}
+                                onClick={() => setUserAction({ kind: 'delete', userId: u.id })}
+                                className="px-2 py-0.5 rounded border border-rose-800 bg-rose-950 text-rose-300 text-[10px] font-bold hover:bg-rose-900 disabled:opacity-40"
+                              >
+                                Delete
+                              </button>
+                            </div>
+                          );
+                        })()}
+                      </td>
+                    )}
                   </tr>
                 ))}
               </tbody>
             </table>
           </div>
+
+          <ConfirmDialog
+            open={Boolean(userAction && actionTarget)}
+            tone={userAction?.kind === 'delete' ? 'danger' : 'primary'}
+            title={userAction?.kind === 'delete' ? `Delete ${actionTarget?.name || 'this user'}?` : `Deactivate ${actionTarget?.name || 'this user'}?`}
+            message={userAction?.kind === 'delete'
+              ? 'The login is removed and they can no longer sign in. Records they created keep their name for history. This is saved in the Audit Log and cannot be undone.'
+              : 'They can no longer sign in. Their data and history stay, and you can reactivate them later. This is saved in the Audit Log.'}
+            confirmLabel={userAction?.kind === 'delete' ? 'Delete user' : 'Deactivate'}
+            onCancel={() => setUserAction(null)}
+            onConfirm={async () => {
+              if (!userAction) return;
+              const { kind, userId } = userAction;
+              setUserAction(null);
+              if (kind === 'delete') await deleteUser(userId);
+              else await setUserActive(userId, false);
+            }}
+          />
         </div>
       )}
 

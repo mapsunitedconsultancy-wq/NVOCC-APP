@@ -8,6 +8,7 @@
  * text: Supabase Auth stores only a hash; we only show the password once on screen.
  */
 import { validateEmail, validatePhoneIN, normalizePhoneIN } from '../utils/validators';
+import { CUSTOM_ROLE_ID_PATTERN, ROLE_ALLOWED_MODULES, isCustomRoleId, type CustomRoleDef } from '../utils/rbac';
 
 export type AdminRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
 
@@ -36,7 +37,8 @@ export function canRequestNewUser(role?: string | null): boolean {
 }
 
 export function isAssignableRole(role?: string | null): role is AdminRole {
-  return ASSIGNABLE_ROLES.includes(role as AdminRole);
+  // D1: a company's own custom role ("custom_<name>") is assignable too; it is checked against the company's role list by the screen.
+  return ASSIGNABLE_ROLES.includes(role as AdminRole) || isCustomRoleId(role);
 }
 
 /** A password must exist and be at least PASSWORD_MIN_LENGTH characters. */
@@ -425,4 +427,144 @@ export function validateEmailChange(newEmail: string, existingEmails: string[], 
     return { ok: false, error: 'Another user in this company already uses that email.', email };
   }
   return { ok: true, email };
+}
+
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// Round 11c fix 4 — Part D: roles you can add / rename / delete, users you can deactivate / delete, real names
+// ════════════════════════════════════════════════════════════════════════════════════════════
+
+export const BUILT_IN_ROLE_LABELS: Record<string, string> = {
+  super_admin: 'Super Admin',
+  operations: 'Operations',
+  finance: 'Finance',
+  sales: 'Sales',
+  customer: 'Customer',
+};
+
+export function isBuiltInRole(role?: string | null): boolean {
+  return Object.prototype.hasOwnProperty.call(BUILT_IN_ROLE_LABELS, String(role || ''));
+}
+
+/** Every module a role can be given, in the order the app lists them (the Super Admin list is the full list). */
+export const ALL_ROLE_MODULES: readonly string[] = ROLE_ALLOWED_MODULES.super_admin;
+
+export function moduleLabel(id: string): string {
+  const t = String(id || '').replace(/_/g, ' ').trim();
+  return t.replace(/\b([a-z])/g, m => m.toUpperCase()).replace(/\bCha\b/, 'CHA').replace(/\bTdr\b/, 'TDR').replace(/\bHbl\b/, 'HBL').replace(/\bMbl\b/, 'MBL').replace(/\bVgm\b/, 'VGM').replace(/\bCrm\b/, 'CRM');
+}
+
+/** The name shown for a role id: a built-in label, a custom role's own name, or the id made readable. */
+export function roleDisplayName(role: string | null | undefined, customRoles: CustomRoleDef[] = []): string {
+  const r = String(role || '');
+  if (isBuiltInRole(r)) return BUILT_IN_ROLE_LABELS[r];
+  const custom = (customRoles || []).find(c => c.id === r);
+  if (custom) return custom.name;
+  return r.replace(/^custom_/, '').replace(/_/g, ' ').replace(/\b([a-z])/g, m => m.toUpperCase()) || 'Staff';
+}
+
+/** The role as the header and profile show it: built-in roles as before ("super admin"), a company role by its own name. */
+export function roleText(role: string | null | undefined, customRoles: CustomRoleDef[] = []): string {
+  const r = String(role || '');
+  return isCustomRoleId(r) ? roleDisplayName(r, customRoles) : r.replace('_', ' ');
+}
+
+/** "Chief Surveyor" -> "custom_chief_surveyor" (lower case letters, digits and underscores, at most 40 after the prefix). */
+export function customRoleIdFromName(name: string): string {
+  const slug = String(name || '').trim().toLowerCase().replace(/[^a-z0-9]+/g, '_').replace(/^_+|_+$/g, '').slice(0, 40);
+  return slug ? `custom_${slug}` : '';
+}
+
+/** A role name must be 2 to 40 characters and not already used by a built-in role or another custom role. */
+export function validateRoleName(name: string, customRoles: CustomRoleDef[], ownId?: string): { valid: boolean; error?: string; id: string; name: string } {
+  const clean = String(name || '').replace(/\s+/g, ' ').trim();
+  const id = customRoleIdFromName(clean);
+  if (clean.length < 2) return { valid: false, error: 'Enter a role name (at least 2 characters).', id, name: clean };
+  if (clean.length > 40) return { valid: false, error: 'Role name can be at most 40 characters.', id, name: clean };
+  if (!id || !CUSTOM_ROLE_ID_PATTERN.test(id)) return { valid: false, error: 'Use letters or numbers in the role name.', id, name: clean };
+  const lower = clean.toLowerCase();
+  const builtIn = Object.values(BUILT_IN_ROLE_LABELS).some(l => l.toLowerCase() === lower) || Object.keys(BUILT_IN_ROLE_LABELS).includes(id.replace(/^custom_/, ''));
+  if (builtIn) return { valid: false, error: `"${clean}" is a built-in role name. Choose another name.`, id, name: clean };
+  const clash = (customRoles || []).find(r => r.id !== ownId && (r.id === id || r.name.trim().toLowerCase() === lower));
+  if (clash) return { valid: false, error: `A role called "${clash.name}" already exists.`, id, name: clean };
+  return { valid: true, id, name: clean };
+}
+
+/** Keep only real module ids; "edit" can never be wider than "view". */
+export function sanitizeRolePermissions(view: string[], edit: string[]): { view: string[]; edit: string[] } {
+  const ok = new Set(ALL_ROLE_MODULES);
+  const v = Array.from(new Set((view || []).filter(m => ok.has(m))));
+  const e = Array.from(new Set((edit || []).filter(m => v.includes(m))));
+  return { view: v, edit: e };
+}
+
+/** The built-in super_admin role can be neither renamed nor deleted; the other built-in roles are fixed too. */
+export function canRenameRole(role: string): GuardResult {
+  if (isBuiltInRole(role)) return { allowed: false, reason: role === 'super_admin' ? 'The Super Admin role cannot be renamed.' : 'Built-in roles cannot be renamed.' };
+  return { allowed: true };
+}
+
+export function usersHoldingRole(users: UserLike[], role: string): UserLike[] {
+  return (users || []).filter(u => u.role === role);
+}
+
+export interface RoleDeletePlan {
+  allowed: boolean;
+  reason?: string;
+  /** Users who hold the role now. They must be moved to another role first. */
+  holders: UserLike[];
+  needsMove: boolean;
+}
+
+/**
+ * D1: a role can be deleted only when no user holds it. When some do, the admin must pick another role to move them to
+ * (`moveToRole`); the move target may not be the role itself and must exist (built-in, or in the company's custom list).
+ */
+export function planRoleDelete(users: UserLike[], role: string, customRoles: CustomRoleDef[], moveToRole?: string): RoleDeletePlan {
+  const holders = usersHoldingRole(users, role);
+  if (isBuiltInRole(role)) {
+    return { allowed: false, reason: role === 'super_admin' ? 'The Super Admin role cannot be deleted.' : 'Built-in roles cannot be deleted.', holders, needsMove: false };
+  }
+  if (!(customRoles || []).some(r => r.id === role)) {
+    return { allowed: false, reason: 'That role no longer exists.', holders, needsMove: false };
+  }
+  if (holders.length === 0) return { allowed: true, holders, needsMove: false };
+  if (!moveToRole) {
+    return { allowed: false, reason: `${holders.length} user${holders.length === 1 ? ' holds' : 's hold'} this role. Move ${holders.length === 1 ? 'them' : 'them'} to another role first.`, holders, needsMove: true };
+  }
+  const target = String(moveToRole);
+  const known = isBuiltInRole(target) || (customRoles || []).some(r => r.id === target && r.id !== role);
+  if (target === role || !known) return { allowed: false, reason: 'Choose a different role to move these users to.', holders, needsMove: true };
+  // Moving users must not leave the company without an active Super Admin (the target is never the role being deleted).
+  return { allowed: true, holders, needsMove: true };
+}
+
+/** Never delete or deactivate yourself, and never the last active Super Admin. */
+export function canDeactivateUserBy(users: UserLike[], targetUserId: string, actorUserId?: string | null): GuardResult {
+  if (actorUserId && targetUserId === actorUserId) return { allowed: false, reason: 'You cannot deactivate your own login.' };
+  return canDeactivateUser(users, targetUserId);
+}
+
+export function canDeleteUserBy(users: UserLike[], targetUserId: string, actorUserId?: string | null): GuardResult {
+  if (actorUserId && targetUserId === actorUserId) return { allowed: false, reason: 'You cannot delete your own login.' };
+  if (!(users || []).some(u => u.id === targetUserId)) return { allowed: false, reason: 'User not found.' };
+  if (isLastSuperAdmin(users, targetUserId)) return { allowed: false, reason: 'You cannot delete the last active Super Admin. Promote another Super Admin first.' };
+  return { allowed: true };
+}
+
+/** Name from the e-mail's first part: "rahul.k@x.com" -> "Rahul K". */
+export function nameFromEmail(email?: string | null): string {
+  return String(email || '').split('@')[0].replace(/[._-]+/g, ' ').trim().replace(/\b([a-z])/g, m => m.toUpperCase());
+}
+
+/**
+ * D3: the name to show for a person. The saved name is used as it is. Only when a person who is NOT a Super Admin carries the
+ * Super Admin label as their "name" (older data copied it onto their row) is the name worked out from their e-mail instead,
+ * so one person's name is never shown on someone else.
+ */
+export function displayUserName(name: string | null | undefined, role: string | null | undefined, email?: string | null): string {
+  const n = String(name || '').trim();
+  const looksLikeAdminLabel = n.toLowerCase() === 'super admin' || n.toLowerCase() === 'superadmin';
+  if (n && !(looksLikeAdminLabel && role && role !== 'super_admin')) return n;
+  return nameFromEmail(email) || n || 'Team Member';
 }

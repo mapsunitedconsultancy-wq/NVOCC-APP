@@ -50,7 +50,8 @@ import { isRegistrationComplete } from './services/authService';
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
-import { canAccessModule, getDefaultViewForRole } from './utils/rbac';
+import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId } from './utils/rbac';
+import { isMutatingLabel, VIEW_ONLY_MESSAGE } from './lib/viewOnly';
 
 const AppContent: React.FC = () => {
   const {
@@ -66,7 +67,8 @@ const AppContent: React.FC = () => {
     logout,
     setActivePrintDoc,
     quoteToBookingDraft,
-    setQuoteToBookingDraft
+    setQuoteToBookingDraft,
+    showToast
   } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -82,6 +84,27 @@ const AppContent: React.FC = () => {
 
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+
+  // D1: a custom role that may VIEW this screen but not EDIT it. Buttons that change data and form submits are stopped.
+  const viewOnlyScreen = Boolean(
+    isAuthenticated && isCustomRoleId(currentUser?.role) && canAccessModule(currentUser?.role, activeView) && !canEditModule(currentUser?.role, activeView)
+  );
+  useEffect(() => {
+    if (!viewOnlyScreen) return;
+    const block = (e: Event) => { e.preventDefault(); e.stopPropagation(); showToast('warning', 'View Only', VIEW_ONLY_MESSAGE); };
+    const onClick = (e: MouseEvent) => {
+      const el = (e.target as HTMLElement | null)?.closest?.('button, [role="button"], input[type="submit"]') as HTMLElement | null;
+      if (!el) return;
+      const label = el.getAttribute('aria-label') || el.getAttribute('title') || el.textContent || (el as HTMLInputElement).value || '';
+      if (isMutatingLabel(el.textContent || label)) block(e);
+    };
+    document.addEventListener('click', onClick, true);
+    document.addEventListener('submit', block, true);
+    return () => {
+      document.removeEventListener('click', onClick, true);
+      document.removeEventListener('submit', block, true);
+    };
+  }, [viewOnlyScreen, showToast]);
 
   // Open 7-step Booking Wizard automatically when "+ Convert to Booking" launches from a Won Quote
   useEffect(() => {
@@ -264,6 +287,11 @@ const AppContent: React.FC = () => {
 
         {/* Dynamic Route Content */}
         <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 sm:p-6 lg:p-7 max-w-[1550px] w-full mx-auto pb-28 lg:pb-28">
+          {viewOnlyScreen && (
+            <div data-view-only-banner className="mb-3 px-3 py-2 rounded-lg border border-amber-800 bg-amber-950/40 text-amber-200 text-xs font-semibold">
+              {VIEW_ONLY_MESSAGE}
+            </div>
+          )}
           {(() => {
             const effectiveView = canAccessModule(currentUser?.role, activeView)
               ? activeView

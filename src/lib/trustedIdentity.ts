@@ -24,6 +24,11 @@ export function isValidRole(v: unknown): v is TrustedRole {
   return typeof v === 'string' && ROLES.includes(v);
 }
 
+/** A company's own role (D1) is stored as "custom_<name>". It is never a Super Admin and never falls back to one. */
+export function isCustomRole(v: unknown): boolean {
+  return typeof v === 'string' && /^custom_[a-z0-9_]{1,40}$/.test(v);
+}
+
 export function isDemoLoginEmail(email?: string | null): boolean {
   const e = String(email || '').trim().toLowerCase();
   return e.endsWith(DEMO_SUFFIX) || DEMO_EMAILS.includes(e);
@@ -42,6 +47,7 @@ export function demoRoleForEmail(email?: string | null): TrustedRole | null {
 /** Role from app_metadata only. user_metadata.role is ignored on purpose. */
 export function appMetadataRole(authUser: any): TrustedRole | null {
   const r = authUser?.app_metadata?.role;
+  if (isCustomRole(r)) return r as TrustedRole;
   return isValidRole(r) ? r : null;
 }
 
@@ -66,7 +72,7 @@ export function mergeTrustedProfile<T extends Record<string, any>>(authUser: T, 
   if (!authUser) return authUser;
   const app: Record<string, any> = { ...(authUser.app_metadata || {}) };
   if (row) {
-    if (isValidRole(row.role)) app.role = row.role;
+    if (isValidRole(row.role) || isCustomRole(row.role)) app.role = row.role;
     if (!app.tenantId && row.tenant_id) {
       const t = String(row.tenant_id);
       app.tenantId = t === DEFAULT_DEMO_TENANT_ID ? DEMO_TENANT_KEY_TRUSTED : t;

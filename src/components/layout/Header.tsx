@@ -30,6 +30,7 @@ import { buildAlerts } from '../../lib/alertsView';
 import { getToday } from '../../lib/time';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
 import { canAccessModule } from '../../utils/rbac';
+import { roleText } from '../../lib/userAdmin';
 
 interface HeaderProps {
   onOpenNewShipment: () => void;
@@ -70,7 +71,8 @@ export const Header: React.FC<HeaderProps> = ({
     viewParam,
     setActiveView,
     setViewParam,
-    logout
+    logout,
+    customRoles
   } = useApp();
 
   // The dot on the bell shows only when there is a real alert to read
@@ -256,7 +258,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <Shield className="w-3.5 h-3.5 text-[#E88B2A]" />
             <span className="capitalize font-semibold text-[#F4EFE6] hidden md:inline">
-              {currentUser.role.replace('_', ' ')}
+              {roleText(currentUser.role, customRoles)}
             </span>
             <ChevronDown className="w-3.5 h-3.5 text-[#A8A299]" />
           </button>
@@ -365,7 +367,7 @@ export const Header: React.FC<HeaderProps> = ({
                 {currentUser.name}
               </div>
               <div className="text-[10px] text-[#A8A299] font-medium capitalize truncate max-w-[125px]">
-                {currentUser.role.replace('_', ' ')}
+                {roleText(currentUser.role, customRoles)}
               </div>
             </div>
 
@@ -394,7 +396,7 @@ export const Header: React.FC<HeaderProps> = ({
                         {currentUser.name}
                       </h3>
                       <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 capitalize shrink-0">
-                        {currentUser.role.replace('_', ' ')}
+                        {roleText(currentUser.role, customRoles)}
                       </span>
                     </div>
                     <p className="text-[11px] text-[#A8A299] truncate">{currentUser.email}</p>

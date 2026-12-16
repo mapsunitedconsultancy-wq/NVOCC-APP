@@ -100,8 +100,41 @@ const PUBLIC_OR_AUTH_VIEWS = new Set([
   'not_found',
 ]);
 
+/**
+ * Round 11c fix 4 (D1): a Super Admin can add custom roles. A custom role is a name plus the modules it can view and the
+ * modules it can edit, in the same module ids as the fixed roles above. Its id is "custom_<name>". The company's custom
+ * roles are loaded here by the app (setCustomRoleRegistry); an unknown custom id can see nothing (never more).
+ */
+export interface CustomRoleDef {
+  id: string;
+  name: string;
+  /** Modules the role can open. */
+  view: string[];
+  /** Modules the role can change. Always a subset of `view`. */
+  edit: string[];
+}
+
+export const CUSTOM_ROLE_ID_PATTERN = /^custom_[a-z0-9_]{1,40}$/;
+
+export function isCustomRoleId(v: unknown): boolean {
+  return typeof v === 'string' && CUSTOM_ROLE_ID_PATTERN.test(v);
+}
+
+let customRoleRegistry: CustomRoleDef[] = [];
+
+export function setCustomRoleRegistry(roles: CustomRoleDef[] | null | undefined): void {
+  customRoleRegistry = Array.isArray(roles) ? roles.filter(r => r && isCustomRoleId(r.id)) : [];
+}
+
+export function getCustomRole(id: string | null | undefined): CustomRoleDef | undefined {
+  return customRoleRegistry.find(r => r.id === id);
+}
+
 export function canAccessModule(role: UserRole | string | undefined, moduleId: string): boolean {
   if (PUBLIC_OR_AUTH_VIEWS.has(moduleId)) return true;
+  if (isCustomRoleId(role)) {
+    return Boolean(getCustomRole(role as string)?.view.includes(moduleId));
+  }
   if (
     role !== 'super_admin' &&
     role !== 'operations' &&
@@ -114,8 +147,24 @@ export function canAccessModule(role: UserRole | string | undefined, moduleId: s
   return ROLE_ALLOWED_MODULES[role].includes(moduleId);
 }
 
+/** Fixed roles change what they can open. A custom role changes only the modules ticked "Edit". */
+export function canEditModule(role: UserRole | string | undefined, moduleId: string): boolean {
+  if (PUBLIC_OR_AUTH_VIEWS.has(moduleId)) return true;
+  if (isCustomRoleId(role)) {
+    const def = getCustomRole(role as string);
+    return Boolean(def && def.view.includes(moduleId) && def.edit.includes(moduleId));
+  }
+  return canAccessModule(role, moduleId);
+}
+
 export function getDefaultViewForRole(role: UserRole | string | undefined): string {
-  return role === 'customer' ? 'customer_portal' : 'dashboard';
+  if (role === 'customer') return 'customer_portal';
+  if (isCustomRoleId(role)) {
+    const def = getCustomRole(role as string);
+    if (!def || def.view.length === 0) return 'dashboard';
+    return def.view.includes('dashboard') ? 'dashboard' : def.view[0];
+  }
+  return 'dashboard';
 }
 
 export function canViewFinancialMetrics(role?: UserRole | string): boolean {

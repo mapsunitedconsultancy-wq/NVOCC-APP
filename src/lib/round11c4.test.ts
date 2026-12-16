@@ -21,6 +21,11 @@ const igmh = await import('./igmHeader.ts');
 const igml = await import('./igmLine.ts');
 const ijs = await import('./importJobStatus.ts');
 const sysclock = await import('../utils/systemClock.ts');
+const uadm = await import('./userAdmin.ts');
+const rbacMod = await import('../utils/rbac.ts');
+const tid = await import('./trustedIdentity.ts');
+const vonly = await import('./viewOnly.ts');
+const wsSync = await import('./workspaceSync.ts');
 
 const GUJ = '24AAKCK4521P1Z7'; // valid, Gujarat
 const MAH = '27AAPFU0939F1ZV'; // valid, Maharashtra
@@ -476,4 +481,115 @@ test('C6: arrival notice, IGM, DO and EGM dates read DD-MMM-YYYY', () => {
   assert.match(read('../egm-filing/components/EgmManifestList.tsx'), /noticeDate\(filing\.filingDeadline\)/);
   assert.match(read('../components/common/PrintModal.tsx'), /noticeDate\(linkedIgmRecord\?\.lineIgmDate/);
   assert.match(read('../pages/arrival-notices/ArrivalNoticePage.tsx'), /noticeDate\(liveIgm\?\.lineIgmDate/);
+});
+
+
+// ─── PART D: users, roles and logins ────────────────────────────────────────────────────────
+const U = (id: string, role: string, status: 'active' | 'inactive' = 'active') => ({ id, role, status });
+
+test('D1: role names are checked (length, built-in names, duplicates) and become a safe id', () => {
+  assert.equal(uadm.customRoleIdFromName('Chief Surveyor'), 'custom_chief_surveyor');
+  const roles: any[] = [{ id: 'custom_chief_surveyor', name: 'Chief Surveyor', view: ['dashboard'], edit: [] }];
+  assert.equal(uadm.validateRoleName('Docs Executive', roles).valid, true);
+  assert.equal(uadm.validateRoleName('x', roles).valid, false);
+  assert.equal(uadm.validateRoleName('Finance', roles).valid, false, 'a built-in name is taken');
+  assert.equal(uadm.validateRoleName('Super Admin', roles).valid, false);
+  assert.equal(uadm.validateRoleName('chief surveyor', roles).valid, false, 'a duplicate (any case) is refused');
+  assert.equal(uadm.validateRoleName('Chief Surveyor', roles, 'custom_chief_surveyor').valid, true, 'renaming a role to its own name is fine');
+});
+
+test('D1: edit permission can never be wider than view, and unknown modules are dropped', () => {
+  const p = uadm.sanitizeRolePermissions(['dashboard', 'shipments', 'made_up'], ['shipments', 'invoicing']);
+  assert.deepEqual(p.view, ['dashboard', 'shipments']);
+  assert.deepEqual(p.edit, ['shipments']);
+});
+
+test('D1: the built-in Super Admin role cannot be renamed or deleted; a role with users needs a move first', () => {
+  assert.equal(uadm.canRenameRole('super_admin').allowed, false);
+  assert.equal(uadm.canRenameRole('custom_docs').allowed, true);
+  const roles: any[] = [{ id: 'custom_docs', name: 'Docs', view: ['hbl'], edit: [] }, { id: 'custom_other', name: 'Other', view: ['hbl'], edit: [] }];
+  const users = [U('a', 'super_admin'), U('b', 'custom_docs'), U('c', 'custom_docs')];
+  assert.equal(uadm.planRoleDelete(users, 'super_admin', roles).allowed, false);
+  assert.equal(uadm.planRoleDelete(users, 'operations', roles).allowed, false);
+  const needs = uadm.planRoleDelete(users, 'custom_docs', roles);
+  assert.equal(needs.allowed, false);
+  assert.equal(needs.needsMove, true);
+  assert.equal(needs.holders.length, 2);
+  assert.equal(uadm.planRoleDelete(users, 'custom_docs', roles, 'custom_docs').allowed, false, 'cannot move to the role being deleted');
+  assert.equal(uadm.planRoleDelete(users, 'custom_docs', roles, 'custom_gone').allowed, false, 'cannot move to a role that does not exist');
+  assert.equal(uadm.planRoleDelete(users, 'custom_docs', roles, 'operations').allowed, true);
+  assert.equal(uadm.planRoleDelete(users, 'custom_docs', roles, 'custom_other').allowed, true);
+  assert.equal(uadm.planRoleDelete([U('a', 'super_admin')], 'custom_docs', roles).allowed, true, 'nobody holds it: delete');
+});
+
+test('D2: nobody deletes or deactivates themselves, or the last active Super Admin', () => {
+  const users = [U('boss', 'super_admin'), U('ops', 'operations'), U('fin', 'finance', 'inactive')];
+  assert.equal(uadm.canDeleteUserBy(users, 'boss', 'boss').allowed, false, 'self');
+  assert.equal(uadm.canDeleteUserBy(users, 'boss', 'someone-else').allowed, false, 'last active Super Admin');
+  assert.equal(uadm.canDeleteUserBy(users, 'ops', 'boss').allowed, true);
+  assert.equal(uadm.canDeleteUserBy(users, 'fin', 'boss').allowed, true, 'a deactivated user can be deleted');
+  assert.equal(uadm.canDeleteUserBy(users, 'nobody', 'boss').allowed, false);
+  assert.equal(uadm.canDeactivateUserBy(users, 'boss', 'boss').allowed, false);
+  assert.equal(uadm.canDeactivateUserBy(users, 'ops', 'boss').allowed, true);
+  const two = [U('boss', 'super_admin'), U('boss2', 'super_admin'), U('ops', 'operations')];
+  assert.equal(uadm.canDeleteUserBy(two, 'boss2', 'boss').allowed, true, 'a second Super Admin can be deleted');
+  assert.equal(uadm.canDeleteUserBy([...two.slice(0, 2).map(u => ({ ...u, status: 'inactive' as const })), U('ops', 'operations')], 'boss2', 'ops').allowed, true, 'an inactive Super Admin is not the last active one');
+});
+
+test('D1: a custom role opens only what it was given and never becomes a Super Admin', () => {
+  rbacMod.setCustomRoleRegistry([{ id: 'custom_docs', name: 'Docs', view: ['dashboard', 'hbl', 'mbl'], edit: ['hbl'] }]);
+  assert.equal(rbacMod.canAccessModule('custom_docs', 'hbl'), true);
+  assert.equal(rbacMod.canAccessModule('custom_docs', 'mbl'), true);
+  assert.equal(rbacMod.canAccessModule('custom_docs', 'invoicing'), false);
+  assert.equal(rbacMod.canAccessModule('custom_docs', 'settings'), false);
+  assert.equal(rbacMod.canEditModule('custom_docs', 'hbl'), true);
+  assert.equal(rbacMod.canEditModule('custom_docs', 'mbl'), false, 'view without edit');
+  assert.equal(rbacMod.canAccessModule('custom_deleted', 'dashboard'), false, 'an unknown role opens nothing');
+  assert.equal(rbacMod.canAccessModule('finance', 'invoicing'), true, 'fixed roles are unchanged');
+  assert.equal(rbacMod.canEditModule('finance', 'invoicing'), true);
+  assert.equal(rbacMod.getDefaultViewForRole('custom_docs'), 'dashboard');
+  rbacMod.setCustomRoleRegistry([{ id: 'custom_mb', name: 'MB', view: ['mbl'], edit: [] }]);
+  assert.equal(rbacMod.getDefaultViewForRole('custom_mb'), 'mbl');
+  rbacMod.setCustomRoleRegistry([]);
+  // identity: a role saved by the Edge Function is kept, and is never turned into the owner role
+  assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: { role: 'custom_docs' } }), 'custom_docs');
+  assert.notEqual(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: { role: 'custom_docs' } }), 'super_admin');
+  assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: {}, user_metadata: { role: 'custom_docs' } }), 'super_admin', 'user_metadata is still never trusted');
+  assert.equal(tid.mergeTrustedProfile({ app_metadata: {} } as any, { role: 'custom_docs', tenant_id: 'T1' }).app_metadata.role, 'custom_docs');
+  assert.ok((wsSync.WORKSPACE_COLLECTION_KEYS as readonly string[]).includes('customRoles'), 'roles are saved with the company workspace');
+});
+
+test('D1: view-only screens stop buttons that change data and let the looking buttons through', () => {
+  for (const t of ['Save', '+ Add User', 'New Shipment', 'Delete', 'Issue Final', 'Approve', 'Create Invoice', 'Cancel invoice', 'Record payment']) assert.equal(vonly.isMutatingLabel(t), true, t);
+  for (const t of ['Print', 'Download PDF', 'Export CSV', 'Close', 'Back', 'Search', 'Cancel', 'Filter', 'Overview', 'View details', '']) assert.equal(vonly.isMutatingLabel(t), false, t);
+});
+
+test('D2/D3: delete and deactivate are checked on the server, names are the person\'s own, and the roster is read for every company', () => {
+  const fn = read('../../supabase/functions/admin-users/index.ts');
+  assert.match(fn, /action === 'delete_user'/);
+  assert.match(fn, /You cannot delete your own login/);
+  assert.match(fn, /You cannot deactivate your own login/);
+  assert.match(fn, /last active Super Admin/);
+  assert.match(fn, /callerRole !== 'super_admin'/, 'the caller role is checked on the server');
+  assert.match(fn, /CUSTOM_ROLE_PATTERN/);
+  const page = read('../pages/settings/SettingsPage.tsx');
+  assert.match(page, /data-user-delete/);
+  assert.match(page, /data-user-deactivate/);
+  assert.match(page, /data-user-reactivate/);
+  assert.match(page, /<ConfirmDialog/);
+  assert.match(page, /<RolesPanel/);
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /Deleted User/);
+  assert.match(ctx, /Added Role/);
+  assert.match(ctx, /Renamed Role/);
+  assert.match(ctx, /Changed Role Permissions/);
+  assert.match(ctx, /Deleted Role/);
+  assert.match(read('../services/supabaseSyncService.ts'), /if \(isUuid\(tenantKey\)\) query = query\.eq\('tenant_id', tenantKey\)/);
+  // a non-Super-Admin never shows as "Super Admin"
+  assert.equal(uadm.displayUserName('Super Admin', 'operations', 'rahul.k@acme.com'), 'Rahul K');
+  assert.equal(uadm.displayUserName('Super Admin', 'super_admin', 'boss@acme.com'), 'Super Admin');
+  assert.equal(uadm.displayUserName('RAHUL', 'operations', 'rahul@acme.com'), 'RAHUL');
+  assert.equal(uadm.displayUserName('', 'finance', 'meera_shah@acme.com'), 'Meera Shah');
+  assert.equal(uadm.roleText('custom_docs', [{ id: 'custom_docs', name: 'Docs Executive', view: [], edit: [] }]), 'Docs Executive');
+  assert.equal(uadm.roleText('super_admin'), 'super admin');
 });

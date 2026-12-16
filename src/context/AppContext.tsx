@@ -190,10 +190,12 @@ import {
   buildUserRequestApproval, userRequestToForm, canChangeRole, canDeactivateUser, validatePassword,
   NewUserForm, AdminRole, isRealAuthId, rosterHasLogin, canCreateLoginForRoster, buildCreateLoginPayloadForRoster,
   describeLoginCreated, sanitizeSelfProfileUpdate, canChangeCompanySettings, validateEmailChange,
+  canDeactivateUserBy, canDeleteUserBy, planRoleDelete, validateRoleName, sanitizeRolePermissions, roleDisplayName, displayUserName,
+  canRenameRole,
 } from '../lib/userAdmin';
-import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, isAdminApiAvailable } from '../services/adminUserService';
+import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
-import { canAccessModule, getDefaultViewForRole } from '../utils/rbac';
+import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, type CustomRoleDef } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
@@ -251,8 +253,18 @@ interface AppContextType {
   createLoginForUser: (userId: string, password: string) => Promise<UserAdminResult>;
   /** Super Admin only (through the admin-users Edge Function): change a user's login email. */
   changeUserEmail: (userId: string, newEmail: string) => Promise<UserAdminResult>;
-  /** Super Admin: change a user's role (blocked for the last active Super Admin). */
-  changeUserRole: (userId: string, role: UserRole) => Promise<UserAdminResult>;
+  /** Super Admin: change a user's role (blocked for the last active Super Admin). A custom role id ("custom_<name>") is accepted. */
+  changeUserRole: (userId: string, role: UserRole | string) => Promise<UserAdminResult>;
+  /** D1: this company's own roles (name + the modules each can view and edit). */
+  customRoles: CustomRoleDef[];
+  /** D1: Super Admin adds a custom role. */
+  addCustomRole: (name: string, view: string[], edit: string[]) => UserAdminResult & { id?: string };
+  /** D1: Super Admin renames a custom role and/or changes what it can view and edit. */
+  updateCustomRole: (id: string, changes: { name?: string; view?: string[]; edit?: string[] }) => UserAdminResult;
+  /** D1: Super Admin deletes a custom role. If users hold it, `moveUsersTo` says which role they move to first. */
+  deleteCustomRole: (id: string, moveUsersTo?: string) => Promise<UserAdminResult>;
+  /** D2: Super Admin deletes a user's login (never yourself, never the last active Super Admin). Their records keep their name. */
+  deleteUser: (userId: string) => Promise<UserAdminResult>;
   /** Super Admin: change a user's branch. */
   changeUserBranch: (userId: string, branch: string) => Promise<UserAdminResult>;
   /** Super Admin: deactivate / reactivate a user (a deactivated user cannot log in). */
@@ -572,6 +584,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { localStorage.setItem('maps_users_v1', JSON.stringify(users)); } catch {}
   }, [users]);
+
+  // D1: this company's own roles. Loaded from the saved company workspace (so every user of the company gets the same
+  // definition); the browser copy only lets a reload open the right screens straight away.
+  const [customRoles, setCustomRoles] = useState<CustomRoleDef[]>(() => {
+    try {
+      const raw = localStorage.getItem('maps_custom_roles_v1');
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (Array.isArray(parsed)) return parsed.filter((r: any) => r && isCustomRoleId(r.id));
+      }
+    } catch {}
+    return [];
+  });
+  setCustomRoleRegistry(customRoles);
+  useEffect(() => {
+    try { localStorage.setItem('maps_custom_roles_v1', JSON.stringify(customRoles)); } catch {}
+  }, [customRoles]);
 
   const [chargeMaster, setChargeMaster] = useState<ChargeMasterItem[]>(() => {
     try {
@@ -4102,10 +4131,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true };
   };
 
-  const changeUserRole = async (userId: string, role: UserRole): Promise<UserAdminResult> => {
+  const changeUserRole = async (userId: string, role: UserRole | string): Promise<UserAdminResult> => {
     if (!canManageUsers(currentUser.role)) {
       showToast('error', 'Not Allowed', 'Only a Super Admin can change roles.');
       return { ok: false, error: 'Only a Super Admin can change roles.' };
+    }
+    if (isCustomRoleId(role) && !customRoles.some(r => r.id === role)) {
+      showToast('error', 'Role Not Found', 'That role no longer exists. Choose another role.');
+      return { ok: false, error: 'That role no longer exists.' };
     }
     const guard = canChangeRole(users as any, userId, role);
     if (!guard.allowed) {
@@ -4116,16 +4149,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const target = users.find(u => u.id === userId);
     let auditEventId: string | undefined;
     if (isAdminApiAvailable() && isRealAuthId(userId)) {
-      const res = await adminUpdateRole(userId, role as AdminRole);
+      const res = await adminUpdateRole(userId, role);
       if (!res.success) {
         showToast('error', 'Change Failed', res.error || 'The role could not be changed.');
         return { ok: false, error: res.error };
       }
       auditEventId = res.auditEventId;
     }
-    setUsers(prev => prev.map(u => u.id === userId ? { ...u, role } : u));
+    setUsers(prev => prev.map(u => u.id === userId ? { ...u, role: role as UserRole } : u));
     addAuditLog('Changed User Role', 'Users & Roles', target?.email || userId, `Role changed to ${role} by ${currentUser.name}`, `role: ${target?.role}`, `role: ${role}`, auditEventId);
-    showToast('success', 'Role Updated', `${target?.name || 'User'} is now ${role.replace('_', ' ')}.`);
+    showToast('success', 'Role Updated', `${target?.name || 'User'} is now ${roleDisplayName(role, customRoles)}.`);
     return { ok: true };
   };
 
@@ -4161,7 +4194,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return { ok: false, error: 'Only a Super Admin can deactivate users.' };
     }
     if (!active) {
-      const guard = canDeactivateUser(users as any, userId);
+      const guard = canDeactivateUserBy(users as any, userId, currentUser.id);
       if (!guard.allowed) {
         addAuditLog('Blocked Deactivate User', 'Users & Roles', userId, guard.reason || 'Blocked deactivate.');
         showToast('error', 'Blocked', guard.reason || 'That change is not allowed.');
@@ -4181,6 +4214,124 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, status: active ? 'active' : 'inactive' } : u));
     addAuditLog(active ? 'Reactivated User' : 'Deactivated User', 'Users & Roles', target?.email || userId, `${active ? 'Reactivated' : 'Deactivated'} by ${currentUser.name}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${target?.status}`, `status: ${active ? 'active' : 'inactive'}`, auditEventId);
     showToast(active ? 'success' : 'warning', active ? 'User Reactivated' : 'User Deactivated', `${target?.name || 'User'} ${active ? 'can sign in again.' : 'can no longer sign in.'}`);
+    return { ok: true };
+  };
+
+  /** D2: delete a user's login. Never yourself, never the last active Super Admin; the server checks the same rules. */
+  const deleteUser = async (userId: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can delete users.');
+      return { ok: false, error: 'Only a Super Admin can delete users.' };
+    }
+    const guard = canDeleteUserBy(users as any, userId, currentUser.id);
+    const target = users.find(u => u.id === userId);
+    if (!guard.allowed) {
+      addAuditLog('Blocked Delete User', 'Users & Roles', target?.email || userId, guard.reason || 'Blocked delete.');
+      showToast('error', 'Blocked', guard.reason || 'That user cannot be deleted.');
+      return { ok: false, error: guard.reason };
+    }
+    let auditEventId: string | undefined;
+    if (isAdminApiAvailable() && isRealAuthId(userId)) {
+      const res = await adminDeleteUser(userId);
+      if (!res.success) {
+        showToast('error', 'Delete Failed', res.error || 'The user could not be deleted.');
+        return { ok: false, error: res.error };
+      }
+      auditEventId = res.auditEventId;
+    }
+    setUsers(prev => prev.filter(u => u.id !== userId));
+    addAuditLog('Deleted User', 'Users & Roles', target?.email || userId, `${currentUser.name} deleted the login of ${target?.name || userId} (${roleDisplayName(target?.role, customRoles)}). Records they created keep their name.`, `user: ${target?.name || ''} <${target?.email || ''}>`, undefined, auditEventId);
+    showToast('warning', 'User Deleted', `${target?.name || 'The user'} can no longer sign in. Their past records keep their name.`);
+    return { ok: true };
+  };
+
+  /** D1: add a custom role (name + modules it can view and edit). */
+  const addCustomRole = (name: string, view: string[], edit: string[]): UserAdminResult & { id?: string } => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can add roles.');
+      return { ok: false, error: 'Only a Super Admin can add roles.' };
+    }
+    const check = validateRoleName(name, customRoles);
+    if (!check.valid) {
+      showToast('error', 'Check the Role', check.error || 'Enter a valid role name.');
+      return { ok: false, error: check.error };
+    }
+    const perms = sanitizeRolePermissions(view, edit);
+    if (perms.view.length === 0) {
+      showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
+      return { ok: false, error: 'Choose at least one module.' };
+    }
+    const role: CustomRoleDef = { id: check.id, name: check.name, view: perms.view, edit: perms.edit };
+    setCustomRoles(prev => [...prev, role]);
+    addAuditLog('Added Role', 'Users & Roles', role.id, `${currentUser.name} added the role "${role.name}". Can view ${perms.view.length} module(s), edit ${perms.edit.length}.`, undefined, `view: ${perms.view.join(', ')} | edit: ${perms.edit.join(', ')}`);
+    showToast('success', 'Role Added', `"${role.name}" can now be given to users.`);
+    return { ok: true, id: role.id };
+  };
+
+  /** D1: rename a custom role and/or change its permissions. The role id (and so who holds it) never changes. */
+  const updateCustomRole = (id: string, changes: { name?: string; view?: string[]; edit?: string[] }): UserAdminResult => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can change roles.');
+      return { ok: false, error: 'Only a Super Admin can change roles.' };
+    }
+    const existing = customRoles.find(r => r.id === id);
+    const renameGuard = canRenameRole(id);
+    if (!existing || !renameGuard.allowed) {
+      const msg = renameGuard.reason || 'That role no longer exists.';
+      showToast('error', 'Blocked', msg);
+      return { ok: false, error: msg };
+    }
+    let name = existing.name;
+    if (changes.name !== undefined && changes.name.trim() !== existing.name) {
+      // A rename keeps the id (it is what users hold), so only the shown name is checked for clashes.
+      const taken = customRoles.find(r => r.id !== id && r.name.trim().toLowerCase() === changes.name!.trim().toLowerCase());
+      const check = validateRoleName(changes.name, customRoles.filter(r => r.id !== id));
+      if (!check.valid || taken) {
+        const msg = check.error || `A role called "${taken?.name}" already exists.`;
+        showToast('error', 'Check the Role', msg);
+        return { ok: false, error: msg };
+      }
+      name = check.name;
+    }
+    const perms = sanitizeRolePermissions(changes.view ?? existing.view, changes.edit ?? existing.edit);
+    if (perms.view.length === 0) {
+      showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
+      return { ok: false, error: 'Choose at least one module.' };
+    }
+    const next: CustomRoleDef = { id, name, view: perms.view, edit: perms.edit };
+    setCustomRoles(prev => prev.map(r => r.id === id ? next : r));
+    if (name !== existing.name) {
+      addAuditLog('Renamed Role', 'Users & Roles', id, `${currentUser.name} renamed the role "${existing.name}" to "${name}".`, existing.name, name);
+    }
+    const permsChanged = existing.view.join(',') !== perms.view.join(',') || existing.edit.join(',') !== perms.edit.join(',');
+    if (permsChanged) {
+      addAuditLog('Changed Role Permissions', 'Users & Roles', id, `${currentUser.name} changed what "${name}" can view and edit.`, `view: ${existing.view.join(', ')} | edit: ${existing.edit.join(', ')}`, `view: ${perms.view.join(', ')} | edit: ${perms.edit.join(', ')}`);
+    }
+    showToast('success', 'Role Saved', `"${name}" was updated.`);
+    return { ok: true };
+  };
+
+  /** D1: delete a custom role. Users who hold it are moved to `moveUsersTo` first (the admin picks it from a list). */
+  const deleteCustomRole = async (id: string, moveUsersTo?: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can delete roles.');
+      return { ok: false, error: 'Only a Super Admin can delete roles.' };
+    }
+    const plan = planRoleDelete(users as any, id, customRoles, moveUsersTo);
+    const existing = customRoles.find(r => r.id === id);
+    if (!plan.allowed) {
+      showToast('error', plan.needsMove ? 'Move the Users First' : 'Blocked', plan.reason || 'That role cannot be deleted.');
+      return { ok: false, error: plan.reason };
+    }
+    const movedNames: string[] = [];
+    for (const holder of plan.holders) {
+      const res = await changeUserRole(holder.id, moveUsersTo!);
+      if (!res.ok) return { ok: false, error: res.error || 'A user could not be moved to the other role.' };
+      movedNames.push(users.find(u => u.id === holder.id)?.name || holder.id);
+    }
+    setCustomRoles(prev => prev.filter(r => r.id !== id));
+    addAuditLog('Deleted Role', 'Users & Roles', id, `${currentUser.name} deleted the role "${existing?.name || id}".${movedNames.length ? ` ${movedNames.join(', ')} moved to ${roleDisplayName(moveUsersTo, customRoles)}.` : ''}`, `role: ${existing?.name || id}`, undefined);
+    showToast('warning', 'Role Deleted', `"${existing?.name || id}" was deleted.`);
     return { ok: true };
   };
 
@@ -4866,7 +5017,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   liveStateRef.current = {
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
-    sailings, documents, chargeMaster, numberingConfig, communications, customPorts,
+    sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -4893,6 +5044,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.chargeMaster)) setChargeMaster(snap.chargeMaster!);
     if (take(snap.customPorts)) setCustomPorts(snap.customPorts!);
     if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
+    if (Array.isArray(snap.customRoles)) setCustomRoles(snap.customRoles.filter((r: any) => r && isCustomRoleId(r.id)));
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -4950,11 +5102,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // RAHUL, etc.) reappear. A row with a non-UUID id has no login; the UI shows "Create login" on it (Part 1.2).
     const normalizeRole = (r: string | null | undefined): UserRole => {
       if (r === 'super_admin' || r === 'operations' || r === 'finance' || r === 'sales' || r === 'customer') return r;
+      if (isCustomRoleId(r)) return r as UserRole; // D1: a company's own role is kept as it is
       return 'operations';
     };
     const remote: User[] = rows.map((r: any) => ({
       id: r.id || '',
-      name: r.name || (r.email || '').split('@')[0] || 'Team Member',
+      name: displayUserName(r.name, r.role, r.email),
       email: (r.email || '').toLowerCase(),
       phone: r.phone || '',
       role: normalizeRole(r.role),
@@ -5173,6 +5326,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         changeUserRole,
         changeUserBranch,
         setUserActive,
+        customRoles,
+        addCustomRole,
+        updateCustomRole,
+        deleteCustomRole,
+        deleteUser,
         requestNewUser,
         approveUserRequest,
         rejectUserRequest,
