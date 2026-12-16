@@ -23,6 +23,7 @@ import {
 } from '../../utils/systemClock';
 import { daysBetween } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { quoteSigner } from '../../lib/quoteSigner';
 import {
   computeChargeFinancials,
   DEFAULT_FX_RATES,
@@ -221,8 +222,8 @@ export const QuotationPipelinePage: React.FC = () => {
         totalPriceINR: totalSellINR,
         paymentTerms: quote.paymentTerms || '',
         termsConditions: quote.termsConditions,
-        signatoryName: quote.signatoryName || currentUser.name || '',
-        signatoryRole: quote.signatoryRole || currentUser.title || '',
+        signatoryName: quoteSigner(quote, currentUser).name,
+        signatoryRole: quoteSigner(quote, currentUser).designation,
         upiId: (quote.upiId && quote.upiId !== 'mapsfreight@hdfcbank' ? quote.upiId : '') || getPrimaryBankAccount(firmDetails)?.upiId || '',
       },
     });
@@ -257,12 +258,12 @@ export const QuotationPipelinePage: React.FC = () => {
       `Dear ${quote.shipperContact?.name || quote.customerName},\n\n` +
       `Please find our commercial offer ${quote.quoteNumber} (${quote.incoterm || 'CIF'} · ${quote.serviceType || 'FCL'}):\n` +
       `• Equipment: ${formatEquipmentSummary(quote)} | Commodity: ${quote.commodity}${quote.hsCode ? ` (HS ${quote.hsCode})` : ''}\n` +
-      `• Carrier / Schedule: ${quote.selectedCarrier || 'Maersk'} ${quote.vesselName ? `(${quote.vesselName} ${quote.voyageNo || ''})` : ''} · Free Days POD: ${quote.freeDaysPod ?? 14}\n` +
-      `• Total Quote Value (INR Eqv.): ₹${canonical.totalSellINR.toLocaleString('en-IN')}\n` +
+      `${[quote.selectedCarrier, quote.vesselName ? `(${quote.vesselName} ${quote.voyageNo || ''})`.trim() : '', Number(quote.freeDaysPod) > 0 ? `Free Days POD: ${quote.freeDaysPod}` : ''].filter(Boolean).length ? `• Carrier / Schedule: ${[quote.selectedCarrier, quote.vesselName ? `(${quote.vesselName} ${quote.voyageNo || ''})`.trim() : ''].filter(Boolean).join(' ')}${Number(quote.freeDaysPod) > 0 ? ` · Free Days POD: ${quote.freeDaysPod}` : ''}\n` : ''}` +
+      `• Total Quote Value (INR Eqv.): ₹${canonical.totalSellINR.toLocaleString('en-IN')} (GST extra as applicable)\n` +
       `• Payment Terms: ${quote.paymentTerms}\n` +
       `• Valid Until: ${formatDateStandard(quote.validTill)}\n\n` +
       `${getPrimaryBankAccount(firmDetails)?.upiId ? `UPI Advance Remittance ID: ${getPrimaryBankAccount(firmDetails)!.upiId}\n\n` : ''}` +
-      `Regards,\n${quote.signatoryName || currentUser.name}\n${firmDetails.legalName}`
+      `Regards,\n${quoteSigner(quote, currentUser).name || firmDetails.legalName}${quoteSigner(quote, currentUser).designation ? `\n${quoteSigner(quote, currentUser).designation}` : ''}\n${firmDetails.legalName}`
     );
     setEmailModalQuote(quote);
   };
@@ -592,8 +593,8 @@ export const QuotationPipelinePage: React.FC = () => {
       createdAt: formatDateStandard(issueDate),
       paymentTerms,
       termsTemplate: TERMS_TEMPLATES[0].label,
-      signatoryName: currentUser.name,
-      signatoryRole: currentUser.title,
+      signatoryName: quoteSigner(null, currentUser).name,
+      signatoryRole: quoteSigner(null, currentUser).designation,
       upiId: getPrimaryBankAccount(firmDetails)?.upiId || '',
       incoterm: rfqIncoterm,
       cargoWeightKg,
@@ -1578,7 +1579,7 @@ export const QuotationPipelinePage: React.FC = () => {
                           type="text"
                           value={consigneeVatEori}
                           onChange={e => setConsigneeVatEori(e.target.value.toUpperCase())}
-                          placeholder="DE298451209"
+                          placeholder="Overseas VAT / EORI / Tax ID, if the buyer has one"
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                         />
                       </div>
@@ -1958,6 +1959,9 @@ export const QuotationPipelinePage: React.FC = () => {
                         onChange={e => setOfferedRateUSD(e.target.value)}
                         className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-emerald-400 font-bold font-mono"
                       />
+                      {!(Number(offeredRateUSD) > 0) && (
+                        <p className="text-[10px] text-amber-300 mt-0.5" data-offered-freight-hint>Required: the USD freight per container you are offering (more than 0).</p>
+                      )}
                     </div>
                     <div>
                       <label className="text-[#A8A299] block mb-1">Origin Local (INR)</label>

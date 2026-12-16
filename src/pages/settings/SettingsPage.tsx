@@ -922,6 +922,9 @@ export const SettingsPage: React.FC = () => {
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Rendered in header blocks of HBLs, GST Tax Invoices, and Delivery Orders.
                 </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="logo">
+                  PNG with transparent background, at least 400 px wide. It is shown whole, never stretched.
+                </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">
                   {logoPreview ? (
@@ -977,6 +980,9 @@ export const SettingsPage: React.FC = () => {
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Printed in the Carrier Seal box in the top-right quadrant of House Bills of Lading.
+                </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="seal">
+                  Square PNG with transparent background, at least 400 × 400 px. Prints only on issued documents.
                 </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center shadow-inner overflow-hidden">
@@ -1034,6 +1040,9 @@ export const SettingsPage: React.FC = () => {
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Wide letterhead graphic applied across top of printed Invoices, HBLs & Delivery Orders.
                 </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="letterhead">
+                  Wide PNG or JPG, at least 1600 px wide and about 4 times wider than tall. It is fitted inside the box, never stretched.
+                </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-2 text-center overflow-hidden">
                   {letterheadPreview ? (
@@ -1087,6 +1096,9 @@ export const SettingsPage: React.FC = () => {
                 </span>
                 <p className="text-[10px] text-[#A8A299] mt-1">
                   Digital signature embedded in HBL carrier signing box & Invoice Authorised Signatory block.
+                </p>
+                <p className="text-[10px] text-amber-300/90 mt-0.5" data-upload-hint="signature">
+                  PNG with transparent background, at least 400 px wide. Prints only on issued documents.
                 </p>
 
                 <div className="mt-3 aspect-video bg-white border-2 border-dashed border-[#26395A] rounded-lg flex flex-col items-center justify-center p-3 text-center">

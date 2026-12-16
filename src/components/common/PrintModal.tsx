@@ -28,6 +28,8 @@ import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine } from '../../lib/invoicePrintView';
 import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
+import { quoteSigner } from '../../lib/quoteSigner';
+import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
 import { consigneeAddressFor, enrichArrivalNotice, firmAddressLine, noticeDate, noticeVesselVoyage, packagesWithUnit, realContainerRows, weightWithKg } from '../../lib/arrivalNoticeView';
 import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
@@ -1332,7 +1334,9 @@ export const PrintModal: React.FC = () => {
               const agentDeliveryFallback = linkedDestAgent
                 ? `${linkedDestAgent.name.toUpperCase()}\n${(linkedDestAgent.address || '').toUpperCase()}${linkedDestAgent.email ? `\nEMAIL: ${linkedDestAgent.email.toUpperCase()}` : ''}${linkedDestAgent.phone ? `\nTEL: ${linkedDestAgent.phone}` : ''}`
                 : '';
-              const deliveryContact = (rawDelivery && !/nomination pending|to be nominated|lancia|lancer|mapsai\.in|destination agent\)?$/i.test(rawDelivery.trim()))
+              // E6: a placeholder such as "Jebel Ali Destination Agent (United Arab Emirates)" is never printed (first line is checked as typed)
+              const rawDeliveryName = String(rawDelivery).split('\n')[0].replace(/\s*\(DESTINATION AGENT\)\s*$/i, '').trim();
+              const deliveryContact = (rawDelivery && printable(rawDeliveryName) && !/nomination pending|to be nominated|lancia|lancer|mapsai\.in|destination agent\)?$/i.test(rawDelivery.trim()))
                 ? rawDelivery
                 : agentDeliveryFallback;
               const deliveryLines = deliveryContact.split('\n').filter(Boolean);
@@ -1426,7 +1430,7 @@ export const PrintModal: React.FC = () => {
                         <h1 className="text-[13px] font-bold tracking-wider uppercase text-black font-sans text-center">
                           COMBINED TRANSPORT BILL OF LADING
                         </h1>
-                        <div className="w-28 text-right text-[7px] font-bold uppercase text-black truncate">
+                        <div className="w-40 text-right text-[7px] font-bold uppercase text-black leading-tight break-words" data-hbl-firm-name>
                           {firmDetails?.tradeName || firmDetails?.legalName || ''}
                         </div>
                       </div>
@@ -1946,6 +1950,8 @@ export const PrintModal: React.FC = () => {
             {type === 'DO' && (() => {
               // Round 11c (C5): everything printed comes from the DO record; blank when unknown, never a sample value
               const doView = buildDoPrintView(data);
+              // E1/E3: seal and signature stamp only on an issued (final) delivery order
+              const doSigned = ['Issued', 'Delivered', 'Expired'].includes(String(data.status || ''));
               const consigneeName = doView.consigneeName;
               const deliverToText = doView.deliverTo;
               const cfsLine1 = doView.cfsLine1;
@@ -1969,12 +1975,14 @@ export const PrintModal: React.FC = () => {
                   <div className="border-b border-black py-2.5 px-4 flex items-center justify-between gap-3 bg-white">
                     {/* Brand Logo (Same as Company Seal) */}
                     <div className="w-36 shrink-0 flex items-center justify-start">
-                      <img
-                        src={effectiveLogoUrl || effectiveSealUrl || ''}
-                        alt=""
-                        className={`max-h-14 max-w-[140px] object-contain ${!effectiveLogoUrl && !effectiveSealUrl ? 'hidden' : ''}`}
-                        crossOrigin="anonymous"
-                      />
+                      {effectiveLogoUrl && (
+                        <img
+                          src={effectiveLogoUrl}
+                          alt="Firm Logo"
+                          className="max-h-14 max-w-[140px] object-contain"
+                          crossOrigin="anonymous"
+                        />
+                      )}
                     </div>
 
                     {/* Centered Company Details */}
@@ -2212,7 +2220,9 @@ export const PrintModal: React.FC = () => {
                         For {firmDetails?.tradeName || firmDetails?.legalName || ''}
                         {firmDetails?.legalName && firmDetails?.tradeName && firmDetails.legalName.trim() !== firmDetails.tradeName.trim() ? ` (${firmDetails.legalName})` : ''},
                       </p>
-                      {effectiveSignatureUrl ? (
+                      {/* E1/E3: the signature stamp and the seal print only on an ISSUED delivery order, and only when the company uploaded them.
+                          The "computer-generated" line is the other choice: it prints only when neither is printed. */}
+                      {doSigned && effectiveSignatureUrl ? (
                         <img
                           src={effectiveSignatureUrl}
                           alt="Authorized Signature"
@@ -2222,8 +2232,7 @@ export const PrintModal: React.FC = () => {
                       ) : (
                         <div className="h-10"></div>
                       )}
-                      {/* R26: the company seal from Settings prints in the seal block, only when one has been uploaded */}
-                      {effectiveSealUrl && data.status !== 'DRAFT' && (
+                      {doSigned && effectiveSealUrl && (
                         <img
                           src={effectiveSealUrl}
                           alt="Company Seal"
@@ -2234,9 +2243,11 @@ export const PrintModal: React.FC = () => {
                       )}
                       <p className="font-bold text-black">As Agents.</p>
                     </div>
-                    <p className="font-bold text-black mt-2">
-                      Please note this is a computer-generated document, hence no signature and stamp required.
-                    </p>
+                    {!(doSigned && (effectiveSealUrl || effectiveSignatureUrl)) && (
+                      <p className="font-bold text-black mt-2" data-do-computer-generated>
+                        Please note this is a computer-generated document, hence no signature and stamp required.
+                      </p>
+                    )}
                   </div>
                 </div>
               );
@@ -2586,16 +2597,7 @@ export const PrintModal: React.FC = () => {
                             className="max-h-11 max-w-[140px] object-contain shrink-0"
                             crossOrigin="anonymous"
                           />
-                        ) : (
-                          <div className="w-9 h-9 rounded-[6px] bg-[#D96B0C] flex items-center justify-center shrink-0">
-                            <svg viewBox="0 0 24 24" className="w-5 h-5 text-white" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round">
-                              <line x1="8" y1="4" x2="8" y2="20" />
-                              <line x1="16" y1="4" x2="16" y2="20" />
-                              <line x1="4" y1="8" x2="20" y2="8" />
-                              <line x1="4" y1="16" x2="20" y2="16" />
-                            </svg>
-                          </div>
-                        )}
+                        ) : null}
                         <div className="min-w-0">
                           <h1 className={`${shortBrandName.length > 42 ? 'text-[14px]' : shortBrandName.length > 26 ? 'text-[17px]' : 'text-[20px]'} font-bold text-[#111111] tracking-tight leading-tight break-words`}>
                             {shortBrandName}
@@ -3171,6 +3173,9 @@ export const PrintModal: React.FC = () => {
                         Total Estimated Offer (INR Eqv.): <span className="text-amber-700">{formatINR(data.totalPriceINR)}</span>
                       </div>
                     </div>
+                    {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
+                      <div className="px-2.5 pb-2 text-[9.5px] font-semibold text-zinc-700 text-right" data-quote-gst-extra>{GST_EXTRA_LINE}</div>
+                    )}
                   </div>
                 ) : (
                   <div className="border border-zinc-300 rounded p-4 mb-3 bg-zinc-50 space-y-2 font-mono text-[11px]">
@@ -3190,6 +3195,9 @@ export const PrintModal: React.FC = () => {
                       <span>Total Estimated Quote Value (INR Eqv.):</span>
                       <span className="font-mono text-base text-amber-700">{formatINR(data.totalPriceINR)}</span>
                     </div>
+                    {!quoteSaysTaxIncluded(data.termsConditions, data.paymentTerms, data.notes) && (
+                      <div className="text-right font-sans text-[9.5px] font-semibold text-zinc-700" data-quote-gst-extra>{GST_EXTRA_LINE}</div>
+                    )}
                   </div>
                 )}
 
@@ -3201,10 +3209,11 @@ export const PrintModal: React.FC = () => {
                   const isQuoteDraft = !data.stage || data.stage === 'Quote Drafted' || data.stage === 'RFQ Received';
                   // P2: one credit value everywhere — the quote's own payment term sets the number printed in the T&C text too
                   const qCreditDays = (String(data.paymentTerms || '').match(/(\d{1,3})\s*days?/i) || [])[1];
-                  const qTermsBody = String(data.termsConditions || '')
-                    .replace(/(credit[^.\n]*?)\b\d{1,3}\s*days?\b/gi, (m: string, pre: string) => (qCreditDays ? `${pre}${qCreditDays} Days` : m));
-                  const qSignerName = data.signatoryName || '';
-                  const qSignerRole = data.signatoryRole || '';
+                  const qTermsBody = quoteTermsText(String(data.termsConditions || '')
+                    .replace(/(credit[^.\n]*?)\b\d{1,3}\s*days?\b/gi, (m: string, pre: string) => (qCreditDays ? `${pre}${qCreditDays} Days` : m)), data.freeDaysPod);
+                  // E4: the logged-in person's real name and designation; a role label or an invented designation is never printed
+                  const qSignerName = quoteSigner(data, currentUser).name;
+                  const qSignerRole = quoteSigner(data, currentUser).designation;
                   return (
                     <>
                 {(qPrimaryBank || qUpi) && (
@@ -3342,8 +3351,8 @@ export const PrintModal: React.FC = () => {
                   </div>
                 </div>
                 <div className="bg-zinc-100 p-3 rounded mb-3 text-[11px]">
-                  <strong>Agent:</strong> {data.agentName || 'Hamburg Shipping Services GmbH'}<br />
-                  <span className="text-zinc-600">Ledger Currency: {data.currency || 'EUR'} | Net Balance: {data.balance || 'EUR 4,280 (Credit)'}</span>
+                  <strong>Agent:</strong> {data.agentName || '—'}<br />
+                  <span className="text-zinc-600">Ledger Currency: {data.currency || '—'} | Net Balance: {data.balance || '—'}</span>
                 </div>
                 <table className="w-full border border-zinc-300 text-[10px] text-left">
                   <thead className="bg-zinc-200 font-bold border-b border-zinc-300">

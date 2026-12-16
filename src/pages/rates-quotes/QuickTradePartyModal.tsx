@@ -178,7 +178,7 @@ export const QuickTradePartyModal: React.FC<QuickTradePartyModalProps> = ({
               type="text"
               value={vatTaxId}
               onChange={e => setVatTaxId(e.target.value.toUpperCase())}
-              placeholder="DE298451209"
+              placeholder="Overseas VAT / EORI / Tax ID, if the buyer has one"
               className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:outline-none focus:border-[#E88B2A]"
             />
           </div>

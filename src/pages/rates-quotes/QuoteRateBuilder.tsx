@@ -23,6 +23,7 @@ import { findMatchingSailing } from '../../lib/voyageReadiness';
 import { checkCarrierVesselMatch } from '../../lib/iso6346';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { quoteSigner, realSignerText } from '../../lib/quoteSigner';
 import {
   BookmarkPlus,
   Calculator,
@@ -120,11 +121,12 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
   const [termsConditions, setTermsConditions] = useState(
     quote.termsConditions || TERMS_TEMPLATES[0].body
   );
+  // E4: the signer is the logged-in person (real name and designation), not the first user in the list
   const [signatoryName, setSignatoryName] = useState(
-    quote.signatoryName || users[0]?.name || currentUser.name
+    quoteSigner(quote, currentUser).name
   );
   const [signatoryRole, setSignatoryRole] = useState(
-    quote.signatoryRole || users[0]?.title || currentUser.title
+    quoteSigner(quote, currentUser).designation
   );
 
   // Sync local builder when switching between quote cards (match corridor/carrier/vessel, never unrelated lane)
@@ -155,8 +157,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     setTermsTemplate(quote.termsTemplate || TERMS_TEMPLATES[0].label);
     setPaymentTerms(quote.paymentTerms || TERMS_TEMPLATES[0].paymentTerms);
     setTermsConditions(quote.termsConditions || TERMS_TEMPLATES[0].body);
-    setSignatoryName(quote.signatoryName || users[0]?.name || currentUser.name);
-    setSignatoryRole(quote.signatoryRole || users[0]?.title || currentUser.title);
+    setSignatoryName(quoteSigner(quote, currentUser).name);
+    setSignatoryRole(quoteSigner(quote, currentUser).designation);
   }, [quote.id]);
 
   const transitDays = calculateTransitDays(etd, eta);
@@ -268,7 +270,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
   const handleSignatoryChange = (name: string) => {
     setSignatoryName(name);
     const usr = users.find(u => u.name === name);
-    if (usr) setSignatoryRole(usr.title || usr.role);
+    if (usr) setSignatoryRole(realSignerText(usr.title));
   };
 
   const handleSaveRateBuilder = () => {

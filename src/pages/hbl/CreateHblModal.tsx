@@ -1,4 +1,4 @@
-import { enteredNetWeight } from '../../lib/printFacts';
+import { enteredNetWeight, printable } from '../../lib/printFacts';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
 import React, { useEffect, useState } from 'react';
@@ -374,7 +374,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     invalidContainerNumbers: invalidContainers.map(c => c.containerNumber || '(blank)'),
     totalCbm,
     cargoDescription,
-    hasDestinationAgent: Boolean(chosenDestAgentForCheck || shipment?.agentName),
+    hasDestinationAgent: Boolean(chosenDestAgentForCheck || printable(shipment?.agentName)),
     placeOfDelivery: sanitizePortText(placeOfDelivery) || sanitizePortText(fpodName) || sanitizePortText(podName) || '',
   };
   const stepProblem = (n: number) => hblStepProblem(n, hblFacts);
@@ -438,7 +438,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     }
 
     const chosenDestAgent = destAgents.find(a => a.id === selectedDestAgentId);
-    if (!asDraft && !chosenDestAgent && !shipment?.agentName) {
+    if (!asDraft && !chosenDestAgent && !printable(shipment?.agentName)) {
       showToast('error', 'Destination Agent Required (H3)', 'Select a Delivery / Destination Agent from Party Master before issuing an Original HBL.');
       return;
     }

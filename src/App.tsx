@@ -52,6 +52,7 @@ import { AccountSettingsModal } from './components/common/AccountSettingsModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
 import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId } from './utils/rbac';
 import { isMutatingLabel, VIEW_ONLY_MESSAGE } from './lib/viewOnly';
+import { selectZeroOnFocus } from './lib/zeroFocus';
 
 const AppContent: React.FC = () => {
   const {
@@ -84,6 +85,13 @@ const AppContent: React.FC = () => {
 
   const [showGlobalSearch, setShowGlobalSearch] = useState(false);
   const [showShortcutsModal, setShowShortcutsModal] = useState(false);
+
+  // E5: a number box that shows 0 is selected on focus, so typing replaces the 0 (one rule for every screen)
+  useEffect(() => {
+    const onFocusIn = (e: FocusEvent) => selectZeroOnFocus(e.target);
+    document.addEventListener('focusin', onFocusIn);
+    return () => document.removeEventListener('focusin', onFocusIn);
+  }, []);
 
   // D1: a custom role that may VIEW this screen but not EDIT it. Buttons that change data and form submits are stopped.
   const viewOnlyScreen = Boolean(

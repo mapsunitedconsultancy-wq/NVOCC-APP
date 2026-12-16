@@ -226,10 +226,10 @@ export function executeShipmentCreationChain(
     {
       id: `comm-${Date.now()}-2`,
       shipmentId: shipment.id,
-      partyName: shipment.agentName,
+      partyName: shipment.agentName || '',
       channel: 'Email',
       direction: 'Outbound',
-      recipient: shipment.agentName,
+      recipient: shipment.agentName || '',
       subject: `New Import Pre-Alert: ${shipment.id} ex Mundra to ${shipment.podName}`,
       body: `Dear ${shipment.agentName} Team,\nPlease find attached pre-alert for ${shipment.id} loaded on ${shipment.vesselName}. Destination delivery order and HBL draft attached.`,
       timestamp,

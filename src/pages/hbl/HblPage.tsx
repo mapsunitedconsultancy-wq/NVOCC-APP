@@ -104,7 +104,9 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   );
 
   // KPI Calculations
-  const totalHblsCount = hbls.length;
+  // E2: "Total Bills Issued" counts only issued (final) HBLs; drafts are shown separately
+  const draftHblsCount = hbls.filter(h => h.status === 'Draft').length;
+  const totalHblsCount = hbls.filter(h => h.status !== 'Draft' && h.status !== 'Cancelled').length;
   const originalsReleasedCount = hbls.filter(h => h.status === 'Original Released' || h.status === 'Telex Released').length;
   const totalFreightUSD = hbls.reduce((sum, h) => sum + (h.totalFreightUSD || 0), 0);
   const surrenderedCount = hbls.filter(h => h.status === 'Surrendered' || h.status === 'Telex Released').length;
@@ -422,6 +424,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           <div>
             <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">Total Bills Issued</span>
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{totalHblsCount} Documents</span>
+            <span className="text-[10px] text-amber-300 block mt-0.5" data-hbl-drafts-count>{draftHblsCount} draft{draftHblsCount === 1 ? '' : 's'} (not issued)</span>
           </div>
           <FileText className="w-5 h-5 text-[#E88B2A]" />
         </div>

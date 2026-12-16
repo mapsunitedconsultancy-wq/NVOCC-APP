@@ -1136,7 +1136,7 @@ export const PartyMasterPage: React.FC = () => {
                     type="text"
                     value={newVatTaxId}
                     onChange={e => setNewVatTaxId(e.target.value.toUpperCase())}
-                    placeholder="e.g. DE298451209"
+                    placeholder="Overseas VAT / EORI / Tax ID, if the party has one"
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                   />
                 ) : (

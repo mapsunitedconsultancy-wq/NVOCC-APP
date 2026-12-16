@@ -475,8 +475,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         ((p.country || '').toLowerCase() === (fpod.country || '').toLowerCase() ||
           (p.city || '').toLowerCase() === (fpod.name || '').toLowerCase())
     );
-    const resolvedAgentId = matchedAgent?.id || `agent-${fpod.code.toLowerCase()}`;
-    const resolvedAgentName = matchedAgent?.name || `${fpod.name} Destination Agent (${fpod.country})`;
+    // E6: no destination agent is invented. With no matching agent in Party Master the job's agent stays empty (the job page warns).
+    const resolvedAgentId = matchedAgent?.id || '';
+    const resolvedAgentName = matchedAgent?.name || '';
 
     const perUnitCargoWeight = Math.round(grossWeight / Math.max(1, containersList.length));
     const mappedContainers: ContainerItem[] = containersList.map((cDraft, idx) => {
@@ -613,6 +614,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     };
 
     addShipment(newShipment, { silent: Boolean(initialQuote) });
+    if (!resolvedAgentName) {
+      showToast('warning', 'Destination Agent Not Set', 'No overseas agent was chosen for this job, so none will print. Add one in Party Master before issuing the HBL.');
+    }
     if (generatedHblNo) {
       addHBL({
         id: generatedHblNo,

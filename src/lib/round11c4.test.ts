@@ -26,6 +26,9 @@ const rbacMod = await import('../utils/rbac.ts');
 const tid = await import('./trustedIdentity.ts');
 const vonly = await import('./viewOnly.ts');
 const wsSync = await import('./workspaceSync.ts');
+const qsign = await import('./quoteSigner.ts');
+const qterms = await import('./quoteTerms.ts');
+const zfocus = await import('./zeroFocus.ts');
 
 const GUJ = '24AAKCK4521P1Z7'; // valid, Gujarat
 const MAH = '27AAPFU0939F1ZV'; // valid, Maharashtra
@@ -592,4 +595,88 @@ test('D2/D3: delete and deactivate are checked on the server, names are the pers
   assert.equal(uadm.displayUserName('', 'finance', 'meera_shah@acme.com'), 'Meera Shah');
   assert.equal(uadm.roleText('custom_docs', [{ id: 'custom_docs', name: 'Docs Executive', view: [], edit: [] }]), 'Docs Executive');
   assert.equal(uadm.roleText('super_admin'), 'super admin');
+});
+
+
+// ─── PART E: branding and quote print ────────────────────────────────────────────────────────
+test('E1: logo, seal and signature print only when the company uploaded them (no seal-as-logo, no sample tile)', () => {
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.doesNotMatch(pm, /effectiveLogoUrl \|\| effectiveSealUrl/, 'the seal is not used as a logo');
+  assert.doesNotMatch(pm, /bg-\[#D96B0C\]/, 'no sample logo tile on the tax invoice');
+  const st = read('../pages/settings/SettingsPage.tsx');
+  for (const kind of ['logo', 'seal', 'letterhead', 'signature']) assert.match(st, new RegExp(`data-upload-hint="${kind}"`));
+  assert.match(st, /PNG with transparent background, at least 400 px wide/);
+  // every printed brand image is fitted inside its box, never stretched
+  assert.doesNotMatch(pm, /<img[^>]*src=\{effective(Logo|Seal|Signature|Letterhead)Url\}[^>]*object-(fill|cover)/);
+  // issued-only: HBL and invoice gate the signature; the DO now does too
+  assert.match(pm, /!isInvoiceDraft && effectiveSignatureUrl/);
+  assert.match(pm, /doSigned && effectiveSignatureUrl/);
+});
+
+test('E2/E3: HBL company name wraps instead of being cut; DO prints the seal OR the computer-generated line', () => {
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /data-hbl-firm-name/);
+  assert.doesNotMatch(pm, /w-28 text-right text-\[7px\] font-bold uppercase text-black truncate/);
+  assert.match(pm, /doSigned && effectiveSealUrl/);
+  assert.match(pm, /!\(doSigned && \(effectiveSealUrl \|\| effectiveSignatureUrl\)\)/);
+  assert.match(pm, /data-do-computer-generated/);
+  const hp = read('../pages/hbl/HblPage.tsx');
+  assert.match(hp, /const totalHblsCount = hbls\.filter\(h => h\.status !== 'Draft' && h\.status !== 'Cancelled'\)\.length/);
+  assert.match(hp, /data-hbl-drafts-count/);
+});
+
+test('E4: a quote is signed by a real name and designation; GST extra and free-time wording follow the quote', () => {
+  assert.deepEqual(qsign.quoteSigner({ signatoryName: 'Super Admin', signatoryRole: 'Managing Director / Super Admin' }, { name: 'Rahul Mehta', title: 'Director' }), { name: 'Rahul Mehta', designation: 'Director' });
+  assert.deepEqual(qsign.quoteSigner({}, { name: 'Super Admin', title: 'Managing Director / Super Admin' }), { name: '', designation: '' }, 'a role label is not a name');
+  assert.deepEqual(qsign.quoteSigner({ signatoryName: 'Priya Nair', signatoryRole: 'Sales Head' }, { name: 'Other', title: 'x' }), { name: 'Priya Nair', designation: 'Sales Head' });
+  const std = '1. Quote valid for 14 days.\n2. Standard Credit: 15 Days.\n3. Detention / demurrage beyond the free time stated on this quotation is charged at actuals.\n4. Marine Insurance excluded.';
+  const withFree = qterms.quoteTermsText(std, 14);
+  assert.match(withFree, /14 calendar days free time at POD on this quotation/);
+  const none = qterms.quoteTermsText(std, 0);
+  assert.doesNotMatch(none, /stated on this quotation/i);
+  assert.match(none, /3\. Detention \/ demurrage is charged at actuals\./);
+  const lc = '1. Freight payable.\n2. Switch charges.\n3. Free time at POD as stated on this quotation, subject to L/C issuing bank endorsement.\n4. Quote subject to space.';
+  const lcNone = qterms.quoteTermsText(lc, undefined);
+  assert.doesNotMatch(lcNone, /free time/i);
+  assert.match(lcNone, /3\. Quote subject to space\./, 'numbering stays continuous');
+  assert.match(qterms.quoteTermsText(lc, 7), /3\. Free time at POD: 7 calendar days, subject to L\/C/);
+  assert.equal(qterms.quoteSaysTaxIncluded('Rates are inclusive of GST'), true);
+  assert.equal(qterms.quoteSaysTaxIncluded('Rates are exclusive of taxes', '15 Days Credit'), false);
+  assert.equal(qterms.GST_EXTRA_LINE, 'GST extra as applicable.');
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /data-quote-gst-extra/);
+  assert.match(pm, /quoteTermsText\(/);
+  assert.doesNotMatch(read('../pages/rates-quotes/QuoteRateBuilder.tsx'), /users\[0\]\?\.name/, 'the signer is not the first user in the list');
+});
+
+test('E5: neutral VAT hint, a 0 is selected on focus, Offered Freight explains itself', () => {
+  for (const f of ['../pages/rates-quotes/QuotationPipelinePage.tsx', '../pages/rates-quotes/QuickTradePartyModal.tsx', '../pages/parties/PartyMasterPage.tsx']) {
+    assert.doesNotMatch(read(f), /DE298451209/, f);
+  }
+  assert.match(read('../pages/rates-quotes/QuotationPipelinePage.tsx'), /data-offered-freight-hint/);
+  assert.equal(zfocus.isZeroValue('0'), true);
+  assert.equal(zfocus.isZeroValue('0.00'), true);
+  assert.equal(zfocus.isZeroValue('00'), true);
+  assert.equal(zfocus.isZeroValue('0.5'), false);
+  assert.equal(zfocus.isZeroValue('1250'), false);
+  assert.equal(zfocus.isZeroValue(''), false);
+  assert.match(read('../App.tsx'), /selectZeroOnFocus/);
+  // a focused number box showing 0 is selected (select() is called); another value is left alone
+  let selected = 0;
+  const box = (value: string) => ({ tagName: 'INPUT', type: 'number', value, readOnly: false, disabled: false, select: () => { selected++; } });
+  zfocus.selectZeroOnFocus(box('0') as any);
+  zfocus.selectZeroOnFocus(box('42') as any);
+  assert.equal(selected, 1);
+});
+
+test('E6: no destination agent is invented on a job or printed on an HBL', () => {
+  const cs = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.doesNotMatch(cs, /Destination Agent \(\$\{/);
+  assert.match(cs, /const resolvedAgentName = matchedAgent\?\.name \|\| ''/);
+  assert.match(cs, /Destination Agent Not Set/);
+  assert.match(read('../pages/shipments/ShipmentDetailPage.tsx'), /data-agent-missing/);
+  assert.equal(pfacts.printable('Jebel Ali Destination Agent (United Arab Emirates)'), '');
+  assert.equal(pfacts.printable('Overseas Agent'), '');
+  assert.equal(pfacts.printable('Gulf Agents LLC'), 'Gulf Agents LLC');
+  assert.doesNotMatch(read('../components/common/PrintModal.tsx'), /Hamburg Shipping Services GmbH/);
 });

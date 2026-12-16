@@ -15,6 +15,7 @@ import {
   getVendorBillLineRoe,
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
+import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -816,7 +817,11 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </div>
             <div className="pt-2 border-t border-[#1C2D4A]">
               <span className="text-[10px] font-bold text-[#6E6A64] uppercase">Overseas Agent:</span>
-              <p className="font-medium text-[#F4EFE6]">{shipment.agentName}</p>
+              {printable(shipment.agentName) ? (
+                <p className="font-medium text-[#F4EFE6]">{shipment.agentName}</p>
+              ) : (
+                <p className="text-[11px] font-semibold text-amber-300" data-agent-missing>Not entered: add the overseas / destination agent before issuing the HBL.</p>
+              )}
             </div>
           </div>
 
