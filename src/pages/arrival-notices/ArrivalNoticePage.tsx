@@ -123,6 +123,19 @@ export const ArrivalNoticePage: React.FC = () => {
     [arrivalNotices]
   );
 
+  // The number on the button: IGM lines of import jobs that do not have an arrival notice yet (it drops as notices are made)
+  const pendingFromIgmCount = useMemo(() => {
+    const have = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
+    let n = 0;
+    igmRecords.forEach(igm => igm.consignments.forEach(c => {
+      if (!c.hblNumber || have.has(c.hblNumber.toUpperCase())) return;
+      if (!isImportJobForNotice(c.hblNumber, hbls, shipments)) return;
+      have.add(c.hblNumber.toUpperCase());
+      n++;
+    }));
+    return n;
+  }, [arrivalNotices, igmRecords, hbls, shipments]);
+
   const handleBulkGenerateFromIgm = () => {
     const existingHbls = new Set(arrivalNotices.map(a => a.hblNumber.toUpperCase()));
     let createdCount = 0;
@@ -249,7 +262,7 @@ export const ArrivalNoticePage: React.FC = () => {
             className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold shadow-sm"
           >
             <Plus className="w-3.5 h-3.5" />
-            <span>Bulk Generate from IGM ({igmRecords.reduce((s, r) => s + r.consignments.length, 0)})</span>
+            <span>Bulk Generate from IGM ({pendingFromIgmCount})</span>
           </button>
         </div>
       </div>

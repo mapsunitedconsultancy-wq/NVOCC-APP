@@ -177,3 +177,34 @@ export function sizeTypeFromText(text: string): string {
   const kind = m[2].toUpperCase() === 'HQ' ? 'HC' : m[2].toUpperCase();
   return `${m[1]}'${kind}`;
 }
+
+
+/**
+ * R15: import jobs that are not in the IGM list yet. A job is listed once its vessel, a B/L or MBL number and its
+ * consignee are known; one that already has an IGM line (same HBL or MBL number) is skipped.
+ */
+export function jobsMissingFromIgm<J extends JobForIgm & { deleted_at?: string }>(
+  jobs: J[],
+  hbls: Array<{ hblNumber: string; shipmentId?: string }>,
+  igmRecords: IgmRecord[],
+  alreadyAutoListed: Set<string> = new Set()
+): J[] {
+  const hblSeen = new Set<string>();
+  const mblSeen = new Set<string>();
+  const jobSeen = new Set<string>();
+  for (const r of igmRecords || []) {
+    if ((r as any).sourceJobId) jobSeen.add((r as any).sourceJobId);
+    for (const c of r.consignments || []) {
+      if (c.hblNumber) hblSeen.add(c.hblNumber.trim().toUpperCase());
+      if (c.mblNumber) mblSeen.add(c.mblNumber.trim().toUpperCase());
+    }
+  }
+  return listImportJobs(jobs as any[]).filter((j: any) => {
+    if (alreadyAutoListed.has(j.id) || jobSeen.has(j.id)) return false;
+    const line = igmLineFromJob(j, hbls);
+    if (igmLineProblems(line).length > 0) return false;
+    if (line.hblNumber && hblSeen.has(line.hblNumber.toUpperCase())) return false;
+    if (!line.hblNumber && line.mblNumber && mblSeen.has(line.mblNumber.toUpperCase())) return false;
+    return true;
+  }) as J[];
+}

@@ -352,6 +352,12 @@ export const ImportManifestPage: React.FC = () => {
             <span>Arrival Notice Desk (9-Block)</span>
           </button>
           <button
+            onClick={() => { setActiveTab('upload'); setTimeout(() => document.querySelector('[data-igm-manual-form]')?.scrollIntoView({ behavior: 'smooth', block: 'start' }), 80); }}
+            className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#16263F] hover:bg-[#1e3252] border border-[#26395A] text-[#F4EFE6] font-semibold text-xs transition-colors"
+          >
+            <span>+ Add IGM Line (from import job or typed)</span>
+          </button>
+          <button
             onClick={() => setActiveTab('upload')}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >
@@ -435,8 +441,8 @@ export const ImportManifestPage: React.FC = () => {
           {/* Round 11c (C6): type an IGM line by hand, or pick up one of the company's saved import jobs. */}
           <div data-igm-manual-form className="bg-[#0A1628] border border-[#26395A] rounded-xl p-4 space-y-3">
             <div>
-              <h3 className="text-sm font-bold text-[#F4EFE6]">Add an IGM line by hand</h3>
-              <p className="text-[11px] text-[#A8A299]">No paste needed. Pick a saved import job to fill the line, or type it. Nothing is saved until you press the button.</p>
+              <h3 className="text-sm font-bold text-[#F4EFE6]">Add IGM Line — from an import job or typed</h3>
+              <p className="text-[11px] text-[#A8A299]">New import jobs are listed here automatically. Use this form to add another line: pick a saved import job to fill it, or type it. Nothing is saved until you press the button.</p>
             </div>
             <div>
               <label className="text-[11px] font-semibold text-[#A8A299] block mb-1">Saved import job (optional)</label>

@@ -352,6 +352,7 @@ test('B2: a 31,400 kg VGM on a 40\'HC is accepted; the container\'s own record v
 const sampleHbl = (over: any = {}) => ({
   id: 'h1', hblNumber: 'ACM-HBL-001', shipmentId: 's1', shipperName: 'Shipper A', cargoDescription: 'Towels',
   grossWeightKg: 31400, oceanVessel: 'MSC JADE', voyageNo: '437W',
+  shippingBills: [{ sbNo: '7612345', sbDate: '01-Dec-2026', leoDate: '05-Dec-2026' }],
   containers: [{ containerNumber: 'MSKU2345619', sealNumber: 'KL789412', sizeType: "40'HC" }],
   ...over,
 });
@@ -379,6 +380,19 @@ test('B3: a line is not VALIDATED while shipper, consignee, container, seal or c
     assert.ok(l.missing.includes(field), `${name} reported as missing`);
   }
   assert.deepEqual(egm.missingLineFields({}).sort(), ['cargo', 'consignee', 'container', 'seal', 'shipper']);
+});
+
+test('R16: a line with no Shipping Bill or LEO is "Pending SB/LEO", never VALIDATED; the CHA record counts', () => {
+  const noSb = egm.resolveEgmLine('ACM-HBL-001', undefined, src({ hbls: [sampleHbl({ shippingBills: [] })] }));
+  assert.equal(noSb.validated, false);
+  assert.equal(noSb.pendingSbLeo, true);
+  assert.deepEqual(noSb.missing, [], 'nothing else is missing');
+  const viaCha = egm.resolveEgmLine('ACM-HBL-001', undefined, src({
+    hbls: [sampleHbl({ shippingBills: [] })],
+    chaJobs: [{ direction: 'Export', shipmentId: 's1', hblNumber: 'ACM-HBL-001', shippingBillNumber: '7612345', leoDate: '05-Dec-2026', currentStage: 'LEO' }],
+  }));
+  assert.equal(viaCha.validated, true);
+  assert.equal(viaCha.sbNumber, '7612345');
 });
 
 test('B3: builder and print show the same weight for the same line (31,400 on both, never 27,500 / an average)', () => {

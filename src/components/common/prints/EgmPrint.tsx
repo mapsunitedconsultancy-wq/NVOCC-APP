@@ -11,6 +11,11 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
   return (
     <div data-doc="egm" className="relative font-sans text-[9.5px] bg-white text-zinc-950">
       {m.showDraft && <DocWatermark text="DRAFT — CHECK BEFORE FILING" />}
+      {m.identityMissing.length > 0 && (
+        <div className="no-print mx-6 mt-2 mb-1 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-[10px] text-amber-900" data-html2canvas-ignore="true">
+          The sailing / vessel record has no {m.identityMissing.join(', ')}. Add {m.identityMissing.length > 1 ? 'them' : 'it'} in the Sailing Hub so this EGM prints complete.
+        </div>
+      )}
 
       <DocHeaderBand
         header={m.header}
@@ -227,7 +232,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
         </DocCard>
       </div>
 
-      <DocFooter docId={m.egmNumber} middle={`Filing deadline: ${m.filingDeadline || '—'}`} />
+      <DocFooter docId={m.egmNumber} middle={`Filing deadline: ${m.filingDeadline || '—'}`} draft={m.showDraft} />
     </div>
   );
 };

@@ -80,6 +80,8 @@ export interface IgmRecord {
   matchPercentage: number;
   consignments: IgmConsignment[];
   discrepanciesCount: number;
+  /** Set when the line was listed automatically from a saved import job. */
+  sourceJobId?: string;
 }
 
 // A3. Shipping Instructions (SI)

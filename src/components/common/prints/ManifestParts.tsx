@@ -95,7 +95,7 @@ export const DocCard: React.FC<{ caption: string; children: React.ReactNode; cla
 );
 
 /** Closing navy strip: DOC ID, a middle note and the page. */
-export const DocFooter: React.FC<{ docId: string; middle?: string }> = ({ docId, middle }) => (
+export const DocFooter: React.FC<{ docId: string; middle?: string; draft?: boolean }> = ({ docId, middle, draft }) => (
   // data-doc-footer: the PDF builder hides this in-sheet band and draws the same navy footer
   // on EVERY A4 page with the real "PAGE n / N" (the format PDFs carry a footer on each page).
   <div
@@ -106,7 +106,7 @@ export const DocFooter: React.FC<{ docId: string; middle?: string }> = ({ docId,
   >
     <span>DOC ID <strong className="font-mono doc-amber">{docId}</strong></span>
     {middle ? <span className="doc-muted">{middle}</span> : <span />}
-    <span className="doc-muted">A4 · OFFICIAL COPY</span>
+    <span className="doc-muted">{draft ? 'A4 · DRAFT' : 'A4 · OFFICIAL COPY'}</span>
   </div>
 );
 

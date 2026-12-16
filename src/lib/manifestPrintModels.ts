@@ -247,6 +247,8 @@ export interface EgmPrintModel {
   flag: string;
   sailedDate: string;
   sailedInFuture: boolean;
+  /** P8: vessel particulars that are still empty (IMO, flag, berth); the screen warns before printing. */
+  identityMissing: string[];
   berth: string;
   rotationNo: string;
   polName: string;
@@ -315,9 +317,11 @@ export function buildEgmPrintModel(data: any, ctx: PrintCtx): EgmPrintModel {
     voyageNumber: str(d.voyageNumber),
     imoNumber: str(d.imoNumber),
     flag: str(d.flag),
-    sailedDate: sailed,
+    // P8: DD-MMM-YYYY, exactly as entered; never defaulted to today
+    sailedDate: parsedSailed ? formatDocDate(parsedSailed) : sailed,
     sailedInFuture: isFutureSailedDate(sailed, ctx.now),
     berth: str(d.berth),
+    identityMissing: [!str(d.imoNumber) && 'IMO number', !str(d.flag) && 'flag', !str(d.berth) && 'berth'].filter(Boolean) as string[],
     rotationNo: str(d.rotationNo),
     polName: str(d.polName) || formatPortLabel(str(d.polCode)),
     polCode: str(d.polCode),

@@ -212,7 +212,7 @@ export const IgmPrint: React.FC<{
         </DocCard>
       </div>
 
-      <DocFooter docId={m.igmNumber} middle={`ETA: ${m.eta || '—'}`} />
+      <DocFooter docId={m.igmNumber} middle={`ETA: ${m.eta || '—'}`} draft={m.showDraft} />
     </div>
   );
 };

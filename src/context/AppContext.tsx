@@ -61,6 +61,8 @@ import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
 import { buildDoNumber, resolveDoSeriesBase } from '../lib/doJobPicker';
+import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../lib/igmLine';
+import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix } from '../lib/manifestDocs';
 import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
@@ -3361,6 +3363,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const local = localStorage.getItem('maps_igm_records');
     return local ? JSON.parse(local) : seed(MOCK_IGM_RECORDS);
   });
+
+  // R15: a saved import job is listed in the IGM automatically (once); removing the line later keeps it removed
+  useEffect(() => {
+    let listed: Set<string>;
+    try { listed = new Set<string>(JSON.parse(localStorage.getItem('maps_igm_autolisted') || '[]')); } catch { listed = new Set<string>(); }
+    const todo = jobsMissingFromIgm(shipments as any[], hbls as any[], igmRecords, listed);
+    if (todo.length === 0) return;
+    const fresh: IgmRecord[] = [];
+    for (const job of todo as any[]) {
+      const line = igmLineFromJob(job, hbls as any[]);
+      const matched = evaluateIgmConsignmentMatch({ mblNumber: line.mblNumber, hblNumber: line.hblNumber, containerNumber: line.containerNumber }, mbls, hbls as any[]).matched;
+      fresh.push({ ...buildIgmRecordFromLine(line, { id: `igm-job-${job.id}`, lineMatched: matched }), sourceJobId: job.id });
+      listed.add(job.id);
+    }
+    try { localStorage.setItem('maps_igm_autolisted', JSON.stringify([...listed])); } catch {}
+    setIgmRecords(prev => [...fresh, ...prev]);
+    addAuditLog('Listed import job(s) in IGM', 'IGM', fresh[0].vesselVoyage || fresh[0].id, `${fresh.length} import job(s) added to the IGM list automatically.`);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [shipments, hbls, igmRecords]);
 
   const addIgmRecord = (record: IgmRecord) => {
     if (blockBadContainers(record, 'Import manifest')) return;

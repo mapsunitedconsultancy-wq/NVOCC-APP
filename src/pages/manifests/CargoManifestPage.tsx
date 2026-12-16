@@ -131,7 +131,8 @@ export const CargoManifestPage: React.FC = () => {
       'Notify Party Name & Address',
       'UN Number',
       'IMDG Class',
-      'Packing Group'
+      'Packing Group',
+      'Proper Shipping Name'
     ];
     const esc = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
     const lines = [
@@ -158,7 +159,8 @@ export const CargoManifestPage: React.FC = () => {
           r.notifyBlock,
           r.unNumber,
           r.imdgClass,
-          r.packingGroup
+          r.packingGroup,
+          r.properShippingName
         ]
           .map(esc)
           .join(',')
@@ -197,9 +199,12 @@ export const CargoManifestPage: React.FC = () => {
       doc.setFontSize(7);
       const descLines = doc.splitTextToSize(r.cargoDescriptionBlock.replace(/\n/g, ' | '), 125);
       doc.text(descLines.slice(0, 4), 14, y + 5);
-      const partyText = `SHIPPER: ${r.shipperBlock.split('\n')[0]} | CONSIGNEE: ${r.consigneeBlock.split('\n')[0]} | NOTIFY: ${r.notifyBlock.split('\n')[0]}`;
-      doc.text(doc.splitTextToSize(partyText, 130).slice(0, 4), 145, y + 5);
-      doc.text(`Uses: ${r.usesOfProduct} | Industry: ${r.usedInIndustry}`, 145, y + 21);
+      const partyText = `SHIPPER: ${r.shipperBlock.replace(/\n/g, ', ')} | CONSIGNEE: ${r.consigneeBlock.replace(/\n/g, ', ')} | NOTIFY: ${r.notifyBlock.replace(/\n/g, ', ')}`;
+      doc.text(doc.splitTextToSize(partyText, 130).slice(0, 5), 145, y + 5);
+      const dgText = r.unNumber ? `DG: UN ${r.unNumber} | Class ${r.imdgClass}${r.packingGroup ? ` | PG ${r.packingGroup}` : ''}${r.properShippingName ? ` | ${r.properShippingName}` : ''}` : '';
+      const usesText = [r.usesOfProduct && `Uses: ${r.usesOfProduct}`, r.usedInIndustry && `Industry: ${r.usedInIndustry}`].filter(Boolean).join(' | ');
+      if (usesText) doc.text(usesText, 145, y + 19);
+      if (dgText) doc.text(doc.splitTextToSize(dgText, 130).slice(0, 2), 145, y + 23);
       y += 33;
     });
 
@@ -337,6 +342,7 @@ export const CargoManifestPage: React.FC = () => {
                 <th className="p-2.5 whitespace-nowrap">UN Number</th>
                 <th className="p-2.5 whitespace-nowrap">IMDG Class</th>
                 <th className="p-2.5 whitespace-nowrap">Packing Group</th>
+                <th className="p-2.5 whitespace-nowrap">Proper Shipping Name</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6] align-top">
@@ -404,23 +410,21 @@ export const CargoManifestPage: React.FC = () => {
                     </td>
                     <td className="p-2.5 font-mono text-[10px]">{r.usesOfProduct}</td>
                     <td className="p-2.5 font-mono text-[10px]">{r.usedInIndustry}</td>
-                    {blGroups[idx] > 0 && (
-                      <>
-                        <td rowSpan={blGroups[idx]} className="p-2.5 whitespace-pre-line text-[10px] leading-snug border-l border-[#1C2D4A]">{r.shipperBlock}</td>
-                        <td rowSpan={blGroups[idx]} className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.consigneeBlock}</td>
-                        <td rowSpan={blGroups[idx]} className="p-2.5 whitespace-pre-line text-[10px] leading-snug text-teal-200">{r.notifyBlock}</td>
-                      </>
-                    )}
+                    {/* R18: shipper, consignee and notify are printed on every container row */}
+                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug border-l border-[#1C2D4A]">{r.shipperBlock}</td>
+                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug">{r.consigneeBlock}</td>
+                    <td className="p-2.5 whitespace-pre-line text-[10px] leading-snug text-teal-200">{r.notifyBlock}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.unNumber || '—'}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.imdgClass || '—'}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.packingGroup || '—'}</td>
+                    <td className="p-2.5 text-[10px] whitespace-nowrap">{r.properShippingName || '—'}</td>
                   </tr>
                 );
               })}
 
               {rows.length === 0 && (
                 <tr>
-                  <td colSpan={20} className="p-8 text-center text-[#A8A299]">
+                  <td colSpan={21} className="p-8 text-center text-[#A8A299]">
                     No container rows linked to this sailing. Link HBLs in Sailing Hub first.
                   </td>
                 </tr>

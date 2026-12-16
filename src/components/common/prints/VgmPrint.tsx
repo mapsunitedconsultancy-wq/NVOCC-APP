@@ -235,7 +235,7 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
         </DocCard>
       </div>
 
-      <DocFooter docId={m.vgmNumber} middle={`Max Payload (reference): ${fmtKg(m.maxPayloadKg)} KG`} />
+      <DocFooter docId={m.vgmNumber} middle={`Max Payload (reference): ${fmtKg(m.maxPayloadKg)} KG`} draft={m.showDraft} />
     </div>
   );
 };

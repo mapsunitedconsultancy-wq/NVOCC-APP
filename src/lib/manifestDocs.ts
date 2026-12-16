@@ -61,9 +61,9 @@ export function isFutureSailedDate(sailed?: string | null, now: Date = new Date(
 /** What the save of an EGM sailed date should say, or null when it is fine. */
 export function sailedDateProblem(sailed?: string | null, now: Date = new Date()): string | null {
   const raw = String(sailed || '').trim();
-  if (!raw) return 'Enter the date the vessel sailed (DD-MM-YYYY).';
+  if (!raw) return 'Enter the date the vessel sailed (DD-MMM-YYYY, e.g. 09-Dec-2026).';
   const d = parseManifestDate(raw);
-  if (!d) return 'The sailed date is not a valid date. Use DD-MM-YYYY.';
+  if (!d) return 'The sailed date is not a valid date. Use DD-MMM-YYYY, e.g. 09-Dec-2026.';
   if (isFutureSailedDate(raw, now)) return 'The sailed date cannot be in the future. Enter it once the vessel has actually sailed (ATD).';
   return null;
 }
