@@ -1080,3 +1080,43 @@ test('F11: cargo manifest overrides log the user and a reason in the audit log (
   assert.match(page, /Reason: \$\{editingRow\.reason\.trim\(\)\}/);
   assert.match(page, /currentUser\.name/);
 });
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// PART D: ROUND 10 LEFTOVERS
+// ════════════════════════════════════════════════════════════════════════════════════════════
+test('D1: the DO form has no demo hint or default for a customer company (demo values only via demoSample)', () => {
+  const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
+  for (const demo of ['LANDOMUN3632026', 'LCSOHMUNSOH2600163', "EUPHORIA / 'E603WMUN", 'SOHAR', 'UNIQUE SPEDITORER', 'ALUMINIUM SCRAP', '76020010']) {
+    const lines = modal.split('\n').filter(l => l.includes(demo));
+    for (const l of lines) assert.match(l, /demoSample\(|isNewTenantWorkspace\(\)|\/\//, `${demo} must sit behind demoSample: ${l.trim()}`);
+  }
+  assert.doesNotMatch(modal, /placeholder="[^"]*(LANDO|EUPHORIA|SOHAR|MAPSDO)/);
+});
+
+test('D2: a new quote does not start as Mundra to Mundra', () => {
+  const page = read('../pages/rates-quotes/QuotationPipelinePage.tsx');
+  assert.match(page, /const \[polCode, setPolCode\] = useState<string>\(''\)/);
+  assert.match(page, /const \[podCode, setPodCode\] = useState<string>\(''\)/);
+  assert.doesNotMatch(page, /'Mundra CFS'/);
+});
+
+test('D3: Customer Portal card does not claim "Mundra Port"', () => {
+  const page = read('../pages/customer-portal/CustomerPortalPage.tsx');
+  assert.doesNotMatch(page, /In transit or at Mundra Port/);
+  assert.doesNotMatch(page, /'MAPS NVOCC'/);
+});
+
+// ════════════════════════════════════════════════════════════════════════════════════════════
+// PART E: DASHBOARD (look and honesty). The data rules are tested above (dashboardView).
+// ════════════════════════════════════════════════════════════════════════════════════════════
+test('E: the dashboard page has independent columns, one date format and no fake claims', () => {
+  const page = read('../pages/dashboard/DashboardPage.tsx');
+  assert.match(page, /data-dash-col="left"/);
+  assert.match(page, /data-dash-col="right"/);
+  assert.match(page, /data-todays-priority/);
+  assert.match(page, /Nothing urgent today/);
+  assert.match(page, /data-check-margin/);
+  assert.match(page, /No data yet/);
+  assert.match(page, /formatDashDate/);
+  assert.doesNotMatch(page, /Real-time AIS|banking desk|Shipper Score|APSEZ \/ MICT|Renewal Queued/);
+});

@@ -182,7 +182,7 @@ export const QuotationPipelinePage: React.FC = () => {
         consigneeAddress: quote.consigneeAddress || '',
         consigneeVatEori: quote.consigneeVatEori || '',
         notifyParty: quote.notifyParty || 'Same as Consignee',
-        placeOfReceipt: quote.placeOfReceipt || 'Mundra CFS',
+        placeOfReceipt: quote.placeOfReceipt || '',
         polName: getPortDisplayName(quote.pol, quote.polCode),
         podName: getPortDisplayName(quote.pod, quote.podCode),
         fpodName: quote.fpod ? getPortDisplayName(quote.fpod, quote.fpodCode) : getPortDisplayName(quote.pod, quote.podCode),
@@ -1047,7 +1047,7 @@ export const QuotationPipelinePage: React.FC = () => {
                   </div>
                   <div>
                     <span className="text-[#A8A299] block text-[10px] uppercase">POR &amp; Notify Party</span>
-                    <strong className="text-[#F4EFE6] block">{detailQuote.placeOfReceipt || 'Mundra CFS'}</strong>
+                    <strong className="text-[#F4EFE6] block">{detailQuote.placeOfReceipt || '—'}</strong>
                     <span className="text-[10px] text-[#A8A299]">Notify: {detailQuote.notifyParty || 'Same as Consignee'}</span>
                   </div>
                 </div>
