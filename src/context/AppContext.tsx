@@ -55,6 +55,9 @@ import {
 } from '../utils/systemClock';
 import { computeDnD } from '../lib/ddTariffs';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
+import { blankContainerCount, containerNeededMessage, isBlankContainer } from '../lib/containerRequired';
+import { allocateVgmNumber } from '../lib/vgmNumbering';
+import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
@@ -67,7 +70,7 @@ import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
 import { resolveUsesOfProduct } from '../lib/usesOfProduct';
 import { cancelBlockReason } from '../lib/invoiceRules';
-import { isSamePort, samePortMessage } from '../lib/importRoute';
+import { isSamePort, resolveJobRoute, samePortMessage } from '../lib/importRoute';
 import { reconcileImportJobStatus } from '../lib/importJobStatus';
 import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateCompanyPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
@@ -2378,9 +2381,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return;
     }
     for (const c of shipment.containers || []) {
+      // Round 11c fix 4 (H1): the container number is not known at booking; a typed one is still checked.
+      if (isBlankContainer(c.containerNumber)) continue;
       const iso = validateContainerNo(c.containerNumber);
       if (!iso.valid) {
-        showToast('error', 'Invalid ISO 6346 Container', `${c.containerNumber || '(blank)'}: ${iso.message}`);
+        showToast('error', 'Invalid ISO 6346 Container', `${c.containerNumber}: ${iso.message}`);
         return;
       }
       const dup = findActiveContainerConflicts(c.containerNumber, shipment.id, shipments, mbls);
@@ -2428,6 +2433,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const effectiveDirection = (updates.direction || existing?.direction || 'EXPORT').toUpperCase();
     const nextContainers = updates.containers || existing?.containers || [];
 
+    // H1: gate-in / loading is where a container number is really needed.
+    if (
+      effectiveDirection !== 'IMPORT' &&
+      updates.status &&
+      ['at_port', 'loaded', 'on_vessel'].includes(updates.status) &&
+      blankContainerCount(nextContainers) > 0
+    ) {
+      showToast('error', 'Container Number Needed', containerNeededMessage('gate-in', blankContainerCount(nextContainers)));
+      return;
+    }
+
     // VGM1: Block Export stage advancement to Gate-In (at_port), Loaded, or On Vessel without Acknowledged VGM unless audited override provided
     if (
       effectiveDirection !== 'IMPORT' &&
@@ -2459,9 +2475,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
       for (const c of updates.containers) {
+        if (isBlankContainer(c.containerNumber)) continue; // H1: optional until gate-in, VGM or HBL issue
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
-          showToast('error', 'Invalid Container ISO 6346', `${c.containerNumber || '(blank)'}: ${iso.message}`);
+          showToast('error', 'Invalid Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
           return;
         }
         const dup = findActiveContainerConflicts(c.containerNumber, id, shipments, mbls);
@@ -2539,14 +2556,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
       return;
     }
+    // H1: a DRAFT HBL may still have no container number; issuing it (any status after Draft) needs one.
+    if (hbl.status && hbl.status !== 'Draft' && hbl.status !== 'Cancelled' && blankContainerCount(hbl.containers) > 0) {
+      showToast('error', 'Container Number Needed', containerNeededMessage('HBL issue', blankContainerCount(hbl.containers)));
+      return;
+    }
     for (const c of hbl.containers || []) {
-      const iso = validateContainerNo(c.containerNumber);
-      if (!iso.valid) {
-        showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
-        return;
+      if (!isBlankContainer(c.containerNumber)) {
+        const iso = validateContainerNo(c.containerNumber);
+        if (!iso.valid) {
+          showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
+          return;
+        }
       }
       if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
-        showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber}: Net weight cannot exceed gross weight.`);
+        showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber || 'Container'}: Net weight cannot exceed gross weight.`);
         return;
       }
       const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
@@ -2590,6 +2614,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
     }
+    // H1: moving a DRAFT HBL on to Issued (final) is where a container number is really needed.
+    if (existing && (existing.status === 'Draft') && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
+      const nextHblContainers = updates.containers || existing.containers || [];
+      if (blankContainerCount(nextHblContainers) > 0) {
+        showToast('error', 'Container Number Needed', containerNeededMessage('HBL issue', blankContainerCount(nextHblContainers)));
+        return;
+      }
+    }
     if (updates.containers) {
       const hblSealCheck = findSealConflicts(updates.containers, existing?.shipmentId, shipments, existing?.containers || []);
       if (hblSealCheck.hasConflict) {
@@ -2597,13 +2629,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
       for (const c of updates.containers) {
-        const iso = validateContainerNo(c.containerNumber);
-        if (!iso.valid) {
-          showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
-          return;
+        if (!isBlankContainer(c.containerNumber)) {
+          const iso = validateContainerNo(c.containerNumber);
+          if (!iso.valid) {
+            showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
+            return;
+          }
         }
         if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
-          showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber}: Net weight cannot exceed gross weight.`);
+          showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber || 'Container'}: Net weight cannot exceed gross weight.`);
           return;
         }
         const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
@@ -2669,6 +2703,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     for (const c of mbl.containerNumbers || []) {
+      if (isBlankContainer(c)) continue; // H1: no number yet is fine on an MBL until the container is known
       const iso = validateContainerNo(c);
       if (!iso.valid) {
         showToast('error', 'Invalid MBL Container ISO 6346', `${c}: ${iso.message}`);
@@ -4492,6 +4527,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [vgmDeclarations]);
 
   const addVgmDeclaration = (vgm: VgmDeclaration) => {
+    if (isBlankContainer(vgm.containerNumber)) {
+      showToast('error', 'Container Number Needed', containerNeededMessage('VGM'));
+      return;
+    }
     const iso = validateContainerNo(vgm.containerNumber);
     if (!iso.valid) {
       showToast('error', 'Invalid VGM Container ISO 6346', `${vgm.containerNumber}: ${iso.message}`);
@@ -4502,7 +4541,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'VGM Max Payload Exceeded', cap.error);
       return;
     }
-    setVgmDeclarations(prev => [vgm, ...prev]);
+    // H3: a new VGM gets the company's own series number (PREFIX/VGM/26-27/0001), the same number everywhere.
+    let vgmRecord = vgm;
+    if (!(vgm.vgmNumber || '').trim()) {
+      if (!ensureNumberingPrefix()) return;
+      const vgmNo = allocateVgmNumber(vgmDeclarations, getCompanyPrefix(), getCurrentFinancialYear());
+      if (vgmNo) vgmRecord = { ...vgm, vgmNumber: vgmNo };
+    }
+    setVgmDeclarations(prev => [vgmRecord, ...prev]);
     addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString()} KG (Tare: ${vgm.tareWeightKg} KG)`);
     showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString()} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
   };
@@ -4868,6 +4914,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (j.deleted_at || j.status === 'cancelled') continue;
       const key = `${normV(j.vesselName)}|${normY(j.voyageNumber)}`;
       if (!normV(j.vesselName) || !normY(j.voyageNumber) || have.has(key) || listed.has(key)) continue;
+      // H7: an import voyage loads at the overseas origin, never at the Indian discharge port (no Mundra to Mundra)
+      const legRoute = resolveJobRoute(j);
+      const legPolCode = legRoute.isImport ? (legRoute.originMissing ? '' : legRoute.polCode) : String(j.polCode || j.originPortCode || '').trim();
+      const legPolName = legRoute.isImport ? (legRoute.originMissing ? '' : legRoute.polName) : String(j.polName || j.originPortName || '').trim();
+      const legPodCode = legRoute.isImport ? legRoute.podCode : String(j.podCode || '').trim();
+      const legPodName = legRoute.isImport ? legRoute.podName : String(j.podName || '').trim();
+      if (isSameLegSailing({ polCode: legPolCode, polName: legPolName, podCode: legPodCode, podName: legPodName })) continue;
       have.add(key);
       listed.add(key);
       fresh.push({
@@ -4876,10 +4929,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         voyageNo: String(j.voyageNumber).trim(),
         carrierName: String(j.carrierName || '').trim(),
         slotOperatorName: '',
-        polCode: String(j.polCode || j.originPortCode || '').trim(),
-        polName: String(j.polName || j.originPortName || '').trim(),
-        podCode: String(j.podCode || '').trim(),
-        podName: String(j.podName || '').trim(),
+        polCode: legPolCode,
+        polName: legPolName,
+        podCode: legPodCode,
+        podName: legPodName,
         etd: String(j.etd || '').trim(),
         eta: String(j.eta || '').trim(),
         docCutoff: String(j.docCutoff || '').trim(),
@@ -4898,6 +4951,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [shipments, sailings]);
 
   const addSailing = (s: Sailing) => {
+    // H7: a sailing never loads and discharges at the same port
+    if (isSameLegSailing(s)) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(s.polName || s.polCode));
+      return;
+    }
     const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
     if (sailingCutoffErrors.length > 0) {
       showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);

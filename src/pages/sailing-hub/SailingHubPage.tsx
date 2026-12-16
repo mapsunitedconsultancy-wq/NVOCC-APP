@@ -6,6 +6,8 @@ import { buildTdrRows, buildSailingPackZip } from '../../utils/sailingGenerators
 import { checkVoyage, getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { PortSelect } from '../../components/common/PortSelect';
 import { findPort } from '../../lib/portList';
+import { isSameLegSailing, visibleSailings } from '../../lib/importWizard';
+import { samePortMessage } from '../../lib/importRoute';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { daysBetween, getToday } from '../../lib/time';
@@ -24,7 +26,7 @@ import {
 
 export const SailingHubPage: React.FC = () => {
   const {
-    sailings,
+    sailings: allSailings,
     addSailing,
     updateSailing,
     reportVesselDelay,
@@ -45,6 +47,8 @@ export const SailingHubPage: React.FC = () => {
     showToast
   } = useApp();
 
+  // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
+  const sailings = React.useMemo(() => visibleSailings(allSailings), [allSailings]);
   const [showCreateModal, setShowCreateModal] = useState(false);
   const [carrierFilter, setCarrierFilter] = useState('ALL');
   const [editingScheduleSailing, setEditingScheduleSailing] = useState<Sailing | null>(null);
@@ -150,6 +154,10 @@ export const SailingHubPage: React.FC = () => {
 
   const handleCreateSailing = (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSameLegSailing({ polCode, podCode })) {
+      showToast('error', 'Same Port of Loading and Discharge', samePortMessage(polCode));
+      return;
+    }
     const sysDate = getSystemDate();
     const newSailing: Sailing = {
       id: `SAIL-${vesselName.slice(0, 3).toUpperCase()}-${voyageNo.toUpperCase()}`,

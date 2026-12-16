@@ -6,6 +6,7 @@ import { VgmDeclaration, EquipmentType } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { getEquipmentSpec, EQUIPMENT_MASTER } from '../../utils/equipmentMaster';
 import { isVgmAcknowledged } from '../../lib/vgmChecks';
+import { vgmNumberOf } from '../../lib/vgmNumbering';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import {
@@ -73,6 +74,10 @@ export const VgmPage: React.FC = () => {
   const [dunnageWeightKg, setDunnageWeightKg] = useState<number>(0);
   const [signatoryName, setSignatoryName] = useState(() => blankForm().signatory);
   const [signatoryDesignation, setSignatoryDesignation] = useState(() => blankForm().designation);
+  // H2: the SHIPPER's authorised signatory (blank by default); the company's own VGM officer is a different person.
+  const [shipperSigName, setShipperSigName] = useState('');
+  const [shipperSigDesignation, setShipperSigDesignation] = useState('');
+  const [sigEdit, setSigEdit] = useState<{ vgm: VgmDeclaration; name: string; designation: string } | null>(null);
 
   const openCreateForm = () => {
     const f = blankForm();
@@ -88,6 +93,8 @@ export const VgmPage: React.FC = () => {
     setDunnageWeightKg(0);
     setSignatoryName(f.signatory);
     setSignatoryDesignation(f.designation);
+    setShipperSigName('');
+    setShipperSigDesignation('');
     setShowCreateModal(true);
   };
 
@@ -197,6 +204,8 @@ export const VgmPage: React.FC = () => {
       weighbridgeDate: formatDateStandard(getSystemDate()),
       signatoryName,
       signatoryDesignation,
+      shipperSignatoryName: shipperSigName.trim(),
+      shipperSignatoryDesignation: shipperSigDesignation.trim(),
       signedAt: formatDateStandard(getSystemDate()),
       vgmCutoff: activeShipment?.vgmCutoff || formatDateStandard(getSystemDate()),
       // P7: a new VGM is a Draft until the person marks it verified
@@ -214,7 +223,7 @@ export const VgmPage: React.FC = () => {
       return;
     }
     updateVgmDeclaration(vgm.id, { status: 'Verified', signedAt: formatDateStandard(getSystemDate()) });
-    addAuditLog('Marked VGM Verified', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgm.id} (${vgm.containerNumber}) as verified.`);
+    addAuditLog('Marked VGM Verified', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgmNumberOf(vgm)} (${vgm.containerNumber}) as verified.`);
     showToast('success', 'VGM Verified', `${vgm.containerNumber} is marked verified.`);
   };
 
@@ -228,11 +237,11 @@ export const VgmPage: React.FC = () => {
     const when = formatDateStandard(getSystemDate());
     if (kind === 'carrier') {
       updateVgmDeclaration(vgm.id, { status: 'Acknowledged', lineAckRef: ref || vgm.lineAckRef || '', submittedToLineAt: vgm.submittedToLineAt || when, carrierAckMarkedBy: currentUser.name });
-      addAuditLog('Marked VGM Carrier Acknowledged', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgm.id} (${vgm.containerNumber}) as acknowledged by the carrier${ref ? `, ref ${ref}` : ''}.`);
+      addAuditLog('Marked VGM Carrier Acknowledged', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgmNumberOf(vgm)} (${vgm.containerNumber}) as acknowledged by the carrier${ref ? `, ref ${ref}` : ''}.`);
       showToast('success', 'Carrier Acknowledged', `${vgm.containerNumber} is marked acknowledged by the carrier.`);
     } else {
       updateVgmDeclaration(vgm.id, { terminalAcceptedAt: when, terminalAcceptedRef: ref, terminalAcceptedBy: currentUser.name, status: vgm.status === 'Draft' ? 'Verified' : vgm.status });
-      addAuditLog('Marked VGM Accepted by Terminal', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgm.id} (${vgm.containerNumber}) as accepted by the terminal${ref ? `, ref ${ref}` : ''}.`);
+      addAuditLog('Marked VGM Accepted by Terminal', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgmNumberOf(vgm)} (${vgm.containerNumber}) as accepted by the terminal${ref ? `, ref ${ref}` : ''}.`);
       showToast('success', 'Accepted by Terminal', `${vgm.containerNumber} is marked accepted by the terminal.`);
     }
     setAckAsk(null);
@@ -392,6 +401,7 @@ export const VgmPage: React.FC = () => {
                       <span className="text-[10px] text-[#A8A299] font-sans">
                         {v.equipmentType} (Max {rowLimits.maxGrossKg.toLocaleString()} KG)
                       </span>
+                      <span className="block text-[10px] text-sky-300 font-mono" data-vgm-number>{vgmNumberOf(v)}</span>
                     </td>
                     <td className="p-3 font-sans">
                       <span className="font-bold text-[#F4EFE6] block">{v.shipmentId}</span>
@@ -479,6 +489,14 @@ export const VgmPage: React.FC = () => {
                           </button>
                         )}
                         <button
+                          onClick={() => setSigEdit({ vgm: v, name: v.shipperSignatoryName || '', designation: v.shipperSignatoryDesignation || '' })}
+                          className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold text-[11px]"
+                          title="The shipper's authorised signatory printed in boxes 6 and 9"
+                          data-vgm-signatory-btn
+                        >
+                          Signatory
+                        </button>
+                        <button
                           onClick={() => {
                             const shp = shipments.find(s => s.id === v.shipmentId);
                             const sp = shp ? parties.find(p => p.id === shp.shipperId || p.name.toLowerCase() === (shp.shipperName || '').toLowerCase()) : undefined;
@@ -488,6 +506,8 @@ export const VgmPage: React.FC = () => {
                               type: 'VGM',
                               data: {
                                 ...v,
+                                // H3: the certificate shows the same number as the list
+                                vgmNumber: vgmNumberOf(v),
                                 // Round 11 fix 1 (B12): vessel IMO from the sailing, booking ref and DG approval from the booking;
                                 // blank when the record has none
                                 imoNumber: sailing?.imoNumber || '',
@@ -523,12 +543,49 @@ export const VgmPage: React.FC = () => {
         </div>
       </div>
 
+      {/* H2: edit the shipper's authorised signatory of an existing VGM */}
+      <Modal
+        isOpen={Boolean(sigEdit)}
+        onClose={() => setSigEdit(null)}
+        title="Shipper's authorised signatory"
+        subtitle={sigEdit ? `${sigEdit.vgm.containerNumber} · ${vgmNumberOf(sigEdit.vgm)}` : ''}
+        maxWidth="md"
+      >
+        {sigEdit && (
+          <div className="space-y-3 text-xs">
+            <p className="text-[#A8A299]">The person at the shipper who signs this VGM. It prints in boxes 6 and 9. The company's own VGM officer is printed separately as the person submitting on behalf of the shipper.</p>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Name</label>
+              <input type="text" value={sigEdit.name} onChange={e => setSigEdit(prev => prev ? { ...prev, name: e.target.value } : prev)} className="w-full bg-[#16263F] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Designation</label>
+              <input type="text" value={sigEdit.designation} onChange={e => setSigEdit(prev => prev ? { ...prev, designation: e.target.value } : prev)} className="w-full bg-[#16263F] border border-[#26395A] rounded p-2 text-[#F4EFE6]" />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button type="button" onClick={() => setSigEdit(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">Cancel</button>
+              <button
+                type="button"
+                onClick={() => {
+                  updateVgmDeclaration(sigEdit.vgm.id, { shipperSignatoryName: sigEdit.name.trim(), shipperSignatoryDesignation: sigEdit.designation.trim() });
+                  showToast('success', 'Signatory Saved', `The shipper's signatory is saved on ${vgmNumberOf(sigEdit.vgm)}.`);
+                  setSigEdit(null);
+                }}
+                className="px-4 py-1.5 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold"
+              >
+                Save
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
       {/* R4 / P8: mark acknowledged / accepted by hand */}
       <Modal
         isOpen={Boolean(ackAsk)}
         onClose={() => setAckAsk(null)}
         title={ackAsk?.kind === 'terminal' ? 'Mark VGM accepted by terminal' : 'Mark VGM carrier acknowledged'}
-        subtitle={ackAsk ? `${ackAsk.vgm.containerNumber} · ${ackAsk.vgm.id}` : ''}
+        subtitle={ackAsk ? `${ackAsk.vgm.containerNumber} · ${vgmNumberOf(ackAsk.vgm)}` : ''}
         maxWidth="md"
       >
         <div className="space-y-3 text-xs">
@@ -722,6 +779,32 @@ export const VgmPage: React.FC = () => {
               </div>
             </div>
           )}
+
+          {/* H2: the shipper's authorised signatory (not the company's own VGM officer) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 p-3 bg-[#16263F] rounded-lg border border-[#26395A]" data-shipper-signatory-fields>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Shipper's authorised signatory (name)</label>
+              <input
+                type="text"
+                value={shipperSigName}
+                onChange={e => setShipperSigName(e.target.value)}
+                placeholder="Person at the shipper who signs the VGM"
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Designation</label>
+              <input
+                type="text"
+                value={shipperSigDesignation}
+                onChange={e => setShipperSigDesignation(e.target.value)}
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
+              />
+            </div>
+            {!shipperSigName.trim() && (
+              <p className="sm:col-span-2 text-[11px] text-amber-300" data-shipper-signatory-hint>Leave blank if the shipper will sign by hand: the certificate then prints a blank signatory box.</p>
+            )}
+          </div>
 
           {/* Live Calculation Banner */}
           <div className={`p-3.5 rounded-xl border flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2 ${

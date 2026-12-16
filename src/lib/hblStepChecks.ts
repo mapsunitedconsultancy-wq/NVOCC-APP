@@ -1,3 +1,4 @@
+import { containerNeededMessage } from './containerRequired';
 /**
  * Round 10: required-field checks for the HBL form, shared by "Continue", the step tabs and the Issue buttons.
  * (Same idea as the booking wizard: a step can only be passed when its required fields are filled and valid.)
@@ -13,6 +14,8 @@ export interface HblFormFacts {
   containerCount: number;
   /** container numbers (or '(blank)') that fail the ISO 6346 check */
   invalidContainerNumbers: string[];
+  /** H1: container rows with no number yet. A draft may have them; issuing the HBL (final) may not. */
+  blankContainerCount?: number;
   totalCbm: number;
   cargoDescription: string;
   hasDestinationAgent: boolean;
@@ -40,6 +43,7 @@ export function hblIssueProblem(f: HblFormFacts): string | null {
   return (
     hblStepProblem(1, f) ||
     hblStepProblem(2, f) ||
+    ((f.blankContainerCount || 0) > 0 ? containerNeededMessage('HBL issue', f.blankContainerCount) : null) ||
     (!f.hasDestinationAgent ? 'Select a Delivery / Destination Agent in step 1 before issuing.' : null) ||
     (!f.placeOfDelivery.trim() ? 'Specify the Place of Delivery before issuing.' : null)
   );

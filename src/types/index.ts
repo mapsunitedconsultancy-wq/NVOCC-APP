@@ -117,6 +117,11 @@ export interface VgmDeclaration {
   weighbridgeDate?: string;
   signatoryName: string;
   signatoryDesignation: string;
+  /** H3: the company's own VGM series number (PREFIX/VGM/26-27/0001); older records show their id instead. */
+  vgmNumber?: string;
+  /** H2: the SHIPPER's authorised signatory (a person at the shipper, blank until entered). Printed in the shipper boxes. */
+  shipperSignatoryName?: string;
+  shipperSignatoryDesignation?: string;
   signedAt?: string;
   submittedToLineAt?: string;
   lineAckRef?: string;

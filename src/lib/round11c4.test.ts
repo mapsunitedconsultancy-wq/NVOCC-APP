@@ -721,3 +721,138 @@ test('F6: the route edit works on older jobs that carry only a direction, and mo
   assert.match(sd, /const imp = isImportJob\(shipment\)/);
   assert.match(sd, /fpodName: podLabel/);
 });
+
+// ─── Part H ────────────────────────────────────────────────────────────────────────────────
+const creq = await import('./containerRequired.ts');
+const vnum = await import('./vgmNumbering.ts');
+const iwiz = await import('./importWizard.ts');
+const hic = await import('./hblIssueChecks.ts');
+const pmod = await import('./manifestPrintModels.ts');
+const steps = await import('./hblStepChecks.ts');
+
+test('H1: a booking saves without a container number; it is needed only at gate-in, VGM and HBL issue', () => {
+  const blank = creq.bookingContainerCheck('');
+  assert.equal(blank.isValid, true);
+  assert.equal(blank.blank, true);
+  assert.equal(creq.bookingContainerCheck('   ').isValid, true);
+  assert.equal(creq.bookingContainerCheck('MSKU2345619').isValid, true);
+  assert.equal(creq.bookingContainerCheck('MSKU2345610').isValid, false, 'a typed number is still checked');
+  assert.equal(creq.bookingContainerCheck('ABC').isValid, false);
+  assert.equal(creq.blankContainerCount([{ containerNumber: '' }, { containerNumber: 'MSKU2345619' }, {}]), 2);
+  assert.match(creq.containerNeededMessage('gate-in', 2), /2 containers have no number yet/);
+  assert.match(creq.containerNeededMessage('VGM'), /Enter the container number first/);
+  assert.match(creq.containerNeededMessage('HBL issue'), /before issuing the HBL/);
+  const cs = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.doesNotMatch(cs, /Missing Container Number/);
+  assert.match(cs, /data-container-optional/);
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /containerNeededMessage\('gate-in'/);
+  assert.match(ctx, /containerNeededMessage\('VGM'\)/);
+  assert.match(ctx, /containerNeededMessage\('HBL issue'/);
+  // a draft HBL may have blank numbers; the final issue may not
+  const hbl = read('../pages/hbl/CreateHblModal.tsx');
+  assert.match(hbl, /!asDraft && blankContainers\.length > 0/);
+  const facts: any = { shipperName: 'A', consigneeText: 'B', polCode: 'INMUN', podCode: 'AEJEA', fpodCode: 'AEJEA', vesselName: 'V', voyageNumber: '1', containerCount: 1, invalidContainerNumbers: [], totalCbm: 20, cargoDescription: 'x', hasDestinationAgent: true, placeOfDelivery: 'Jebel Ali' };
+  assert.equal(steps.hblStepProblem(2, { ...facts, blankContainerCount: 1 }), null, 'draft can go on');
+  assert.match(steps.hblIssueProblem({ ...facts, blankContainerCount: 1 }) || '', /container/i, 'final issue is stopped');
+  assert.equal(steps.hblIssueProblem({ ...facts, blankContainerCount: 0 }), null);
+});
+
+const vgmCtx: any = { firm: { companyName: 'Acme Logistics', vgmOfficerName: 'Rohan Mehta', vgmOfficerDesignation: 'VGM Officer' }, logoUrl: '', docPrefix: 'MT', fy: '26-27', seqs: {}, now: new Date('2026-12-16') };
+
+test('H2: the VGM prints the shipper\'s own signatory in the shipper boxes, never the company\'s VGM officer', () => {
+  const none = pmod.buildVgmPrintModel({ containerNumber: 'MSKU2345619', shipperName: 'Navlakhi Foods' }, vgmCtx);
+  assert.equal(none.shipperSignatoryName, '', 'blank by default');
+  assert.equal(none.officerName, 'Rohan Mehta', 'the company officer is kept for the "submitted on behalf" line');
+  const set = pmod.buildVgmPrintModel({ containerNumber: 'MSKU2345619', shipperName: 'Navlakhi Foods', shipperSignatoryName: 'Anita Rao', shipperSignatoryDesignation: 'Export Manager' }, vgmCtx);
+  assert.equal(set.shipperSignatoryName, 'Anita Rao');
+  assert.equal(set.shipperSignatoryDesignation, 'Export Manager');
+  const print = read('../components/common/prints/VgmPrint.tsx');
+  const box6 = print.slice(print.indexOf('BOX 6'), print.indexOf('BOX 7'));
+  const box9 = print.slice(print.indexOf('BOX 9 ·'), print.indexOf('BOX 10 ·'));
+  assert.doesNotMatch(box6, /officerName/);
+  assert.doesNotMatch(box9, /officerName/);
+  assert.match(box6, /shipperSignatoryName/);
+  assert.match(box9, /shipperSignatoryName/);
+  assert.match(print, /Submitted on behalf of the shipper by/);
+  assert.match(print, /data-shipper-signatory-warning/);
+  const page = read('../pages/vgm/VgmPage.tsx');
+  assert.match(page, /data-shipper-signatory-fields/);
+  assert.match(page, /shipperSignatoryName: shipperSigName\.trim\(\)/);
+});
+
+test('H3: one VGM number (the company series) everywhere; "transmitted" only when it was really sent', () => {
+  assert.equal(vnum.parseVgmSeq('MT/VGM/26-27/0007', '26-27'), 7);
+  assert.equal(vnum.parseVgmSeq('MT/VGM/25-26/0007', '26-27'), null);
+  assert.equal(vnum.parseVgmSeq('VGM-2026-003', '26-27'), null);
+  const recs = [{ id: 'VGM-2026-001' }, { id: 'a', vgmNumber: 'MT/VGM/26-27/0001' }, { id: 'b', vgmNumber: 'MAPS/VGM/26-27/0002' }];
+  assert.equal(vnum.nextVgmSeq(recs, '26-27'), 3, 'one series per year, whatever the prefix of older rows');
+  assert.equal(vnum.allocateVgmNumber(recs, 'MT', '26-27'), 'MT/VGM/26-27/0003');
+  assert.equal(vnum.allocateVgmNumber([], 'MT', '26-27'), 'MT/VGM/26-27/0001');
+  assert.equal(vnum.allocateVgmNumber([], '', '26-27'), '', 'no prefix, no number');
+  assert.equal(vnum.vgmNumberOf({ id: 'VGM-2026-003' }), 'VGM-2026-003', 'an older record keeps its own number');
+  assert.equal(vnum.vgmNumberOf({ id: 'x', vgmNumber: 'MT/VGM/26-27/0001' }), 'MT/VGM/26-27/0001');
+  // the certificate uses the number given to it
+  const m = pmod.buildVgmPrintModel({ containerNumber: 'MSKU2345619', vgmNumber: 'MT/VGM/26-27/0004' }, vgmCtx);
+  assert.equal(m.vgmNumber, 'MT/VGM/26-27/0004');
+  // stage wording
+  assert.equal(pmod.vgmStage({ status: 'Draft' }), 'draft');
+  assert.equal(pmod.vgmStage({ status: 'Verified' }), 'verified');
+  assert.equal(pmod.vgmStage({ status: 'Acknowledged', carrierAckMarkedBy: 'Asha', submittedToLineAt: '10-Dec-2026' }), 'carrier');
+  assert.equal(pmod.vgmStage({ status: 'Acknowledged', submittedToLineAt: '10-Dec-2026' }), 'sent');
+  assert.equal(pmod.vgmStage({ status: 'Verified', terminalAcceptedAt: '11-Dec-2026' }), 'terminal');
+  assert.equal(pmod.buildVgmPrintModel({ containerNumber: 'MSKU2345619', status: 'Verified' }, vgmCtx).stage, 'verified');
+  const print = read('../components/common/prints/VgmPrint.tsx');
+  assert.match(print, /VGM VERIFIED/);
+  assert.match(print, /m\.stage === 'sent'/);
+  assert.doesNotMatch(print, /m\.isAcknowledged \? \(\s*<DocBanner\s+tone="green"\s+title="✓ VGM TRANSMITTED/);
+  assert.match(read('../pages/vgm/VgmPage.tsx'), /vgmNumberOf\(ackAsk\.vgm\)/);
+  assert.match(read('../context/AppContext.tsx'), /allocateVgmNumber\(vgmDeclarations/);
+});
+
+test('H7: an import only sees inbound sailings, no export cutoffs and import charge lines; no same-port sailing is listed', () => {
+  const mundraMundra = { polCode: 'INMUN', polName: 'Mundra, India', podCode: 'INMUN', podName: 'Mundra, India', status: 'OPEN' };
+  const inbound = { polCode: 'BEANR', polName: 'Antwerp, Belgium', podCode: 'INMUN', podName: 'Mundra, India', status: 'OPEN' };
+  const outbound = { polCode: 'INMUN', polName: 'Mundra, India', podCode: 'AEJEA', podName: 'Jebel Ali, UAE', status: 'OPEN' };
+  const closedInbound = { ...inbound, status: 'CLOSED' };
+  assert.equal(iwiz.isSameLegSailing(mundraMundra), true);
+  assert.equal(iwiz.isSameLegSailing(inbound), false);
+  assert.equal(iwiz.sailingDirection(inbound), 'inbound');
+  assert.equal(iwiz.sailingDirection(outbound), 'outbound');
+  const all = [mundraMundra, inbound, outbound, closedInbound];
+  assert.deepEqual(iwiz.visibleSailings(all), [inbound, outbound, closedInbound]);
+  assert.deepEqual(iwiz.sailingsForJob(all, 'Import'), [inbound]);
+  assert.deepEqual(iwiz.sailingsForJob(all, 'Export'), [outbound]);
+  for (const preset of ['europe_fcl', 'gulf_fcl', 'lcl_cfs'] as const) {
+    const lines = iwiz.importPresetLines(preset, 'BEANR', 'INMUN');
+    assert.ok(lines.length >= 3, preset);
+    assert.ok(!lines.some(l => /origin|vgm|seal & gate|b\/l|hbl|egm/i.test(l.chargeName)), `${preset}: no export lines`);
+  }
+  assert.ok(iwiz.importPresetLines('europe_fcl', 'BEANR', 'INMUN').some(l => l.chargeCode === 'THC-D'));
+  const cs = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(cs, /importPresetLines\(preset, polCode, podCode\)/);
+  assert.match(cs, /sailingsForJob\(sailings, jobType\)/);
+  assert.match(cs, /jobType !== 'Import' && \(\s*<div className="p-3\.5 bg-\[#16263F\] rounded-xl border border-\[#26395A\] space-y-3" data-export-cutoffs>/);
+  assert.match(cs, /cyCutoff: jobType === 'Import' \? '' : cyCutoff/);
+  assert.match(read('../pages/sailing-hub/SailingHubPage.tsx'), /visibleSailings\(allSailings\)/);
+  assert.match(read('../context/AppContext.tsx'), /isSameLegSailing\(s\)/);
+  // an auto-listed import voyage loads at the overseas origin, not at the Indian discharge port
+  assert.match(read('../context/AppContext.tsx'), /legRoute\.isImport \? \(legRoute\.originMissing/);
+});
+
+test('H8: issuing an HBL uses the app\'s own dialog and warns (never blocks) on a missing MBL or VGM', () => {
+  const hbl: any = { hblNumber: 'MTMUNJEA260001', shipmentId: 'J1', shipperName: 'A', consigneeText: 'B', containers: [{ containerNumber: 'MSKU2345619' }] };
+  assert.deepEqual(hic.hblIssueBlocks(hbl), []);
+  assert.ok(hic.hblIssueBlocks({ ...hbl, shipperName: '' })[0].includes('shipper'));
+  assert.ok(hic.hblIssueBlocks({ ...hbl, containers: [{ containerNumber: '' }] }).some(m => /container/i.test(m)));
+  const w = hic.hblIssueWarnings(hbl, [], [{ id: 'J1' }], []);
+  assert.deepEqual(w, ['No MBL is linked to this HBL yet.', 'No VGM is filed yet for MSKU2345619.']);
+  assert.deepEqual(hic.hblIssueWarnings(hbl, [{ mblNumber: 'M1', linkedHbls: ['MTMUNJEA260001'] }], [], [{ containerNumber: 'msku2345619' }]), []);
+  const page = read('../pages/hbl/HblPage.tsx');
+  assert.doesNotMatch(page, /window\.confirm/);
+  assert.match(page, /<ConfirmDialog/);
+  assert.match(page, /data-hbl-issue-warnings/);
+  // the draft prints its containers in page 1 column 1 like the final
+  const pm = read('../components/common/PrintModal.tsx');
+  assert.match(pm, /data-hbl-containers/);
+});

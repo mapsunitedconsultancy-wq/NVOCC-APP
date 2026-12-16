@@ -1679,7 +1679,14 @@ export const PrintModal: React.FC = () => {
                           {/* Cargo Particulars Body */}
                           <div className="grid grid-cols-12 divide-x divide-black min-h-[320px] text-[8px] leading-tight bg-white">
                             {/* Col 1: Container / Marks */}
-                            <div className="col-span-2 p-1.5 text-black font-mono text-[7.5px] whitespace-pre-line">
+                            <div className="col-span-2 p-1.5 text-black font-mono text-[7.5px] whitespace-pre-line" data-hbl-containers>
+                              {/* H8: the containers (and seals, only when entered) print here on a draft exactly as on the final */}
+                              {containersList.filter((c: any) => (c.containerNumber || '').trim()).map((c: any, ci: number) => (
+                                <div key={`${c.containerNumber}-${ci}`} className="mb-1">
+                                  <div className="font-bold">{c.containerNumber}</div>
+                                  {(c.sealNumber || '').trim() && <div>SEAL: {c.sealNumber}</div>}
+                                </div>
+                              ))}
                               {hblMarks}
                             </div>
 

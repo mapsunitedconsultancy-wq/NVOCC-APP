@@ -19,6 +19,12 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
         </div>
       )}
 
+      {!m.shipperSignatoryName && (
+        <div className="no-print mx-6 mt-2 mb-1 rounded border border-amber-300 bg-amber-50 px-3 py-1.5 text-[10px] text-amber-900" data-html2canvas-ignore="true" data-shipper-signatory-warning>
+          The shipper's authorised signatory is not entered. Boxes 6 and 9 print blank for the shipper to fill in. Add the name and designation on the VGM (Signatory button) before printing.
+        </div>
+      )}
+
       <DocHeaderBand
         header={m.header}
         kicker="SOLAS COMPLIANCE CERTIFICATE"
@@ -42,19 +48,40 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
           detail={`VGM ${fmtKg(m.totalVgmKg)} KG > Max Gross ${fmtKg(m.maxGrossKg)} KG — container cannot be loaded.`}
           badge="OVERWEIGHT"
         />
-      ) : m.isAcknowledged ? (
+      ) : m.stage === 'terminal' ? (
         <DocBanner
           tone="green"
-          title="✓ VGM TRANSMITTED — LOADING AUTHORISED"
-          detail={<>VERMAS Ack: <strong className="font-mono">{m.lineAckRef}</strong>{m.vgmCutoff && <> · Cut-off: {m.vgmCutoff}</>}</>}
-          badge="LOAD CLEAR"
+          title="✓ VGM ACCEPTED BY TERMINAL"
+          detail={<>{m.lineAckRef && <>Carrier ref: <strong className="font-mono">{m.lineAckRef}</strong> · </>}{m.vgmCutoff && <>Cut-off: {m.vgmCutoff}</>}</>}
+          badge="ACCEPTED"
+        />
+      ) : m.stage === 'carrier' ? (
+        <DocBanner
+          tone="green"
+          title="✓ VGM ACKNOWLEDGED BY CARRIER"
+          detail={<>{m.lineAckRef && <>Carrier ref: <strong className="font-mono">{m.lineAckRef}</strong> · </>}{m.vgmCutoff && <>Cut-off: {m.vgmCutoff}</>}</>}
+          badge="ACKNOWLEDGED"
+        />
+      ) : m.stage === 'sent' ? (
+        <DocBanner
+          tone="green"
+          title="✓ VGM TRANSMITTED"
+          detail={<>{m.lineAckRef && <>Ref: <strong className="font-mono">{m.lineAckRef}</strong> · </>}{m.vgmCutoff && <>Cut-off: {m.vgmCutoff}</>}</>}
+          badge="SENT"
+        />
+      ) : m.stage === 'verified' ? (
+        <DocBanner
+          tone="green"
+          title="✓ VGM VERIFIED"
+          detail={m.vgmCutoff ? `Carrier VGM cut-off: ${m.vgmCutoff}` : 'Verified by the shipper. Not yet sent to the carrier.'}
+          badge="VERIFIED"
         />
       ) : (
         <DocBanner
           tone="amber"
-          title="⚠ CUT-OFF PENDING · VGM NOT YET TRANSMITTED"
-          detail={m.vgmCutoff ? `Carrier VGM cut-off: ${m.vgmCutoff}` : 'Transmit to carrier before vessel VGM cut-off.'}
-          badge="NOT TRANSMITTED"
+          title="VGM DRAFT · NOT YET VERIFIED"
+          detail={m.vgmCutoff ? `Carrier VGM cut-off: ${m.vgmCutoff}` : 'Mark this VGM verified before it is used.'}
+          badge="DRAFT"
         />
       )}
 
@@ -175,7 +202,7 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
           <div className="text-[8.5px] font-mono text-zinc-700">Booking: {m.bookingRef || '—'}{m.hblNumber && <> · HBL: {m.hblNumber}</>}</div>
         </DocCard>
         <DocCard caption="BOX 5 · VGM cut-off vs transmit">
-          <div className="font-semibold">{m.isAcknowledged ? 'Transmitted' : 'Pending transmission'}</div>
+          <div className="font-semibold">{({ terminal: 'Accepted by terminal', carrier: 'Carrier acknowledged', sent: 'Sent to carrier', verified: 'Verified (not sent)', draft: 'Draft' } as const)[m.stage]}</div>
           <div className="text-[8.5px] text-zinc-700">Cut-off: <strong>{m.vgmCutoff || '—'}</strong></div>
         </DocCard>
       </div>
@@ -188,10 +215,9 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
           <div className="text-[8.5px] font-mono text-zinc-700 mt-1">
             IEC: <strong>{m.shipper.iec || '—'}</strong> · GSTIN: <strong>{m.shipper.gstin || '—'}</strong>
           </div>
-          <div className="text-[8.5px] mt-1">
-            Named VGM officer: <strong>{m.officerName || '—'}</strong>
-            {m.officerDesignation && <> · {m.officerDesignation}</>}
-            {m.cbLicence && <> · CB Licence: {m.cbLicence}</>}
+          <div className="text-[8.5px] mt-1" data-shipper-signatory>
+            Shipper's authorised signatory: <strong>{m.shipperSignatoryName || '—'}</strong>
+            {m.shipperSignatoryDesignation && <> · {m.shipperSignatoryDesignation}</>}
           </div>
         </DocCard>
         <DocCard caption="BOX 7 · Carrier acknowledgement (VERMAS)">
@@ -215,8 +241,8 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
       {/* BOX 9 & 10: Signatures */}
       <div className="relative z-20 mx-6 mt-3 mb-4 grid grid-cols-2 gap-3 text-[9px]">
         <DocCard caption="BOX 9 · Shipper / authorised representative">
-          <div className="font-bold">{m.officerName || '—'}</div>
-          {m.officerDesignation && <div className="text-[8.5px]">{m.officerDesignation}</div>}
+          <div className="font-bold">{m.shipperSignatoryName || '—'}</div>
+          {m.shipperSignatoryDesignation && <div className="text-[8.5px]">{m.shipperSignatoryDesignation}</div>}
           <div>For: {m.shipper.name || '—'}</div>
           <div className="text-[8.5px] font-mono">
             DG Approval: {m.dgApprovalNo || '—'} · Valid till: {m.dgApprovalValidTill || '—'}
@@ -230,6 +256,11 @@ export const VgmPrint: React.FC<{ m: VgmPrintModel; firm: { registeredAddress?: 
           <div className="text-[8.5px] font-mono text-zinc-700 mt-0.5">
             {firm.iec && <>IEC: {firm.iec}</>}
             {firm.gstin && <> · GSTIN: {firm.gstin}</>}
+          </div>
+          <div className="text-[8.5px] mt-1" data-submitted-on-behalf>
+            Submitted on behalf of the shipper by: <strong>{m.officerName || '—'}</strong>
+            {m.officerDesignation && <> · {m.officerDesignation}</>}
+            {m.cbLicence && <> · CB Licence: {m.cbLicence}</>}
           </div>
           <div className="text-[8.5px] mt-1">Date: {m.weighbridgeDate || '—'}</div>
         </DocCard>

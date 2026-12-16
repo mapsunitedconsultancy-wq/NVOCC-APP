@@ -25,6 +25,8 @@ import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { hblContainerRows, parentMblNumber, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { hblIssueBlocks, hblIssueWarnings } from '../../lib/hblIssueChecks';
 import jsPDF from 'jspdf';
 
 interface HblPageProps {
@@ -61,21 +63,42 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   };
 
   // R30: a draft HBL becomes final only through this action (confirmed and written to the audit log).
+  // H8: the app's own confirm dialog, which also warns (never blocks) when no MBL or VGM is linked yet.
+  const [issueAsk, setIssueAsk] = useState<HBL | null>(null);
   const issueHblFinal = (target: HBL) => {
-    const missing: string[] = [];
-    if (!(target.shipperName || '').trim()) missing.push('shipper');
-    if (!(target.consigneeText || '').trim()) missing.push('consignee');
-    if (!(target.containerAndSeals || '').trim() && !(target.containers || []).length) missing.push('containers');
-    if (missing.length > 0) {
-      showToast('error', 'Cannot Issue Yet', `Fill in the ${missing.join(', ')} on this HBL before issuing it.`);
+    const blocks = hblIssueBlocks(target);
+    if (blocks.length > 0) {
+      showToast('error', 'Cannot Issue Yet', blocks[0]);
       return;
     }
-    const ok = window.confirm(`Issue ${target.hblNumber} as a final Bill of Lading?\n\nThe DRAFT mark will be removed and the company seal from Settings will print on it.`);
-    if (!ok) return;
+    setIssueAsk(target);
+  };
+  const confirmIssueHbl = () => {
+    const target = issueAsk;
+    setIssueAsk(null);
+    if (!target) return;
     updateHBL(target.id, { status: 'Issued', dateOfIssue: formatDateStandard(getSystemDate()), signatoryName: target.signatoryName || currentUser.name });
     addAuditLog('Issued HBL (final)', 'HBL', target.hblNumber, `${currentUser.name} issued ${target.hblNumber} as a final Bill of Lading (was ${target.status}).`);
     showToast('success', 'HBL Issued', `${target.hblNumber} is now a final Bill of Lading.`);
   };
+  const issueWarnings = issueAsk ? hblIssueWarnings(issueAsk, mbls, shipments, vgmDeclarations) : [];
+  const issueDialog = (
+    <ConfirmDialog
+      open={Boolean(issueAsk)}
+      title="Issue HBL (final)"
+      message={issueAsk ? `Issue ${issueAsk.hblNumber} as a final Bill of Lading? The DRAFT mark will be removed and the company seal from Settings will print on it.` : ''}
+      confirmLabel="Issue HBL"
+      onConfirm={confirmIssueHbl}
+      onCancel={() => setIssueAsk(null)}
+    >
+      {issueWarnings.length > 0 && (
+        <ul className="rounded-lg border border-amber-700 bg-amber-950/50 p-2.5 space-y-1 text-amber-200" data-hbl-issue-warnings>
+          {issueWarnings.map(w => <li key={w}>• {w}</li>)}
+          <li className="text-amber-300/80">You can still issue it. Link the MBL or file the VGM later.</li>
+        </ul>
+      )}
+    </ConfirmDialog>
+  );
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<string>('all');
@@ -207,6 +230,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
 
     return (
       <div className="space-y-4 text-xs">
+        {issueDialog}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
           <div>
             <button
@@ -378,6 +402,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
 
   return (
     <div className="space-y-4 text-xs">
+      {issueDialog}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
