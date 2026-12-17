@@ -7,7 +7,7 @@
  *    CFS gate-in) and, only when it moves the job forward, the status. The date feeds the D&D clock and the tracking milestones.
  */
 import type { LifecycleStage } from '../data/container-control/types';
-import { STATUS_RANK } from './trackingMilestones';
+import { effectiveJobStatus, STATUS_RANK } from './trackingMilestones';
 import { parseManifestDate, formatDocDate } from './manifestDocs';
 
 type Rec = Record<string, any>;
@@ -15,12 +15,98 @@ type Rec = Record<string, any>;
 export const STAGES_IMPORT: LifecycleStage[] = ['CONFIRMED', 'ARRIVED', 'DISCHARGED', 'AT CFS', 'DO RECEIVED', 'GATED OUT', 'DELIVERED', 'EMPTY IN TRANSIT', 'EMPTY RETURNED', 'BILLED'];
 export const STAGES_EXPORT: LifecycleStage[] = ['BOOKING', 'EMPTY PICKED UP', 'STUFFING', 'GATE-IN', 'LEO/LOADED', 'IN TRANSIT', 'BILLED'];
 
-/** Every stage a box can be in, once, in lifecycle order (import stages, then export stages). */
-export const ALL_STAGES_IN_ORDER: LifecycleStage[] = Array.from(new Set<LifecycleStage>([...STAGES_EXPORT.slice(0, -1), ...STAGES_IMPORT]));
+/** Every stage a box can be in, once, in lifecycle order (import CONFIRMED sits before IN TRANSIT). */
+export const ALL_STAGES_IN_ORDER: LifecycleStage[] = [
+  'BOOKING',
+  'EMPTY PICKED UP',
+  'STUFFING',
+  'GATE-IN',
+  'LEO/LOADED',
+  'CONFIRMED',
+  'IN TRANSIT',
+  'ARRIVED',
+  'DISCHARGED',
+  'AT CFS',
+  'DO RECEIVED',
+  'GATED OUT',
+  'DELIVERED',
+  'EMPTY IN TRANSIT',
+  'EMPTY RETURNED',
+  'BILLED',
+];
 
 export function stageIndex(direction: 'Import' | 'Export', stage: string): number {
   const list = direction === 'Import' ? STAGES_IMPORT : STAGES_EXPORT;
   return list.findIndex(s => s === String(stage).toUpperCase());
+}
+
+/** Item 9: "Advance to" only offers stages strictly after the container's current stage. */
+export function advanceStageOptions(direction: 'Import' | 'Export', currentStage: string): LifecycleStage[] {
+  const list = direction === 'Import' ? STAGES_IMPORT : STAGES_EXPORT;
+  const idx = stageIndex(direction, currentStage);
+  return idx >= 0 ? list.slice(idx + 1) : [...list];
+}
+
+/**
+ * Item 2: what stage an EIR advances a box to, or null when already at/past it (never moves backwards or duplicates):
+ *  - Import EIR Out -> GATED OUT
+ *  - Export EIR Out -> EMPTY PICKED UP
+ *  - Import EIR In after gate-out -> EMPTY RETURNED
+ */
+export function eirNextStage(
+  direction: 'Import' | 'Export',
+  currentStage: string,
+  eirDirection: 'IN' | 'OUT'
+): LifecycleStage | null {
+  const curIdx = stageIndex(direction, currentStage);
+  if (direction === 'Import') {
+    if (eirDirection === 'OUT') {
+      const targetIdx = stageIndex('Import', 'GATED OUT');
+      return curIdx < targetIdx ? 'GATED OUT' : null;
+    }
+    const gatedOutIdx = stageIndex('Import', 'GATED OUT');
+    const returnedIdx = stageIndex('Import', 'EMPTY RETURNED');
+    return curIdx >= gatedOutIdx && curIdx < returnedIdx ? 'EMPTY RETURNED' : null;
+  }
+  if (eirDirection === 'OUT') {
+    const targetIdx = stageIndex('Export', 'EMPTY PICKED UP');
+    return curIdx < targetIdx ? 'EMPTY PICKED UP' : null;
+  }
+  return null;
+}
+
+/** Item 9: format stored stage/EIR timestamps as "DD-MMM-YYYY HH:mm" (e.g. "16-Dec-2026 00:00"). */
+export function formatStageTimestampDisplay(raw?: string | null): string {
+  const s = String(raw || '').trim();
+  if (!s) return '—';
+  const d = parseManifestDate(s);
+  if (!d) return s;
+  const tm = /(\d{1,2}):(\d{2})/.exec(s);
+  const hhmm = tm ? `${String(tm[1]).padStart(2, '0')}:${tm[2]}` : '00:00';
+  return `${formatDocDate(d)} ${hhmm}`;
+}
+
+const IMPORT_STAGE_TO_JOB_RANK: Partial<Record<string, number>> = {
+  CONFIRMED: 1, ARRIVED: 5, DISCHARGED: 10, 'AT CFS': 11, 'DO RECEIVED': 11,
+  'GATED OUT': 11, DELIVERED: 12, 'EMPTY IN TRANSIT': 12, 'EMPTY RETURNED': 12, BILLED: 12,
+};
+const EXPORT_STAGE_TO_JOB_RANK: Partial<Record<string, number>> = {
+  BOOKING: 1, 'EMPTY PICKED UP': 2, STUFFING: 3, 'GATE-IN': 5, 'LEO/LOADED': 6, 'IN TRANSIT': 8, BILLED: 12,
+};
+
+/** Item 6: when a job's own status is further ahead than this container's stage, return its label ("Customs LEO", "At CFS", ...). */
+export function jobStatusAheadLabel(
+  job: Rec | undefined,
+  currentStage: string,
+  ctx?: { vgms?: Rec[]; containers?: Rec[]; hbls?: Rec[]; sailings?: Rec[]; deliveryOrders?: Rec[] }
+): string | null {
+  if (!job || job.status === 'cancelled') return null;
+  const eff = effectiveJobStatus(job, ctx);
+  const jobRank = STATUS_RANK[eff.status] ?? 1;
+  const isImport = String(job.jobType || '').toUpperCase() === 'IMPORT';
+  const st = String(currentStage || '').toUpperCase();
+  const stageRank = (isImport ? IMPORT_STAGE_TO_JOB_RANK[st] : EXPORT_STAGE_TO_JOB_RANK[st]) ?? 1;
+  return jobRank > stageRank ? eff.statusLabel : null;
 }
 
 /** "2026-12-16 14:05" for today (time of the save), "2026-12-10 00:00" for an earlier date the person picked. */

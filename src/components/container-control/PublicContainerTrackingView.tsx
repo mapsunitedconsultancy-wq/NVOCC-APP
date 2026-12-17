@@ -6,6 +6,7 @@ import { formatDateStandard } from '../../utils/systemClock';
 import { addDays, getToday } from '../../lib/time';
 import { computeDnD, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { buildActiveFleetContainers } from '../../lib/containerFleet';
+import { formatStageTimestampDisplay } from '../../lib/containerStageSync';
 import { useJobTracking } from '../../lib/useJobTracking';
 import {
   Boxes,
@@ -31,7 +32,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   containerNumber = '',
   onBack
 }) => {
-  const { managedContainers, shipments, hbls, invoices, firmDetails, showToast, setActivePrintDoc } = useApp();
+  const { managedContainers, shipments, hbls, invoices, firmDetails, ddTariffs, showToast, setActivePrintDoc } = useApp();
   const [copied, setCopied] = useState(false);
 
   // Only the container that was asked for: never another container as a stand-in
@@ -40,7 +41,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   const wanted = containerNumber.trim().toUpperCase();
   const container: ManagedContainer | undefined = wanted
     ? (managedContainers.find(c => c.containerNumber.toUpperCase() === wanted) ||
-       buildActiveFleetContainers(shipments.filter(s => !(s as any).deleted_at), managedContainers).find(c => c.containerNumber.toUpperCase() === wanted))
+       buildActiveFleetContainers(shipments.filter(s => !(s as any).deleted_at), managedContainers, ddTariffs).find(c => c.containerNumber.toUpperCase() === wanted))
     : undefined;
   const { trackingOf } = useJobTracking();
   const jobOfBox = container ? shipments.find(s => s.id === container.shipmentId) : undefined;
@@ -130,7 +131,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
 
         {/* Status Highlight Banner (Single Canonical Source: computeDnD) */}
         {(() => {
-          const dd = computeDnD(container.shipmentId, { shipments, managedContainers: [container] });
+          const dd = computeDnD(container.shipmentId, { shipments, managedContainers: [container], companyTariffs: ddTariffs });
           const effectiveLevel = dd.riskLevel;
           return (
         <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md ${
@@ -152,7 +153,9 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
               </span>
               <span className="text-base sm:text-lg font-bold font-mono">
                 {!dd.clockStarted && !dd.isClosed
-                  ? 'Clock not started'
+                  ? dd.statusText
+                  : !dd.hasRate
+                  ? dd.rateMissingMessage
                   : effectiveLevel === 'Overdue'
                   ? `${dd.displayText} — ₹${dd.accruedChargesINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
                   : dd.isClosed
@@ -160,9 +163,11 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                   : `${dd.displayText} Until Demurrage Starts`}
               </span>
               <p className="text-xs opacity-75 mt-0.5">
-                {dd.clockStarted
+                {!dd.hasRate
+                  ? dd.rateMissingMessage
+                  : dd.clockStarted
                   ? `Free time expiry: ${dd.expiryDateFormatted} • Daily tariff if delayed: ₹${dd.currentDailyRateINR.toLocaleString('en-IN')}/day`
-                  : `${dd.freeDays} free days; the clock starts at ${dd.clockEvent}.`}
+                  : `${dd.freeDays} free days; clock starts on actual ${dd.clockEvent}.`}
               </p>
             </div>
           </div>
@@ -185,7 +190,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 {container.direction.toUpperCase()} LIFECYCLE PROGRESSION ({stages.length} MILESTONES)
               </h2>
               <p className="text-[11px] text-[#A8A299] mt-0.5">
-                GPS telemetry, terminal EDI 315 &amp; ICEGATE customs interchange
+                Container stage, milestone dates &amp; D&amp;D free time
               </p>
             </div>
             <span className="text-xs font-mono font-bold text-[#E88B2A]">
@@ -215,7 +220,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                         <span className="uppercase">{stg}</span>
                       </div>
                       <span className={`text-[8.5px] font-mono ${isCurrent ? 'text-[#0A1628] font-semibold' : 'opacity-70'}`}>
-                        {isCurrent ? `${container.daysAtStage}d here` : isPassed ? 'Complete' : 'Pending'}
+                        {isCurrent ? (container.daysAtStage === 0 ? 'Today' : `${container.daysAtStage}d here`) : isPassed ? 'Complete' : 'Pending'}
                       </span>
                     </div>
                   </div>
@@ -236,7 +241,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 {container.stageHistory.map((h, i) => (
                   <div key={i} className="flex justify-between gap-2 py-1 border-b border-[#1C2D4A]/50">
                     <span className="font-bold text-[#F4EFE6] uppercase">{h.stage}{h.notes ? <span className="block text-[10px] font-normal text-[#A8A299] normal-case">{h.notes}</span> : null}</span>
-                    <span className="font-mono text-[10px] text-[#A8A299] text-right shrink-0">{formatDateStandard(h.timestamp) || h.timestamp}</span>
+                    <span className="font-mono text-[10px] text-[#A8A299] text-right shrink-0">{formatStageTimestampDisplay(h.timestamp)}</span>
                   </div>
                 ))}
               </div>

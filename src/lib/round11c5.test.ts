@@ -111,22 +111,33 @@ const ddJob = (over: Record<string, any> = {}) => ({
   eta: '2026-12-29', containers: [{ containerNumber: 'MRKU6129154', equipmentType: "40'HC" }], ...over,
 });
 
-test('B1/B2: MRKU6129154 starting 29-Dec shows Clock not started, no days, no charge, no "active" wording', () => {
+test('B1/B2: MRKU6129154 starting 29-Dec shows Clock not started - waiting for arrival date, no days, no charge, no "active" wording', () => {
   const r = dd.computeDnD('MT-1', { shipments: [ddJob()] as any, today: TODAY });
   assert.equal(r.clockStarted, false);
-  assert.equal(r.statusText, 'Clock not started');
+  assert.equal(r.statusText, 'Clock not started - waiting for arrival date');
   assert.equal(r.daysUsed, 0);
   assert.equal(r.accruedChargesINR, 0);
   assert.ok(!/active/i.test(r.statusText) && !/active/i.test(r.displayText));
 });
 
-test('B1: import demurrage starts at the real arrival date; ETA counts only once the vessel has arrived', () => {
-  const arrived = ddJob({ status: 'at_port', eta: '2026-12-10' });
-  const a = dd.resolveDdClockStart(arrived, undefined, true, TODAY);
+test('B1 / Item 1: demurrage never starts from ETA alone; starts from saved ARRIVED / DISCHARGED / actualArrival date', () => {
+  // Import job with ETA 5 days ago (11-Dec on 16-Dec) and no other date -> Clock not started
+  const etaOnly = ddJob({ status: 'at_port', eta: '2026-12-11' });
+  const rEtaOnly = dd.computeDnD('MT-1', { shipments: [etaOnly] as any, today: TODAY });
+  assert.equal(rEtaOnly.clockStarted, false);
+  assert.equal(rEtaOnly.statusText, 'Clock not started - waiting for arrival date');
+  assert.equal(dd.resolveDdClockStart(etaOnly, undefined, true, TODAY).start, null);
+
+  // Same job with ARRIVED stage date 3 days ago (13-Dec) -> demurrage starts from 13-Dec
+  const arrivedBox = {
+    containerNumber: 'MRKU6129154',
+    currentStage: 'ARRIVED',
+    stageHistory: [{ stage: 'ARRIVED', timestamp: '2026-12-13 00:00', location: 'Mundra', updatedBy: 'Ops' }],
+  };
+  const a = dd.resolveDdClockStart(etaOnly, arrivedBox, true, TODAY);
   assert.equal(a.kind, 'Demurrage');
-  assert.equal(a.start?.getDate(), 10);
-  const notArrived = dd.resolveDdClockStart(ddJob({ eta: '2026-12-10' }), undefined, true, TODAY);
-  assert.equal(notArrived.start, null);
+  assert.equal(a.start?.getDate(), 13);
+
   const actual = dd.resolveDdClockStart(ddJob({ actualArrival: '12-Dec-2026' }), undefined, true, TODAY);
   assert.equal(actual.start?.getDate(), 12);
 });
@@ -165,14 +176,29 @@ test('B3: yard stay is 0 without a gate-in date and uses the right plural', () =
   assert.equal(dd.yardStayDays({ cfsEntryDate: '2026-12-16' }, TODAY), 1);
 });
 
-test('B4: company tariff beats the built-in default; slabs charge per band; Mundra and Kandla can be added', () => {
-  const company = [{ id: 'x', line: 'MAEU', port: 'INIXY', size: '20', direction: 'Import', freeDays: 5, currency: 'INR', slabs: [{ fromDay: 1, toDay: 5, ratePerDay: 100 }, { fromDay: 6, toDay: null, ratePerDay: 300 }] }] as any;
-  const t = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'INIXY', equipmentType: "20'GP", direction: 'Import', companyTariffs: company });
+test('B4 / Item 5: company rate beats default; DEHAM keeps default; INIXY/INMUN with no rate shows No D&D rate set message', () => {
+  const company = [{ id: 'x', line: 'MAEU', port: 'INIXY', size: '20', direction: 'Import Demurrage', freeDays: 5, currency: 'INR', slabs: [{ fromDay: 1, toDay: 5, ratePerDay: 100 }, { fromDay: 6, toDay: null, ratePerDay: 300 }] }] as any;
+  const t = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'INIXY', equipmentType: "20'GP", direction: 'Import Demurrage', companyTariffs: company });
+  assert.equal(t.hasRate, true);
   assert.equal(t.source, 'company');
   assert.equal(t.freeDays, 5);
   assert.equal(dd.chargeForDays(t.slabs, 7), 5 * 100 + 2 * 300);
-  const dflt = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'INIXY', equipmentType: "20'GP", direction: 'Import', companyTariffs: [] });
-  assert.equal(dflt.source, 'default');
+
+  // DEHAM default kept
+  const dehamDflt = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'DEHAM', equipmentType: "20'GP", direction: 'Import Demurrage', companyTariffs: [] });
+  assert.equal(dehamDflt.hasRate, true);
+  assert.equal(dehamDflt.source, 'default');
+
+  // INIXY / INMUN with no company tariff has no general ₹3,500 fallback
+  const noRate = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'INIXY', equipmentType: "20'GP", direction: 'Import Demurrage', companyTariffs: [] });
+  assert.equal(noRate.hasRate, false);
+  assert.equal(noRate.source, 'none');
+
+  const computedNoRate = dd.computeDnD('MT-1', { shipments: [ddJob({ actualArrival: '01-Dec-2026' })] as any, today: TODAY, companyTariffs: [] });
+  assert.equal(computedNoRate.hasRate, false);
+  assert.equal(computedNoRate.accruedChargesINR, 0);
+  assert.match(computedNoRate.statusText, /No D&D rate set/);
+
   assert.equal(dd.validateCompanyTariff(company[0]), null);
   assert.ok(dd.validateCompanyTariff({ ...company[0], freeDays: -1 }));
 });
@@ -612,4 +638,122 @@ test('D&D Fix 1 & 2: Clock starts from Advance Stage / Record EIR dates, and map
     TODAY
   );
   assert.equal(expEirInOnly.start, null);
+});
+
+test('Item 2 & 3: EIR stage transitions (no duplicates, never backwards) and UI renders EIR + Advance Stage', () => {
+  assert.equal(ss.eirNextStage('Import', 'DO RECEIVED', 'OUT'), 'GATED OUT');
+  assert.equal(ss.eirNextStage('Import', 'GATED OUT', 'OUT'), null); // 2nd EIR Out does not add duplicate stage
+  assert.equal(ss.eirNextStage('Import', 'DELIVERED', 'OUT'), null); // never moves backwards
+  assert.equal(ss.eirNextStage('Import', 'GATED OUT', 'IN'), 'EMPTY RETURNED');
+  assert.equal(ss.eirNextStage('Import', 'DO RECEIVED', 'IN'), null); // before gate-out does not jump to empty return
+  assert.equal(ss.eirNextStage('Export', 'BOOKING', 'OUT'), 'EMPTY PICKED UP');
+  assert.equal(ss.eirNextStage('Export', 'BOOKING', 'IN'), null);
+
+  const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.ok(ccSrc.includes('Equipment Interchange Receipts (EIR)'));
+  assert.ok(ccSrc.includes('selectedContainerForLifecycle.eirLog.map'));
+});
+
+test('Item 4: Slab charges, stop at gate-out / empty return, status thresholds, and card totals = sum of rows', () => {
+  const companyTariffs = [
+    {
+      id: 'c-inmun', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Import Demurrage', freeDays: 7, currency: 'INR',
+      slabs: [{ fromDay: 1, toDay: 7, ratePerDay: 2000 }, { fromDay: 8, toDay: null, ratePerDay: 4000 }],
+    },
+    {
+      id: 'c-inmun-det', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Import Detention', freeDays: 7, currency: 'INR',
+      slabs: [{ fromDay: 1, toDay: 7, ratePerDay: 2000 }, { fromDay: 8, toDay: null, ratePerDay: 4000 }],
+    },
+  ] as any;
+
+  // 7 free days, start 10 days ago (06-Dec on 16-Dec), slab ₹2,000/day days 8-14 -> 3 days over = ₹6,000
+  const r = dd.computeDnD('MT-1', {
+    shipments: [ddJob({ actualArrival: '06-Dec-2026' })] as any,
+    today: TODAY,
+    companyTariffs,
+  });
+  assert.equal(r.daysUsed, 10);
+  assert.equal(r.chargeableDays, 3);
+  assert.equal(r.accruedChargesINR, 6000);
+
+  // Demurrage stops at gate-out date (arrived 01-Dec, gated out 10-Dec -> 9 days used even on 16-Dec -> 2 days over = ₹4,000); Detention starts 10-Dec and stops at empty return (15-Dec -> 5 days used, 0 over)
+  const gatedAndReturned = {
+    containerNumber: 'MRKU6129154',
+    currentStage: 'EMPTY RETURNED',
+    stageHistory: [
+      { stage: 'ARRIVED', timestamp: '2026-12-01 00:00', location: 'Mundra', updatedBy: 'Ops' },
+      { stage: 'GATED OUT', timestamp: '2026-12-10 00:00', location: 'Mundra', updatedBy: 'Ops' },
+      { stage: 'EMPTY RETURNED', timestamp: '2026-12-15 00:00', location: 'Mundra', updatedBy: 'Ops' },
+    ],
+  };
+  const stopped = dd.computeDnD('MT-1', {
+    shipments: [ddJob({ actualArrival: '01-Dec-2026', gateOutDate: '2026-12-10' })] as any,
+    managedContainers: [gatedAndReturned as any],
+    today: new Date(2026, 11, 25),
+    companyTariffs,
+  });
+  assert.equal(stopped.demurrageSummary?.stoppedAtGateOut, true);
+  assert.equal(stopped.demurrageSummary?.daysUsed, 9);
+  assert.equal(stopped.demurrageSummary?.accruedChargesINR, 4000);
+  assert.equal(stopped.clockKind, 'Detention');
+  assert.equal(stopped.daysUsed, 5); // stopped at 15-Dec even evaluated on 25-Dec
+  assert.equal(stopped.accruedChargesINR, 0);
+
+  // Thresholds: >72h Safe (day 3 -> 4d left), 24-72h Watch (day 4..6 -> 3d..1d left), <24h Critical (day 7 -> 0d left), Overdue (day 8 -> -1d)
+  const thr = (arr: string) => dd.computeDnD('MT-1', { shipments: [ddJob({ actualArrival: arr })] as any, today: TODAY, companyTariffs }).riskLevel;
+  assert.equal(thr('13-Dec-2026'), 'Safe');     // 4d = 96h (>72h)
+  assert.equal(thr('12-Dec-2026'), 'Watch');    // 3d = 72h
+  assert.equal(thr('10-Dec-2026'), 'Watch');    // 1d = 24h
+  assert.equal(thr('09-Dec-2026'), 'Critical'); // 0d (<24h)
+  assert.equal(thr('08-Dec-2026'), 'Overdue');  // -1d
+
+  const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.ok(ccSrc.includes('totalDemurrageExposureINR } = useMemo'));
+});
+
+test('Item 6, 7, 8 & 9: Job ahead label, clean client view, arrival notice free days/vessel, stage order, Escape, carrier ONE & deleted-job exclusion', async () => {
+  const { shortCarrierName } = await import('./carrierLabel.ts');
+  const an = await import('./arrivalNoticeView.ts');
+  const { auditContainerFleetAnomalies } = await import('./iso6346.ts');
+
+  // Item 6: Job status ahead of container stage BOOKING -> returns "Customs LEO" / "At CFS"
+  assert.equal(ss.jobStatusAheadLabel({ id: 'MT-268974', jobType: 'Export', status: 'booked', leoDate: '2026-12-15' }, 'BOOKING'), 'Customs LEO');
+  assert.equal(ss.jobStatusAheadLabel({ id: 'MT-264846', jobType: 'Export', status: 'at_cfs' }, 'BOOKING'), 'At CFS');
+  assert.equal(ss.jobStatusAheadLabel({ id: 'MT-264846', jobType: 'Export', status: 'at_cfs' }, 'STUFFING'), null);
+
+  // Item 7: Client view removes unimplemented telemetry claims
+  const pubSrc = read('../components/container-control/PublicContainerTrackingView.tsx');
+  assert.ok(!pubSrc.includes('GPS telemetry') && !pubSrc.includes('EDI 315') && !pubSrc.includes('ICEGATE customs interchange'));
+  assert.ok(pubSrc.includes('Container stage, milestone dates'));
+
+  // Item 8: Arrival notice free days from D&D rate + vessel name once + no "On Arrival + Free Days"
+  assert.equal(an.noticeVesselVoyage('MAERSK MC-KINNEY MOLLER', 'MAERSK MC-KINNEY MOLLER V.650W'), 'MAERSK MC-KINNEY MOLLER / 650W');
+  assert.equal(an.noticeVesselVoyage('MAERSK MC-KINNEY MOLLER / MAERSK MC-KINNEY MOLLER V.650W', '650W'), 'MAERSK MC-KINNEY MOLLER / 650W');
+  const enriched = an.enrichArrivalNotice(
+    { hblNumber: 'H1', freeDaysExpiryDate: 'On Arrival + Free Days', vesselName: 'MAERSK MC-KINNEY MOLLER / MAERSK MC-KINNEY MOLLER V.650W', voyageNo: '650W' },
+    {
+      shipments: [{ id: 'J1', jobType: 'Import', hblNo: 'H1', carrierScac: 'MAEU', podCode: 'INMUN', eta: '2026-12-19', containers: [{ containerNumber: 'MRKU6129154', equipmentType: "40'HC" }] }],
+      hbls: [],
+      mbls: [],
+      ddTariffs: [{ id: 'c1', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Import Demurrage', freeDays: 14, currency: 'INR', slabs: [{ fromDay: 1, toDay: null, ratePerDay: 2500 }] }],
+    }
+  );
+  assert.equal(enriched.grantedFreeDays, 14);
+  assert.equal(enriched.freeDaysExpiryDate, '02-Jan-2027');
+  assert.equal(enriched.vesselName, 'MAERSK MC-KINNEY MOLLER');
+  assert.equal(enriched.voyageNo, '650W');
+
+  // Item 9: Advance-to skips passed stages, date formats as DD-MMM-YYYY HH:mm, CONFIRMED before IN TRANSIT, carrier ONE, deleted-job container excluded
+  const opts = ss.advanceStageOptions('Import', 'DO RECEIVED');
+  assert.ok(!opts.includes('ARRIVED') && opts.includes('GATED OUT'));
+  assert.equal(ss.formatStageTimestampDisplay('2026-12-16 00:00'), '16-Dec-2026 00:00');
+  assert.ok(ss.ALL_STAGES_IN_ORDER.indexOf('CONFIRMED') < ss.ALL_STAGES_IN_ORDER.indexOf('IN TRANSIT'));
+  assert.equal(shortCarrierName('Ocean Network Express (ONE)', 'ONEY'), 'ONE');
+
+  const anomalies = auditContainerFleetAnomalies(
+    [{ id: 'MAPS-249289', status: 'booked', deleted_at: '2026-12-10', containers: [{ containerNumber: 'BADBOX1', equipmentType: "20'GP" }] }],
+    [{ containerNumber: 'BADBOX1', shipmentId: 'MAPS-249289' }],
+    []
+  );
+  assert.equal(anomalies.invalidContainers.length, 0);
 });

@@ -42,7 +42,7 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -3665,7 +3665,7 @@ export const PrintModal: React.FC = () => {
                ══════════════════════════════════════════════════════════════════════════ */}
             {type === 'ARRIVAL_NOTICE' && ((rawNotice: any) => {
               // R9 / P5: blanks on the notice are read from the import job, HBL, MBL and IGM; nothing is invented
-              const data = enrichArrivalNotice(rawNotice, { shipments: shipments as any[], hbls: hbls as any[], mbls: mbls as any[], chargeMaster: chargeMaster as any[] });
+              const data = enrichArrivalNotice(rawNotice, { shipments: shipments as any[], hbls: hbls as any[], mbls: mbls as any[], chargeMaster: chargeMaster as any[], ddTariffs });
               const noticeBank: any = getPrimaryBankAccount(firmDetails as any);
               const consigneeName = (data.consigneeName || data.consignee || '').trim();
               // Round 11c (C10/F9): the consignee's address comes from the Party Master (the notice's own is the fallback)
@@ -4010,12 +4010,10 @@ export const PrintModal: React.FC = () => {
                       </div>
                     );
                   })()}
-                  {(Number(data.grantedFreeDays) > 0 || data.freeDaysExpiryDate) && (
-                    <div className="border-b border-black px-4 py-2 bg-white uppercase text-[9px]">
-                      FREE DAYS: <strong>{Number(data.grantedFreeDays) > 0 ? `${data.grantedFreeDays} DAYS` : '—'}</strong>
-                      {data.freeDaysExpiryDate ? <> &nbsp;·&nbsp; FREE TIME ENDS: <strong>{noticeDate(data.freeDaysExpiryDate)}</strong></> : null}
-                    </div>
-                  )}
+                  <div className="border-b border-black px-4 py-2 bg-white uppercase text-[9px]">
+                    FREE DAYS: <strong>{Number(data.grantedFreeDays) > 0 ? `${data.grantedFreeDays} DAYS` : '—'}</strong>
+                    {data.freeDaysExpiryDate && !/on\s+arrival/i.test(String(data.freeDaysExpiryDate)) ? <> &nbsp;·&nbsp; FREE TIME ENDS: <strong>{noticeDate(data.freeDaysExpiryDate)}</strong></> : null}
+                  </div>
                   {noticeBank && (noticeBank.accountNumber || noticeBank.upiId) && (
                     <div className="border-b border-black px-4 py-2 bg-white text-[9px] leading-[1.5]">
                       <div className="font-bold uppercase mb-0.5">BANK DETAILS FOR PAYMENT</div>

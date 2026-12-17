@@ -41,7 +41,7 @@ function parseFlexibleDate(dateStr: string): Date | null {
 
 function addDaysFormatted(baseDateStr: string, days: number): string {
   const base = parseFlexibleDate(baseDateStr);
-  if (!base) return 'On Arrival + Free Days';
+  if (!base || !(days > 0)) return '';
   const next = new Date(base.getTime());
   next.setDate(next.getDate() + days);
   return formatDocDate(next);
@@ -71,6 +71,7 @@ export const ArrivalNoticePage: React.FC = () => {
     mbls,
     chargeMaster,
     shipments,
+    ddTariffs,
     firmDetails,
     parties,
     setActivePrintDoc,
@@ -106,7 +107,7 @@ export const ArrivalNoticePage: React.FC = () => {
   const filteredNotices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     // R9: blanks on a stored notice are read from the import job / HBL / MBL (charges, free days, route, dates)
-    const enriched = arrivalNotices.map(an => enrichArrivalNotice(an as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[] }) as ArrivalNoticeRecord);
+    const enriched = arrivalNotices.map(an => enrichArrivalNotice(an as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[], ddTariffs }) as ArrivalNoticeRecord);
     return enriched.filter(an => {
       if (statusFilter !== 'ALL' && an.status !== statusFilter) return false;
       if (!q) return true;
@@ -165,6 +166,7 @@ export const ArrivalNoticePage: React.FC = () => {
           firm: firmDetails as any,
           now: formatDateStandard(getSystemDate()),
           id: `an-${Date.now()}-${idx}-${Math.floor(Math.random() * 999)}`,
+          ddTariffs,
         }) as ArrivalNoticeRecord;
         const upiId = getPrimaryBankAccount(firmDetails)?.upiId;
         if (upiId && newNotice.totalPayableINR > 0) {
