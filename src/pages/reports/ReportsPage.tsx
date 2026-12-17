@@ -36,8 +36,8 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls } = useApp();
-  const { trackingOf } = useJobTracking();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings } = useApp();
+  const { trackingOf, carrierOf } = useJobTracking();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
@@ -261,7 +261,7 @@ export const ReportsPage: React.FC = () => {
         s.id,
         s.shipperName,
         getPortDisplayName(s.podName, s.podCode),
-        jobCarrierName(s, mbls),
+        jobCarrierName(s, mbls, hbls, sailings),
         s.vesselName,
         s.voyageNumber,
         s.containers[0]?.containerNumber || '',
@@ -420,7 +420,7 @@ export const ReportsPage: React.FC = () => {
                       <td className="p-2.5 font-bold text-[#E88B2A]">{s.id}</td>
                       <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{s.shipperName}</td>
                       <td className="p-2.5 font-sans text-sky-400 font-semibold">{getPortDisplayName(s.podName, s.podCode)}</td>
-                      <td className="p-2.5 font-sans text-zinc-300">{jobCarrierName(s, mbls)}</td>
+                      <td className="p-2.5 font-sans text-zinc-300">{carrierOf(s) || jobCarrierName(s, mbls, hbls, sailings)}</td>
                       <td className="p-2.5 font-sans text-zinc-300">{s.vesselName} ({s.voyageNumber})</td>
                       <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || '—'}</td>
                       <td className="p-2.5 font-sans text-emerald-400">{trackingOf(s).statusLabel}</td>

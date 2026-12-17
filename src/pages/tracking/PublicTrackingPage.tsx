@@ -20,8 +20,8 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
   isAuthenticated = false,
   onNavigateHome,
 }) => {
-  const { shipments, mbls, showToast, firmDetails, setViewParam } = useApp();
-  const { trackingOf } = useJobTracking();
+  const { shipments, mbls, hbls, sailings, showToast, firmDetails, setViewParam } = useApp();
+  const { trackingOf, carrierOf } = useJobTracking();
 
   const [searchId, setSearchId] = useState(initialShipmentId || '');
   const [activeShipmentId, setActiveShipmentId] = useState(initialShipmentId || '');
@@ -202,7 +202,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
               <Anchor className="w-4 h-4 text-[#E88B2A]" />
               Ocean Vessel: <strong className="text-[#F4EFE6]">{shipment.vesselName} (Voy: {shipment.voyageNumber})</strong>
             </span>
-            <span className="text-[#A8A299]">Carrier: {jobCarrierName(shipment, mbls as any[]) || '—'}</span>
+            <span className="text-[#A8A299]">Carrier: {carrierOf(shipment) || jobCarrierName(shipment, mbls as any[], hbls as any[], sailings as any[]) || '—'}</span>
           </div>
 
           {/* Milestone Event Journey — Real Recorded Events Only (T2) */}
@@ -217,7 +217,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
                   <div className="flex items-baseline justify-between gap-2">
                     <h4 className={`font-semibold text-sm ${m.state === 'upcoming' ? 'text-[#6E6A64]' : 'text-[#F4EFE6]'}`}>{m.title}</h4>
                     <span className="text-[10px] font-mono text-[#A8A299] shrink-0">
-                      {m.date ? `${m.note ? `${m.note}: ` : ''}${m.date}` : (m.state === 'done' ? 'Recorded' : '—')}
+                      {m.date ? `${m.note ? `${m.note}: ` : ''}${m.date}` : (m.state === 'done' ? (m.key === 'booked' ? 'Confirmed' : 'Recorded') : '—')}
                     </span>
                   </div>
                   <span className="text-[10px] text-[#6E6A64] font-mono mt-0.5 block">

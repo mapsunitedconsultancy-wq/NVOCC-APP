@@ -8,6 +8,7 @@ import { computeDnD, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { buildActiveFleetContainers } from '../../lib/containerFleet';
 import { formatStageTimestampDisplay } from '../../lib/containerStageSync';
 import { useJobTracking } from '../../lib/useJobTracking';
+import { jobCarrierName, jobCarrierScac } from '../../lib/trackingMilestones';
 import {
   Boxes,
   Clock,
@@ -32,7 +33,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   containerNumber = '',
   onBack
 }) => {
-  const { managedContainers, shipments, hbls, invoices, firmDetails, ddTariffs, showToast, setActivePrintDoc } = useApp();
+  const { managedContainers, shipments, hbls, mbls, sailings, invoices, firmDetails, ddTariffs, showToast, setActivePrintDoc } = useApp();
   const [copied, setCopied] = useState(false);
 
   // Only the container that was asked for: never another container as a stand-in
@@ -40,12 +41,18 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   // (the same job lookup the job tracking page uses), so a box that was never moved is found too.
   const wanted = containerNumber.trim().toUpperCase();
   const container: ManagedContainer | undefined = wanted
-    ? (managedContainers.find(c => c.containerNumber.toUpperCase() === wanted) ||
-       buildActiveFleetContainers(shipments.filter(s => !(s as any).deleted_at), managedContainers, ddTariffs).find(c => c.containerNumber.toUpperCase() === wanted))
+    ? (buildActiveFleetContainers(shipments.filter(s => !(s as any).deleted_at), managedContainers, ddTariffs, mbls as any[], hbls as any[]).find(c => c.containerNumber.toUpperCase() === wanted) ||
+       managedContainers.find(c => c.containerNumber.toUpperCase() === wanted))
     : undefined;
   const { trackingOf } = useJobTracking();
   const jobOfBox = container ? shipments.find(s => s.id === container.shipmentId) : undefined;
   const jobView = jobOfBox ? trackingOf(jobOfBox) : null;
+  const resolvedCarrierName = jobOfBox
+    ? (jobCarrierName(jobOfBox, mbls as any[], hbls as any[], sailings as any[]) || container?.carrierName)
+    : container?.carrierName;
+  const resolvedCarrierScac = jobOfBox
+    ? (jobCarrierScac(jobOfBox, mbls as any[], hbls as any[]) || container?.carrierScac)
+    : container?.carrierScac;
 
   const shareUrl = window.location.href;
 
@@ -104,7 +111,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 Container {container.containerNumber}
               </h1>
               <p className="text-xs text-[#A8A299]">
-                Shipment {container.shipmentId} • Carrier: {formatCarrierLabel(container.carrierName, container.carrierScac)}
+                Shipment {container.shipmentId} • Carrier: {formatCarrierLabel(resolvedCarrierName, resolvedCarrierScac)}
               </p>
             </div>
           </div>

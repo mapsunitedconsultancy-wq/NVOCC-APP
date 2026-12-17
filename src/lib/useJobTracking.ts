@@ -4,14 +4,16 @@
  */
 import { useMemo, useCallback } from 'react';
 import { useApp } from '../context/AppContext';
-import { buildJobTracking, type JobTrackingView, type MilestoneContext } from './trackingMilestones';
+import { buildJobTracking, jobCarrierName, jobCarrierScac, type JobTrackingView, type MilestoneContext } from './trackingMilestones';
 
 export function useJobTracking() {
-  const { hbls, vgmDeclarations, sailings, managedContainers, deliveryOrders } = useApp();
+  const { hbls, mbls, vgmDeclarations, sailings, managedContainers, deliveryOrders } = useApp();
   const ctx = useMemo<MilestoneContext>(() => ({
     hbls: hbls as any[], vgms: vgmDeclarations as any[], sailings: sailings as any[],
     containers: managedContainers as any[], deliveryOrders: deliveryOrders as any[],
   }), [hbls, vgmDeclarations, sailings, managedContainers, deliveryOrders]);
   const trackingOf = useCallback((job: any): JobTrackingView => buildJobTracking(job, { ...ctx, today: new Date() }), [ctx]);
-  return { trackingOf, ctx };
+  const carrierOf = useCallback((job: any): string => jobCarrierName(job, mbls as any[], hbls as any[], sailings as any[]), [mbls, hbls, sailings]);
+  const carrierScacOf = useCallback((job: any): string => jobCarrierScac(job, mbls as any[], hbls as any[]), [mbls, hbls]);
+  return { trackingOf, carrierOf, carrierScacOf, ctx };
 }

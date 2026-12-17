@@ -757,3 +757,62 @@ test('Item 6, 7, 8 & 9: Job ahead label, clean client view, arrival notice free 
   );
   assert.equal(anomalies.invalidContainers.length, 0);
 });
+
+test('Tracking Fix 1 & 2: MBL/container carrier overrides booking Maersk, StatusPill maps destination_cfs, Booking Confirmed avoids post-sailing entry date, Arrival prints stage date', async () => {
+  const { getShipmentStatusBadge } = await import('../utils/formatters.ts');
+  const { buildActiveFleetContainers } = await import('./containerFleet.ts');
+
+  // Bug 1: job booked as Maersk on BUDAPEST EXPRESS / HLXU4410279, MBL links Hapag-Lloyd via containerNumbers or HBL
+  const job = {
+    ...importJob,
+    id: 'MT-263475',
+    carrierName: 'Maersk',
+    carrierScac: 'MAEU',
+    mblNo: '',
+    hblNo: '',
+    containers: [{ containerNumber: 'HLXU4410279', equipmentType: "40'HC" }],
+  };
+  const mbls = [{ id: 'm1', mblNumber: 'HLCUMEA2611', carrierName: 'Hapag-Lloyd', carrierScac: 'HLCU', containerNumbers: ['HLXU4410279'], linkedHbls: [] }];
+  assert.equal(tm.jobCarrierName(job, mbls), 'Hapag-Lloyd');
+  assert.equal(tm.jobCarrierScac(job, mbls), 'HLCU');
+
+  // Container Control & client view fleet resolver carries Hapag-Lloyd even when managed container holds stale booking carrier
+  const fleet = buildActiveFleetContainers(
+    [job as any],
+    [{ id: 'c1', containerNumber: 'HLXU4410279', shipmentId: 'MT-263475', carrierName: 'Maersk', carrierScac: 'MAEU', currentStage: 'DO RECEIVED', stageHistory: [] } as any],
+    [],
+    mbls,
+    []
+  );
+  assert.equal(fleet[0].carrierName, 'Hapag-Lloyd');
+  assert.equal(fleet[0].carrierScac, 'HLCU');
+
+  // Bug 2a: status chip renders plain English label instead of raw DESTINATION_CFS
+  assert.equal(getShipmentStatusBadge('destination_cfs').label, 'At Destination CFS');
+  assert.equal(getShipmentStatusBadge('DESTINATION_CFS').label, 'At Destination CFS');
+
+  // Bug 2b: Booking Confirmed created today (17-Dec-2026) after 25-Nov-2026 sailing does not show 17-Dec-2026
+  const lateEntered = tm.buildJobTracking(
+    { ...job, createdDate: '17-Dec-2026', etd: '2026-11-25', events: [{ id: 'e1', title: 'Booking Confirmed with Carrier', timestamp: '17-Dec-2026' }] },
+    { today: new Date(2026, 11, 17) }
+  );
+  assert.equal(lateEntered.milestones.find(m => m.key === 'booked')?.date, '');
+
+  const withRealBookingDate = tm.buildJobTracking(
+    { ...job, bookingDate: '08-Nov-2026', createdDate: '17-Dec-2026', etd: '2026-11-25' },
+    { today: new Date(2026, 11, 17) }
+  );
+  assert.equal(withRealBookingDate.milestones.find(m => m.key === 'booked')?.date, '08-Nov-2026');
+
+  // Bug 2c: Arrived Mundra pulls the container's stage date (DO RECEIVED / ARRIVED) instead of leaving blank -> "Recorded"
+  const arrivedViaStage = tm.buildJobTracking(
+    { ...job, actualArrival: '', doNumber: 'DO-263475', doStatus: 'Issued' },
+    {
+      today: new Date(2026, 11, 17),
+      containers: [{ containerNumber: 'HLXU4410279', shipmentId: 'MT-263475', currentStage: 'DO RECEIVED', stageHistory: [{ stage: 'DO RECEIVED', timestamp: '2026-12-15 00:00' }] }],
+    }
+  );
+  const arrivedM = arrivedViaStage.milestones.find(m => m.key === 'arrived');
+  assert.ok(arrivedM);
+  assert.equal(arrivedM?.date, '15-Dec-2026');
+});

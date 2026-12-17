@@ -121,8 +121,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
-  const containerRisk = countContainerRisk(buildActiveFleetContainers(activeShipmentsList, managedContainers), shipments);
-  const exposureINR = sumContainerExposureINR(buildActiveFleetContainers(activeShipmentsList, managedContainers), shipments);
+  const containerRisk = countContainerRisk(buildActiveFleetContainers(activeShipmentsList, managedContainers, undefined, mbls, hbls), shipments);
+  const exposureINR = sumContainerExposureINR(buildActiveFleetContainers(activeShipmentsList, managedContainers, undefined, mbls, hbls), shipments);
   const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
   const receivables = summarizeReceivables(invoices);
@@ -266,7 +266,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   }));
 
   // Vessel ETA Tracker: import arrivals (or, when there is no import job, upcoming export sailings), sorted by date
-  const vesselTracker = buildVesselTracker(shipments, getToday(), 6, { carrierOf: j => jobCarrierName(j, mbls as any[]), statusOf: j => trackingOf(j).statusLabel });
+  const vesselTracker = buildVesselTracker(shipments, getToday(), 6, { carrierOf: j => jobCarrierName(j, mbls as any[], hbls as any[], sailings as any[]), statusOf: j => trackingOf(j).statusLabel });
 
   // Live Expiry Alerts derived from Insurance Policies & LCs (no demo placeholders)
   const todayIso = getToday();
@@ -729,8 +729,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           )}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5 mt-3.5">
             {displayedFeed.map(shipment => {
-              // The carrier shown on the dashboard card comes from the job's MBL (the carrier's own document) when one is linked
-              const mblCarrierName = mbls.find(m => m.mblNumber && m.mblNumber === shipment.mblNo)?.carrierName || shipment.carrierName;
+              // The carrier shown on the dashboard card comes from the job's MBL / shipping line when linked
+              const mblCarrierName = jobCarrierName(shipment, mbls as any[], hbls as any[], sailings as any[]);
               const carrierBadge = getCarrierBadge(mblCarrierName);
               const carrierRel = getCarrierReliability(mblCarrierName);
               const docComp = getDocCompleteness(shipment);

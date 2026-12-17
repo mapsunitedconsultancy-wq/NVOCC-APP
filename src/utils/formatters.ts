@@ -100,17 +100,20 @@ export {
 } from './validators';
 
 
-export function getShipmentStatusBadge(status: ShipmentStatus): {
+export function getShipmentStatusBadge(status: ShipmentStatus | string): {
   bg: string;
   text: string;
   border: string;
   label: string;
 } {
-  switch (status) {
+  const key = String(status || '').trim().toLowerCase();
+  switch (key) {
     case 'draft':
       return { bg: 'bg-zinc-800/80', text: 'text-zinc-300', border: 'border-zinc-700', label: 'Draft' };
     case 'booked':
       return { bg: 'bg-blue-950/60', text: 'text-blue-300', border: 'border-blue-800/60', label: 'Booked' };
+    case 'pickup_scheduled':
+      return { bg: 'bg-indigo-950/50', text: 'text-indigo-300', border: 'border-indigo-700/60', label: 'Pickup Scheduled' };
     case 'at_cfs':
       return { bg: 'bg-amber-950/50', text: 'text-amber-300', border: 'border-amber-700/60', label: 'At CFS' };
     case 'customs_cleared':
@@ -127,6 +130,8 @@ export function getShipmentStatusBadge(status: ShipmentStatus): {
       return { bg: 'bg-purple-950/60', text: 'text-purple-300', border: 'border-purple-600/70', label: 'Transhipment' };
     case 'discharged':
       return { bg: 'bg-amber-900/40', text: 'text-amber-200', border: 'border-amber-600/60', label: 'Discharged' };
+    case 'destination_cfs':
+      return { bg: 'bg-cyan-950/60', text: 'text-cyan-300', border: 'border-cyan-700/70', label: 'At Destination CFS' };
     case 'delivered':
       return { bg: 'bg-emerald-900/40', text: 'text-emerald-200', border: 'border-emerald-600/60', label: 'Delivered' };
     case 'delayed':
@@ -134,6 +139,6 @@ export function getShipmentStatusBadge(status: ShipmentStatus): {
     case 'cancelled':
       return { bg: 'bg-zinc-900', text: 'text-zinc-400', border: 'border-zinc-800', label: 'Cancelled' };
     default:
-      return { bg: 'bg-slate-800', text: 'text-slate-300', border: 'border-slate-700', label: status };
+      return { bg: 'bg-slate-800', text: 'text-slate-300', border: 'border-slate-700', label: key ? key.replace(/_/g, ' ') : String(status || '') };
   }
 }

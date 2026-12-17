@@ -49,7 +49,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations } = useApp();
   const deleteContext = { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations };
   // A2: the status shown comes from the job's recorded events, the same on every screen
-  const { trackingOf } = useJobTracking();
+  const { trackingOf, carrierScacOf } = useJobTracking();
   const { activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
   const portRows = portThroughput(shipments);
 
@@ -430,7 +430,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       <td className="p-3 font-sans text-slate-300">
                         {shipment.vesselName}
                         <span className="text-[10px] text-[#6E6A64] block font-mono">
-                          {shipment.voyageNumber} ({shipment.carrierScac})
+                          {shipment.voyageNumber} ({carrierScacOf(shipment) || shipment.carrierScac})
                         </span>
                       </td>
                       <td className="p-3 text-zinc-300">
