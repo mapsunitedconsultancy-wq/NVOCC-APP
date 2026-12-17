@@ -131,12 +131,6 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
           </div>
         </div>
 
-        <button
-          onClick={() => showToast('info', 'Coming soon', 'Scanning an invoice to create a shipment is not available yet. Upload the file to the vault below, or use + New Shipment to enter the booking yourself.')}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-purple-600 hover:bg-purple-700 text-white font-bold transition-all shrink-0"
-        >
-          Create Shipment from Scanned Invoice <ArrowRight className="w-3.5 h-3.5" />
-        </button>
       </div>
 
       {/* Controls */}

@@ -211,6 +211,7 @@ export const PayablesPage: React.FC = () => {
       rev: pnl.totalRevenueINR,
       margin: pnl.marginINR,
       marginPct: pnl.marginPercent,
+      awaitingRebill: pnl.awaitingRebill,
       costSource: pnl.costSourceSummary,
       heads: pnl.heads,
       roe: pnl.roe,
@@ -487,7 +488,7 @@ export const PayablesPage: React.FC = () => {
                     </td>
                     <td className="p-3 text-right text-rose-300">{formatINR(row.effectiveCost)}</td>
                     <td className={`p-3 text-right font-bold ${row.margin >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                      {formatINR(row.margin)} ({row.marginPct}%)
+                      {row.awaitingRebill ? <span className="font-sans text-[10px] text-amber-300">Invoice credited — re-bill needed</span> : `${formatINR(row.margin)} (${row.marginPct}%)`}
                       <span className="block text-[9px] font-sans font-semibold text-[#A8A299]">{row.basis === 'Actual' ? 'Actual' : row.basis === 'Mixed' ? 'Part estimate' : 'Estimate'}</span>
                       {row.check && <span className="block text-[9px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
                     </td>

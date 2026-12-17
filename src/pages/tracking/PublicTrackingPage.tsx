@@ -2,7 +2,9 @@ import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
-import { deriveTrackingStatus, formatEtaDisplay } from '../../lib/time';
+import { formatEtaDisplay } from '../../lib/time';
+import { useJobTracking } from '../../lib/useJobTracking';
+import { jobCarrierName } from '../../lib/trackingMilestones';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard } from '../../utils/systemClock';
@@ -18,7 +20,8 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
   isAuthenticated = false,
   onNavigateHome,
 }) => {
-  const { shipments, showToast, firmDetails, setViewParam } = useApp();
+  const { shipments, mbls, showToast, firmDetails, setViewParam } = useApp();
+  const { trackingOf } = useJobTracking();
 
   const [searchId, setSearchId] = useState(initialShipmentId || '');
   const [activeShipmentId, setActiveShipmentId] = useState(initialShipmentId || '');
@@ -124,10 +127,9 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
       )}
 
       {shipment && (() => {
-        const customerEvents = (shipment.events || []).filter(
-          ev => !/quote|margin|buy cost|internal|profit/i.test(`${ev.title} ${ev.description}`)
-        );
-        const derivedStatus = deriveTrackingStatus(shipment);
+        // A1: milestones are built from the job's real data (booking, gate-in, sailing, arrival, DO, delivery); nothing is invented
+        const tracking = trackingOf(shipment);
+        const derivedStatus = tracking.status;
 
         return (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-5 space-y-6 shadow-xl">
@@ -137,6 +139,9 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
               <div className="flex items-center gap-3">
                 <span className="font-mono text-xl font-bold text-[#E88B2A]">{shipment.id}</span>
                 <StatusPill status={derivedStatus} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />
+                {tracking.inTransit && (
+                  <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">In transit</span>
+                )}
               </div>
               <p className="text-xs text-[#A8A299] mt-1 font-mono">
                 Container: <strong className="text-[#F4EFE6]">{shipment.containers?.[0]?.containerNumber || 'Not yet assigned'}</strong> {shipment.containers?.[0]?.equipmentType ? `(${shipment.containers[0].equipmentType})` : ''}
@@ -197,31 +202,30 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
               <Anchor className="w-4 h-4 text-[#E88B2A]" />
               Ocean Vessel: <strong className="text-[#F4EFE6]">{shipment.vesselName} (Voy: {shipment.voyageNumber})</strong>
             </span>
-            <span className="text-[#A8A299]">Carrier: {shipment.carrierName}</span>
+            <span className="text-[#A8A299]">Carrier: {jobCarrierName(shipment, mbls as any[]) || '—'}</span>
           </div>
 
           {/* Milestone Event Journey — Real Recorded Events Only (T2) */}
           <div className="space-y-3">
             <h3 className="font-bold text-sm text-[#F4EFE6] uppercase tracking-wider">Milestone Event Journey</h3>
-            {customerEvents.length === 0 ? (
-              <p className="text-xs text-[#A8A299] italic p-3 bg-[#16263F]/40 rounded-lg border border-[#1C2D4A]">
-                No carrier/port milestones recorded yet.
-              </p>
-            ) : (
-              <div className="relative border-l-2 border-[#1C2D4A] ml-3 pl-4 space-y-4 pt-1">
-                {customerEvents.map(ev => (
-                  <div key={ev.id} className="relative">
-                    <div className="absolute -left-[23px] top-1 w-3 h-3 rounded-full bg-[#E88B2A] ring-4 ring-[#0F1D33]"></div>
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
-                      <span className="text-[10px] font-mono text-[#A8A299] shrink-0">{ev.timestamp}</span>
-                    </div>
-                    <p className="text-zinc-300 text-xs mt-0.5">{ev.description.replace(/won sales quote\s+[\w/-]+/gi, 'confirmed booking')}</p>
-                    <span className="text-[10px] text-[#6E6A64] font-mono mt-1 block">Location: {ev.location}</span>
+            <div className="relative border-l-2 border-[#1C2D4A] ml-3 pl-4 space-y-4 pt-1">
+              {tracking.milestones.map(m => (
+                <div key={m.key} className="relative" data-milestone={m.key} data-state={m.state}>
+                  <div className={`absolute -left-[23px] top-1 w-3 h-3 rounded-full ring-4 ring-[#0F1D33] ${
+                    m.state === 'done' ? 'bg-emerald-400' : m.state === 'current' ? 'bg-[#E88B2A] animate-pulse' : 'bg-[#26395A]'
+                  }`}></div>
+                  <div className="flex items-baseline justify-between gap-2">
+                    <h4 className={`font-semibold text-sm ${m.state === 'upcoming' ? 'text-[#6E6A64]' : 'text-[#F4EFE6]'}`}>{m.title}</h4>
+                    <span className="text-[10px] font-mono text-[#A8A299] shrink-0">
+                      {m.date ? `${m.note ? `${m.note}: ` : ''}${m.date}` : (m.state === 'done' ? 'Recorded' : '—')}
+                    </span>
                   </div>
-                ))}
-              </div>
-            )}
+                  <span className="text-[10px] text-[#6E6A64] font-mono mt-0.5 block">
+                    {m.state === 'done' ? 'Done' : m.state === 'current' ? 'Current' : 'Upcoming'}{m.location ? ` · Location: ${m.location}` : ''}
+                  </span>
+                </div>
+              ))}
+            </div>
           </div>
         </div>
         );

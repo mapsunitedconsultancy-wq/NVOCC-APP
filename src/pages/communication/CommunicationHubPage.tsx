@@ -6,6 +6,7 @@ import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { applyTrackingLinks, companyTrackingBase } from '../../lib/trackingLinks';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { cleanCommBody, commStatusLabel } from '../../lib/commHonesty';
 
 export const CommunicationHubPage: React.FC = () => {
   const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast } = useApp();
@@ -114,7 +115,7 @@ export const CommunicationHubPage: React.FC = () => {
       direction: 'Outbound',
       recipient,
       body: scheduleLabel ? `[SCHEDULED ${scheduleLabel}] ${messageText}` : messageText,
-      status: 'Sent'
+      status: 'Not sent'
     });
     setMessageText('');
   };
@@ -225,10 +226,10 @@ export const CommunicationHubPage: React.FC = () => {
                     </span>
                     <span className="text-[10px] font-mono text-[#6E6A64]">{msg.timestamp}</span>
                   </div>
-                  <p className="text-zinc-200 leading-relaxed whitespace-pre-line">{resolveFirmVars(msg.body)}</p>
+                  <p className="text-zinc-200 leading-relaxed whitespace-pre-line">{cleanCommBody(resolveFirmVars(msg.body))}</p>
                   <div className="flex items-center justify-between text-[10px] text-[#6E6A64] pt-1 border-t border-[#1C2D4A]">
                     <span>To: {msg.recipient}</span>
-                    <span className="text-emerald-400 font-bold uppercase">{msg.status}</span>
+                    <span className={`font-bold uppercase ${msg.status === 'Failed' ? 'text-rose-400' : 'text-amber-300'}`}>{commStatusLabel(msg.status)}</span>
                   </div>
                 </div>
               ))}
@@ -308,9 +309,9 @@ export const CommunicationHubPage: React.FC = () => {
                       direction: 'Outbound',
                       recipient: `Bulk Broadcast (${activeShippers.length} shippers)`,
                       body: `[BULK CAMPAIGN] ${messageText}`,
-                      status: 'Sent',
+                      status: 'Not sent',
                     });
-                    showToast('success', 'Bulk Update Queued', `Prepared for ${activeShippers.length} active shipper(s) (respecting STOP list).`);
+                    showToast('info', 'Bulk Update Saved as Draft', `Prepared for ${activeShippers.length} active shipper(s) (respecting STOP list).`);
                   }}
                   className="py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px]"
                 >

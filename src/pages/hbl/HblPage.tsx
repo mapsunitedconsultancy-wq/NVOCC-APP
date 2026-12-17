@@ -1,3 +1,5 @@
+import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
+import { cleanPackagesText } from '../../lib/packageKind';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { HBL } from '../../types';
@@ -107,8 +109,10 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   const [viewParticularsHbl, setViewParticularsHbl] = useState<HBL | null>(null);
   const [expandedHblId, setExpandedHblId] = useState<string | null>(null);
 
+  // E2: "<B/L no>#uses-of-product" opens the B/L with the Uses of Product box focused
+  const [viewKey, viewAnchor] = String(viewParam || '').split('#');
   const detailHbl = viewParam && !viewParam.startsWith('filter:')
-    ? hbls.find(h => h.id === viewParam || h.hblNumber === viewParam)
+    ? hbls.find(h => h.id === viewKey || h.hblNumber === viewKey)
     : null;
 
   const rawFilteredHbls = hbls.filter(h => {
@@ -169,7 +173,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
         `Consignee: ${(h.consigneeText || '').replace(/\n/g, ', ')}`,
         `Vessel / Voyage: ${h.oceanVessel} / ${h.voyageNo}`,
         `Route: ${h.portOfLoading} -> ${h.portOfDischarge} (Delivery: ${h.placeOfDelivery})`,
-        `Packages: ${h.packageCountAndType}   |   Gross Wt: ${h.grossWeightKg} KG   |   Volume: ${h.measurementCbm} CBM`,
+        `Packages: ${cleanPackagesText(h.packageCountAndType)}   |   Gross Wt: ${h.grossWeightKg} KG   |   Volume: ${h.measurementCbm} CBM`,
         `Containers & Seals: ${(h.containerAndSeals || '').replace(/\n/g, '; ')}`,
         `Freight Term: ${h.freightTerm} (${formatUSD(h.totalFreightUSD || 0)})`,
       ];
@@ -192,7 +196,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   const exportHblManifestCsv = () => {
     const headers = 'HBL Number,Parent MBL,Status,Shipper,Consignee,Vessel,Voyage,POL,POD,Place Of Delivery,Containers & Seals,Packages,Gross Weight (KG),Volume (CBM),Freight Term,Total Freight (USD)\n';
     const rows = filteredHbls.map(h => 
-      `"${h.hblNumber}","${h.mblNumber || ''}","${h.status}","${h.shipperName.replace(/"/g, '""')}","${(h.consigneeText || '').replace(/"/g, '""').replace(/\n/g, ' ')}","${h.oceanVessel}","${h.voyageNo}","${h.portOfLoading}","${h.portOfDischarge}","${h.placeOfDelivery}","${h.containerAndSeals.replace(/\n/g, ' ')}","${h.packageCountAndType}","${h.grossWeightKg}","${h.measurementCbm}","${h.freightTerm}","${h.totalFreightUSD}"`
+      `"${h.hblNumber}","${h.mblNumber || ''}","${h.status}","${h.shipperName.replace(/"/g, '""')}","${(h.consigneeText || '').replace(/"/g, '""').replace(/\n/g, ' ')}","${h.oceanVessel}","${h.voyageNo}","${h.portOfLoading}","${h.portOfDischarge}","${h.placeOfDelivery}","${h.containerAndSeals.replace(/\n/g, ' ')}","${cleanPackagesText(h.packageCountAndType)}","${h.grossWeightKg}","${h.measurementCbm}","${h.freightTerm}","${h.totalFreightUSD}"`
     ).join('\n');
     const blob = new Blob([headers + rows], { type: 'text/csv' });
     const url = URL.createObjectURL(blob);
@@ -339,11 +343,17 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           </div>
         </div>
 
+        {detailHbl.shipmentId && (
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+            <CargoParticularsEditor shipmentId={detailHbl.shipmentId} focusUses={viewAnchor === 'uses-of-product'} />
+          </div>
+        )}
+
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6]">Container Breakdown ({detailContainers.length})</span>
             <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
-              <span>Packages: <strong className="text-[#F4EFE6]">{detailHbl.packageCountAndType}</strong></span>
+              <span>Packages: <strong className="text-[#F4EFE6]">{cleanPackagesText(detailHbl.packageCountAndType)}</strong></span>
               <span>Gross Weight: <strong className="text-[#F4EFE6]">{detailHbl.grossWeightKg.toLocaleString()} KG</strong></span>
               <span>Volume: <strong className="text-[#E88B2A]">{detailHbl.measurementCbm} CBM</strong></span>
               <span>Freight ({detailHbl.freightTerm}): <strong className="text-emerald-400">{formatUSD(detailHbl.totalFreightUSD)}</strong></span>
@@ -832,7 +842,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                 ) : (
                   <p className="font-mono text-[#E88B2A] font-bold">{viewParticularsHbl.containerAndSeals}</p>
                 )}
-                <p className="text-[#F4EFE6]">{viewParticularsHbl.packageCountAndType} • {viewParticularsHbl.cargoDescription}</p>
+                <p className="text-[#F4EFE6]">{cleanPackagesText(viewParticularsHbl.packageCountAndType)} • {viewParticularsHbl.cargoDescription}</p>
                 <p className="font-mono text-[#A8A299]">Gross Weight: {viewParticularsHbl.grossWeightKg.toLocaleString()} KG • Volume: {viewParticularsHbl.measurementCbm} CBM</p>
                 {viewParticularsHbl.freeDaysText && (
                   <p className="font-mono text-emerald-400 text-[11px] pt-1">Free Time: {viewParticularsHbl.freeDaysText}</p>

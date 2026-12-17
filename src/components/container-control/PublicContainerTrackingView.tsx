@@ -4,7 +4,9 @@ import { useApp } from '../../context/AppContext';
 import { ManagedContainer } from '../../data/container-control';
 import { formatDateStandard } from '../../utils/systemClock';
 import { addDays, getToday } from '../../lib/time';
-import { computeDnD } from '../../lib/ddTariffs';
+import { computeDnD, yardStayDays, yardStayText } from '../../lib/ddTariffs';
+import { buildActiveFleetContainers } from '../../lib/containerFleet';
+import { useJobTracking } from '../../lib/useJobTracking';
 import {
   Boxes,
   Clock,
@@ -33,8 +35,16 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   const [copied, setCopied] = useState(false);
 
   // Only the container that was asked for: never another container as a stand-in
-  const container: ManagedContainer | undefined =
-    managedContainers.find(c => c.containerNumber.toUpperCase() === containerNumber.toUpperCase());
+  // C3: looked up by number inside this company: a saved container first, else the box as it sits on one of the company's jobs
+  // (the same job lookup the job tracking page uses), so a box that was never moved is found too.
+  const wanted = containerNumber.trim().toUpperCase();
+  const container: ManagedContainer | undefined = wanted
+    ? (managedContainers.find(c => c.containerNumber.toUpperCase() === wanted) ||
+       buildActiveFleetContainers(shipments.filter(s => !(s as any).deleted_at), managedContainers).find(c => c.containerNumber.toUpperCase() === wanted))
+    : undefined;
+  const { trackingOf } = useJobTracking();
+  const jobOfBox = container ? shipments.find(s => s.id === container.shipmentId) : undefined;
+  const jobView = jobOfBox ? trackingOf(jobOfBox) : null;
 
   const shareUrl = window.location.href;
 
@@ -141,14 +151,18 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 {effectiveLevel === 'Overdue' ? 'Demurrage Penal Status' : 'Port Free-Time Status'}
               </span>
               <span className="text-base sm:text-lg font-bold font-mono">
-                {effectiveLevel === 'Overdue'
+                {!dd.clockStarted && !dd.isClosed
+                  ? 'Clock not started'
+                  : effectiveLevel === 'Overdue'
                   ? `${dd.displayText} — ₹${dd.accruedChargesINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
                   : dd.isClosed
                   ? dd.displayText
                   : `${dd.displayText} Until Demurrage Starts`}
               </span>
               <p className="text-xs opacity-75 mt-0.5">
-                Free time expiry: {dd.expiryDateFormatted} • Daily tariff if delayed: ₹{dd.currentDailyRateINR.toLocaleString('en-IN')}/day
+                {dd.clockStarted
+                  ? `Free time expiry: ${dd.expiryDateFormatted} • Daily tariff if delayed: ₹${dd.currentDailyRateINR.toLocaleString('en-IN')}/day`
+                  : `${dd.freeDays} free days; the clock starts at ${dd.clockEvent}.`}
               </p>
             </div>
           </div>
@@ -211,6 +225,40 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
           </div>
         </div>
 
+        {/* C3: stage history of this box and the job's milestones */}
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-4" data-container-history>
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-5 shadow-sm space-y-2">
+            <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider block pb-2 border-b border-[#1C2D4A]">Stage History</span>
+            {(container.stageHistory || []).length === 0 ? (
+              <p className="text-[11px] text-[#A8A299]">No stage has been recorded for this container yet. It is at {container.currentStage}.</p>
+            ) : (
+              <div className="space-y-1.5 text-xs">
+                {container.stageHistory.map((h, i) => (
+                  <div key={i} className="flex justify-between gap-2 py-1 border-b border-[#1C2D4A]/50">
+                    <span className="font-bold text-[#F4EFE6] uppercase">{h.stage}{h.notes ? <span className="block text-[10px] font-normal text-[#A8A299] normal-case">{h.notes}</span> : null}</span>
+                    <span className="font-mono text-[10px] text-[#A8A299] text-right shrink-0">{formatDateStandard(h.timestamp) || h.timestamp}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-5 shadow-sm space-y-2">
+            <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider block pb-2 border-b border-[#1C2D4A]">Shipment Milestones {jobView ? `· ${jobView.headline}` : ''}</span>
+            {!jobView ? (
+              <p className="text-[11px] text-[#A8A299]">No job found for this container.</p>
+            ) : (
+              <div className="space-y-1.5 text-xs">
+                {jobView.milestones.map(m => (
+                  <div key={m.key} className="flex justify-between gap-2 py-1 border-b border-[#1C2D4A]/50">
+                    <span className={m.state === 'upcoming' ? 'text-[#6E6A64]' : 'font-semibold text-[#F4EFE6]'}>{m.title}<span className="block text-[10px] font-normal text-[#A8A299]">{m.state === 'done' ? 'Done' : m.state === 'current' ? 'Current' : 'Upcoming'}</span></span>
+                    <span className="font-mono text-[10px] text-[#A8A299] text-right shrink-0">{m.date || '—'}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
+        </div>
+
         {/* Location & CFS Particulars Grid */}
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
           {/* Location Box */}
@@ -221,22 +269,22 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 Custody &amp; Physical Location
               </span>
               <span className="text-[10px] text-emerald-400 font-mono font-bold bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
-                ACTIVE IN YARD
+                {yardStayDays(container) > 0 ? 'ACTIVE IN YARD' : 'NOT IN A YARD'}
               </span>
             </div>
 
             <div className="space-y-2 text-xs">
               <div className="flex justify-between py-1 border-b border-[#1C2D4A]/50">
                 <span className="text-[#A8A299]">Current Facility:</span>
-                <span className="font-bold text-[#F4EFE6] text-right">{container.cfsName}</span>
+                <span className="font-bold text-[#F4EFE6] text-right">{container.cfsName || '—'}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-[#1C2D4A]/50">
                 <span className="text-[#A8A299]">Zone / Area:</span>
-                <span className="font-mono text-[#F4EFE6] text-right">{container.cfsLocation}</span>
+                <span className="font-mono text-[#F4EFE6] text-right">{container.cfsLocation || '—'}</span>
               </div>
               <div className="flex justify-between py-1 border-b border-[#1C2D4A]/50">
                 <span className="text-[#A8A299]">Yard Ingate Date:</span>
-                <span className="font-mono text-[#F4EFE6] text-right">{container.cfsEntryDate} ({container.cfsDays} days)</span>
+                <span className="font-mono text-[#F4EFE6] text-right">{container.cfsEntryDate ? `${formatDateStandard(container.cfsEntryDate)} (${yardStayText(yardStayDays(container))})` : '—'}</span>
               </div>
               <div className="flex justify-between py-1">
                 <span className="text-[#A8A299]">Accrued CFS Charges:</span>

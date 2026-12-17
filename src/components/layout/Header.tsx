@@ -30,7 +30,7 @@ import { buildAlerts } from '../../lib/alertsView';
 import { getToday } from '../../lib/time';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
 import { canAccessModule } from '../../utils/rbac';
-import { roleText } from '../../lib/userAdmin';
+import { personDisplayName, roleText } from '../../lib/userAdmin';
 
 interface HeaderProps {
   onOpenNewShipment: () => void;
@@ -364,7 +364,7 @@ export const Header: React.FC<HeaderProps> = ({
           >
             <div className="text-right hidden sm:block">
               <div className="text-xs font-bold text-[#F4EFE6] leading-tight group-hover:text-[#E88B2A] transition-colors truncate max-w-[125px]">
-                {currentUser.name}
+                {personDisplayName(currentUser.name, currentUser.email)}
               </div>
               <div className="text-[10px] text-[#A8A299] font-medium capitalize truncate max-w-[125px]">
                 {roleText(currentUser.role, customRoles)}
@@ -393,7 +393,7 @@ export const Header: React.FC<HeaderProps> = ({
                   <div className="min-w-0 flex-1">
                     <div className="flex items-center justify-between gap-1">
                       <h3 className="font-bold text-xs text-[#F4EFE6] truncate">
-                        {currentUser.name}
+                        {personDisplayName(currentUser.name, currentUser.email)}
                       </h3>
                       <span className="px-1.5 py-0.5 rounded text-[9px] font-mono font-bold bg-[#E88B2A]/20 text-[#E88B2A] border border-[#E88B2A]/30 capitalize shrink-0">
                         {roleText(currentUser.role, customRoles)}

@@ -108,7 +108,7 @@ test('wipe sample data needs a typed confirmation; vault no longer opens an empt
   assert.match(settings, /wipeConfirmMatches/);
   assert.match(settings, /disabled=\{!wipeConfirmMatches\}/);
   const vault = read('../pages/documents/DocumentVaultPage.tsx');
-  assert.match(vault, /Coming soon/);
+  assert.ok(!/Create Shipment from Scanned Invoice/.test(vault)); // F4: the dead button is hidden
 });
 
 test('small items: TDS defaults to none, seal wording agrees, test buttons hidden for new companies', () => {

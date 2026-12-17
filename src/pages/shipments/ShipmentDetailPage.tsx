@@ -1,6 +1,10 @@
+import { voyageLeoComplete } from '../../lib/egmVoyages';
+import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
+import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
+import { useJobTracking } from '../../lib/useJobTracking';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
@@ -52,6 +56,8 @@ import { PortSelect } from '../../components/common/PortSelect';
 import { Modal } from '../../components/common/Modal';
 import type { PortEntry } from '../../lib/portList';
 import jsPDF from 'jspdf';
+import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
+import { isSaveRefusedRow, plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
 
 interface ShipmentDetailProps {
   shipmentId: string;
@@ -61,6 +67,7 @@ interface ShipmentDetailProps {
 export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, onBack }) => {
   const {
     shipments,
+    chaJobs,
     updateShipment,
     parties,
     firmDetails,
@@ -87,6 +94,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
+  // A2: the status shown follows the recorded events (same rule as the register, tracking list and public tracker)
+  const { trackingOf } = useJobTracking();
+  const shownStatus = shipment ? trackingOf(shipment) : null;
 
   const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'documents' | 'timeline' | 'charges' | 'communication' | 'notes' | 'audit'>('overview');
   
@@ -169,7 +179,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     const cleaned = (fullName || '').split('(')[0].split(',')[0].trim();
     return cleaned || fallbackCode || 'Port';
   };
-  const polLabel = shortPortLabel(shipment.polName, shipment.polCode);
+  // G4: on an import the ETD is the overseas port of loading (the job's origin port), not the Indian discharge port
+  const polLabel = shipment.jobType === 'Import' && (shipment.originPortName || shipment.originPortCode)
+    ? shortPortLabel(shipment.originPortName, shipment.originPortCode)
+    : shortPortLabel(shipment.polName, shipment.polCode);
   const podLabel = shortPortLabel(shipment.podName, shipment.podCode);
 
   const shipmentDocuments = documents.filter(d => d.shipmentId === shipment.id);
@@ -346,13 +359,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         mblNumber: shipment.mblNo || '',
         egmNumber: shipment.egmNumber || '',
         sailedDate: shipment.atd || shipment.etd || '',
+        // E4: the manifest is an ORIGINAL only when every job on this vessel + voyage has its LEO
+        isDraft: !voyageLeoComplete(shipment.vesselName, shipment.voyageNumber, shipments, hbls, chaJobs || []),
         hbls: [
           {
             hbl: shipment.hblNo || '',
             shipper: shipment.shipperName,
             cbm: shipment.volumeCbm,
             weight: shipment.grossWeight,
-            pkgs: `${shipment.packagesCount} ${shipment.packageType}`,
+            pkgs: formatPackages(shipment.packagesCount, shipment.packageType) || '—',
             dest: shipment.placeOfDelivery,
             leoDate: shipment.leoDate || '',
             sbNo: shipment.shippingBillNo || ''
@@ -513,7 +528,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
               {shipment.id}
             </h1>
-            <StatusPill status={shipment.status} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+            <StatusPill status={shownStatus?.status || shipment.status} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
             <span className="text-xs text-[#A8A299] hidden sm:inline">
               Ref: {shipment.referenceNo}
             </span>
@@ -534,7 +549,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
           <button
             onClick={() => {
-              setWaMessage(`Dear ${shipment.shipperName}, your shipment ${shipment.id} on vessel ${shipment.vesselName} is currently ${shipment.statusLabel}.`);
+              setWaMessage(`Dear ${shipment.shipperName}, your shipment ${shipment.id} on vessel ${shipment.vesselName} is currently ${shownStatus?.statusLabel || shipment.statusLabel}.`);
               setShowWhatsAppBox(true);
             }}
             className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-emerald-950/60 hover:bg-emerald-900/60 text-emerald-400 border border-emerald-800/60 transition-colors"
@@ -960,7 +975,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <span className="text-[10px] text-[#6E6A64] uppercase">Packages:</span>
-                <p className="font-bold text-[#F4EFE6]">{shipment.packagesCount} {shipment.packageType}</p>
+                <p className="font-bold text-[#F4EFE6]">{formatPackages(shipment.packagesCount, shipment.packageType) || '—'}</p>
               </div>
               <div>
                 <span className="text-[10px] text-[#6E6A64] uppercase">Gross Weight:</span>
@@ -979,6 +994,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <span className="text-[10px] text-[#6E6A64] uppercase">Full Description:</span>
               <p className="text-[#F4EFE6] mt-0.5 font-medium">{shipment.cargoDescription}</p>
             </div>
+            <CargoParticularsEditor shipmentId={shipment.id} />
           </div>
 
           {/* Financial Snapshot (RB2: hidden from Sales & Operations roles) */}
@@ -998,7 +1014,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </div>
               <div className="flex justify-between pt-1 border-t border-[#1C2D4A]">
                 <span className="text-[#A8A299] font-sans">Gross Margin:</span>
-                <span className="text-emerald-400 font-bold">{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)</span>
+                {unifiedPnl.awaitingRebill
+                  ? <span className="text-amber-300 font-bold">Invoice credited — re-bill needed</span>
+                  : <span className="text-emerald-400 font-bold">{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)</span>}
               </div>
             </div>
           </div>
@@ -1464,8 +1482,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               </div>
               {canViewFinancialMetrics(currentUser.role) && (
                 <>
-                  <span className={`font-mono font-bold text-sm ${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                    True Margin: {formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)
+                  <span className={`font-mono font-bold text-sm ${unifiedPnl.awaitingRebill ? 'text-amber-300' : unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
+                    {unifiedPnl.awaitingRebill ? 'True Margin: Invoice credited — re-bill needed' : `True Margin: ${formatINR(unifiedPnl.marginINR)} (${unifiedPnl.marginPercent}%)`}
                     {marginBasisNow !== 'Actual' && <span className="ml-1.5 text-[10px] font-sans font-semibold text-[#A8A299]">{marginBasisNow === 'Estimate' ? 'Estimate' : 'Part estimate'}</span>}
                     {marginCheck && <span className="ml-1.5 text-[10px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
                   </span>
@@ -1698,7 +1716,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span className="font-bold text-sm text-[#F4EFE6]">
               WhatsApp & Email Dispatch Log for {shipment.id}
             </span>
-            <span className="text-[10px] text-emerald-400 font-mono">Gateway: Connected</span>
+            <span className="text-[10px] text-amber-300 font-mono">{commGatewayLabel()}</span>
           </div>
 
           <div className="space-y-3">
@@ -1713,7 +1731,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     </span>
                     <span className="text-[10px] font-mono text-[#A8A299]">{msg.timestamp}</span>
                   </div>
-                  <p className="text-zinc-200">{msg.body}</p>
+                  <p className="text-zinc-200">{cleanCommBody(msg.body)}</p>
+                  <p className="text-[10px] font-bold uppercase text-amber-300">{commStatusLabel(msg.status)}</p>
                 </div>
               ))
             )}
@@ -1750,8 +1769,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               id: log.id,
               timestamp: log.timestamp,
               user: log.user,
-              actionType: log.action || log.module || 'System',
-              details: `${log.action}: ${log.details}${(log.oldValue || log.newValue) ? ` [${log.oldValue || '—'} → ${log.newValue || '—'}]` : ''}`,
+              actionType: plainAuditAction(log.action) || log.module || 'System',
+              details: isSaveRefusedRow(log.action)
+                ? plainAuditDetails(log.action, log.details)
+                : `${log.action}: ${log.details}${(log.oldValue || log.newValue) ? ` [${log.oldValue || '—'} → ${log.newValue || '—'}]` : ''}`,
             })),
           ...(shipment.events || []).map(ev => ({
             id: `ev-aud-${ev.id}`,

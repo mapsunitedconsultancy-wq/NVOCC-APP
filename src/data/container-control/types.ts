@@ -96,6 +96,8 @@ export interface ManagedContainer {
   holdReason?: string;
   grossWeightKg: number;
   vgmWeightKg: number;
+  /** C4: Equipment Interchange Receipts entered for this box */
+  eirLog?: Array<{ eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string; recordedBy: string }>;
 }
 
 export interface CFSTariff {

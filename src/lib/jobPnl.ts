@@ -3,6 +3,7 @@
  * Exchange Rates (Job ROE & Vendor Bill ROE), Per-Head Job P&L, and Invoice vs Planned Revenue checks.
  */
 import { Invoice, Shipment, VendorBill } from '../types';
+import { normalizeCreditNotes } from './creditNotes';
 
 export const DEFAULT_SYSTEM_ROE = 84.25;
 
@@ -155,6 +156,8 @@ export interface JobPnlResult {
   exchangeDifferenceINR: number;
   marginINR: number;
   marginPercent: number;
+  /** D7: every invoice of the job is fully credited and nothing was billed again; the margin figure is not meaningful */
+  awaitingRebill: boolean;
   costSourceSummary: 'Actual' | 'Mixed' | 'Estimate';
   heads: JobPnlHeadRow[];
   billSummaries: JobBillRoeSummary[];
@@ -184,6 +187,8 @@ export function computeJobPnl(
   allVendorBills: VendorBill[] = [],
   tenantDefaultRoe: number = DEFAULT_SYSTEM_ROE
 ): JobPnlResult {
+  // D4: a credit note is read with the same taxable value as the invoice it reverses
+  allInvoices = normalizeCreditNotes(allInvoices || []);
   const roe = getEffectiveJobRoe(job, tenantDefaultRoe);
 
   // 1. Collect Planned Sell & Explicit Planned Cost per head from job.charges using unified Job ROE
@@ -431,6 +436,7 @@ export function computeJobPnl(
     exchangeDifferenceINR,
     marginINR,
     marginPercent,
+    awaitingRebill: activeInvoices.length > 0 && totalInvoicedGross > 0 && totalCreditNotesINR >= totalInvoicedGross - 1,
     costSourceSummary,
     heads,
     billSummaries,
@@ -445,6 +451,7 @@ export function computeInvoiceVsPlannedRevenue(
   allInvoices: Invoice[] = [],
   candidate?: { invoiceType: Invoice['invoiceType']; taxableINR: number }
 ): InvoiceVsPlannedRevenueSummary {
+  allInvoices = normalizeCreditNotes(allInvoices || []);
   const pnl = computeJobPnl(job, allInvoices, []);
   const plannedRevenueINR = pnl.plannedRevenueINR;
 

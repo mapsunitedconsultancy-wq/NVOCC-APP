@@ -6,10 +6,10 @@ import { formatINR, formatUSD, formatEUR } from '../../utils/formatters';
 import { Modal } from '../../components/common/Modal';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
-import { DEFAULT_FX_RATES } from '../../lib/jobPnl';
+import { companyRateFor, fxNote } from '../../lib/companyFx';
 
 export const AgentAccountingPage: React.FC = () => {
-  const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast } = useApp();
+  const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast, invoices } = useApp();
 
   const agents = parties.filter(p => p.type === 'Overseas Agent' && !p.deleted_at && !p.isSelf);
   const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id || '');
@@ -22,7 +22,11 @@ export const AgentAccountingPage: React.FC = () => {
   // Settlement Dialog
   const [showSettlement, setShowSettlement] = useState(false);
   const [settleAmount, setSettleAmount] = useState<number>(0);
-  const [settleFx, setSettleFx] = useState<number>(DEFAULT_FX_RATES.EUR);
+  // B5: the default rate is the company rate (the rate its own invoices use) for this agent's currency; the user may still edit it
+  const companyFx = companyRateFor(agentCurrency, invoices);
+  const [settleFxEdit, setSettleFxEdit] = useState<number | null>(null);
+  const settleFx = settleFxEdit ?? companyFx.rate;
+  const setSettleFx = (v: number) => setSettleFxEdit(v);
   const [swiftRef, setSwiftRef] = useState('');
 
   // Running balance
@@ -53,7 +57,8 @@ export const AgentAccountingPage: React.FC = () => {
       id: 'tx-' + Date.now(),
       agentId: agent.id,
       date: formatDateStandard(getToday()),
-      type: 'Debit',
+      // F5: money received from the agent reduces what the agent owes, so it is booked on the credit side
+      type: 'Credit',
       description: `SWIFT Wire Settlement (Ref: ${swiftRef})`,
       shipmentId: 'SETTLEMENT-SWIFT',
       hblNo: 'DIRECT-WIRE',
@@ -144,7 +149,7 @@ export const AgentAccountingPage: React.FC = () => {
             {netBalance >= 0 ? '+' : ''}{netBalance.toFixed(2)} {agentCurrency}
           </p>
           <p className="text-[10px] text-zinc-400 mt-0.5">
-            Equivalent ~ {formatINR(Math.abs(Math.round(netBalance * DEFAULT_FX_RATES.EUR)))}
+            Equivalent ~ {formatINR(Math.abs(Math.round(netBalance * companyFx.rate)))} · {fxNote(companyFx).replace('USD 1', `${agentCurrency} 1`)}
           </p>
         </div>
 
@@ -239,7 +244,7 @@ export const AgentAccountingPage: React.FC = () => {
               />
             </div>
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">FX Conversion Rate (to INR) — default rate, edit if needed</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">FX Conversion Rate (to INR) — {fxNote(companyFx).replace('USD 1', `${agentCurrency} 1`)}; edit if needed</label>
               <input
                 type="number"
                 step="0.01"

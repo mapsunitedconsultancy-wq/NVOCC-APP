@@ -1,7 +1,7 @@
 import { VoyageBlockers } from '../../components/common/VoyageBlockers';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
-import { buildCargoManifestRows, cargoBlockSectionStatus, validateCargoManifestExport } from '../../utils/sailingGenerators';
+import { buildCargoManifestRows, cargoBlockSectionStatus, manifestLeoText, validateCargoManifestExport } from '../../utils/sailingGenerators';
 import { getVoyageLinkedHbls } from '../../lib/voyageReadiness';
 import { tdrVoyagesWithContainers } from '../../lib/tdrView';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
@@ -63,7 +63,7 @@ export const CargoManifestPage: React.FC = () => {
   }, [activeSailing, hbls, mbls, shipments]);
 
   const rows = useMemo(
-    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides, dgShipments, parties, { shipments, mbls }) : []),
+    () => (activeSailing ? buildCargoManifestRows(activeSailing, linkedHbls, overrides, dgShipments, parties, { shipments, mbls, chaJobs }) : []),
     [activeSailing, linkedHbls, overrides, dgShipments, parties, shipments, mbls]
   );
 
@@ -103,7 +103,7 @@ export const CargoManifestPage: React.FC = () => {
 
   const handleExportXlsx = () => {
     if (!activeSailing || !validation.isValid) return;
-    const spec = buildCargoManifestXlsxSpec(activeSailing, linkedHbls, overrides, dgShipments, parties, { shipments, mbls });
+    const spec = buildCargoManifestXlsxSpec(activeSailing, linkedHbls, overrides, dgShipments, parties, { shipments, mbls, chaJobs });
     const filename = `CARGO MANIFEST - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`;
     downloadXlsx(spec, filename);
     addAuditLog('Exported Cargo Manifest (.xlsx)', 'Cargo Manifest', activeSailing.id, `${rows.length} rows exported for ${activeSailing.vesselName}`);
@@ -133,7 +133,9 @@ export const CargoManifestPage: React.FC = () => {
       'UN Number',
       'IMDG Class',
       'Packing Group',
-      'Proper Shipping Name'
+      'Proper Shipping Name',
+      'Shipping Bill No',
+      'LEO Date'
     ];
     const esc = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
     const lines = [
@@ -161,7 +163,9 @@ export const CargoManifestPage: React.FC = () => {
           r.unNumber,
           r.imdgClass,
           r.packingGroup,
-          r.properShippingName
+          r.properShippingName,
+          r.sbNumber,
+          manifestLeoText(r.leoDate)
         ]
           .map(esc)
           .join(',')

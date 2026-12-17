@@ -1,3 +1,4 @@
+import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages, kindSelectState } from '../../lib/packageKind';
 import { IMDG_CLASS_OPTIONS, suggestDgForHs } from '../../lib/dgMaster';
 import React, { useEffect, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
@@ -86,7 +87,15 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [cargoDesc, setCargoDesc] = useState('');
   const [hsCode, setHsCode] = useState('');
   const [packagesCount, setPackagesCount] = useState(0);
-  const [packageType, setPackageType] = useState('Bags on Pallets');
+  // E1: no default kind: the person chooses it (Drums, Bags, ... or Other with typed text)
+  const [packageKindSel, setPackageKindSel] = useState('');
+  const [packageKindOther, setPackageKindOther] = useState('');
+  const packageType = packageKindSel === PACKAGE_KIND_OTHER ? packageKindOther.trim() : packageKindSel;
+  const setPackageType = (raw: string) => {
+    const st = kindSelectState(raw);
+    setPackageKindSel(st.select);
+    setPackageKindOther(st.other);
+  };
   const [grossWeight, setGrossWeight] = useState(0);
   const [volumeCbm, setVolumeCbm] = useState(0);
   const [isHazardous, setIsHazardous] = useState(false);
@@ -631,7 +640,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     };
 
     addShipment(newShipment, { silent: Boolean(initialQuote) });
-    if (!resolvedAgentName) {
+    // G3: on an import the origin agent is the overseas one, so no "destination agent" warning
+    if (!resolvedAgentName && jobType !== 'Import') {
       showToast('warning', 'Destination Agent Not Set', 'No overseas agent was chosen for this job, so none will print. Add one in Party Master before issuing the HBL.');
     }
     if (generatedHblNo) {
@@ -658,7 +668,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         placeOfDelivery: `${fpod.name}, ${fpod.country}`,
         marksAndNumbers: '', // marks come only from what the user types; never an internal code
         containerAndSeals: mappedContainers.filter(c => c.containerNumber).map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
-        packageCountAndType: `${packagesCount} ${packageType}`,
+        packageCountAndType: formatPackages(packagesCount, packageType),
         cargoDescription: cargoDesc,
         grossWeightKg: grossWeight,
         netWeightKg: 0,
@@ -687,7 +697,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           containerType: c.equipmentType,
           sealNumber: c.sealNumber,
           packageCount: String(Math.round(packagesCount / Math.max(1, mappedContainers.length))),
-          packageDescription: packageType,
+          packageDescription: (canonicalPackageKind(packageType) || 'Packages').toUpperCase(),
           grossWeightKg: c.cargoWeight,
           netWeightKg: 0,
           volumeCbm: Math.round((volumeCbm / Math.max(1, mappedContainers.length)) * 10) / 10,
@@ -752,6 +762,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         if (dupCheck.hasConflict) {
           return { title: 'Duplicate Active Container', msg: dupCheck.message, toast: dupCheck.message };
         }
+      }
+      if (!packageType) {
+        return { title: 'Package Kind Required', msg: 'Choose the package kind (Drums, Bags, Cartons ...) next to Packages Count.', toast: 'Choose the package kind.' };
       }
       if (!(grossWeight > 0)) {
         return { title: 'Cargo Weight Required', msg: 'Enter the cargo gross weight (more than 0 kg) before continuing.', toast: 'Cargo gross weight is required.' };
@@ -841,6 +854,25 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     setStep(step + 1);
   };
 
+  // G2: "Mundra (INMUN)", never the code twice
+  const reviewPort = (code: string) => {
+    const hit = findPort(code);
+    return hit ? portLabel(hit) : String(code || '—');
+  };
+
+  // G1: Escape / X / click-outside asks before throwing away a booking that has been typed into
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const bookingHasInput = Boolean(
+    referenceNo.trim() || bookingNo.trim() || selectedShipperId || selectedConsigneeId || slotOperatorName.trim() || coloadFromName.trim() ||
+    cargoDesc.trim() || hsCode.trim() || packagesCount > 0 || packageKindSel || grossWeight > 0 || volumeCbm > 0 ||
+    containersList.some(c => c.containerNumber.trim() || c.sealNumber.trim())
+  );
+  const requestClose = () => {
+    if (confirmDiscard) { setConfirmDiscard(false); return; } // a second Escape means Keep editing
+    if (bookingHasInput) setConfirmDiscard(true);
+    else onClose();
+  };
+
   // Live status for the Step 7 checklist: ok / failed / pending (nothing typed yet)
   const readiness = (() => {
     const hasContainers = containersList.some(c => c.containerNumber.trim());
@@ -854,7 +886,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     <>
       <Modal
         isOpen={isOpen}
-        onClose={onClose}
+        onClose={requestClose}
         title="Create New Shipment Booking"
         subtitle="7-step wizard with ISO 6346 validation, ITC-HS code search, and instant HBL drafting"
         maxWidth="4xl"
@@ -1469,7 +1501,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 })}
               </div>
 
-              <div className="grid grid-cols-3 gap-3 pt-1">
+              <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                 <div>
                   <label className="block text-[#A8A299] mb-1 font-medium">Total Gross Weight (KG)</label>
                   <input
@@ -1496,6 +1528,27 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                     onChange={e => setPackagesCount(Number(e.target.value))}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                   />
+                </div>
+                <div data-package-kind>
+                  <label className="block text-[#A8A299] mb-1 font-medium">Package kind *</label>
+                  <select
+                    value={packageKindSel}
+                    onChange={e => setPackageKindSel(e.target.value)}
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                  >
+                    <option value="">Select kind…</option>
+                    {PACKAGE_KINDS.map(k => <option key={k} value={k}>{k}</option>)}
+                    <option value={PACKAGE_KIND_OTHER}>{PACKAGE_KIND_OTHER}</option>
+                  </select>
+                  {packageKindSel === PACKAGE_KIND_OTHER && (
+                    <input
+                      type="text"
+                      value={packageKindOther}
+                      placeholder="Type the package kind"
+                      onChange={e => setPackageKindOther(e.target.value)}
+                      className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                    />
+                  )}
                 </div>
               </div>
               {(() => {
@@ -1901,8 +1954,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Routing &amp; Vessel Cutoffs</span>
-                <div className="flex justify-between"><span className="text-[#A8A299]">POL → POD:</span><strong className="text-sky-300">{getPortDisplayName(polCode, polCode)} → {getPortDisplayName(podCode, podCode)}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Final Destination (FPOD):</span><strong className="text-emerald-400">{getPortDisplayName(fpodCode, fpodCode)}{fpodCode !== podCode ? ' (Transhipment)' : ''}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">POL → POD:</span><strong className="text-sky-300">{reviewPort(polCode)} → {reviewPort(podCode)}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Final Destination (FPOD):</span><strong className="text-emerald-400">{reviewPort(fpodCode)}{fpodCode !== podCode ? ' (Transhipment)' : ''}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Vessel / Voy:</span><strong className="text-[#F4EFE6] font-mono">{vesselName} / {voyageNumber}</strong></div>
                 {jobType !== 'Import' && (
                   <>
@@ -1915,7 +1968,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5">
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Equipment &amp; Cargo Summary</span>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Containers ({containersList.length}):</span><strong className="text-[#F4EFE6] font-mono">{containersList.map(c => c.containerNumber).filter(Boolean).join(', ') || 'Not entered yet'}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Cargo / VGM:</span><strong className="text-[#F4EFE6]">{grossWeight.toLocaleString('en-IN')} KG · VGM {vgmWeight.toLocaleString('en-IN')} KG</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">{jobType === 'Import' ? 'Cargo:' : 'Cargo / VGM:'}</span><strong className="text-[#F4EFE6]">{grossWeight.toLocaleString('en-IN')} KG{jobType === 'Import' ? '' : ` · VGM ${vgmWeight.toLocaleString('en-IN')} KG`}</strong></div>
                 {canViewFinancialMetrics(currentUser.role) && (
                   <>
                     <div className="flex justify-between"><span className="text-[#A8A299]">Charges ({chargeLines.length} lines):</span><strong className="text-[#F4EFE6] font-mono">₹{totalRevenueINR.toLocaleString('en-IN')}</strong></div>
@@ -1930,7 +1983,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   { key: 'iso', state: readiness.iso, ok: 'ISO 6346 Check Digit Verified', bad: 'ISO 6346 Check Digit FAILED — fix container number (Step 4)', pending: 'ISO 6346 Check Digit — pending (no container number yet)' },
                   { key: 'hs', state: readiness.hs, ok: `8-Digit ITC-HS (${hsCode}) Verified`, bad: `8-Digit ITC-HS (${hsCode}) FAILED — must be exactly 8 digits (Step 4)`, pending: '8-Digit ITC-HS — pending (no HS code yet)' },
                   { key: 'vgm', state: readiness.vgm, ok: 'SOLAS VGM Tare Reconciliation Valid', bad: 'SOLAS VGM FAILED — VGM must be above container tare (Step 4)', pending: 'SOLAS VGM — pending (no cargo weight yet)' }
-                ] as const).map(item => (
+                ] as const).filter(item => !(jobType === 'Import' && item.key === 'vgm')).map(item => (
                   <div
                     key={item.key}
                     className={`flex items-center gap-1.5 ${item.state === 'ok' ? 'text-emerald-300' : item.state === 'bad' ? 'text-rose-400' : 'text-amber-300'}`}
@@ -1985,6 +2038,19 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         )}
       </div>
     </Modal>
+
+    {isOpen && confirmDiscard && (
+      <div className="fixed inset-0 z-[60] flex items-center justify-center bg-black/70 p-4" role="dialog" aria-modal="true" aria-label="Discard this booking?">
+        <div className="w-full max-w-sm rounded-xl border border-[#26395A] bg-[#0F1D33] p-5 space-y-3 shadow-2xl">
+          <h4 className="font-bold text-sm text-[#F4EFE6]">Discard this booking?</h4>
+          <p className="text-xs text-[#A8A299]">What you typed so far will be lost.</p>
+          <div className="flex justify-end gap-2">
+            <button type="button" autoFocus onClick={() => setConfirmDiscard(false)} className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d67b1c] text-[#0A1628] text-xs font-bold">Keep editing</button>
+            <button type="button" onClick={() => { setConfirmDiscard(false); onClose(); }} className="px-3.5 py-1.5 rounded-lg bg-rose-900/70 hover:bg-rose-800 text-rose-100 text-xs font-bold border border-rose-700">Discard</button>
+          </div>
+        </div>
+      </div>
+    )}
 
     <QuickTradePartyModal
       key={newPartyFor || 'closed'}

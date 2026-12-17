@@ -1,3 +1,6 @@
+import { cleanPackagesText } from '../lib/packageKind';
+import { getPortDisplayName } from './portUtils';
+import { parseManifestDate, formatDocDate } from '../lib/manifestDocs';
 import { HBL, HblContainerItem, MBL, Party, Sailing, Shipment } from '../types';
 import { formatDateStandard } from './systemClock';
 import { getEquipmentSpec } from './equipmentMaster';
@@ -13,6 +16,7 @@ import {
   resolveHblHsCodes,
   quoteForJob,
   resolveHblFreeDaysClause,
+  resolveHblCustoms,
   VoyageReadinessState,
 } from '../lib/voyageReadiness';
 
@@ -324,7 +328,7 @@ export function assembleCargoDescriptionBlock(
 
   const lines: string[] = [];
   const pkgQty = cntr.packageCount ?? hbl.packageCountAndType?.split(' ')[0] ?? '';
-  const pkgType = cntr.packageDescription || hbl.packageCountAndType?.replace(/^\d+\s*/, '') || 'PACKAGES';
+  const pkgType = cleanPackagesText(cntr.packageDescription || hbl.packageCountAndType?.replace(/^\d+\s*/, '') || 'PACKAGES');
   if (pkgQty) {
     lines.push(`TOTAL : ${pkgQty} ${pkgType}`);
   }
@@ -434,6 +438,15 @@ export interface CargoManifestRow {
   packingGroup: string;
   /** R8: proper shipping name of the dangerous goods (blank for general cargo) */
   properShippingName: string;
+  /** E5: Shipping Bill number and LEO date, from the B/L, the job or the customs record (blank when not entered) */
+  sbNumber: string;
+  leoDate: string;
+}
+
+/** DD-MMM-YYYY for a real LEO date; blank when only a stage word ("LEO", "Loaded") is known */
+export function manifestLeoText(v?: string): string {
+  const d = parseManifestDate(String(v || ''));
+  return d ? formatDocDate(d) : '';
 }
 
 export function buildCargoManifestRows(
@@ -442,7 +455,7 @@ export function buildCargoManifestRows(
   overrides: Record<string, string> = {},
   dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string; packingGroup?: string; containerNumber?: string; containerType?: string; grossWeightKg?: number; properShippingName?: string; vesselName?: string; voyageNo?: string }> = [],
   parties: Party[] = [],
-  extra: { shipments?: Shipment[]; mbls?: MBL[] } = {}
+  extra: { shipments?: Shipment[]; mbls?: MBL[]; chaJobs?: any[] } = {}
 ): CargoManifestRow[] {
   const rows: CargoManifestRow[] = [];
   const seenContainers = new Set<string>();
@@ -458,6 +471,7 @@ export function buildCargoManifestRows(
     for (const d of dgMatches) coveredDg.add(`${d.hblNumber || ''}::${d.unNumber || ''}`);
     const hblJob = (extra.shipments || []).find(sh => sh.id === hbl.shipmentId);
     const hsText = resolveHblHsCodes(hbl, hblJob).join(', ');
+    const customs = resolveHblCustoms(hbl, hblJob, extra.chaJobs || []);
     const dgTag = dgMatches
       .map(d => `\n[HAZMAT: IMDG Class ${d.imdgClass || ''} · ${d.unNumber || ''}${d.packingGroup ? ` · PG ${d.packingGroup}` : ''}${d.properShippingName ? ` · ${d.properShippingName}` : ''}]`)
       .join('');
@@ -470,18 +484,21 @@ export function buildCargoManifestRows(
       rows.push({
         blNumber: hbl.hblNumber,
         vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
-        polLocode: (hbl.polCode || sailing.polCode || '').toUpperCase(),
-        podName: hbl.portOfDischarge.toUpperCase(),
+        // E5: POL and POD print the same way: name and code
+        polLocode: getPortDisplayName(hbl.portOfLoading || sailing.polName, hbl.polCode || sailing.polCode).toUpperCase(),
+        podName: getPortDisplayName(hbl.portOfDischarge, hbl.podCode || sailing.podCode).toUpperCase(),
         fpodName: (hbl.fpodName || hbl.placeOfDelivery || hbl.portOfDischarge).toUpperCase(),
         containerNo: c.containerNumber,
         containerSize: spec.tradeShorthand,
         sealNumber: c.sealNumber || '',
-        packageCountAndType: c.packageCount ? `${c.packageCount} ${c.packageDescription || 'PKGS'}` : (hbl.packageCountAndType || ''),
+        packageCountAndType: c.packageCount ? `${c.packageCount} ${cleanPackagesText(c.packageDescription) || 'PACKAGES'}` : cleanPackagesText(hbl.packageCountAndType || ''),
         grossWeightKg: Number(c.grossWeightKg || hbl.grossWeightKg || 0),
         hsCode: hsText,
         cargoDescriptionBlock: baseDesc + (overrides[overrideKey] ? '' : dgTag),
+        sbNumber: customs.sbNo,
+        leoDate: customs.leoDate,
         usesOfProduct: String(hbl.usesOfProduct || (c as any).usesOfProduct || hblJob?.usesOfProduct || '').trim(),
-        usedInIndustry: hbl.usedInIndustry || hblJob?.usedInIndustry || '',
+        usedInIndustry: [hbl.usedInIndustry, hblJob?.usedInIndustry].map(v => String(v || '').trim()).find(v => v && v !== '-') || '',
         shipperBlock: [hbl.shipperName, sanitizeShipperForAgent(hbl.shipperAddress)].filter(Boolean).join('\n').trim(),
         consigneeBlock: resolveConsigneeBlock(hbl, parties),
         notifyBlock: hbl.notifyPartyText.trim(),
@@ -503,9 +520,9 @@ export function buildCargoManifestRows(
     rows.push({
       blNumber: dg.hblNumber || dg.shipmentId || dg.unNumber,
       vslVoy: `${sailing.vesselName.toUpperCase()} -${sailing.voyageNo.toUpperCase()}`,
-      polLocode: (sailing.polCode || '').toUpperCase(),
-      podName: (sailing.podName || sailing.podCode || '').toUpperCase(),
-      fpodName: (sailing.podName || sailing.podCode || '').toUpperCase(),
+      polLocode: getPortDisplayName(sailing.polName, sailing.polCode).toUpperCase(),
+      podName: getPortDisplayName(sailing.podName, sailing.podCode).toUpperCase(),
+      fpodName: getPortDisplayName(sailing.podName, sailing.podCode).toUpperCase(),
       containerNo: (dg.containerNumber || '').toUpperCase(),
       containerSize: spec.tradeShorthand,
       sealNumber: '',
@@ -513,6 +530,8 @@ export function buildCargoManifestRows(
       grossWeightKg: Number(dg.grossWeightKg || 0),
       hsCode: '',
       cargoDescriptionBlock: `[HAZMAT: IMDG Class ${dg.imdgClass} · ${dg.unNumber}${dg.packingGroup ? ` · PG ${dg.packingGroup}` : ''}]\n${dg.properShippingName}`,
+      sbNumber: '',
+      leoDate: '',
       usesOfProduct: '',
       usedInIndustry: '',
       shipperBlock: '',
@@ -538,8 +557,8 @@ export function buildCargoManifestRows(
       rows.push({
         blNumber: mbl.mblNumber,
         vslVoy: `${sVsl} -${sVoy}`,
-        polLocode: (sailing.polCode || '').toUpperCase(),
-        podName: (mbl.pod || sailing.podName || '').toUpperCase(),
+        polLocode: getPortDisplayName(sailing.polName, sailing.polCode).toUpperCase(),
+        podName: getPortDisplayName(mbl.pod || sailing.podName, sailing.podCode).toUpperCase(),
         fpodName: (mbl.pod || sailing.podName || '').toUpperCase(),
         containerNo: cNo,
         containerSize: '',
@@ -548,6 +567,8 @@ export function buildCargoManifestRows(
         grossWeightKg: 0,
         hsCode: '',
         cargoDescriptionBlock: 'ON MBL - NO HBL LINE YET',
+        sbNumber: '',
+        leoDate: '',
         usesOfProduct: '',
         usedInIndustry: '',
         shipperBlock: mbl.shipperName || mbl.carrierName || '',
@@ -591,7 +612,7 @@ export function validateCargoManifestExport(
   const errors = [...base.errors];
   // B1 / B2: a missing "Uses of Product" and a missing VGM are warnings; the download stays enabled
   const warnings = [...base.warnings];
-  const rows = buildCargoManifestRows(sailing, hbls, options?.overrides, options?.state?.dgShipments, options?.state?.parties, { shipments: options?.state?.shipments, mbls: options?.state?.mbls });
+  const rows = buildCargoManifestRows(sailing, hbls, options?.overrides, options?.state?.dgShipments, options?.state?.parties, { shipments: options?.state?.shipments, mbls: options?.state?.mbls, chaJobs: (options?.state as any)?.chaJobs });
   for (const r of rows) {
     if (!r.usesOfProduct && r.blNumber && hbls.some(h => h.hblNumber === r.blNumber)) {
       warnings.push(`B/L ${r.blNumber} / ${r.containerNo}: Missing Uses of Product.`);
@@ -609,7 +630,7 @@ export function buildCargoManifestXlsxSpec(
   overrides: Record<string, string> = {},
   dgItems: Array<{ hblNumber?: string; shipmentId?: string; imdgClass?: string; unNumber?: string }> = [],
   parties: Party[] = [],
-  extra: { shipments?: Shipment[]; mbls?: MBL[] } = {}
+  extra: { shipments?: Shipment[]; mbls?: MBL[]; chaJobs?: any[] } = {}
 ): XlsxSheetSpec {
   const rows = buildCargoManifestRows(sailing, hbls, overrides, dgItems as any, parties, extra);
   const cells: XlsxCell[] = [
@@ -645,7 +666,9 @@ export function buildCargoManifestXlsxSpec(
     'UN Number',
     'IMDG Class',
     'Packing Group',
-    'Proper Shipping Name'
+    'Proper Shipping Name',
+    'Shipping Bill No',
+    'LEO Date'
   ];
   headers.forEach((h, i) => cells.push({ row: 6, col: 2 + i, value: h, style: 'header' }));
 
@@ -672,7 +695,9 @@ export function buildCargoManifestXlsxSpec(
       { row: rowIdx, col: 19, value: r.unNumber, style: 'default' },
       { row: rowIdx, col: 20, value: r.imdgClass, style: 'default' },
       { row: rowIdx, col: 21, value: r.packingGroup, style: 'default' },
-      { row: rowIdx, col: 22, value: r.properShippingName, style: 'default' }
+      { row: rowIdx, col: 22, value: r.properShippingName, style: 'default' },
+      { row: rowIdx, col: 23, value: r.sbNumber, style: 'default' },
+      { row: rowIdx, col: 24, value: manifestLeoText(r.leoDate), style: 'default' }
     );
   });
 
@@ -710,7 +735,9 @@ export function buildCargoManifestXlsxSpec(
       19: 12,
       20: 12,
       21: 12,
-      22: 32
+      22: 32,
+      23: 16,
+      24: 14
     }
   };
 }

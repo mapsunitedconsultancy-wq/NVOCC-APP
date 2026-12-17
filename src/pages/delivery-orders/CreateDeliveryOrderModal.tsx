@@ -1,3 +1,4 @@
+import { formatPackages } from '../../lib/packageKind';
 import React, { useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
@@ -13,6 +14,7 @@ import { PortSelect } from '../../components/common/PortSelect';
 import { enteredNetWeight } from '../../lib/printFacts';
 import { portLabel } from '../../lib/portList';
 import { DO_SIZE_TYPES, normaliseSizeType, containerSummary, formatWeightMt, deliverToLine, doIssueReadiness, companyDepots, type DepotOption } from '../../lib/doForm';
+import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 
 interface CreateDeliveryOrderModalProps {
   isOpen: boolean;
@@ -57,12 +59,36 @@ const DEMO_DEPOT_LIST: DepotOption[] = [
   }
 ];
 
+/** E7: "VESSEL / VOYAGE" with no stray quote or apostrophe marks. */
+export function voyageLine(vessel?: string | null, voyage?: string | null): string {
+  const clean = (t?: string | null) => String(t || '').replace(/['"`\u2018\u2019\u201C\u201D]/g, '').trim();
+  const v = clean(vessel);
+  const y = clean(voyage);
+  return [v, y].filter(Boolean).join(' / ');
+}
+
+/** E7: a date from a job as DD-MMM-YYYY (the text as typed when it cannot be read). */
+export function doDateText(raw?: string | null): string {
+  const d = parseManifestDate(raw);
+  return d ? formatDocDate(d) : String(raw ?? '').trim();
+}
+
+/** E7: the job's MBL number: the job's own, else the MBL record linked to the job or to its HBL. */
+export function linkedMblNumber(job: { id?: string; mblNo?: string; hblNo?: string } | undefined, mbls: Array<Record<string, any>>, hbls: Array<Record<string, any>>): string {
+  if (!job) return '';
+  if (String(job.mblNo || '').trim()) return String(job.mblNo).trim();
+  const byShipment = (mbls || []).find(m => m.shipmentId === job.id && m.mblNumber);
+  if (byShipment) return String(byShipment.mblNumber);
+  const hbl = (hbls || []).find(h => (h.shipmentId === job.id || (job.hblNo && h.hblNumber === job.hblNo)) && h.mblNumber);
+  return hbl ? String(hbl.mblNumber) : '';
+}
+
 export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> = ({
   isOpen,
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
+  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
   const importJobs = listImportJobs(shipments);
@@ -81,8 +107,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const doHint = doNumberHint(numberingConfig, isNewTenantWorkspace(), (deliveryOrders || []).map(d => d.doNumber));
   const [doDate, setDoDate] = useState(defaultDoDate);
   const [blNumber, setBlNumber] = useState(initialShipment?.hblNo || initialShipment?.mblNo || demoSample('LCSOHMUNSOH2600163', ''));
+  const [mblNumber, setMblNumber] = useState(initialShipment?.mblNo || '');
   const [blDate, setBlDate] = useState(() => demoSample(formatDateDMY(addDays(getSystemDate(), -43)), ''));
-  const [vesselVoyage, setVesselVoyage] = useState(initialShipment ? `${initialShipment.vesselName || ''} / '${initialShipment.voyageNumber || ''}` : demoSample("EUPHORIA / 'E603WMUN", ''));
+  const [vesselVoyage, setVesselVoyage] = useState(initialShipment ? voyageLine(initialShipment.vesselName, initialShipment.voyageNumber) : demoSample("EUPHORIA / 'E603WMUN", ''));
   const [arrivalDate, setArrivalDate] = useState(demoSample(defaultArrivalDate, ''));
   // Round 11c fix 2 (Part 1.11 / 1.6): for an import DO, Load Port = the overseas origin, never the Indian port.
   const [loadPort, setLoadPort] = useState(() => {
@@ -161,18 +188,22 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     if (!s) return;
 
     setBlNumber(s.hblNo || s.mblNo || '');
-    setVesselVoyage(s.vesselName ? `${s.vesselName}${s.voyageNumber ? ` / '${s.voyageNumber}` : ''}`.toUpperCase() : '');
+    setMblNumber(linkedMblNumber(s, mbls as any[], hbls as any[]));
+    const jobHbl = (hbls as any[]).find(h => h.shipmentId === s.id || (s.hblNo && h.hblNumber === s.hblNo));
+    const jobBlDate = doDateText(jobHbl?.dateOfIssue || jobHbl?.onBoardDate || '');
+    if (jobBlDate) setBlDate(jobBlDate);
+    setVesselVoyage(voyageLine(s.vesselName, s.voyageNumber).toUpperCase());
     setLoadPort(s.originPortName ? s.originPortName.toUpperCase() : getFullPortLabel(s.polName, s.polCode).toUpperCase());
     setDischargePort(getFullPortLabel(s.podName, s.podCode).toUpperCase());
     setFinalPlaceOfDelivery(getFullPortLabel(s.placeOfDelivery || s.podName, s.podCode).toUpperCase());
-    if (s.eta) setArrivalDate(String(s.eta));
+    if (s.eta) setArrivalDate(doDateText(String(s.eta)));
     if (s.cfsName) setCfsName(String(s.cfsName).toUpperCase());
     setConsigneeName((s.consigneeName || '').toUpperCase());
     setConsigneeAddress(s.consigneeAddress || '');
     setDeliverToParty(deliverToLine('', (s.consigneeName || '').toUpperCase()));
     setCargoDescription((s.cargoDescription || '').toUpperCase());
     setHsCode(s.hsCode || '');
-    setPackageCount(s.packagesCount ? `${s.packagesCount}${s.packageType ? ` ${String(s.packageType).toUpperCase()}` : ''}` : '');
+    setPackageCount(formatPackages(s.packagesCount, s.packageType).toUpperCase());
     // Net and gross are two separate figures from the job (MT, 3 decimals)
     setTotalGrossWt(formatWeightMt(s.grossWeight));
     setTotalNetWt(formatWeightMt(enteredNetWeight(s.grossWeight, s.netWeight)));
@@ -326,7 +357,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       doNumber: finalDoNumber,
       doDate,
       shipmentId: selectedShipmentId,
-      mblNumber: importJobs.find(j => j.id === selectedShipmentId)?.mblNo || '',
+      mblNumber: mblNumber.trim() || linkedMblNumber(importJobs.find(j => j.id === selectedShipmentId), mbls as any[], hbls as any[]),
       blNumber,
       blDate,
       vesselVoyage,
@@ -565,7 +596,17 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </div>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-semibold text-[#A8A299] mb-1">MBL Number</label>
+                <input
+                  type="text"
+                  value={mblNumber}
+                  onChange={e => setMblNumber(e.target.value.toUpperCase())}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono font-bold text-[#F4EFE6] focus:border-[#E88B2A] focus:outline-none"
+                  placeholder="MBL number"
+                />
+              </div>
               <div>
                 <label className="block text-xs font-semibold text-[#A8A299] mb-1">B/L Number *</label>
                 <input

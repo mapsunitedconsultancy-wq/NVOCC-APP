@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useEffect } from 'react';
 import {
   Ship,
   Clock,
@@ -18,7 +18,8 @@ import { IemLodgmentModal } from './IemLodgmentModal';
 import { SupplementaryAmendmentModal } from './SupplementaryAmendmentModal';
 import { NewManifestModal } from './NewManifestModal';
 import { bucketSailings } from '../../lib/manifestDocs';
-import { EgmLineSource, resolveEgmLines } from '../utils/egmLines';
+import { EgmLineSource, resolveEgmLines, egmTotals } from '../utils/egmLines';
+import { exportVoyageRows } from '../../lib/egmVoyages';
 
 export interface EgmFilingModuleProps {
   initialFilings?: EgmFiling[];
@@ -31,6 +32,8 @@ export interface EgmFilingModuleProps {
   onPrintEgm?: (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => void;
   /** The company's own HBLs / jobs / VGMs. Manifest lines are built from these, never typed in. */
   lineSource?: EgmLineSource;
+  /** G6: open the desk on this vessel + voyage (from the Sailing Hub "1. EGM" button). */
+  focusVoyage?: { vesselName: string; voyageNo: string };
   className?: string;
 }
 
@@ -44,6 +47,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
   onFilingsChange,
   onPrintEgm,
   lineSource,
+  focusVoyage,
   className = ''
 }) => {
   const {
@@ -81,6 +85,20 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
     onToast,
     onFilingsChange
   });
+
+  // G6: open on the voyage the person came from: its filing when there is one, else the list narrowed to that vessel
+  useEffect(() => {
+    if (!focusVoyage?.vesselName) return;
+    const n = (v?: string) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+    const hit = filings.find(f => n(f.vesselName) === n(focusVoyage.vesselName) && n(f.voyageNumber) === n(focusVoyage.voyageNo));
+    if (hit) {
+      setSelectedFilingId(hit.id);
+      setSearchQuery('');
+    } else {
+      setSearchQuery(focusVoyage.vesselName);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [focusVoyage?.vesselName, focusVoyage?.voyageNo]);
 
   return (
     <div className={`space-y-6 ${className}`}>
@@ -228,6 +246,8 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
           urgentCount={urgentCount}
           onSelectFiling={f => setSelectedFilingId(f.id)}
           onExportCsv={exportCsv}
+          voyageRows={lineSource ? exportVoyageRows(lineSource.shipments, lineSource.hbls, lineSource.chaJobs || []) : []}
+          containerCountFor={lineSource ? (f => egmTotals(resolveEgmLines(f, consignments, lineSource)).containers) : undefined}
         />
       )}
 

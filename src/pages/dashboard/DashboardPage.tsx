@@ -38,6 +38,9 @@ import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
 import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
+import { useJobTracking } from '../../lib/useJobTracking';
+import { jobCarrierName } from '../../lib/trackingMilestones';
+import { jobAttentionReasons } from '../../lib/jobAttention';
 import { activeSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
 import { marginNeedsCheck } from '../../lib/jobMarginView';
 import {
@@ -85,6 +88,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = useApp();
 
   const canViewFinance = canViewFinancialMetrics(currentUser.role);
+  // A2/A3: one status and in-transit rule for every screen
+  const { trackingOf } = useJobTracking();
 
   const [feedFilter, setFeedFilter] = useState<'all' | 'port' | 'transit' | 'delayed' | 'attention'>('all');
   const [showAllFeed, setShowAllFeed] = useState(false);
@@ -126,12 +131,17 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   // Current calendar month only (IST), same rule as the MoM % next to it
   const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
 
-  // Filtered live feed
+  // Filtered live feed. Statuses come from the job's recorded events (same rule as every other screen).
   const filteredFeed = shipments.filter(s => {
-    if (feedFilter === 'port') return s.status === 'at_port' || s.status === 'at_cfs' || s.status === 'customs_cleared';
-    if (feedFilter === 'transit') return s.status === 'on_vessel' || s.status === 'sailed' || s.status === 'transhipment';
+    const view = trackingOf(s);
+    if (feedFilter === 'port') return view.status === 'at_port' || view.status === 'at_cfs' || view.status === 'customs_cleared';
+    // A3: every job whose vessel has sailed and not yet arrived
+    if (feedFilter === 'transit') return !s.deleted_at && view.inTransit;
     if (feedFilter === 'delayed') return s.status === 'delayed';
-    if (feedFilter === 'attention') return s.status === 'delayed' || s.status === 'discharged' || s.containers.some(c => c.vgmWeight === 0);
+    // A4: only jobs that have at least one real reason to need attention
+    if (feedFilter === 'attention') {
+      return jobAttentionReasons(s, { hbls: hbls as any[], invoices: invoices as any[], containers: managedContainers as any[], now: getNow(), today: getToday() }).length > 0;
+    }
     return true;
   });
 
@@ -155,6 +165,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const statusMix = shipmentStatusMix(shipments);
   const topShippers = topShippersByRevenue(shipments, invoices, vendorBills);
   const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
+  // G5: jobs created in the last 7 days, same window as the growth figure
+  const jobsLast7d = shipments.filter(s => {
+    const d = new Date(s.createdDate);
+    if (isNaN(d.getTime())) return false;
+    const age = Math.floor((getToday().getTime() - d.getTime()) / 86400000);
+    return age >= 0 && age < 7;
+  }).length;
   const teuGrowthLabel = formatPercentChange(teuGrowthMonthOnMonth(shipments));
 
   const pinnedShipments = shipments.filter(s => s.isPinned);
@@ -249,7 +266,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   }));
 
   // Vessel ETA Tracker: import arrivals (or, when there is no import job, upcoming export sailings), sorted by date
-  const vesselTracker = buildVesselTracker(shipments, getToday());
+  const vesselTracker = buildVesselTracker(shipments, getToday(), 6, { carrierOf: j => jobCarrierName(j, mbls as any[]), statusOf: j => trackingOf(j).statusLabel });
 
   // Live Expiry Alerts derived from Insurance Policies & LCs (no demo placeholders)
   const todayIso = getToday();
@@ -312,7 +329,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   // Live Operational Insights derived strictly from database records
   const aiInsights = (() => {
-    const items: Array<{ category: string; badge: string; title: string; text: string; impact: string; action: string; view: string }> = [];
+    const items: Array<{ category: string; badge: string; title: string; text: string; impact: string; action: string; view: string; param?: string }> = [];
 
     if (behindVoyageJobs.length > 0) {
       items.push({
@@ -323,6 +340,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         impact: `${behindVoyageJobs.length} Job(s) Need Sync`,
         action: 'Review Shipments',
         view: 'shipments',
+        param: `filter:ids:${behindVoyageJobs.map(j => j.id).join(',')}`,
       });
     }
 
@@ -335,6 +353,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         impact: `${arrivalNotUpdatedJobs.length} Job(s) Need Arrival Update`,
         action: 'Review Shipments',
         view: 'shipments',
+        param: `filter:ids:${arrivalNotUpdatedJobs.map(j => j.id).join(',')}`,
       });
     }
 
@@ -347,6 +366,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
         impact: `${cutoffViolationJobs.length} Date Conflict(s)`,
         action: 'Inspect Bookings',
         view: 'shipments',
+        param: `filter:ids:${cutoffViolationJobs.map(j => j.id).join(',')}`,
       });
     }
 
@@ -443,8 +463,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
   const getDocCompleteness = (shipment: any) => docCompleteness(shipment, { hbls: hbls as any[], invoices: invoices as any[] });
 
-  const getProfitabilityBadge = (pnl: { totalRevenueINR: number; marginINR: number; marginPercent: number }) => {
+  const getProfitabilityBadge = (pnl: { totalRevenueINR: number; marginINR: number; marginPercent: number; awaitingRebill?: boolean }) => {
     const { marginINR, marginPercent } = pnl;
+    // D7: every invoice of the job is credited and nothing was billed again: no margin figure
+    if (pnl.awaitingRebill) {
+      return { label: 'Invoice credited — re-bill needed', badgeClass: 'bg-amber-950 text-amber-300 border-amber-700/60', dotClass: 'bg-amber-400', check: false };
+    }
     const label = `${formatINR(marginINR)} (${marginPercent}%)`;
     if (marginNeedsCheck(pnl)) {
       return { label, badgeClass: 'bg-rose-950 text-rose-300 border-rose-700/60', dotClass: 'bg-rose-400', check: true };
@@ -538,7 +562,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           <div className="mt-2 flex flex-wrap items-baseline gap-1.5">
             <span className="text-xl font-bold font-mono text-[#F4EFE6]">{activeShipmentsCount}</span>
             <span className="text-[10px] font-semibold text-emerald-400 flex items-center">
-              {bookingsGrowthLabel} 7d
+              {jobsLast7d} {jobsLast7d === 1 ? 'job' : 'jobs'} · last 7 days
             </span>
           </div>
           <p className="text-[9.5px] text-[#6E6A64] mt-1">Active ocean jobs</p>
@@ -744,7 +768,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           <span className="font-mono font-bold text-sm text-[#E88B2A] group-hover:underline">
                             {shipment.id}
                           </span>
-                          <StatusPill status={shipment.status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+                          <StatusPill status={trackingOf(shipment).status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
                           {carrierBadge}
                         </div>
 
@@ -1349,6 +1373,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                 <button
                   onClick={() => {
                     setActiveView(activeInsight.view);
+                    // G5: the register opens filtered to the jobs the card counts
+                    if (activeInsight.param) setViewParam(activeInsight.param);
                     showToast('success', 'Insight Action Triggered', activeInsight.title);
                   }}
                   className="w-full py-1.5 px-3 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md flex items-center justify-center gap-1.5"

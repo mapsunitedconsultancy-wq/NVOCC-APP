@@ -9,6 +9,7 @@
 import type { IgmRecord, IgmConsignment } from '../types/v4Types';
 import { igmEtaIso, parseVesselLine } from './manifestDocs';
 import { cleanIgmAgent } from './igmHeader';
+import { formatPackages } from './packageKind';
 import { listImportJobs } from './doJobPicker';
 
 export interface IgmLineInput {
@@ -99,7 +100,7 @@ export function igmLineFromJob(job: JobForIgm | undefined | null, hbls: Array<{ 
     sizeType,
     cargoDescription: (job.cargoDescription || '').trim(),
     grossWeightKg: Number(job.grossWeight) || 0,
-    packageCount: job.packagesCount ? `${job.packagesCount}${job.packageType ? ' ' + job.packageType : ''}` : '',
+    packageCount: formatPackages(job.packagesCount, job.packageType).toUpperCase(),
     cfsName: (job.cfsName || '').trim(),
   };
 }

@@ -153,6 +153,14 @@ export function formatCutoffCountdown(
   };
 }
 
+/** A6: every date shown to a person is DD-MMM-YYYY; text that is not a date is shown as typed. */
+function fmtDisplayDate(raw?: string): string {
+  const t = (raw || '').trim();
+  if (!t) return '';
+  const d = parseStandardDate(t);
+  return isNaN(d.getTime()) ? t : formatDateStandard(d);
+}
+
 /**
  * Shared ETA status formatter (Round 3 Item 6):
  * If ETA < today and no arrival is recorded, show "ETA passed, awaiting arrival update".
@@ -165,7 +173,7 @@ export function formatEtaDisplay(
   const st = String(status || '').toLowerCase();
   const arrived = Boolean(actualArrival && actualArrival.trim()) || st === 'discharged' || st === 'destination_cfs' || st === 'delivered';
   if (!eta || !eta.trim()) {
-    return { passed: false, arrived, text: arrived ? (actualArrival || 'Arrived') : 'Pending ETA' };
+    return { passed: false, arrived, text: arrived ? (fmtDisplayDate(actualArrival) || 'Arrived') : 'Pending ETA' };
   }
   const etaDate = parseStandardDate(eta);
   const etaPassed = !isNaN(etaDate.getTime()) && daysBetween(getToday(), etaDate) < 0;
@@ -173,9 +181,9 @@ export function formatEtaDisplay(
     return { passed: true, arrived: false, text: 'ETA passed, awaiting arrival update' };
   }
   if (arrived) {
-    return { passed: false, arrived: true, text: actualArrival || eta };
+    return { passed: false, arrived: true, text: fmtDisplayDate(actualArrival) || fmtDisplayDate(eta) };
   }
-  return { passed: false, arrived: false, text: `Expected: ${eta}` };
+  return { passed: false, arrived: false, text: `Expected: ${fmtDisplayDate(eta)}` };
 }
 
 /**

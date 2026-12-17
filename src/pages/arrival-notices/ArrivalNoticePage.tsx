@@ -8,7 +8,7 @@ import { formatINR } from '../../utils/formatters';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
-import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, noticeDate, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
+import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, noticeDate, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
 import { buildUpiLink } from '../../components/common/UpiQr';
 import {
   Bell,
@@ -405,11 +405,16 @@ export const ArrivalNoticePage: React.FC = () => {
                     <td className="p-3">
                       <span className="font-mono font-bold text-[#F4EFE6] block">
                         <Ship className="w-3 h-3 inline mr-1 text-sky-400" />
-                        {an.vesselName} / {an.voyageNo}
+                        {[an.vesselName, an.voyageNo].filter(Boolean).join(' / ') || '—'}
                       </span>
                       <span className="text-[10px] text-[#A8A299] block">
-                        {an.polName} &rarr; {an.podName}
+                        {an.polName || '—'} &rarr; {an.podName || '—'}
                       </span>
+                      {noticeMissingFields(an).length > 0 && (
+                        <span className="text-[10px] text-rose-300 block" title="Open PDF / Print to see where to fix each one">
+                          Missing: {noticeMissingFields(an).map(f => f.label).join(', ')}
+                        </span>
+                      )}
                       <div className="flex items-center gap-1.5 mt-0.5">
                         <span className="text-[10px] font-mono text-sky-400 font-bold">ETA: {noticeDate(an.eta) || '—'}</span>
                         {etaFlag === 'CRITICAL_72H' && (

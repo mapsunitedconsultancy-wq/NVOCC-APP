@@ -1,7 +1,8 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { StatusPill } from '../../components/common/StatusPill';
-import { deriveTrackingStatus, formatEtaDisplay } from '../../lib/time';
+import { formatEtaDisplay } from '../../lib/time';
+import { useJobTracking } from '../../lib/useJobTracking';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { Ship, Search, ExternalLink, Copy, Check, MapPin, Anchor, Container } from 'lucide-react';
 
@@ -10,6 +11,8 @@ export const TrackingHubPage: React.FC = () => {
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const { trackingOf } = useJobTracking();
+  const deriveTrackingStatus = (s: any) => trackingOf(s).status;
 
   const filteredShipments = shipments.filter(s => {
     const q = searchTerm.toLowerCase();

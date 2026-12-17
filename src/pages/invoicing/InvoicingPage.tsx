@@ -13,7 +13,9 @@ import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
 import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules';
 import { splitCollected } from '../../lib/invoicePrintView';
-import { classifyGstr1Invoice, resolveInvoiceBillTo } from '../../lib/gstCompliance';
+import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
+import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
+import { invoiceStatusWord, isFullyCredited, creditedLabel } from '../../lib/creditNotes';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -79,8 +81,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   });
 
   // Aging summary (INV1, INV2): exclude Cancelled & Credit Notes from collections and compute dynamic aging buckets
+  // D5: an invoice fully covered by a credit note is out of collections and outstanding
   const activeNonCnInvoices = invoices.filter(
-    inv => inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note'
+    inv => inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && !isFullyCredited(inv, invoices)
   );
   const totalReceivables = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.balanceDue || 0), 0);
   // Real count behind the "Total Open Receivables" card: the company's own unpaid invoices
@@ -96,6 +99,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const handleOpenPayment = (inv: Invoice) => {
     setSelectedInvoice(inv);
+    setPayMode(defaultPaymentMode(inv, parties));
     setPayAmount(inv.balanceDue);
     setPayDate(getSystemDateISO());
     setPayTds(0);
@@ -164,19 +168,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     }
 
     const headers = 'GSTIN/UIN of Recipient,Receiver Name,Invoice Number,Invoice Date,Invoice Value,Place Of Supply,Reverse Charge,Applicable % of Tax Rate,Invoice Type,E-Commerce GSTIN,Rate,Taxable Value,Cess Amount\n';
-    const rows = exportable.map(inv => {
+    // D1: one row per invoice per GST rate (a 0% line is never counted at 18%); D2: place of supply as "24-Gujarat"
+    const rows = exportable.flatMap(inv => {
       const cls = classifyGstr1Invoice(inv, parties);
       const gstin = (inv.billToGstin || '').trim();
       const receiver = inv.billToPartyName.replace(/"/g, '""');
       const invNo = inv.invoiceNumber;
       const invDate = formatDateStandard(inv.invoiceDate); // GST offline tool format dd-mmm-yyyy
       const invVal = Number(inv.grandTotal || 0).toFixed(2);
-      const pos = cls.formattedPos || cls.posCode;
-      const rate = inv.lineItems && inv.lineItems.length > 0
-        ? Math.max(...inv.lineItems.map(li => Number(li.gstRate || 0)))
-        : 18;
-      const taxable = Number(inv.subtotal || 0).toFixed(2);
-      return `"${gstin}","${receiver}","${invNo}","${invDate}","${invVal}","${pos}","${inv.isReverseCharge ? 'Y' : 'N'}","","Regular B2B","","${rate}","${taxable}","0"`;
+      const pos = posPortalText(cls.posCode || cls.formattedPos);
+      return invoiceRateRows(inv).map(rr =>
+        `"${gstin}","${receiver}","${invNo}","${invDate}","${invVal}","${pos}","${inv.isReverseCharge ? 'Y' : 'N'}","","Regular B2B","","${rr.rate}","${rr.taxable.toFixed(2)}","0"`
+      );
     }).join('\n');
 
     const blob = new Blob([headers + rows], { type: 'text/csv' });
@@ -208,13 +211,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                   exactInvoiceMatch.invoiceType === 'Credit Note'
                     ? 'bg-purple-950 text-purple-300 border border-purple-800'
+                    : creditedLabel(exactInvoiceMatch, invoices)
+                    ? 'bg-purple-950 text-purple-300 border border-purple-800'
                     : exactInvoiceMatch.status === 'Paid'
                     ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                     : exactInvoiceMatch.status === 'Overdue' || exactInvoiceMatch.status === 'Cancelled'
                     ? 'bg-rose-950 text-rose-300 border border-rose-800'
                     : 'bg-amber-950 text-amber-300 border border-amber-800'
                 }`}>
-                  {exactInvoiceMatch.invoiceType === 'Credit Note' ? 'Adjusted' : exactInvoiceMatch.status === 'Cancelled' ? 'CANCELLED' : exactInvoiceMatch.status}
+                  {exactInvoiceMatch.invoiceType === 'Credit Note' ? 'Adjusted' : exactInvoiceMatch.status === 'Cancelled' ? 'CANCELLED' : invoiceStatusWord(exactInvoiceMatch, invoices)}
                 </span>
                 <span className="text-xs text-[#A8A299]">{exactInvoiceMatch.invoiceType}</span>
               </div>
@@ -233,7 +238,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   Open Shipment ({exactInvoiceMatch.shipmentId})
                 </button>
               )}
-              {exactInvoiceMatch.status !== 'Paid' && exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Credit Note' && (
+              {exactInvoiceMatch.status !== 'Paid' && exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Credit Note' && !isFullyCredited(exactInvoiceMatch, invoices) && (
                 <>
                   <button
                     onClick={() => handleSendReminder(exactInvoiceMatch)}
@@ -569,7 +574,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                         inv.status === 'Paid' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' :
                         inv.status === 'Partially Paid' ? 'bg-sky-950 text-sky-300 border border-sky-800' :
                         'bg-amber-950 text-amber-300 border border-amber-800'
-                      }`}>{inv.status}</span>
+                      }`}>{invoiceStatusWord(inv, invoices)}</span>
                     </td>
                   </tr>
                 ))}
@@ -604,7 +609,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 {filteredInvoices
-                  .filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note')
+                  .filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && !isFullyCredited(inv, invoices))
                   .sort((a, b) => (b.balanceDue || 0) - (a.balanceDue || 0))
                   .map(inv => {
                     const invAging = getInvAging(inv);
@@ -710,6 +715,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
                         inv.invoiceType === 'Credit Note'
                           ? 'bg-purple-950 text-purple-300 border border-purple-800'
+                          : creditedLabel(inv, invoices)
+                          ? 'bg-purple-950 text-purple-300 border border-purple-800'
                           : inv.status === 'Paid'
                           ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                           : inv.status === 'Cancelled'
@@ -719,7 +726,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           : 'bg-amber-950 text-amber-300 border border-amber-800'
                       }`}
                     >
-                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
+                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : creditedLabel(inv, invoices) ? creditedLabel(inv, invoices) : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
                     </span>
                   </td>
                   <td onClick={e => e.stopPropagation()} className="p-3 text-right font-sans">
@@ -731,7 +738,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
-                      {inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && (
+                      {inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && !isFullyCredited(inv, invoices) && (
                         <>
                           <button
                             onClick={() => handleSendReminder(inv)}
@@ -841,6 +848,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 onChange={e => setPayMode(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
+                <option value="SWIFT / Wire">SWIFT / Wire (foreign party)</option>
                 <option value="RTGS / NEFT">RTGS / NEFT Wire</option>
                 <option value="UPI">UPI (QR Code Payment)</option>
                 <option value="Cheque">Account Payee Cheque</option>

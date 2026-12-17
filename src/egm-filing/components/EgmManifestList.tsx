@@ -4,6 +4,7 @@ import { EgmFiling } from '../types';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { getSailedDaysAgoLabel } from '../utils/icegateExport';
 import { noticeDate } from '../../lib/arrivalNoticeView';
+import type { EgmVoyageRow } from '../../lib/egmVoyages';
 
 interface EgmManifestListProps {
   filings: EgmFiling[];
@@ -15,6 +16,10 @@ interface EgmManifestListProps {
   urgentCount: number;
   onSelectFiling: (filing: EgmFiling) => void;
   onExportCsv: (filing: EgmFiling) => void;
+  /** E3: every export job by vessel + voyage, with its SB / LEO state */
+  voyageRows?: EgmVoyageRow[];
+  /** E3: container count worked out from the jobs' own lists */
+  containerCountFor?: (filing: EgmFiling) => number | undefined;
 }
 
 export const EgmManifestList: React.FC<EgmManifestListProps> = ({
@@ -26,7 +31,9 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
   pendingCount,
   urgentCount,
   onSelectFiling,
-  onExportCsv
+  onExportCsv,
+  voyageRows = [],
+  containerCountFor,
 }) => {
   return (
     <div className="space-y-4">
@@ -82,6 +89,46 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
         </div>
       </div>
 
+      {/* E3: every export job by vessel + voyage, from booking onward */}
+      {activeTab === 'pending' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm" data-egm-voyages>
+          <div className="px-3.5 py-2.5 border-b border-[#1C2D4A] text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
+            Export jobs by vessel / voyage
+          </div>
+          <table className="w-full text-left text-xs">
+            <thead className="bg-[#0A1628] text-[#A8A299] border-b border-[#1C2D4A] font-semibold text-[11px]">
+              <tr>
+                <th className="p-3">Vessel / Voyage</th>
+                <th className="p-3">Route</th>
+                <th className="p-3">Jobs</th>
+                <th className="p-3">Containers</th>
+                <th className="p-3 text-center">Status</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+              {voyageRows
+                .filter(r => !searchQuery.trim() || `${r.vesselVoyage} ${r.pol} ${r.pod} ${r.jobIds.join(' ')}`.toLowerCase().includes(searchQuery.toLowerCase().trim()))
+                .map(r => (
+                <tr key={r.key} className="hover:bg-[#16263F]/50">
+                  <td className="p-3 font-mono font-bold">{r.vesselVoyage}<span className="block text-[10px] font-sans font-normal text-[#A8A299]">{r.carrierName || '—'}</span></td>
+                  <td className="p-3">{getPortDisplayName(r.pol)} &rarr; <span className="text-sky-400 font-semibold">{getPortDisplayName(r.pod)}</span></td>
+                  <td className="p-3 font-mono"><span className="font-bold text-[#E88B2A]">{r.jobCount}</span> <span className="text-[10px] font-sans text-[#A8A299]">{r.jobIds.join(', ')}</span></td>
+                  <td className="p-3 font-mono">{r.containerCount}</td>
+                  <td className="p-3 text-center">
+                    <span className={`inline-block px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider ${r.status === 'LEO received' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' : 'bg-amber-950 text-amber-300 border border-amber-800'}`}>
+                      {r.status}{r.status === 'Pending SB/LEO' && r.jobCount > 1 ? ` (${r.leoJobs}/${r.jobCount} LEO)` : ''}
+                    </span>
+                  </td>
+                </tr>
+              ))}
+              {voyageRows.length === 0 && (
+                <tr><td colSpan={5} className="p-5 text-center text-[#A8A299]">No export jobs with a vessel yet.</td></tr>
+              )}
+            </tbody>
+          </table>
+        </div>
+      )}
+
       {/* Manifests Table */}
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
         <div className="overflow-x-auto">
@@ -121,7 +168,7 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
 
                   <td className="p-3.5 font-mono">
                     <span className="font-bold text-[#E88B2A]">{filing.hblCount}</span> HBLs /{' '}
-                    <span className="text-zinc-300">{filing.containerCount}</span> Ctrs
+                    <span className="text-zinc-300">{containerCountFor?.(filing) ?? filing.containerCount}</span> Ctrs
                   </td>
 
                   <td className="p-3.5 font-mono">

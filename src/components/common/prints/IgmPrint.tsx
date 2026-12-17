@@ -1,6 +1,7 @@
 import React from 'react';
 import type { IgmPrintModel } from '../../../lib/manifestPrintModels';
 import { DocBanner, DocBoxHeader, DocCard, DocFooter, DocHeaderBand, DocStrip, DocWatermark, fmtKg } from './ManifestParts';
+import { cleanPackagesText } from '../../../lib/packageKind';
 
 /** Import General Manifest, laid out like MAPS-ICEGATE-IGM-FORMAT. */
 export const IgmPrint: React.FC<{
@@ -147,7 +148,7 @@ export const IgmPrint: React.FC<{
                   <div>{l.cargoDescription || '—'}</div>
                   <div className="text-[8px] font-mono text-zinc-500">{l.hsCode || '—'}</div>
                 </td>
-                <td className={cell}>{l.packageCount || '—'}</td>
+                <td className={cell}>{cleanPackagesText(l.packageCount) || '—'}</td>
                 <td className={`${cell} text-center`} data-doc="iec-badge">
                   {!l.iec.flagged
                     ? <span className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[8px] font-bold">OK</span>

@@ -27,6 +27,7 @@ export interface WorkspaceSnapshot {
   customPorts?: any[];
   numberingConfig?: any;
   customRoles?: any[];
+  ddTariffs?: any[];
   updatedAt?: string;
 }
 
