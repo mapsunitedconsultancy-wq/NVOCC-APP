@@ -51,12 +51,13 @@ import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
 import { computeDnD, DD_TARIFFS, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
-import { ALL_STAGES_IN_ORDER } from '../../lib/containerStageSync';
+import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
+import { shortCarrierName } from '../../lib/carrierLabel';
 import { DdTariffManager } from '../../components/container-control/DdTariffManager';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildActiveFleetContainers, countContainerRisk } from '../../lib/containerFleet';
+import { buildActiveFleetContainers } from '../../lib/containerFleet';
 import { EirEntryModal } from '../../components/container-control/EirEntryModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
@@ -80,6 +81,10 @@ export const ContainerControlPage: React.FC = () => {
     currentUser,
     setActivePrintDoc,
     mbls,
+    hbls,
+    vgmDeclarations,
+    sailings,
+    deliveryOrders,
     ddTariffs,
     firmDetails
   } = useApp();
@@ -151,6 +156,7 @@ export const ContainerControlPage: React.FC = () => {
   // ══════════════════════════════════════════════════════════════════════════
   const {
     activeShipments,
+    activeShipmentIds,
     activeShipmentsCount,
     activeContainersCount,
     importActiveContainersCount,
@@ -158,9 +164,19 @@ export const ContainerControlPage: React.FC = () => {
   } = useMemo(() => getActiveTelemetry(shipments), [shipments]);
 
   const activeFleetContainers: ManagedContainer[] = useMemo(
-    () => buildActiveFleetContainers(activeShipments, managedContainers),
-    [activeShipments, managedContainers]
+    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs),
+    [activeShipments, managedContainers, ddTariffs]
   );
+
+  // Item 9: Escape closes the container lifecycle modal
+  React.useEffect(() => {
+    if (!selectedContainerForLifecycle) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setSelectedContainerForLifecycle(null);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [selectedContainerForLifecycle]);
 
   // C2: one column for every stage a box can be in, in lifecycle order, plus any other stage a box already holds (no box disappears)
   const kanbanStages = useMemo<string[]>(() => {
@@ -169,11 +185,16 @@ export const ContainerControlPage: React.FC = () => {
     return [...ALL_STAGES_IN_ORDER, ...extra];
   }, [activeFleetContainers]);
 
-  // C1: after a stage is saved, the open dialog shows the saved box (new stage, new history line)
+  // C1: after a stage or EIR is saved, keep the selected box synced
   React.useEffect(() => {
     if (!selectedContainerForLifecycle) return;
     const fresh = activeFleetContainers.find(c => c.id === selectedContainerForLifecycle.id);
-    if (fresh && (fresh.currentStage !== selectedContainerForLifecycle.currentStage || (fresh.stageHistory || []).length !== (selectedContainerForLifecycle.stageHistory || []).length)) {
+    if (
+      fresh &&
+      (fresh.currentStage !== selectedContainerForLifecycle.currentStage ||
+        (fresh.stageHistory || []).length !== (selectedContainerForLifecycle.stageHistory || []).length ||
+        (fresh.eirLog || []).length !== (selectedContainerForLifecycle.eirLog || []).length)
+    ) {
       setSelectedContainerForLifecycle(fresh);
     }
   }, [activeFleetContainers, selectedContainerForLifecycle]);
@@ -186,20 +207,21 @@ export const ContainerControlPage: React.FC = () => {
     return map;
   }, [activeFleetContainers, shipments, ddTariffs]);
 
-  // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, not closed, 3 days or less left.
+  // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, rate set, not closed, 3 days or less left.
   const nearExpiryBoxes = useMemo(() => {
     return activeFleetContainers
       .map(c => ({ c, dd: dndByContainerId.get(c.id) }))
-      .filter(x => x.dd && x.dd.clockStarted && !x.dd.isClosed && x.dd.daysRemaining <= 3)
+      .filter(x => x.dd && x.dd.hasRate && x.dd.clockStarted && !x.dd.isClosed && x.dd.daysRemaining <= 3)
       .sort((a, b) => a.dd!.daysRemaining - b.dd!.daysRemaining);
   }, [activeFleetContainers, dndByContainerId]);
   const previewBox = nearExpiryBoxes.find(x => x.c.containerNumber === simulatedContainerNo) || nearExpiryBoxes[0] || null;
-  // The alert log is what was really sent from this company's boxes (newest first)
+  // The alert log is only from containers on active (non-deleted) jobs (newest first)
   const alertHistory = useMemo(
     () => managedContainers
+      .filter(c => activeShipmentIds.has(c.shipmentId))
       .flatMap(c => (c.alertsSent || []).map(a => ({ ...a, containerNumber: c.containerNumber })))
       .sort((a, b) => String(b.timestamp).localeCompare(String(a.timestamp))),
-    [managedContainers]
+    [managedContainers, activeShipmentIds]
   );
   const alertCounts = useMemo(() => {
     const total = alertHistory.length;
@@ -212,17 +234,24 @@ export const ContainerControlPage: React.FC = () => {
   const importCount = importActiveContainersCount;
   const exportCount = exportActiveContainersCount;
 
-  // Same function as the Dashboard: one rule for Safe / Watch / Urgent / Overdue
-  const riskCounts = useMemo(() => countContainerRisk(activeFleetContainers, shipments), [activeFleetContainers, shipments]);
-  const safeCount = riskCounts.safe;
-  const watchCount = riskCounts.watch;
-  const criticalCount = riskCounts.urgent;
-  const overdueCount = riskCounts.overdue;
-
-  const totalDemurrageExposureINR = activeFleetContainers.reduce((sum, c) => {
-    const dd = dndByContainerId.get(c.id);
-    return sum + (dd ? dd.accruedChargesINR : 0);
-  }, 0);
+  // Item 4: Top cards add up the exact same row results computed in dndByContainerId
+  const { safeCount, watchCount, criticalCount, overdueCount, totalDemurrageExposureINR } = useMemo(() => {
+    let safe = 0;
+    let watch = 0;
+    let critical = 0;
+    let overdue = 0;
+    let exposure = 0;
+    for (const c of activeFleetContainers) {
+      const dd = dndByContainerId.get(c.id);
+      const level = dd?.riskLevel || c.riskLevel;
+      if (level === 'Overdue') overdue++;
+      else if (level === 'Critical') critical++;
+      else if (level === 'Watch') watch++;
+      else safe++;
+      if (dd) exposure += Number(dd.accruedChargesINR || 0);
+    }
+    return { safeCount: safe, watchCount: watch, criticalCount: critical, overdueCount: overdue, totalDemurrageExposureINR: exposure };
+  }, [activeFleetContainers, dndByContainerId]);
   const totalCfsAccruedINR = activeFleetContainers.reduce((sum, c) => sum + (c.cfsChargesAccruedINR || 0), 0);
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -318,7 +347,7 @@ export const ContainerControlPage: React.FC = () => {
     });
   }, [selectedCfsId, selectedEquipType, selectedCargoType, cfsDays, forkliftMoves, hasWeighment, hasFumigation, isWeekend, isBaselineTest]);
 
-  // D&D Fleet Calculator Calculation (Single Source of Truth: computeDnD + DD_TARIFFS)
+  // D&D Fleet Calculator Calculation (Single Source of Truth: computeDnD + ddTariffs)
   const dndResult = useMemo(() => {
     const selectedTariff = activeDndOption;
     return computeDnD('TARIFF-PREVIEW', {
@@ -328,6 +357,7 @@ export const ContainerControlPage: React.FC = () => {
       direction: selectedTariff?.direction,
       freeDaysOverride: dndCustomFreeDays ?? undefined,
       totalDaysOverride: dndTotalDays,
+      companyTariffs: ddTariffs,
     });
   }, [activeDndOption, dndEquip, dndTotalDays, dndCustomFreeDays, ddTariffs]);
   const ddFx = getDdExchangeRate();
@@ -789,8 +819,22 @@ export const ContainerControlPage: React.FC = () => {
                               </span>
                             </div>
                             <span className="text-[10px] text-[#A8A299] font-sans block">
-                              Seal: {c.sealNumber} • {c.carrierName.split(' ')[0]}
+                              Seal: {c.sealNumber} • {shortCarrierName(c.carrierName, c.carrierScac)}
                             </span>
+                            {c.eirLog && c.eirLog.length > 0 && (() => {
+                              const latestEir = c.eirLog[c.eirLog.length - 1];
+                              const tip = c.eirLog
+                                .map(e => `EIR ${e.eirNumber} (${e.direction}) · ${formatStageTimestampDisplay(`${e.date}${e.time ? ` ${e.time}` : ''}`)}${e.condition ? ` · ${e.condition}` : ''} · By ${e.recordedBy}`)
+                                .join('\n');
+                              return (
+                                <span
+                                  title={tip}
+                                  className="inline-block mt-0.5 px-1.5 py-0.2 rounded bg-sky-950/70 text-sky-300 border border-sky-800/60 text-[9px] font-mono"
+                                >
+                                  EIR {latestEir.eirNumber} ({latestEir.direction})
+                                </span>
+                              );
+                            })()}
                           </td>
 
                           {/* Shipment Clickable */}
@@ -834,23 +878,46 @@ export const ContainerControlPage: React.FC = () => {
                               <span>{c.currentStage}</span>
                               <ChevronRight className="w-3 h-3 text-[#A8A299]" />
                             </button>
+                            {(() => {
+                              const linkedJob = shipments.find(s => s.id === c.shipmentId);
+                              const aheadLabel = jobStatusAheadLabel(linkedJob as any, c.currentStage, {
+                                vgms: vgmDeclarations as any[],
+                                containers: activeFleetContainers as any[],
+                                hbls: hbls as any[],
+                                sailings: sailings as any[],
+                                deliveryOrders: deliveryOrders as any[],
+                              });
+                              return aheadLabel ? (
+                                <span className="inline-block mt-1 px-1.5 py-0.2 rounded bg-sky-950/70 text-sky-300 border border-sky-800/60 text-[9px] font-bold">
+                                  Job: {aheadLabel}
+                                </span>
+                              ) : null;
+                            })()}
                             <span className="text-[9.5px] text-[#A8A299] block mt-0.5 font-mono">
-                              {c.daysAtStage}d at this stage
+                              {c.daysAtStage === 0 ? 'Today' : `${c.daysAtStage}d at this stage`}
                             </span>
                           </td>
 
                           {/* Free Time Clock (Single Canonical Source: computeDnD -> dd_tariffs) */}
                           {(() => {
-                            const dd = dndByContainerId.get(c.id) || computeDnD(c.shipmentId, { shipments, managedContainers: [c] });
+                            const dd = dndByContainerId.get(c.id) || computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs: ddTariffs });
                             const isClosed = dd.isClosed;
                             const effectiveRisk = dd.riskLevel;
                             const badgeText = dd.badgeText;
                             return (
                               <>
                                 <td className="p-3 font-sans">
-                                  {isClosed ? (
+                                  {!dd.clockStarted && !isClosed ? (
+                                    <span className="font-mono text-[#F4EFE6] font-semibold text-xs block">
+                                      {dd.statusText}
+                                    </span>
+                                  ) : !dd.hasRate ? (
+                                    <span className="font-mono text-amber-300 font-semibold text-xs block">
+                                      {dd.rateMissingMessage}
+                                    </span>
+                                  ) : isClosed ? (
                                     <span className="font-mono text-emerald-400 font-semibold text-xs block">
-                                      Completed / Returned
+                                      {dd.displayText}
                                     </span>
                                   ) : effectiveRisk === 'Overdue' ? (
                                     <span className="font-mono text-rose-400 font-bold text-xs block">
@@ -862,10 +929,12 @@ export const ContainerControlPage: React.FC = () => {
                                     </span>
                                   )}
                                   <span className="text-[10px] text-[#A8A299] block font-mono">
-                                    {/* B1/B2: the clock starts at the real event; days used = today - start, days remaining = free days - days used */}
-                                    {dd.clockStarted
-                                      ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • Exp: ${dd.expiryDateFormatted}`
-                                      : `${dd.freeDays}d free • starts at ${dd.clockEvent}`}
+                                    {/* B1/B2/Item 1/5: clock starts at saved stage/EIR event; no invented rate when unset */}
+                                    {!dd.hasRate
+                                      ? (dd.clockStarted ? `${dd.clockKind} from ${dd.startDateFormatted} (${dd.daysUsed}d)` : dd.rateMissingMessage)
+                                      : dd.clockStarted
+                                      ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • ${dd.endDateFormatted ? `Stopped ${dd.endDateFormatted}` : `Exp: ${dd.expiryDateFormatted}`}`
+                                      : `starts at ${dd.clockEvent}`}
                                   </span>
                                 </td>
 
@@ -1250,24 +1319,32 @@ export const ContainerControlPage: React.FC = () => {
                 </div>
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Current Daily Rate:</span>
-                  <span className="text-xl font-bold text-[#F4EFE6]">
-                    ₹{dndResult.currentDailyRateINR.toLocaleString('en-IN')}/d
-                  </span>
-                  <span className="text-[10px] text-[#A8A299] font-sans block">
-                    ({dndResult.tariffSource === 'company' ? 'your tariff' : 'built-in default'}, {dndResult.tariffCurrency})
-                  </span>
+                  {dndResult.hasRate ? (
+                    <>
+                      <span className="text-xl font-bold text-[#F4EFE6]">
+                        ₹{dndResult.currentDailyRateINR.toLocaleString('en-IN')}/d
+                      </span>
+                      <span className="text-[10px] text-[#A8A299] font-sans block">
+                        ({dndResult.tariffSource === 'company' ? 'your tariff' : 'built-in default'}, {dndResult.tariffCurrency})
+                      </span>
+                    </>
+                  ) : (
+                    <span className="text-xs font-bold text-amber-300 font-sans block">
+                      No D&amp;D rate set - add one in D&amp;D rates
+                    </span>
+                  )}
                 </div>
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Demurrage (USD equiv):</span>
                   <span className="text-xl font-bold text-amber-400">
-                    ${Math.round(dndResult.accruedChargesINR / ddFx.rate)}
+                    {dndResult.hasRate ? `$${Math.round(dndResult.accruedChargesINR / ddFx.rate)}` : '—'}
                   </span>
                   <span className="text-[10px] text-[#A8A299] font-sans block">{ddFxLabel}</span>
                 </div>
                 <div>
                   <span className="font-sans text-[#A8A299] text-[10px] block">Total Demurrage (INR):</span>
                   <span className="text-xl font-bold text-rose-400">
-                    {formatINR(dndResult.accruedChargesINR)}
+                    {dndResult.hasRate ? formatINR(dndResult.accruedChargesINR) : '—'}
                   </span>
                 </div>
               </div>
@@ -2114,9 +2191,11 @@ export const ContainerControlPage: React.FC = () => {
                 <p className="text-[11px] text-[#A8A299] mt-0.5 font-mono">
                   Current location: {selectedContainerForLifecycle.cfsLocation || '—'} • {(() => {
                     const ddc = computeDnD(selectedContainerForLifecycle.shipmentId, { shipments, managedContainers: [selectedContainerForLifecycle], companyTariffs: ddTariffs });
+                    if (!ddc.clockStarted && !ddc.isClosed) return ddc.statusText;
+                    if (!ddc.hasRate) return ddc.rateMissingMessage;
                     return ddc.clockStarted && !ddc.isClosed
                       ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})`
-                      : ddc.isClosed ? 'D&D closed' : 'D&D clock not started';
+                      : ddc.isClosed ? ddc.statusText : ddc.statusText;
                   })()}
                 </p>
               </div>
@@ -2141,6 +2220,7 @@ export const ContainerControlPage: React.FC = () => {
                         setVgmGateStagePending('');
                         setVgmOverrideReason('');
                         setAdvanceDate('');
+                        setSelectedContainerForLifecycle(null);
                       } else {
                         setVgmGateStagePending(nextStage);
                         e.target.value = '';
@@ -2151,28 +2231,12 @@ export const ContainerControlPage: React.FC = () => {
                   defaultValue=""
                 >
                   <option value="" disabled>Select Next Milestone</option>
-                  {selectedContainerForLifecycle.direction === 'Import' ? (
-                    <>
-                      <option value="ARRIVED">ARRIVED</option>
-                      <option value="DISCHARGED">DISCHARGED</option>
-                      <option value="AT CFS">AT CFS</option>
-                      <option value="DO RECEIVED">DO RECEIVED</option>
-                      <option value="GATED OUT">GATED OUT</option>
-                      <option value="DELIVERED">DELIVERED</option>
-                      <option value="EMPTY RETURNED">EMPTY RETURNED</option>
-                      <option value="BILLED">BILLED</option>
-                    </>
-                  ) : (
-                    <>
-                      <option value="BOOKING">BOOKING</option>
-                      <option value="EMPTY PICKED UP">EMPTY PICKED UP</option>
-                      <option value="STUFFING">STUFFING</option>
-                      <option value="IN TRANSIT">IN TRANSIT</option>
-                      <option value="GATE-IN">GATE-IN</option>
-                      <option value="LEO/LOADED">LEO/LOADED</option>
-                      <option value="BILLED">BILLED</option>
-                    </>
-                  )}
+                  {advanceStageOptions(
+                    selectedContainerForLifecycle.direction === 'Import' ? 'Import' : 'Export',
+                    selectedContainerForLifecycle.currentStage
+                  ).map(stg => (
+                    <option key={stg} value={stg}>{stg}</option>
+                  ))}
                 </select>
               </div>
             </div>
@@ -2210,6 +2274,7 @@ export const ContainerControlPage: React.FC = () => {
                         setAdvanceDate('');
                         setVgmGateStagePending('');
                         setVgmOverrideReason('');
+                        setSelectedContainerForLifecycle(null);
                       }
                     }}
                     className="px-3 py-1.5 rounded-lg bg-amber-600 hover:bg-amber-500 text-slate-950 font-bold whitespace-nowrap"
@@ -2227,6 +2292,32 @@ export const ContainerControlPage: React.FC = () => {
               </div>
             )}
 
+            {/* Equipment Interchange Receipts (EIR) */}
+            {(selectedContainerForLifecycle.eirLog && selectedContainerForLifecycle.eirLog.length > 0) && (
+              <div className="space-y-2">
+                <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider block">
+                  Equipment Interchange Receipts (EIR):
+                </span>
+                <div className="space-y-1.5 max-h-36 overflow-y-auto">
+                  {selectedContainerForLifecycle.eirLog.map((eir, idx) => (
+                    <div key={idx} className="p-2.5 rounded-lg bg-[#16263F] border border-sky-800/60 flex justify-between items-start gap-2 text-xs">
+                      <div>
+                        <span className="font-bold text-sky-300 font-mono">
+                          EIR {eir.eirNumber} • {eir.direction === 'IN' ? 'EIR In' : 'EIR Out'}
+                        </span>
+                        <span className="text-[10px] text-[#A8A299] block">
+                          Condition: {eir.condition || '—'} • By {eir.recordedBy}
+                        </span>
+                      </div>
+                      <span className="font-mono text-[10px] text-[#A8A299] shrink-0">
+                        {formatStageTimestampDisplay(`${eir.date}${eir.time ? ` ${eir.time}` : ''}`)}
+                      </span>
+                    </div>
+                  ))}
+                </div>
+              </div>
+            )}
+
             {/* Audit History Log */}
             <div className="space-y-2">
               <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider block">
@@ -2236,13 +2327,14 @@ export const ContainerControlPage: React.FC = () => {
                 {selectedContainerForLifecycle.stageHistory.map((h, i) => (
                   <div key={i} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] flex justify-between items-center text-xs">
                     <div className="flex items-center gap-2">
-                      <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                      <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                       <div>
                         <span className="font-bold text-[#F4EFE6] uppercase">{h.stage}</span>
-                        <span className="text-[10px] text-[#A8A299] block">{h.location} • By {h.updatedBy}</span>
+                        {h.notes && <span className="text-[10px] text-sky-300 block">{h.notes}</span>}
+                        <span className="text-[10px] text-[#A8A299] block">{h.location || '—'} • By {h.updatedBy}</span>
                       </div>
                     </div>
-                    <span className="font-mono text-[10px] text-[#A8A299]">{h.timestamp}</span>
+                    <span className="font-mono text-[10px] text-[#A8A299] shrink-0">{formatStageTimestampDisplay(h.timestamp)}</span>
                   </div>
                 ))}
               </div>

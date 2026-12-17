@@ -56,7 +56,7 @@ import {
 import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
 import { mirrorCreditNoteFields, normalizeCreditNotes } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
-import { stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
+import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
 import { blankContainerCount, containerNeededMessage, isBlankContainer } from '../lib/containerRequired';
 import { allocateVgmNumber } from '../lib/vgmNumbering';
@@ -2105,7 +2105,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `Manifest ${manifest.manifestNumber} Generated`, 'Ready for APSEZ/Customs lodging.');
   };
 
-  /** C4: an EIR is saved on the container like a stage change (saved record, history line, audit line). */
+  /** C4 & Item 2: an EIR is saved on the container (`eirLog`), and moves stage forward when applicable without duplicates. */
   const recordContainerEir = (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string }): boolean => {
     const existing = managedContainers.find(c => c.id === box.id || c.containerNumber === box.containerNumber);
     const target = existing || box;
@@ -2115,30 +2115,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     const stamp = eir.time && /^\d{1,2}:\d{2}$/.test(eir.time) ? `${when.iso} ${eir.time.padStart(5, '0')}` : when.value;
+    const dir: 'Import' | 'Export' = target.direction === 'Import' ? 'Import' : 'Export';
+    const nextStage = eirNextStage(dir, target.currentStage, eir.direction);
     const entry = { eirNumber: eir.eirNumber, date: when.iso, time: eir.time || undefined, direction: eir.direction, condition: eir.condition || undefined, recordedBy: currentUser.name };
     const note = `EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'})${eir.condition ? `: ${eir.condition}` : ''}`;
     const saved: ManagedContainer = {
       ...target,
+      currentStage: nextStage || target.currentStage,
+      daysAtStage: nextStage ? 0 : target.daysAtStage,
       eirLog: [...(target.eirLog || []), entry],
-      stageHistory: [...(target.stageHistory || []), { stage: target.currentStage, timestamp: stamp, location: target.cfsName || '', updatedBy: currentUser.name, notes: note }],
+      stageHistory: nextStage
+        ? [...(target.stageHistory || []), { stage: nextStage, timestamp: stamp, location: target.cfsName || '', updatedBy: currentUser.name, notes: note }]
+        : (target.stageHistory || []),
     };
     setManagedContainers(prev => prev.some(c => c.id === target.id || c.containerNumber === target.containerNumber)
       ? prev.map(c => (c.id === target.id || c.containerNumber === target.containerNumber ? saved : c))
       : [saved, ...prev]);
 
-    // Keep linked job's emptyPickupDate / gateOutDate in sync with EIR Out so D&D and Shipment Detail agree
-    if (eir.direction === 'OUT' && target.shipmentId) {
-      setShipments(prev => prev.map(sh => {
-        if (sh.id !== target.shipmentId) return sh;
-        if (target.direction === 'Import') {
-          return sh.gateOutDate ? sh : ({ ...sh, gateOutDate: when.iso } as typeof sh);
-        }
-        return sh.emptyPickupDate ? sh : ({ ...sh, emptyPickupDate: when.iso } as typeof sh);
-      }));
+    const job = target.shipmentId ? shipments.find(sh => sh.id === target.shipmentId) : undefined;
+    if (job) {
+      const stageForPatch = nextStage || (eir.direction === 'OUT' ? (dir === 'Import' ? 'GATED OUT' : 'EMPTY PICKED UP') : null);
+      if (stageForPatch) {
+        const idx = stageIndex(dir, stageForPatch);
+        const boxes = (job.containers || []).map(c => String(c.containerNumber || '').toUpperCase()).filter(Boolean);
+        const reached = (no: string) => {
+          if (no === target.containerNumber.toUpperCase()) return true;
+          const m = managedContainers.find(c => c.containerNumber.toUpperCase() === no);
+          return Boolean(m) && idx >= 0 && stageIndex(dir, m!.currentStage) >= idx;
+        };
+        const allReached = boxes.length === 0 || boxes.every(reached);
+        const patch = jobPatchForStage(job as any, dir, stageForPatch, when.iso, allReached);
+        setShipments(prev => prev.map(sh => {
+          if (sh.id !== job.id) return sh;
+          if (!nextStage) {
+            return {
+              ...sh,
+              ...(dir === 'Import' ? (!sh.gateOutDate ? { gateOutDate: when.iso } : {}) : (!sh.emptyPickupDate ? { emptyPickupDate: when.iso } : {})),
+            } as typeof sh;
+          }
+          const evt = {
+            id: `ev-eir-${Date.now()}`,
+            timestamp: formatStageTimestampDisplay(stamp),
+            title: `Container ${target.containerNumber}: ${nextStage}`,
+            location: target.cfsName || '',
+            description: `${note} (${formatStageTimestampDisplay(stamp)})`,
+            category: (dir === 'Import' ? 'port' : 'vessel') as 'port' | 'vessel',
+            source: 'CONTAINER_CONTROL' as const,
+            user: currentUser.name,
+          };
+          return { ...sh, ...patch, events: [...(sh.events || []), evt] } as typeof sh;
+        }));
+      }
     }
 
-    addAuditLog('RECORD_EIR', 'Container Control', target.containerNumber, `${currentUser.name} recorded EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'}) for container ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} dated ${formatDateStandard(when.iso)}.${eir.condition ? ` Condition: ${eir.condition}` : ''}`);
-    showToast('success', 'EIR Saved', `EIR ${eir.eirNumber} saved on ${target.containerNumber}.`);
+    addAuditLog('RECORD_EIR', 'Container Control', target.containerNumber, `${currentUser.name} recorded EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'}) for container ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} dated ${formatStageTimestampDisplay(stamp)}${nextStage ? ` → stage ${nextStage}` : ''}.${eir.condition ? ` Condition: ${eir.condition}` : ''}`);
+    showToast('success', 'EIR Saved', `EIR ${eir.eirNumber} saved on ${target.containerNumber}${nextStage ? ` (${nextStage})` : ''}.`);
     return true;
   };
 
@@ -2247,11 +2278,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       'UPDATE_STAGE',
       'Container Control',
       target.containerNumber,
-      `${currentUser.name} moved container ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} from ${previousStage} to ${newStage}, stage date ${formatDateStandard(when.iso)}.`,
+      `${currentUser.name} moved container ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} from ${previousStage} to ${newStage}, stage date ${formatStageTimestampDisplay(when.value)}.`,
       previousStage,
       newStage
     );
-    showToast('success', 'Stage Updated', `${target.containerNumber} is now ${newStage} (${formatDateStandard(when.iso)}).`);
+    showToast('success', 'Stage Updated', `${target.containerNumber} is now ${newStage} (${formatStageTimestampDisplay(when.value)}).`);
     return true;
   };
 

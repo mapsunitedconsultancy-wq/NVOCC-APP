@@ -13,14 +13,25 @@
 import { formatDocDate, parseManifestDate, parseVesselLine } from './manifestDocs';
 import { cleanPackagesText } from './packageKind';
 import { getDefaultFxRate } from './jobPnl';
+import { resolveDdTariff, type CompanyDdTariff } from './ddTariffs';
 
 type Rec = Record<string, any>;
 
-/** "MSC ALPHA / 650W": vessel once, voyage once. */
+/** "MSC ALPHA / 650W": vessel once, voyage once (even if voyageNo carries vessel prefix like "MAERSK X V.650W"). */
 export function noticeVesselVoyage(vesselName?: string | null, voyageNo?: string | null): string {
-  const parsed = parseVesselLine(vesselName || '');
-  const vessel = (parsed.vessel || String(vesselName || '')).trim();
-  const voyage = String(voyageNo || '').replace(/^V\.?\s*/i, '').trim() || parsed.voyage;
+  const rawV = String(vesselName || '').trim();
+  const parsed = parseVesselLine(rawV);
+  const parsedVoy = parseVesselLine(String(voyageNo || '').trim());
+  let vessel = (parsed.vessel || rawV).trim();
+  // Strip repeated "X / X" vessel duplication inside raw vesselName (e.g. "MAERSK MC-KINNEY MOLLER / MAERSK MC-KINNEY MOLLER")
+  if (vessel.includes(' / ')) {
+    const parts = vessel.split('/').map(p => p.trim()).filter(Boolean);
+    if (parts.length >= 2 && parts[0].toUpperCase() === parts[1].toUpperCase()) {
+      vessel = parts[0];
+    }
+  }
+  const cleanVoy = String(voyageNo || '').replace(/^V\.?\s*/i, '').trim();
+  const voyage = (parsedVoy.voyage || (vessel && cleanVoy.toUpperCase().startsWith(vessel.toUpperCase()) ? '' : cleanVoy) || parsed.voyage).trim();
   if (!vessel) return voyage || '';
   return voyage ? `${vessel} / ${voyage}` : vessel;
 }
@@ -147,6 +158,21 @@ export interface NoticeBuildInput {
   firm: Rec;
   now: string;
   id: string;
+  ddTariffs?: CompanyDdTariff[];
+}
+
+function noticeImportFreeDays(params: { explicit?: number; job?: Rec | null; hbl?: Rec | null; mbl?: Rec | null; sizeType?: string; ddTariffs?: CompanyDdTariff[] }): number {
+  if (Number(params.explicit) > 0) return Number(params.explicit);
+  if (Number(params.job?.freeDaysQty) > 0) return Number(params.job!.freeDaysQty);
+  if (Number(params.hbl?.freeDaysQty) > 0) return Number(params.hbl!.freeDaysQty);
+  const line = params.job?.carrierScac || params.job?.carrierName || params.mbl?.carrierScac || params.mbl?.carrierName || '';
+  const port = params.job?.podCode || params.job?.polCode || '';
+  const eq = params.sizeType || params.job?.containers?.[0]?.equipmentType || params.hbl?.containers?.[0]?.containerType || "40'HC";
+  if (line && port) {
+    const resolved = resolveDdTariff({ lineOrScac: line, portCode: port, equipmentType: eq, direction: 'Import Demurrage', companyTariffs: params.ddTariffs });
+    if (resolved.hasRate && resolved.freeDays > 0) return resolved.freeDays;
+  }
+  return 0;
 }
 
 /**
@@ -159,7 +185,7 @@ export function buildArrivalNoticeFromIgmLine(input: NoticeBuildInput): Rec {
   const [vessel, voyage] = vv.split(' / ');
   const eta = noticeDate(job?.eta || igm.etaDate || igm.eta);
   const consigneeAddress = consigneeAddressFor({ consigneeName: line.consignee }, parties as any, job as any);
-  const freeDays = Number(job?.freeDaysQty) > 0 ? Number(job?.freeDaysQty) : 0;
+  const freeDays = noticeImportFreeDays({ job, sizeType: line.sizeType, ddTariffs: input.ddTariffs });
   const etaDate = parseManifestDate(job?.eta || igm.etaDate || igm.eta);
   const expiry = etaDate && freeDays > 0 ? formatDocDate(new Date(etaDate.getFullYear(), etaDate.getMonth(), etaDate.getDate() + freeDays)) : '';
   const overseasAgent = String(job?.overseasAgentName || igm.agentOrigin || '').trim();
@@ -306,7 +332,7 @@ export function findNoticeJob(notice: Rec, shipments: Rec[], hbls: Rec[]): Rec |
  */
 export function enrichArrivalNotice(
   notice: Rec,
-  ctx: { shipments: Rec[]; hbls: Rec[]; mbls: Rec[]; chargeMaster?: Array<{ code?: string; name?: string; gstRate?: number }> }
+  ctx: { shipments: Rec[]; hbls: Rec[]; mbls: Rec[]; chargeMaster?: Array<{ code?: string; name?: string; gstRate?: number }>; ddTariffs?: CompanyDdTariff[] }
 ): Rec {
   const job = findNoticeJob(notice, ctx.shipments, ctx.hbls);
   const hbl = (ctx.hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === String(notice.hblNumber || '').toUpperCase());
@@ -316,8 +342,11 @@ export function enrichArrivalNotice(
 
   const eta = pick(notice.eta, job?.eta, mbl?.eta);
   const etaDate = parseManifestDate(eta);
-  const freeDays = Number(notice.grantedFreeDays) > 0 ? Number(notice.grantedFreeDays) : Number(job?.freeDaysQty) > 0 ? Number(job?.freeDaysQty) : Number(hbl?.freeDaysQty) > 0 ? Number(hbl?.freeDaysQty) : 0;
-  const expiry = pick(notice.freeDaysExpiryDate) || (etaDate && freeDays > 0 ? formatDocDate(new Date(etaDate.getFullYear(), etaDate.getMonth(), etaDate.getDate() + freeDays)) : '');
+  const firstBoxSize = notice.sizeType || notice.containers?.[0]?.sizeType || hbl?.containers?.[0]?.containerType || job?.containers?.[0]?.equipmentType;
+  const freeDays = noticeImportFreeDays({ explicit: Number(notice.grantedFreeDays), job, hbl, mbl, sizeType: firstBoxSize, ddTariffs: ctx.ddTariffs });
+  const rawExp = String(notice.freeDaysExpiryDate || '').trim();
+  const validExp = rawExp && !/on\s+arrival/i.test(rawExp) && parseManifestDate(rawExp) ? formatDocDate(parseManifestDate(rawExp)!) : '';
+  const expiry = validExp || (etaDate && freeDays > 0 ? formatDocDate(new Date(etaDate.getFullYear(), etaDate.getMonth(), etaDate.getDate() + freeDays)) : '');
 
   // containers: the notice's own, else the HBL's, else the job's
   const hblBoxes: Rec[] = (hbl?.containers || []).map((c: Rec) => ({

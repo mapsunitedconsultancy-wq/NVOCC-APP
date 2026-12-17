@@ -405,7 +405,7 @@ export function reconcileMblRecord(
 }
 
 export function auditContainerFleetAnomalies(
-  shipments: Array<{ id: string; status: string; equipmentType?: string; grossWeight?: number; containers?: Array<{ containerNumber: string; equipmentType?: string; grossWeight?: number }> }>,
+  shipments: Array<{ id: string; status: string; deleted_at?: string | null; equipmentType?: string; grossWeight?: number; containers?: Array<{ containerNumber: string; equipmentType?: string; grossWeight?: number }> }>,
   managedContainers: Array<{ containerNumber: string; shipmentId: string; equipmentType?: string; grossWeightKg?: number }> = [],
   mbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = []
 ): {
@@ -415,8 +415,11 @@ export function auditContainerFleetAnomalies(
   const invalidContainers: Array<{ source: string; containerNumber: string; reason: string }> = [];
   const seenInvalid = new Set<string>();
   const jobMap = new Map<string, Set<string>>();
+  const liveJobIds = new Set<string>();
 
   for (const s of shipments) {
+    if (s.deleted_at) continue;
+    liveJobIds.add(s.id.toUpperCase());
     const isClosed = s.status === 'delivered' || s.status === 'cancelled';
     for (const c of s.containers || []) {
       const no = (c.containerNumber || '').trim().toUpperCase();
@@ -435,6 +438,7 @@ export function auditContainerFleetAnomalies(
   }
 
   for (const mc of managedContainers) {
+    if (mc.shipmentId && !liveJobIds.has(mc.shipmentId.toUpperCase())) continue;
     const no = (mc.containerNumber || '').trim().toUpperCase();
     if (!no) continue;
     const iso = validateContainerNo(no);

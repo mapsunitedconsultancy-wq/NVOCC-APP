@@ -1,7 +1,7 @@
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
 import { LifecycleStage } from '../data/container-control/types';
-import { computeDnD, yardStayDays } from './ddTariffs';
+import { computeDnD, yardStayDays, type CompanyDdTariff } from './ddTariffs';
 
 /**
  * Round 11c: the stage of a box comes from the job's own status and direction.
@@ -54,7 +54,11 @@ export function cfsLocationForJob(shp: Partial<Shipment>): string {
  * ONE place that builds the live container list (one entry per box on every active job) with its
  * free-time / demurrage risk. Container Control and the Dashboard both call this, so they always agree.
  */
-export function buildActiveFleetContainers(activeShipments: Shipment[], managedContainers: ManagedContainer[]): ManagedContainer[] {
+export function buildActiveFleetContainers(
+  activeShipments: Shipment[],
+  managedContainers: ManagedContainer[],
+  companyTariffs?: CompanyDdTariff[]
+): ManagedContainer[] {
     return activeShipments.flatMap(shp =>
       (shp.containers || []).map((cntr, idx) => {
         const existing = managedContainers.find(
@@ -65,6 +69,7 @@ export function buildActiveFleetContainers(activeShipments: Shipment[], managedC
         const dd = computeDnD(shp.id, {
           shipments: [shp],
           managedContainers: existing ? [existing] : undefined,
+          companyTariffs,
         });
         if (existing) {
           return {
@@ -134,10 +139,10 @@ export interface ContainerRiskCounts {
  * ONE rule for "Urgent" and "Overdue" containers, used by the Dashboard and by Container Control.
  * The risk of each box is worked out the same way on both screens (computeDnD).
  */
-export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipment[]): ContainerRiskCounts {
+export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[]): ContainerRiskCounts {
   const counts: ContainerRiskCounts = { total: fleet.length, safe: 0, watch: 0, urgent: 0, overdue: 0 };
   for (const c of fleet) {
-    const level = computeDnD(c.shipmentId, { shipments, managedContainers: [c] }).riskLevel || c.riskLevel;
+    const level = computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs }).riskLevel || c.riskLevel;
     if (level === 'Overdue') counts.overdue++;
     else if (level === 'Critical') counts.urgent++;
     else if (level === 'Watch') counts.watch++;
@@ -147,10 +152,10 @@ export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipmen
 }
 
 /** Money already accruing (demurrage/detention) on boxes that are Critical or Overdue. 0 when there are none. */
-export function sumContainerExposureINR(fleet: ManagedContainer[], shipments: Shipment[]): number {
+export function sumContainerExposureINR(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[]): number {
   let total = 0;
   for (const c of fleet) {
-    const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c] });
+    const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs });
     const level = dd.riskLevel || c.riskLevel;
     if (level === 'Overdue' || level === 'Critical') total += Number(dd.accruedChargesINR || 0);
   }

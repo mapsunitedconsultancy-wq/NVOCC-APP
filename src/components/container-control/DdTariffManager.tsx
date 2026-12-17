@@ -7,7 +7,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { formatINR } from '../../utils/formatters';
-import { DD_TARIFFS, builtInTariffAsResolved, type CompanyDdTariff, type CompanyDdSlab } from '../../lib/ddTariffs';
+import { DD_TARIFFS, builtInTariffAsResolved, type CompanyDdTariff, type CompanyDdSlab, type CompanyDdDirection } from '../../lib/ddTariffs';
 import { canManageUsers } from '../../lib/userAdmin';
 import { Plus, Pencil, Trash2, Lock } from 'lucide-react';
 
@@ -24,7 +24,7 @@ export function bandText(ccy: 'INR' | 'USD', b: CompanyDdSlab): string {
 }
 
 const emptyTariff = (): CompanyDdTariff => ({
-  id: '', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Import', freeDays: 7, currency: 'INR',
+  id: '', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Import Demurrage', freeDays: 7, currency: 'INR',
   slabs: [{ fromDay: 1, toDay: 5, ratePerDay: 0 }, { fromDay: 6, toDay: null, ratePerDay: 0 }],
 });
 
@@ -76,7 +76,7 @@ export const DdTariffManager: React.FC = () => {
         <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">Your D&amp;D Tariffs</h3>
-            <p className="text-[10px] text-[#A8A299] mt-0.5">Used first by the calculator and by every container. Free days, then a charge per day for each band (days counted after free time).</p>
+            <p className="text-[10px] text-[#A8A299] mt-0.5">Enter your own rates from the shipping line's tariff. Used first by the calculator and by every container (days counted after free time).</p>
           </div>
           {isAdmin ? (
             <button type="button" onClick={startNew} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs">
@@ -162,9 +162,14 @@ export const DdTariffManager: React.FC = () => {
               <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Container size</span>
                 <select value={editing.size} onChange={e => setEditing({ ...editing, size: e.target.value as '20' | '40' })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
                   <option value="20">20'</option><option value="40">40' / 40'HC</option></select></label>
-              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Trade</span>
-                <select value={editing.direction} onChange={e => setEditing({ ...editing, direction: e.target.value as 'Import' | 'Export' })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
-                  <option value="Import">Import</option><option value="Export">Export</option></select></label>
+              <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Trade / Clock</span>
+                <select value={editing.direction} onChange={e => setEditing({ ...editing, direction: e.target.value as CompanyDdDirection })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-[#F4EFE6]">
+                  <option value="Import Demurrage">Import Demurrage</option>
+                  <option value="Import Detention">Import Detention</option>
+                  <option value="Export Detention">Export Detention</option>
+                  {editing.direction === 'Import' && <option value="Import">Import (Legacy)</option>}
+                  {editing.direction === 'Export' && <option value="Export">Export (Legacy)</option>}
+                </select></label>
               <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Free days</span>
                 <input type="number" min={0} value={editing.freeDays} onChange={e => setEditing({ ...editing, freeDays: Number(e.target.value) })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]" /></label>
               <label className="block"><span className="text-[10px] font-bold text-[#A8A299] uppercase block mb-1">Currency</span>
