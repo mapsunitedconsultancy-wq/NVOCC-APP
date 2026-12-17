@@ -267,6 +267,81 @@ export function validateDgdRequiredFields(ctx: {
   return missing;
 }
 
+/** Fixed IMO 5.4.1.6 Shipper's Declaration text (MAPS-IMDG-DG-DECLARATION-FORMAT Box 14). */
+export const DGD_SHIPPER_DECLARATION_TEXT =
+  'I hereby declare that the contents of this consignment are fully and accurately described above by the proper shipping name, and are classified, packaged, marked and labelled/placarded and are in all respects in proper condition for transport according to the applicable international and national governmental regulations.';
+
+/** Fixed IMO 5.4.2 Container Packing Certificate text (MAPS-IMDG-DG-DECLARATION-FORMAT Box 15). */
+export const DGD_CONTAINER_PACKING_CERT_TEXT =
+  'I hereby declare that the goods described above have been packed/loaded into the container identified above in accordance with the applicable provisions: the container was clean, dry and fit for the goods; incompatible goods were not packed together; packages were inspected and only sound packages loaded; the goods are properly secured; the container and packages are properly marked, labelled and placarded; and a dangerous goods declaration was received for each consignment.';
+
+/**
+ * Field Guide 14c + 14g (Fix 8):
+ * Append technical name in brackets for N.O.S. entries when given, and append MARINE POLLUTANT when true.
+ */
+export function formatProperShippingNameForDgd(
+  psn: string,
+  technicalName?: string,
+  marinePollutant?: boolean
+): string {
+  let out = String(psn || '').trim();
+  const tech = String(technicalName || '').trim();
+  if (tech && !out.toUpperCase().includes(tech.toUpperCase())) {
+    out = out ? `${out} (${tech})` : tech;
+  }
+  if (marinePollutant && out && !/MARINE POLLUTANT/i.test(out)) {
+    out = `${out} — MARINE POLLUTANT`;
+  }
+  return out;
+}
+
+/** Field Guide 14f: Numeric closed-cup flash point when class or subsidiary risk is 3. */
+export function formatFlashPointForDgd(raw?: string, imdgClass?: string, subsidiaryRisk?: string): string {
+  const txt = String(raw || '').trim();
+  const cls = String(imdgClass || '').trim().replace(/^Class\s+/i, '');
+  const sub = String(subsidiaryRisk || '').trim();
+  const needsFp = /^3\b/.test(cls) || /\(\s*3\s*\)/.test(cls) || /^3\b/.test(sub);
+  if (!txt || /^n\/a/i.test(txt) || /not applicable|required/i.test(txt)) {
+    return needsFp ? '' : '—';
+  }
+  const m = txt.match(/-?\d+(?:\.\d+)?/);
+  if (m) return `${m[0]}°C`;
+  return needsFp ? txt : '—';
+}
+
+/**
+ * Field Guide Fix 2: Box 12 (Gross kg incl. tare) = Tare + ALL cargo in the box.
+ * Must equal the container's verified VGM when one exists on file.
+ */
+export function validateDgdVgmMatch(params: {
+  tareKg: number;
+  allCargoKg: number;
+  containerVgmKg?: number | null;
+}): {
+  grossInclTareKg: number;
+  containerVgmKg: number | null;
+  mismatch: boolean;
+  message: string;
+} {
+  const tare = Math.max(0, Math.round(Number(params.tareKg || 0)));
+  const cargo = Math.max(0, Math.round(Number(params.allCargoKg || 0)));
+  const grossInclTareKg = tare + cargo;
+  const vgm = params.containerVgmKg && params.containerVgmKg > 0 ? Math.round(params.containerVgmKg) : null;
+  if (vgm === null) {
+    return { grossInclTareKg, containerVgmKg: null, mismatch: false, message: '' };
+  }
+  const diff = Math.abs(grossInclTareKg - vgm);
+  if (diff > 1) {
+    return {
+      grossInclTareKg,
+      containerVgmKg: vgm,
+      mismatch: true,
+      message: `Box 12 Gross incl. tare (${grossInclTareKg.toLocaleString('en-IN')} kg = ${tare.toLocaleString('en-IN')} tare + ${cargo.toLocaleString('en-IN')} cargo) does not match container VGM (${vgm.toLocaleString('en-IN')} kg).`,
+    };
+  }
+  return { grossInclTareKg, containerVgmKg: vgm, mismatch: false, message: '' };
+}
+
 /** R27: the full IMDG class list (used by the booking wizard, DG screen and quote), so no class is missing. */
 export const IMDG_CLASS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'Class 1.1 — Explosives (mass explosion)', label: 'Class 1.1 — Explosives (mass explosion)' },

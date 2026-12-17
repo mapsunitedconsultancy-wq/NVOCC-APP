@@ -17,6 +17,11 @@ import { formatLocalDateTimeISO } from '../../lib/time';
 import { nextDgdNumber } from '../../lib/dgdNumber';
 import { resolveDocPrefix } from '../../lib/manifestDocs';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
+import { getEquipmentSpec } from '../../utils/equipmentMaster';
+import { readCachedBrandingAsset } from '../../services/brandingService';
+import { buildBlankDgdModel, buildDgdPrintModel } from '../../lib/dgdModel';
+import { downloadDgdFormatPdf } from '../../lib/dgdPdf';
+import { isFlashPointRequired, isPackingGroupExempt } from '../../lib/dgForm';
 import {
   Flame,
   Search,
@@ -46,6 +51,7 @@ export const DangerousGoodsPage: React.FC = () => {
     firmDetails,
     currentUser,
     numberingConfig,
+    vgmDeclarations,
     createApprovalRequest,
     approvalRequests,
     addAuditLog,
@@ -80,9 +86,15 @@ export const DangerousGoodsPage: React.FC = () => {
   const [hblNumber, setHblNumber] = useState('');
   const [containerNumber, setContainerNumber] = useState('');
   const [containerType, setContainerType] = useState("20'GP");
+  const [tareKg, setTareKg] = useState<number>(() => getEquipmentSpec("20'GP")?.tareKg || 2200);
+  const [technicalName, setTechnicalName] = useState('');
+  const [marinePollutant, setMarinePollutant] = useState<boolean>(false);
+  const [lqEq, setLqEq] = useState<'No' | 'LQ' | 'EQ'>('No');
   const [netQuantityKg, setNetQuantityKg] = useState(demoSample(18000, 0));
   const [grossWeightInputKg, setGrossWeightInputKg] = useState(demoSample(19500, 0));
   const [emergencyContact, setEmergencyContact] = useState(demoSample('Chemtrec / Dr. K. Mehta (+91 98250 99911)', ''));
+  const [isDownloadingPdfId, setIsDownloadingPdfId] = useState<string | null>(null);
+  const effectiveLogoUrl = firmDetails?.logoUrl || readCachedBrandingAsset('logo') || '';
 
   const resolveDgdContext = (item: DangerousGoodsItem) => {
     const linkedHbl = hbls.find(
@@ -141,6 +153,7 @@ export const DangerousGoodsPage: React.FC = () => {
     setImdgClass(spec ? `${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}` : item.imdgClass);
     setPackingGroup(spec?.packingGroup || item.packingGroup);
     setEmsNumber(spec?.ems || '');
+    setMarinePollutant(Boolean(spec?.marinePollutant ?? item.marinePollutant));
     setFlashPoint(resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass));
     setActiveTab('dgd_builder');
     showToast('info', 'UN Substance Selected', `Pre-filled ${item.unNumber} (${item.properShippingName}) with flash point ${resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass)}.`);
@@ -177,7 +190,7 @@ export const DangerousGoodsPage: React.FC = () => {
       }
     }
     const missingFields = dgFormProblems({
-      unNumber: cleanUn, properShippingName, imdgClass, packingGroup, netQuantityKg: Number(netQuantityKg), grossWeightKg: Number(grossWeightInputKg),
+      unNumber: cleanUn, properShippingName, imdgClass, packingGroup, flashPoint, netQuantityKg: Number(netQuantityKg), grossWeightKg: Number(grossWeightInputKg),
       emsNumber, packageCount, packageKind, emergencyContact,
     });
     if (missingFields.length > 0) {
@@ -201,12 +214,15 @@ export const DangerousGoodsPage: React.FC = () => {
       hblNumber: linkedHbl?.hblNumber || hblNumber.trim(),
       containerNumber: containerNumber.trim().toUpperCase() || undefined,
       containerType,
+      tareKg: tareKg > 0 ? tareKg : undefined,
       unNumber: cleanUn,
       properShippingName: properShippingName.trim(),
+      technicalName: technicalName.trim() || undefined,
       imdgClass: imdgClass.trim(),
-      packingGroup: packingGroup as PackingGroup,
+      packingGroup: packingGroup as PackingGroup | '',
       flashPoint,
-      marinePollutant: spec?.marinePollutant ?? false,
+      marinePollutant,
+      lqEq,
       segregationGroup: spec?.segregationGroup || 'None',
       emsNumber: emsNumber.trim(),
       status: 'DGD Submitted',
@@ -229,25 +245,82 @@ export const DangerousGoodsPage: React.FC = () => {
       hblNumber: linkedHbl?.hblNumber || hblNumber.trim(),
       containerNumber: containerNumber.trim().toUpperCase() || undefined,
       containerType,
+      tareKg: tareKg > 0 ? tareKg : undefined,
       unNumber: cleanUn,
       properShippingName: properShippingName.trim(),
+      technicalName: technicalName.trim() || undefined,
       imdgClass: imdgClass.trim(),
-      packingGroup: packingGroup as PackingGroup,
+      packingGroup: packingGroup as PackingGroup | '',
       flashPoint: resolveDgFlashPoint(cleanUn, flashPoint, imdgClass),
-      marinePollutant: spec?.marinePollutant ?? imdgClass.startsWith('9'),
+      marinePollutant,
+      lqEq,
       segregationGroup: spec?.segregationGroup || 'None',
-      emsNumber: emsNumber.trim(),
+      emsNumber: emsNumber.trim().toUpperCase(),
       status: 'DGD Submitted',
       netQuantityKg: Number(netQuantityKg),
       grossWeightKg: Number(grossWeightInputKg),
       packageType: dgPackageText(packageCount, packageKind),
       packageCount: Number(String(packageCount).replace(/,/g, '')),
       emergencyContact,
-      consigneeNotice: resolveDgHandlingNote(cleanUn, imdgClass, spec?.marinePollutant)
+      consigneeNotice: resolveDgHandlingNote(cleanUn, imdgClass, marinePollutant)
     };
     addDgShipment(newDg);
     addAuditLog('CREATED_DGD', 'Dangerous Goods', newDg.hblNumber || newDg.unNumber, `Lodged DGD for ${cleanUn} (${imdgClass}) under IMDG Amdt ${firmDetails?.imdgAmendment || '42-24'}`);
     setActiveTab('shipments');
+  };
+
+  const handleDownloadDgdPdf = async (item: DangerousGoodsItem) => {
+    const ctx = resolveDgdContext(item);
+    const missingDgd = validateDgdRequiredFields(ctx);
+    if (missingDgd.length > 0) {
+      showToast('error', 'Cannot Download DGD PDF', `Complete linked Job/HBL/MBL fields first: ${missingDgd.join(', ')}`);
+      return;
+    }
+    const model = buildDgdPrintModel({
+      item: ctx,
+      dgShipments,
+      shipments,
+      hbls,
+      mbls,
+      managedContainers,
+      parties,
+      vgmDeclarations,
+      firmDetails,
+      logoUrl: effectiveLogoUrl,
+      docPrefix: docPrefixForDgd,
+    });
+    if (model.vgmMismatch) {
+      showToast('error', 'DGD Blocked — VGM Mismatch (Box 12)', model.vgmMismatchMessage);
+      return;
+    }
+    setIsDownloadingPdfId(item.id);
+    try {
+      const saved = await downloadDgdFormatPdf(model);
+      showToast('success', 'DGD Format PDF Downloaded', `${saved} saved in IMO IMDG 5.4 layout.`);
+    } catch (err) {
+      console.error('DGD PDF download failed:', err);
+      showToast('error', 'PDF Generation Failed', 'Opening print view fallback.');
+      setActivePrintDoc({ type: 'DGD', data: ctx });
+    } finally {
+      setIsDownloadingPdfId(null);
+    }
+  };
+
+  const handleDownloadBlankFormatPdf = async () => {
+    setIsDownloadingPdfId('blank-format');
+    try {
+      const model = buildBlankDgdModel({
+        firmDetails,
+        logoUrl: effectiveLogoUrl,
+      });
+      const saved = await downloadDgdFormatPdf(model, 'IMDG_DGD_Declaration_Format.pdf');
+      showToast('success', 'Format Sample PDF Downloaded', `${saved} saved.`);
+    } catch (err) {
+      console.error('Blank DGD PDF download failed:', err);
+      showToast('error', 'Download Failed', 'Could not generate blank DGD PDF.');
+    } finally {
+      setIsDownloadingPdfId(null);
+    }
   };
 
   const filteredDgShipments = dgShipments.filter(d =>
@@ -283,6 +356,16 @@ export const DangerousGoodsPage: React.FC = () => {
         </div>
 
         <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleDownloadBlankFormatPdf}
+            disabled={isDownloadingPdfId === 'blank-format'}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-colors shadow-sm disabled:opacity-50"
+            title="Download blank IMDG Code 5.4 DGD format PDF"
+          >
+            <Download className="w-3.5 h-3.5" />
+            <span>{isDownloadingPdfId === 'blank-format' ? 'Generating...' : 'Download Format PDF'}</span>
+          </button>
           <div className="flex flex-wrap items-center gap-1 p-1 bg-[#16263F] rounded-lg">
             <button
               onClick={() => setActiveTab('shipments')}
@@ -523,6 +606,16 @@ export const DangerousGoodsPage: React.FC = () => {
                       )}
 
                       <button
+                        onClick={() => handleDownloadDgdPdf(item)}
+                        disabled={isDownloadingPdfId === item.id}
+                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-colors shadow-sm disabled:opacity-50"
+                        title="Download official IMO IMDG 5.4 Dangerous Goods Declaration PDF"
+                      >
+                        <Download className="w-3.5 h-3.5" />
+                        <span>{isDownloadingPdfId === item.id ? 'PDF...' : 'Download PDF'}</span>
+                      </button>
+
+                      <button
                         onClick={() => {
                           const ctx = resolveDgdContext(item);
                           const missingDgd = validateDgdRequiredFields(ctx);
@@ -533,7 +626,7 @@ export const DangerousGoodsPage: React.FC = () => {
                           setActivePrintDoc({ type: 'DGD', data: ctx });
                         }}
                         className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors shadow-sm"
-                        title="Generate and print official IMO Dangerous Goods Declaration"
+                        title="Preview and print official IMO Dangerous Goods Declaration"
                       >
                         <FileText className="w-3.5 h-3.5" />
                         <span>Print DGD</span>
@@ -734,8 +827,11 @@ export const DangerousGoodsPage: React.FC = () => {
                     setHblNumber(hNo);
                     const matched = hbls.find(h => h.hblNumber === hNo);
                     if (matched?.containers?.[0]) {
+                      const cType = matched.containers[0].containerType || "20'GP";
                       setContainerNumber(matched.containers[0].containerNumber || '');
-                      setContainerType(matched.containers[0].containerType || "20'GP");
+                      setContainerType(cType);
+                      const specTare = getEquipmentSpec(cType)?.tareKg;
+                      if (specTare) setTareKg(specTare);
                     }
                     if (matched?.netWeightKg) setNetQuantityKg(matched.netWeightKg);
                     if (matched?.grossWeightKg) setGrossWeightInputKg(matched.grossWeightKg);
@@ -785,6 +881,7 @@ export const DangerousGoodsPage: React.FC = () => {
                       setImdgClass(`${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}`);
                       setPackingGroup(spec.packingGroup);
                       setEmsNumber(spec.ems || '');
+                      setMarinePollutant(Boolean(spec.marinePollutant));
                       setFlashPoint(spec.flashPoint);
                     }
                   }}
@@ -810,7 +907,12 @@ export const DangerousGoodsPage: React.FC = () => {
                 <label className="text-[#A8A299] block mb-1">Equipment Type</label>
                 <select
                   value={containerType}
-                  onChange={e => setContainerType(e.target.value)}
+                  onChange={e => {
+                    const nextType = e.target.value;
+                    setContainerType(nextType);
+                    const nextSpec = getEquipmentSpec(nextType);
+                    if (nextSpec?.tareKg) setTareKg(nextSpec.tareKg);
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   {CONTAINER_TYPES.map(ct => (
@@ -820,15 +922,27 @@ export const DangerousGoodsPage: React.FC = () => {
               </div>
             </div>
 
-            <div>
-              <label className="text-[#A8A299] block mb-1">Proper Shipping Name (PSN):</label>
-              <input
-                type="text"
-                required
-                value={properShippingName}
-                onChange={e => setProperShippingName(e.target.value)}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-bold"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="text-[#A8A299] block mb-1">Proper Shipping Name (PSN) *</label>
+                <input
+                  type="text"
+                  required
+                  value={properShippingName}
+                  onChange={e => setProperShippingName(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-bold"
+                />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Technical Name (for N.O.S., optional)</label>
+                <input
+                  type="text"
+                  value={technicalName}
+                  onChange={e => setTechnicalName(e.target.value)}
+                  placeholder="Printed in brackets on Box 7"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
             </div>
 
             <div className="grid grid-cols-3 gap-3">
@@ -843,10 +957,12 @@ export const DangerousGoodsPage: React.FC = () => {
                 />
               </div>
               <div>
-                <label className="text-[#A8A299] block mb-1">Packing Group:</label>
+                <label className="text-[#A8A299] block mb-1">
+                  Packing Group {!isPackingGroupExempt(imdgClass) ? '*' : '(Optional for Class 2/7)'}
+                </label>
                 <select
                   value={packingGroup}
-                  required
+                  required={!isPackingGroupExempt(imdgClass)}
                   data-dg-packing-group
                   onChange={e => setPackingGroup(e.target.value as any)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
@@ -858,11 +974,15 @@ export const DangerousGoodsPage: React.FC = () => {
                 </select>
               </div>
               <div>
-                <label className="text-[#A8A299] block mb-1">Flash Point:</label>
+                <label className="text-[#A8A299] block mb-1">
+                  Flash Point (°C c.c.) {isFlashPointRequired(imdgClass) ? '*' : ''}
+                </label>
                 <input
                   type="text"
+                  required={isFlashPointRequired(imdgClass)}
                   value={flashPoint}
                   onChange={e => setFlashPoint(e.target.value)}
+                  placeholder={isFlashPointRequired(imdgClass) ? 'e.g. 23' : 'Optional unless Class 3'}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
               </div>
@@ -935,6 +1055,52 @@ export const DangerousGoodsPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-[#A8A299] block mb-1">Marine Pollutant *</label>
+                <select
+                  value={marinePollutant ? 'Yes' : 'No'}
+                  onChange={e => setMarinePollutant(e.target.value === 'Yes')}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="No">No</option>
+                  <option value="Yes">Yes (MARINE POLLUTANT)</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">LQ / EQ *</label>
+                <select
+                  value={lqEq}
+                  onChange={e => setLqEq(e.target.value as 'No' | 'LQ' | 'EQ')}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  <option value="No">No</option>
+                  <option value="LQ">LQ (Limited Quantity)</option>
+                  <option value="EQ">EQ (Excepted Quantity)</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Container Tare (KG) *</label>
+                <input
+                  type="number"
+                  min={1}
+                  value={tareKg || ''}
+                  onChange={e => setTareKg(Number(e.target.value))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+            </div>
+
+            <div className="rounded-lg bg-[#0A1628] border border-[#26395A] px-3 py-2 text-[11px] text-[#A8A299] flex flex-wrap items-center justify-between gap-2">
+              <span>Air Transport Limits: <strong className="text-[#F4EFE6]">Not applicable - sea transport</strong></span>
+              <span>
+                Box 12 Gross incl. Tare:{' '}
+                <strong className="text-emerald-400 font-mono">
+                  {(Number(tareKg || 0) + Number(grossWeightInputKg || 0)).toLocaleString('en-IN')} KG
+                </strong>
+              </span>
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">

@@ -317,10 +317,14 @@ export interface DangerousGoodsItem {
   hblNumber: string;
   unNumber: string;
   properShippingName: string;
+  technicalName?: string;
   imdgClass: string;
-  packingGroup: 'I' | 'II' | 'III';
+  subsidiaryRisk?: string;
+  packingGroup: 'I' | 'II' | 'III' | '';
   flashPoint?: string;
   marinePollutant: boolean;
+  lqEq?: 'LQ' | 'EQ' | 'No';
+  marksAndNumbers?: string;
   segregationGroup: string;
   emsNumber: string;
   status: 'DGD Drafted' | 'DGD Submitted' | 'Carrier Approved' | 'Loaded' | 'Rejected';
@@ -329,6 +333,7 @@ export interface DangerousGoodsItem {
   approvedAt?: string;
   containerNumber?: string;
   containerType?: string;
+  tareKg?: number;
   vesselName?: string;
   voyageNo?: string;
   netQuantityKg: number;
@@ -338,6 +343,12 @@ export interface DangerousGoodsItem {
   packageCount?: number;
   emergencyContact: string;
   consigneeNotice: string;
+  declarationDate?: string;
+  additionalHandlingInfo?: string;
+  declarantName?: string;
+  declarantPlaceDate?: string;
+  packerName?: string;
+  packerPlaceDate?: string;
 }
 
 export interface UnReferenceItem {
