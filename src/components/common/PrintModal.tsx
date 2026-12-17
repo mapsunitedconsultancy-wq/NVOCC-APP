@@ -4,7 +4,10 @@ import { buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import { isImportJob } from '../../lib/importRoute';
-import { dgdNumberFor } from '../../lib/dgdNumber';
+import { dgdNumberFor, nextDgdNumber } from '../../lib/dgdNumber';
+import { DgdPrint } from './prints/DgdPrint';
+import { buildBlankDgdModel, buildDgdPrintModel } from '../../lib/dgdModel';
+import { buildDgdFormatPdfDoc } from '../../lib/dgdPdf';
 import { stripRouteText } from '../../utils/invoiceUtils';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -42,20 +45,20 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
   const [isGeneratingPdf, setIsGeneratingPdf] = useState(false);
   const [copiedLink, setCopiedLink] = useState(false);
-  const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE') ? 'pdf' : 'document');
+  const [previewMode, setPreviewMode] = useState<'pdf' | 'document'>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE' || activePrintDoc?.type === 'DGD') ? 'pdf' : 'document');
   const [pdfBlobUrl, setPdfBlobUrl] = useState<string | null>(null);
   // VGM / EGM / IGM: the exact A4 pages of the PDF as images, so the preview never depends on the browser's PDF plug-in.
   const [pdfPages, setPdfPages] = useState<string[]>([]);
   const [previewFailed, setPreviewFailed] = useState(false);
   const manifestPagesRef = useRef<string[]>([]);
   const [isGeneratingPreview, setIsGeneratingPreview] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState<number>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE') ? 82 : 100);
+  const [zoomLevel, setZoomLevel] = useState<number>((activePrintDoc?.type === 'DO' || activePrintDoc?.type === 'HBL' || activePrintDoc?.type === 'ARRIVAL_NOTICE' || activePrintDoc?.type === 'INVOICE' || activePrintDoc?.type === 'DGD') ? 82 : 100);
 
   const printDocRef = useRef<HTMLDivElement>(null);
 
@@ -401,6 +404,9 @@ export const PrintModal: React.FC = () => {
   };
 
   const generatePdfObject = async (targetEl: HTMLElement): Promise<jsPDF> => {
+    if (type === 'DGD' && dgdModel) {
+      return buildDgdFormatPdfDoc(dgdModel);
+    }
     const origWindowGetComputedStyle = window.getComputedStyle;
     window.getComputedStyle = function(elt: Element, pseudoElt?: string | null) {
       const real = origWindowGetComputedStyle.call(window, elt, pseudoElt);
@@ -628,7 +634,7 @@ export const PrintModal: React.FC = () => {
 
     if (!activePrintDoc) return;
 
-    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE') {
+    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE' || type === 'DGD') {
       setPreviewMode('pdf');
       setZoomLevel(82);
     }
@@ -764,7 +770,7 @@ export const PrintModal: React.FC = () => {
       type === 'DO' ? (data.doNumber || data.id) :
       type === 'INVOICE' ? data.invoiceNumber :
       type === 'QUOTE' ? data.quoteNumber :
-      type === 'DGD' ? `${data.unNumber || 'UN'}_${data.hblNumber || 'DGD'}` :
+      type === 'DGD' ? (data.isBlankTemplate ? 'FORMAT_SAMPLE' : `${dgdNumberFor(data, dgShipments || [], docPrefix)}_${data.unNumber || 'UN'}`) :
       type === 'ARRIVAL_NOTICE' ? (data.hblNumber || data.lineIgmNumber || 'ARRIVAL') :
       type === 'VGM' ? (buildVgmPrintModel(data, printCtx).vgmNumber || data.containerNumber || 'VGM') :
       type === 'EGM' ? (buildEgmPrintModel(data, printCtx).egmNumber || 'EGM') :
@@ -854,10 +860,45 @@ export const PrintModal: React.FC = () => {
 
   if (!activePrintDoc) return null;
 
-  const missingFirmFields = CUSTOMER_FACING_DOC_TYPES.has(type || '')
+  const missingFirmFields = (!data?.isBlankTemplate && CUSTOMER_FACING_DOC_TYPES.has(type || ''))
     ? getMissingFirmIdentityFields(firmDetails)
     : [];
   const isPrintBlocked = missingFirmFields.length > 0;
+  const dgdModel = type === 'DGD'
+    ? (data?.isBlankTemplate
+        ? buildBlankDgdModel({
+            firmDetails,
+            logoUrl: effectiveLogoUrl,
+            nextDocNo: '',
+          })
+        : buildDgdPrintModel({
+            item: { ...data, declarationNumber: data.declarationNumber || dgdNumberFor(data, dgShipments || [], docPrefix) },
+            dgShipments,
+            shipments,
+            hbls,
+            mbls,
+            managedContainers,
+            parties,
+            vgmDeclarations,
+            firmDetails,
+            logoUrl: effectiveLogoUrl,
+            docPrefix,
+          }))
+    : null;
+  const dgdMissingFields = (type === 'DGD' && !data?.isBlankTemplate && dgdModel)
+    ? validateDgdRequiredFields({
+        shipperName: dgdModel.shipperText.split('\n')[0] || '',
+        consigneeName: dgdModel.consigneeText.split('\n')[0] || '',
+        pol: dgdModel.portOfLoading,
+        pod: dgdModel.portOfDischarge,
+        vesselName: dgdModel.vesselAndVoyage.split('/')[0]?.trim() || '',
+        voyageNumber: dgdModel.vesselAndVoyage.split('/')[1]?.trim() || '',
+        containerNumber: dgdModel.containerNo,
+        sealNumber: dgdModel.sealNo,
+        carrierName: data.carrierName || 'LINE',
+      })
+    : [];
+  const isDgdBlocked = type === 'DGD' && !data?.isBlankTemplate && Boolean(dgdModel?.vgmMismatch || dgdMissingFields.length > 0);
   // E6: an arrival notice with a placeholder (REVIEW, TBD, VERIFIED ENTRY, blank) cannot be downloaded or printed
   const noticeMissing = type === 'ARRIVAL_NOTICE'
     ? noticeMissingFields(enrichArrivalNotice(data || {}, { shipments: shipments as any[], hbls: hbls as any[], mbls: mbls as any[], chargeMaster: chargeMaster as any[] }))
@@ -945,9 +986,9 @@ export const PrintModal: React.FC = () => {
             {!isPrintBlocked && (
             <button
               onClick={handleDownloadPdf}
-              disabled={isGeneratingPdf || isNoticeBlocked}
+              disabled={isGeneratingPdf || isNoticeBlocked || isDgdBlocked}
               className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white transition-all shadow-md shadow-emerald-600/20 disabled:opacity-50"
-              title={`Download official ${type === 'DO' ? 'Delivery Order' : type === 'HBL' ? 'Combined Transport B/L' : type} PDF`}
+              title={isDgdBlocked ? (dgdModel?.vgmMismatchMessage || 'Complete required DGD/VGM fields first') : `Download official ${type === 'DO' ? 'Delivery Order' : type === 'HBL' ? 'Combined Transport B/L' : type} PDF`}
             >
               {isGeneratingPdf ? (
                 <>
@@ -979,9 +1020,9 @@ export const PrintModal: React.FC = () => {
             {!isPrintBlocked && (
             <button
               onClick={handlePrint}
-              disabled={isNoticeBlocked}
+              disabled={isNoticeBlocked || isDgdBlocked}
               className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20 disabled:opacity-50 disabled:cursor-not-allowed"
-              title={isNoticeBlocked ? 'Fill the missing arrival notice fields first' : 'Open browser print dialog for A4 printing'}
+              title={isDgdBlocked ? (dgdModel?.vgmMismatchMessage || 'Complete required DGD/VGM fields first') : isNoticeBlocked ? 'Fill the missing arrival notice fields first' : 'Open browser print dialog for A4 printing'}
             >
               <Printer className="w-3.5 h-3.5" />
               <span>Print A4</span>
@@ -1059,6 +1100,13 @@ export const PrintModal: React.FC = () => {
           </div>
         ) : (
         <>
+        {/* DGD VGM Mismatch Block Banner (Field Guide Fix 2) */}
+        {type === 'DGD' && !data?.isBlankTemplate && dgdModel?.vgmMismatch && (
+          <div className="px-6 py-3 bg-rose-950/50 border-b border-rose-800 text-xs no-print" data-testid="dgd-vgm-mismatch">
+            <div className="font-bold text-rose-200 mb-1">DGD Print &amp; Download Stopped — Container VGM Mismatch (Box 12)</div>
+            <p className="text-rose-100">{dgdModel.vgmMismatchMessage}</p>
+          </div>
+        )}
         {/* E6: an arrival notice with placeholders is not printable; say what is missing and where to fix it */}
         {isNoticeBlocked && (
           <div className="px-6 py-3 bg-rose-950/50 border-b border-rose-800 text-xs no-print" data-testid="notice-missing">
@@ -1326,12 +1374,12 @@ export const PrintModal: React.FC = () => {
                 id="printable-document"
                 ref={printDocRef}
                 className={`printable-area w-full bg-white text-zinc-900 shadow-2xl rounded-sm border border-zinc-300 text-xs leading-relaxed font-sans relative overflow-visible ${
-                  isManifestDoc ? 'manifest-doc' : (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
+                  isManifestDoc || type === 'DGD' ? 'manifest-doc' : (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
                 }`}
               >
             
             {/* Background Watermark */}
-            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && (
+            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
                 <span className="text-8xl font-black rotate-[-35deg] tracking-widest text-black uppercase text-center">
                   {getWatermarkText()}
@@ -3432,233 +3480,23 @@ export const PrintModal: React.FC = () => {
             )}
 
             {/* ══════════════════════════════════════════════════════════════════════════
-               7. IMO DANGEROUS GOODS DECLARATION (DGD)
+               7. IMO DANGEROUS GOODS DECLARATION (DGD — MAPS-IMDG-DG-DECLARATION-FORMAT)
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'DGD' && (() => {
-              const linkedHbl = hbls.find(
-                h =>
-                  (data.hblNumber && h.hblNumber.toUpperCase() === String(data.hblNumber).toUpperCase()) ||
-                  (data.shipmentId && h.shipmentId === data.shipmentId)
-              );
-              const linkedShip = shipments.find(
-                s =>
-                  s.id === (data.shipmentId || linkedHbl?.shipmentId) ||
-                  (data.hblNumber && s.hblNo === data.hblNumber)
-              );
-              const linkedMbl = mbls.find(
-                m => m.mblNumber === (linkedHbl?.mblNumber || linkedShip?.mblNo)
-              );
-              const shipperParty = parties.find(
-                p =>
-                  p.id === linkedShip?.shipperId ||
-                  p.name.toUpperCase() === (data.shipperName || linkedHbl?.shipperName || linkedShip?.shipperName || '').toUpperCase()
-              );
-              const consigneeParty = parties.find(
-                p =>
-                  p.id === linkedShip?.consigneeId ||
-                  p.name.toUpperCase() === (data.consigneeName || linkedShip?.consigneeName || '').toUpperCase()
-              );
-
-              const dgdShipperName = data.shipperName || linkedHbl?.shipperName || linkedShip?.shipperName || shipperParty?.name || '';
-              const dgdShipperAddr = data.shipperAddress || linkedHbl?.shipperAddress || linkedShip?.shipperAddress || shipperParty?.address || '';
-              const dgdConsigneeName = data.consigneeName || linkedShip?.consigneeName || linkedHbl?.consigneeText?.split('\n')[0] || consigneeParty?.name || '';
-              const dgdConsigneeAddr = data.consigneeAddress || linkedShip?.consigneeAddress || linkedHbl?.consigneeText || consigneeParty?.address || '';
-              const dgdCarrier =
-                linkedMbl?.carrierName ||
-                data.carrierName ||
-                linkedShip?.carrierName ||
-                linkedHbl?.carrierName ||
-                '';
-              const dgdPol =
-                data.pol ||
-                (linkedHbl ? getPortDisplayName(linkedHbl.portOfLoading, linkedHbl.polCode) : linkedShip ? getPortDisplayName(linkedShip.polName, linkedShip.polCode) : '');
-              const dgdPod =
-                data.pod ||
-                (linkedHbl ? getPortDisplayName(linkedHbl.portOfDischarge, linkedHbl.podCode) : linkedShip ? getPortDisplayName(linkedShip.podName, linkedShip.podCode) : '');
-              const mblVslParts = (linkedMbl?.vesselVoyage || '').split('/').map(s => s.trim());
-              const dgdVessel = data.vesselName || linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || '';
-              const dgdVoyage = data.voyageNumber || linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || '';
-              const dgdCntrs = [...(linkedHbl?.containers || []), ...(linkedShip?.containers || [])];
-              const matchedCntr = (data.containerNumber
-                ? dgdCntrs.find(c => c.containerNumber.toUpperCase() === String(data.containerNumber).toUpperCase())
-                : undefined) || dgdCntrs[0];
-              const dgdCntrNo = data.containerNumber || matchedCntr?.containerNumber || '';
-              const dgdCntrType = data.containerType || (matchedCntr as any)?.containerType || (matchedCntr as any)?.equipmentType || (matchedCntr as any)?.size || '';
-              const dgdSealNo = data.sealNumber || (matchedCntr as any)?.sealNumber || '';
-              const dgdFlashPoint = resolveDgFlashPoint(data.unNumber, data.flashPoint, data.imdgClass);
-              const dgdHandling = resolveDgHandlingNote(data.unNumber, data.imdgClass, data.marinePollutant);
-              const dgdAmendment = firmDetails?.imdgAmendment || '42-24';
-              const missingDgdFields = validateDgdRequiredFields({
-                shipperName: dgdShipperName,
-                consigneeName: dgdConsigneeName,
-                pol: dgdPol,
-                pod: dgdPod,
-                vesselName: dgdVessel,
-                voyageNumber: dgdVoyage,
-                containerNumber: dgdCntrNo,
-                sealNumber: dgdSealNo,
-                carrierName: dgdCarrier,
-              });
-
-              if (missingDgdFields.length > 0) {
-                return (
-                  <div className="p-6 bg-rose-50 border-2 border-rose-700 rounded-xl text-rose-950 space-y-2">
-                    <div className="font-bold text-sm uppercase tracking-wider">DGD Generation Blocked — Missing Linked Shipment Fields</div>
-                    <p className="text-xs">
-                      Link this DG declaration to an active Job / HBL / MBL with complete booking details before printing or downloading:
-                    </p>
-                    <ul className="list-disc pl-5 text-xs font-mono font-bold">
-                      {missingDgdFields.map(f => <li key={f}>{f}</li>)}
-                    </ul>
-                  </div>
-                );
-              }
-
-              return (
-              <div className="font-sans text-xs bg-white text-zinc-950">
-                <div className="border-2 border-zinc-900 grid grid-cols-12 bg-white">
-                  <div className="col-span-8 p-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-0.5">1. Shipper / Consignor (Full Name, Address, Contact):</span>
-                    <p className="font-bold text-zinc-950 text-xs">{dgdShipperName}</p>
-                    <p className="text-[10px] text-zinc-700 whitespace-pre-line leading-tight">{dgdShipperAddr}</p>
-                    <p className="text-[9px] font-mono text-zinc-600 mt-1">Emergency 24h: {data.emergencyContact || '—'}</p>
-                  </div>
-                  <div className="col-span-4 p-3 flex flex-col justify-between bg-rose-50/60">
-                    <div>
-                      <span className="text-[8px] font-extrabold uppercase px-1.5 py-0.5 rounded bg-rose-700 text-white tracking-widest inline-block mb-1">
-                        SOLAS / IMDG CODE
-                      </span>
-                      <h2 className="text-base font-black text-rose-950 font-serif leading-tight">
-                        MULTIMODAL DANGEROUS GOODS DECLARATION
-                      </h2>
-                      <p className="text-[8.5px] text-zinc-600 font-mono mt-1">Ref No: <strong>{dgdNumberFor(data, dgShipments || [], docPrefix)}</strong></p>
-                    </div>
-                    <div className="text-[9px] text-zinc-600 pt-1 border-t border-rose-200">
-                      <span>IMDG Amendment: <strong>{dgdAmendment}</strong></span>
-                    </div>
-                  </div>
+            {type === 'DGD' && dgdModel && (
+              dgdMissingFields.length > 0 ? (
+                <div className="p-6 bg-rose-50 border-2 border-rose-700 rounded-xl text-rose-950 space-y-2">
+                  <div className="font-bold text-sm uppercase tracking-wider">DGD Generation Blocked — Missing Linked Shipment Fields</div>
+                  <p className="text-xs">
+                    Link this DG declaration to an active Job / HBL / MBL with complete booking details before printing or downloading:
+                  </p>
+                  <ul className="list-disc pl-5 text-xs font-mono font-bold">
+                    {dgdMissingFields.map(f => <li key={f}>{f}</li>)}
+                  </ul>
                 </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-12 text-[10px]">
-                  <div className="col-span-8 p-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-0.5">2. Consignee / Importer:</span>
-                    <p className="font-bold text-zinc-950 text-xs">{dgdConsigneeName}</p>
-                    <p className="text-[10px] text-zinc-700 whitespace-pre-line">{dgdConsigneeAddr}</p>
-                  </div>
-                  <div className="col-span-4 p-3 bg-zinc-50">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-0.5">3. Carrier / Shipping Line:</span>
-                    <p className="font-bold text-zinc-950 text-xs uppercase">{dgdCarrier}</p>
-                    <p className="text-[9px] text-zinc-600 leading-tight mt-0.5">Booking Agent / NVOCC: {firmDetails.legalName}</p>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-4 text-[10px] bg-zinc-50">
-                  <div className="p-2 border-r-2 border-zinc-900">
-                    <span className="text-[8px] font-bold text-zinc-500 uppercase block">Port of Loading:</span>
-                    <p className="font-bold text-zinc-950 text-xs">{dgdPol}</p>
-                  </div>
-                  <div className="p-2 border-r-2 border-zinc-900">
-                    <span className="text-[8px] font-bold text-zinc-500 uppercase block">Port of Discharge:</span>
-                    <p className="font-bold text-zinc-950 text-xs">{dgdPod}</p>
-                  </div>
-                  <div className="p-2 border-r-2 border-zinc-900">
-                    <span className="text-[8px] font-bold text-zinc-500 uppercase block">Ocean Vessel & Voyage:</span>
-                    <p className="font-bold text-zinc-950 text-xs font-mono">{dgdVessel} / {dgdVoyage}</p>
-                  </div>
-                  <div className="p-2">
-                    <span className="text-[8px] font-bold text-zinc-500 uppercase block">Linked HBL No:</span>
-                    <p className="font-mono font-bold text-amber-700 text-xs">{data.hblNumber || '—'}</p>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 p-2.5 bg-rose-50/40">
-                  <span className="text-[8.5px] font-extrabold text-rose-950 uppercase tracking-wider block mb-1">
-                    DANGEROUS GOODS DESCRIPTION & CLASSIFICATION (IMDG CODE CHAPTER 5.4):
-                  </span>
-                  <div className="border border-rose-300 rounded overflow-hidden bg-white">
-                    <table className="w-full text-[10px] text-left">
-                      <thead className="bg-rose-100/70 text-rose-950 font-bold border-b border-rose-300">
-                        <tr>
-                          <th className="p-2">UN Number</th>
-                          <th className="p-2">Proper Shipping Name</th>
-                          <th className="p-2">Class / Div</th>
-                          <th className="p-2">Packing Group</th>
-                          <th className="p-2">Flash Point</th>
-                          <th className="p-2">Marine Pollutant</th>
-                          <th className="p-2">EmS Code</th>
-                          <th className="p-2 text-right">Net Qty</th>
-                        </tr>
-                      </thead>
-                      <tbody className="divide-y divide-rose-200 font-mono">
-                        <tr>
-                          <td className="p-2 font-bold text-rose-800">{data.unNumber || '—'}</td>
-                          <td className="p-2 font-sans font-bold text-zinc-950">{data.properShippingName || '—'}</td>
-                          <td className="p-2 font-bold">{data.imdgClass || '—'}</td>
-                          <td className="p-2 font-bold text-amber-800">PG {data.packingGroup || 'III'}</td>
-                          <td className="p-2">{dgdFlashPoint}</td>
-                          <td className="p-2">{data.marinePollutant ? 'YES (P)' : 'NO'}</td>
-                          <td className="p-2 text-sky-800 font-bold">{data.emsNumber || '—'}</td>
-                          <td className="p-2 text-right font-bold text-zinc-950">{Number(data.netQuantityKg || 0).toLocaleString()} KG</td>
-                        </tr>
-                      </tbody>
-                    </table>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-12 p-3 text-[10px]">
-                  <div className="col-span-6 pr-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-1">Package Particulars & Container:</span>
-                    <p className="font-bold text-zinc-950 text-[11px]">{data.packageType || '—'}</p>
-                    <p className="font-mono text-zinc-700 mt-1">Container: <strong>{dgdCntrNo}</strong> ({dgdCntrType}) &bull; Seal: <strong>{dgdSealNo}</strong></p>
-                    <p className="text-[9px] text-zinc-600 mt-1">Gross Mass: {(Number(data.grossWeightKg || 0)).toLocaleString()} KG</p>
-                  </div>
-                  <div className="col-span-6 pl-3">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-1">24-Hour Emergency Contact Phone:</span>
-                    <p className="font-mono font-bold text-rose-900 text-xs bg-rose-50 p-1.5 rounded border border-rose-200">
-                      {data.emergencyContact || '—'}
-                    </p>
-                    <p className="text-[8.5px] text-zinc-600 mt-1">Special Handling: {dgdHandling} Segregation Group: {data.segregationGroup || 'None'}.</p>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 text-[9.5px]">
-                  <div className="p-3 border-r-2 border-zinc-900 flex flex-col justify-between">
-                    <div>
-                      <span className="font-bold text-zinc-900 uppercase block mb-1">Shipper's Declaration:</span>
-                      <p className="text-[8.5px] leading-tight text-zinc-600 italic">
-                        I hereby declare that the contents of this consignment are fully and accurately described above by the Proper Shipping Name, and are classified, packaged, marked and labelled/placarded, and are in all respects in proper condition for transport according to the applicable international and national government regulations.
-                      </p>
-                    </div>
-                    <div className="pt-4 border-t border-zinc-300 mt-4 flex justify-between items-end">
-                      <div>
-                        <span className="text-zinc-500 block text-[8px]">Authorized Shipper Signature &amp; Stamp:</span>
-                        <div className="h-6 border-b border-zinc-500 w-44 mt-1"></div>
-                        <span className="text-[8px] text-zinc-600 block mt-0.5">Name / Designation: ________________________</span>
-                      </div>
-                      <span className="font-mono text-[9px] text-zinc-500">Date: ____/____/______</span>
-                    </div>
-                  </div>
-
-                  <div className="p-3 flex flex-col justify-between bg-zinc-50">
-                    <div>
-                      <span className="font-bold text-zinc-900 uppercase block mb-1">Container Packing Certificate:</span>
-                      <p className="text-[8.5px] leading-tight text-zinc-600 italic">
-                        The undersigned hereby certifies that the cargo has been loaded into a clean, sound container; properly segregated in accordance with Chapter 7.2 of the IMDG Code; properly braced and secured; and correctly placarded with Class placards on all 4 sides.
-                      </p>
-                    </div>
-                    <div className="pt-4 border-t border-zinc-300 mt-4 flex justify-between items-end">
-                      <div>
-                        <span className="text-zinc-500 block text-[8px]">Packer / Marine Surveyor Signature:</span>
-                        <div className="h-6 border-b border-zinc-500 w-44 mt-1"></div>
-                        <span className="text-[8px] text-zinc-600 block mt-0.5">Name / Org: ________________________________</span>
-                      </div>
-                      <span className="font-mono text-[9px] text-zinc-500">Place &amp; Date: ______________</span>
-                    </div>
-                  </div>
-                </div>
-              </div>
-              );
-            })()}
+              ) : (
+                <DgdPrint m={dgdModel} />
+              )
+            )}
 
             {/* ══════════════════════════════════════════════════════════════════════════
                8. CARGO ARRIVAL NOTICE & FREIGHT ADVICE
