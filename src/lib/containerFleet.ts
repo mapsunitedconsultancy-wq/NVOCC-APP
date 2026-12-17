@@ -2,6 +2,7 @@ import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
 import { LifecycleStage } from '../data/container-control/types';
 import { computeDnD, yardStayDays, type CompanyDdTariff } from './ddTariffs';
+import { jobCarrierName, jobCarrierScac } from './trackingMilestones';
 
 /**
  * Round 11c: the stage of a box comes from the job's own status and direction.
@@ -57,7 +58,9 @@ export function cfsLocationForJob(shp: Partial<Shipment>): string {
 export function buildActiveFleetContainers(
   activeShipments: Shipment[],
   managedContainers: ManagedContainer[],
-  companyTariffs?: CompanyDdTariff[]
+  companyTariffs?: CompanyDdTariff[],
+  mbls: any[] = [],
+  hbls: any[] = [],
 ): ManagedContainer[] {
     return activeShipments.flatMap(shp =>
       (shp.containers || []).map((cntr, idx) => {
@@ -66,6 +69,8 @@ export function buildActiveFleetContainers(
             m.containerNumber.toUpperCase() === cntr.containerNumber.toUpperCase() ||
             (m.shipmentId.toUpperCase() === shp.id.toUpperCase() && idx === 0)
         );
+        const resolvedCarrierName = jobCarrierName(shp as any, mbls, hbls) || shp.carrierName;
+        const resolvedCarrierScac = jobCarrierScac(shp as any, mbls, hbls) || shp.carrierScac;
         const dd = computeDnD(shp.id, {
           shipments: [shp],
           managedContainers: existing ? [existing] : undefined,
@@ -75,6 +80,8 @@ export function buildActiveFleetContainers(
           return {
             ...existing,
             shipmentId: shp.id,
+            carrierName: resolvedCarrierName || existing.carrierName,
+            carrierScac: resolvedCarrierScac || existing.carrierScac,
             freeTimeDays: dd.freeDays,
             freeTimeEnd: dd.expiryDateISO,
             demurragePerDayINR: dd.currentDailyRateINR,
@@ -89,8 +96,8 @@ export function buildActiveFleetContainers(
           shipmentId: shp.id,
           shipperName: shp.shipperName,
           consigneeName: shp.consigneeName,
-          carrierName: shp.carrierName,
-          carrierScac: shp.carrierScac,
+          carrierName: resolvedCarrierName,
+          carrierScac: resolvedCarrierScac,
           equipmentType: (cntr.equipmentType === "45'HC" ? "40'HC" : cntr.equipmentType) as ManagedContainer['equipmentType'],
           cargoType: shp.isHazardous ? 'Hazardous / DG' : shp.isTempControlled ? 'Reefer' : 'General Cargo',
           sealNumber: cntr.sealNumber || '—',

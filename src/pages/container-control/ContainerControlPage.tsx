@@ -164,8 +164,8 @@ export const ContainerControlPage: React.FC = () => {
   } = useMemo(() => getActiveTelemetry(shipments), [shipments]);
 
   const activeFleetContainers: ManagedContainer[] = useMemo(
-    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs),
-    [activeShipments, managedContainers, ddTariffs]
+    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls),
+    [activeShipments, managedContainers, ddTariffs, mbls, hbls]
   );
 
   // Item 9: Escape closes the container lifecycle modal

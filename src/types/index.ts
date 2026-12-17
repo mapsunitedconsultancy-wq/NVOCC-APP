@@ -280,6 +280,8 @@ export interface Shipment {
   status: ShipmentStatus;
   statusLabel: string;
   createdDate: string;
+  bookingDate?: string;
+  shippingLine?: string;
   assignedTo: string; // User ID / Name
   isSeed?: boolean;
   deleted_at?: string;

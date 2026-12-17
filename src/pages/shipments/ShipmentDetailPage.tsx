@@ -95,7 +95,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
   const shipment = shipments.find(s => s.id === shipmentId);
   // A2: the status shown follows the recorded events (same rule as the register, tracking list and public tracker)
-  const { trackingOf } = useJobTracking();
+  const { trackingOf, carrierOf, carrierScacOf } = useJobTracking();
   const shownStatus = shipment ? trackingOf(shipment) : null;
 
   const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'documents' | 'timeline' | 'charges' | 'communication' | 'notes' | 'audit'>('overview');
@@ -933,7 +933,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <div className="space-y-2 font-mono">
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">Carrier:</span>
-                <span className="font-bold text-[#F4EFE6]">{formatCarrierLabel(shipment.carrierName, shipment.carrierScac)}</span>
+                <span className="font-bold text-[#F4EFE6]">{formatCarrierLabel(carrierOf(shipment) || shipment.carrierName, carrierScacOf(shipment) || shipment.carrierScac)}</span>
               </div>
               <div className="flex justify-between">
                 <span className="text-[#A8A299] font-sans">Vessel / Voy:</span>
