@@ -181,10 +181,10 @@ export const ContainerControlPage: React.FC = () => {
   const dndByContainerId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeDnD>>();
     activeFleetContainers.forEach(c => {
-      map.set(c.id, computeDnD(c.shipmentId, { shipments, managedContainers: [c] }));
+      map.set(c.id, computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs: ddTariffs }));
     });
     return map;
-  }, [activeFleetContainers, shipments]);
+  }, [activeFleetContainers, shipments, ddTariffs]);
 
   // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, not closed, 3 days or less left.
   const nearExpiryBoxes = useMemo(() => {
@@ -2113,7 +2113,7 @@ export const ContainerControlPage: React.FC = () => {
                 </span>
                 <p className="text-[11px] text-[#A8A299] mt-0.5 font-mono">
                   Current location: {selectedContainerForLifecycle.cfsLocation || '—'} • {(() => {
-                    const ddc = computeDnD(selectedContainerForLifecycle.shipmentId, { shipments, managedContainers: [selectedContainerForLifecycle] });
+                    const ddc = computeDnD(selectedContainerForLifecycle.shipmentId, { shipments, managedContainers: [selectedContainerForLifecycle], companyTariffs: ddTariffs });
                     return ddc.clockStarted && !ddc.isClosed
                       ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})`
                       : ddc.isClosed ? 'D&D closed' : 'D&D clock not started';

@@ -567,3 +567,49 @@ test('G10: the header shows the person, not the role label; role dropdowns show 
   assert.ok(!st.includes('<option value="super_admin">super_admin</option>'));
   assert.ok(read('../components/layout/Header.tsx').includes('personDisplayName(currentUser.name'));
 });
+
+test('D&D Fix 1 & 2: Clock starts from Advance Stage / Record EIR dates, and maps_dd_tariffs_v1 syncs to Supabase', async () => {
+  const tw = await import('./tenantWorkspace.ts');
+  assert.ok(tw.WORKSPACE_DATA_KEYS.includes('maps_dd_tariffs_v1'));
+  const appSrc = read('../context/AppContext.tsx');
+  assert.match(appSrc, /runWorkspaceSave[\s\S]*ddTariffs/);
+
+  // Import box HLXU4410279 jumped straight to DO RECEIVED with future ETA (20-Dec) still starts Demurrage from saved stage date
+  const doBox = {
+    containerNumber: 'HLXU4410279',
+    direction: 'Import',
+    currentStage: 'DO RECEIVED',
+    stageHistory: [{ stage: 'DO RECEIVED', timestamp: '2026-12-12 10:15', location: 'Mundra CFS', updatedBy: 'Ops' }],
+  };
+  const doClock = dd.resolveDdClockStart(ddJob({ status: 'booked', eta: '2026-12-20' }), doBox, true, TODAY);
+  assert.equal(doClock.kind, 'Demurrage');
+  assert.equal(doClock.start?.getDate(), 12);
+
+  // Import EIR Out / GATED OUT starts Detention
+  const eirOutImport = dd.resolveDdClockStart(
+    ddJob({ status: 'at_cfs' }),
+    { containerNumber: 'HLXU4410279', currentStage: 'DO RECEIVED', eirLog: [{ eirNumber: 'EIR-1', date: '2026-12-14', direction: 'OUT', recordedBy: 'Ops' }] },
+    true,
+    TODAY
+  );
+  assert.equal(eirOutImport.kind, 'Detention');
+  assert.equal(eirOutImport.start?.getDate(), 14);
+
+  // Export EIR Out starts Export Detention; Export EIR In alone keeps Clock not started
+  const expEirOut = dd.resolveDdClockStart(
+    { jobType: 'Export', status: 'booked' },
+    { containerNumber: 'MSKU7715207', currentStage: 'BOOKING', eirLog: [{ eirNumber: 'EIR-2', date: '2026-12-10', direction: 'OUT', recordedBy: 'Ops' }] },
+    false,
+    TODAY
+  );
+  assert.equal(expEirOut.kind, 'Detention');
+  assert.equal(expEirOut.start?.getDate(), 10);
+
+  const expEirInOnly = dd.resolveDdClockStart(
+    { jobType: 'Export', status: 'booked' },
+    { containerNumber: 'MSKU7715207', currentStage: 'BOOKING', eirLog: [{ eirNumber: 'EIR-3', date: '2026-12-10', direction: 'IN', recordedBy: 'Ops' }] },
+    false,
+    TODAY
+  );
+  assert.equal(expEirInOnly.start, null);
+});

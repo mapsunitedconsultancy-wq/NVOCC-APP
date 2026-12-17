@@ -2125,6 +2125,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setManagedContainers(prev => prev.some(c => c.id === target.id || c.containerNumber === target.containerNumber)
       ? prev.map(c => (c.id === target.id || c.containerNumber === target.containerNumber ? saved : c))
       : [saved, ...prev]);
+
+    // Keep linked job's emptyPickupDate / gateOutDate in sync with EIR Out so D&D and Shipment Detail agree
+    if (eir.direction === 'OUT' && target.shipmentId) {
+      setShipments(prev => prev.map(sh => {
+        if (sh.id !== target.shipmentId) return sh;
+        if (target.direction === 'Import') {
+          return sh.gateOutDate ? sh : ({ ...sh, gateOutDate: when.iso } as typeof sh);
+        }
+        return sh.emptyPickupDate ? sh : ({ ...sh, emptyPickupDate: when.iso } as typeof sh);
+      }));
+    }
+
     addAuditLog('RECORD_EIR', 'Container Control', target.containerNumber, `${currentUser.name} recorded EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'}) for container ${target.containerNumber}${target.shipmentId ? ` (job ${target.shipmentId})` : ''} dated ${formatDateStandard(when.iso)}.${eir.condition ? ` Condition: ${eir.condition}` : ''}`);
     showToast('success', 'EIR Saved', `EIR ${eir.eirNumber} saved on ${target.containerNumber}.`);
     return true;
@@ -5499,6 +5511,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     numberingConfig,
     communications,
     customPorts,
+    customRoles,
+    ddTariffs,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.

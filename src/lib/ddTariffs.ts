@@ -396,29 +396,69 @@ export function stageEventDate(cntr: AnyRec | undefined, stages: string[]): Date
   return best;
 }
 
+/** The latest date a box had an EIR recorded in this direction (`IN` or `OUT`). */
+export function eirEventDate(cntr: AnyRec | undefined, direction: 'IN' | 'OUT'): Date | null {
+  let best: Date | null = null;
+  for (const e of (cntr?.eirLog || [])) {
+    if (String(e?.direction || '').toUpperCase() !== direction) continue;
+    const d = parseDay(e?.date);
+    if (d && (!best || d.getTime() > best.getTime())) best = d;
+  }
+  const dirTag = direction === 'OUT' ? '(out)' : '(in)';
+  for (const h of (cntr?.stageHistory || [])) {
+    const notes = String(h?.notes || '').toLowerCase();
+    if (!notes.includes('eir ') || !notes.includes(dirTag)) continue;
+    const d = parseDay(h?.timestamp);
+    if (d && (!best || d.getTime() > best.getTime())) best = d;
+  }
+  return best;
+}
+
 const IMPORT_ARRIVED_STATUS = ['at_port', 'discharged', 'at_cfs', 'customs_cleared', 'destination_cfs', 'delivered'];
 const IMPORT_ARRIVED_STAGES = ['ARRIVED', 'DISCHARGED', 'AT CFS', 'DO RECEIVED', 'GATED OUT', 'DELIVERED', 'EMPTY IN TRANSIT', 'EMPTY RETURNED'];
 
 /**
- * Import: demurrage starts at discharge / arrival (the actual date; the ETA only once the vessel has arrived); once the full box
- * gates out, detention starts at that gate-out. Export: detention starts at the empty pick-up (gate-out of the empty box).
+ * Import: demurrage starts at discharge / arrival (from saved ARRIVED / DISCHARGED stage dates, post-arrival stage/EIR dates,
+ * actual arrival / discharge date, or ETA only once arrived and ETA <= today); once the full box gates out (GATED OUT stage
+ * or EIR Out), detention starts at that gate-out. Export: detention starts at the empty pick-up (EMPTY PICKED UP stage or EIR Out).
  * Until that event has a date there is no start, and so no days and no charge.
  */
 export function resolveDdClockStart(job: AnyRec | undefined, cntr: AnyRec | undefined, isImport: boolean, today: Date): DdClockStart {
   const t = dayOf(today).getTime();
   const notFuture = (d: Date | null) => (d && d.getTime() <= t ? d : null);
   if (isImport) {
-    const gateOut = notFuture(stageEventDate(cntr, ['GATED OUT']) || parseDay(job?.gateOutDate));
+    const gateOut = notFuture(stageEventDate(cntr, ['GATED OUT']) || eirEventDate(cntr, 'OUT') || parseDay(job?.gateOutDate));
     if (gateOut) return { start: gateOut, kind: 'Detention', event: 'gate-out of the full box' };
-    let arrival = stageEventDate(cntr, ['ARRIVED', 'DISCHARGED']) || parseDay(job?.dischargeDate) || parseDay(job?.actualArrival);
+    let arrival = notFuture(
+      stageEventDate(cntr, ['ARRIVED', 'DISCHARGED']) ||
+      parseDay(job?.dischargeDate) ||
+      parseDay(job?.actualArrival)
+    );
     let event = 'discharge / arrival';
     if (!arrival) {
       const arrived = IMPORT_ARRIVED_STATUS.includes(String(job?.status || '')) || IMPORT_ARRIVED_STAGES.includes(String(cntr?.currentStage || '').toUpperCase());
-      if (arrived) { arrival = parseDay(job?.eta); event = 'arrival (ETA, vessel has arrived)'; }
+      if (arrived) {
+        arrival = notFuture(parseDay(job?.eta));
+        if (arrival) event = 'arrival (ETA, vessel has arrived)';
+      }
+      if (!arrival) {
+        arrival = notFuture(
+          eirEventDate(cntr, 'IN') ||
+          stageEventDate(cntr, ['AT CFS', 'DO RECEIVED', 'DELIVERED', 'EMPTY IN TRANSIT', 'EMPTY RETURNED']) ||
+          parseDay(job?.cfsGateInDate) ||
+          parseDay(cntr?.cfsEntryDate)
+        );
+        if (arrival) event = 'arrival / CFS stage';
+      }
     }
     return { start: notFuture(arrival), kind: 'Demurrage', event };
   }
-  const empty = notFuture(stageEventDate(cntr, ['EMPTY PICKED UP']) || parseDay(job?.emptyPickupDate) || parseDay(job?.gateOutDate));
+  const empty = notFuture(
+    stageEventDate(cntr, ['EMPTY PICKED UP']) ||
+    eirEventDate(cntr, 'OUT') ||
+    parseDay(job?.emptyPickupDate) ||
+    parseDay(job?.gateOutDate)
+  );
   return { start: empty, kind: 'Detention', event: 'empty pick-up (gate-out of the empty box)' };
 }
 
