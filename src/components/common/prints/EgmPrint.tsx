@@ -20,7 +20,7 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
 
       <DocHeaderBand
         header={m.header}
-        kicker="CARRIER AGENT FILING"
+        kicker="NVOCC MANIFEST DATA PACK"
         title="EXPORT GENERAL MANIFEST"
         regLine="Sec 41 Customs Act 1962 · ICEGATE EDI Format FGM · IMO FAL 1"
       />

@@ -74,7 +74,7 @@ const SI_LABELS =
   'commodity|cargo(?:\\s*description)?|goods|description|hs\\s*code|hsn|vessel|vsl|packages|pkgs|packing|cartons|boxes|' +
   'quantity|equipment|cntr\\s*qty|gross\\s*(?:wt|weight)|total\\s*(?:gross\\s*)?(?:wt|weight)|net\\s*(?:wt|weight)|weight|wt|' +
   'containers?(?:\\s*no)?|seals?(?:\\s*no)?|marks';
-const SI_VALUE_END = `(?=\\s*(?:[|;\\r\\n]|\\s(?:${SI_LABELS})(?![A-Za-z])\\s*[:\\-]\\s)|\\s*$)`;
+const SI_VALUE_END = `(?=\\s*(?:[|;\\r\\n]|\\s+(?:${SI_LABELS})(?![A-Za-z])\\s*[:\\-]\\s|,\\s+(?:pol|pod|hs|hsn|vessel|vsl|etd|eta|gross|net|total|port\\s*of)\\b)|\\s*$)`;
 function labelRegex(labelAlt: string): RegExp {
   return new RegExp(`\\b(?:${labelAlt})(?![A-Za-z])\\s*[:\\-]\\s*(.+?)${SI_VALUE_END}`, 'i');
 }

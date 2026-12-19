@@ -108,8 +108,18 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
             <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
               {voyageRows
                 .filter(r => !searchQuery.trim() || `${r.vesselVoyage} ${r.pol} ${r.pod} ${r.jobIds.join(' ')}`.toLowerCase().includes(searchQuery.toLowerCase().trim()))
-                .map(r => (
-                <tr key={r.key} className="hover:bg-[#16263F]/50">
+                .map(r => {
+                  const matchFiling = filings.find(f => f.vesselVoyage.toUpperCase() === r.vesselVoyage.toUpperCase());
+                  return (
+                <tr
+                  key={r.key}
+                  onClick={() => {
+                    if (matchFiling) onSelectFiling(matchFiling);
+                    else setSearchQuery(r.vesselVoyage.split('/')[0].trim());
+                  }}
+                  className="hover:bg-[#16263F]/70 cursor-pointer transition-colors"
+                  title={matchFiling ? 'Open EGM draft details' : 'Filter manifests for this vessel'}
+                >
                   <td className="p-3 font-mono font-bold">{r.vesselVoyage}<span className="block text-[10px] font-sans font-normal text-[#A8A299]">{r.carrierName || '—'}</span></td>
                   <td className="p-3">{getPortDisplayName(r.pol)} &rarr; <span className="text-sky-400 font-semibold">{getPortDisplayName(r.pod)}</span></td>
                   <td className="p-3 font-mono"><span className="font-bold text-[#E88B2A]">{r.jobCount}</span> <span className="text-[10px] font-sans text-[#A8A299]">{r.jobIds.join(', ')}</span></td>
@@ -120,7 +130,8 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
                     </span>
                   </td>
                 </tr>
-              ))}
+                  );
+                })}
               {voyageRows.length === 0 && (
                 <tr><td colSpan={5} className="p-5 text-center text-[#A8A299]">No export jobs with a vessel yet.</td></tr>
               )}

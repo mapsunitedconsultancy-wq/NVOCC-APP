@@ -217,7 +217,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         { key: 'delivered', label: 'Delivered' }
       ];
 
-  const currentStageIndex = stages.findIndex(st => st.key === shipment.status);
+  const activeStatusKey = (() => {
+    const k = shownStatus?.status || shipment.status;
+    if (isImport && k === 'destination_cfs') return 'loaded';
+    return k;
+  })();
+  const currentStageIndex = stages.findIndex(st => st.key === activeStatusKey);
 
   const handleStageChange = (newStatus: string) => {
     // 1. Export LEO Gate Check — Export HBL cannot reach 'loaded' or beyond until LEO date is recorded

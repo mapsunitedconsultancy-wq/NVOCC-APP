@@ -38,8 +38,13 @@ export const CustomerPortalPage: React.FC = () => {
   const companyProfileLine = profileName && !readOnlyPreview
     ? [firmDetails?.registeredAddress, firmDetails?.gstin ? `GSTIN: ${firmDetails.gstin}` : ''].map(x => String(x || '').trim()).filter(Boolean).join(' • ') || profileName
     : '';
-  const customerShipments = shipments.filter(s => sameName(s.shipperName));
-  const customerInvoices = invoices.filter(i => sameName(i.billToPartyName));
+  const isAdminCompanyOverview = isSuperAdmin && !viewAsName;
+  const customerShipments = isAdminCompanyOverview
+    ? shipments.filter(s => !(s as any).deleted_at)
+    : shipments.filter(s => !(s as any).deleted_at && (sameName(s.shipperName) || sameName(s.consigneeName)));
+  const customerInvoices = isAdminCompanyOverview
+    ? invoices
+    : invoices.filter(i => sameName(i.billToPartyName));
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
   const customerDocuments = documents.filter(d => d.shipmentId && customerShipmentIds.has(d.shipmentId));
 
@@ -163,7 +168,7 @@ export const CustomerPortalPage: React.FC = () => {
                 onChange={e => setViewAsName(e.target.value)}
                 className="bg-[#0A1628] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
               >
-                <option value="">My own portal</option>
+                <option value="">All company shipments (Admin overview)</option>
                 {viewAsOptions.map(n => <option key={n} value={n}>{n}</option>)}
               </select>
               {readOnlyPreview && <span className="text-[10px] text-amber-300">Preview only — nothing here can be changed</span>}

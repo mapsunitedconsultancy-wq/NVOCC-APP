@@ -31,6 +31,7 @@ interface LclConsolidationBox {
   portOfDischarge: string;
   sealNumber: string;
   mblNumber: string;
+  sharedFreightUSD?: number;
   status?: 'DRAFT' | 'ISSUED';
   issuedAt?: string;
   items: LclBoxItem[];
@@ -119,8 +120,14 @@ export const ConsolidationPage: React.FC = () => {
 
   // Allocation Method
   const [allocationMethod, setAllocationMethod] = useState<'weight' | 'volume' | 'equal'>('volume');
-  // Shared ocean freight for the box: typed by the user (blank for a new company; the demo company keeps its sample)
-  const [sharedFreightInput, setSharedFreightInput] = useState<string>(demoSample('3200', ''));
+  // Shared ocean freight for the active box: persisted inside maps_nvocc_lcl_boxes_v1 so reloads never reset to $0.00 (L1)
+  const sharedFreightInput = activeBox.sharedFreightUSD !== undefined
+    ? (activeBox.sharedFreightUSD > 0 ? String(activeBox.sharedFreightUSD) : '')
+    : demoSample('3200', '');
+  const setSharedFreightInput = (val: string) => {
+    const n = Number(val);
+    updateActiveBox(b => ({ ...b, sharedFreightUSD: Number.isFinite(n) && n >= 0 ? n : 0 }));
+  };
   const totalSharedOceanFreightUSD = Number(sharedFreightInput) || 0;
 
   // Pending consignment waiting for the user to confirm that other shippers' freight shares will change

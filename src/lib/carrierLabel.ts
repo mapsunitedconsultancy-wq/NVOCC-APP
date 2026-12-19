@@ -2,10 +2,24 @@
  * One way to write a carrier on screen: "Name (CODE)" with the code shown ONCE,
  * even if the saved carrier name already contains it (fixes "(MAEU) (MAEU)").
  */
+const KNOWN_SCAC_BY_CARRIER: Array<{ re: RegExp; prefixes: string[] }> = [
+  { re: /HAPAG/i, prefixes: ['HLCU', 'HLXU', 'HLC'] },
+  { re: /MAERSK/i, prefixes: ['MAEU', 'MAER', 'MSKU', 'MRKU', 'MAES'] },
+  { re: /\bMSC\b|MEDITERRANEAN/i, prefixes: ['MSCU', 'MEDU', 'MSC'] },
+  { re: /\bCMA\b/i, prefixes: ['CMDU', 'CMAU', 'CMA'] },
+  { re: /\bONE\b|OCEAN\s+NETWORK\s+EXPRESS/i, prefixes: ['ONEY', 'ONEU', 'ONE'] },
+];
+
 export function formatCarrierLabel(name?: string, code?: string): string {
   let base = (name || '').trim();
   const c = (code || '').trim();
   if (!c) return base;
+  // Never glue a conflicting booking-time carrier code onto a different MBL carrier name (e.g. "Hapag-Lloyd (MAER-MUN)")
+  const upperCode = c.toUpperCase();
+  const codeOwner = KNOWN_SCAC_BY_CARRIER.find(k => k.prefixes.some(p => upperCode.startsWith(p)));
+  if (codeOwner && base && !codeOwner.re.test(base)) {
+    return base;
+  }
   const escaped = c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
   base = base.replace(new RegExp(`\\s*\\(\\s*${escaped}\\s*\\)`, 'gi'), '').trim();
   return `${base} (${c})`;

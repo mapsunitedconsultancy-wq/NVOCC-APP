@@ -339,7 +339,7 @@ export const TruckingJobsPage: React.FC = () => {
                       <td className="p-3.5">
                         <span className="font-semibold block">{trip.transporterName}</span>
                         <span className="text-[10px] text-[#A8A299] font-mono block">
-                          {trip.truckNumber} ({trip.driverName.split(' ')[0]})
+                          {trip.truckNumber}{trip.driverName?.trim() ? ` (${trip.driverName.trim().split(' ')[0]})` : ''}
                         </span>
                       </td>
 

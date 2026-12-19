@@ -19,7 +19,6 @@ import {
   Edit3,
   CheckCircle2,
   Clock,
-  Sparkles,
   Search,
   AlertTriangle,
   Plus,
@@ -47,14 +46,17 @@ function addDaysFormatted(baseDateStr: string, days: number): string {
   return formatDocDate(next);
 }
 
-function getEtaAlertStatus(etaStr: string, status: ArrivalNoticeRecord['status']): 'CRITICAL_72H' | 'UPCOMING' | 'NORMAL' {
+function getEtaAlertStatus(etaStr: string, status: ArrivalNoticeRecord['status']): 'PASSED' | 'CRITICAL_72H' | 'UPCOMING' | 'NORMAL' {
   if (status === 'ACKNOWLEDGED') return 'NORMAL';
   const etaDate = parseFlexibleDate(etaStr);
   if (!etaDate) return 'NORMAL';
   const now = getSystemDate();
+  const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+  const etaStart = new Date(etaDate.getFullYear(), etaDate.getMonth(), etaDate.getDate()).getTime();
+  if (etaStart < todayStart) return 'PASSED';
   const diffHours = (etaDate.getTime() - now.getTime()) / (1000 * 60 * 60);
-  if (diffHours <= 72 && diffHours >= -48) return 'CRITICAL_72H';
-  if (diffHours > 72 && diffHours <= 168) return 'UPCOMING';
+  if (diffHours <= 72) return 'CRITICAL_72H';
+  if (diffHours <= 168) return 'UPCOMING';
   return 'NORMAL';
 }
 
@@ -424,6 +426,15 @@ export const ArrivalNoticePage: React.FC = () => {
                             ETA &le; 72H
                           </span>
                         )}
+                        {etaFlag === 'PASSED' && (() => {
+                          const linkedJob = shipments.find(s => s.hblNo === an.hblNumber || (an.mblNumber && s.mblNo === an.mblNumber));
+                          const hasArrived = Boolean(linkedJob?.actualArrival || linkedJob?.status === 'discharged' || linkedJob?.status === 'destination_cfs' || linkedJob?.status === 'delivered');
+                          return (
+                            <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${hasArrived ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-amber-950 text-amber-300 border-amber-700'}`}>
+                              {hasArrived ? 'ARRIVED' : 'ETA PASSED'}
+                            </span>
+                          );
+                        })()}
                       </div>
                     </td>
 
@@ -806,7 +817,6 @@ export const ArrivalNoticePage: React.FC = () => {
               onClick={handleConfirmDispatch}
               className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold flex items-center gap-1.5"
             >
-              <Sparkles className="w-3.5 h-3.5" />
               <span>Send &amp; Log {dispatchTarget?.channel}</span>
             </button>
           </div>

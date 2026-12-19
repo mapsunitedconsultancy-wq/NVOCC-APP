@@ -13,7 +13,6 @@ import {
   ArrowRight,
   ArrowLeft,
   RotateCcw,
-  Sparkles,
   ShieldCheck,
   Check,
   Smartphone,
@@ -1322,10 +1321,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                         <span>Verifying Compliance & Activating...</span>
                       </>
                     ) : (
-                      <>
-                        <Sparkles className="w-4 h-4" />
-                        <span>Verify Compliance & Activate Workspace</span>
-                      </>
+                      <span>Verify Compliance & Activate Workspace</span>
                     )}
                   </button>
                 </div>

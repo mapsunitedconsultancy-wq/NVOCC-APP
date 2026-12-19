@@ -151,7 +151,7 @@ export const SailingHubPage: React.FC = () => {
 
     // SH1: Exporting Pre-Alert / Sailing Pack ZIP is strictly read-only — never regresses or mutates sailing status
     addAuditLog('Generated Sailing Pack', 'Sailing Hub', sailing.id, `Read-only export of TDR + Cargo Manifest + EGM + Pre-Alert ZIP (${val.linkedHbls.length} B/Ls)`);
-    showToast('success', 'Sailing Pack Downloaded (.zip)', `Generated EGM + TDR + Cargo Manifest + Pre-Alert Pack for ${sailing.vesselName} / ${sailing.voyageNo}`);
+    showToast('success', 'Sailing Pack Downloaded (.zip)', `Generated CHA EGM Handoff + TDR + Cargo Manifest + Pre-Alert Pack for ${sailing.vesselName} / ${sailing.voyageNo}`);
   };
 
   const handleCreateSailing = (e: React.FormEvent) => {
@@ -199,11 +199,11 @@ export const SailingHubPage: React.FC = () => {
               The Sailing Hub — One Object, Four Outputs
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-emerald-950 text-emerald-400 font-mono text-[10px] font-bold border border-emerald-800">
-              EGM + TDR + MANIFEST + PRE-ALERT
+              CHA PACK + TDR + MANIFEST + PRE-ALERT
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Single vessel-voyage source generating ICEGATE EGM, TDR Onboard List, Slot Cargo Manifest, and Agent Pre-Alert Pack in one click.
+            Single vessel-voyage source generating Export Manifest (CHA Handoff Pack), TDR Onboard List, Slot Cargo Manifest, and Agent Pre-Alert Pack.
           </p>
         </div>
 

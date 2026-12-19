@@ -565,7 +565,7 @@ export const SettingsPage: React.FC = () => {
             </div>
 
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Customs Broker (CB) Licence No.</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Customs Broker (CB) Licence No. <span className="font-normal text-[#6E6A64]">(Optional — only if licensed CB)</span></label>
               <input
                 type="text"
                 value={customsBrokerLicence}

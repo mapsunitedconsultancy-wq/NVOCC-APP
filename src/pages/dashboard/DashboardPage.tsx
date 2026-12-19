@@ -332,12 +332,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     const items: Array<{ category: string; badge: string; title: string; text: string; impact: string; action: string; view: string; param?: string }> = [];
 
     if (behindVoyageJobs.length > 0) {
+      const n = behindVoyageJobs.length;
       items.push({
         category: 'Voyage Schedule Alignment',
         badge: 'VOYAGE SYNC',
-        title: `${behindVoyageJobs.length} active job(s) still pre-sail on a departed voyage`,
+        title: `${n} active ${n === 1 ? 'job' : 'jobs'} still pre-sail on a departed voyage`,
         text: `${behindVoyageJobs.map(j => j.id).slice(0, 3).join(', ')} show pre-sail status while their assigned vessel/voyage already departed. Open each job to sync Sailed status & ATD.`,
-        impact: `${behindVoyageJobs.length} Job(s) Need Sync`,
+        impact: `${n} ${n === 1 ? 'Job' : 'Jobs'} ${n === 1 ? 'Needs' : 'Need'} Sync`,
         action: 'Review Shipments',
         view: 'shipments',
         param: `filter:ids:${behindVoyageJobs.map(j => j.id).join(',')}`,
@@ -345,12 +346,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     }
 
     if (arrivalNotUpdatedJobs.length > 0) {
+      const n = arrivalNotUpdatedJobs.length;
       items.push({
         category: 'Voyage Schedule Alignment',
         badge: 'ARRIVAL SYNC',
-        title: `${arrivalNotUpdatedJobs.length} active job(s) past voyage ETA with arrival not updated`,
+        title: `${n} active ${n === 1 ? 'job' : 'jobs'} past voyage ETA with arrival not updated`,
         text: `${arrivalNotUpdatedJobs.map(j => j.id).slice(0, 3).join(', ')} are past the voyage ETA but no arrival is recorded. Open each job to update the arrival.`,
-        impact: `${arrivalNotUpdatedJobs.length} Job(s) Need Arrival Update`,
+        impact: `${n} ${n === 1 ? 'Job' : 'Jobs'} ${n === 1 ? 'Needs' : 'Need'} Arrival Update`,
         action: 'Review Shipments',
         view: 'shipments',
         param: `filter:ids:${arrivalNotUpdatedJobs.map(j => j.id).join(',')}`,
@@ -358,12 +360,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     }
 
     if (cutoffViolationJobs.length > 0) {
+      const n = cutoffViolationJobs.length;
       items.push({
         category: 'Cut-Off Chronology Check',
         badge: 'SCHEDULE GUARD',
-        title: `${cutoffViolationJobs.length} shipment(s) have cut-off timestamps later than ETD`,
+        title: `${n} ${n === 1 ? 'shipment has' : 'shipments have'} cut-off timestamps later than ETD`,
         text: `Verify CY, SI, VGM, or Doc cutoff dates against vessel ETD on ${cutoffViolationJobs.map(j => j.id).slice(0, 3).join(', ')}.`,
-        impact: `${cutoffViolationJobs.length} Date Conflict(s)`,
+        impact: `${n} Date ${n === 1 ? 'Conflict' : 'Conflicts'}`,
         action: 'Inspect Bookings',
         view: 'shipments',
         param: `filter:ids:${cutoffViolationJobs.map(j => j.id).join(',')}`,
@@ -373,11 +376,12 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     // Money insights (overdue receivables, revenue) are for Finance and Super Admin only. Operations never sees them.
     const overdueInvoicesList = receivables.overdueInvoices;
     if (canViewFinance && overdueInvoicesList.length > 0) {
+      const n = overdueInvoicesList.length;
       const overdueSum = overdueInvoicesList.reduce((sum, i) => sum + i.balanceDue, 0);
       items.push({
         category: 'Receivables & Working Capital',
         badge: 'OVERDUE AR',
-        title: `${overdueInvoicesList.length} overdue tax invoice(s) awaiting customer settlement`,
+        title: `${n} overdue tax ${n === 1 ? 'invoice' : 'invoices'} awaiting customer settlement`,
         text: `Outstanding receivables across ${overdueInvoicesList.map(i => i.billToPartyName).slice(0, 2).join(', ')}. Send ledger reminders from Invoicing or Comms.`,
         impact: `${formatINR(overdueSum)} Due`,
         action: 'Open Invoicing',
@@ -622,7 +626,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <span className="text-[10px] font-mono font-bold text-rose-400">
               {canViewFinance
                 ? (exposureINR > 0 ? `₹${exposureINR.toLocaleString('en-IN')} at risk` : '— nothing at risk')
-                : (atRiskCount > 0 ? `${atRiskCount} job(s) need attention` : '— nothing at risk')}
+                : (atRiskCount > 0 ? `${atRiskCount} ${atRiskCount === 1 ? 'job needs' : 'jobs need'} attention` : '— nothing at risk')}
             </span>
           </div>
           <p className="text-[9.5px] text-rose-300/70 mt-0.5">Click for Critical risk</p>
@@ -1107,8 +1111,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               </div>
               {canViewFinance && (
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">
-                <span className="text-[10px] text-[#A8A299] block">Invoiced & Billed</span>
-                <span className="font-mono font-bold text-sm sm:text-base text-[#E88B2A] break-words block">{formatINR(last24hSummary.invoicedINR)}<span className="block text-[10px] text-[#A8A299] font-sans font-normal">{last24hSummary.invoicesRaised} {last24hSummary.invoicesRaised === 1 ? 'invoice' : 'invoices'} raised</span></span>
+                <span className="text-[10px] text-[#A8A299] block">Invoiced (Last 24h)</span>
+                <span className="font-mono font-bold text-sm sm:text-base text-[#E88B2A] break-words block">{formatINR(last24hSummary.invoicedINR)}<span className="block text-[10px] text-[#A8A299] font-sans font-normal">{last24hSummary.invoicesRaised} {last24hSummary.invoicesRaised === 1 ? 'invoice' : 'invoices'} in past 24h</span></span>
               </div>
               )}
               <div className="bg-[#16263F] p-2 rounded-lg border border-[#26395A] min-w-0">

@@ -34,7 +34,6 @@ import {
   QrCode,
   Save,
   Ship,
-  Sparkles,
   Trash2,
 } from 'lucide-react';
 
@@ -513,8 +512,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
 
         {/* Quick-Add Chips */}
         <div className="flex flex-wrap items-center gap-1.5">
-          <span className="text-[10px] text-[#A8A299] uppercase font-bold mr-1 flex items-center gap-1">
-            <Sparkles className="w-3 h-3 text-[#E88B2A]" /> Quick-Add:
+          <span className="text-[10px] text-[#A8A299] uppercase font-bold mr-1">
+            Quick-Add:
           </span>
           {QUICK_ADD_CHARGE_CHIPS.map(chip => (
             <button

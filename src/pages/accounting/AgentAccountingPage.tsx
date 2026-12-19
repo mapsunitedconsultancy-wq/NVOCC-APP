@@ -149,7 +149,9 @@ export const AgentAccountingPage: React.FC = () => {
             {netBalance >= 0 ? '+' : ''}{netBalance.toFixed(2)} {agentCurrency}
           </p>
           <p className="text-[10px] text-zinc-400 mt-0.5">
-            Equivalent ~ {formatINR(Math.abs(Math.round(netBalance * companyFx.rate)))} · {fxNote(companyFx).replace('USD 1', `${agentCurrency} 1`)}
+            {agentTx.length > 0 && agentTx[0].fxRate
+              ? `Credits − Debits · Booked FX: ${agentCurrency} 1 = ₹${Number(agentTx[0].fxRate).toFixed(2)}`
+              : `Equivalent ~ ${formatINR(Math.abs(Math.round(netBalance * companyFx.rate)))} · ${fxNote(companyFx).replace('USD 1', `${agentCurrency} 1`)}`}
           </p>
         </div>
 

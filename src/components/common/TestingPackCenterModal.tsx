@@ -51,7 +51,6 @@ import {
   Terminal,
   Activity,
   Layers,
-  Sparkles,
   ExternalLink
 } from 'lucide-react';
 import { formatINR, formatUSD, formatEUR } from '../../utils/formatters';
