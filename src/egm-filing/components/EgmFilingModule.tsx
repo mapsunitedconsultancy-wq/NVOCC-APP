@@ -88,7 +88,10 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
 
   // G6: open on the voyage the person came from: its filing when there is one, else the list narrowed to that vessel
   useEffect(() => {
-    if (!focusVoyage?.vesselName) return;
+    if (!focusVoyage?.vesselName) {
+      setSearchQuery('');
+      return;
+    }
     const n = (v?: string) => String(v ?? '').toUpperCase().replace(/[^A-Z0-9]/g, '');
     const hit = filings.find(f => n(f.vesselName) === n(focusVoyage.vesselName) && n(f.voyageNumber) === n(focusVoyage.voyageNo));
     if (hit) {
@@ -125,7 +128,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
               )}
             </div>
             <p className="text-xs text-[#A8A299]">
-              Indian Customs ICEGATE EGM Compliance &bull; Mandatory 7-Day Post-Sailing Filing (Sec 41)
+              Export Manifest — CHA Handoff Pack &bull; 7-Day Post-Sailing Statutory Window (Sec 41; filed via licensed CHA)
             </p>
           </div>
         </div>
@@ -202,13 +205,13 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
           <div className="flex items-center justify-between mb-2">
-            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Filed to ICEGATE</span>
+            <span className="text-xs font-bold text-[#A8A299] uppercase tracking-wider">Shared with CHA</span>
             <span className="p-1.5 rounded-lg bg-emerald-950/60 text-emerald-400">
               <CheckCircle2 className="w-4 h-4" />
             </span>
           </div>
           <span className="text-2xl font-black text-emerald-400 font-mono">{filedCount}</span>
-          <span className="text-[11px] text-emerald-300/80 block mt-1">IEM Acknowledged</span>
+          <span className="text-[11px] text-emerald-300/80 block mt-1">CHA Handoff Pack Ready / Logged</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">

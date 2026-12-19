@@ -427,7 +427,7 @@ export function executePaymentReceivedChain(
     channel: 'WhatsApp',
     direction: 'Outbound',
     recipient: invoice.billToPartyName,
-    body: `✅ *Payment Received*\nDear Accounts Team at ${invoice.billToPartyName}, we have received ₹${amount.toLocaleString('en-IN')} via ${mode} (Ref: ${ref}) against Invoice ${invoice.invoiceNumber}. Remaining balance: ₹${newBalance.toLocaleString('en-IN')}. Thank you!`,
+    body: `✅ *Payment Received*\nDear Accounts Team at ${invoice.billToPartyName}, we have received ₹${amount.toLocaleString('en-IN')} via ${mode}${ref?.trim() ? ` (Ref: ${ref.trim()})` : ''} against Invoice ${invoice.invoiceNumber}. Remaining balance: ₹${newBalance.toLocaleString('en-IN')}. Thank you!`,
     timestamp,
     status: 'Sent'
   };

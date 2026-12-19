@@ -174,7 +174,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
             Shipment Operations Management
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            {activeShipmentsCount} active jobs · {activeContainersCount} containers ({filteredShipments.length} shown of {shipments.length} total) • Export, Import &amp; Cross-trade container tracking
+            {activeShipmentsCount} active {activeShipmentsCount === 1 ? 'job' : 'jobs'} · {activeContainersCount} {activeContainersCount === 1 ? 'container' : 'containers'} · {shipments.length} total ({filteredShipments.length} shown) • Export, Import &amp; Cross-trade tracking
           </p>
         </div>
 
@@ -270,7 +270,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
               viewMode === 'map' ? 'bg-[#E88B2A] text-[#0A1628] font-bold' : 'text-[#A8A299] hover:text-[#F4EFE6]'
             }`}
           >
-            <Globe className="w-3.5 h-3.5" /> Map
+            <Globe className="w-3.5 h-3.5" /> Ports
           </button>
         </div>
       </div>
@@ -482,9 +482,9 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         <div className="space-y-2">
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-3.5 py-2 flex flex-wrap items-center justify-between gap-2 text-xs">
             <span className="font-bold text-[#F4EFE6]">
-              Shipment Board · {activeShipmentsCount} Active Jobs · {activeContainersCount} Containers
+              Shipment Board · {activeShipmentsCount} Active {activeShipmentsCount === 1 ? 'Job' : 'Jobs'} · {activeContainersCount} {activeContainersCount === 1 ? 'Container' : 'Containers'}
             </span>
-            <span className="text-[11px] text-[#A8A299] font-mono">Source: v_active_shipments (excl. DELIVERED / CLOSED / CANCELLED / seed)</span>
+            <span className="text-[11px] text-[#A8A299]">Active jobs only (delivered and cancelled excluded)</span>
           </div>
           <div className="flex gap-3 overflow-x-auto pb-4 text-xs">
           {kanbanColumns.map(col => {
@@ -611,7 +611,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
               >
                 <div className="flex items-center justify-between">
                   <h4 className="font-bold text-sm text-[#F4EFE6]">{p.port}</h4>
-                  <span className="font-mono text-[#E88B2A] font-bold">{p.jobs} Jobs</span>
+                  <span className="font-mono text-[#E88B2A] font-bold">{p.jobs} {p.jobs === 1 ? 'Job' : 'Jobs'}</span>
                 </div>
                 <p className="text-[10px] text-[#A8A299] mt-1">{p.teu} TEU Volume{p.carriers.length ? ` • Carriers: ${p.carriers.join(' / ')}` : ''}</p>
                 <div className="mt-2 pt-2 border-t border-[#1C2D4A] flex justify-between items-center text-[10px]">

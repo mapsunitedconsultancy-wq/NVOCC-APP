@@ -10,7 +10,7 @@ import { validateGSTIN, validatePAN, validateIEC, findPartyGstinIssues } from '.
 import { Modal } from '../../components/common/Modal';
 
 export const PartyMasterPage: React.FC = () => {
-  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, vendorBills, setActivePrintDoc } = useApp();
+  const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
@@ -888,13 +888,30 @@ export const PartyMasterPage: React.FC = () => {
                 </div>
 
                 <div className="mt-3 pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
-                  <span>{linkedShipments.length} Job{linkedShipments.length === 1 ? '' : 's'}</span>
-                  {/* Round 11c fix 2 (Part 3.5): show last job date or "No jobs yet" (no fake date). */}
-                  <span>
-                    {linkedShipments.length > 0 && party.lastTransactionDate
-                      ? `Last: ${party.lastTransactionDate}`
-                      : 'No jobs yet'}
-                  </span>
+                  {(() => {
+                    const pKey = party.name.trim().toLowerCase();
+                    const chaCount = (chaJobs || []).filter(j => (j.chaName || '').trim().toLowerCase() === pKey || (j.chaId && j.chaId === party.id)).length;
+                    const tripCount = (truckingTrips || []).filter(t => (t.transporterName || '').trim().toLowerCase() === pKey).length;
+                    const txCount = (agentTransactions || []).filter(tx => tx.agentId === party.id).length;
+                    const parts: string[] = [];
+                    if (linkedShipments.length > 0 || (chaCount === 0 && tripCount === 0 && txCount === 0)) {
+                      parts.push(`${linkedShipments.length} Job${linkedShipments.length === 1 ? '' : 's'}`);
+                    }
+                    if (chaCount > 0) parts.push(`${chaCount} SB/CHA`);
+                    if (tripCount > 0) parts.push(`${tripCount} Trip${tripCount === 1 ? '' : 's'}`);
+                    if (txCount > 0) parts.push(`${txCount} Agent Tx`);
+                    const hasAny = linkedShipments.length > 0 || chaCount > 0 || tripCount > 0 || txCount > 0;
+                    return (
+                      <>
+                        <span>{parts.join(' · ')}</span>
+                        <span>
+                          {hasAny && party.lastTransactionDate
+                            ? `Last: ${party.lastTransactionDate}`
+                            : hasAny ? 'Active' : 'No jobs yet'}
+                        </span>
+                      </>
+                    );
+                  })()}
                 </div>
               </div>
             );

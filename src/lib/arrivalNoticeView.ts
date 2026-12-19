@@ -53,11 +53,11 @@ export function packagesWithUnit(raw?: string | number | null, fallbackUnit = 'P
   return `${num} ${(cleanPackagesText(m[2]) || fallbackUnit).trim().toUpperCase()}`;
 }
 
-/** "24,500.000 KG" */
+/** "24,500 KG" or "24,500.5 KG" — avoids noisy ".000" decimals on whole weights (A3). */
 export function weightWithKg(kg?: number | string | null): string {
   const n = Number(kg);
   if (!Number.isFinite(n) || n <= 0) return '';
-  return `${n.toLocaleString('en-IN', { minimumFractionDigits: 3, maximumFractionDigits: 3 })} KG`;
+  return `${n.toLocaleString('en-IN', { minimumFractionDigits: 0, maximumFractionDigits: 3 })} KG`;
 }
 
 /** E6: text a stored notice may hold that is not a real value (REVIEW, TBD, VERIFIED ENTRY ...). Blank counts too. */
@@ -371,7 +371,16 @@ export function enrichArrivalNotice(
     blDate: pick(notice.blDate, hbl?.dateOfIssue, hbl?.onBoardDate),
     mblNumber: pick(notice.mblNumber, hbl?.mblNumber, job?.mblNo),
     eta,
-    polName: pick(notice.polName, job?.originPortName, job?.polName, hbl?.portOfLoading, mbl?.portOfLoading),
+    polName: (() => {
+      const podNorm = pick(notice.podName, job?.podName, hbl?.portOfDischarge, mbl?.portOfDischarge).toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6);
+      const candidates = [notice.polName, job?.originPortName, hbl?.portOfLoading, mbl?.portOfLoading, job?.polName];
+      const validOrigin = candidates.map(v => String(v ?? '').trim()).find(v => {
+        if (!v || isNoticePlaceholder(v)) return false;
+        const cNorm = v.toUpperCase().replace(/[^A-Z]/g, '').slice(0, 6);
+        return !(podNorm && cNorm && (podNorm === cNorm || v.toUpperCase().includes('MUNDRA') && podNorm.includes('MUNDRA')));
+      });
+      return validOrigin || '';
+    })(),
     podName: pick(notice.podName, job?.podName, hbl?.portOfDischarge, mbl?.portOfDischarge),
     placeOfDelivery: pick(notice.placeOfDelivery, job?.placeOfDelivery, hbl?.placeOfDelivery),
     ...(() => {

@@ -18,7 +18,7 @@ export const IgmPrint: React.FC<{
 
       <DocHeaderBand
         header={m.header}
-        kicker="CARRIER AGENT FILING"
+        kicker="NVOCC MANIFEST DATA PACK"
         title="IMPORT GENERAL MANIFEST"
         regLine="Sec 30 Customs Act 1962 · ICEGATE EDI Format IGM 1.6 · IMO FAL 2"
       />
