@@ -5,6 +5,9 @@
 import { parseStandardDate, formatDateStandard } from '../utils/systemClock';
 import { daysBetween, getNow, getToday } from './time';
 import { parseManifestDate } from './manifestDocs';
+import { realArrivalDate, findJobSailing } from './trackingMilestones';
+import { shortCarrierName } from './carrierLabel';
+import { primaryPortName } from './portNames';
 import type { Shipment } from '../types';
 import type { ManagedContainer } from '../data/container-control/types';
 
@@ -421,7 +424,8 @@ export interface DdClockPeriod {
 
 /**
  * Resolves saved stage/EIR dates (no ETA forecast) for both demurrage and detention periods:
- * - Import Demurrage: starts at ARRIVED/DISCHARGED/actualArrival/dischargeDate/EIR In/post-arrival CFS stage; stops at GATED OUT / EIR Out.
+ * - Import Demurrage: starts at the real arrival date (realArrivalDate: actualArrival, dischargeDate, ARRIVED / DISCHARGED stage,
+ *   arrival event, sailing ATA - nothing else); stops at GATED OUT / EIR Out.
  * - Import Detention: starts at GATED OUT / EIR Out / gateOutDate; stops at EMPTY RETURNED / empty-return EIR In.
  * - Export Detention: starts at EMPTY PICKED UP / EIR Out / emptyPickupDate; stops at GATE-IN / EMPTY RETURNED / return EIR In.
  */
@@ -429,30 +433,24 @@ export function resolveDdPeriods(
   job: AnyRec | undefined,
   cntr: AnyRec | undefined,
   isImport: boolean,
-  today: Date
+  today: Date,
+  sailing?: AnyRec
 ): { demurrage: DdClockPeriod; detention: DdClockPeriod } {
   const t = dayOf(today).getTime();
   const notFuture = (d: Date | null) => (d && d.getTime() <= t ? d : null);
+  // Fix 7 (C3): the job's own dates are job-wide, so on a single-box job the job date comes first (editing it on the job moves the
+  // clock at once); on a job with several boxes each box's own stage / EIR date comes first and the job date is the fallback.
+  const singleBox = (job?.containers || []).length <= 1;
+  const pick = (jobDate: Date | null, boxDate: Date | null) => (singleBox ? (jobDate || boxDate) : (boxDate || jobDate));
   if (isImport) {
     const gateOut = notFuture(
-      stageEventDate(cntr, ['GATED OUT']) ||
-      eirEventDate(cntr, 'OUT') ||
-      parseDay(job?.gateOutDate)
+      pick(parseDay(job?.gateOutDate), stageEventDate(cntr, ['GATED OUT']) || eirEventDate(cntr, 'OUT'))
     );
-    const arrival = notFuture(
-      stageEventDate(cntr, ['ARRIVED', 'DISCHARGED']) ||
-      parseDay(job?.dischargeDate) ||
-      parseDay(job?.actualArrival) ||
-      (!gateOut ? eirEventDate(cntr, 'IN') : null) ||
-      stageEventDate(cntr, ['AT CFS', 'DO RECEIVED', 'DELIVERED', 'EMPTY IN TRANSIT', 'EMPTY RETURNED']) ||
-      parseDay(job?.cfsGateInDate) ||
-      parseDay(cntr?.cfsEntryDate)
-    );
+    // Fix 7 (B1): the arrival that starts demurrage is the SAME real arrival date the tracker shows. No later stage, no EIR.
+    const arrival = notFuture(realArrivalDate(job, cntr ? [cntr] : [], { sailing, boxFirst: !singleBox }));
     const emptyReturn = gateOut
       ? notFuture(
-          stageEventDate(cntr, ['EMPTY RETURNED']) ||
-          parseDay(job?.emptyReturnDate) ||
-          eirEventDate(cntr, 'IN', gateOut)
+          pick(parseDay(job?.emptyReturnDate), stageEventDate(cntr, ['EMPTY RETURNED']) || eirEventDate(cntr, 'IN', gateOut))
         )
       : null;
     return {
@@ -461,15 +459,12 @@ export function resolveDdPeriods(
     };
   }
   const emptyStart = notFuture(
-    stageEventDate(cntr, ['EMPTY PICKED UP']) ||
-    eirEventDate(cntr, 'OUT') ||
-    parseDay(job?.emptyPickupDate) ||
+    pick(parseDay(job?.emptyPickupDate), stageEventDate(cntr, ['EMPTY PICKED UP']) || eirEventDate(cntr, 'OUT')) ||
     parseDay(job?.gateOutDate)
   );
   const expReturn = emptyStart
     ? notFuture(
-        stageEventDate(cntr, ['EMPTY RETURNED', 'GATE-IN']) ||
-        parseDay(job?.emptyReturnDate) ||
+        pick(parseDay(job?.emptyReturnDate), stageEventDate(cntr, ['EMPTY RETURNED', 'GATE-IN'])) ||
         parseDay(job?.cfsGateInDate) ||
         eirEventDate(cntr, 'IN', emptyStart)
       )
@@ -485,8 +480,8 @@ export function resolveDdPeriods(
  * Import: demurrage from arrival/discharge/EIR In/post-arrival stage; switches to detention at GATED OUT / EIR Out (and stops at empty return).
  * Export: detention from EMPTY PICKED UP / EIR Out (stops at gate-in / empty return).
  */
-export function resolveDdClockStart(job: AnyRec | undefined, cntr: AnyRec | undefined, isImport: boolean, today: Date): DdClockStart & { end?: Date | null } {
-  const { demurrage, detention } = resolveDdPeriods(job, cntr, isImport, today);
+export function resolveDdClockStart(job: AnyRec | undefined, cntr: AnyRec | undefined, isImport: boolean, today: Date, sailing?: AnyRec): DdClockStart & { end?: Date | null } {
+  const { demurrage, detention } = resolveDdPeriods(job, cntr, isImport, today, sailing);
   if (isImport) {
     if (detention.start) return { start: detention.start, end: detention.end, kind: 'Detention', event: 'gate-out of the full box' };
     return { start: demurrage.start, end: demurrage.end, kind: 'Demurrage', event: 'arrival date' };
@@ -531,12 +526,60 @@ export interface UnifiedDnDResult extends DdStatusSummary {
   endDateFormatted: string;
   demurrageSummary?: { daysUsed: number; chargeableDays: number; accruedChargesINR: number; stoppedAtGateOut: boolean };
   tariffSource: 'company' | 'default' | 'none';
+  /** Fix 7 (B2): where the free days come from, and the same in words ("from booking", "company rate MSC / Mundra") */
+  freeDaysSource: FreeDaysSource;
+  freeDaysSourceLabel: string;
+  /** "Free days: 10 (from booking)" */
+  freeDaysText: string;
   tariffCurrency: 'INR' | 'USD';
   /** the charge in the tariff's own currency */
   accruedInTariffCurrency: number;
   /** USD -> INR rate used when the tariff is in USD (null for an INR tariff) */
   fxRateUsed: number | null;
   fxRateDate: string;
+}
+
+// ─── Fix 7 (B2): free days come from ONE clear source ────────────────────────────────────────────
+
+export type FreeDaysSource = 'typed' | 'container' | 'booking' | 'company' | 'default' | 'none';
+
+export interface ResolvedFreeDays {
+  days: number;
+  source: FreeDaysSource;
+  /** the words in brackets: "from booking", "company rate MSC / Mundra" ... */
+  label: string;
+}
+
+const normBox = (v: unknown): string => String(v ?? '').replace(/\s+/g, '').toUpperCase();
+
+/**
+ * The order is: free days TYPED on that container or on the booking first, then the company's own rate (maps_dd_tariffs_v1),
+ * then the built-in line/port default. A free-days value on a job box that is only the built-in default copied in when the booking
+ * was created is NOT typed, so it never beats the company's rate.
+ */
+export function resolveFreeDays(params: {
+  override?: number;
+  job?: AnyRec;
+  jobBox?: AnyRec;
+  managed?: AnyRec;
+  tariff: ResolvedDdTariff;
+}): ResolvedFreeDays {
+  const { job, jobBox, managed, tariff } = params;
+  if (Number(params.override) > 0) return { days: Number(params.override), source: 'typed', label: 'typed here' };
+  if (managed?.freeTimeDaysManual && Number(managed.freeTimeDays) > 0) {
+    return { days: Number(managed.freeTimeDays), source: 'container', label: 'from container' };
+  }
+  if (job && Number(job.freeDaysQty) > 0) return { days: Number(job.freeDaysQty), source: 'booking', label: 'from booking' };
+  const boxDays = Number(jobBox?.freeTimeDays);
+  if (boxDays > 0) {
+    const built = lookupDdTariff(job?.carrierScac || job?.carrierName, job?.podCode, jobBox?.equipmentType);
+    const onlyTheDefault = built.id !== 'dd-none' && built.freeDays === boxDays;
+    if (!onlyTheDefault) return { days: boxDays, source: 'booking', label: 'from booking' };
+  }
+  const where = tariff.hasRate ? `${shortCarrierName(undefined, tariff.line)} / ${primaryPortName(tariff.port) || tariff.port}` : '';
+  if (tariff.source === 'company') return { days: tariff.freeDays, source: 'company', label: `company rate ${where}` };
+  if (tariff.source === 'default') return { days: tariff.freeDays, source: 'default', label: `line/port default ${where}` };
+  return { days: 0, source: 'none', label: 'no D&D rate set' };
 }
 
 /**
@@ -562,17 +605,28 @@ export function computeDnD(
     companyTariffs?: CompanyDdTariff[];
     fxUsdToInr?: number;
     today?: Date;
+    /** Fix 7 (A1): the box this clock is for. A job has many boxes: with this, the box's OWN record, size and free days are used. */
+    containerNumber?: string;
+    /** Fix 7 (B1): the company's sailings, so the sailing ATA can count as a real arrival */
+    sailings?: AnyRec[];
   }
 ): UnifiedDnDResult {
   const cleanId = (jobId || '').trim().toUpperCase();
   const job = (context?.shipments || []).find(s => s.id.toUpperCase() === cleanId);
-  const primaryJobCntr = job?.containers?.[0];
+  const wantedBox = normBox(context?.containerNumber);
+  // a named box uses its own job box and its own saved record (never another box of the same job); a job-level call keeps the old rule
+  const primaryJobCntr = wantedBox
+    ? (job?.containers || []).find(c => normBox(c.containerNumber) === wantedBox)
+    : job?.containers?.[0];
   const jobBoxSet = new Set((job?.containers || []).map(c => (c.containerNumber || '').trim().toUpperCase()).filter(Boolean));
   const cntr = (context?.managedContainers || []).find(
     c =>
-      (c.shipmentId || '').trim().toUpperCase() === cleanId ||
-      jobBoxSet.has((c.containerNumber || '').trim().toUpperCase())
+      wantedBox
+        ? normBox(c.containerNumber) === wantedBox
+        : (c.shipmentId || '').trim().toUpperCase() === cleanId ||
+          jobBoxSet.has((c.containerNumber || '').trim().toUpperCase())
   );
+  const sailing = job ? findJobSailing(job as AnyRec, context?.sailings || []) : undefined;
 
   const isImport = Boolean(
     context?.direction === 'Import' ||
@@ -581,14 +635,16 @@ export function computeDnD(
     (!context?.direction && (job?.jobType === 'Import' || cntr?.direction === 'Import'))
   );
 
-  const lineOrScac = context?.lineOrScac || job?.carrierScac || job?.carrierName || cntr?.carrierScac || cntr?.carrierName || 'DEFAULT';
+  // a booking code such as "MAER-MUM" is not a shipping-line code: only a real four-letter SCAC is read from carrierScac
+  const realScac = (v: unknown) => (/^[A-Za-z]{4}$/.test(String(v ?? '').trim()) ? String(v).trim() : '');
+  const lineOrScac = context?.lineOrScac || realScac(job?.carrierScac) || job?.carrierName || realScac(cntr?.carrierScac) || cntr?.carrierName || 'DEFAULT';
   // Import detention / demurrage happens at the Indian discharge port; an export's empty pick-up is at the loading port.
   const portCode = context?.portCode || (isImport ? (job?.podCode || job?.polCode) : (job?.polCode || job?.podCode)) || 'DEFAULT';
   const equipmentType = context?.equipmentType || primaryJobCntr?.equipmentType || cntr?.equipmentType || "40'HC";
 
   const today = context?.today ? dayOf(context.today) : getToday();
-  const periods = resolveDdPeriods(job as AnyRec, cntr as AnyRec, isImport, today);
-  let clock = resolveDdClockStart(job as AnyRec, cntr as AnyRec, isImport, today);
+  const periods = resolveDdPeriods(job as AnyRec, cntr as AnyRec, isImport, today, sailing);
+  let clock = resolveDdClockStart(job as AnyRec, cntr as AnyRec, isImport, today, sailing);
   if (context?.direction === 'Import Demurrage') {
     clock = { start: periods.demurrage.start, end: periods.demurrage.end, kind: 'Demurrage', event: 'arrival date' };
   } else if (context?.direction === 'Import Detention' && isImport) {
@@ -608,17 +664,9 @@ export function computeDnD(
 
   const tariff = resolveDdTariff({ lineOrScac, portCode, equipmentType, direction: effectiveDirection, companyTariffs: context?.companyTariffs });
   const legacyTariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
-  const explicitFreeDays =
-    context?.freeDaysOverride && context.freeDaysOverride > 0
-      ? context.freeDaysOverride
-      : job?.freeDaysQty && job.freeDaysQty > 0
-      ? job.freeDaysQty
-      : primaryJobCntr?.freeTimeDays && primaryJobCntr.freeTimeDays > 0
-      ? primaryJobCntr.freeTimeDays
-      : cntr?.freeTimeDaysManual && cntr.freeTimeDays > 0
-      ? cntr.freeTimeDays
-      : undefined;
-  const freeDays = explicitFreeDays ?? tariff.freeDays;
+  const freeResolved = resolveFreeDays({ override: context?.freeDaysOverride, job: job as AnyRec, jobBox: primaryJobCntr as AnyRec, managed: cntr as AnyRec, tariff });
+  const freeDays = freeResolved.days;
+  const explicitFreeDays = freeResolved.source === 'typed' || freeResolved.source === 'container' || freeResolved.source === 'booking' ? freeResolved.days : undefined;
 
   const fx = Number(context?.fxUsdToInr) > 0 ? Number(context!.fxUsdToInr) : ddFxRegistry.rate;
   const toInr = (v: number) => (tariff.currency === 'USD' ? v * fx : v);
@@ -668,6 +716,8 @@ export function computeDnD(
     jobId: idOut, containerNumber: boxNo, tariff: legacyTariff, freeDays, slabs,
     hasRate: tariff.hasRate, rateMissingMessage, endDateFormatted: clock.end ? formatDateStandard(clock.end) : '',
     demurrageSummary, tariffSource: tariff.source,
+    freeDaysSource: freeResolved.source, freeDaysSourceLabel: freeResolved.label,
+    freeDaysText: tariff.hasRate || freeResolved.source !== 'none' ? `Free days: ${freeDays} (${freeResolved.label})` : 'Free days: — (no D&D rate set)',
     tariffCurrency: tariff.currency, fxRateUsed: tariff.currency === 'USD' ? fx : null, fxRateDate: tariff.currency === 'USD' ? ddFxRegistry.date : '',
     clockKind: clock.kind, clockEvent: clock.event,
   };
@@ -729,10 +779,12 @@ export function computeDnD(
   }
 
   const overdueDays = chargeableDays;
+  // Fix 7 (B3): a stopped clock says when it stopped; its days and charge are final and do not grow the next day
+  const stoppedText = hasEndEvent && clock.end ? `Clock stopped on ${formatDateStandard(clock.end)}` : '';
   const statusText = !tariff.hasRate
     ? NO_DD_RATE_MESSAGE
     : isClosed
-      ? (overdueDays > 0 ? `Stopped (${daysUsed}d · ${overdueDays}d over)` : 'Closed / Returned')
+      ? (stoppedText || 'Closed / Returned')
       : daysRemaining < 0
         ? `Expired ${overdueDays} day${overdueDays === 1 ? '' : 's'} ago`
         : daysRemaining === 0
@@ -742,7 +794,7 @@ export function computeDnD(
   const displayText = !tariff.hasRate
     ? NO_DD_RATE_MESSAGE
     : isClosed
-      ? (overdueDays > 0 ? `Stopped (${overdueDays}d over)` : 'Completed / Returned')
+      ? (stoppedText || 'Completed / Returned')
       : daysRemaining < 0
         ? `OVERDUE (${overdueDays}d ago)`
         : daysRemaining === 0

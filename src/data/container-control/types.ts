@@ -31,6 +31,8 @@ export interface StageHistoryItem {
   location: string;
   updatedBy: string;
   notes?: string;
+  /** Fix 7: true for a line that is only SHOWN (worked out from an EIR or a job date); it is never saved */
+  derived?: boolean;
 }
 
 export interface CFSChargesBreakdown {

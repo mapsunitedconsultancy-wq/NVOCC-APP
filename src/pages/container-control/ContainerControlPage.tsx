@@ -57,7 +57,7 @@ import { DdTariffManager } from '../../components/container-control/DdTariffMana
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildActiveFleetContainers } from '../../lib/containerFleet';
+import { buildActiveFleetContainers, containerPartyName, fleetRowDnD } from '../../lib/containerFleet';
 import { EirEntryModal } from '../../components/container-control/EirEntryModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
@@ -110,7 +110,9 @@ export const ContainerControlPage: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [selectedContainerForLifecycle, setSelectedContainerForLifecycle] = useState<ManagedContainer | null>(null);
+  // C4: the lifecycle window keeps only the id of the box; the row itself is always read from the shared state below, so it never goes stale
+  const [lifecycleId, setLifecycleId] = useState<string | null>(null);
+  const setSelectedContainerForLifecycle = (c: ManagedContainer | null) => setLifecycleId(c ? c.id : null);
   const [vgmGateStagePending, setVgmGateStagePending] = useState<string>('');
   // C1: the date the new stage happened (blank = today)
   const [vgmOverrideReason, setVgmOverrideReason] = useState<string>('');
@@ -164,8 +166,13 @@ export const ContainerControlPage: React.FC = () => {
   } = useMemo(() => getActiveTelemetry(shipments), [shipments]);
 
   const activeFleetContainers: ManagedContainer[] = useMemo(
-    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls),
-    [activeShipments, managedContainers, ddTariffs, mbls, hbls]
+    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings as any[]),
+    [activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings]
+  );
+
+  const selectedContainerForLifecycle: ManagedContainer | null = useMemo(
+    () => (lifecycleId ? activeFleetContainers.find(c => c.id === lifecycleId) || null : null),
+    [lifecycleId, activeFleetContainers]
   );
 
   // Item 9: Escape closes the container lifecycle modal
@@ -185,27 +192,13 @@ export const ContainerControlPage: React.FC = () => {
     return [...ALL_STAGES_IN_ORDER, ...extra];
   }, [activeFleetContainers]);
 
-  // C1: after a stage or EIR is saved, keep the selected box synced
-  React.useEffect(() => {
-    if (!selectedContainerForLifecycle) return;
-    const fresh = activeFleetContainers.find(c => c.id === selectedContainerForLifecycle.id);
-    if (
-      fresh &&
-      (fresh.currentStage !== selectedContainerForLifecycle.currentStage ||
-        (fresh.stageHistory || []).length !== (selectedContainerForLifecycle.stageHistory || []).length ||
-        (fresh.eirLog || []).length !== (selectedContainerForLifecycle.eirLog || []).length)
-    ) {
-      setSelectedContainerForLifecycle(fresh);
-    }
-  }, [activeFleetContainers, selectedContainerForLifecycle]);
-
   const dndByContainerId = useMemo(() => {
     const map = new Map<string, ReturnType<typeof computeDnD>>();
     activeFleetContainers.forEach(c => {
-      map.set(c.id, computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs: ddTariffs }));
+      map.set(c.id, fleetRowDnD(c, shipments, ddTariffs, { sailings: sailings as any[] }));
     });
     return map;
-  }, [activeFleetContainers, shipments, ddTariffs]);
+  }, [activeFleetContainers, shipments, ddTariffs, sailings]);
 
   // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, rate set, not closed, 3 days or less left.
   const nearExpiryBoxes = useMemo(() => {
@@ -857,9 +850,7 @@ export const ContainerControlPage: React.FC = () => {
                           {/* Shipper / Account — Round 11c fix 2 (Part 2.5):
                               for import jobs the billing party is the consignee, not the shipper. */}
                           <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
-                            {(c.direction || '').toUpperCase() === 'IMPORT'
-                              ? (c.consigneeName || c.shipperName || '—')
-                              : (c.shipperName || '—')}
+                            {containerPartyName(c)}
                             {c.isHold && (
                               <span className="text-[9.5px] text-rose-400 block font-semibold truncate">
                                 ⚠ {c.holdReason?.split(':')[0]}
@@ -900,7 +891,7 @@ export const ContainerControlPage: React.FC = () => {
 
                           {/* Free Time Clock (Single Canonical Source: computeDnD -> dd_tariffs) */}
                           {(() => {
-                            const dd = dndByContainerId.get(c.id) || computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs: ddTariffs });
+                            const dd = dndByContainerId.get(c.id) || fleetRowDnD(c, shipments, ddTariffs, { sailings: sailings as any[] });
                             const isClosed = dd.isClosed;
                             const effectiveRisk = dd.riskLevel;
                             const badgeText = dd.badgeText;
@@ -2170,7 +2161,7 @@ export const ContainerControlPage: React.FC = () => {
                   {selectedContainerForLifecycle.containerNumber} ({selectedContainerForLifecycle.direction})
                 </h2>
                 <p className="text-xs text-[#A8A299]">
-                  {selectedContainerForLifecycle.shipperName} • {selectedContainerForLifecycle.cfsName}
+                  {containerPartyName(selectedContainerForLifecycle)} • {selectedContainerForLifecycle.cfsName}
                 </p>
               </div>
               <button
@@ -2190,7 +2181,7 @@ export const ContainerControlPage: React.FC = () => {
                 </span>
                 <p className="text-[11px] text-[#A8A299] mt-0.5 font-mono">
                   Current location: {selectedContainerForLifecycle.cfsLocation || '—'} • {(() => {
-                    const ddc = computeDnD(selectedContainerForLifecycle.shipmentId, { shipments, managedContainers: [selectedContainerForLifecycle], companyTariffs: ddTariffs });
+                    const ddc = dndByContainerId.get(selectedContainerForLifecycle.id) || fleetRowDnD(selectedContainerForLifecycle, shipments, ddTariffs, { sailings: sailings as any[] });
                     if (!ddc.clockStarted && !ddc.isClosed) return ddc.statusText;
                     if (!ddc.hasRate) return ddc.rateMissingMessage;
                     return ddc.clockStarted && !ddc.isClosed
@@ -2384,7 +2375,7 @@ export const ContainerControlPage: React.FC = () => {
       />
 
       {selectedContainerForWa && (() => {
-        const waDd = dndByContainerId.get(selectedContainerForWa.id) || computeDnD(selectedContainerForWa.shipmentId, { shipments, managedContainers: [selectedContainerForWa] });
+        const waDd = dndByContainerId.get(selectedContainerForWa.id) || fleetRowDnD(selectedContainerForWa, shipments, ddTariffs, { sailings: sailings as any[] });
         return (
           <WhatsAppPreviewModal
             isOpen={true}

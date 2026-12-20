@@ -1,8 +1,10 @@
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
 import { LifecycleStage } from '../data/container-control/types';
-import { computeDnD, yardStayDays, type CompanyDdTariff } from './ddTariffs';
-import { jobCarrierName, jobCarrierScac } from './trackingMilestones';
+import { computeDnD, yardStayDays, type CompanyDdTariff, type UnifiedDnDResult } from './ddTariffs';
+import { resolveJobCarrier } from './trackingMilestones';
+import { deriveBoxStage } from './containerStageSync';
+import { daysBetween, getToday } from './time';
 
 /**
  * Round 11c: the stage of a box comes from the job's own status and direction.
@@ -51,9 +53,47 @@ export function cfsLocationForJob(shp: Partial<Shipment>): string {
   return pick(s.cfsLocation, s.placeOfReceipt, s.polName);
 }
 
+const normBox = (v: unknown): string => String(v ?? '').replace(/\s+/g, '').toUpperCase();
+
+/** One name for the party of a row: the consignee for an import, the shipper for an export ("—" when there is none). */
+export function containerPartyName(c: Pick<ManagedContainer, 'direction' | 'shipperName' | 'consigneeName'>): string {
+  const isImport = String(c?.direction || '').toUpperCase() === 'IMPORT';
+  return (isImport ? (c?.consigneeName || c?.shipperName) : c?.shipperName) || '—';
+}
+
+export interface FleetOptions {
+  /** the day "today" is (tests pass it; the app leaves it out) */
+  today?: Date;
+  sailings?: any[];
+}
+
+/**
+ * The D&D result of ONE row, worked out the same way everywhere (table, Kanban, cards, lifecycle window, client view, Dashboard).
+ * The row's own box, its resolved carrier and the company's tariffs are used.
+ */
+export function fleetRowDnD(row: ManagedContainer, shipments: Shipment[], companyTariffs?: CompanyDdTariff[], opts: FleetOptions = {}): UnifiedDnDResult {
+  return computeDnD(row.shipmentId, {
+    shipments,
+    managedContainers: [row],
+    containerNumber: row.containerNumber,
+    companyTariffs,
+    sailings: opts.sailings,
+    today: opts.today,
+    lineOrScac: row.carrierScac || row.carrierName || undefined,
+  });
+}
+
+const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+
 /**
  * ONE place that builds the live container list (one entry per box on every active job) with its
- * free-time / demurrage risk. Container Control and the Dashboard both call this, so they always agree.
+ * free-time / demurrage risk. Container Control, the client view and the Dashboard all call this, so they always agree.
+ *
+ * Fix 7 (A1): a saved container record is matched to a job box by the box's id first, then by container number (spaces and case
+ * ignored) and NEVER by job alone, so a job's boxes never borrow each other's record. A box with no record keeps its own
+ * job-built row. Each container number appears once.
+ * Fix 7 (A2): the stage shown moves forward (never backwards) when an EIR or a job date says the box has gone further. Display
+ * only: the saved record is not rewritten.
  */
 export function buildActiveFleetContainers(
   activeShipments: Shipment[],
@@ -61,75 +101,127 @@ export function buildActiveFleetContainers(
   companyTariffs?: CompanyDdTariff[],
   mbls: any[] = [],
   hbls: any[] = [],
+  sailings: any[] = [],
+  opts: { today?: Date } = {},
 ): ManagedContainer[] {
-    return activeShipments.flatMap(shp =>
-      (shp.containers || []).map((cntr, idx) => {
-        const existing = managedContainers.find(
-          m =>
-            m.containerNumber.toUpperCase() === cntr.containerNumber.toUpperCase() ||
-            (m.shipmentId.toUpperCase() === shp.id.toUpperCase() && idx === 0)
-        );
-        const resolvedCarrierName = jobCarrierName(shp as any, mbls, hbls) || shp.carrierName;
-        const resolvedCarrierScac = jobCarrierScac(shp as any, mbls, hbls) || shp.carrierScac;
-        const dd = computeDnD(shp.id, {
-          shipments: [shp],
-          managedContainers: existing ? [existing] : undefined,
-          companyTariffs,
-        });
-        if (existing) {
-          return {
+  const today = opts.today ? new Date(opts.today.getFullYear(), opts.today.getMonth(), opts.today.getDate()) : getToday();
+  const claimed = new Set<string>(); // a saved record is merged into at most one row
+  const rows: Array<{ row: ManagedContainer; exact: boolean }> = [];
+  const usedIds = new Set<string>();
+
+  for (const shp of activeShipments) {
+    (shp.containers || []).forEach((cntr, idx) => {
+      const no = normBox(cntr.containerNumber);
+      const rowId = cntr.id || (no ? `${shp.id}-${cntr.containerNumber}` : `${shp.id}-box-${idx + 1}`);
+      const unclaimed = (m: ManagedContainer) => !claimed.has(m.id);
+      const existing =
+        managedContainers.find(m => m.id === rowId && unclaimed(m)) ||
+        (no ? managedContainers.find(m => normBox(m.containerNumber) === no && unclaimed(m)) : undefined);
+      if (existing) claimed.add(existing.id);
+
+      const carrier = resolveJobCarrier(shp as any, mbls, hbls, sailings);
+      const carrierName = carrier.name || shp.carrierName;
+      const carrierScac = carrier.scac || (/^[A-Za-z]{4}$/.test(String(shp.carrierScac || '').trim()) ? shp.carrierScac : '');
+
+      let base: ManagedContainer = existing
+        ? {
             ...existing,
             shipmentId: shp.id,
-            carrierName: resolvedCarrierName || existing.carrierName,
-            carrierScac: resolvedCarrierScac || existing.carrierScac,
-            freeTimeDays: dd.freeDays,
-            freeTimeEnd: dd.expiryDateISO,
-            demurragePerDayINR: dd.currentDailyRateINR,
-            freeTimeHoursRemaining: dd.hoursRemaining,
-            riskLevel: dd.riskLevel,
-            totalDemurrageAccruedINR: dd.accruedChargesINR,
+            containerNumber: cntr.containerNumber || existing.containerNumber,
+            carrierName: carrierName || existing.carrierName,
+            carrierScac: carrierScac || existing.carrierScac,
+          }
+        : {
+            id: rowId,
+            containerNumber: cntr.containerNumber,
+            shipmentId: shp.id,
+            shipperName: shp.shipperName,
+            consigneeName: shp.consigneeName,
+            carrierName,
+            carrierScac,
+            equipmentType: (cntr.equipmentType === "45'HC" ? "40'HC" : cntr.equipmentType) as ManagedContainer['equipmentType'],
+            cargoType: shp.isHazardous ? 'Hazardous / DG' : shp.isTempControlled ? 'Reefer' : 'General Cargo',
+            sealNumber: cntr.sealNumber || '—',
+            direction: shp.jobType === 'Import' ? 'Import' : 'Export',
+            currentStage: containerStageForJob(shp),
+            // B1: no invented stage history. A box that has never been moved in Container Control has no stage dates, so the
+            // D&D clock reads the job's own dates (arrival, gate-out, empty pick-up) and nothing else.
+            stageHistory: [],
+            daysAtStage: 1,
+            freeTimeDays: 0,
+            freeTimeStart: '',
+            freeTimeEnd: '',
+            freeTimeHoursRemaining: 0,
+            riskLevel: 'Safe',
+            demurragePerDayINR: 0,
+            detentionPerDayINR: 0,
+            totalDemurrageAccruedINR: 0,
+            cfsName: shp.cfsName || '',
+            cfsLocation: cfsLocationForJob(shp),
+            // B3: the yard stay starts at a real gate-in date; without one the box is not in a yard
+            cfsEntryDate: shp.cfsGateInDate || '',
+            cfsDays: shp.cfsGateInDate ? yardStayDays({ cfsEntryDate: shp.cfsGateInDate }) : 0,
+            cfsChargesAccruedINR: 0,
+            cfsChargesBreakdown: { groundRent: 0, handling: 0, documentation: 0, forklift: 0, weighment: 0, specialSurcharges: 0, subtotal: 0, gst18: 0, total: 0 },
+            publicTrackingToken: `cct-${cntr.containerNumber}`,
+            qrCodeUrl: '',
+            alertsSent: [],
+            grossWeightKg: cntr.grossWeight || shp.grossWeight || 0,
+            vgmWeightKg: cntr.vgmWeight || cntr.grossWeight || 0,
           };
-        }
-        return {
-          id: cntr.id || `${shp.id}-${cntr.containerNumber}`,
-          containerNumber: cntr.containerNumber,
-          shipmentId: shp.id,
-          shipperName: shp.shipperName,
-          consigneeName: shp.consigneeName,
-          carrierName: resolvedCarrierName,
-          carrierScac: resolvedCarrierScac,
-          equipmentType: (cntr.equipmentType === "45'HC" ? "40'HC" : cntr.equipmentType) as ManagedContainer['equipmentType'],
-          cargoType: shp.isHazardous ? 'Hazardous / DG' : shp.isTempControlled ? 'Reefer' : 'General Cargo',
-          sealNumber: cntr.sealNumber || '—',
-          direction: shp.jobType === 'Import' ? 'Import' : 'Export',
-          currentStage: containerStageForJob(shp),
-          // B1: no invented stage history. A box that has never been moved in Container Control has no stage dates, so the
-          // D&D clock reads the job's own dates (arrival, gate-out, empty pick-up) and nothing else.
-          stageHistory: [],
-          daysAtStage: 1,
-          freeTimeDays: dd.freeDays,
-          freeTimeStart: dd.clockStarted ? dd.startDateFormatted : '',
-          freeTimeEnd: dd.expiryDateISO,
-          freeTimeHoursRemaining: dd.hoursRemaining,
-          riskLevel: dd.riskLevel,
-          demurragePerDayINR: dd.currentDailyRateINR,
-          detentionPerDayINR: dd.currentDailyRateINR,
-          totalDemurrageAccruedINR: dd.accruedChargesINR,
-          cfsName: shp.cfsName || '',
-          cfsLocation: cfsLocationForJob(shp),
-          // B3: the yard stay starts at a real gate-in date; without one the box is not in a yard
-          cfsEntryDate: shp.cfsGateInDate || '',
-          cfsDays: shp.cfsGateInDate ? yardStayDays({ cfsEntryDate: shp.cfsGateInDate }) : 0,
-          cfsChargesAccruedINR: 0,
-          cfsChargesBreakdown: { groundRent: 0, handling: 0, documentation: 0, forklift: 0, weighment: 0, specialSurcharges: 0, subtotal: 0, gst18: 0, total: 0 },
-          publicTrackingToken: `cct-${cntr.containerNumber}`,
-          qrCodeUrl: '',
-          alertsSent: [],
-          grossWeightKg: cntr.grossWeight || shp.grossWeight || 0,
-          vgmWeightKg: cntr.vgmWeight || cntr.grossWeight || 0,
+
+      // A2 / C3: show the stage the records say (never backwards). The extra history line is marked `derived` and is never saved.
+      const shown = deriveBoxStage(base, shp as any, today);
+      if (shown.changed) {
+        base = {
+          ...base,
+          currentStage: shown.stage,
+          daysAtStage: shown.date ? Math.max(0, daysBetween(shown.date, today)) : base.daysAtStage,
+          stageHistory: [
+            ...(base.stageHistory || []),
+            { stage: shown.stage, timestamp: shown.date ? `${isoDay(shown.date)} 00:00` : '', location: base.cfsName || '', updatedBy: 'Shown from records', notes: shown.note, derived: true },
+          ],
         };
-      })
-    );
+      }
+
+      const dd = computeDnD(shp.id, {
+        shipments: [shp],
+        managedContainers: [base],
+        containerNumber: base.containerNumber,
+        companyTariffs,
+        sailings,
+        today,
+        lineOrScac: base.carrierScac || base.carrierName || undefined,
+      });
+      const row: ManagedContainer = {
+        ...base,
+        freeTimeDays: dd.freeDays,
+        freeTimeStart: existing ? base.freeTimeStart : (dd.clockStarted ? dd.startDateFormatted : ''),
+        freeTimeEnd: dd.expiryDateISO,
+        demurragePerDayINR: dd.currentDailyRateINR,
+        detentionPerDayINR: existing ? base.detentionPerDayINR : dd.currentDailyRateINR,
+        freeTimeHoursRemaining: dd.hoursRemaining,
+        riskLevel: dd.riskLevel,
+        totalDemurrageAccruedINR: dd.accruedChargesINR,
+      };
+      if (usedIds.has(row.id)) row.id = `${row.id}#${shp.id}-${idx + 1}`;
+      usedIds.add(row.id);
+      const exact = Boolean(existing && normBox(existing.shipmentId) === normBox(shp.id));
+      rows.push({ row, exact });
+    });
+  }
+
+  // each container number appears once; when two jobs list the same box, the row backed by its own saved record wins
+  const out: Array<{ row: ManagedContainer; exact: boolean }> = [];
+  const slot = new Map<string, number>();
+  for (const r of rows) {
+    const key = normBox(r.row.containerNumber);
+    if (!key) { out.push(r); continue; }
+    const at = slot.get(key);
+    if (at === undefined) { slot.set(key, out.length); out.push(r); }
+    else if (!out[at].exact && r.exact) out[at] = r;
+  }
+  return out.map(r => r.row);
 }
 
 export interface ContainerRiskCounts {
@@ -146,10 +238,10 @@ export interface ContainerRiskCounts {
  * ONE rule for "Urgent" and "Overdue" containers, used by the Dashboard and by Container Control.
  * The risk of each box is worked out the same way on both screens (computeDnD).
  */
-export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[]): ContainerRiskCounts {
+export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[], opts: FleetOptions = {}): ContainerRiskCounts {
   const counts: ContainerRiskCounts = { total: fleet.length, safe: 0, watch: 0, urgent: 0, overdue: 0 };
   for (const c of fleet) {
-    const level = computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs }).riskLevel || c.riskLevel;
+    const level = fleetRowDnD(c, shipments, companyTariffs, opts).riskLevel || c.riskLevel;
     if (level === 'Overdue') counts.overdue++;
     else if (level === 'Critical') counts.urgent++;
     else if (level === 'Watch') counts.watch++;
@@ -159,14 +251,50 @@ export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipmen
 }
 
 /** Money already accruing (demurrage/detention) on boxes that are Critical or Overdue. 0 when there are none. */
-export function sumContainerExposureINR(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[]): number {
+export function sumContainerExposureINR(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[], opts: FleetOptions = {}): number {
   let total = 0;
   for (const c of fleet) {
-    const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs });
+    const dd = fleetRowDnD(c, shipments, companyTariffs, opts);
     const level = dd.riskLevel || c.riskLevel;
     if (level === 'Overdue' || level === 'Critical') total += Number(dd.accruedChargesINR || 0);
   }
   return total;
+}
+
+export interface FleetRiskSummary {
+  total: number;
+  imports: number;
+  exports: number;
+  safe: number;
+  watch: number;
+  critical: number;
+  overdue: number;
+  /** the "Free-time expiry alert" card: boxes with less than 72 h left (Watch + Critical) */
+  expiryAlert: number;
+  /** the "Demurrage penal risk" card: the charge of every row added up */
+  exposureINR: number;
+  /** every row's own D&D result, by row id, so the table shows exactly what the cards added up */
+  byRowId: Map<string, UnifiedDnDResult>;
+}
+
+/**
+ * Fix 7 (B5): the top cards add up EXACTLY the rows of the fleet (each box counted once). The page shows the same per-row results.
+ */
+export function summarizeFleetRisk(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[], opts: FleetOptions = {}): FleetRiskSummary {
+  const out: FleetRiskSummary = { total: fleet.length, imports: 0, exports: 0, safe: 0, watch: 0, critical: 0, overdue: 0, expiryAlert: 0, exposureINR: 0, byRowId: new Map() };
+  for (const c of fleet) {
+    const dd = fleetRowDnD(c, shipments, companyTariffs, opts);
+    out.byRowId.set(c.id, dd);
+    if (String(c.direction).toUpperCase() === 'IMPORT') out.imports++; else out.exports++;
+    const level = dd.riskLevel || c.riskLevel;
+    if (level === 'Overdue') out.overdue++;
+    else if (level === 'Critical') out.critical++;
+    else if (level === 'Watch') out.watch++;
+    else out.safe++;
+    out.exposureINR += Number(dd.accruedChargesINR || 0);
+  }
+  out.expiryAlert = out.watch + out.critical;
+  return out;
 }
 
 export interface CfsDwellRow { cfsName: string; boxes: number; avgDays: number; maxDays: number }

@@ -4,8 +4,8 @@ import { useApp } from '../../context/AppContext';
 import { ManagedContainer } from '../../data/container-control';
 import { formatDateStandard } from '../../utils/systemClock';
 import { addDays, getToday } from '../../lib/time';
-import { computeDnD, yardStayDays, yardStayText } from '../../lib/ddTariffs';
-import { buildActiveFleetContainers } from '../../lib/containerFleet';
+import { yardStayDays, yardStayText } from '../../lib/ddTariffs';
+import { buildActiveFleetContainers, fleetRowDnD } from '../../lib/containerFleet';
 import { formatStageTimestampDisplay } from '../../lib/containerStageSync';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName, jobCarrierScac } from '../../lib/trackingMilestones';
@@ -41,7 +41,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   // (the same job lookup the job tracking page uses), so a box that was never moved is found too.
   const wanted = containerNumber.trim().toUpperCase();
   const container: ManagedContainer | undefined = wanted
-    ? (buildActiveFleetContainers(shipments.filter(s => !(s as any).deleted_at), managedContainers, ddTariffs, mbls as any[], hbls as any[]).find(c => c.containerNumber.toUpperCase() === wanted) ||
+    ? (buildActiveFleetContainers(shipments.filter(s => !(s as any).deleted_at), managedContainers, ddTariffs, mbls as any[], hbls as any[], sailings as any[]).find(c => c.containerNumber.toUpperCase() === wanted) ||
        managedContainers.find(c => c.containerNumber.toUpperCase() === wanted))
     : undefined;
   const { trackingOf } = useJobTracking();
@@ -51,7 +51,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
     ? (jobCarrierName(jobOfBox, mbls as any[], hbls as any[], sailings as any[]) || container?.carrierName)
     : container?.carrierName;
   const resolvedCarrierScac = jobOfBox
-    ? (jobCarrierScac(jobOfBox, mbls as any[], hbls as any[]) || container?.carrierScac)
+    ? (jobCarrierScac(jobOfBox, mbls as any[], hbls as any[], sailings as any[]) || container?.carrierScac)
     : container?.carrierScac;
 
   const shareUrl = window.location.href;
@@ -138,7 +138,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
 
         {/* Status Highlight Banner (Single Canonical Source: computeDnD) */}
         {(() => {
-          const dd = computeDnD(container.shipmentId, { shipments, managedContainers: [container], companyTariffs: ddTariffs });
+          const dd = fleetRowDnD(container, shipments, ddTariffs, { sailings: sailings as any[] });
           const effectiveLevel = dd.riskLevel;
           return (
         <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md ${
