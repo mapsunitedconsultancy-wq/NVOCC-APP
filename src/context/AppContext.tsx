@@ -53,7 +53,7 @@ import {
   getSystemDate,
   parseStandardDate
 } from '../utils/systemClock';
-import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
+import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
 import { mirrorCreditNoteFields, normalizeCreditNotes } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
@@ -1907,7 +1907,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const freshSeed = MOCK_MANAGED_CONTAINERS.find(m => m.id === c.id || m.containerNumber === c.containerNumber);
             if (freshSeed) return freshSeed;
           }
-          const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c] });
+          const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c], containerNumber: c.containerNumber });
           return {
             ...c,
             freeTimeDays: dd.freeDays,
@@ -4507,7 +4507,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!target) return;
     setDdTariffs(prev => prev.filter(t => t.id !== id));
     addAuditLog('Removed D&D Tariff', 'Container Control', id, `${currentUser.name} removed the ${target.direction} D&D tariff for ${target.line} at ${target.port} (${target.size}').`);
-    showToast('success', 'Tariff Removed', 'The built-in default is used again for that line and port.');
+    showToast('success', 'Tariff Removed', tariffAfterRemoveText(target, ddTariffs.filter(t => t.id !== id)));
   };
 
   /** D1: rename a custom role and/or change its permissions. The role id (and so who holds it) never changes. */

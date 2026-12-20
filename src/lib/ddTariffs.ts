@@ -323,6 +323,34 @@ export function resolveDdTariff(params: {
   return builtInTariffAsResolved(lookupDdTariff(params.lineOrScac, params.portCode, params.equipmentType));
 }
 
+/**
+ * Fix 7 (B6): the built-in defaults that fit a line + port this company really ships on. A default for a line or port the company
+ * does not use is never offered (no sample rates for any company).
+ */
+export function defaultTariffsForPairs(pairs: { line?: string; port?: string }[]): DdTariffRow[] {
+  const wanted = new Set(pairs.map(p => `${normalizeScac(p.line)}|${String(p.port || '').trim().toUpperCase()}`));
+  return DD_TARIFFS.filter(t => wanted.has(`${t.line}|${t.port}`));
+}
+
+/** Fix 7 (B6): the calculator and rate screen name the direction the same way everywhere. */
+export function ddDirectionLabel(direction?: string): 'Import demurrage' | 'Import detention' | 'Export detention' {
+  const d = String(direction || '');
+  if (d === 'Import Detention') return 'Import detention';
+  if (d === 'Export Detention' || d === 'Export') return 'Export detention';
+  return 'Import demurrage';
+}
+
+/** Fix 7 (B6): what applies to that line and port once a company tariff is removed. */
+export function tariffAfterRemoveText(removed: CompanyDdTariff, remaining: CompanyDdTariff[]): string {
+  const now = resolveDdTariff({
+    lineOrScac: removed.line, portCode: removed.port, equipmentType: removed.size === '20' ? "20'GP" : "40'HC",
+    direction: removed.direction, companyTariffs: remaining,
+  });
+  if (now.source === 'company') return 'Another tariff of yours for that line and port still applies.';
+  if (now.source === 'default') return `The built-in default for that line and port is used (${now.freeDays} free days).`;
+  return NO_DD_RATE_MESSAGE;
+}
+
 /** Charge for `chargeableDays` days past free time, summed band by band, in the tariff's own currency. */
 export function chargeForDays(slabs: CompanyDdSlab[], chargeableDays: number): number {
   let total = 0;

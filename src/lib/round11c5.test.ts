@@ -712,7 +712,7 @@ test('Item 4: Slab charges, stop at gate-out / empty return, status thresholds, 
   assert.equal(thr('08-Dec-2026'), 'Overdue');  // -1d
 
   const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');
-  assert.ok(ccSrc.includes('totalDemurrageExposureINR } = useMemo'));
+  assert.ok(ccSrc.includes('exposureINR: totalDemurrageExposureINR } = fleetSummary')); // Fix 7 (B5): the cards come from the one summary of the rows
 });
 
 test('Item 6, 7, 8 & 9: Job ahead label, clean client view, arrival notice free days/vessel, stage order, Escape, carrier ONE & deleted-job exclusion', async () => {

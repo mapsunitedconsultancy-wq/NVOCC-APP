@@ -201,3 +201,244 @@ test('A5: one helper names the party of a row: consignee for imports, shipper fo
   assert.ok(src.includes('containerPartyName(selectedContainerForLifecycle)'));
   assert.ok(src.includes('containerPartyName(c)'));
 });
+
+// ───────────────────────────── PART B ─────────────────────────────
+
+const dnd = (job: any, over: Record<string, any> = {}) =>
+  dd.computeDnD(job.id, { shipments: [job], today: TODAY, ...over });
+const hlJob = (over: Record<string, any> = {}) => importJob({
+  id: 'MT-263475', carrierName: 'Hapag-Lloyd', carrierScac: 'HLCU', eta: '2026-12-18', containers: [box('HLXU4410279')], ...over,
+});
+const doReceivedBox = (over: Record<string, any> = {}) => managed('HLXU4410279', {
+  shipmentId: 'MT-263475', currentStage: 'DO RECEIVED',
+  stageHistory: [{ stage: 'DO RECEIVED', timestamp: '2026-12-16 09:00', location: '', updatedBy: 'Ops' }], ...over,
+});
+const company = (over: Record<string, any> = {}) => ({
+  id: 'c1', line: 'MEDU', port: 'INMUN', size: '40', direction: 'Import Demurrage', freeDays: 3, currency: 'INR',
+  slabs: [{ fromDay: 1, toDay: 7, ratePerDay: 2000 }, { fromDay: 8, toDay: null, ratePerDay: 4000 }], ...over,
+});
+
+test('B1: only a DO RECEIVED date gives "Arrived" with no date and a clock that waits for the arrival date', () => {
+  const job = hlJob();
+  const rec = doReceivedBox();
+  const t = tm.buildJobTracking(job as any, { today: TODAY, containers: [rec as any] });
+  const arrived = t.milestones.find(m => m.key === 'arrived');
+  assert.ok(arrived, 'the tracker still says the box has arrived');
+  assert.equal(arrived!.date, '', 'but not on a date borrowed from DO RECEIVED');
+  assert.equal(tm.realArrivalDate(job as any, [rec as any]), null);
+  const clock = dd.resolveDdClockStart(job as any, rec as any, true, TODAY);
+  assert.equal(clock.start, null);
+  const r = dnd(job, { managedContainers: [rec] });
+  assert.equal(r.clockStarted, false);
+  assert.equal(r.statusText, 'Clock not started - waiting for arrival date');
+});
+
+test('B1: an ETA alone never starts demurrage (fix 6 kept)', () => {
+  const r = dnd(hlJob({ eta: '2026-12-10' }), { managedContainers: [doReceivedBox()] });
+  assert.equal(r.clockStarted, false);
+});
+
+test('B1: an ARRIVED date 3 days ago is the date the tracker shows and the day the clock starts', () => {
+  const job = hlJob();
+  const rec = doReceivedBox({
+    currentStage: 'ARRIVED',
+    stageHistory: [{ stage: 'ARRIVED', timestamp: '2026-12-13 08:00', location: '', updatedBy: 'Ops' }],
+  });
+  const t = tm.buildJobTracking(job as any, { today: TODAY, containers: [rec as any] });
+  assert.equal(t.milestones.find(m => m.key === 'arrived')!.date, '13-Dec-2026');
+  const r = dnd(job, { managedContainers: [rec], containerNumber: 'HLXU4410279', companyTariffs: [company({ line: 'HLCU' })] });
+  assert.equal(r.startDateFormatted, '13-Dec-2026');
+  assert.equal(r.daysUsed, 3);
+});
+
+test('B1: the real arrival is the job actual arrival, discharge, an ARRIVED / DISCHARGED stage, an arrival event or the sailing ATA, and nothing else', () => {
+  const day = (d: Date | null) => (d ? `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}` : null);
+  assert.equal(day(tm.realArrivalDate(hlJob({ actualArrival: '2026-12-11' }) as any, [])), '2026-12-11');
+  assert.equal(day(tm.realArrivalDate(hlJob({ dischargeDate: '2026-12-12' }) as any, [])), '2026-12-12');
+  const discharged = doReceivedBox({ currentStage: 'DISCHARGED', stageHistory: [{ stage: 'DISCHARGED', timestamp: '2026-12-14 10:00' }] });
+  assert.equal(day(tm.realArrivalDate(hlJob() as any, [discharged as any])), '2026-12-14');
+  assert.equal(day(tm.realArrivalDate(hlJob({ events: [{ id: 'e', title: 'Vessel arrived at Mundra', timestamp: '2026-12-09' }] }) as any, [])), '2026-12-9');
+  assert.equal(day(tm.realArrivalDate(hlJob({ events: [{ id: 'e', title: 'Arrival notice sent (ETA)', timestamp: '2026-12-09' }] }) as any, [])), null, 'an arrival notice is not an arrival');
+  for (const later of ['AT CFS', 'DO RECEIVED', 'GATED OUT', 'DELIVERED']) {
+    const b = doReceivedBox({ currentStage: later, stageHistory: [{ stage: later, timestamp: '2026-12-15 10:00' }], eirLog: [{ eirNumber: 'E', date: '2026-12-15', direction: 'IN' }] });
+    assert.equal(tm.realArrivalDate(hlJob() as any, [b as any]), null, `${later} (or an EIR) is never an arrival date`);
+  }
+  const sailings = [{ id: 's1', vesselName: 'BUDAPEST EXPRESS', voyageNo: '12W', ata: '2026-12-08' }];
+  const sailingJob = hlJob({ vesselName: 'BUDAPEST EXPRESS', voyageNo: '12W' });
+  const sail = tm.findJobSailing(sailingJob as any, sailings as any[]);
+  assert.equal(day(tm.realArrivalDate(sailingJob as any, [], { sailing: sail })), '2026-12-8');
+});
+
+test('B1: the client view marks ARRIVED / DISCHARGED "Passed · no date" when no real arrival date exists, and the tracker shows no date', () => {
+  const view = read('../components/container-control/PublicContainerTrackingView.tsx');
+  assert.match(view, /Passed · no date/);
+  assert.match(view, /realArrivalDate\(/);
+  const trackerPage = read('../pages/tracking/PublicTrackingPage.tsx');
+  assert.match(trackerPage, /m\.key === 'arrived' \? '—'/);
+});
+
+test('B2: free days typed on the booking beat the company rate; without them the company rate is used', () => {
+  const rec = doReceivedBox({
+    currentStage: 'ARRIVED',
+    stageHistory: [{ stage: 'ARRIVED', timestamp: '2026-12-13 08:00' }],
+  });
+  const tariffs = [company({ line: 'HLCU' })];
+  const typed = dnd(hlJob({ freeDaysQty: 10 }), { managedContainers: [rec], containerNumber: 'HLXU4410279', companyTariffs: tariffs });
+  assert.equal(typed.freeDays, 10);
+  assert.equal(typed.freeDaysText, 'Free days: 10 (from booking)');
+  const none = dnd(hlJob(), { managedContainers: [rec], containerNumber: 'HLXU4410279', companyTariffs: tariffs });
+  assert.equal(none.freeDays, 3);
+  assert.equal(none.freeDaysText, 'Free days: 3 (company rate Hapag-Lloyd / Mundra)');
+});
+
+test('B2: free days typed on the container win, and a job-box value that is only the copied built-in default does not beat the company rate', () => {
+  const rec = doReceivedBox({ currentStage: 'ARRIVED', stageHistory: [{ stage: 'ARRIVED', timestamp: '2026-12-13 08:00' }] });
+  const tariffs = [company({ line: 'MEDU', freeDays: 3 })];
+  const job = importJob({ id: 'J-MSC', carrierName: 'MSC', carrierScac: 'MSCU', containers: [box('MSCU1111111')] });
+  const mrec = managed('MSCU1111111', { shipmentId: 'J-MSC', currentStage: 'ARRIVED', stageHistory: [{ stage: 'ARRIVED', timestamp: '2026-12-13 08:00' }] });
+  void rec;
+  const manual = dnd(job, { managedContainers: [{ ...mrec, freeTimeDays: 12, freeTimeDaysManual: true }], containerNumber: 'MSCU1111111', companyTariffs: tariffs });
+  assert.equal(manual.freeDays, 12);
+  assert.equal(manual.freeDaysText, 'Free days: 12 (from container)');
+  const auto = dnd(job, { managedContainers: [mrec], containerNumber: 'MSCU1111111', companyTariffs: tariffs });
+  assert.equal(auto.freeDays, 3);
+  assert.match(auto.freeDaysText, /^Free days: 3 \(company rate MSC \/ Mundra\)$/);
+  // a value typed on a job box that is NOT the built-in default for its line/port is typed, and wins
+  const typedBox = importJob({ id: 'J-MSC', carrierName: 'MSC', carrierScac: 'MSCU', containers: [{ ...box('MSCU1111111'), freeTimeDays: 9 }] });
+  const typed = dnd(typedBox, { managedContainers: [mrec], containerNumber: 'MSCU1111111', companyTariffs: tariffs });
+  assert.equal(typed.freeDays, 9);
+});
+
+test('B2: the rates screen says typed free days win, and the lifecycle window shows the source of the free days', () => {
+  const mgr = read('../components/container-control/DdTariffManager.tsx');
+  assert.match(mgr, /Free days typed on a booking or container win; otherwise these rates are used\./);
+  assert.doesNotMatch(mgr, /Used first by the calculator and by every container/);
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.match(page, /ddf\.freeDaysText/);
+  const job = read('../pages/shipments/ShipmentDetailPage.tsx');
+  assert.doesNotMatch(job, /freeDaysOverride: shipment\.freeDaysQty/);
+});
+
+test('B3: 7 free days, started 10 days ago, ₹2,000/day = 3 days over = ₹6,000; days remaining is free days minus days used', () => {
+  const tariff = [company({ line: 'HLCU', freeDays: 7, slabs: [{ fromDay: 1, toDay: 7, ratePerDay: 2000 }, { fromDay: 8, toDay: null, ratePerDay: 4000 }] })];
+  const r = dnd(hlJob({ actualArrival: '06-Dec-2026' }), { companyTariffs: tariff });
+  assert.equal(r.daysUsed, 10);
+  assert.equal(r.chargeableDays, 3);
+  assert.equal(r.accruedChargesINR, 6000);
+  assert.equal(r.daysRemaining, -3);
+  const within = dnd(hlJob({ actualArrival: '12-Dec-2026' }), { companyTariffs: tariff });
+  assert.equal(within.daysRemaining, 3);
+  assert.equal(within.accruedChargesINR, 0, 'nothing is charged inside free time');
+});
+
+test('B3: a stopped clock says when it stopped, keeps its final days and charge, and does not grow the next day', () => {
+  const tariff = [company({ line: 'HLCU', freeDays: 7, slabs: [{ fromDay: 1, toDay: null, ratePerDay: 2000 }] })];
+  const gated = doReceivedBox({
+    currentStage: 'GATED OUT',
+    stageHistory: [
+      { stage: 'ARRIVED', timestamp: '2026-12-01 08:00' },
+      { stage: 'GATED OUT', timestamp: '2026-12-10 08:00' },
+    ],
+  });
+  const job = hlJob({ actualArrival: '01-Dec-2026', gateOutDate: '2026-12-10' });
+  const today = dd.computeDnD(job.id, { shipments: [job] as any, managedContainers: [gated as any], containerNumber: 'HLXU4410279', companyTariffs: tariff as any, today: TODAY, direction: 'Import Demurrage' });
+  const tomorrow = dd.computeDnD(job.id, { shipments: [job] as any, managedContainers: [gated as any], containerNumber: 'HLXU4410279', companyTariffs: tariff as any, today: new Date(2026, 11, 17), direction: 'Import Demurrage' });
+  assert.equal(today.daysUsed, 9);
+  assert.equal(today.accruedChargesINR, 4000);
+  assert.equal(today.statusText, 'Clock stopped on 10-Dec-2026');
+  assert.equal(tomorrow.daysUsed, today.daysUsed);
+  assert.equal(tomorrow.accruedChargesINR, today.accruedChargesINR);
+  assert.equal(tomorrow.statusText, 'Clock stopped on 10-Dec-2026');
+});
+
+test('B3: demurrage stops at gate-out and detention stops at empty return', () => {
+  const tariffs = [
+    company({ id: 'd1', line: 'HLCU', freeDays: 7, direction: 'Import Demurrage', slabs: [{ fromDay: 1, toDay: null, ratePerDay: 2000 }] }),
+    company({ id: 'd2', line: 'HLCU', freeDays: 4, direction: 'Import Detention', slabs: [{ fromDay: 1, toDay: null, ratePerDay: 1000 }] }),
+  ];
+  const returned = doReceivedBox({
+    currentStage: 'EMPTY RETURNED',
+    stageHistory: [
+      { stage: 'ARRIVED', timestamp: '2026-12-01 08:00' },
+      { stage: 'GATED OUT', timestamp: '2026-12-10 08:00' },
+      { stage: 'EMPTY RETURNED', timestamp: '2026-12-15 08:00' },
+    ],
+  });
+  const job = hlJob({ actualArrival: '01-Dec-2026', gateOutDate: '2026-12-10' });
+  const r = dd.computeDnD(job.id, { shipments: [job] as any, managedContainers: [returned as any], containerNumber: 'HLXU4410279', companyTariffs: tariffs as any, today: new Date(2026, 11, 25) });
+  assert.equal(r.demurrageSummary?.stoppedAtGateOut, true);
+  assert.equal(r.demurrageSummary?.daysUsed, 9, 'demurrage ran 01-Dec to the gate-out on 10-Dec');
+  assert.equal(r.clockKind, 'Detention');
+  assert.equal(r.daysUsed, 5, 'detention ran 10-Dec to the empty return on 15-Dec, even looked at on 25-Dec');
+  assert.equal(r.statusText, 'Clock stopped on 15-Dec-2026');
+});
+
+test('B3: status from the days left: SAFE over 72 h, WATCH 24 to 72 h, CRITICAL under 24 h, OVERDUE past free time', () => {
+  const tariff = [company({ line: 'HLCU', freeDays: 7 })];
+  const level = (arrival: string) => dnd(hlJob({ actualArrival: arrival }), { companyTariffs: tariff }).riskLevel;
+  assert.equal(level('13-Dec-2026'), 'Safe');
+  assert.equal(level('12-Dec-2026'), 'Watch');
+  assert.equal(level('10-Dec-2026'), 'Watch');
+  assert.equal(level('09-Dec-2026'), 'Critical');
+  assert.equal(level('08-Dec-2026'), 'Overdue');
+});
+
+test('B4: Container Control has ONE page timer that ticks every minute and is cleared when the page closes', () => {
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.equal((page.match(/setInterval\(/g) || []).length, 1, 'one timer for the page, not one per row');
+  assert.match(page, /setInterval\(\(\) => setClockTick\(n => n \+ 1\), 60_000\)/);
+  assert.match(page, /clearInterval\(timer\)/);
+  assert.match(page, /clockTick\]/, 'the rows and the cards work out the clock again on every tick');
+});
+
+test('B5: the Free-time expiry card and the Penal risk card add up exactly the rows shown', () => {
+  const tariff = [company({ line: 'MEDU', freeDays: 7, slabs: [{ fromDay: 1, toDay: null, ratePerDay: 2000 }] })];
+  const j = (id: string, arrival: string, no: string) => importJob({ id, carrierName: 'MSC', carrierScac: 'MSCU', actualArrival: arrival, containers: [box(no)] });
+  const jobs = [j('J1', '13-Dec-2026', 'AAAU1111111'), j('J2', '10-Dec-2026', 'BBBU2222222'), j('J3', '09-Dec-2026', 'CCCU3333333'), j('J4', '05-Dec-2026', 'DDDU4444444')];
+  const rows = fleetOf(jobs, [], { tariffs: tariff });
+  assert.equal(rows.length, 4);
+  const s = fleetLib.summarizeFleetRisk(rows, jobs as any, tariff as any, { today: TODAY });
+  const per = rows.map(r => fleetLib.fleetRowDnD(r, jobs as any, tariff as any, { today: TODAY }));
+  assert.equal(s.exposureINR, per.reduce((a, d) => a + d.accruedChargesINR, 0));
+  assert.equal(s.expiryAlert, per.filter(d => d.riskLevel === 'Watch' || d.riskLevel === 'Critical').length);
+  assert.equal(s.safe + s.watch + s.critical + s.overdue, s.total);
+  assert.ok(s.exposureINR > 0 && s.overdue >= 1);
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.match(page, /const dndByContainerId = fleetSummary\.byRowId/);
+  assert.doesNotMatch(page, /10 carriers/);
+});
+
+test('B6: the calculator names the result by direction, offers only the company rates and defaults for lines and ports it ships on, and says what applies after Remove', () => {
+  assert.equal(dd.ddDirectionLabel('Import Demurrage'), 'Import demurrage');
+  assert.equal(dd.ddDirectionLabel('Import Detention'), 'Import detention');
+  assert.equal(dd.ddDirectionLabel('Export Detention'), 'Export detention');
+  // a default is offered only for a line + port the company has a job for
+  assert.deepEqual(dd.defaultTariffsForPairs([{ line: 'HLCU', port: 'INMUN' }]), []);
+  assert.deepEqual(dd.defaultTariffsForPairs([]), []);
+  assert.ok(dd.defaultTariffsForPairs([{ line: 'MAEU', port: 'DEHAM' }]).length > 0);
+  // after Remove: the line/port default if one exists, else the no-rate line
+  const own = company({ line: 'MAEU', port: 'DEHAM', size: '40' });
+  assert.match(dd.tariffAfterRemoveText(own as any, []), /built-in default/);
+  assert.equal(dd.tariffAfterRemoveText(company({ line: 'HLCU', port: 'INMUN' }) as any, []), 'No D&D rate set - add one in D&D rates');
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.doesNotMatch(page, /DD_TARIFFS\.map/);
+  assert.match(page, /ddDirectionLabel\(activeDndOption\?\.direction\)/);
+  assert.match(page, /const dndEquipEffective/);
+  // the free days box opens on the chosen tariff's own free days, never 0 for a size mismatch
+  const mgr = read('../components/container-control/DdTariffManager.tsx');
+  assert.match(mgr, /tariffAfterRemoveText\(confirmRemove/);
+  assert.doesNotMatch(mgr, /The built-in default is used again for that line and port/);
+  const calc = dd.computeDnD('TARIFF-PREVIEW', { lineOrScac: 'HLCU', portCode: 'INMUN', equipmentType: "20'GP", direction: 'Import Demurrage', totalDaysOverride: 12, companyTariffs: [company({ line: 'HLCU', size: '20', freeDays: 5 })] as any });
+  assert.equal(calc.freeDays, 5);
+});
+
+test('B7: the client view says "Free time: to be confirmed" where it had the admin no-rate line; admin screens keep theirs', () => {
+  const view = read('../components/container-control/PublicContainerTrackingView.tsx');
+  assert.match(view, /Free time: to be confirmed/);
+  assert.doesNotMatch(view, /rateMissingMessage/);
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.match(page, /dd\.rateMissingMessage/);
+  const r = dnd(hlJob({ actualArrival: '13-Dec-2026' }), { companyTariffs: [] });
+  assert.equal(r.hasRate, false);
+  assert.equal(r.rateMissingMessage, 'No D&D rate set - add one in D&D rates');
+});

@@ -8,7 +8,10 @@ import { yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { buildActiveFleetContainers, fleetRowDnD } from '../../lib/containerFleet';
 import { formatStageTimestampDisplay } from '../../lib/containerStageSync';
 import { useJobTracking } from '../../lib/useJobTracking';
-import { jobCarrierName, jobCarrierScac } from '../../lib/trackingMilestones';
+import { jobCarrierName, jobCarrierScac, realArrivalDate, findJobSailing } from '../../lib/trackingMilestones';
+
+// B7: customers never see the admin line "No D&D rate set - add one in D&D rates"
+const FREE_TIME_TO_BE_CONFIRMED = 'Free time: to be confirmed';
 import {
   Boxes,
   Clock,
@@ -87,6 +90,10 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   const exportStages = ['BOOKING', 'EMPTY PICKED UP', 'STUFFING', 'IN TRANSIT', 'GATE-IN', 'LEO/LOADED', 'BILLED'];
   const stages = isImport ? importStages : exportStages;
   const currentStageIndex = stages.indexOf(container.currentStage);
+  // B1: ARRIVED / DISCHARGED are passed but undated unless the box (or its job / sailing) has a real arrival date
+  const hasRealArrival = isImport && Boolean(
+    jobOfBox && realArrivalDate(jobOfBox as any, [container as any], { sailing: findJobSailing(jobOfBox as any, sailings as any[]), boxFirst: (jobOfBox.containers || []).length > 1 })
+  );
 
   return (
     <div className="min-h-screen bg-[#0A1628] text-[#F4EFE6] p-3 sm:p-6 lg:p-8 flex flex-col items-center justify-start">
@@ -162,7 +169,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                 {!dd.clockStarted && !dd.isClosed
                   ? dd.statusText
                   : !dd.hasRate
-                  ? dd.rateMissingMessage
+                  ? FREE_TIME_TO_BE_CONFIRMED
                   : effectiveLevel === 'Overdue'
                   ? `${dd.displayText} — ₹${dd.accruedChargesINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
                   : dd.isClosed
@@ -171,7 +178,9 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
               </span>
               <p className="text-xs opacity-75 mt-0.5">
                 {!dd.hasRate
-                  ? dd.rateMissingMessage
+                  ? FREE_TIME_TO_BE_CONFIRMED
+                  : dd.clockStarted && dd.isClosed
+                  ? `${dd.daysUsed} day${dd.daysUsed === 1 ? '' : 's'} used • Final charge: ₹${dd.accruedChargesINR.toLocaleString('en-IN')}`
                   : dd.clockStarted
                   ? `Free time expiry: ${dd.expiryDateFormatted} • Daily tariff if delayed: ₹${dd.currentDailyRateINR.toLocaleString('en-IN')}/day`
                   : `${dd.freeDays} free days; clock starts on actual ${dd.clockEvent}.`}
@@ -227,7 +236,11 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                         <span className="uppercase">{stg}</span>
                       </div>
                       <span className={`text-[8.5px] font-mono ${isCurrent ? 'text-[#0A1628] font-semibold' : 'opacity-70'}`}>
-                        {isCurrent ? (container.daysAtStage === 0 ? 'Today' : `${container.daysAtStage}d here`) : isPassed ? 'Complete' : 'Pending'}
+                        {isCurrent
+                          ? (container.daysAtStage === 0 ? 'Today' : `${container.daysAtStage}d here`)
+                          : isPassed
+                          ? ((stg === 'ARRIVED' || stg === 'DISCHARGED') && isImport && !hasRealArrival ? 'Passed · no date' : 'Complete')
+                          : 'Pending'}
                       </span>
                     </div>
                   </div>
