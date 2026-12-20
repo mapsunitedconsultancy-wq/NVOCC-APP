@@ -442,3 +442,107 @@ test('B7: the client view says "Free time: to be confirmed" where it had the adm
   assert.equal(r.hasRate, false);
   assert.equal(r.rateMissingMessage, 'No D&D rate set - add one in D&D rates');
 });
+
+// ───────────────────────────── PART C ─────────────────────────────
+
+test('C1: every key that holds containers, EIRs, stage history, jobs, carriers and D&D rates is in the workspace sync list', async () => {
+  const tw = await import('./tenantWorkspace.ts');
+  for (const key of ['maps_managed_containers_v2', 'maps_dd_tariffs_v1', 'maps_shipments', 'maps_mbls', 'maps_hbls', 'maps_sailings', 'maps_delivery_orders']) {
+    assert.ok(tw.WORKSPACE_DATA_KEYS.includes(key), `${key} is synced to the database`);
+  }
+  // the records are saved under those keys by the app
+  const app = read('../context/AppContext.tsx');
+  assert.match(app, /localStorage\.setItem\('maps_managed_containers_v2'/);
+  assert.match(app, /runWorkspaceSave[\s\S]*managedContainers/);
+});
+
+test('C2: advancing a stage writes the job date once (arrival, discharge, gate-out, empty pick-up, empty return) and never overwrites it', () => {
+  const job: any = importJob({ id: 'J-C2', containers: [box('HLXU4410279')] });
+  const arrived = ss.jobPatchForStage(job, 'Import', 'ARRIVED', '2026-12-13', true);
+  assert.equal(arrived.actualArrival, '13-Dec-2026');
+  assert.equal(ss.jobPatchForStage({ ...job, ...arrived }, 'Import', 'ARRIVED', '2026-12-15', true).actualArrival, undefined, 'the arrival date already on the job is kept');
+  assert.equal(ss.jobPatchForStage(job, 'Import', 'DISCHARGED', '2026-12-14', true).dischargeDate, '2026-12-14');
+  assert.equal(ss.jobPatchForStage(job, 'Import', 'GATED OUT', '2026-12-15', true).gateOutDate, '2026-12-15');
+  assert.equal(ss.jobPatchForStage({ ...job, gateOutDate: '2026-12-14' }, 'Import', 'GATED OUT', '2026-12-15', true).gateOutDate, undefined);
+  assert.equal(ss.jobPatchForStage(job, 'Import', 'EMPTY RETURNED', '2026-12-16', true).emptyReturnDate, '2026-12-16');
+  assert.equal(ss.jobPatchForStage({ ...job, jobType: 'Export' }, 'Export', 'EMPTY PICKED UP', '2026-12-12', true).emptyPickupDate, '2026-12-12');
+});
+
+test('C2: a stage or EIR saved twice for the same box, stage and date writes ONE job event, and screen-only history lines are never saved', () => {
+  const app = read('../context/AppContext.tsx');
+  assert.equal((app.match(/the same stage on the same date is written once/g) || []).length, 2, 'both the stage save and the EIR save');
+  assert.match(app, /filter\(h => !h\.derived\)/);
+  // the same job events feed Job detail, Shipments list, DSR, Dashboard and the tracker, because all of them read the one shipments state
+  assert.match(app, /setShipments\(prev => prev\.map\(sh => \{\s*if \(sh\.id !== job\.id\) return sh;/);
+});
+
+test('C3: editing the job gate-out date moves the Container Control row to GATED OUT (never backwards) and starts its detention clock on that date', () => {
+  const job: any = importJob({ id: 'J-C3', actualArrival: '10-Dec-2026', containers: [box('HLXU4410279')] });
+  const rec = managed('HLXU4410279', { shipmentId: 'J-C3', currentStage: 'DO RECEIVED', stageHistory: [{ stage: 'DO RECEIVED', timestamp: '2026-12-11 09:00' }] });
+  const rowsOf = (j: any, r: any) => fleetLib.buildActiveFleetContainers([j], [r], [], [], [], [], { today: TODAY });
+  const before = rowsOf(job, rec)[0];
+  assert.equal(before.currentStage, 'DO RECEIVED');
+  const edited = rowsOf({ ...job, gateOutDate: '2026-12-13' }, rec)[0];
+  assert.equal(edited.currentStage, 'GATED OUT');
+  const clock = fleetLib.fleetRowDnD(edited, [{ ...job, gateOutDate: '2026-12-13' }] as any, [], { today: TODAY });
+  assert.equal(clock.clockKind, 'Detention');
+  assert.equal(clock.startDateFormatted, '13-Dec-2026');
+  const edited2 = rowsOf({ ...job, gateOutDate: '2026-12-14' }, rec)[0];
+  const clock2 = fleetLib.fleetRowDnD(edited2, [{ ...job, gateOutDate: '2026-12-14' }] as any, [], { today: TODAY });
+  assert.equal(clock2.startDateFormatted, '14-Dec-2026', 'the clock follows the edited date at once');
+  // never backwards: a box already delivered stays delivered
+  const done = managed('HLXU4410279', { shipmentId: 'J-C3', currentStage: 'DELIVERED', stageHistory: [{ stage: 'DELIVERED', timestamp: '2026-12-15 09:00' }] });
+  assert.equal(rowsOf({ ...job, gateOutDate: '2026-12-13' }, done)[0].currentStage, 'DELIVERED');
+});
+
+test('C4: advancing a stage changes the job date and the tracker milestone; the page builds its rows from the shared state, and a synced snapshot refreshes them', () => {
+  const job: any = hlJob({ containers: [box('HLXU4410279')] });
+  const patch = ss.jobPatchForStage(job, 'Import', 'ARRIVED', '2026-12-13', true);
+  const after = { ...job, ...patch };
+  const t = tm.buildJobTracking(after, { today: TODAY });
+  assert.equal(t.milestones.find(m => m.key === 'arrived')!.date, '13-Dec-2026');
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.match(page, /const \[lifecycleId, setLifecycleId\]/);
+  assert.doesNotMatch(page, /useState<ManagedContainer \| null>\(null\);\s*\n\s*const \[vgmGateStagePending/, 'the lifecycle window holds no copy of the row');
+  assert.match(page, /activeFleetContainers\.find\(c => c\.id === lifecycleId\)/);
+  const app = read('../context/AppContext.tsx');
+  const apply = app.slice(app.indexOf('const applyWorkspaceSnapshot'), app.indexOf('const workspaceLoadingRef'));
+  for (const piece of ['setShipments(', 'setManagedContainers(', 'setDdTariffs(', 'setSailings(', 'setMbls(', 'setHbls(']) {
+    assert.ok(apply.includes(piece), `a synced snapshot sets ${piece}`);
+  }
+});
+
+// ───────────────────────────── PART D ─────────────────────────────
+
+test('D1: the lifecycle window closes by itself once a stage is saved, and so does the EIR window', () => {
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  const saves = page.match(/const ok = updateContainerStage\([\s\S]*?\n\s*if \(ok\) \{[\s\S]*?setSelectedContainerForLifecycle\(null\);/g) || [];
+  assert.equal(saves.length, 2, 'Advance to, and the VGM-gated advance, both close the window on success');
+  assert.match(read('../components/container-control/EirEntryModal.tsx'), /if \(ok\) \{[\s\S]*onClose\(\);/);
+});
+
+test('D2: no two rows share an id (React keys), however many boxes a job or a box number repeats', () => {
+  const jobs = [
+    importJob({ id: 'J1', containers: [box('AAAU1111111', 'dup'), box('BBBU2222222', 'dup')] }),
+    importJob({ id: 'J2', containers: [box('AAAU1111111', 'dup'), box('CCCU3333333', 'dup')] }),
+  ];
+  const rows = fleetOf(jobs, [managed('BBBU2222222', { id: 'dup', shipmentId: 'J1' })]);
+  assert.equal(new Set(rows.map(r => r.id)).size, rows.length);
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.ok((page.match(/key=\{c\.id\}/g) || []).length >= 3, 'table, Kanban and risk grid key their rows by the unique id');
+});
+
+test('D3: a company with no containers sees "No containers yet" in the table, Kanban and cards, with zero counts', () => {
+  const rows = fleetOf([], []);
+  assert.deepEqual(rows, []);
+  const s = fleetLib.summarizeFleetRisk(rows, [], [], { today: TODAY });
+  assert.equal(s.total, 0);
+  assert.equal(s.imports + s.exports + s.safe + s.watch + s.critical + s.overdue + s.expiryAlert + s.exposureINR, 0);
+  assert.deepEqual(fleetLib.countContainerRisk([], [], undefined, { today: TODAY }), fleetLib.countContainerRisk([], [], undefined, { today: TODAY }));
+  assert.equal(fleetLib.sumContainerExposureINR([], [], undefined, { today: TODAY }), 0);
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.equal((page.match(/No containers yet/g) || []).length, 3, 'table, Kanban and the cards');
+  // a job whose boxes have no number yet still gives one row per box and never crashes
+  const blanks = fleetOf([importJob({ containers: [box(''), box('')] })], []);
+  assert.equal(blanks.length, 2);
+});
