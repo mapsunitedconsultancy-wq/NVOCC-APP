@@ -1036,10 +1036,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {/* Widget 1: Live D&D Meter (Single Canonical Source computeDnD -> dd_tariffs) */}
             {(() => {
+              // B2: free days come from the one resolver (typed on the booking or box, then the company rate, then the default)
               const dd = computeDnD(shipment.id, {
                 shipments,
                 managedContainers,
-                freeDaysOverride: shipment.freeDaysQty || shipment.containers?.[0]?.freeTimeDays,
+                lineOrScac: carrierScacOf(shipment) || carrierOf(shipment) || undefined,
+                sailings: sailings as any[],
               });
               return (
                 <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-4 bg-gradient-to-br from-[#0F1D33] to-amber-950/20 shadow-sm">
@@ -1260,7 +1262,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       shipments,
                       managedContainers,
                       equipmentType: c.equipmentType,
-                      freeDaysOverride: shipment.freeDaysQty || c.freeTimeDays,
+                      containerNumber: c.containerNumber,
+                      lineOrScac: carrierScacOf(shipment) || carrierOf(shipment) || undefined,
+                      sailings: sailings as any[],
                     });
                     return (
                       <tr key={c.id} className="hover:bg-[#16263F]/40 font-mono">

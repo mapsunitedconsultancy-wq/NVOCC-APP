@@ -14,6 +14,6 @@ export function useJobTracking() {
   }), [hbls, vgmDeclarations, sailings, managedContainers, deliveryOrders]);
   const trackingOf = useCallback((job: any): JobTrackingView => buildJobTracking(job, { ...ctx, today: new Date() }), [ctx]);
   const carrierOf = useCallback((job: any): string => jobCarrierName(job, mbls as any[], hbls as any[], sailings as any[]), [mbls, hbls, sailings]);
-  const carrierScacOf = useCallback((job: any): string => jobCarrierScac(job, mbls as any[], hbls as any[]), [mbls, hbls]);
+  const carrierScacOf = useCallback((job: any): string => jobCarrierScac(job, mbls as any[], hbls as any[], sailings as any[]), [mbls, hbls, sailings]);
   return { trackingOf, carrierOf, carrierScacOf, ctx };
 }

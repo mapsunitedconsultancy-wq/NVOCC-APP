@@ -600,7 +600,7 @@ test('D&D Fix 1 & 2: Clock starts from Advance Stage / Record EIR dates, and map
   const appSrc = read('../context/AppContext.tsx');
   assert.match(appSrc, /runWorkspaceSave[\s\S]*ddTariffs/);
 
-  // Import box HLXU4410279 jumped straight to DO RECEIVED with future ETA (20-Dec) still starts Demurrage from saved stage date
+  // Fix 7 (B1): a box that jumped straight to DO RECEIVED has no real arrival date, so the clock waits (it never starts from DO RECEIVED or the ETA)
   const doBox = {
     containerNumber: 'HLXU4410279',
     direction: 'Import',
@@ -608,8 +608,12 @@ test('D&D Fix 1 & 2: Clock starts from Advance Stage / Record EIR dates, and map
     stageHistory: [{ stage: 'DO RECEIVED', timestamp: '2026-12-12 10:15', location: 'Mundra CFS', updatedBy: 'Ops' }],
   };
   const doClock = dd.resolveDdClockStart(ddJob({ status: 'booked', eta: '2026-12-20' }), doBox, true, TODAY);
-  assert.equal(doClock.kind, 'Demurrage');
-  assert.equal(doClock.start?.getDate(), 12);
+  assert.equal(doClock.start, null);
+  // an ARRIVED stage date starts the demurrage clock
+  const arrivedBox = { ...doBox, currentStage: 'ARRIVED', stageHistory: [{ stage: 'ARRIVED', timestamp: '2026-12-12 10:15', location: 'Mundra', updatedBy: 'Ops' }] };
+  const arrivedClock = dd.resolveDdClockStart(ddJob({ status: 'booked', eta: '2026-12-20' }), arrivedBox, true, TODAY);
+  assert.equal(arrivedClock.kind, 'Demurrage');
+  assert.equal(arrivedClock.start?.getDate(), 12);
 
   // Import EIR Out / GATED OUT starts Detention
   const eirOutImport = dd.resolveDdClockStart(
@@ -708,7 +712,7 @@ test('Item 4: Slab charges, stop at gate-out / empty return, status thresholds, 
   assert.equal(thr('08-Dec-2026'), 'Overdue');  // -1d
 
   const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');
-  assert.ok(ccSrc.includes('totalDemurrageExposureINR } = useMemo'));
+  assert.ok(ccSrc.includes('exposureINR: totalDemurrageExposureINR } = fleetSummary')); // Fix 7 (B5): the cards come from the one summary of the rows
 });
 
 test('Item 6, 7, 8 & 9: Job ahead label, clean client view, arrival notice free days/vessel, stage order, Escape, carrier ONE & deleted-job exclusion', async () => {
@@ -804,7 +808,7 @@ test('Tracking Fix 1 & 2: MBL/container carrier overrides booking Maersk, Status
   );
   assert.equal(withRealBookingDate.milestones.find(m => m.key === 'booked')?.date, '08-Nov-2026');
 
-  // Bug 2c: Arrived Mundra pulls the container's stage date (DO RECEIVED / ARRIVED) instead of leaving blank -> "Recorded"
+  // Bug 2c (Fix 7 B1): Arrived Mundra shows a date only when the box really arrived (ARRIVED / DISCHARGED); a DO RECEIVED date is never an arrival date
   const arrivedViaStage = tm.buildJobTracking(
     { ...job, actualArrival: '', doNumber: 'DO-263475', doStatus: 'Issued' },
     {
@@ -814,5 +818,13 @@ test('Tracking Fix 1 & 2: MBL/container carrier overrides booking Maersk, Status
   );
   const arrivedM = arrivedViaStage.milestones.find(m => m.key === 'arrived');
   assert.ok(arrivedM);
-  assert.equal(arrivedM?.date, '15-Dec-2026');
+  assert.equal(arrivedM?.date, '');
+  const arrivedReal = tm.buildJobTracking(
+    { ...job, actualArrival: '', doNumber: 'DO-263475', doStatus: 'Issued' },
+    {
+      today: new Date(2026, 11, 17),
+      containers: [{ containerNumber: 'HLXU4410279', shipmentId: 'MT-263475', currentStage: 'ARRIVED', stageHistory: [{ stage: 'ARRIVED', timestamp: '2026-12-15 00:00' }] }],
+    }
+  );
+  assert.equal(arrivedReal.milestones.find(m => m.key === 'arrived')?.date, '15-Dec-2026');
 });

@@ -352,6 +352,9 @@ export interface Shipment {
   emptyReturnCutoff?: string;
   gateOutDate?: string;
   emptyPickupDate?: string;
+  /** Fix 7: written once by Container Control when the first box is discharged / returns its empty */
+  dischargeDate?: string;
+  emptyReturnDate?: string;
   egmNumber?: string;
 
   // Cutoffs

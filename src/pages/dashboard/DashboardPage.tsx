@@ -121,8 +121,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
-  const containerRisk = countContainerRisk(buildActiveFleetContainers(activeShipmentsList, managedContainers, undefined, mbls, hbls), shipments);
-  const exposureINR = sumContainerExposureINR(buildActiveFleetContainers(activeShipmentsList, managedContainers, undefined, mbls, hbls), shipments);
+  const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, undefined, mbls, hbls, sailings as any[]);
+  const containerRisk = countContainerRisk(dashboardFleet, shipments, undefined, { sailings: sailings as any[] });
+  const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, undefined, { sailings: sailings as any[] });
   const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
   const receivables = summarizeReceivables(invoices);

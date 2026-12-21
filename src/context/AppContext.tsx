@@ -53,7 +53,7 @@ import {
   getSystemDate,
   parseStandardDate
 } from '../utils/systemClock';
-import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
+import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
 import { mirrorCreditNoteFields, normalizeCreditNotes } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
@@ -1907,7 +1907,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             const freshSeed = MOCK_MANAGED_CONTAINERS.find(m => m.id === c.id || m.containerNumber === c.containerNumber);
             if (freshSeed) return freshSeed;
           }
-          const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c] });
+          const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c], containerNumber: c.containerNumber });
           return {
             ...c,
             freeTimeDays: dd.freeDays,
@@ -2116,7 +2116,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const stamp = eir.time && /^\d{1,2}:\d{2}$/.test(eir.time) ? `${when.iso} ${eir.time.padStart(5, '0')}` : when.value;
     const dir: 'Import' | 'Export' = target.direction === 'Import' ? 'Import' : 'Export';
-    const nextStage = eirNextStage(dir, target.currentStage, eir.direction);
+    // A2: an old EIR may already be shown as a later stage than the saved one; the new EIR moves on from what the screen shows (never backwards)
+    const fromStage = stageIndex(dir, box.currentStage) > stageIndex(dir, target.currentStage) ? box.currentStage : target.currentStage;
+    const nextStage = eirNextStage(dir, fromStage, eir.direction);
     const entry = { eirNumber: eir.eirNumber, date: when.iso, time: eir.time || undefined, direction: eir.direction, condition: eir.condition || undefined, recordedBy: currentUser.name };
     const note = `EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'})${eir.condition ? `: ${eir.condition}` : ''}`;
     const saved: ManagedContainer = {
@@ -2124,9 +2126,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       currentStage: nextStage || target.currentStage,
       daysAtStage: nextStage ? 0 : target.daysAtStage,
       eirLog: [...(target.eirLog || []), entry],
+      // lines shown from records on screen only (derived) are never saved
       stageHistory: nextStage
-        ? [...(target.stageHistory || []), { stage: nextStage, timestamp: stamp, location: target.cfsName || '', updatedBy: currentUser.name, notes: note }]
-        : (target.stageHistory || []),
+        ? [...(target.stageHistory || []).filter(h => !h.derived), { stage: nextStage, timestamp: stamp, location: target.cfsName || '', updatedBy: currentUser.name, notes: note }]
+        : (target.stageHistory || []).filter(h => !h.derived),
     };
     setManagedContainers(prev => prev.some(c => c.id === target.id || c.containerNumber === target.containerNumber)
       ? prev.map(c => (c.id === target.id || c.containerNumber === target.containerNumber ? saved : c))
@@ -2152,6 +2155,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
               ...sh,
               ...(dir === 'Import' ? (!sh.gateOutDate ? { gateOutDate: when.iso } : {}) : (!sh.emptyPickupDate ? { emptyPickupDate: when.iso } : {})),
             } as typeof sh;
+          }
+          // the same stage on the same date is written once
+          if ((sh.events || []).some(e => e.source === 'CONTAINER_CONTROL' && e.title === `Container ${target.containerNumber}: ${nextStage}` && e.timestamp === formatStageTimestampDisplay(stamp))) {
+            return { ...sh, ...patch } as typeof sh;
           }
           const evt = {
             id: `ev-eir-${Date.now()}`,
@@ -2231,7 +2238,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     const previousStage = target.currentStage;
     const updatedHistory = [
-      ...(target.stageHistory || []),
+      ...(target.stageHistory || []).filter(h => !h.derived),
       { stage: newStage, timestamp: when.value, location: target.cfsName || '', updatedBy: currentUser.name, notes: [notes, opts?.eirNote].filter(Boolean).join(' · ') || undefined },
     ];
     const isFinished = newStage === 'DELIVERED' || newStage === 'EMPTY RETURNED' || newStage === 'BILLED';
@@ -2271,7 +2278,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         source: 'CONTAINER_CONTROL' as const,
         user: currentUser.name,
       };
-      setShipments(prev => prev.map(sh => sh.id === job.id ? ({ ...sh, ...patch, events: [...(sh.events || []), evt] } as typeof sh) : sh));
+      setShipments(prev => prev.map(sh => {
+        if (sh.id !== job.id) return sh;
+        // the same stage on the same date is written once
+        if ((sh.events || []).some(e => e.source === 'CONTAINER_CONTROL' && e.title === evt.title && e.timestamp === evt.timestamp)) return { ...sh, ...patch } as typeof sh;
+        return { ...sh, ...patch, events: [...(sh.events || []), evt] } as typeof sh;
+      }));
     }
 
     addAuditLog(
@@ -4495,7 +4507,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!target) return;
     setDdTariffs(prev => prev.filter(t => t.id !== id));
     addAuditLog('Removed D&D Tariff', 'Container Control', id, `${currentUser.name} removed the ${target.direction} D&D tariff for ${target.line} at ${target.port} (${target.size}').`);
-    showToast('success', 'Tariff Removed', 'The built-in default is used again for that line and port.');
+    showToast('success', 'Tariff Removed', tariffAfterRemoveText(target, ddTariffs.filter(t => t.id !== id)));
   };
 
   /** D1: rename a custom role and/or change its permissions. The role id (and so who holds it) never changes. */

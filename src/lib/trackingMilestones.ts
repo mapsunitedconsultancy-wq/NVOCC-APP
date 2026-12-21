@@ -99,6 +99,49 @@ function eventDate(job: Rec, re: RegExp): string {
   return ev ? fmt(ev.timestamp) : '';
 }
 
+/** The sailing a job is on (same vessel, and the same voyage when both name one). */
+export function findJobSailing(job: Rec, sailings: Rec[] = []): Rec | undefined {
+  return (sailings || []).find(s =>
+    has(s.vesselName) && up(s.vesselName) === up(job?.vesselName) &&
+    (!has(s.voyageNo) || !has(job?.voyageNumber) || up(s.voyageNo) === up(job?.voyageNumber)));
+}
+
+function dayOnly(d: Date | null): Date | null {
+  return d ? new Date(d.getFullYear(), d.getMonth(), d.getDate()) : null;
+}
+
+/**
+ * Fix 7 (B1): the ONE real arrival date of an import box. The public tracker, the client view, the Container Control row,
+ * the lifecycle window and the import demurrage clock all call this, so they always agree.
+ *
+ * Only these facts count: the job's actualArrival, its dischargeDate, the date of an ARRIVED / DISCHARGED stage, an arrival
+ * event on the job, or the sailing's ATA. Nothing else: not the ETA, not a later stage (AT CFS, DO RECEIVED, GATED OUT,
+ * DELIVERED), not an EIR date. Returns null when the job holds no real arrival date (never invented, R-c).
+ *
+ * `boxFirst` (a job with several boxes): a box's own ARRIVED / DISCHARGED date comes before the job-level date. On a
+ * single-box job the job's own date comes first, so editing it on the job moves the clock at once.
+ */
+export function realArrivalDate(job: Rec | undefined, boxes: Rec[] = [], opts: { sailing?: Rec; boxFirst?: boolean } = {}): Date | null {
+  if (!job) return null;
+  const jobDate = dayOnly(parseManifestDate(String(job.actualArrival ?? '')) || parseManifestDate(String(job.dischargeDate ?? '')));
+  let boxDate: Date | null = null;
+  for (const c of boxes || []) {
+    for (const h of c?.stageHistory || []) {
+      if (!['ARRIVED', 'DISCHARGED'].includes(up(h?.stage))) continue;
+      const d = dayOnly(parseManifestDate(String(h?.timestamp ?? '')));
+      if (d && (!boxDate || d.getTime() < boxDate.getTime())) boxDate = d;
+    }
+  }
+  const ev = (job.events || []).find((e: Rec) => {
+    const t = String(e?.title || '');
+    return /\b(arrived|discharged)\b/i.test(t) && !/notice|\beta\b|expected/i.test(t);
+  });
+  const eventDay = ev ? dayOnly(parseManifestDate(String(ev.timestamp ?? ''))) : null;
+  const sailingDay = dayOnly(parseManifestDate(String(opts.sailing?.ata || opts.sailing?.actualArrival || '')));
+  const ordered = opts.boxFirst ? [boxDate, jobDate, eventDay, sailingDay] : [jobDate, boxDate, eventDay, sailingDay];
+  return ordered.find(Boolean) || null;
+}
+
 export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrackingView {
   const today = ctx.today || new Date();
   const todayMs = startOfDay(today);
@@ -112,9 +155,7 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   );
   const myHbls = (ctx.hbls || []).filter(h => h.shipmentId === job.id || (job.hblNo && up(h.hblNumber) === up(job.hblNo)));
   const myVgms = (ctx.vgms || []).filter(v => v.shipmentId === job.id);
-  const sailing = (ctx.sailings || []).find(s =>
-    has(s.vesselName) && up(s.vesselName) === up(job.vesselName) &&
-    (!has(s.voyageNo) || !has(job.voyageNumber) || up(s.voyageNo) === up(job.voyageNumber)));
+  const sailing = findJobSailing(job, ctx.sailings || []);
   const myDos = (ctx.deliveryOrders || []).filter(d => d.status !== 'Cancelled' &&
     ((d.shipmentId && d.shipmentId === job.id) || (job.hblNo && up(d.blNumber) === up(job.hblNo))));
 
@@ -147,28 +188,10 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const arrivedByRecord = has(job.actualArrival) || has(job.dischargeDate) || storedRank >= STATUS_RANK.discharged ||
     containerAtOrPast(myContainers, ['ARRIVED', 'DISCHARGED', 'AT CFS', 'DO RECEIVED', 'DESTINATION_CFS', 'GATED OUT', 'DELIVERED', 'EMPTY RETURNED']) && isImport;
   const arrived = arrivedByRecord;
-  const eirArrivalDate = (() => {
-    for (const c of myContainers) {
-      for (const ev of c.eirLog || []) {
-        if (up(ev.direction) === 'IN') {
-          const d = fmt(ev.date || ev.timestamp);
-          if (d) return d;
-        }
-      }
-    }
-    return '';
-  })();
-  const arrivedDate =
-    fmt(job.actualArrival) ||
-    fmt(job.dischargeDate) ||
-    (isImport ? stageDate(myContainers, ['ARRIVED', 'DISCHARGED']) : '') ||
-    eventDate(job, /arriv|discharg/i) ||
-    fmt(sailing?.ata || sailing?.actualArrival) ||
-    (isImport
-      ? (stageDate(myContainers, ['AT CFS', 'DO RECEIVED', 'DESTINATION_CFS', 'GATED OUT', 'DELIVERED', 'EMPTY RETURNED']) ||
-         fmt(job.cfsGateInDate) ||
-         eirArrivalDate)
-      : '');
+  // Fix 7 (B1): ONE shared function gives the real arrival date. A box that is past arrival but has no real arrival date shows
+  // "Arrived" with no date; a later stage's date (AT CFS, DO RECEIVED, GATED OUT ...) or an EIR date is never used for it.
+  const arrivalDay = realArrivalDate(job, isImport ? myContainers : [], { sailing, boxFirst: (job.containers || []).length > 1 });
+  const arrivedDate = arrivalDay ? formatDocDate(arrivalDay) : '';
 
   const doIssued = isImport && (has(job.doNumber) || job.doStatus === 'Issued' || myDos.some(d => d.status === 'Issued' || d.status === 'Expired' || d.status === 'Delivered') || storedRank >= STATUS_RANK.destination_cfs);
   const doDate =
@@ -278,6 +301,34 @@ const SCAC_TO_CARRIER: Record<string, string> = {
   EGLV: 'Evergreen',
 };
 
+/** Fix 7 (A3): a shipping line's name -> its SCAC. An unknown name gives '' (the name is then shown with no code). */
+const CARRIER_NAME_TO_SCAC: Array<{ re: RegExp; scac: string }> = [
+  { re: /hapag/i, scac: 'HLCU' },
+  { re: /maersk/i, scac: 'MAEU' },
+  { re: /mediterranean|\bMSC\b/i, scac: 'MSCU' },
+  { re: /\bCMA\b/i, scac: 'CMDU' },
+  { re: /ocean\s+network\s+express|^\s*ONE\s*$|\bONE\b/i, scac: 'ONEY' },
+  { re: /evergreen/i, scac: 'EGLV' },
+  { re: /cosco/i, scac: 'COSU' },
+  { re: /yang\s*ming/i, scac: 'YMLU' },
+  { re: /\bHMM\b|hyundai\s+merchant/i, scac: 'HDMU' },
+  { re: /\bZIM\b/i, scac: 'ZIMU' },
+];
+
+export function scacForCarrierName(name: unknown): string {
+  const n = String(name ?? '').trim();
+  if (!n) return '';
+  return CARRIER_NAME_TO_SCAC.find(c => c.re.test(n))?.scac || '';
+}
+
+/** A real SCAC is four letters. A booking code such as "MAER-MUM" is not one and is never shown as the carrier code. */
+const isScac = (v: unknown): boolean => /^[A-Z]{4}$/.test(up(v));
+
+/**
+ * Fix 7 (A4): the MBLs of a job. An MBL belongs to a job through the MBL's shipmentId, the job's mblNo, an HBL of the job, or
+ * an HBL the MBL lists. A shared CONTAINER NUMBER is the last resort only: lines reuse containers, so it is used only when
+ * nothing else links the job to an MBL, and never for an MBL that is already linked to another job.
+ */
 function findJobMbls(job: Rec, mbls: Rec[] = [], hbls: Rec[] = []): Rec[] {
   const jobHbls = [
     ...(has(job.hblNo) ? [up(job.hblNo)] : []),
@@ -289,47 +340,58 @@ function findJobMbls(job: Rec, mbls: Rec[] = [], hbls: Rec[] = []): Rec[] {
       .map(h => up(h.mblNumber))
       .filter(Boolean)
   );
-  const jobContainers = new Set(
-    (job.containers || []).map((c: Rec) => up(c.containerNumber)).filter(Boolean)
-  );
-
-  return (mbls || []).filter(m =>
+  const linked = (mbls || []).filter(m =>
     (m.shipmentId && m.shipmentId === job.id) ||
     (job.mblNo && up(m.mblNumber) === up(job.mblNo)) ||
     (hblMblNos.size > 0 && hblMblNos.has(up(m.mblNumber))) ||
-    (jobHbls.length > 0 && (m.linkedHbls || []).some((lh: string) => jobHbls.includes(up(lh)))) ||
-    (jobContainers.size > 0 && (m.containerNumbers || []).some((cn: string) => jobContainers.has(up(cn))))
+    (jobHbls.length > 0 && (m.linkedHbls || []).some((lh: string) => jobHbls.includes(up(lh))))
   );
+  if (linked.length > 0) return linked;
+
+  const jobContainers = new Set(
+    (job.containers || []).map((c: Rec) => up(c.containerNumber)).filter(Boolean)
+  );
+  if (jobContainers.size === 0) return [];
+  return (mbls || []).filter(m => {
+    if (m.shipmentId && m.shipmentId !== job.id) return false; // belongs to another job
+    if ((m.linkedHbls || []).length > 0) return false; // already tied to HBLs (so to other jobs)
+    return (m.containerNumbers || []).some((cn: string) => jobContainers.has(up(cn)));
+  });
 }
 
 /**
- * A5: the shipping line of a job is the line on its Master B/L (or the job's explicit shippingLine). The job's own
- * booking-time carrier field is only the fallback when no MBL or shippingLine is linked.
+ * A5 / Fix 7 (A3): the shipping line of a job, with its SCAC, in ONE order:
+ *   1. the line on the job's Master B/L, 2. the job's own shippingLine, 3. the sailing's carrier, 4. the booking-time carrier.
+ * The SCAC comes from the same source as the name (or is mapped from the name), so the name and the code never disagree.
  */
-export function jobCarrierName(job: Rec, mbls: Rec[] = [], hbls: Rec[] = [], sailings: Rec[] = []): string {
-  if (!job) return '';
+export function resolveJobCarrier(job: Rec, mbls: Rec[] = [], hbls: Rec[] = [], sailings: Rec[] = []): { name: string; scac: string } {
+  if (!job) return { name: '', scac: '' };
+  const make = (name: string, ownScac?: unknown) => ({ name, scac: isScac(ownScac) ? up(ownScac) : scacForCarrierName(name) });
+
   const mine = findJobMbls(job, mbls, hbls);
   const withCarrier = mine.find(m => has(m.carrierName) || has(m.shippingLine) || has(m.carrierScac));
   if (withCarrier) {
     const explicit = String(withCarrier.carrierName || withCarrier.shippingLine || '').trim();
-    if (explicit) return explicit;
+    if (explicit) return make(explicit, withCarrier.carrierScac);
     const mapped = SCAC_TO_CARRIER[up(withCarrier.carrierScac)];
-    if (mapped) return mapped;
+    if (mapped) return { name: mapped, scac: up(withCarrier.carrierScac) };
   }
-  if (has(job.shippingLine)) return String(job.shippingLine).trim();
-  const sailing = (sailings || []).find(s =>
-    has(s.vesselName) && up(s.vesselName) === up(job.vesselName) &&
-    (!has(s.voyageNo) || !has(job.voyageNumber) || up(s.voyageNo) === up(job.voyageNumber)));
+  if (has(job.shippingLine)) return make(String(job.shippingLine).trim());
+  const sailing = findJobSailing(job, sailings);
   if (sailing && (has(sailing.carrierName) || has(sailing.shippingLine))) {
-    return String(sailing.carrierName || sailing.shippingLine).trim();
+    return make(String(sailing.carrierName || sailing.shippingLine).trim(), sailing.carrierScac);
   }
-  return String(job.carrierName || SCAC_TO_CARRIER[up(job.carrierScac)] || '').trim();
+  const bookingName = String(job.carrierName || SCAC_TO_CARRIER[up(job.carrierScac)] || '').trim();
+  if (!bookingName) return { name: '', scac: '' };
+  // the booking code is used only when it is a real SCAC that belongs to the same line as the name
+  const own = isScac(job.carrierScac) && (!job.carrierName || SCAC_TO_CARRIER[up(job.carrierScac)] === bookingName || scacForCarrierName(bookingName) === up(job.carrierScac)) ? job.carrierScac : '';
+  return make(bookingName, own);
 }
 
-export function jobCarrierScac(job: Rec, mbls: Rec[] = [], hbls: Rec[] = []): string {
-  if (!job) return '';
-  const mine = findJobMbls(job, mbls, hbls);
-  const withScac = mine.find(m => has(m.carrierScac));
-  if (withScac) return up(withScac.carrierScac);
-  return up(job.carrierScac);
+export function jobCarrierName(job: Rec, mbls: Rec[] = [], hbls: Rec[] = [], sailings: Rec[] = []): string {
+  return resolveJobCarrier(job, mbls, hbls, sailings).name;
+}
+
+export function jobCarrierScac(job: Rec, mbls: Rec[] = [], hbls: Rec[] = [], sailings: Rec[] = []): string {
+  return resolveJobCarrier(job, mbls, hbls, sailings).scac;
 }

@@ -7,7 +7,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { formatINR } from '../../utils/formatters';
-import { DD_TARIFFS, builtInTariffAsResolved, type CompanyDdTariff, type CompanyDdSlab, type CompanyDdDirection } from '../../lib/ddTariffs';
+import { DD_TARIFFS, builtInTariffAsResolved, tariffAfterRemoveText, type CompanyDdTariff, type CompanyDdSlab, type CompanyDdDirection } from '../../lib/ddTariffs';
 import { canManageUsers } from '../../lib/userAdmin';
 import { Plus, Pencil, Trash2, Lock } from 'lucide-react';
 
@@ -76,7 +76,7 @@ export const DdTariffManager: React.FC = () => {
         <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">Your D&amp;D Tariffs</h3>
-            <p className="text-[10px] text-[#A8A299] mt-0.5">Enter your own rates from the shipping line's tariff. Used first by the calculator and by every container (days counted after free time).</p>
+            <p className="text-[10px] text-[#A8A299] mt-0.5">Enter your own rates from the shipping line's tariff. Free days typed on a booking or container win; otherwise these rates are used. Days are counted after free time.</p>
           </div>
           {isAdmin ? (
             <button type="button" onClick={startNew} className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs">
@@ -208,7 +208,7 @@ export const DdTariffManager: React.FC = () => {
       <Modal isOpen={Boolean(confirmRemove)} onClose={() => setConfirmRemove(null)} title="Remove this tariff?" maxWidth="md">
         {confirmRemove && (
           <div className="space-y-3 text-xs">
-            <p className="text-[#F4EFE6]">{confirmRemove.direction} tariff for {confirmRemove.line} at {confirmRemove.port} ({confirmRemove.size}'). The built-in default is used again for that line and port.</p>
+            <p className="text-[#F4EFE6]">{confirmRemove.direction} tariff for {confirmRemove.line} at {confirmRemove.port} ({confirmRemove.size}'). {tariffAfterRemoveText(confirmRemove, ddTariffs.filter(t => t.id !== confirmRemove.id))}</p>
             <div className="flex justify-end gap-2">
               <button type="button" onClick={() => setConfirmRemove(null)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Keep it</button>
               <button type="button" onClick={() => { removeDdTariff(confirmRemove.id); setConfirmRemove(null); }} className="px-4 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold">Remove</button>

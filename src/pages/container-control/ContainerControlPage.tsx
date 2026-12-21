@@ -50,14 +50,15 @@ import {
 import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
-import { computeDnD, DD_TARIFFS, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
+import { computeDnD, ddDirectionLabel, defaultTariffsForPairs, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
 import { shortCarrierName } from '../../lib/carrierLabel';
 import { DdTariffManager } from '../../components/container-control/DdTariffManager';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildActiveFleetContainers } from '../../lib/containerFleet';
+import { buildActiveFleetContainers, containerPartyName, fleetRowDnD, summarizeFleetRisk } from '../../lib/containerFleet';
+import { jobCarrierScac } from '../../lib/trackingMilestones';
 import { EirEntryModal } from '../../components/container-control/EirEntryModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
@@ -110,7 +111,9 @@ export const ContainerControlPage: React.FC = () => {
   const [isAddModalOpen, setIsAddModalOpen] = useState(false);
   const [isBulkModalOpen, setIsBulkModalOpen] = useState(false);
   const [isScannerOpen, setIsScannerOpen] = useState(false);
-  const [selectedContainerForLifecycle, setSelectedContainerForLifecycle] = useState<ManagedContainer | null>(null);
+  // C4: the lifecycle window keeps only the id of the box; the row itself is always read from the shared state below, so it never goes stale
+  const [lifecycleId, setLifecycleId] = useState<string | null>(null);
+  const setSelectedContainerForLifecycle = (c: ManagedContainer | null) => setLifecycleId(c ? c.id : null);
   const [vgmGateStagePending, setVgmGateStagePending] = useState<string>('');
   // C1: the date the new stage happened (blank = today)
   const [vgmOverrideReason, setVgmOverrideReason] = useState<string>('');
@@ -139,15 +142,11 @@ export const ContainerControlPage: React.FC = () => {
   const [customPhone, setCustomPhone] = useState<string>('');
   const [simulatedContainerNo, setSimulatedContainerNo] = useState<string>('');
 
-  // Sub-Module 3: Fleet D&D Calculator State (backed strictly by DD_TARIFFS)
-  // B4: the calculator offers the company's own tariffs first, then the built-in defaults
-  const dndOptions = useMemo(() => [
-    ...ddTariffs.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.size, direction: t.direction, freeDays: t.freeDays, own: true })),
-    ...DD_TARIFFS.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.containerType === '20' ? '20' : '40', direction: 'Import' as const, freeDays: t.freeDays, own: false })),
-  ], [ddTariffs]);
+  // Sub-Module 3: Fleet D&D Calculator State
+  // B6: the calculator offers the company's own tariffs, then a built-in default only for a line and port this company really ships on (see dndOptions below)
   const [dndTariffId, setDndTariffId] = useState<string>('');
-  const activeDndOption = dndOptions.find(o => o.id === dndTariffId) || dndOptions[0];
-  const [dndEquip, setDndEquip] = useState<string>("40'HC");
+  // blank = take the size from the chosen tariff, so the free days are never read for the wrong size
+  const [dndEquip, setDndEquip] = useState<string>('');
   const [dndTotalDays, setDndTotalDays] = useState<number>(12);
   const [dndCustomFreeDays, setDndCustomFreeDays] = useState<number | null>(null);
 
@@ -163,9 +162,37 @@ export const ContainerControlPage: React.FC = () => {
     exportActiveContainersCount,
   } = useMemo(() => getActiveTelemetry(shipments), [shipments]);
 
+  // B4: ONE timer for the whole page (never one per row). Every minute the days, hours and status are worked out again, with no reload.
+  // It stops when the page closes.
+  const [clockTick, setClockTick] = useState(0);
+  React.useEffect(() => {
+    const timer = window.setInterval(() => setClockTick(n => n + 1), 60_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   const activeFleetContainers: ManagedContainer[] = useMemo(
-    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls),
-    [activeShipments, managedContainers, ddTariffs, mbls, hbls]
+    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings as any[]),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings, clockTick]
+  );
+
+  // B6: the company's own tariffs first, then a built-in default only for a line and port on this company's own jobs
+  const dndOptions = useMemo(() => {
+    const pairs = activeShipments.map(sh => ({
+      line: jobCarrierScac(sh as any, mbls as any[], hbls as any[], sailings as any[]) || (sh as any).carrierName,
+      port: (sh as any).jobType === 'Import' ? ((sh as any).podCode || (sh as any).polCode) : ((sh as any).polCode || (sh as any).podCode),
+    }));
+    return [
+      ...ddTariffs.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.size as string, direction: t.direction as string, freeDays: t.freeDays, own: true })),
+      ...defaultTariffsForPairs(pairs).map(t => ({ id: t.id, line: t.line, port: t.port, size: t.containerType === '20' ? '20' : '40', direction: 'Import Demurrage' as string, freeDays: t.freeDays, own: false })),
+    ];
+  }, [ddTariffs, activeShipments, mbls, hbls, sailings]);
+  const activeDndOption = dndOptions.find(o => o.id === dndTariffId) || dndOptions[0];
+  const dndEquipEffective = dndEquip || (activeDndOption?.size === '20' ? "20'GP" : "40'HC");
+
+  const selectedContainerForLifecycle: ManagedContainer | null = useMemo(
+    () => (lifecycleId ? activeFleetContainers.find(c => c.id === lifecycleId) || null : null),
+    [lifecycleId, activeFleetContainers]
   );
 
   // Item 9: Escape closes the container lifecycle modal
@@ -185,27 +212,13 @@ export const ContainerControlPage: React.FC = () => {
     return [...ALL_STAGES_IN_ORDER, ...extra];
   }, [activeFleetContainers]);
 
-  // C1: after a stage or EIR is saved, keep the selected box synced
-  React.useEffect(() => {
-    if (!selectedContainerForLifecycle) return;
-    const fresh = activeFleetContainers.find(c => c.id === selectedContainerForLifecycle.id);
-    if (
-      fresh &&
-      (fresh.currentStage !== selectedContainerForLifecycle.currentStage ||
-        (fresh.stageHistory || []).length !== (selectedContainerForLifecycle.stageHistory || []).length ||
-        (fresh.eirLog || []).length !== (selectedContainerForLifecycle.eirLog || []).length)
-    ) {
-      setSelectedContainerForLifecycle(fresh);
-    }
-  }, [activeFleetContainers, selectedContainerForLifecycle]);
-
-  const dndByContainerId = useMemo(() => {
-    const map = new Map<string, ReturnType<typeof computeDnD>>();
-    activeFleetContainers.forEach(c => {
-      map.set(c.id, computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs: ddTariffs }));
-    });
-    return map;
-  }, [activeFleetContainers, shipments, ddTariffs]);
+  // B5: the cards and every row come from this ONE result, so the cards add up exactly the rows shown
+  const fleetSummary = useMemo(
+    () => summarizeFleetRisk(activeFleetContainers, shipments, ddTariffs, { sailings: sailings as any[] }),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [activeFleetContainers, shipments, ddTariffs, sailings, clockTick]
+  );
+  const dndByContainerId = fleetSummary.byRowId;
 
   // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, rate set, not closed, 3 days or less left.
   const nearExpiryBoxes = useMemo(() => {
@@ -230,28 +243,11 @@ export const ContainerControlPage: React.FC = () => {
     return { total, opened, acted };
   }, [alertHistory]);
 
-  const totalFleetCount = activeContainersCount;
-  const importCount = importActiveContainersCount;
-  const exportCount = exportActiveContainersCount;
-
-  // Item 4: Top cards add up the exact same row results computed in dndByContainerId
-  const { safeCount, watchCount, criticalCount, overdueCount, totalDemurrageExposureINR } = useMemo(() => {
-    let safe = 0;
-    let watch = 0;
-    let critical = 0;
-    let overdue = 0;
-    let exposure = 0;
-    for (const c of activeFleetContainers) {
-      const dd = dndByContainerId.get(c.id);
-      const level = dd?.riskLevel || c.riskLevel;
-      if (level === 'Overdue') overdue++;
-      else if (level === 'Critical') critical++;
-      else if (level === 'Watch') watch++;
-      else safe++;
-      if (dd) exposure += Number(dd.accruedChargesINR || 0);
-    }
-    return { safeCount: safe, watchCount: watch, criticalCount: critical, overdueCount: overdue, totalDemurrageExposureINR: exposure };
-  }, [activeFleetContainers, dndByContainerId]);
+  // B5: counts are the boxes shown (each container number once)
+  const totalFleetCount = fleetSummary.total;
+  const importCount = fleetSummary.imports;
+  const exportCount = fleetSummary.exports;
+  const { safe: safeCount, watch: watchCount, critical: criticalCount, overdue: overdueCount, exposureINR: totalDemurrageExposureINR } = fleetSummary;
   const totalCfsAccruedINR = activeFleetContainers.reduce((sum, c) => sum + (c.cfsChargesAccruedINR || 0), 0);
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -353,13 +349,13 @@ export const ContainerControlPage: React.FC = () => {
     return computeDnD('TARIFF-PREVIEW', {
       lineOrScac: selectedTariff?.line,
       portCode: selectedTariff?.port,
-      equipmentType: dndEquip,
-      direction: selectedTariff?.direction,
+      equipmentType: dndEquipEffective,
+      direction: selectedTariff?.direction as any,
       freeDaysOverride: dndCustomFreeDays ?? undefined,
       totalDaysOverride: dndTotalDays,
       companyTariffs: ddTariffs,
     });
-  }, [activeDndOption, dndEquip, dndTotalDays, dndCustomFreeDays, ddTariffs]);
+  }, [activeDndOption, dndEquipEffective, dndTotalDays, dndCustomFreeDays, ddTariffs]);
   const ddFx = getDdExchangeRate();
   const ddFxLabel = `USD 1 = ₹${ddFx.rate.toFixed(2)}${ddFx.date ? ` (${ddFx.date})` : ' (default rate, no invoice rate yet)'}`;
 
@@ -453,6 +449,7 @@ export const ContainerControlPage: React.FC = () => {
               <span className="text-2xl font-bold font-mono text-[#F4EFE6]">{totalFleetCount}</span>
               <span className="text-xs text-[#A8A299]">Box Units</span>
             </div>
+            {totalFleetCount === 0 && <p className="text-[10px] text-[#A8A299] mt-1" data-no-containers>No containers yet</p>}
             <div className="flex items-center gap-2 mt-1 text-[10px] text-[#A8A299]">
               <span className="text-emerald-400 font-semibold">{importCount} Import</span>
               <span>•</span>
@@ -495,7 +492,7 @@ export const ContainerControlPage: React.FC = () => {
               </span>
             </div>
             <p className="text-[10px] text-rose-300/80 mt-1">
-              {overdueCount} Overdue accruing daily • 10 carriers
+              {overdueCount} Overdue accruing daily
             </p>
           </div>
           <AlertTriangle className="w-6 h-6 text-rose-400" />
@@ -792,6 +789,11 @@ export const ContainerControlPage: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                    {activeFleetContainers.length === 0 && (
+                      <tr data-no-containers>
+                        <td colSpan={10} className="p-6 text-center font-sans text-[#A8A299]">No containers yet</td>
+                      </tr>
+                    )}
                     {filteredContainers.map(c => {
                       const isSelected = selectedContainerIds.includes(c.id);
                       return (
@@ -857,9 +859,7 @@ export const ContainerControlPage: React.FC = () => {
                           {/* Shipper / Account — Round 11c fix 2 (Part 2.5):
                               for import jobs the billing party is the consignee, not the shipper. */}
                           <td className="p-3 font-sans font-medium text-[#F4EFE6] max-w-[170px] truncate">
-                            {(c.direction || '').toUpperCase() === 'IMPORT'
-                              ? (c.consigneeName || c.shipperName || '—')
-                              : (c.shipperName || '—')}
+                            {containerPartyName(c)}
                             {c.isHold && (
                               <span className="text-[9.5px] text-rose-400 block font-semibold truncate">
                                 ⚠ {c.holdReason?.split(':')[0]}
@@ -900,7 +900,7 @@ export const ContainerControlPage: React.FC = () => {
 
                           {/* Free Time Clock (Single Canonical Source: computeDnD -> dd_tariffs) */}
                           {(() => {
-                            const dd = dndByContainerId.get(c.id) || computeDnD(c.shipmentId, { shipments, managedContainers: [c], companyTariffs: ddTariffs });
+                            const dd = dndByContainerId.get(c.id) || fleetRowDnD(c, shipments, ddTariffs, { sailings: sailings as any[] });
                             const isClosed = dd.isClosed;
                             const effectiveRisk = dd.riskLevel;
                             const badgeText = dd.badgeText;
@@ -933,7 +933,7 @@ export const ContainerControlPage: React.FC = () => {
                                     {!dd.hasRate
                                       ? (dd.clockStarted ? `${dd.clockKind} from ${dd.startDateFormatted} (${dd.daysUsed}d)` : dd.rateMissingMessage)
                                       : dd.clockStarted
-                                      ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • ${dd.endDateFormatted ? `Stopped ${dd.endDateFormatted}` : `Exp: ${dd.expiryDateFormatted}`}`
+                                      ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • ${dd.endDateFormatted ? `Final charge ₹${dd.accruedChargesINR.toLocaleString('en-IN')}` : `Exp: ${dd.expiryDateFormatted}`}`
                                       : `starts at ${dd.clockEvent}`}
                                   </span>
                                 </td>
@@ -1017,7 +1017,10 @@ export const ContainerControlPage: React.FC = () => {
           {/* ══════════════════════════════════════════════════════════════════════
              VIEW 2: KANBAN BOARD BY LIFECYCLE STAGE
              ══════════════════════════════════════════════════════════════════════ */}
-          {fleetViewMode === 'kanban' && (
+          {fleetViewMode === 'kanban' && activeFleetContainers.length === 0 && (
+            <div data-no-containers className="p-6 text-center text-[#A8A299] border border-dashed border-[#1C2D4A] rounded-xl">No containers yet</div>
+          )}
+          {fleetViewMode === 'kanban' && activeFleetContainers.length > 0 && (
             <div className="overflow-x-auto pb-4">
               <div className="flex items-start gap-3" style={{ minWidth: `${kanbanStages.length * 232}px` }}>
                 {kanbanStages.map(stage => {
@@ -1218,7 +1221,7 @@ export const ContainerControlPage: React.FC = () => {
                     Interactive Liner Demurrage & Detention Calculator
                   </h2>
                   <p className="text-[11px] text-[#A8A299]">
-                    Your own tariffs first, then the built-in defaults. USD amounts are converted at {ddFxLabel}, the rate on your latest invoice
+                    Your own tariffs first, then the built-in default for a line and port you ship on. USD amounts are converted at {ddFxLabel}, the rate on your latest invoice
                   </p>
                 </div>
               </div>
@@ -1243,7 +1246,7 @@ export const ContainerControlPage: React.FC = () => {
                   >
                     {dndOptions.map(t => (
                       <option key={t.id} value={t.id}>
-                        {t.own ? 'Your tariff · ' : 'Default · '}{t.line} · {t.port} ({t.size}') {t.own ? `${t.direction} ` : ''}— {t.freeDays}d Free
+                        {t.own ? 'Your tariff · ' : 'Default · '}{t.line} · {t.port} ({t.size}') {ddDirectionLabel(t.direction)} — {t.freeDays}d Free
                       </option>
                     ))}
                   </select>
@@ -1254,7 +1257,7 @@ export const ContainerControlPage: React.FC = () => {
                     Container Size:
                   </label>
                   <select
-                    value={dndEquip}
+                    value={dndEquipEffective}
                     onChange={e => setDndEquip(e.target.value)}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
                   >
@@ -1335,14 +1338,14 @@ export const ContainerControlPage: React.FC = () => {
                   )}
                 </div>
                 <div>
-                  <span className="font-sans text-[#A8A299] text-[10px] block">Demurrage (USD equiv):</span>
+                  <span className="font-sans text-[#A8A299] text-[10px] block">{ddDirectionLabel(activeDndOption?.direction)} (USD equiv):</span>
                   <span className="text-xl font-bold text-amber-400">
                     {dndResult.hasRate ? `$${Math.round(dndResult.accruedChargesINR / ddFx.rate)}` : '—'}
                   </span>
                   <span className="text-[10px] text-[#A8A299] font-sans block">{ddFxLabel}</span>
                 </div>
                 <div>
-                  <span className="font-sans text-[#A8A299] text-[10px] block">Total Demurrage (INR):</span>
+                  <span className="font-sans text-[#A8A299] text-[10px] block">Total {ddDirectionLabel(activeDndOption?.direction).toLowerCase()} (INR):</span>
                   <span className="text-xl font-bold text-rose-400">
                     {dndResult.hasRate ? formatINR(dndResult.accruedChargesINR) : '—'}
                   </span>
@@ -2170,7 +2173,7 @@ export const ContainerControlPage: React.FC = () => {
                   {selectedContainerForLifecycle.containerNumber} ({selectedContainerForLifecycle.direction})
                 </h2>
                 <p className="text-xs text-[#A8A299]">
-                  {selectedContainerForLifecycle.shipperName} • {selectedContainerForLifecycle.cfsName}
+                  {containerPartyName(selectedContainerForLifecycle)} • {selectedContainerForLifecycle.cfsName}
                 </p>
               </div>
               <button
@@ -2190,14 +2193,18 @@ export const ContainerControlPage: React.FC = () => {
                 </span>
                 <p className="text-[11px] text-[#A8A299] mt-0.5 font-mono">
                   Current location: {selectedContainerForLifecycle.cfsLocation || '—'} • {(() => {
-                    const ddc = computeDnD(selectedContainerForLifecycle.shipmentId, { shipments, managedContainers: [selectedContainerForLifecycle], companyTariffs: ddTariffs });
+                    const ddc = dndByContainerId.get(selectedContainerForLifecycle.id) || fleetRowDnD(selectedContainerForLifecycle, shipments, ddTariffs, { sailings: sailings as any[] });
                     if (!ddc.clockStarted && !ddc.isClosed) return ddc.statusText;
                     if (!ddc.hasRate) return ddc.rateMissingMessage;
                     return ddc.clockStarted && !ddc.isClosed
                       ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})`
-                      : ddc.isClosed ? ddc.statusText : ddc.statusText;
+                      : ddc.isClosed ? `${ddc.statusText} • ${ddc.daysUsed} day${ddc.daysUsed === 1 ? '' : 's'} used • Final charge ₹${ddc.accruedChargesINR.toLocaleString('en-IN')}` : ddc.statusText;
                   })()}
                 </p>
+                {(() => {
+                  const ddf = dndByContainerId.get(selectedContainerForLifecycle.id) || fleetRowDnD(selectedContainerForLifecycle, shipments, ddTariffs, { sailings: sailings as any[] });
+                  return <p className="text-[10px] text-[#A8A299] mt-0.5 font-mono" data-free-days-source>{ddf.freeDaysText}</p>;
+                })()}
               </div>
 
               {/* Fast Advance Dropdown */}
@@ -2384,7 +2391,7 @@ export const ContainerControlPage: React.FC = () => {
       />
 
       {selectedContainerForWa && (() => {
-        const waDd = dndByContainerId.get(selectedContainerForWa.id) || computeDnD(selectedContainerForWa.shipmentId, { shipments, managedContainers: [selectedContainerForWa] });
+        const waDd = dndByContainerId.get(selectedContainerForWa.id) || fleetRowDnD(selectedContainerForWa, shipments, ddTariffs, { sailings: sailings as any[] });
         return (
           <WhatsAppPreviewModal
             isOpen={true}

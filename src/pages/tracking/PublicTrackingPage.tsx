@@ -217,7 +217,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
                   <div className="flex items-baseline justify-between gap-2">
                     <h4 className={`font-semibold text-sm ${m.state === 'upcoming' ? 'text-[#6E6A64]' : 'text-[#F4EFE6]'}`}>{m.title}</h4>
                     <span className="text-[10px] font-mono text-[#A8A299] shrink-0">
-                      {m.date ? `${m.note ? `${m.note}: ` : ''}${m.date}` : (m.state === 'done' ? (m.key === 'booked' ? 'Confirmed' : 'Recorded') : '—')}
+                      {m.date ? `${m.note ? `${m.note}: ` : ''}${m.date}` : (m.state === 'done' ? (m.key === 'booked' ? 'Confirmed' : m.key === 'arrived' ? '—' : 'Recorded') : '—')}
                     </span>
                   </div>
                   <span className="text-[10px] text-[#6E6A64] font-mono mt-0.5 block">
