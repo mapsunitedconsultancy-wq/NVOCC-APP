@@ -111,6 +111,7 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     dgShipments: 'DG declarations',
     truckingTrips: 'trucking trips',
     branchOffices: 'branch offices',
+    documents: 'vault documents',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;
