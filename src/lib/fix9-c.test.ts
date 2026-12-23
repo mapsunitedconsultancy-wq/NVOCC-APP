@@ -674,3 +674,53 @@ test('C10: contacts masked (last 4 digits) for roles other than Super Admin and 
   assert.equal(wa.contactFor('sales', 'Container MSCU7712359 on 652W, HS 39021000, SB 1234567'), 'Container MSCU7712359 on 652W, HS 39021000, SB 1234567', 'container, HS and SB numbers are not phone numbers');
   assert.equal(wa.contactFor('sales', 'Call 9909912345 now'), 'Call •••• 2345 now');
 });
+
+// ───────────────────────────── C11 ─────────────────────────────
+const pm = await import('./portalMoney.ts');
+
+test('C11: portal list: credit note negative and never PAID; cancelled and drafts hidden; paid only at balance 0', () => {
+  const rows = pm.portalInvoiceRows([
+    { id: '1', invoiceNumber: 'MT/26-27/0005', invoiceType: 'Tax Invoice', status: 'Issued', grandTotal: 59000, balanceDue: 29000 },
+    { id: '2', invoiceNumber: 'MT/26-27/CN/0001', invoiceType: 'Credit Note', status: 'Issued', grandTotal: 30000, balanceDue: 0, creditNoteForInvoiceId: 'MT/26-27/0005' },
+    { id: '3', invoiceNumber: 'MT/26-27/0006', invoiceType: 'Tax Invoice', status: 'Cancelled', grandTotal: 1000, balanceDue: 1000 },
+    { id: '4', invoiceNumber: 'MT/26-27/0007', invoiceType: 'Tax Invoice', status: 'Paid', grandTotal: 1000, balanceDue: 0 },
+    { id: '5', invoiceNumber: 'DRAFT', invoiceType: 'Tax Invoice', status: 'Draft', grandTotal: 1000, balanceDue: 1000 },
+  ]);
+  assert.deepEqual(rows.map(r => r.inv.invoiceNumber), ['MT/26-27/0005', 'MT/26-27/CN/0001', 'MT/26-27/0007']);
+  const cn = rows[1];
+  assert.equal(cn.badge, 'Credit Note');
+  assert.equal(cn.signedTotal, -30000);
+  assert.notEqual(cn.state, 'paid');
+  assert.equal(rows[0].state, 'due');
+  assert.equal(rows[2].badge, 'PAID');
+  assert.equal(rows.reduce((s, r) => s + r.balance, 0), 29000);
+});
+
+test('C11: YTD = this financial year (Apr-Mar), by the delivered date', () => {
+  const today = new Date(2026, 11, 23);
+  const fy = pm.financialYearRange(today);
+  assert.equal(fy.label, 'FY 26-27');
+  assert.equal(pm.financialYearRange(new Date(2027, 1, 10)).label, 'FY 26-27');
+  const v = (date?: string) => ({ milestones: [{ key: 'delivered', date, done: true }] });
+  assert.deepEqual(pm.deliveredThisFy([v('10-Dec-2026'), v('20-Mar-2026'), v(''), { milestones: [] }], today), { count: 1, undated: 1 });
+});
+
+test('C11: portal upload stores the real file (Storage) with the job id and the portal tag; ops see it in the Vault', () => {
+  const page = read('../pages/customer-portal/CustomerPortalPage.tsx');
+  const up = page.slice(page.indexOf('const handlePortalDocUpload'), page.indexOf('const handleSubmitSi'));
+  assert.match(up, /shipmentId: uploadShipmentId/);
+  assert.match(up, /file: uploadFile/);
+  assert.match(up, /source: PORTAL_SOURCE/);
+  assert.match(page, /<FileUploadField\s+module="portal"/);
+  assert.doesNotMatch(page, /type="file"/);
+  assert.doesNotMatch(page, /'PAID' : `Due/);
+  const vaultPage = read('../pages/documents/DocumentVaultPage.tsx');
+  assert.match(vaultPage, /data-vault-portal-tag/);
+  assert.equal(vault.PORTAL_TAG, 'From customer portal');
+});
+
+test('C11: a Customer login may save its portal upload (documents) and nothing else', async () => {
+  const { customerSaveAllowed } = await import('../utils/rbac.ts');
+  assert.ok(customerSaveAllowed('customer', ['documents']));
+  assert.ok(!customerSaveAllowed('customer', ['documents', 'invoices']));
+});

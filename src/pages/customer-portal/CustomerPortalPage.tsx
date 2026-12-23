@@ -12,6 +12,12 @@ import { formatINR } from '../../utils/formatters';
 import { formatSystemTimestamp, formatDateStandard } from '../../utils/systemClock';
 import { DocumentItem, Invoice } from '../../types';
 import { Modal } from '../../components/common/Modal';
+import { FileUploadField } from '../../components/common/FileUploadField';
+import type { FileRef } from '../../lib/fileStore';
+import { PORTAL_SOURCE } from '../../lib/vaultDocs';
+import { deliveredThisFy, financialYearRange, portalInvoiceRows } from '../../lib/portalMoney';
+import { useJobTracking } from '../../lib/useJobTracking';
+import { getNow } from '../../lib/time';
 
 export const CustomerPortalPage: React.FC = () => {
   const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber } = useApp();
@@ -50,14 +56,20 @@ export const CustomerPortalPage: React.FC = () => {
   const customerDocuments = documents.filter(d => !d.deleted && d.shipmentId && customerShipmentIds.has(d.shipmentId));
 
   const activeCount = customerShipments.filter(s => s.status !== 'delivered').length;
-  const deliveredCount = customerShipments.filter(s => s.status === 'delivered').length;
-  const openBalanceTotal = customerInvoices.reduce((sum, inv) => sum + (inv.balanceDue || 0), 0);
+  // CP2: "YTD" = this financial year, by the delivered date the tracking shows
+  const { trackingOf: portalTrackingOf } = useJobTracking();
+  const fyNow = financialYearRange(getNow());
+  const deliveredFy = deliveredThisFy(customerShipments.map(s => portalTrackingOf(s)), getNow());
+  const deliveredCount = deliveredFy.count;
+  // CP2: no cancelled invoices or drafts; a credit note is "Credit Note" with a negative amount, never PAID
+  const portalRows = portalInvoiceRows(customerInvoices, undefined, n => formatINR(n));
+  const openBalanceTotal = portalRows.reduce((sum, r) => sum + r.balance, 0);
 
   // L29: Portal Document Upload & UPI Pay Modal state
   const [uploadShipmentId, setUploadShipmentId] = useState(customerShipments[0]?.id || '');
   const [uploadCategory, setUploadCategory] = useState<DocumentItem['category']>('Commercial Invoice');
   const [uploadTitle, setUploadTitle] = useState('');
-  const [uploadFile, setUploadFile] = useState<File | null>(null);
+  const [uploadFile, setUploadFile] = useState<FileRef | null>(null);
   const [showSiForm, setShowSiForm] = useState(false);
   const [siText, setSiText] = useState('');
   const [siContact, setSiContact] = useState('');
@@ -77,12 +89,12 @@ export const CustomerPortalPage: React.FC = () => {
 
   const handlePortalDocUpload = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!uploadFile) {
-      showToast('error', 'Choose a file', 'Pick the document file from your computer first.');
-      return;
-    }
     if (!uploadShipmentId) {
       showToast('error', 'Choose a shipment', 'Select the shipment this document belongs to.');
+      return;
+    }
+    if (!uploadFile) {
+      showToast('error', 'Choose a file', 'Pick the document file from your computer first.');
       return;
     }
     const newDoc: DocumentItem = {
@@ -90,8 +102,12 @@ export const CustomerPortalPage: React.FC = () => {
       shipmentId: uploadShipmentId,
       title: uploadTitle.trim() || `Shipper ${uploadCategory} (${uploadShipmentId})`,
       category: uploadCategory,
-      fileName: uploadFile.name,
-      fileSize: uploadFile.size >= 1048576 ? `${(uploadFile.size / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(uploadFile.size / 1024))} KB`,
+      fileName: uploadFile.fileName,
+      fileSize: uploadFile.sizeBytes >= 1048576 ? `${(uploadFile.sizeBytes / 1048576).toFixed(1)} MB` : `${Math.max(1, Math.round(uploadFile.sizeBytes / 1024))} KB`,
+      mimeType: uploadFile.mimeType,
+      // Fix 9 C11: the real file (Supabase Storage), tagged so the Vault shows "From customer portal"
+      file: uploadFile,
+      source: PORTAL_SOURCE,
       uploadedAt: formatSystemTimestamp(),
       uploadedBy: `${customerName || 'Customer'} (Portal)`,
       status: 'Pending',
@@ -103,6 +119,7 @@ export const CustomerPortalPage: React.FC = () => {
     addDocument(newDoc);
     setUploadTitle('');
     setUploadFile(null);
+    showToast('success', 'Document sent', `${newDoc.fileName} is with the operations desk for ${uploadShipmentId}.`);
   };
 
   const handleSubmitSi = () => {
@@ -211,8 +228,8 @@ export const CustomerPortalPage: React.FC = () => {
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Delivered (YTD)</span>
-          <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1">{deliveredCount}</p>
-          <p className="text-[10px] text-zinc-400 mt-0.5">Jobs delivered</p>
+          <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1" data-portal-delivered-ytd>{deliveredCount}</p>
+          <p className="text-[10px] text-zinc-400 mt-0.5">Jobs delivered in {fyNow.label}{deliveredFy.undated > 0 ? ` (+${deliveredFy.undated} delivered, no date)` : ''}</p>
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Total TEU Exported</span>
@@ -223,7 +240,7 @@ export const CustomerPortalPage: React.FC = () => {
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Open Invoices</span>
           <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1">{formatINR(Math.round(openBalanceTotal))}</p>
           <p className={`text-[10px] mt-0.5 ${openBalanceTotal > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
-            {openBalanceTotal > 0 ? `${customerInvoices.filter(i => i.balanceDue > 0).length} pending payment` : 'Account in good credit standing'}
+            {openBalanceTotal > 0 ? `${portalRows.filter(r => r.state === 'due').length} pending payment` : 'Account in good credit standing'}
           </p>
         </div>
       </div>
@@ -311,30 +328,31 @@ export const CustomerPortalPage: React.FC = () => {
           <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
             <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5">
               <Receipt className="w-4 h-4 text-emerald-400" />
-              Your Invoices &amp; One-Tap UPI Pay ({customerInvoices.length})
+              Your Invoices &amp; One-Tap UPI Pay ({portalRows.length})
             </span>
             <span className="text-[10px] font-mono text-[#A8A299]">
               {hasRealUpi ? `UPI: ${upiId}` : 'UPI Pay Not Configured'}
             </span>
           </div>
 
-          {customerInvoices.length === 0 ? (
+          {portalRows.length === 0 ? (
             <p className="text-[#A8A299] py-4 text-center">No invoices billed to this account yet.</p>
           ) : (
             <div className="space-y-2 max-h-[280px] overflow-y-auto pr-1">
-              {customerInvoices.map(inv => (
-                <div key={inv.id} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+              {portalRows.map(({ inv, kind, signedTotal, state, badge, balance }) => (
+                <div key={inv.id} data-portal-invoice={inv.invoiceNumber} className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col sm:flex-row sm:items-center justify-between gap-2">
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-[#F4EFE6]">{inv.invoiceNumber}</span>
-                      <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
-                        inv.balanceDue <= 0 ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'
+                      <span data-portal-invoice-badge className={`px-1.5 py-0.5 rounded text-[9px] font-bold uppercase ${
+                        state === 'credit' ? 'bg-sky-950 text-sky-300' : state === 'paid' ? 'bg-emerald-950 text-emerald-300' : 'bg-amber-950 text-amber-300'
                       }`}>
-                        {inv.balanceDue <= 0 ? 'PAID' : `Due ${formatINR(Math.round(inv.balanceDue))}`}
+                        {badge}
                       </span>
                     </div>
                     <p className="text-[10px] text-[#A8A299] font-mono mt-0.5">
-                      Date: {formatDateStandard(inv.invoiceDate)} · Total: {formatINR(Math.round(inv.grandTotal))}
+                      {kind !== 'Tax Invoice' ? `${kind} · ` : ''}Date: {formatDateStandard(inv.invoiceDate)} · {state === 'credit' ? 'Credit' : 'Total'}: <span data-portal-invoice-amount>{signedTotal < 0 ? `-${formatINR(Math.abs(signedTotal))}` : formatINR(signedTotal)}</span>
+                      {state === 'credit' && inv.creditNoteForInvoiceId ? ` · against ${inv.creditNoteForInvoiceId}` : ''}
                     </p>
                   </div>
                   <div className="flex items-center gap-1.5 shrink-0">
@@ -345,7 +363,7 @@ export const CustomerPortalPage: React.FC = () => {
                     >
                       PDF
                     </button>
-                    {inv.balanceDue > 0 && hasRealUpi && !readOnlyPreview && (
+                    {state === 'due' && balance > 0 && hasRealUpi && !readOnlyPreview && (
                       <button
                         type="button"
                         onClick={() => setUpiPayInvoice(inv)}
@@ -404,11 +422,23 @@ export const CustomerPortalPage: React.FC = () => {
                 placeholder="Document title (e.g. Final Invoice #118)"
                 className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
               />
-              <input
-                type="file"
-                onChange={e => setUploadFile(e.target.files?.[0] || null)}
-                className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6] file:mr-2 file:rounded file:border-0 file:bg-[#E88B2A] file:px-2 file:py-0.5 file:text-[#0A1628] file:font-bold"
-              />
+              <div data-portal-upload-file>
+                {uploadFile ? (
+                  <div className="flex items-center justify-between gap-2 bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]">
+                    <span className="truncate">{uploadFile.fileName}</span>
+                    <button type="button" onClick={() => setUploadFile(null)} className="text-[#A8A299] text-[10px] font-bold">Change</button>
+                  </div>
+                ) : (
+                  <FileUploadField
+                    module="portal"
+                    recordId={uploadShipmentId || 'none'}
+                    label="Choose file"
+                    disabled={!uploadShipmentId}
+                    disabledReason="Choose the shipment first"
+                    onUploaded={ref => setUploadFile(ref)}
+                  />
+                )}
+              </div>
             </div>
 
             <button
