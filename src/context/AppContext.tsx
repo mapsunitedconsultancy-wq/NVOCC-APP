@@ -4145,46 +4145,48 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return seed(MOCK_CHA_JOBS);
   });
 
+  // Fix 9 C6: a LEO logged on a CHA record moves its job to "LEO granted", dated with the LEO date that was typed.
+  const leoEventForShipment = (j: ChaJob, leoDate?: string) => {
+    if (!j.shipmentId) return;
+    const leoDay = leoDate ? parseManifestDate(leoDate) : null;
+    const when = leoDay ? formatSystemTimestamp(leoDay) : formatSystemTimestamp();
+    setShipments(sPrev => sPrev.map(shipment => {
+      if (shipment.id !== j.shipmentId) return shipment;
+      const leoEvent: TimelineEvent = {
+        id: 'ev-leo-' + Date.now(),
+        timestamp: when,
+        title: 'Customs Let Export Order (LEO) Granted',
+        location: shipment.polName || shipment.polCode || '',
+        description: `Shipping Bill ${j.shippingBillNumber}: LEO logged from the CHA record${leoDay ? ` (LEO date ${formatDateStandard(leoDay)})` : ''}.`,
+        category: 'customs',
+        source: 'MANUAL',
+        user: currentUser?.name || 'User'
+      };
+      return {
+        ...shipment,
+        status: 'customs_cleared',
+        statusLabel: 'LEO Granted - Cleared for Loading',
+        ...(leoDay && !(shipment as any).leoDate ? { leoDate: leoDate } : {}),
+        events: [leoEvent, ...shipment.events]
+      };
+    }));
+  };
+
   const addChaJob = (job: ChaJob) => {
     setChaJobs(prev => [job, ...prev]);
+    if ((job.currentStage === 'LEO' || job.currentStage === 'Loaded') && job.leoDate) leoEventForShipment(job, job.leoDate);
+    addAuditLog('Created CHA Job', 'Customs / CHA', job.shippingBillNumber || job.id, `CHA ${job.chaName} · ${job.direction || 'Export'} · job ${job.shipmentId || '—'} · HBL ${job.hblNumber || '—'} · SB date ${job.shippingBillDate || '—'}${job.leoDate ? ` · LEO ${job.leoDate}` : ''}`, '', job.currentStage);
     showToast('success', 'CHA Job Initiated', `SB ${job.shippingBillNumber} assigned to ${job.chaName}`);
   };
 
   const updateChaJob = (id: string, updates: Partial<ChaJob>) => {
     const existingCha = chaJobs.find(c => c.id === id);
     const diff = formatAuditDiff(existingCha as any, updates as any);
-    setChaJobs(prev => prev.map(j => {
-      if (j.id === id) {
-        const updated = { ...j, ...updates };
-        // Integration Path 11: CHA LEO -> Shipment timeline & status
-        if ((updates.currentStage === 'Loaded' || updates.currentStage === 'LEO') && j.shipmentId) {
-          const nowStr = formatSystemTimestamp();
-          setShipments(sPrev => sPrev.map(shipment => {
-            if (shipment.id === j.shipmentId) {
-              const leoEvent: TimelineEvent = {
-                id: 'ev-leo-' + Date.now(),
-                timestamp: nowStr,
-                title: 'Customs Let Export Order (LEO) Granted',
-                location: 'APSEZ Mundra Customs Station',
-                description: `Shipping Bill ${j.shippingBillNumber} cleared by Customs Officer. Goods cleared for vessel loading.`,
-                category: 'customs',
-                source: 'ICEGATE',
-                user: 'ICEGATE EDI Automated Sync'
-              };
-              return {
-                ...shipment,
-                status: 'customs_cleared',
-                statusLabel: 'LEO Granted - Cleared for Loading',
-                events: [leoEvent, ...shipment.events]
-              };
-            }
-            return shipment;
-          }));
-        }
-        return updated;
-      }
-      return j;
-    }));
+    setChaJobs(prev => prev.map(j => (j.id === id ? { ...j, ...updates } : j)));
+    // Integration Path 11: CHA LEO -> Shipment timeline & status
+    if (existingCha && (updates.currentStage === 'Loaded' || updates.currentStage === 'LEO')) {
+      leoEventForShipment({ ...existingCha, ...updates } as ChaJob, updates.leoDate || existingCha.leoDate);
+    }
     if (diff.oldValue || diff.newValue) {
       addAuditLog('Updated CHA Job', 'Customs / CHA', existingCha?.shippingBillNumber || id, `Updated CHA: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     }

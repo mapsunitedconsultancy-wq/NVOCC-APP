@@ -359,3 +359,67 @@ test('C5: inbound list keeps an ETA-passed vessel with no arrival, labelled; fut
   const { syncProblems } = await import('./syncProof.ts');
   assert.deepEqual(syncProblems({ storageKey: 'maps_igm_records', snapshotKey: 'igmRecords', list: true }), []);
 });
+
+// ───────────────────────────── C6 ─────────────────────────────
+const sbL = await import('./shippingBill.ts');
+
+test('C6: shippingBillOf picks the CHA record first, then the job, then the B/L', () => {
+  const job = { id: 'j1', hblNo: 'MT/HBL/0009', shippingBillNo: '1111111', shippingBillDate: '2026-12-10', leoDate: '' };
+  const hbl = { hblNumber: 'MT/HBL/0009', shipmentId: 'j1', shippingBills: [{ sbNo: '2222222', sbDate: '2026-12-09' }] };
+  const cha = [{ id: 'c1', direction: 'Export', shipmentId: 'j1', hblNumber: 'MT/HBL/0009', shippingBillNumber: '3333333', shippingBillDate: '2026-12-11', leoDate: '2026-12-12', currentStage: 'LEO' }];
+  assert.deepEqual(sbL.shippingBillOf(job, cha, hbl), { sbNo: '3333333', sbDate: '2026-12-11', leoDate: '2026-12-12', hasSb: true, hasLeo: true, source: 'cha' });
+  assert.equal(sbL.shippingBillOf(job, [], hbl).sbNo, '1111111');
+  assert.equal(sbL.shippingBillOf({ id: 'j1' }, [], hbl).sbNo, '2222222');
+  assert.equal(sbL.shippingBillOf({ id: 'j1' }, [{ ...cha[0], direction: 'Import' }], undefined).hasSb, false, 'a Bill of Entry is not a Shipping Bill');
+  const vr = read('./voyageReadiness.ts');
+  assert.match(vr, /const sb = shippingBillOf\(shipment, chaList, hbl\)/, 'EGM lines and the manifest rows read the same function');
+});
+
+test('C6: the Cargo Manifest block for a job with SB + LEO on the CHA record has no "missing: Shipping bill"', async () => {
+  const sg = await import('../utils/sailingGenerators.ts');
+  const hbl: any = { hblNumber: 'MT/HBL/0010', shipmentId: 'MT-268974', packageCountAndType: '20 PALLETS', grossWeightKg: 18000, cargoDescription: 'CERAMIC TILES', containers: [], shippingBills: [] };
+  const cntr: any = { containerNumber: 'TGHU1234567', packageCount: 20, grossWeightKg: 18000 };
+  const job: any = { id: 'MT-268974', hsCode: '69072100' };
+  const cha = [{ id: 'c9', direction: 'Export', shipmentId: 'MT-268974', hblNumber: 'MT/HBL/0010', shippingBillNumber: '7654321', shippingBillDate: '2026-12-15', leoDate: '2026-12-16', currentStage: 'LEO' }];
+  const block = sg.assembleCargoDescriptionBlock(hbl, cntr, undefined, job, cha);
+  assert.match(block, /SHIPPING BILL NO : 7654321 DATE : 15-Dec-2026/);
+  const st = sg.cargoBlockSectionStatus(hbl, cntr, job, cha);
+  assert.ok(!st.missing.includes('Shipping bill'));
+  assert.ok(sg.cargoBlockSectionStatus(hbl, cntr, job, []).missing.includes('Shipping bill'));
+  const csv = read('../egm-filing/utils/icegateExport.ts');
+  assert.match(csv, /'SB_NO',\s*'SB_DATE',\s*'LEO_DATE'/);
+  assert.match(read('../utils/sailingGenerators.ts'), /const sbF = shippingBillOf\(/);
+});
+
+test('C6: SB date has no default and cannot be in the future; LEO not before SB; 7-digit and duplicate warnings', () => {
+  assert.deepEqual(sbL.chaDateProblems('', '', '2026-12-23'), ['Shipping Bill date: pick the date on the Shipping Bill.']);
+  assert.deepEqual(sbL.chaDateProblems('2026-12-24', '', '2026-12-23'), ['Shipping Bill date cannot be in the future.']);
+  assert.deepEqual(sbL.chaDateProblems('2026-12-20', '2026-12-19', '2026-12-23'), ['LEO date cannot be before the Shipping Bill date.']);
+  assert.deepEqual(sbL.chaDateProblems('2026-12-20', '2026-12-25', '2026-12-23'), ['LEO date cannot be in the future.']);
+  assert.deepEqual(sbL.chaDateProblems('2026-12-20', '2026-12-21', '2026-12-23'), []);
+  assert.equal(sbL.sbNumberWarning('1234567'), '');
+  assert.match(sbL.sbNumberWarning('12345'), /7 digits/);
+  assert.equal(sbL.duplicateSbOf('1234567', [{ id: 'a', shippingBillNumber: '1234567', shipmentId: 'MT-1' }], 'b')?.shipmentId, 'MT-1');
+  const page = read('../pages/customs-cha/ChaTrackerPage.tsx');
+  assert.match(page, /useState\(''\);\n  const \[newLeoDate/, 'SB date starts empty');
+  assert.doesNotMatch(page, /leoDate: todayIso/, 'LEO is never set to today on a stage change');
+  assert.match(page, /type="date"[\s\S]*?data-cha-sb-date/);
+  assert.match(page, /data-cha-job-picker/);
+  assert.match(page, /data-cha-hbl-picker/);
+});
+
+test('C6: details page has documents (Storage), status history from audit rows, related costs, manifest and EGM buttons', () => {
+  const hist = sbL.chaStatusHistory([
+    { timestamp: '20 Dec 2026 10:00 IST', user: 'Ops', action: 'Updated CHA Job', module: 'Customs / CHA', entityId: '7654321', details: 'x', oldValue: 'SB Filed', newValue: 'LEO' },
+    { timestamp: '20 Dec 2026 11:00 IST', user: 'Ops', action: 'Updated HBL', module: 'HBL', entityId: '7654321', details: 'y' },
+  ], { id: 'c9', shippingBillNumber: '7654321' });
+  assert.equal(hist.length, 1);
+  assert.equal(hist[0].to, 'LEO');
+  const costs = sbL.chaRelatedCosts([{ shipmentId: 'j1', vendorName: 'Kutch Customs Brokers' }, { shipmentId: 'j1', vendorName: 'Other Transport' }, { shipmentId: 'j2', vendorName: 'Kutch Customs Brokers' }], { shipmentId: 'j1', chaName: 'KUTCH CUSTOMS BROKERS' });
+  assert.equal(costs.length, 1);
+  const page = read('../pages/customs-cha/ChaTrackerPage.tsx');
+  assert.match(page, /<FileUploadField[\s\S]*module="cha"/);
+  assert.match(page, /data-cha-open-manifest/);
+  assert.match(page, /data-cha-open-egm/);
+  assert.match(read('../context/AppContext.tsx'), /addAuditLog\('Created CHA Job'/);
+});

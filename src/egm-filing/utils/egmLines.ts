@@ -5,6 +5,7 @@
  */
 import { HBL, Shipment, VgmDeclaration } from '../../types';
 import { resolveHblCustoms, resolveHblHsCodes } from '../../lib/voyageReadiness';
+import { shippingBillOf } from '../../lib/shippingBill';
 import { EgmConsignmentDetail, EgmFiling } from '../types';
 import { vgmCoverage, VgmCoverage } from '../../lib/manifestDocs';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
@@ -32,6 +33,8 @@ export interface EgmLine {
   cargoDescription: string;
   hsCode: string;
   sbNumber: string;
+  /** Fix 9 C6: the SB date from the shared reader (blank when not entered). */
+  sbDate?: string;
   leoDate: string;
   scheme: string;
   isDg: boolean;
@@ -114,6 +117,7 @@ export function resolveEgmLine(
   const sb = (hbl?.shippingBills && hbl.shippingBills[0]) || undefined;
   // R16: the Shipping Bill and LEO already entered (on the B/L, the job or the customs-broker record)
   const customs = resolveHblCustoms(hbl, ship, src.chaJobs || []);
+  const sbFacts = shippingBillOf(ship, src.chaJobs || [], hbl);
   const sbNumber = customs.sbNo;
   const leoDate = customs.leoDate;
   const scheme = str(sb?.scheme);
@@ -133,6 +137,7 @@ export function resolveEgmLine(
     cargoDescription: str(detail?.cargoDescription || hbl?.cargoDescription || ship?.cargoDescription),
     hsCode,
     sbNumber,
+    sbDate: sbFacts.sbDate,
     leoDate,
     scheme,
     isDg,

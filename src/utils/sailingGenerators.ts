@@ -1,4 +1,5 @@
 import { cleanPackagesText } from '../lib/packageKind';
+import { shippingBillOf } from '../lib/shippingBill';
 import { getPortDisplayName } from './portUtils';
 import { parseManifestDate, formatDocDate } from '../lib/manifestDocs';
 import { HBL, HblContainerItem, MBL, Party, Sailing, Shipment } from '../types';
@@ -322,7 +323,8 @@ export function assembleCargoDescriptionBlock(
   hbl: HBL,
   cntr: HblContainerItem,
   customOverride?: string,
-  shipment?: Shipment
+  shipment?: Shipment,
+  chaJobs: any[] = []
 ): string {
   if (customOverride && customOverride.trim()) return customOverride.trim();
 
@@ -368,12 +370,18 @@ export function assembleCargoDescriptionBlock(
     }
   }
 
-  if (hbl.shippingBills && hbl.shippingBills.length > 0) {
-    for (const sb of hbl.shippingBills) {
-      if (sb.sbNo) {
-        lines.push(`SHIPPING BILL NO : ${sb.sbNo} DATE : ${sb.sbDate || ''}`);
-      }
-    }
+  // Fix 9 C6: the Shipping Bill from the one shared reader (CHA record, then the job, then the B/L); other SBs typed on the B/L follow
+  const sbFacts = shippingBillOf(shipment, chaJobs, hbl);
+  const sbSeen = new Set<string>();
+  const sbList = [
+    ...(sbFacts.sbNo ? [{ sbNo: sbFacts.sbNo, sbDate: sbFacts.sbDate }] : []),
+    ...(hbl.shippingBills || []).filter(sb => sb.sbNo),
+  ];
+  for (const sb of sbList) {
+    const k = String(sb.sbNo).trim().toUpperCase();
+    if (sbSeen.has(k)) continue;
+    sbSeen.add(k);
+    lines.push(`SHIPPING BILL NO : ${sb.sbNo} DATE : ${sb.sbDate ? manifestLeoText(sb.sbDate) || sb.sbDate : ''}`);
   }
 
   lines.push(`${netKg > 0 ? `NET WT: ${netKg} KGS    ` : ''}GROSS WT: ${grossKg} KGS`);
@@ -394,7 +402,7 @@ export const CARGO_BLOCK_SECTIONS = [
   'Total packages', 'Net weight of goods', 'Packing', 'Batch / dates', 'HS code', 'Invoice', 'Shipping bill', 'Net & gross weight', 'IEC',
 ] as const;
 
-export function cargoBlockSectionStatus(hbl: HBL, cntr: HblContainerItem, shipment?: Shipment): { present: string[]; missing: string[] } {
+export function cargoBlockSectionStatus(hbl: HBL, cntr: HblContainerItem, shipment?: Shipment, chaJobs: any[] = []): { present: string[]; missing: string[] } {
   const net = enteredNetWeight(cntr.grossWeightKg || hbl.grossWeightKg || 0, cntr.netWeightKg || hbl.netWeightKg || 0);
   const first = hbl.batches?.[0];
   const has: boolean[] = [
@@ -404,7 +412,7 @@ export function cargoBlockSectionStatus(hbl: HBL, cntr: HblContainerItem, shipme
     Boolean(first?.batchNo || first?.mfgDate || first?.expiryDate),
     resolveHblHsCodes(hbl, shipment).length > 0,
     Boolean(hbl.commercialInvoices?.some(i => i.invoiceNo)),
-    Boolean(hbl.shippingBills?.some(b => b.sbNo)),
+    shippingBillOf(shipment, chaJobs, hbl).hasSb,
     net > 0 && Number(cntr.grossWeightKg || hbl.grossWeightKg || 0) > 0,
     Boolean((hbl.shipperAddress || '').match(/IEC\s*:?\s*([A-Z0-9]{10})/i)),
   ];
@@ -479,7 +487,7 @@ export function buildCargoManifestRows(
     for (const c of cntrs) {
       const overrideKey = `${hbl.hblNumber}::${c.containerNumber}`;
       const spec = equipmentSpecOrBlank(c.containerType || c.isoSizeType);
-      const baseDesc = assembleCargoDescriptionBlock(hbl, c, overrides[overrideKey], hblJob);
+      const baseDesc = assembleCargoDescriptionBlock(hbl, c, overrides[overrideKey], hblJob, extra.chaJobs || []);
       if (c.containerNumber) seenContainers.add(c.containerNumber.toUpperCase());
       rows.push({
         blNumber: hbl.hblNumber,
@@ -755,16 +763,19 @@ export function buildSailingPackZip(
     shipments?: Shipment[];
     mbls?: MBL[];
     salesQuotations?: Array<{ bookingCreatedId?: string; freeDaysPod?: number }>;
+    chaJobs?: any[];
   }
 ): Blob {
   const safeName = `${sailing.vesselName}_${sailing.voyageNo}`.replace(/[^A-Z0-9_-]/gi, '_');
   const tdrBytes = buildXlsxBytes(buildTdrXlsxSpec(sailing, hbls, firmLegalName, { sanitizeForAgent: true, dgItems: options?.dgItems, shipments: options?.shipments, salesQuotations: options?.salesQuotations }));
-  const manifestBytes = buildXlsxBytes(buildCargoManifestXlsxSpec(sailing, hbls, {}, options?.dgItems, options?.parties, { shipments: options?.shipments, mbls: options?.mbls }));
+  const manifestBytes = buildXlsxBytes(buildCargoManifestXlsxSpec(sailing, hbls, {}, options?.dgItems, options?.parties, { shipments: options?.shipments, mbls: options?.mbls, chaJobs: options?.chaJobs }));
 
   const egmCsv = [
     'HBL_NO,MBL_NO,POL,POD,FPOD,SB_NO,SB_DATE,LEO_DATE,GROSS_KG,CONTAINERS',
     ...hbls.map(h => {
-      const sb = h.shippingBills?.[0];
+      // Fix 9 C6: the same Shipping Bill reader as the manifest and the EGM
+      const sbF = shippingBillOf((options?.shipments || []).find(s => s.id === h.shipmentId), options?.chaJobs || [], h);
+      const sb = { sbNo: sbF.sbNo, sbDate: sbF.sbDate, leoDate: manifestLeoText(sbF.leoDate) };
       const cntrs = getHblContainersNormalized(h).map(c => c.containerNumber).join(';');
       return `"${h.hblNumber}","${h.mblNumber}","${h.polCode || 'INMUN'}","${h.podCode || ''}","${h.fpodCode || ''}","${sb?.sbNo || ''}","${sb?.sbDate || ''}","${sb?.leoDate || ''}",${h.grossWeightKg},"${cntrs}"`;
     })

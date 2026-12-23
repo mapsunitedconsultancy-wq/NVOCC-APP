@@ -301,8 +301,11 @@ export interface ChaJob {
   lastCheckedIcegateAt?: string;
   documents: Array<{
     name: string;
-    type: 'SB' | 'LEO' | 'EP';
+    type: 'SB' | 'LEO' | 'EP' | 'Other';
     uploadedAt: string;
+    /** Fix 9 C6: the file in Storage (B1), linked to this CHA record and its job. */
+    file?: import('../lib/fileStore').FileRef;
+    shipmentId?: string;
   }>;
 }
 

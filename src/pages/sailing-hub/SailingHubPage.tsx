@@ -145,6 +145,7 @@ export const SailingHubPage: React.FC = () => {
       shipments,
       mbls,
       salesQuotations,
+      chaJobs,
     });
     const fname = `SAILING_PACK_${sailing.vesselName.replace(/\s+/g, '_')}_${sailing.voyageNo}.zip`;
     triggerFileDownload(zipBlob, fname);

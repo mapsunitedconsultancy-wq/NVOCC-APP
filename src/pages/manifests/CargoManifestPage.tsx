@@ -373,7 +373,7 @@ export const CargoManifestPage: React.FC = () => {
                           const h = linkedHbls.find(x => x.hblNumber === r.blNumber);
                           const c = h?.containers?.find(x => x.containerNumber === r.containerNo);
                           if (!h || !c) return null;
-                          const st = cargoBlockSectionStatus(h, c, shipments.find(sh => sh.id === h.shipmentId));
+                          const st = cargoBlockSectionStatus(h, c, shipments.find(sh => sh.id === h.shipmentId), chaJobs);
                           return (
                             <span
                               data-sections-status

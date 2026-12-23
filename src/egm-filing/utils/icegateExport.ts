@@ -1,6 +1,7 @@
 import { EgmFiling, EgmConsignmentDetail } from '../types';
 import { MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
 import { daysBetween, getNow, getToday, parseStandardDate } from '../../lib/time';
+import { formatDateStandard } from '../../utils/systemClock';
 import type { EgmLine } from './egmLines';
 
 /**
@@ -24,8 +25,19 @@ export const ICEGATE_CSV_HEADERS = [
   'GROSS_WT_KG',
   'COMMODITY',
   'POL',
-  'POD'
+  'POD',
+  // Fix 9 C6: the Shipping Bill and LEO from the shared reader (shippingBillOf), blank when not entered
+  'SB_NO',
+  'SB_DATE',
+  'LEO_DATE'
 ].join(',');
+
+/** A real LEO date as DD-MMM-YYYY; the old stage word ("LEO") is not a date and stays blank. */
+function leoCsvDate(v?: string): string {
+  const t = String(v || '').trim();
+  const d = parseStandardDate(t);
+  return d && /\d/.test(t) ? formatDateStandard(d) : '';
+}
 
 /**
  * Generates the official ICEGATE flat file CSV content from an EgmFiling
@@ -73,7 +85,10 @@ export function generateIcegateCsvContent(
       grossWt,
       `"${commodity}"`,
       polCode,
-      podCode
+      podCode,
+      line ? line.sbNumber : '',
+      line ? (line.sbDate || '') : '',
+      line ? leoCsvDate(line.leoDate) : ''
     ].join(',');
   });
 
