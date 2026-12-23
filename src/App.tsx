@@ -475,11 +475,20 @@ const AppContent: React.FC = () => {
         />
       )}
 
-      {(showNewInvoiceModal || ddInvoiceDraft) && (
+      {showNewInvoiceModal && (
         <CreateInvoiceModal
-          isOpen={showNewInvoiceModal || Boolean(ddInvoiceDraft)}
+          isOpen={showNewInvoiceModal}
+          onClose={() => setShowNewInvoiceModal(false)}
+        />
+      )}
+
+      {/* Fix 9 C15: the same Create Invoice form, opened prefilled from the D&D clock */}
+      {ddInvoiceDraft && !showNewInvoiceModal && (
+        <CreateInvoiceModal
+          key={`dd-${ddInvoiceDraft.containerNumber}-${ddInvoiceDraft.fromIso}`}
+          isOpen={true}
           ddDraft={ddInvoiceDraft}
-          onClose={() => { setShowNewInvoiceModal(false); closeDdInvoice(); }}
+          onClose={closeDdInvoice}
         />
       )}
 
