@@ -490,3 +490,70 @@ test('C7: control / emergency temperature only for 4.1 and 5.2; DGD prints segre
   assert.match(page, /const \[declarantName, setDeclarantName\] = useState\(''\)/, 'declaration names start empty');
   assert.match(page, /data-dg-add-line/);
 });
+
+// ───────────────────────────── C8 ─────────────────────────────
+const trk = await import('./truckingTrips.ts');
+const trip = (over: any = {}) => ({ id: 't1', tripNumber: 'MT/TRIP/26-27/0001', lrNumber: 'MT/LR/26-27/0001', shipmentId: 'J1', containerNumber: 'MSCU7712359', tripType: 'Factory to CFS', origin: 'Morbi', destination: 'Mundra CFS', transporterId: '', transporterName: 'Kutch Roadways', truckNumber: 'GJ12AB1234', driverName: 'P', driverPhone: '', scheduledPickup: '2026-12-22T09:00', status: 'Assigned', agreedRateINR: 0, fuelSurchargeINR: 0, detentionChargeINR: 0, ...over });
+
+test('C8: cards — Active = not completed, En route = En route only, Completed separate; POD claim only with a POD file', () => {
+  const trips = [trip({ id: 'a' }), trip({ id: 'b', status: 'En Route' }), trip({ id: 'c', status: 'Gate Out' }), trip({ id: 'd', status: 'Delayed', statusBeforeDelay: 'En Route' }), trip({ id: 'e', status: 'Completed' }), trip({ id: 'f', status: 'Completed', podFile: { storagePath: 'k/trucking/f/1-pod.pdf', fileName: 'pod.pdf' } })] as any[];
+  assert.deepEqual(trk.tripCounts(trips), { active: 4, enRoute: 1, completed: 2, delayed: 1, withPod: 1 });
+  const page = read('../pages/transport/TruckingJobsPage.tsx');
+  assert.doesNotMatch(page, /<span className="text-\[11px\] text-emerald-300\/80 block mt-1">POD &amp; EIR signed off<\/span>/, 'no blanket POD claim');
+  assert.match(page, /counts\.withPod > 0 \? `POD & EIR signed off/);
+  assert.match(page, /No GPS feed connected/);
+});
+
+test('C8: duplicate leg warns; steps record a time each; delayed resumes the step it was on', () => {
+  const open = [trip({ id: 'x1' }), trip({ id: 'x2', tripType: 'CFS to Port' }), trip({ id: 'x3', containerNumber: 'MSCU7712343', status: 'Completed' })] as any[];
+  assert.equal(trk.duplicateTripOf(open, 'mscu7712359', 'Factory to CFS')?.id, 'x1');
+  assert.equal(trk.duplicateTripOf(open, 'MSCU7712359', 'Empty Return'), undefined, 'another leg is fine');
+  assert.equal(trk.duplicateTripOf(open, 'MSCU7712343', 'Factory to CFS'), undefined, 'a completed trip does not count');
+  assert.deepEqual(trk.TRIP_STEPS.map(s => `${s.status}:${s.timeField}`), ['Assigned:', 'En Route:actualPickup', 'At Terminal/CFS:gateInTime', 'Gate Out:gateOutTime', 'Completed:deliveredTime']);
+  assert.equal(trk.nextTripStep(trip())?.status, 'En Route');
+  assert.equal(trk.nextTripStep(trip({ status: 'Delayed', statusBeforeDelay: 'At Terminal/CFS' }))?.status, 'Gate Out');
+  assert.equal(trk.nextTripStep(trip({ status: 'Completed' })), null);
+  const ctx = read('../context/AppContext.tsx');
+  const fn = ctx.slice(ctx.indexOf('const advanceTruckingTrip'), ctx.indexOf('const setTripPod'));
+  assert.match(fn, /if \(!step\.at\)/, 'a step needs its time');
+  assert.match(fn, /\[next\.timeField\]: step\.at/);
+  assert.match(fn, /Receiver needed/);
+  assert.match(fn, /addAuditLog\(/, 'each step writes an audit row');
+  assert.deepEqual(trk.tripFormProblems({ shipmentId: '', containerNumber: '', transporterName: '', truckNumber: '', origin: '', destination: '', scheduledPickup: '' }).length, 7);
+});
+
+test('C8: trip and LR numbers from the series; no prefill, no random, no invented transporter or fuel surcharge', () => {
+  const page = read('../pages/transport/TruckingJobsPage.tsx');
+  const create = page.slice(page.indexOf('const handleCreateTrip'), page.indexOf('const nowLocal'));
+  assert.match(create, /allocateSeriesNumber\('TRIP'\)/);
+  assert.match(create, /allocateSeriesNumber\('LR'\)/);
+  assert.doesNotMatch(create, /Math\.random|'tr-' \+ Date\.now\(\)|fuelSurchargeINR: 1200|Dispatched for direct port loading/);
+  assert.match(create, /shipmentId: tripShipmentId/);
+  assert.doesNotMatch(page, /demoSample\(/, 'the trip form starts empty');
+  const num = (read('./invoiceNumbering.ts'));
+  assert.match(num, /LR: \{/);
+});
+
+test('C8: LR print has the trip and job facts, "As agreed" unless Finance chose to print; trips with POD ref sync', async () => {
+  const job = { id: 'J1', referenceNo: 'MT-1', jobType: 'Export', shipperName: 'Tapi Chem', consigneeName: 'Gulf Co', cargoDescription: 'ACRYLIC RESIN\nHS 3906', containers: [{ containerNumber: 'MSCU7712359', equipmentType: '40HC', sealNumber: 'SL1', cargoWeight: 21500, packages: 1200, packageType: 'BAGS' }] };
+  const m = trk.buildLrPrintModel(trip({ agreedRateINR: 18000, fuelSurchargeINR: 500 }) as any, job);
+  assert.equal(m.lrNumber, 'MT/LR/26-27/0001');
+  assert.equal(m.lrDate, '22-Dec-2026');
+  assert.equal(m.consignor, 'Tapi Chem');
+  assert.equal(m.sealNumber, 'SL1');
+  assert.equal(m.packages, '1,200 BAGS');
+  assert.equal(m.weight, '21,500 KG');
+  assert.equal(m.cargo, 'ACRYLIC RESIN');
+  assert.equal(m.freight, 'As agreed');
+  assert.equal(trk.buildLrPrintModel(trip({ agreedRateINR: 18000, fuelSurchargeINR: 500, printFreightAmount: true }) as any, job).freight, 'Rs 18,500');
+  assert.equal(trk.buildLrPrintModel(trip({ scheduledPickup: '' }) as any, undefined).consignor, '—');
+  assert.match(read('../components/common/PrintModal.tsx'), /<LrPrint/);
+  const page = read('../pages/transport/TruckingJobsPage.tsx');
+  assert.match(page, /disabled=\{!canPrintFreight\}/);
+  assert.match(page, /title=\{canPrintFreight \? .* : 'Needs Finance or Super Admin'\}/);
+  assert.match(page, /<FileUploadField module="trucking"/);
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_trucking_trips', snapshotKey: 'truckingTrips', list: true }), []);
+  // the POD ref is a FileRef (Storage path), never a data URL
+  assert.doesNotMatch(page, /readAsDataURL/);
+});

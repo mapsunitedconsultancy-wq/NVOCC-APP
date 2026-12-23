@@ -327,7 +327,7 @@ export interface TruckingTrip {
   scheduledPickup: string;
   actualPickup?: string;
   deliveredTime?: string;
-  status: 'Assigned' | 'En Route' | 'At Terminal/CFS' | 'Completed' | 'Delayed';
+  status: 'Assigned' | 'En Route' | 'At Terminal/CFS' | 'Gate Out' | 'Completed' | 'Delayed';
   agreedRateINR: number;
   fuelSurchargeINR: number;
   detentionChargeINR: number;
@@ -335,6 +335,20 @@ export interface TruckingTrip {
   podPhotoUrl?: string;
   lrCopyUrl?: string;
   notes?: string;
+  /** Fix 9 C8: step times (ISO, typed), receiver, POD file in Storage, delay reason, LR details. */
+  gateInTime?: string;
+  gateOutTime?: string;
+  receiverName?: string;
+  podFile?: import('../lib/fileStore').FileRef;
+  delayReason?: string;
+  delayedAt?: string;
+  statusBeforeDelay?: 'Assigned' | 'En Route' | 'At Terminal/CFS' | 'Gate Out';
+  lrDate?: string;
+  sealNumber?: string;
+  consignor?: string;
+  consignee?: string;
+  /** Finance chose to print the freight amount on the LR (else "As agreed"). */
+  printFreightAmount?: boolean;
 }
 
 export interface TransporterRateMatrix {

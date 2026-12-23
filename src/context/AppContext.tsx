@@ -74,6 +74,7 @@ import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../l
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
+import { nextTripStep, tripStepAuditText, tripStepOf } from '../lib/truckingTrips';
 import { resolveUsesOfProduct } from '../lib/usesOfProduct';
 import { cancelBlockReason } from '../lib/invoiceRules';
 import { isSamePort, resolveJobRoute, samePortMessage } from '../lib/importRoute';
@@ -395,8 +396,8 @@ interface AppContextType {
   showToast: (type: ToastMessage['type'], title: string, description?: string) => void;
   removeToast: (id: string) => void;
   // Print & Modal state
-  activePrintDoc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null;
-  setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null) => void;
+  activePrintDoc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null;
+  setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null) => void;
   quoteToBookingDraft: SalesQuotation | null;
   setQuoteToBookingDraft: (quote: SalesQuotation | null) => void;
   openBookingFromQuote: (quote: SalesQuotation) => void;
@@ -496,6 +497,8 @@ interface AppContextType {
   addBranchOffice: (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => { ok: boolean; errors: string[]; warnings: string[] };
   addTruckingTrip: (trip: TruckingTrip) => void;
   updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => void;
+  advanceTruckingTrip: (id: string, step: { status: TruckingTrip['status']; at?: string; receiverName?: string; podFile?: FileRef; reason?: string }) => boolean;
+  setTripPod: (id: string, podFile: FileRef) => void;
 
   dgShipments: DangerousGoodsItem[];
   addDgShipment: (item: DangerousGoodsItem) => void;
@@ -610,7 +613,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [removeToast]);
 
   // Print Document Modal State
-  const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null>(null);
+  const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null>(null);
   const [quoteToBookingDraft, setQuoteToBookingDraft] = useState<SalesQuotation | null>(null);
   const openBookingFromQuote = useCallback((quote: SalesQuotation) => {
     setQuoteToBookingDraft(quote);
@@ -4223,7 +4226,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addTruckingTrip = (trip: TruckingTrip) => {
     setTruckingTrips(prev => [trip, ...prev]);
+    addAuditLog('Created Trucking Trip', 'Trucking', trip.tripNumber, `Trip ${trip.tripNumber} · LR ${trip.lrNumber || '—'} · ${trip.tripType} · ${trip.containerNumber} · ${trip.origin} → ${trip.destination} · ${trip.transporterName}`, '', trip.status);
     showToast('success', 'Trucking Trip Assigned', `Trip ${trip.tripNumber} to ${trip.transporterName}`);
+  };
+
+  /**
+   * Fix 9 C8: move a trip one step on (or mark it delayed), with the time the user typed for that step.
+   * Each step writes an audit row. Completed needs the receiver's name; the POD file is optional.
+   */
+  const advanceTruckingTrip = (id: string, step: { status: TruckingTrip['status']; at?: string; receiverName?: string; podFile?: FileRef; reason?: string }): boolean => {
+    const trip = truckingTrips.find(t => t.id === id);
+    if (!trip) return false;
+    const next = nextTripStep(trip);
+    if (step.status === 'Delayed') {
+      if (!String(step.reason || '').trim()) { showToast('error', 'Reason needed', 'Type why the trip is delayed.'); return false; }
+      if (trip.status === 'Completed') { showToast('error', 'Trip completed', 'A completed trip cannot be marked delayed.'); return false; }
+    } else {
+      if (!next || next.status !== step.status) { showToast('error', 'Step not allowed', `The next step for ${trip.tripNumber} is ${next ? next.label : 'none (completed)'}.`); return false; }
+      if (!step.at) { showToast('error', 'Time needed', `Pick the ${next.timeLabel.toLowerCase()} time.`); return false; }
+      if (step.status === 'Completed' && !String(step.receiverName || '').trim()) { showToast('error', 'Receiver needed', 'Type the name of the person who received the container.'); return false; }
+    }
+    const updates: Partial<TruckingTrip> = step.status === 'Delayed'
+      ? { status: 'Delayed', statusBeforeDelay: tripStepOf(trip) as any, delayReason: String(step.reason).trim(), delayedAt: step.at || '' }
+      : {
+          status: step.status,
+          ...(next?.timeField ? { [next.timeField]: step.at } : {}),
+          ...(step.status === 'Completed' ? { receiverName: String(step.receiverName).trim(), ...(step.podFile ? { podFile: step.podFile } : {}) } : {}),
+        };
+    updateTruckingTrip(id, updates);
+    addAuditLog(
+      step.status === 'Delayed' ? 'Trip Delayed' : `Trip ${step.status}`,
+      'Trucking',
+      trip.tripNumber,
+      tripStepAuditText(trip, step.status, step.at, step.status === 'Delayed' ? `reason: ${step.reason}` : step.status === 'Completed' ? `received by ${step.receiverName}${step.podFile ? ` · POD ${step.podFile.fileName}` : ' · no POD file'}` : ''),
+      trip.status,
+      step.status,
+    );
+    return true;
+  };
+
+  /** Fix 9 C8: attach the POD file to a completed trip (Storage). */
+  const setTripPod = (id: string, podFile: FileRef) => {
+    const trip = truckingTrips.find(t => t.id === id);
+    if (!trip) return;
+    updateTruckingTrip(id, { podFile });
+    addAuditLog('Trip POD Attached', 'Trucking', trip.tripNumber, `POD ${podFile.fileName} attached to trip ${trip.tripNumber}`, trip.podFile?.fileName || '', podFile.fileName);
   };
 
   const updateTruckingTrip = (id: string, updates: Partial<TruckingTrip>) => {
@@ -4232,7 +4279,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = { ...t, ...updates };
         // Integration Path 12: Trucking trip complete -> Shipment timeline & delivery advance
         if (updates.status === 'Completed' && t.shipmentId) {
-          const nowStr = formatSystemTimestamp();
+          // Fix 9 C8: the delivered time typed on the trip, the receiver's name, and a POD claim only when a POD file exists
+          const nowStr = updates.deliveredTime ? formatSystemTimestamp(new Date(updates.deliveredTime)) : formatSystemTimestamp();
           setShipments(sPrev => sPrev.map(shipment => {
             if (shipment.id === t.shipmentId) {
               const podEvent: TimelineEvent = {
@@ -4240,7 +4288,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 timestamp: nowStr,
                 title: 'Drayage Transport Delivered (POD Received)',
                 location: t.destination,
-                description: `Container ${t.containerNumber} safely delivered by ${t.transporterName} (LR #${t.lrNumber}). Receiver signed proof of delivery.`,
+                description: `Container ${t.containerNumber} delivered by ${t.transporterName} (LR ${t.lrNumber || '—'})${updates.receiverName ? `, received by ${updates.receiverName}` : ''}.${(updates.podFile || t.podFile) ? ' POD attached.' : ''}`,
                 category: 'delivery',
                 source: 'MANUAL',
                 user: t.driverName || 'Truck Driver'
@@ -5943,6 +5991,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addBranchOffice,
         addTruckingTrip,
         updateTruckingTrip,
+        advanceTruckingTrip,
+        setTripPod,
         dgShipments,
         addDgShipment,
         updateDgShipment,

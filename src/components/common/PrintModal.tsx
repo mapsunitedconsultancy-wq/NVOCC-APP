@@ -1,3 +1,5 @@
+import { LrPrint } from './prints/LrPrint';
+import { buildLrPrintModel } from '../../lib/truckingTrips';
 import { DocWatermark } from './prints/ManifestParts';
 import { cleanPackagesText } from '../../lib/packageKind';
 import { buildDoPrintView, containerSummary } from '../../lib/doForm';
@@ -26,7 +28,7 @@ import { formatPortLabel } from '../../lib/manifestPorts';
 import { VgmPrint } from './prints/VgmPrint';
 import { EgmPrint } from './prints/EgmPrint';
 import { IgmPrint } from './prints/IgmPrint';
-import { buildEgmPrintModel, buildIgmPrintModel, buildVgmPrintModel, companyDisplayName, type PrintCtx } from '../../lib/manifestPrintModels';
+import { buildEgmPrintModel, buildIgmPrintModel, buildVgmPrintModel, companyDisplayName, headerBand, type PrintCtx } from '../../lib/manifestPrintModels';
 import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../lib/manifestDocs';
 import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
@@ -778,6 +780,7 @@ export const PrintModal: React.FC = () => {
       type === 'COVER_NOTE' ? (data.policyNumber || data.id || 'COVER_NOTE') :
       type === 'CREDIT_NOTE' ? (data.creditNoteNumber || 'CREDIT_NOTE') :
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
+      type === 'LR' ? (data.lrNumber || data.tripNumber || 'LR') :
       'Document'
     ).replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -855,6 +858,7 @@ export const PrintModal: React.FC = () => {
     if (type === 'COVER_NOTE') return 'MARINE INSURANCE COVER NOTE';
     if (type === 'CREDIT_NOTE') return 'GST CREDIT NOTE';
     if (type === 'DEBIT_NOTE') return 'GST DEBIT NOTE';
+    if (type === 'LR') return 'LORRY RECEIPT';
     return 'ORIGINAL';
   };
 
@@ -933,6 +937,7 @@ export const PrintModal: React.FC = () => {
                type === 'COVER_NOTE' ? 'MARINE INSURANCE' :
                type === 'CREDIT_NOTE' ? 'CREDIT NOTE' :
                type === 'DEBIT_NOTE' ? 'DEBIT NOTE' :
+               type === 'LR' ? 'LORRY RECEIPT' :
                type} Document Suite
             </span>
             <div>
@@ -950,6 +955,7 @@ export const PrintModal: React.FC = () => {
                  type === 'COVER_NOTE' ? `Marine Policy ${data.policyNumber || fallbackDocNo('MCI')}` :
                  type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || fallbackDocNo('CN')}` :
                  type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || fallbackDocNo('DN')}` :
+                 type === 'LR' ? `LR ${data.lrNumber || '—'} · ${data.containerNumber || ''}` :
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
@@ -1009,6 +1015,7 @@ export const PrintModal: React.FC = () => {
                      type === 'COVER_NOTE' ? 'Download Cover Note (PDF)' :
                      type === 'CREDIT_NOTE' ? 'Download Credit Note (PDF)' :
                      type === 'DEBIT_NOTE' ? 'Download Debit Note (PDF)' :
+                     type === 'LR' ? 'Download LR (PDF)' :
                      'Download PDF'}
                   </span>
                 </>
@@ -3943,6 +3950,14 @@ export const PrintModal: React.FC = () => {
                (exact VGM sum, ISO limits, filed/not-filed wording, own prefix, own logo)
                is testable and the same everywhere.
                ══════════════════════════════════════════════════════════════════════════ */}
+            {type === 'LR' && (
+              <LrPrint
+                m={buildLrPrintModel(data, data.job)}
+                header={headerBand(printCtx, 'TRANSPORT · LOGISTICS')}
+                firm={{ registeredAddress: firmDetails?.registeredAddress, gstin: firmDetails?.gstin }}
+              />
+            )}
+
             {type === 'VGM' && (
               <VgmPrint
                 m={buildVgmPrintModel(data, printCtx)}
