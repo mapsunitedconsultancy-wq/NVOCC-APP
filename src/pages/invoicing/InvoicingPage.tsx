@@ -17,13 +17,15 @@ import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
 import { invoiceStatusWord, isFullyCredited, creditedLabel } from '../../lib/creditNotes';
+import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties } = useApp();
+  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties } = useApp();
+  const bankAccounts = firmDetails?.bankAccounts || [];
   const perm = usePermission();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -53,8 +55,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [payAmount, setPayAmount] = useState<number>(0);
   const [payDate, setPayDate] = useState<string>(getSystemDateISO());
   const [payTds, setPayTds] = useState<number>(0);
-  const [payMode, setPayMode] = useState('RTGS / NEFT');
+  const [payMode, setPayMode] = useState<string>('NEFT');
   const [payRef, setPayRef] = useState('');
+  const [payBankId, setPayBankId] = useState('');
+  const [payNote, setPayNote] = useState('');
+  const [reverseTarget, setReverseTarget] = useState<{ inv: Invoice; payment: InvoicePayment } | null>(null);
+  const [reverseReason, setReverseReason] = useState('');
+  // Payment Ledger filters (one row per receipt)
+  const [ledgerFrom, setLedgerFrom] = useState('');
+  const [ledgerTo, setLedgerTo] = useState('');
+  const [ledgerMode, setLedgerMode] = useState('');
+  const [ledgerBank, setLedgerBank] = useState('');
+  const [ledgerParty, setLedgerParty] = useState('');
   const [cancelTargetInvoice, setCancelTargetInvoice] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState('');
 
@@ -101,23 +113,39 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   const handleOpenPayment = (inv: Invoice) => {
     setSelectedInvoice(inv);
-    setPayMode(defaultPaymentMode(inv, parties));
-    setPayAmount(inv.balanceDue);
+    setPayMode(defaultPaymentMode(inv, parties) === 'SWIFT / Wire' ? 'SWIFT / Wire' : 'NEFT');
+    setPayAmount(invoiceMoney(inv, invoices).balance);
     setPayDate(getSystemDateISO());
     setPayTds(0);
     setPayRef('');
+    setPayNote('');
+    setPayBankId(bankAccounts.find(b => b.isPrimary)?.id || bankAccounts[0]?.id || '');
   };
 
+  const payOpen = selectedInvoice ? invoiceMoney(selectedInvoice, invoices).balance : 0;
+  const payProblems = selectedInvoice ? paymentProblems({ amount: payAmount, tds: payTds, open: payOpen, date: payDate, mode: payMode, todayIso: getSystemDateISO() }) : [];
+  const payDuplicate = selectedInvoice ? duplicateUtrOf(invoices, payRef) : null;
+  const ledgerRows = paymentLedgerRows(invoices, { from: ledgerFrom, to: ledgerTo, mode: ledgerMode, bank: ledgerBank, party: ledgerParty });
+  const ledgerAllRows = paymentLedgerRows(invoices);
+  const ledgerReceived = ledgerRows.filter(r => !r.payment.reversed).reduce((sum, r) => sum + (Number(r.payment.amount) || 0), 0);
+  const exportLedgerCsv = () => {
+    if (ledgerRows.length === 0) { showToast('info', 'Nothing to export', 'No receipts match these filters.'); return; }
+    const blob = new Blob([paymentLedgerCsv(ledgerRows)], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Payment_Ledger_${getSystemDateISO()}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+  const printReceipt = (inv: Invoice, payment: InvoicePayment) => setActivePrintDoc({ type: 'RECEIPT', data: { invoice: inv, payment, all: invoices } } as any);
+
   const handleConfirmPayment = () => {
-    if (!selectedInvoice || (!payAmount && !payTds)) return;
+    if (!selectedInvoice) return;
     // R14: more than the open balance is refused (the context checks it too); payment date and TDS are recorded
-    const open = Number(selectedInvoice.balanceDue) || 0;
-    if (payAmount + payTds > open + 0.005) {
-      showToast('error', 'Amount Above Open Balance', `The open balance is ${formatINR(open)}. Enter that amount or less.`);
-      return;
-    }
-    const dateText = payDate ? formatDateStandard(new Date(`${payDate}T00:00:00`)) : formatDateStandard(getSystemDate());
-    recordPayment(selectedInvoice.id, payAmount, payMode, payRef, { receiptDate: dateText, tdsDeductedINR: payTds });
+    if (payProblems.length > 0) return;
+    const receiptNo = recordPayment(selectedInvoice.id, payAmount, payMode, payRef, { paymentDateIso: payDate, tdsDeductedINR: payTds, receiptUtr: payRef, bankAccountId: payBankId || undefined, note: payNote });
+    if (!receiptNo) return;
     setSelectedInvoice(null);
     setPayTds(0);
   };
@@ -320,6 +348,44 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               <div className="flex justify-between border-t border-[#1C2D4A] pt-1"><span className="text-[#A8A299] font-sans">Balance Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(exactInvoiceMatch.balanceDue || 0))}</span></div>
             </div>
           </div>
+
+          {exactInvoiceMatch.invoiceType !== 'Credit Note' && (() => {
+            const pays = paymentsOf(exactInvoiceMatch);
+            return (
+            <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-invoice-payments>
+              <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">Payments received ({pays.filter(p => !p.reversed).length})</span>
+              {pays.length === 0 ? (
+                <p className="text-[#A8A299]">No payment recorded yet.</p>
+              ) : (
+                <table className="w-full text-left">
+                  <thead className="text-[#A8A299] text-[10px] uppercase">
+                    <tr><th className="p-1.5">Receipt</th><th className="p-1.5">Date</th><th className="p-1.5">Mode</th><th className="p-1.5">UTR / Cheque</th><th className="p-1.5">Bank</th><th className="p-1.5 text-right">Amount</th><th className="p-1.5 text-right">TDS</th><th className="p-1.5">Status</th><th className="p-1.5 text-right">Actions</th></tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#1C2D4A] font-mono">
+                    {pays.map(p => (
+                      <tr key={p.id} data-payment-row={p.receiptNo || p.id} className={p.reversed ? 'opacity-60' : ''}>
+                        <td className="p-1.5 text-[#E88B2A] font-bold">{p.receiptNo || (p.legacy ? 'Old receipt' : '—')}</td>
+                        <td className="p-1.5">{displayDate(p.date)}</td>
+                        <td className="p-1.5 font-sans">{p.mode || '—'}</td>
+                        <td className="p-1.5">{p.utr || '—'}</td>
+                        <td className="p-1.5 font-sans">{p.bankLabel || '—'}</td>
+                        <td className="p-1.5 text-right text-emerald-400">{formatINR(Number(p.amount) || 0)}</td>
+                        <td className="p-1.5 text-right">{Number(p.tds) > 0 ? formatINR(Number(p.tds)) : '—'}</td>
+                        <td className="p-1.5 font-sans">{p.reversed ? <span className="text-rose-300" title={`${p.reversed.by}: ${p.reversed.reason}`}>Reversed ({displayDate(p.reversed.at)})</span> : <span className="text-emerald-300">Received</span>}</td>
+                        <td className="p-1.5 text-right font-sans space-x-2 whitespace-nowrap">
+                          <button type="button" data-payment-print onClick={() => printReceipt(exactInvoiceMatch, p)} className="text-sky-300 font-bold hover:underline">Receipt</button>
+                          {!p.reversed && (
+                            <button type="button" data-payment-reverse {...perm.btn('invoice.reversePayment')} onClick={() => { setReverseTarget({ inv: exactInvoiceMatch, payment: p }); setReverseReason(''); }} className="text-rose-300 font-bold hover:underline disabled:opacity-40 disabled:no-underline">Reverse</button>
+                          )}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+            );
+          })()}
 
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
             <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
@@ -531,56 +597,75 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
       {/* Invoices / Payment Ledger / Outstanding Tracking Views */}
       {activeBillingTab === 'ledger' && (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
-          <div className="px-4 py-3 border-b border-[#1C2D4A] flex items-center justify-between">
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm" data-payment-ledger>
+          <div className="px-4 py-3 border-b border-[#1C2D4A] flex flex-wrap items-center justify-between gap-2">
             <div>
               <h2 className="font-bold text-sm text-[#F4EFE6]">Payment Ledger &amp; Settlement Receipts</h2>
-              <p className="text-[11px] text-[#A8A299]">Chronological AR payment status across RTGS, NEFT, and UPI settlements</p>
+              <p className="text-[11px] text-[#A8A299]">One row per receipt. Reversed receipts stay listed and do not count.</p>
             </div>
-            <span className="font-mono text-xs font-bold text-emerald-400">
-              Settled: {formatINR(totalCollected)}
-            </span>
+            <div className="flex items-center gap-3">
+              <span className="font-mono text-xs font-bold text-emerald-400">
+                Received (shown): {formatINR(ledgerReceived)}
+              </span>
+              <button type="button" onClick={exportLedgerCsv} data-ledger-csv className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">
+                <FileSpreadsheet className="w-3.5 h-3.5" /> CSV
+              </button>
+            </div>
+          </div>
+          <div className="px-4 py-2 border-b border-[#1C2D4A] flex flex-wrap items-center gap-2 text-[11px]">
+            <label className="text-[#A8A299]">From <input type="date" data-ledger-from value={ledgerFrom} onChange={e => setLedgerFrom(e.target.value)} className="ml-1 bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]" /></label>
+            <label className="text-[#A8A299]">To <input type="date" data-ledger-to value={ledgerTo} onChange={e => setLedgerTo(e.target.value)} className="ml-1 bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]" /></label>
+            <select data-ledger-mode value={ledgerMode} onChange={e => setLedgerMode(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]">
+              <option value="">All modes</option>
+              {Array.from(new Set([...PAYMENT_MODES, ...ledgerAllRows.map(r => String(r.payment.mode || '')).filter(Boolean)])).map(m => <option key={m} value={m}>{m}</option>)}
+            </select>
+            <select data-ledger-bank value={ledgerBank} onChange={e => setLedgerBank(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]">
+              <option value="">All banks</option>
+              {Array.from(new Set(ledgerAllRows.map(r => r.payment.bankLabel || '').filter(Boolean))).map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
+            <select data-ledger-party value={ledgerParty} onChange={e => setLedgerParty(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] max-w-[200px]">
+              <option value="">All parties</option>
+              {Array.from(new Set(ledgerAllRows.map(r => r.partyName).filter(Boolean))).sort().map(pn => <option key={pn} value={pn}>{pn}</option>)}
+            </select>
           </div>
           <div className="overflow-x-auto">
             <table className="w-full text-left">
               <thead className="bg-[#16263F] text-[#A8A299] border-b border-[#26395A] font-semibold uppercase text-[10px]">
                 <tr>
+                  <th className="p-3">Receipt No</th>
+                  <th className="p-3">Date</th>
                   <th className="p-3">Invoice Ref</th>
                   <th className="p-3">Customer</th>
-                  <th className="p-3">Payment Terms</th>
                   <th className="p-3">Payment Mode</th>
                   <th className="p-3">UTR / Reference</th>
-                  <th className="p-3 text-right">Billed (₹)</th>
+                  <th className="p-3">Bank</th>
                   <th className="p-3 text-right">Paid (₹)</th>
                   <th className="p-3 text-right">TDS (₹)</th>
-                  <th className="p-3 text-right">Balance (₹)</th>
-                  <th className="p-3">Settlement Status</th>
+                  <th className="p-3">Status</th>
+                  <th className="p-3 text-right">Receipt</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
-                {filteredInvoices.map(inv => (
-                  <tr key={`ledger-${inv.id}`} className="hover:bg-[#16263F]/40">
-                    <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
-                    <td className="p-3 font-sans text-[#F4EFE6]">{inv.billToPartyName}</td>
-                    <td className="p-3 font-sans text-[#A8A299]">{inv.paymentTerms || 'Due on Receipt'}</td>
-                    <td className="p-3 font-sans text-[#A8A299]">{inv.receiptMode || '—'}</td>
-                    <td className="p-3 text-[#A8A299]">{inv.receiptUtr || '—'}</td>
-                    <td className="p-3 text-right text-zinc-300">{formatINR(Math.round(inv.grandTotal))}</td>
-                    <td className="p-3 text-right font-bold text-emerald-400">
-                      {formatINR(Math.round(splitCollected(inv).collected))}
-                      {splitCollected(inv).excess > 0 && (
-                        <span className="block text-[9px] font-sans font-normal text-sky-300">+ {formatINR(Math.round(splitCollected(inv).excess))} advance / excess received</span>
-                      )}
-                    </td>
-                    <td className="p-3 text-right text-[#A8A299]">{Number(inv.tdsDeductedINR) > 0 ? formatINR(Math.round(inv.tdsDeductedINR || 0)) : '—'}</td>
-                    <td className="p-3 text-right font-bold text-amber-300">{formatINR(Math.round(inv.balanceDue || 0))}</td>
+                {ledgerRows.length === 0 && (
+                  <tr><td colSpan={11} className="p-4 text-center font-sans text-[#A8A299]">{ledgerAllRows.length === 0 ? 'No payment recorded yet.' : 'No receipt matches these filters.'}</td></tr>
+                )}
+                {ledgerRows.map(r => (
+                  <tr key={`ledger-${r.invoice.id}-${r.payment.id}`} data-ledger-row className={`hover:bg-[#16263F]/40 ${r.payment.reversed ? 'opacity-60' : ''}`}>
+                    <td className="p-3 font-bold text-[#E88B2A]">{r.payment.receiptNo || (r.payment.legacy ? 'Old receipt' : '—')}</td>
+                    <td className="p-3 font-sans text-[#A8A299]">{displayDate(r.payment.date)}</td>
+                    <td className="p-3 text-[#F4EFE6]"><button type="button" onClick={() => setViewParam(r.invoice.id || r.invoice.invoiceNumber)} className="hover:underline">{r.invoice.invoiceNumber}</button></td>
+                    <td className="p-3 font-sans text-[#F4EFE6]">{r.partyName}</td>
+                    <td className="p-3 font-sans text-[#A8A299]">{r.payment.mode || '—'}</td>
+                    <td className="p-3 text-[#A8A299]">{r.payment.utr || '—'}</td>
+                    <td className="p-3 font-sans text-[#A8A299]">{r.payment.bankLabel || '—'}</td>
+                    <td className="p-3 text-right font-bold text-emerald-400">{formatINR(Number(r.payment.amount) || 0)}</td>
+                    <td className="p-3 text-right text-[#A8A299]">{Number(r.payment.tds) > 0 ? formatINR(Number(r.payment.tds)) : '—'}</td>
                     <td className="p-3 font-sans">
-                      <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                        inv.status === 'Paid' ? 'bg-emerald-950 text-emerald-300 border border-emerald-800' :
-                        inv.status === 'Partially Paid' ? 'bg-sky-950 text-sky-300 border border-sky-800' :
-                        'bg-amber-950 text-amber-300 border border-amber-800'
-                      }`}>{invoiceStatusWord(inv, invoices)}</span>
+                      {r.payment.reversed
+                        ? <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-rose-950 text-rose-300 border border-rose-800" title={r.payment.reversed.reason}>Reversed</span>
+                        : <span className="px-2 py-0.5 rounded text-[10px] font-bold uppercase bg-emerald-950 text-emerald-300 border border-emerald-800">Received</span>}
                     </td>
+                    <td className="p-3 text-right font-sans"><button type="button" onClick={() => printReceipt(r.invoice as Invoice, r.payment)} className="text-sky-300 font-bold hover:underline">Print</button></td>
                   </tr>
                 ))}
               </tbody>
@@ -809,7 +894,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           isOpen={true}
           onClose={() => setSelectedInvoice(null)}
           title={`Record Payment for ${selectedInvoice.invoiceNumber}`}
-          subtitle={`Customer: ${selectedInvoice.billToPartyName} • Balance Due: ${formatINR(selectedInvoice.balanceDue)}`}
+          subtitle={`Customer: ${selectedInvoice.billToPartyName} • Balance Due: ${formatINR(payOpen)}`}
           maxWidth="md"
         >
           <div className="space-y-3 text-xs">
@@ -845,11 +930,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 />
               </div>
             </div>
-            {payAmount + payTds > (Number(selectedInvoice.balanceDue) || 0) + 0.005 && (
-              <p className="text-rose-300 bg-rose-950/40 border border-rose-700/40 rounded-lg p-2">
-                The amount is more than the open balance ({formatINR(selectedInvoice.balanceDue)}). Enter the balance or less.
-              </p>
-            )}
+
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Payment Mode</label>
               <select
@@ -857,12 +938,19 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 onChange={e => setPayMode(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
-                <option value="SWIFT / Wire">SWIFT / Wire (foreign party)</option>
-                <option value="RTGS / NEFT">RTGS / NEFT Wire</option>
-                <option value="UPI">UPI (QR Code Payment)</option>
-                <option value="Cheque">Account Payee Cheque</option>
-                <option value="Razorpay">Razorpay Gateway Link</option>
+                {PAYMENT_MODES.map(m => <option key={m} value={m}>{m === 'SWIFT / Wire' ? 'SWIFT / Wire (foreign party)' : m === 'Cheque' ? 'Account Payee Cheque' : m}</option>)}
               </select>
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Received in (company bank account)</label>
+              {bankAccounts.length === 0 ? (
+                <p className="text-amber-300 text-[11px]" data-pay-bank-missing>No bank account in Settings &gt; Bank Accounts yet. The receipt will show "—" for the bank.</p>
+              ) : (
+                <select data-pay-bank value={payBankId} onChange={e => setPayBankId(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]">
+                  <option value="">Not set</option>
+                  {bankAccounts.map(b => <option key={b.id} value={b.id}>{bankLabelOf(b)}{b.isPrimary ? ' (primary)' : ''}</option>)}
+                </select>
+              )}
             </div>
             <div>
               <label className="block text-[#A8A299] mb-1 font-semibold">Bank Transaction UTR / Ref Number</label>
@@ -870,9 +958,23 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 type="text"
                 value={payRef}
                 onChange={e => setPayRef(e.target.value)}
+                data-pay-utr
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
               />
+              {payDuplicate && (
+                <p className="text-amber-300 text-[11px] mt-1" data-pay-duplicate>This UTR / cheque number is already on {payDuplicate.invoiceNumber}{payDuplicate.receiptNo ? ` (receipt ${payDuplicate.receiptNo})` : ''}. Check it is not the same payment.</p>
+              )}
             </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Note (optional)</label>
+              <input type="text" data-pay-note value={payNote} onChange={e => setPayNote(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+            <p className="text-[11px] text-[#A8A299]">Receipt number: given on save from the company receipt series.</p>
+            {payProblems.length > 0 && (
+              <ul className="text-rose-300 bg-rose-950/40 border border-rose-700/40 rounded-lg p-2 space-y-0.5 list-disc pl-5" data-pay-problems>
+                {payProblems.map(pr => <li key={pr}>{pr}</li>)}
+              </ul>
+            )}
 
             <div className="pt-3 border-t border-[#1C2D4A] flex justify-end gap-2">
               <button
@@ -883,9 +985,34 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </button>
               <button
                 onClick={handleConfirmPayment}
-                className="px-4 py-1.5 rounded font-bold bg-emerald-500 hover:bg-emerald-600 text-slate-950"
+                disabled={payProblems.length > 0}
+                data-pay-confirm
+                className="px-4 py-1.5 rounded font-bold bg-emerald-500 hover:bg-emerald-600 text-slate-950 disabled:opacity-40"
               >
                 Confirm Payment & Reconcile
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Fix 9 C13: reverse a receipt (kept in the list, marked Reversed) */}
+      {reverseTarget && (
+        <Modal isOpen={true} onClose={() => setReverseTarget(null)} title={`Reverse receipt ${reverseTarget.payment.receiptNo || '(old receipt)'}`} subtitle={`${reverseTarget.inv.invoiceNumber} • ${formatINR(Number(reverseTarget.payment.amount) || 0)}`} maxWidth="md">
+          <div className="space-y-3 text-xs" data-reverse-dialog>
+            <p className="text-[#A8A299]">The receipt stays on the invoice marked Reversed and no longer counts. The balance and status update. Nothing is deleted.</p>
+            <label className="block text-[#A8A299] font-semibold">Reason (required)</label>
+            <input type="text" data-reverse-reason value={reverseReason} onChange={e => setReverseReason(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" placeholder="e.g. cheque bounced" />
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button type="button" onClick={() => setReverseTarget(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">Cancel</button>
+              <button
+                type="button"
+                data-reverse-confirm
+                disabled={!reverseReason.trim()}
+                onClick={() => { if (reversePayment(reverseTarget.inv.id, reverseTarget.payment.id, reverseReason)) setReverseTarget(null); }}
+                className="px-4 py-1.5 rounded font-bold bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-40"
+              >
+                Reverse payment
               </button>
             </div>
           </div>

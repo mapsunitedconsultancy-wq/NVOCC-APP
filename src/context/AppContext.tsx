@@ -209,6 +209,7 @@ import { getViewForPath, getPathForView } from '../utils/router';
 import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
+import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
@@ -359,7 +360,8 @@ interface AppContextType {
 
   invoices: Invoice[];
   addInvoice: (invoice: Invoice) => void;
-  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => void;
+  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => string | null;
+  reversePayment: (invoiceId: string, paymentId: string, reason: string) => boolean;
   cancelInvoice: (invoiceId: string, reason: string) => void;
   createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string) => Invoice | null;
 
@@ -3152,45 +3154,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
 
-  const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => {
+  // Fix 9 C13: each receipt is one entry in invoice.payments (receipt number from the company series); paid, TDS,
+  // balance and status come from invoiceMoney (lib/invoicePayments.ts), the one function every screen uses.
+  const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }): string | null => {
     const target = invoices.find(inv => inv.id === invoiceId);
-    if (!target) return;
-    if (!requirePermission('invoice.recordPayment', target.invoiceNumber)) return;
+    if (!target) return null;
+    if (!requirePermission('invoice.recordPayment', target.invoiceNumber)) return null;
     const tds = Math.max(0, Number(meta?.tdsDeductedINR) || 0);
     const cash = Number(amount) || 0;
-    if (!(cash > 0) && !(tds > 0)) {
-      showToast('error', 'Amount Needed', 'Enter the amount received (or the TDS amount) to record.');
-      return;
+    const open = invoiceMoney(target as any, invoices as any).balance;
+    const problems = paymentProblems({ amount: cash, tds, open, date: meta?.paymentDateIso || getSystemDateISO(), mode, todayIso: getSystemDateISO() });
+    if (problems.length > 0) {
+      showToast('error', 'Payment not recorded', problems.join(' '));
+      return null;
     }
-    // R14: a payment can never be larger than what is open; nothing is allowed to vanish
-    const open = Math.max(0, Number(target.balanceDue ?? (target.grandTotal - (target.amountPaid || 0))) || 0);
-    if (cash + tds > open + 0.005) {
-      showToast('error', 'Amount Above Open Balance', `₹${(cash + tds).toLocaleString('en-IN', { maximumFractionDigits: 2 })} is more than the open balance of ₹${open.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. Enter the balance or less.`);
-      return;
+    const receiptNo = allocateSeriesNumber('RCPT');
+    if (!receiptNo) {
+      showToast('error', 'Payment not recorded', 'Set the company number prefix in Settings > Numbering first, so the receipt gets its number.');
+      return null;
     }
-    const result = executePaymentReceivedChain(target, cash, mode, ref, currentUser.name);
-    const newPaid = (target.amountPaid || 0) + cash;
-    const totalTds = (target.tdsDeductedINR || 0) + tds;
-    const newBal = Math.max(0, Math.round((target.grandTotal - newPaid - totalTds) * 100) / 100);
-    const newStatus = newBal <= 0.005 ? 'Paid' : 'Partially Paid';
-    setInvoices(prev => prev.map(inv => inv.id === invoiceId ? {
-      ...inv,
-      ...result.updatedInvoice,
-      amountPaid: newPaid,
-      tdsDeductedINR: totalTds,
-      balanceDue: newBal,
-      status: newStatus as any,
-      receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
-      receiptUtr: meta?.receiptUtr || ref,
-      receiptBank: meta?.receiptBank || inv.receiptBank || '',
-      receiptMode: mode,
-    } : inv));
+    const bankAcc = (firmDetails?.bankAccounts || []).find(b => b.id === meta?.bankAccountId);
+    const payment: InvoicePayment = {
+      id: `pay-${Date.now()}`,
+      receiptNo,
+      date: meta?.paymentDateIso || getSystemDateISO(),
+      amount: cash,
+      tds,
+      mode,
+      utr: (meta?.receiptUtr || ref || '').trim(),
+      bankAccountId: bankAcc?.id,
+      bankLabel: bankAcc ? bankLabelOf(bankAcc) : (meta?.receiptBank || '').trim(),
+      note: meta?.note?.trim() || undefined,
+      recordedBy: currentUser.name,
+      recordedAt: new Date().toISOString(),
+    };
+    const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name);
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
+    const newBal = invoiceMoney(withPayments(target as any, paymentsWithNew(target as any, payment), invoices as any), invoices as any).balance;
     setCommunications(prev => [result.thankYouMessage, ...prev]);
     appendAuditItem({
       ...result.auditLog,
-      details: `Applied payment of ₹${cash.toLocaleString('en-IN')} via ${mode}${tds > 0 ? ` and TDS of ₹${tds.toLocaleString('en-IN')}` : ''} on ${meta?.receiptDate || formatDateStandard(getSystemDate())}. Open balance now ₹${newBal.toLocaleString('en-IN')}.`,
+      details: `Receipt ${receiptNo}: ₹${cash.toLocaleString('en-IN')} via ${mode}${payment.utr ? ` (UTR / ref ${payment.utr})` : ''}${payment.bankLabel ? ` into ${payment.bankLabel}` : ''}${tds > 0 ? ` and TDS of ₹${tds.toLocaleString('en-IN')}` : ''} on ${formatDateStandard(new Date(`${payment.date}T00:00:00`))}. Open balance now ₹${newBal.toLocaleString('en-IN')}.`,
     });
-    showToast('success', `Payment Recorded`, `₹${cash.toLocaleString('en-IN')}${tds > 0 ? ` + TDS ₹${tds.toLocaleString('en-IN')}` : ''} applied against ${target.invoiceNumber || invoiceId}.`);
+    showToast('success', `Payment Recorded`, `Receipt ${receiptNo}: ₹${cash.toLocaleString('en-IN')}${tds > 0 ? ` + TDS ₹${tds.toLocaleString('en-IN')}` : ''} against ${target.invoiceNumber || invoiceId}.`);
+    return receiptNo;
+  };
+
+  /** Fix 9 C13: a reversed receipt stays in the list, marked Reversed, and no longer counts. Nothing is deleted. */
+  const reversePayment = (invoiceId: string, paymentId: string, reason: string): boolean => {
+    const target = invoices.find(inv => inv.id === invoiceId);
+    if (!target) return false;
+    if (!requirePermission('invoice.reversePayment', target.invoiceNumber)) return false;
+    if (!reason.trim()) {
+      showToast('error', 'Reason needed', 'Type why this receipt is reversed (it is kept in the audit log).');
+      return false;
+    }
+    const list = paymentsOf(target as any);
+    const p = list.find(x => x.id === paymentId);
+    if (!p || p.reversed) {
+      showToast('error', 'Not reversed', 'That receipt is not on this invoice or was already reversed.');
+      return false;
+    }
+    const reversed = { at: new Date().toISOString(), by: currentUser.name, reason: reason.trim() };
+    const nextList = list.map(x => (x.id === paymentId ? { ...x, reversed } : x));
+    const before = invoiceMoney(target as any, invoices as any);
+    const after = invoiceMoney(withPayments(target as any, nextList, invoices as any), invoices as any);
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, nextList, prev as any) as any : inv)));
+    addAuditLog('Reversed Payment', 'Invoicing', target.invoiceNumber, `Receipt ${p.receiptNo || '(old receipt)'} of ₹${Number(p.amount).toLocaleString('en-IN')} reversed by ${currentUser.name}. Reason: ${reason.trim()}`, `Balance ₹${before.balance.toLocaleString('en-IN')} (${before.status})`, `Balance ₹${after.balance.toLocaleString('en-IN')} (${after.status})`);
+    showToast('warning', 'Payment reversed', `${p.receiptNo || 'Old receipt'} no longer counts. Balance on ${target.invoiceNumber}: ₹${after.balance.toLocaleString('en-IN')}.`);
+    return true;
   };
 
   const cancelInvoice = (invoiceId: string, reason: string) => {
@@ -3271,6 +3303,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setInvoices(prev => [cn, ...prev.map(inv => {
       if (inv.id !== orig.id) return inv;
+      // Fix 9 C13: an invoice with a payments list is recomputed by the shared function (credit notes count there)
+      if (Array.isArray((inv as any).payments)) return withPayments(inv as any, (inv as any).payments, [cn, ...prev] as any) as any;
       const updatedBal = Math.max(0, inv.balanceDue - creditAmountINR);
       return { ...inv, balanceDue: updatedBal, status: updatedBal === 0 ? 'Paid' : inv.status };
     })]);
@@ -5971,6 +6005,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         invoices,
         addInvoice,
         recordPayment,
+        reversePayment,
         cancelInvoice,
         createCreditNote,
         parties,

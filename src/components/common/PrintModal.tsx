@@ -1,3 +1,5 @@
+import { ReceiptPrint } from './prints/ReceiptPrint';
+import { buildReceiptPrintModel } from '../../lib/invoicePayments';
 import { LrPrint } from './prints/LrPrint';
 import { buildLrPrintModel } from '../../lib/truckingTrips';
 import { DocWatermark } from './prints/ManifestParts';
@@ -781,6 +783,7 @@ export const PrintModal: React.FC = () => {
       type === 'CREDIT_NOTE' ? (data.creditNoteNumber || 'CREDIT_NOTE') :
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
       type === 'LR' ? (data.lrNumber || data.tripNumber || 'LR') :
+      type === 'RECEIPT' ? (data.payment?.receiptNo || 'Receipt') :
       'Document'
     ).replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -859,6 +862,7 @@ export const PrintModal: React.FC = () => {
     if (type === 'CREDIT_NOTE') return 'GST CREDIT NOTE';
     if (type === 'DEBIT_NOTE') return 'GST DEBIT NOTE';
     if (type === 'LR') return 'LORRY RECEIPT';
+    if (type === 'RECEIPT') return 'PAYMENT RECEIPT';
     return 'ORIGINAL';
   };
 
@@ -938,6 +942,7 @@ export const PrintModal: React.FC = () => {
                type === 'CREDIT_NOTE' ? 'CREDIT NOTE' :
                type === 'DEBIT_NOTE' ? 'DEBIT NOTE' :
                type === 'LR' ? 'LORRY RECEIPT' :
+               type === 'RECEIPT' ? 'PAYMENT RECEIPT' :
                type} Document Suite
             </span>
             <div>
@@ -956,6 +961,7 @@ export const PrintModal: React.FC = () => {
                  type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || fallbackDocNo('CN')}` :
                  type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || fallbackDocNo('DN')}` :
                  type === 'LR' ? `LR ${data.lrNumber || '—'} · ${data.containerNumber || ''}` :
+                 type === 'RECEIPT' ? `Receipt ${data.payment?.receiptNo || '—'} · ${data.invoice?.invoiceNumber || ''}` :
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
@@ -1016,6 +1022,7 @@ export const PrintModal: React.FC = () => {
                      type === 'CREDIT_NOTE' ? 'Download Credit Note (PDF)' :
                      type === 'DEBIT_NOTE' ? 'Download Debit Note (PDF)' :
                      type === 'LR' ? 'Download LR (PDF)' :
+                     type === 'RECEIPT' ? 'Download Receipt (PDF)' :
                      'Download PDF'}
                   </span>
                 </>
@@ -3954,6 +3961,14 @@ export const PrintModal: React.FC = () => {
               <LrPrint
                 m={buildLrPrintModel(data, data.job)}
                 header={headerBand(printCtx, 'TRANSPORT · LOGISTICS')}
+                firm={{ registeredAddress: firmDetails?.registeredAddress, gstin: firmDetails?.gstin }}
+              />
+            )}
+
+            {type === 'RECEIPT' && data?.invoice && data?.payment && (
+              <ReceiptPrint
+                m={buildReceiptPrintModel(data.invoice, data.payment, data.all || [])}
+                header={headerBand(printCtx, 'ACCOUNTS')}
                 firm={{ registeredAddress: firmDetails?.registeredAddress, gstin: firmDetails?.gstin }}
               />
             )}

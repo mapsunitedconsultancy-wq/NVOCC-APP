@@ -724,3 +724,87 @@ test('C11: a Customer login may save its portal upload (documents) and nothing e
   assert.ok(customerSaveAllowed('customer', ['documents']));
   assert.ok(!customerSaveAllowed('customer', ['documents', 'invoices']));
 });
+
+// ───────────────────────────── C13 ─────────────────────────────
+const ip = await import('./invoicePayments.ts');
+let payN = 0;
+const payment = (over: any = {}) => ({ id: `p${++payN}`, receiptNo: 'MT/RCPT/26-27/0001', date: '2026-12-20', amount: 0, tds: 0, mode: 'NEFT', utr: '', recordedBy: 'Fin', recordedAt: '2026-12-20T10:00:00Z', ...over });
+const baseInv: Record<string, any> = { id: 'i1', invoiceNumber: 'MT/26-27/0005', invoiceType: 'Tax Invoice', status: 'Issued', grandTotal: 100000, amountPaid: 0, balanceDue: 100000, billToPartyName: 'Tapi Chem' };
+
+test('C13: two payments sum; Paid only when the balance is 0; a reversed payment no longer counts', () => {
+  const a = payment({ id: 'a', amount: 40000, tds: 2000, utr: 'UTR111' });
+  const b = payment({ id: 'b', receiptNo: 'MT/RCPT/26-27/0002', amount: 58000, utr: 'UTR222' });
+  const one = ip.withPayments(baseInv, [a]);
+  assert.equal(one.amountPaid, 40000);
+  assert.equal(one.tdsDeductedINR, 2000);
+  assert.equal(one.balanceDue, 58000);
+  assert.equal(one.status, 'Partially Paid');
+  const two = ip.withPayments(one, [a, b]);
+  assert.equal(two.balanceDue, 0);
+  assert.equal(two.status, 'Paid');
+  const rev = ip.withPayments(two, [a, { ...b, reversed: { at: '2026-12-22T09:00:00Z', by: 'Fin', reason: 'bounced' } }]);
+  assert.equal(rev.amountPaid, 40000);
+  assert.equal(rev.balanceDue, 58000);
+  assert.equal(rev.status, 'Partially Paid');
+  assert.equal(rev.payments.length, 2, 'the reversed receipt stays in the list');
+  const allRev = ip.withPayments(two, [{ ...a, reversed: { at: 'x', by: 'y', reason: 'z' } }]);
+  assert.equal(allRev.status, 'Issued');
+});
+
+test('C13: an old invoice shows its saved receipt as one payment and is copied in on the next payment', () => {
+  const old: Record<string, any> = { ...baseInv, amountPaid: 30000, tdsDeductedINR: 1000, balanceDue: 69000, status: 'Partially Paid', receiptDate: '10-Dec-2026', receiptUtr: 'OLDUTR9', receiptMode: 'RTGS / NEFT', receiptBank: 'HDFC' };
+  const shown = ip.paymentsOf(old);
+  assert.equal(shown.length, 1);
+  assert.equal(shown[0].legacy, true);
+  assert.equal(shown[0].amount, 30000);
+  assert.equal(shown[0].utr, 'OLDUTR9');
+  const m = ip.invoiceMoney(old);
+  assert.equal(m.balance, 69000, 'old figures shown as saved');
+  const next = ip.withPayments(old, ip.paymentsWithNew(old, payment({ amount: 69000 })));
+  assert.equal(next.payments.length, 2);
+  assert.equal(next.payments[0].legacy, true);
+  assert.equal(next.balanceDue, 0);
+  assert.equal(next.status, 'Paid');
+  assert.deepEqual(ip.paymentsOf({ ...baseInv }), []);
+});
+
+test('C13: credit notes count in the balance; duplicate UTR warns; problems listed; ledger one row per receipt; CSV; receipt print', () => {
+  const inv = ip.withPayments(baseInv, [payment({ id: 'a', amount: 50000, utr: 'UTR123456', bankLabel: 'HDFC Bank ••1234' })]);
+  const cn = { id: 'cn1', invoiceNumber: 'MT/26-27/CN/0001', invoiceType: 'Credit Note', status: 'Issued', grandTotal: 20000, creditNoteForInvoiceId: 'MT/26-27/0005' };
+  assert.equal(ip.invoiceMoney(inv, [inv, cn]).balance, 30000);
+  const other = ip.withPayments({ ...baseInv, id: 'i2', invoiceNumber: 'MT/26-27/0006' }, [payment({ id: 'c', amount: 1000, utr: 'UTR777' }), payment({ id: 'd', amount: 500, utr: 'UTR888' })]);
+  assert.deepEqual(ip.duplicateUtrOf([inv, other], ' utr123456 '), { invoiceNumber: 'MT/26-27/0005', receiptNo: 'MT/RCPT/26-27/0001' });
+  assert.equal(ip.duplicateUtrOf([inv, other], 'UTR999'), null);
+  const probs = ip.paymentProblems({ amount: 60000, tds: 0, open: 50000, date: '2027-01-05', mode: 'NEFT', todayIso: '2026-12-23' });
+  assert.equal(probs.length, 2);
+  assert.match(probs.join(' '), /more than the open balance/);
+  assert.match(probs.join(' '), /future/);
+  const rows = ip.paymentLedgerRows([inv, other, cn]);
+  assert.equal(rows.length, 3);
+  assert.equal(ip.paymentLedgerRows([inv, other], { party: 'tapi chem', mode: 'neft', bank: 'HDFC Bank ••1234' }).length, 1);
+  const csv = ip.paymentLedgerCsv(rows);
+  assert.equal(csv.split('\n').length, 4);
+  assert.match(csv.split('\n')[0], /^Receipt No,Date,Invoice,Party/);
+  const pm2 = ip.buildReceiptPrintModel(inv, inv.payments[0], [inv]);
+  assert.equal(pm2.receiptNo, 'MT/RCPT/26-27/0001');
+  assert.equal(pm2.date, '20-Dec-2026');
+  assert.equal(pm2.bank, 'HDFC Bank ••1234');
+  assert.equal(pm2.balanceAfter, 50000);
+});
+
+test('C13: AppContext records through the series and the shared function; reversal needs invoice.reversePayment and a reason', async () => {
+  const ctx = read('../context/AppContext.tsx');
+  const rec = ctx.slice(ctx.indexOf('const recordPayment = '), ctx.indexOf('const reversePayment = '));
+  assert.match(rec, /requirePermission\('invoice\.recordPayment'/);
+  assert.match(rec, /allocateSeriesNumber\('RCPT'\)/);
+  assert.match(rec, /withPayments\(/);
+  assert.match(rec, /bankAccountId: bankAcc\?\.id/);
+  const rev = ctx.slice(ctx.indexOf('const reversePayment = '), ctx.indexOf('const cancelInvoice = '));
+  assert.match(rev, /requirePermission\('invoice\.reversePayment'/);
+  assert.match(rev, /reason\.trim\(\)/);
+  assert.doesNotMatch(rev, /filter\(x => x\.id !== paymentId\)/, 'never deleted');
+  const { can } = await import('../utils/rbac.ts');
+  assert.ok(can({ role: 'finance' } as any, 'invoice.reversePayment'));
+  assert.ok(!can({ role: 'operations' } as any, 'invoice.reversePayment'));
+  assert.ok(!can({ role: 'sales' } as any, 'invoice.recordPayment'));
+});
