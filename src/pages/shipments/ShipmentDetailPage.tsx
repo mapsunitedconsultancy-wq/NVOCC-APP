@@ -1,3 +1,7 @@
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { FilePreview } from '../../components/common/FilePreview';
+import type { FileRef } from '../../lib/fileStore';
+import { appDocumentsForJob, liveDocs, vaultFileOf } from '../../lib/vaultDocs';
 import { voyageLeoComplete } from '../../lib/egmVoyages';
 import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
 import { formatPackages } from '../../lib/packageKind';
@@ -81,6 +85,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     documents,
     managedContainers,
     addDocument,
+    mbls,
+    arrivalNotices,
+    dgShipments,
+    truckingTrips,
     communications,
     setActivePrintDoc,
     setActiveView,
@@ -141,7 +149,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [manualSbNo, setManualSbNo] = useState('');
   const [manualLeoDate, setManualLeoDate] = useState(() => getSystemDate().toISOString().slice(0, 10));
   const [docCategoryUpload, setDocCategoryUpload] = useState<'Commercial Invoice' | 'Packing List' | 'Shipping Bill' | 'VGM Certificate' | 'HBL' | 'Customs LEO'>('Commercial Invoice');
-  const [previewDocModal, setPreviewDocModal] = useState<{ title: string; fileName: string; fileDataUrl?: string; notes?: string } | null>(null);
+  const [previewDocModal, setPreviewDocModal] = useState<{ title: string; fileName: string; fileDataUrl?: string; notes?: string; file?: FileRef } | null>(null);
 
   // WhatsApp quick trigger
   const [showWhatsAppBox, setShowWhatsAppBox] = useState(false);
@@ -185,7 +193,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     : shortPortLabel(shipment.polName, shipment.polCode);
   const podLabel = shortPortLabel(shipment.podName, shipment.podCode);
 
-  const shipmentDocuments = documents.filter(d => d.shipmentId === shipment.id);
+  const shipmentDocuments = liveDocs(documents).filter(d => d.shipmentId === shipment.id);
+  const jobAppDocs = appDocumentsForJob(shipment, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });
   const shipmentComms = communications.filter(c => c.shipmentId === shipment.id || (shipment.hblNo && c.shipmentId === shipment.hblNo));
   const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills);
   // Round 11c (C3, E6): the margin says Estimate only when no real invoice / bill is behind it, and flags odd margins
@@ -325,27 +334,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     showToast('success', 'LEO Recorded', `Let Export Order (${formatDateStandard(leoDateVal) || leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
   };
 
-  const handleJobFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      addDocument({
-        id: `doc-job-${Date.now()}`,
-        shipmentId: shipment.id,
-        title: `${docCategoryUpload} (${shipment.id})`,
-        category: docCategoryUpload,
-        fileName: file.name,
-        fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-        fileDataUrl: typeof reader.result === 'string' ? reader.result : undefined,
-        mimeType: file.type,
-        uploadedAt: formatSystemTimestamp(),
-        uploadedBy: currentUser.name,
-        status: 'Pending',
-      });
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+  // Fix 9 C9: the job's files go to Storage (B1), never as base64 in the snapshot
+  const handleJobFileUploaded = (ref: FileRef) => {
+    addDocument({
+      id: `doc-job-${Date.now()}`,
+      shipmentId: shipment.id,
+      title: `${docCategoryUpload} (${shipment.id})`,
+      category: docCategoryUpload,
+      fileName: ref.fileName,
+      fileSize: `${Math.max(1, Math.round(ref.sizeBytes / 1024))} KB`,
+      mimeType: ref.mimeType,
+      file: ref,
+      uploadedAt: formatSystemTimestamp(),
+      uploadedBy: currentUser.name,
+      status: 'Pending',
+    });
   };
 
   const handleGenerateEgmManifest = () => {
@@ -1314,10 +1317,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <option value="HBL">HBL</option>
                 <option value="Customs LEO">Customs LEO</option>
               </select>
-              <label className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold cursor-pointer">
-                + Upload File
-                <input type="file" onChange={handleJobFileUpload} className="hidden" />
-              </label>
+              <FileUploadField module="vault" recordId={shipment.id} label="+ Upload File" onUploaded={ref => handleJobFileUploaded(ref)} />
             </div>
           </div>
 
@@ -1340,7 +1340,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setPreviewDocModal({ title: doc.title, fileName: doc.fileName, fileDataUrl: doc.fileDataUrl })}
+                        onClick={() => setPreviewDocModal({ title: doc.title, fileName: doc.fileName, fileDataUrl: doc.fileDataUrl, file: vaultFileOf(doc) || undefined })}
                         className="p-1.5 rounded bg-[#0F1D33] text-[#A8A299] hover:text-[#F4EFE6]"
                         title="Preview Document"
                       >
@@ -1363,13 +1363,31 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </div>
           )}
 
+          {/* Fix 9 C9: documents the app can print for this job (rendered on demand, nothing extra stored) */}
+          <div className="pt-3 border-t border-[#1C2D4A] space-y-2" data-job-app-docs>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">App documents</span>
+            {jobAppDocs.length === 0 ? (
+              <p className="text-[11px] text-[#6E6A64]">No printable document for this job yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {jobAppDocs.map((a, i) => (
+                  <button key={i} type="button" onClick={() => setActivePrintDoc(a.print as any)} className="px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] text-[11px]" data-job-app-doc={a.kind}>
+                    Open {a.label} <span className="font-mono text-[#E88B2A]">{a.number}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {previewDocModal && (
             <div className="p-4 rounded-xl bg-[#0A1628] border border-[#26395A] space-y-2">
               <div className="flex justify-between items-center">
                 <strong className="text-[#E88B2A]">{previewDocModal.title} ({previewDocModal.fileName})</strong>
                 <button type="button" onClick={() => setPreviewDocModal(null)} className="text-xs text-[#A8A299] underline">Close</button>
               </div>
-              {previewDocModal.fileDataUrl ? (
+              {previewDocModal.file ? (
+                <FilePreview file={previewDocModal.file} height={288} />
+              ) : previewDocModal.fileDataUrl ? (
                 <iframe src={previewDocModal.fileDataUrl} title={previewDocModal.fileName} className="w-full h-72 rounded bg-white" />
               ) : (
                 <p className="text-[#A8A299] text-[11px]">Metadata record stored; upload the PDF/image file using "+ Upload File" to preview binary contents inline.</p>

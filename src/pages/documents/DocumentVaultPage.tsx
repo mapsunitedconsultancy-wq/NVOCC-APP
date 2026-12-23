@@ -4,27 +4,38 @@ import { DocumentItem } from '../../types';
 import { formatSystemTimestamp } from '../../utils/systemClock';
 import { Archive, Upload, Search, FileText, Eye, ArrowRight, RotateCcw, AlertTriangle, CheckCircle2, Download } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { FilePreview } from '../../components/common/FilePreview';
+import { usePermission } from '../../utils/usePermission';
+import { PORTAL_SOURCE, PORTAL_TAG, VAULT_CATEGORIES, appDocumentsForJob, filterVaultDocs, jobKeyFacts, vaultFileOf } from '../../lib/vaultDocs';
 
 interface DocumentVaultProps {
   onOpenNewShipment: () => void;
 }
 
 export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipment }) => {
-  const { documents, addDocument, updateDocument, currentUser, addAuditLog, showToast } = useApp();
+  const { documents, addDocument, updateDocument, removeDocument, currentUser, addAuditLog, showToast, shipments, hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips, setActivePrintDoc } = useApp();
+  const perm = usePermission();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [categoryFilter, setCategoryFilter] = useState('all');
   const [ocrModalDoc, setOcrModalDoc] = useState<DocumentItem | null>(null);
+  // Fix 9 C9: upload linked to a job (optional) and a type; filters by job and date; remove with confirmation
+  const [showUpload, setShowUpload] = useState(false);
+  const [uploadJobId, setUploadJobId] = useState('');
+  const [uploadCategory, setUploadCategory] = useState<DocumentItem['category']>('Other');
+  const [jobFilter, setJobFilter] = useState('');
+  const [fromDate, setFromDate] = useState('');
+  const [toDate, setToDate] = useState('');
+  const [removeTarget, setRemoveTarget] = useState<DocumentItem | null>(null);
 
-  const filteredDocs = documents.filter(doc => {
-    const matchSearch =
-      doc.title.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      doc.fileName.toLowerCase().includes(searchTerm.toLowerCase()) ||
-      (doc.shipmentId && doc.shipmentId.toLowerCase().includes(searchTerm.toLowerCase()));
-    const matchCat = categoryFilter === 'all' || doc.category.toLowerCase() === categoryFilter.toLowerCase();
-    return matchSearch && matchCat;
-  });
+  const liveJobs = (shipments as any[]).filter(j => !j.deleted_at);
+  const jobLabel = (id?: string) => { const j = liveJobs.find(x => x.id === id); return j ? (j.referenceNo || j.id) : (id || ''); };
+  const filteredDocs = filterVaultDocs(documents, { jobId: jobFilter, category: categoryFilter, from: fromDate, to: toDate, search: searchTerm });
+  const filterJob = liveJobs.find(j => j.id === jobFilter);
+  const appDocs = appDocumentsForJob(filterJob, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });
+  const canRemove = perm.can('doc.delete');
 
   const handleRetryOcr = (doc: DocumentItem) => {
     // DV2: Extract only basic file metadata and require human verification instead of synthetic verified UN codes
@@ -58,34 +69,25 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
     showToast('success', 'Document Verified', `${doc.fileName} marked Verified after operator review.`);
   };
 
-  // DV1: Real file picker upload persisted in vault with initial 'Pending' status
-  const handleRealFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const sizeKb = Math.max(1, Math.round(file.size / 1024));
+  // DV1 / Fix 9 C9: the file goes to Storage (B1), linked to the job picked (optional) and the type picked
+  const handleVaultUpload = (ref: import('../../lib/fileStore').FileRef) => {
+    const sizeKb = Math.max(1, Math.round(ref.sizeBytes / 1024));
     const sizeLabel = sizeKb >= 1024 ? `${(sizeKb / 1024).toFixed(2)} MB` : `${sizeKb} KB`;
-
-    const reader = new FileReader();
-    reader.onload = () => {
-      const dataUrl = typeof reader.result === 'string' ? reader.result : undefined;
-      const newDoc: DocumentItem = {
-        id: 'doc-' + Date.now(),
-        title: file.name.replace(/\.[^.]+$/, ''),
-        category: (categoryFilter === 'all' ? 'Other' : categoryFilter) as DocumentItem['category'],
-        fileName: file.name,
-        fileSize: sizeLabel,
-        mimeType: file.type || 'application/octet-stream',
-        fileDataUrl: dataUrl,
-        uploadedAt: formatSystemTimestamp(),
-        uploadedBy: currentUser.name,
-        status: 'Pending'
-      };
-      addDocument(newDoc);
-      addAuditLog('Uploaded Vault Document', 'Vault', newDoc.title, `${file.name} (${sizeLabel}) uploaded by ${currentUser.name}`);
-      showToast('success', 'Document Stored in Vault', `${file.name} uploaded with status "Pending" verification.`);
+    const newDoc: DocumentItem = {
+      id: 'doc-' + Date.now(),
+      ...(uploadJobId ? { shipmentId: uploadJobId } : {}),
+      title: ref.fileName.replace(/\.[^.]+$/, ''),
+      category: uploadCategory,
+      fileName: ref.fileName,
+      fileSize: sizeLabel,
+      mimeType: ref.mimeType,
+      file: ref,
+      uploadedAt: formatSystemTimestamp(),
+      uploadedBy: currentUser.name,
+      status: 'Pending'
     };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+    addDocument(newDoc);
+    setShowUpload(false);
   };
 
   return (
@@ -102,16 +104,10 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
           </p>
         </div>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept=".pdf,.png,.jpg,.jpeg,.webp,.csv,.xlsx,.txt"
-          onChange={handleRealFileUpload}
-          className="hidden"
-        />
         <button
           type="button"
-          onClick={() => fileInputRef.current?.click()}
+          onClick={() => setShowUpload(v => !v)}
+          data-vault-upload-open
           className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
         >
           <Upload className="w-4 h-4" />
@@ -133,6 +129,25 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
 
       </div>
 
+      {showUpload && (
+        <div className="bg-[#0F1D33] border border-[#E88B2A]/50 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end" data-vault-upload>
+          <div>
+            <label className="text-[#A8A299] block mb-1">Job (optional)</label>
+            <select value={uploadJobId} onChange={e => setUploadJobId(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6]" data-vault-upload-job>
+              <option value="">Not linked to a job</option>
+              {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+            </select>
+          </div>
+          <div>
+            <label className="text-[#A8A299] block mb-1">Document type</label>
+            <select value={uploadCategory} onChange={e => setUploadCategory(e.target.value as DocumentItem['category'])} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6]" data-vault-upload-type>
+              {VAULT_CATEGORIES.map(c => <option key={c} value={c}>{c}</option>)}
+            </select>
+          </div>
+          <FileUploadField module="vault" recordId={uploadJobId || 'general'} label="Choose file and upload" onUploaded={ref => handleVaultUpload(ref)} />
+        </div>
+      )}
+
       {/* Controls */}
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative flex-1 w-full sm:max-w-md">
@@ -147,22 +162,39 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
         </div>
 
         <div className="flex items-center gap-2">
+          <select value={jobFilter} onChange={e => setJobFilter(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]" data-vault-filter-job>
+            <option value="">All jobs</option>
+            {liveJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}</option>)}
+          </select>
           <select
             value={categoryFilter}
             onChange={e => setCategoryFilter(e.target.value)}
             className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6]"
           >
             <option value="all">All Document Categories</option>
-            <option value="commercial invoice">Commercial Invoice</option>
-            <option value="vgm certificate">VGM Certificate</option>
-            <option value="customs leo">Customs LEO</option>
-            <option value="packing list">Packing List</option>
-            <option value="hbl">House Bill of Lading</option>
-            <option value="phytosanitary">Phytosanitary Cert</option>
-            <option value="dg compliance">DG Compliance</option>
+            {VAULT_CATEGORIES.map(c => <option key={c} value={c.toLowerCase()}>{c}</option>)}
           </select>
+          <input type="date" value={fromDate} onChange={e => setFromDate(e.target.value)} aria-label="Uploaded from" title="Uploaded from" className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 text-xs text-[#F4EFE6]" data-vault-from />
+          <input type="date" value={toDate} onChange={e => setToDate(e.target.value)} aria-label="Uploaded to" title="Uploaded to" className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1.5 text-xs text-[#F4EFE6]" data-vault-to />
         </div>
       </div>
+
+      {filterJob && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 space-y-2" data-vault-app-docs>
+          <span className="text-[10px] font-bold text-[#A8A299] uppercase block">App documents for {filterJob.referenceNo || filterJob.id} (printed on demand)</span>
+          {appDocs.length === 0 ? (
+            <p className="text-[11px] text-[#6E6A64]">The app has no printable document for this job yet.</p>
+          ) : (
+            <div className="flex flex-wrap gap-2">
+              {appDocs.map((a, i) => (
+                <button key={i} type="button" onClick={() => setActivePrintDoc(a.print as any)} className="px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] text-[11px]" data-vault-app-doc={a.kind}>
+                  Open {a.label} <span className="font-mono text-[#E88B2A]">{a.number}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Documents Grid */}
       {/* Round 11c fix 2 (Part 3.6): show a clean empty state when the vault is empty. */}
@@ -184,6 +216,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
               <div className="flex items-center justify-between gap-2">
                 <span className="text-[10px] font-bold text-[#E88B2A] uppercase tracking-wider">
                   {doc.category}
+                  {doc.source === PORTAL_SOURCE && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-sky-950 text-sky-300 border border-sky-800 normal-case tracking-normal" data-vault-portal-tag>{PORTAL_TAG}</span>}
                 </span>
                 <div className="flex items-center gap-2">
                   <span
@@ -207,6 +240,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
                 {doc.title}
               </h3>
               <p className="font-mono text-[10px] text-zinc-400 mt-0.5">{doc.fileName}</p>
+              <p className="text-[10px] text-[#A8A299] mt-0.5">{doc.shipmentId ? <>Job <span className="font-mono">{jobLabel(doc.shipmentId)}</span></> : 'Not linked to a job'}</p>
 
               {doc.status === 'OCR Failed' && (
                 <div className="mt-3 p-2.5 bg-rose-950/30 rounded border border-rose-800/40 text-[10px] text-rose-200 space-y-1.5">
@@ -249,11 +283,33 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
                 >
                   <Eye className="w-3.5 h-3.5" /> View
                 </button>
+                <button
+                  type="button"
+                  onClick={() => setRemoveTarget(doc)}
+                  disabled={!canRemove}
+                  title={canRemove ? 'Remove this document' : perm.why('doc.delete')}
+                  className="text-rose-400 hover:underline disabled:opacity-40 disabled:cursor-not-allowed"
+                  data-vault-remove
+                >
+                  Remove
+                </button>
               </div>
             </div>
           </div>
         ))}
       </div>
+
+      {removeTarget && (
+        <Modal isOpen={true} onClose={() => setRemoveTarget(null)} title="Remove document?" subtitle={removeTarget.fileName} maxWidth="sm">
+          <div className="space-y-3 text-xs" data-vault-remove-dialog>
+            <p className="text-[#F4EFE6]">{removeTarget.file?.storagePath ? 'The file is removed from storage and the document leaves the vault.' : 'The document leaves the vault.'} An audit row records who removed it.</p>
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setRemoveTarget(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#F4EFE6]">Keep it</button>
+              <button type="button" onClick={async () => { const ok = await removeDocument(removeTarget.id); if (ok) setRemoveTarget(null); }} className="px-3 py-1.5 rounded bg-rose-700 text-white font-bold" data-vault-remove-confirm>Remove</button>
+            </div>
+          </div>
+        </Modal>
+      )}
 
       {/* OCR View Dialog */}
       {ocrModalDoc && (
@@ -265,6 +321,33 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
           maxWidth="lg"
         >
           <div className="space-y-3 text-xs">
+            {/* Fix 9 C9: the file itself, and the job's key facts beside it to compare (no automatic match) */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-3" data-vault-preview>
+              <div className="md:col-span-2">
+                {vaultFileOf(ocrModalDoc) ? <FilePreview file={vaultFileOf(ocrModalDoc)!} height={360} /> : <p className="text-[#A8A299] text-[11px]">Only the file name was saved for this document; the file itself is not stored.</p>}
+              </div>
+              {(() => {
+                const job = liveJobs.find(j => j.id === ocrModalDoc.shipmentId);
+                const facts = jobKeyFacts(job, { hbls, vgmDeclarations });
+                if (!facts) return <div className="text-[11px] text-[#6E6A64]">Not linked to a job: no job facts to compare.</div>;
+                return (
+                  <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-1.5 text-[11px]" data-vault-key-facts>
+                    <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Job {facts.jobRef}: compare with the file</span>
+                    <p><span className="text-[#A8A299]">HBL:</span> <span className="font-mono">{facts.hblNumbers.join(', ') || '—'}</span></p>
+                    <p><span className="text-[#A8A299]">MBL:</span> <span className="font-mono">{facts.mblNumber || '—'}</span></p>
+                    <p><span className="text-[#A8A299]">Gross weight:</span> <span className="font-mono">{facts.grossWeightKg ? `${facts.grossWeightKg.toLocaleString('en-IN')} KG` : '—'}</span></p>
+                    <div>
+                      <span className="text-[#A8A299]">Containers / seals / VGM:</span>
+                      {facts.containers.length === 0 ? <span> —</span> : (
+                        <ul className="font-mono">
+                          {facts.containers.map(c => <li key={c.containerNumber}>{c.containerNumber || '—'} · {c.sealNumber || '—'} · {c.vgmKg ? `${c.vgmKg.toLocaleString('en-IN')} KG` : 'VGM —'}</li>)}
+                        </ul>
+                      )}
+                    </div>
+                  </div>
+                );
+              })()}
+            </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-2">
               <div className="flex justify-between font-mono">
                 <span className="text-[#A8A299]">File Name:</span>

@@ -47,7 +47,7 @@ export const CustomerPortalPage: React.FC = () => {
     ? invoices
     : invoices.filter(i => recordMatchesParty([i.billToPartyId], [i.billToPartyName], portalParty));
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
-  const customerDocuments = documents.filter(d => d.shipmentId && customerShipmentIds.has(d.shipmentId));
+  const customerDocuments = documents.filter(d => !d.deleted && d.shipmentId && customerShipmentIds.has(d.shipmentId));
 
   const activeCount = customerShipments.filter(s => s.status !== 'delivered').length;
   const deliveredCount = customerShipments.filter(s => s.status === 'delivered').length;

@@ -815,6 +815,12 @@ export interface DocumentItem {
   ocrError?: string;
   expiryDate?: string;
   status: 'Verified' | 'Pending' | 'Expiring Soon' | 'OCR Failed';
+  /** Fix 9 C9: the file in Storage (new uploads); old records keep fileDataUrl (display only). */
+  file?: import('../lib/fileStore').FileRef;
+  /** 'customer_portal' when a customer uploaded it from the portal. */
+  source?: string;
+  /** Removed from the vault (the record stays, hidden; the file is removed from Storage). */
+  deleted?: { at: string; by: string };
 }
 
 export interface AuditLogItem {

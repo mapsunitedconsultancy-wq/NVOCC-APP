@@ -56,6 +56,7 @@ export const LIST_DROP_GUARD_KEYS = [
   'dgShipments',
   'truckingTrips',
   'branchOffices',
+  'documents',
 ] as const;
 
 export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];

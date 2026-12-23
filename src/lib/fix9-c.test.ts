@@ -557,3 +557,66 @@ test('C8: LR print has the trip and job facts, "As agreed" unless Finance chose 
   // the POD ref is a FileRef (Storage path), never a data URL
   assert.doesNotMatch(page, /readAsDataURL/);
 });
+
+// ───────────────────────────── C9 ─────────────────────────────
+const vault = await import('./vaultDocs.ts');
+const vdoc = (over: any = {}) => ({ id: 'd1', title: 'CI', category: 'Commercial Invoice', fileName: 'ci.pdf', fileSize: '10 KB', uploadedAt: '20 Dec 2026 10:00 IST', uploadedBy: 'Ops', status: 'Pending', ...over });
+
+test('C9: upload saves a Storage ref with the job id; nothing as base64; delete needs doc.delete and removes the Storage file', () => {
+  const page = read('../pages/documents/DocumentVaultPage.tsx');
+  const up = page.slice(page.indexOf('const handleVaultUpload'), page.indexOf('return (\n    <div className="space-y-4 text-xs">'));
+  assert.match(up, /shipmentId: uploadJobId/);
+  assert.match(up, /file: ref/);
+  assert.match(up, /category: uploadCategory/);
+  assert.doesNotMatch(page, /readAsDataURL/);
+  assert.match(page, /<FileUploadField module="vault"/);
+  const job = read('../pages/shipments/ShipmentDetailPage.tsx');
+  assert.doesNotMatch(job.slice(job.indexOf('const handleJobFileUploaded'), job.indexOf('const handleJobFileUploaded') + 800), /fileDataUrl:/);
+  const ctx = read('../context/AppContext.tsx');
+  const rm = ctx.slice(ctx.indexOf('const removeDocument'), ctx.indexOf('const sendMessage'));
+  assert.match(rm, /requirePermission\('doc\.delete'/);
+  assert.match(rm, /deleteWorkspaceFile\(doc\.file, currentUser\)/);
+  assert.match(rm, /addAuditLog\('Removed Document'/);
+  assert.match(rm, /deleted: \{ at, by:/, 'the record stays (hidden), nothing is erased');
+  assert.match(page, /disabled=\{!canRemove\}/);
+});
+
+test('C9: filter by job, type and date; removed documents hidden; old base64 still opens', () => {
+  const docs = [
+    vdoc({ id: 'a', shipmentId: 'J1' }),
+    vdoc({ id: 'b', shipmentId: 'J2', category: 'Packing List', file: { storagePath: 'k/vault/J2/1-pl.pdf', fileName: 'pl.pdf', mimeType: 'application/pdf', sizeBytes: 1, uploadedAt: '2026-12-22T10:00:00.000Z', uploadedBy: 'Ops' } }),
+    vdoc({ id: 'c', shipmentId: 'J1', deleted: { at: 'x', by: 'y' } }),
+    vdoc({ id: 'e', fileDataUrl: 'data:application/pdf;base64,AAAA', uploadedAt: '10 Dec 2026 09:00 IST' }),
+  ] as any[];
+  assert.deepEqual(vault.filterVaultDocs(docs, { jobId: 'J1' }).map(d => d.id), ['a']);
+  assert.deepEqual(vault.filterVaultDocs(docs, { category: 'packing list' }).map(d => d.id), ['b']);
+  assert.deepEqual(vault.filterVaultDocs(docs, { from: '2026-12-15' }).map(d => d.id), ['a', 'b']);
+  assert.deepEqual(vault.filterVaultDocs(docs, { to: '2026-12-15' }).map(d => d.id), ['e']);
+  assert.equal(vault.vaultFileOf(docs[3])?.dataUrl, 'data:application/pdf;base64,AAAA');
+  assert.equal(vault.vaultFileOf(vdoc()), null);
+});
+
+test('C9: app documents for a job with an HBL and an invoice; key facts beside the preview', () => {
+  const job = { id: 'J1', referenceNo: 'MT-263475', hblNo: 'MT/HBL/0001', mblNo: 'MAEU123', grossWeight: 43000, containers: [{ containerNumber: 'MSCU7712359', sealNumber: 'SL1' }] };
+  const list = vault.appDocumentsForJob(job, {
+    hbls: [{ id: 'h1', shipmentId: 'J1', hblNumber: 'MT/HBL/0001' }],
+    mbls: [{ id: 'm1', mblNumber: 'MAEU123', linkedHbls: ['MT/HBL/0001'] }],
+    invoices: [{ id: 'i1', shipmentId: 'J1', invoiceNumber: 'MT/26-27/0005', invoiceType: 'Tax Invoice', status: 'Issued' }, { id: 'i2', shipmentId: 'J1', invoiceNumber: 'MT/26-27/CN/0001', invoiceType: 'Credit Note', status: 'Issued' }, { id: 'i3', shipmentId: 'J9', invoiceNumber: 'X', invoiceType: 'Tax Invoice' }],
+    truckingTrips: [{ id: 't1', shipmentId: 'J1', lrNumber: 'MT/LR/26-27/0001' }],
+  });
+  assert.deepEqual(list.map(a => `${a.kind}:${a.number}`), ['HBL:MT/HBL/0001', 'MBL:MAEU123', 'INVOICE:MT/26-27/0005', 'CREDIT_NOTE:MT/26-27/CN/0001', 'LR:MT/LR/26-27/0001']);
+  assert.equal(list[0].print.type, 'HBL');
+  assert.equal(list[4].print.data.job.id, 'J1');
+  const facts = vault.jobKeyFacts(job, { hbls: [], vgmDeclarations: [{ shipmentId: 'J1', containerNumber: 'MSCU7712359', status: 'Verified', vgmWeight: 23800, totalVgmKg: 23800 }] })!;
+  assert.equal(facts.mblNumber, 'MAEU123');
+  assert.deepEqual(facts.hblNumbers, ['MT/HBL/0001']);
+  assert.equal(facts.containers[0].sealNumber, 'SL1');
+  assert.equal(facts.grossWeightKg, 43000);
+  assert.equal(vault.jobKeyFacts(undefined, {}), null);
+  assert.match(read('../pages/shipments/ShipmentDetailPage.tsx'), /data-job-app-docs/);
+});
+
+test('C9: documents sync (maps_docs, drop-guarded list)', async () => {
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_docs', snapshotKey: 'documents', list: true }), []);
+});

@@ -167,7 +167,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
   });
 
   // 5. Documents
-  documents.forEach(doc => {
+  documents.filter(doc => !doc.deleted).forEach(doc => {
     const match =
       !q ||
       doc.title.toLowerCase().includes(q) ||

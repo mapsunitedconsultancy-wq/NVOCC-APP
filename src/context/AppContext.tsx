@@ -206,7 +206,7 @@ import {
 } from '../lib/userAdmin';
 import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
-import { setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
+import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
@@ -384,6 +384,7 @@ interface AppContextType {
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
   updateDocument: (id: string, updates: Partial<DocumentItem>) => void;
+  removeDocument: (id: string) => Promise<boolean>;
 
   communications: CommunicationMessage[];
   sendMessage: (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => void;
@@ -3697,6 +3698,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Updated Document', 'Vault', id, `Updated document fields: ${Object.keys(updates).join(', ')}`);
   };
 
+  /**
+   * Fix 9 C9: remove a vault document (can doc.delete). The file is removed from Storage; the record stays hidden
+   * with who / when, and an audit row is written.
+   */
+  const removeDocument = async (id: string): Promise<boolean> => {
+    const doc = documents.find(d => d.id === id);
+    if (!doc) return false;
+    if (!requirePermission('doc.delete', doc.title)) return false;
+    if (doc.file?.storagePath) {
+      const res = await deleteWorkspaceFile(doc.file, currentUser);
+      if (!res.ok) { showToast('error', 'File not removed', res.error || 'The file could not be removed.'); return false; }
+    }
+    const at = formatSystemTimestamp();
+    setDocuments(prev => prev.map(d => (d.id === id ? { ...d, deleted: { at, by: currentUser?.name || 'User' } } : d)));
+    addAuditLog('Removed Document', 'Vault', doc.title, `Removed ${doc.fileName} (${doc.category})${doc.shipmentId ? ` from job ${doc.shipmentId}` : ''}${doc.file?.storagePath ? ' · file removed from Storage' : ''}`, doc.fileName, '');
+    showToast('success', 'Document removed', `${doc.fileName} is removed from the vault.`);
+    return true;
+  };
+
   const sendMessage = (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => {
     const timestamp = formatSystemTimestamp();
     // F3: no WhatsApp / e-mail gateway is connected, so a message is saved as a draft and is never reported as sent
@@ -5929,6 +5949,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reconcileTransaction,
         documents,
         addDocument,
+        removeDocument,
         updateDocument,
         communications,
         sendMessage,

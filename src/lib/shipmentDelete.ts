@@ -36,7 +36,7 @@ export function shipmentDeleteLinks(target: ShipmentDeleteTarget, ctx: ShipmentD
   const mbl = ctx.mbls.filter(m => m.shipmentId === id).length;
   if (mbl > 0) out.push(mbl > 1 ? `${mbl} MBLs` : 'an MBL');
 
-  const docs = ctx.documents.filter(d => d.shipmentId === id).length;
+  const docs = ctx.documents.filter(d => d.shipmentId === id && !(d as any).deleted).length;
   if (docs > 0) out.push(plural(docs, 'document'));
 
   const dos = ctx.deliveryOrders.filter(d => d.shipmentId === id).length;
