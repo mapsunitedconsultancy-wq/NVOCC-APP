@@ -70,6 +70,7 @@ export const SettingsPage: React.FC = () => {
     changeUserBranch,
     setUserActive,
     customRoles,
+    loadFullAuditLog,
     deleteUser,
     requestNewUser,
     approveUserRequest,
@@ -79,6 +80,8 @@ export const SettingsPage: React.FC = () => {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
+  // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
+  useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
   useEffect(() => {
     if (activeTab === 'users') refreshRoster().catch(() => {});
@@ -1667,7 +1670,7 @@ export const SettingsPage: React.FC = () => {
                     <div>
                       <span className="font-bold text-[#F4EFE6]">{req.requestedUser?.name}</span>
                       <span className="font-mono text-[#A8A299] ml-2">{req.requestedUser?.email}</span>
-                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono text-[#E88B2A] bg-[#0A1628] border border-[#26395A]">{req.requestedUser?.role}</span>
+                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono text-[#E88B2A] bg-[#0A1628] border border-[#26395A]">{roleDisplayName(req.requestedUser?.role, customRoles)}</span>
                       <span className="ml-1 text-[10px] text-[#A8A299]">{req.requestedUser?.branch || 'Head Office'}</span>
                     </div>
                     <span className="text-[10px] text-[#A8A299]">by {req.requestedBy}</span>

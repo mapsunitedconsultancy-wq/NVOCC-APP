@@ -184,10 +184,10 @@ test('B4 / Item 5: company rate beats default; DEHAM keeps default; INIXY/INMUN 
   assert.equal(t.freeDays, 5);
   assert.equal(dd.chargeForDays(t.slabs, 7), 5 * 100 + 2 * 300);
 
-  // DEHAM default kept
+  // Fix 9 E10: the DEHAM built-in row is an example only and never makes a charge
   const dehamDflt = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'DEHAM', equipmentType: "20'GP", direction: 'Import Demurrage', companyTariffs: [] });
-  assert.equal(dehamDflt.hasRate, true);
-  assert.equal(dehamDflt.source, 'default');
+  assert.equal(dehamDflt.hasRate, false);
+  assert.equal(dehamDflt.source, 'none');
 
   // INIXY / INMUN with no company tariff has no general ₹3,500 fallback
   const noRate = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'INIXY', equipmentType: "20'GP", direction: 'Import Demurrage', companyTariffs: [] });

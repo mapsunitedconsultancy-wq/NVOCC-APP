@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { quickAddRate } from '../../lib/invoiceQuickAdd';
 import { creditDaysFor, creditTermsText, dueDateFor } from '../../lib/invoiceDue';
 import { chargeMasterSac, linesMissingSac, resolveLineSac, SAC_MISSING } from '../../lib/sacCode';
 import { useApp } from '../../context/AppContext';
@@ -362,6 +363,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   const addNewLineItem = (preset?: (typeof QUICK_CHARGE_PRESETS)[number]) => {
     const dynamicDesc = preset?.description || '';
+    // Fix 9 E16: the rate comes from the job's charge, else the Charge Master, else it is left empty
+    const quick = preset ? quickAddRate(dynamicDesc, shipments.find(s => s.id === shipmentJobNo.trim()), chargeMaster as any[]) : null;
     setLineItems(prev => [
       ...prev,
       buildInitialLine(
@@ -370,8 +373,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               hsnSacCode: preset.hsnSacCode,
               description: dynamicDesc,
               subDescription: preset.subDescription,
-              currency: preset.currency,
-              rate: preset.rate,
+              currency: quick?.currency || preset.currency,
+              rate: quick && quick.rate > 0 ? quick.rate : 0,
               gstRate: resolveChargeGstRate(dynamicDesc, chargeMaster, taxRegime === 'EXPORT_LUT').gstRate,
               unit: preset.unit
             }
@@ -1200,7 +1203,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       type="number"
                       min="0"
                       step="0.01"
-                      value={item.rate}
+                      value={item.rate || ''}
+                      placeholder="Rate"
                       onChange={e => updateLineItem(idx, 'rate', e.target.value)}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-right text-[#F4EFE6]"
                     />

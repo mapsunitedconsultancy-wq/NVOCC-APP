@@ -320,7 +320,9 @@ export function resolveDdTariff(params: {
   if (own) {
     return { hasRate: true, source: 'company', id: own.id, line: own.line, port: own.port, size: own.size, freeDays: own.freeDays, currency: own.currency, slabs: own.slabs };
   }
-  return builtInTariffAsResolved(lookupDdTariff(params.lineOrScac, params.portCode, params.equipmentType));
+  // Fix 9 E10: the built-in rows (MAEU / MEDU Hamburg, CMDU Jebel Ali) are examples only and never make a charge:
+  // without a company rate for the line + port + size the box shows "No D&D rate set".
+  return { hasRate: false, source: 'none', id: 'dd-none', line: scac || 'NONE', port: port || 'NONE', size, freeDays: 0, currency: 'INR', slabs: [] };
 }
 
 /**

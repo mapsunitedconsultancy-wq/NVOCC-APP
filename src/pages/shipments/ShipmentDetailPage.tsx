@@ -25,7 +25,7 @@ import {
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
 import { printable } from '../../lib/printFacts';
-import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
+import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
 import { ddClockLabel, jobBoxClocks } from '../../lib/containerFleet';
 import { jobBoxView } from '../../lib/jobContainerView';
@@ -1839,7 +1839,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     <span className={`font-bold ${msg.channel === 'WhatsApp' ? 'text-emerald-400' : 'text-sky-400'}`}>
                       [{msg.channel}] {msg.direction} → {msg.recipient}
                     </span>
-                    <span className="text-[10px] font-mono text-[#A8A299]">{msg.timestamp}</span>
+                    <span className="text-[10px] font-mono text-[#A8A299]">{auditTimeText(msg.timestamp)}</span>
                   </div>
                   <p className="text-zinc-200">{cleanCommBody(msg.body)}</p>
                   <p className="text-[10px] font-bold uppercase text-amber-300">{commStatusLabel(msg.status)}</p>
@@ -1893,7 +1893,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           })),
           {
             id: 'base-aud-1',
-            timestamp: shipment.createdDate || formatSystemTimestamp(),
+            timestamp: shipment.createdDate || '',
             user: shipment.assignedTo || 'Operations Head',
             actionType: 'BOOKING',
             details: `Created shipment ${shipment.id} (${shipment.polCode} → ${shipment.podCode})`,
@@ -1914,7 +1914,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         const handleExportAuditCsv = () => {
           const headers = 'Timestamp,User,Action Type,Details\n';
           const rows = filteredAudit
-            .map(e => `"${e.timestamp}","${e.user.replace(/"/g, '""')}","${e.actionType}","${e.details.replace(/"/g, '""')}"`)
+            .map(e => `"${auditTimeText(e.timestamp)}","${e.user.replace(/"/g, '""')}","${e.actionType}","${e.details.replace(/"/g, '""')}"`)
             .join('\n');
           const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
           const url = URL.createObjectURL(blob);
@@ -1944,7 +1944,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             }
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(9);
-            doc.text(`${idx + 1}. [${entry.actionType}] ${entry.timestamp} — ${entry.user}`, 14, y);
+            doc.text(`${idx + 1}. [${entry.actionType}] ${auditTimeText(entry.timestamp)} — ${entry.user}`, 14, y);
             y += 4.5;
             doc.setFont('helvetica', 'normal');
             const wrapped = doc.splitTextToSize(entry.details, 180);
@@ -2022,7 +2022,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     </div>
                     <p className="text-[10px] text-[#A8A299] mt-0.5">Recorded by {aud.user}</p>
                   </div>
-                  <span className="font-mono text-[10px] text-[#6E6A64] shrink-0">{aud.timestamp}</span>
+                  <span className="font-mono text-[10px] text-[#6E6A64] shrink-0" data-audit-time>{auditTimeText(aud.timestamp)}</span>
                 </div>
               ))}
             </div>

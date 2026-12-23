@@ -238,7 +238,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       basis: preset.basis,
       qty,
       currency: preset.currency,
-      buyRate: preset.defaultBuy,
+      buyRate: 0, // Fix 9 E15: a new line's buy rate is typed (starts empty)
       rate: preset.defaultSell,
       amount: Math.round(qty * preset.defaultSell * 100) / 100,
       paymentTerm: 'Prepaid',
@@ -614,7 +614,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                     <input
                       type="number"
                       min={0}
-                      value={line.buyRate}
+                      value={line.buyRate || ''}
+                      placeholder="Buy rate"
                       onFocus={e => e.currentTarget.select()}
                     onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
                       className={`${inputCls} font-mono text-amber-300 text-right`}
@@ -713,7 +714,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                       <input
                         type="number"
                         min={0}
-                        value={line.buyRate}
+                        value={line.buyRate || ''}
                         onFocus={e => e.currentTarget.select()}
                     onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
                         className="w-20 bg-[#0A1628] border border-[#26395A] rounded-lg px-2 py-1 text-right font-mono text-amber-300 focus:outline-none focus:border-[#E88B2A]"

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { assignedPersonText } from '../../lib/userAdmin';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import { shipmentOnLane, tradeLanes } from '../../lib/dashboardMetrics';
 import { findPort } from '../../lib/portList';
@@ -458,7 +459,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         </span>
                       </td>
                       <td className="p-3 font-sans text-zinc-400 text-[11px]">
-                        {shipment.assignedTo}
+                        {assignedPersonText(shipment.assignedTo)}
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">

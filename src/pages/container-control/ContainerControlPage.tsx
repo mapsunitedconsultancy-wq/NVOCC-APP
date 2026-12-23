@@ -51,7 +51,7 @@ import {
 import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
-import { computeDnD, ddDirectionLabel, defaultTariffsForPairs, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
+import { computeDnD, ddDirectionLabel, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
 import { shortCarrierName } from '../../lib/carrierLabel';
 import { DdTariffManager } from '../../components/container-control/DdTariffManager';
@@ -185,16 +185,10 @@ export const ContainerControlPage: React.FC = () => {
   );
 
   // B6: the company's own tariffs first, then a built-in default only for a line and port on this company's own jobs
-  const dndOptions = useMemo(() => {
-    const pairs = activeShipments.map(sh => ({
-      line: jobCarrierScac(sh as any, mbls as any[], hbls as any[], sailings as any[]) || (sh as any).carrierName,
-      port: (sh as any).jobType === 'Import' ? ((sh as any).podCode || (sh as any).polCode) : ((sh as any).polCode || (sh as any).podCode),
-    }));
-    return [
-      ...ddTariffs.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.size as string, direction: t.direction as string, freeDays: t.freeDays, own: true })),
-      ...defaultTariffsForPairs(pairs).map(t => ({ id: t.id, line: t.line, port: t.port, size: t.containerType === '20' ? '20' : '40', direction: 'Import Demurrage' as string, freeDays: t.freeDays, own: false })),
-    ];
-  }, [ddTariffs, activeShipments, mbls, hbls, sailings]);
+  // Fix 9 E10: only the company's own tariffs are offered; the built-in example rows are never used for a charge
+  const dndOptions = useMemo(() => (
+    ddTariffs.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.size as string, direction: t.direction as string, freeDays: t.freeDays, own: true }))
+  ), [ddTariffs]);
   const activeDndOption = dndOptions.find(o => o.id === dndTariffId) || dndOptions[0];
   const dndEquipEffective = dndEquip || (activeDndOption?.size === '20' ? "20'GP" : "40'HC");
 

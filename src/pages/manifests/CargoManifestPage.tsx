@@ -1,4 +1,5 @@
 import { VoyageBlockers } from '../../components/common/VoyageBlockers';
+import { roleDisplayName } from '../../lib/userAdmin';
 import { manifestSlotOperator, overridesFor } from '../../lib/cargoManifestRecord';
 import { cargoManifestVoyages } from '../../lib/tdrView';
 import React, { useState, useMemo } from 'react';
@@ -507,7 +508,7 @@ export const CargoManifestPage: React.FC = () => {
               </button>
             ) : (
               <span className="text-[10px] text-amber-300 font-semibold">
-                Direct override locked for role: {currentUser.role.replace('_', ' ').toUpperCase()}
+                Direct override locked for role: {roleDisplayName(currentUser.role)}
               </span>
             )}
             <div className="flex gap-2">

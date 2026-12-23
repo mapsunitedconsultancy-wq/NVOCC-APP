@@ -1,4 +1,5 @@
 import { priorityStripText } from '../../lib/portNames';
+import { personDisplayName } from '../../lib/userAdmin';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import { isActiveShipment } from '../../lib/jobPnl';
 import React, { useState, useEffect } from 'react';
@@ -43,7 +44,7 @@ import { getFullPortLabel } from '../../utils/portUtils';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName } from '../../lib/trackingMilestones';
 import { jobAttentionReasons } from '../../lib/jobAttention';
-import { activeSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
+import { activeSailingCount, hubActiveSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
 import { marginNeedsCheck } from '../../lib/jobMarginView';
 import {
   getTimeOfDayGreeting,
@@ -400,7 +401,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       canViewFinance,
       activeShipments: activeShipmentsCount,
       activeBoxes: activeBoxesCount,
-      activeSailings: activeSailingCount(activeShipmentsList),
+      // Fix 9 E8: with saved sailings, counted like the Sailing Hub; else the vessel voyages of the active jobs
+      activeSailings: (sailings || []).some(s => !(s as any).deleted_at) ? hubActiveSailingCount(sailings as any[]) : activeSailingCount(activeShipmentsList),
       openInvoices: pendingInvoices.length,
       openInvoicesTotalText: formatINR(pendingInvoicesTotal),
       revenueText: formatINR(totalRevenue),
@@ -504,7 +506,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </h1>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5 break-words">
-            {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {formatFullDate(liveNow)} • <span className="font-mono text-[#F4EFE6]">{formatSystemTime(liveNow, true)}</span>
+            {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]" data-greeting-name>{personDisplayName(currentUser.name, currentUser.email)}</strong> • {formatFullDate(liveNow)} • <span className="font-mono text-[#F4EFE6]">{formatSystemTime(liveNow, true)}</span>
           </p>
         </div>
 
@@ -859,7 +861,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       </div>
 
                       <div className="p-2 rounded-lg bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between gap-0.5 min-w-0">
-                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Vault Docs</span>
+                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Records ready</span>
                         <span className="font-mono text-sky-400 font-bold break-words">
                           {docComp.count}/{docComp.total} ({docComp.pct}%)
                         </span>

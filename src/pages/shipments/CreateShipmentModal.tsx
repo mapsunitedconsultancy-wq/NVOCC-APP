@@ -1,4 +1,5 @@
 import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages, kindSelectState } from '../../lib/packageKind';
+import { personDisplayName } from '../../lib/userAdmin';
 import { IMDG_CLASS_OPTIONS, suggestDgForHs } from '../../lib/dgMaster';
 import React, { useEffect, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
@@ -31,7 +32,6 @@ import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
-import { lookupDdTariff } from '../../lib/ddTariffs';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
@@ -551,8 +551,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const perUnitCargoWeight = Math.round(grossWeight / Math.max(1, containersList.length));
     const mappedContainers: ContainerItem[] = containersList.map((cDraft, idx) => {
       const unitSpec = getEquipmentSpec(cDraft.equipmentType);
-      const ddTariff = lookupDdTariff(carrier.code, pod.code, unitSpec.type);
-      const paidSlab = ddTariff.slabs.find(s => s.rateINRPerDay > 0);
       return {
         id: `cntr-${Date.now()}-${idx}`,
         containerNumber: cDraft.containerNumber.trim().toUpperCase(),
@@ -567,9 +565,10 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         vgmDate: '',
         currentLocation: pol.name + ' (Booked)',
         status: 'Booking Created',
-        freeTimeDays: initialQuote?.freeDaysPod ?? ddTariff.freeDays,
+        // Fix 9 E10: free days come from the quote; the built-in example tariff is never copied onto a box
+        freeTimeDays: initialQuote?.freeDaysPod ?? 0,
         freeTimeExpiry: '',
-        demurragePerDay: paidSlab?.rateINRPerDay || 3500,
+        demurragePerDay: 0,
       };
     });
 
@@ -593,7 +592,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       status: 'booked',
       statusLabel: isCreditBreached && creditResolution === 'NONE' ? 'Credit Hold' : jobType === 'Import' ? 'Booked' : 'Booked (Awaiting CFS)',
       createdDate: formatDateStandard(getSystemDate()),
-      assignedTo: currentUser.name,
+      // Fix 9 E1: the person's name, not a role label
+      assignedTo: personDisplayName(currentUser.name, currentUser.email),
       shipperId: shipper.id,
       shipperName: shipper.name,
       shipperAddress: shipper.address,

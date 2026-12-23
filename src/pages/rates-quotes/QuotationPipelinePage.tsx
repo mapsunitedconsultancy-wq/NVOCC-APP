@@ -24,7 +24,7 @@ import {
   getSystemDateISO,
   parseStandardDate,
 } from '../../utils/systemClock';
-import { daysBetween } from '../../lib/time';
+import { daysBetween, getToday } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { quoteSigner } from '../../lib/quoteSigner';
 import {
@@ -43,7 +43,9 @@ import {
 } from '../../utils/quotationHelpers';
 import { QuoteRateBuilder } from './QuoteRateBuilder';
 import { QuickTradePartyModal } from './QuickTradePartyModal';
-import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats } from '../../lib/quoteAnalytics';
+import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats, quoteAgeDays, quoteCloseDays, winRateLast30Days, quoteUsdRate } from '../../lib/quoteAnalytics';
+import { resolveCompanyUsdRate } from '../../lib/companyFx';
+import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { Modal } from '../../components/common/Modal';
@@ -88,6 +90,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const {
     salesQuotations,
     shipments,
+    invoices,
     addSalesQuotation,
     updateSalesQuotation,
     setActiveView,
@@ -453,12 +456,15 @@ export const QuotationPipelinePage: React.FC = () => {
   const corridors = corridorStats(salesQuotations);
   const salesStats = salespersonStats(salesQuotations);
   const lostReasons = lostReasonBreakdown(salesQuotations);
-  const quoteToCloseDays = avgQuoteToCloseDays(salesQuotations);
+  const quoteToCloseDays = avgQuoteToCloseDays(salesQuotations, shipments as any[]);
   const carrierStats = carrierMarginStats(salesQuotations);
   const mixStats = containerMixStats(salesQuotations);
   // Win rate, quote-to-close and top desk need a meaningful sample: they are hidden below 5 quotes
   const kpiReady = totalQuotes >= 5;
   const winRate = totalQuotes > 0 ? Math.round((wonQuotes / (wonQuotes + lostQuotes || 1)) * 100) : 0;
+  // Fix 9 E15: the KPI card counts only the quotes decided in the last 30 days
+  const win30 = winRateLast30Days(salesQuotations, getToday());
+  const companyUsd = resolveCompanyUsdRate(invoices as any[]);
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
     .reduce((acc, q) => acc + q.offeredRateUSD * q.containerCount, 0);
@@ -522,7 +528,7 @@ export const QuotationPipelinePage: React.FC = () => {
         basis: 'Per Container' as const,
         qty: totalContainers,
         currency: 'USD' as const,
-        buyRate: Math.round(offeredNum * 0.85),
+        buyRate: 0, // Fix 9 E15: the buy rate is typed (starts empty)
         rate: offeredNum,
         amount: totalContainers * offeredNum,
         paymentTerm: 'Prepaid' as const,
@@ -534,7 +540,7 @@ export const QuotationPipelinePage: React.FC = () => {
         basis: 'Per Container' as const,
         qty: totalContainers,
         currency: 'INR' as const,
-        buyRate: Math.round((originChargesINR / totalContainers) * 0.82),
+        buyRate: 0,
         rate: Math.round(originChargesINR / totalContainers),
         amount: originChargesINR,
         paymentTerm: 'Prepaid' as const,
@@ -546,7 +552,7 @@ export const QuotationPipelinePage: React.FC = () => {
         basis: 'Per BL' as const,
         qty: 1,
         currency: 'INR' as const,
-        buyRate: 1200,
+        buyRate: 0,
         rate: 4500,
         amount: 4500,
         paymentTerm: 'Prepaid' as const,
@@ -615,7 +621,8 @@ export const QuotationPipelinePage: React.FC = () => {
       originChargesINR,
       destinationChargesINR,
       termsConditions,
-      fxRates: DEFAULT_FX_RATES,
+      // Fix 9 E15: the company's own USD rate (from its invoices) when there is one
+      fxRates: companyUsd.source === 'invoice' ? { ...DEFAULT_FX_RATES, USD: companyUsd.rate } : DEFAULT_FX_RATES,
       chargeLines: initialLines,
       // P2: a new company's quote starts with NO carrier, free days or carrier rows: they are typed on the rate builder
       selectedCarrier: isNewTenantWorkspace() ? '' : 'Maersk',
@@ -767,8 +774,8 @@ export const QuotationPipelinePage: React.FC = () => {
               <TrendingUp className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-emerald-400 font-mono">{winRate}%</span>
-          <span className="text-[11px] text-emerald-300/80 block mt-1">{wonQuotes} Won / {lostQuotes} Lost deals</span>
+          <span className="text-2xl font-black text-emerald-400 font-mono" data-win-rate-30>{win30.pct === null ? '—' : `${win30.pct}%`}</span>
+          <span className="text-[11px] text-emerald-300/80 block mt-1">{win30.won} Won / {win30.lost} Lost in the last 30 days</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -1112,7 +1119,7 @@ export const QuotationPipelinePage: React.FC = () => {
                               <td className="p-2.5 text-right text-sky-300 font-bold">${effectiveSellUsd.toLocaleString()}</td>
                               {canViewMargin && (
                                 <td className={`p-2.5 text-right font-bold ${unitMarginUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd.toLocaleString()} (₹{Math.round(unitMarginUsd * (detailQuote.fxRates?.USD || 84.25)).toLocaleString('en-IN')})
+                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd.toLocaleString()} ({(() => { const r = quoteUsdRate(detailQuote.fxRates, companyUsd, DEFAULT_SYSTEM_ROE); return r === null ? 'set FX rate' : `₹${Math.round(unitMarginUsd * r).toLocaleString('en-IN')}`; })()})
                                 </td>
                               )}
                             </tr>
@@ -1277,7 +1284,7 @@ export const QuotationPipelinePage: React.FC = () => {
                                   {cardExpired ? (
                                     <span className="px-1 py-0.5 rounded bg-rose-950 text-rose-300 text-[9px] font-bold">EXP</span>
                                   ) : (
-                                    <span className="text-[10px] text-[#A8A299] font-mono">{quote.ageDays}d</span>
+                                    <span className="text-[10px] text-[#A8A299] font-mono" data-quote-age>{(() => { const d = quote.bookingCreatedId ? quoteCloseDays(quote as any, shipments as any[]) : quoteAgeDays(quote as any, getToday()); return d === null ? '—' : `${d}d`; })()}</span>
                                   )}
                                 </div>
                               </div>

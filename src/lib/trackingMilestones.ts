@@ -206,9 +206,10 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const arrivedDate = arrivalDay ? formatDocDate(arrivalDay) : '';
 
   const doIssued = isImport && (has(job.doNumber) || job.doStatus === 'Issued' || myDos.some(d => d.status === 'Issued' || d.status === 'Expired' || d.status === 'Delivered') || storedRank >= STATUS_RANK.destination_cfs);
+  // Fix 9 E3: the DO document's own issue date first; the job's doIssuedAt (set when the record was saved) only after it
   const doDate =
-    fmt(job.doIssuedAt) ||
     fmt(myDos.find(d => d.issueDate || d.issuedAt)?.issueDate || myDos.find(d => d.issuedAt)?.issuedAt) ||
+    fmt(job.doIssuedAt) ||
     (isImport ? stageDate(myContainers, ['DO RECEIVED', 'DESTINATION_CFS']) : '');
 
   const delivered = stored === 'delivered' || myDos.some(d => d.status === 'Delivered') ||

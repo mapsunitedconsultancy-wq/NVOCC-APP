@@ -347,7 +347,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'intelligence',
           label: 'Corridor Intelligence',
           icon: Activity,
-          tooltip: 'Real-Time Port Alerts & Margin Optimization Telemetry',
+          tooltip: 'Port notes and lane margins from your own jobs',
           roles: ['super_admin', 'operations', 'finance']
         },
         {

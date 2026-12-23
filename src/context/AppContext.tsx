@@ -404,6 +404,8 @@ interface AppContextType {
 
   auditLogs: AuditLogItem[];
   addAuditLog: (action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string, eventId?: string) => void;
+  /** Fix 9 E12: reads the full audit history (Settings > Audit Log calls it once when it opens). */
+  loadFullAuditLog: () => void;
 
   // Toasts
   toasts: ToastMessage[];
@@ -860,7 +862,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Round 11c: load / save of the company workspace. The functions are filled in further down, once all the lists exist.
   const loadLatestWorkspaceRef = useRef<(reason: 'load' | 'stale') => Promise<boolean>>(async () => false);
-  const loadAuditLogRef = useRef<() => Promise<void>>(async () => {});
+  const loadAuditLogRef = useRef<(limit?: number) => Promise<void>>(async () => {});
+  // Fix 9 E12: app start reads the newest 200 audit rows; Settings > Audit Log reads the rest once when it opens
+  const AUDIT_START_LIMIT = 200;
+  const fullAuditLoadedRef = useRef(false);
+  // Fix 9 E12: one trusted-user lookup per login (the start-up session check and the auth event share it)
+  const trustedUserLookupRef = useRef<{ id: string; at: number; promise: Promise<any> } | null>(null);
   const loadRosterRef = useRef<() => Promise<void>>(async () => {});
 
   // Round 11c: the audit log has its own insert-only table (tenant_audit_events). Rows that could not be stored yet
@@ -1676,7 +1683,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isAuthenticatedRef.current = true;
       if (rawSession.user) {
         // Role and company come from the company users table / app_metadata (never user_metadata).
-        const trustedUser = await loadTrustedAuthUser(rawSession.user);
+        const uid = String(rawSession.user.id || '');
+        const cached = trustedUserLookupRef.current;
+        const reuse = cached && cached.id === uid && Date.now() - cached.at < 5 * 60_000;
+        if (!reuse) trustedUserLookupRef.current = { id: uid, at: Date.now(), promise: loadTrustedAuthUser(rawSession.user) };
+        const trustedUser = await trustedUserLookupRef.current!.promise;
         if (!isMounted) return;
         const session = { ...rawSession, user: trustedUser };
         const formatted = formatSupabaseUser(session.user);
@@ -1966,11 +1977,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const local = localStorage.getItem('maps_managed_containers_v2');
       if (local) {
         const parsed: ManagedContainer[] = JSON.parse(local);
+        // Fix 9 E4: a saved container is never swapped for a sample record (the old Sep / Oct free-time swap is gone)
         return parsed.map(c => {
-          if (/^\d{4}-(09|10)-/.test(c.freeTimeEnd || '')) {
-            const freshSeed = MOCK_MANAGED_CONTAINERS.find(m => m.id === c.id || m.containerNumber === c.containerNumber);
-            if (freshSeed) return freshSeed;
-          }
           const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c], containerNumber: c.containerNumber });
           return {
             ...c,
@@ -5893,9 +5901,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  loadAuditLogRef.current = async () => {
+  const loadFullAuditLog = useCallback(() => {
+    if (fullAuditLoadedRef.current) return;
+    fullAuditLoadedRef.current = true;
+    loadAuditLogRef.current(5000).catch(() => { fullAuditLoadedRef.current = false; });
+  }, []);
+
+  loadAuditLogRef.current = async (limit?: number) => {
     const owner = OWNER_AT_MOUNT;
-    const rows = await fetchAuditEvents(owner);
+    const rows = await fetchAuditEvents(owner, limit ?? AUDIT_START_LIMIT);
     if (!rows || getStoredWorkspaceOwner() !== owner) return;
     const remote = rows.map(r => auditRowToItem(r, iso => formatSystemTimestamp(iso)));
     setAuditLogs(prev => mergeAuditRows(prev, remote));
@@ -6188,6 +6202,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sendMessage,
         auditLogs,
         addAuditLog,
+        loadFullAuditLog,
         toasts,
         showToast,
         removeToast,

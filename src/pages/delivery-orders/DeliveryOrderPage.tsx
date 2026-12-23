@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { doDeliveredBeforeArrival } from '../../lib/doForm';
 import { useApp } from '../../context/AppContext';
 import { DeliveryOrderItem } from '../../types';
 import {
@@ -38,12 +39,15 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
   const [selectedDoForWa, setSelectedDoForWa] = useState<DeliveryOrderItem | null>(null);
-  const [blockedDoModal, setBlockedDoModal] = useState<DeliveryOrderItem | null>(null);
+  const [blockedDoModal, setBlockedDoModalState] = useState<DeliveryOrderItem | null>(null);
+  // Fix 9 E17: the Finance / Super Admin waiver needs a typed reason, saved in the audit row
+  const [waiverReason, setWaiverReason] = useState('');
+  const setBlockedDoModal = (d: DeliveryOrderItem | null) => { setBlockedDoModalState(d); setWaiverReason(''); };
 
   const sysDate = getSystemDate();
   const todayStart = new Date(sysDate.getFullYear(), sysDate.getMonth(), sysDate.getDate());
@@ -129,10 +133,15 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           requestedBy: `${currentUser.name} (${currentUser.role})`,
           requiredRole: 'finance',
           amountOrPercent: doItem.securityDepositINR || 0,
-          reason: `Requested DO override for ${doItem.blNumber} with unpaid charges.`,
+          reason: waiverReason.trim() || `Requested DO override for ${doItem.blNumber} with unpaid charges.`,
         });
       }
       showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until Finance or Super Admin approves.`);
+      return;
+    }
+    const reason = waiverReason.trim();
+    if (!approvedReq && !reason) {
+      showToast('error', 'Reason needed', 'Type the reason for releasing this DO without payment clearance.');
       return;
     }
     const released = updateDeliveryOrder(
@@ -145,7 +154,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
       'MANAGER_CREDIT_OVERRIDE_DO',
       'DELIVERY_ORDERS',
       doItem.doNumber,
-      `DO Release Waiver used by ${currentUser.name} (${currentUser.role}). Delivery Order released without payment clearance.`
+      `DO Release Waiver used by ${currentUser.name} (${currentUser.role}). Delivery Order released without payment clearance.${reason ? ` Reason: ${reason}` : approvedReq ? ' Approved request on file.' : ''}`
     );
     showToast('success', 'Credit Override Approved', `Delivery Order ${doItem.doNumber} released under Manager Credit Override.`);
     setBlockedDoModal(null);
@@ -163,14 +172,20 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
       containers: existing?.containers?.map(c => ({ ...c, doValidTill: formattedDMY })),
       status: 'Issued'
     });
-    showToast('success', 'DO Validity Extended', `Extended validity by 7 days to ${formatDateStandard(extendedDate).replace(/-/g, ' ')}.`);
+    showToast('success', 'DO Validity Extended', `Extended validity by 7 days to ${formatDateStandard(extendedDate)}.`);
   };
 
   const handleMarkDelivered = (doId: string) => {
+    const doRec = deliveryOrders.find(d => d.id === doId);
     const ok = updateDeliveryOrder(doId, {
       status: 'Delivered'
     });
-    if (ok) showToast('success', 'Cargo Delivered', 'The job is now marked Delivered.');
+    if (!ok) return;
+    showToast('success', 'Cargo Delivered', 'The job is now marked Delivered.');
+    // Fix 9 E7: warn (not block) when the job has no real arrival / discharge date yet
+    if (doDeliveredBeforeArrival(doRec, shipments as any[], managedContainers as any[])) {
+      showToast('warning', 'No arrival date yet', `${doRec?.doNumber || 'This DO'} is marked Delivered, but the job has no actual arrival / discharge date. Enter the arrival date on the job.`);
+    }
   };
 
   const exportRegisterCsv = () => {
@@ -382,6 +397,16 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                     DO #{blockedDoModal.doNumber} • Consignee: {blockedDoModal.consigneeName}
                   </p>
                 </div>
+              </div>
+              <div className="space-y-1" data-do-waiver-reason>
+                <label className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">Reason for the waiver (saved in the audit log)</label>
+                <textarea
+                  value={waiverReason}
+                  onChange={e => setWaiverReason(e.target.value)}
+                  rows={2}
+                  placeholder="e.g. Payment confirmed by phone, UTR to follow"
+                  className="w-full bg-[#0A1628] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
+                />
               </div>
               <div className="flex items-center justify-between pt-2 border-t border-[#1C2D4A]">
                 <button
@@ -788,6 +813,16 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
               In accordance with maritime release protocols, Delivery Orders cannot be generated or dispatched until payment and BL release conditions are satisfied. An audit entry has been logged.
             </p>
 
+            <div className="space-y-1" data-do-waiver-reason>
+              <label className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">Reason for the waiver (saved in the audit log)</label>
+              <textarea
+                value={waiverReason}
+                onChange={e => setWaiverReason(e.target.value)}
+                rows={2}
+                placeholder="e.g. Payment confirmed by phone, UTR to follow"
+                className="w-full bg-[#0A1628] border border-[#26395A] rounded-lg px-2.5 py-1.5 text-xs text-[#F4EFE6]"
+              />
+              </div>
             <div className="flex items-center justify-between pt-2 border-t border-[#1C2D4A]">
               <button
                 onClick={() => setBlockedDoModal(null)}

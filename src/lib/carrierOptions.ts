@@ -21,3 +21,19 @@ export function carrierFilterOptions(parties: Rec[], fleetRows: Rec[]): string[]
 /** A box matches the picked carrier when its carrier name is that name (spaces and case ignored). */
 export const matchesCarrier = (picked: string, carrierName: unknown) =>
   picked === 'ALL' || normCarrier(carrierName) === normCarrier(picked);
+
+/**
+ * Fix 9 E8: the carrier as named in Party Master (type Carrier): matched by its name, its code (SCAC) or a name that
+ * contains the other; the job's own carrier text when no Party Master carrier matches.
+ */
+export function carrierMasterName(name: string | undefined, scac: string | undefined, parties: Array<{ name?: string; code?: string; type?: string; deleted_at?: string | null }>): string {
+  const n = String(name || '').trim();
+  const sc = String(scac || '').trim().toUpperCase();
+  const norm = (v?: string) => String(v || '').trim().toUpperCase().replace(/\s+/g, ' ');
+  const carriers = (parties || []).filter(p => p && p.type === 'Carrier' && !p.deleted_at && norm(p.name));
+  const hit =
+    carriers.find(p => norm(p.name) === norm(n)) ||
+    (sc ? carriers.find(p => norm(p.code) === sc || norm(p.name).includes(`(${sc})`)) : undefined) ||
+    (n ? carriers.find(p => norm(p.name).includes(norm(n)) || (norm(p.code) && norm(n).includes(norm(p.code)))) : undefined);
+  return hit?.name?.trim() || n;
+}

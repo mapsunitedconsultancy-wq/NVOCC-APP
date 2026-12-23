@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { personDisplayName, roleDisplayName } from '../../lib/userAdmin';
 import { useApp } from '../../context/AppContext';
 import { ApprovalRequest } from '../../types/v4Types';
 import { suggestPassword } from '../../lib/userAdmin';
@@ -87,7 +88,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                 </span>
               </h2>
               <p className="text-xs text-[#A8A299]">
-                Authorized role: <strong className="text-[#E88B2A] uppercase">{currentUser.role.replace('_', ' ')}</strong> ({currentUser.name})
+                Authorized role: <strong className="text-[#E88B2A] uppercase">{roleDisplayName(currentUser.role)}</strong> ({personDisplayName(currentUser.name, currentUser.email)})
               </p>
             </div>
           </div>

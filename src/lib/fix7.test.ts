@@ -418,7 +418,8 @@ test('B6: the calculator names the result by direction, offers only the company 
   assert.ok(dd.defaultTariffsForPairs([{ line: 'MAEU', port: 'DEHAM' }]).length > 0);
   // after Remove: the line/port default if one exists, else the no-rate line
   const own = company({ line: 'MAEU', port: 'DEHAM', size: '40' });
-  assert.match(dd.tariffAfterRemoveText(own as any, []), /built-in default/);
+  // Fix 9 E10: the built-in rows are examples only, so after Remove the box has no rate
+  assert.equal(dd.tariffAfterRemoveText(own as any, []), 'No D&D rate set - add one in D&D rates');
   assert.equal(dd.tariffAfterRemoveText(company({ line: 'HLCU', port: 'INMUN' }) as any, []), 'No D&D rate set - add one in D&D rates');
   const page = read('../pages/container-control/ContainerControlPage.tsx');
   assert.doesNotMatch(page, /DD_TARIFFS\.map/);

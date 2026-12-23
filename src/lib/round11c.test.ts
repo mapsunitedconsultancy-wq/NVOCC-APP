@@ -194,7 +194,8 @@ test('A1(c): the audit table is insert-only in SQL, migrates existing rows, and 
   assert.match(sql, /payload -> 'auditLogs'/, 'existing audit rows are copied from the snapshots');
   assert.match(sql, /on conflict \(tenant_id, event_id\) do nothing/);
   const ctx = read('../context/AppContext.tsx');
-  assert.match(ctx, /fetchAuditEvents\(owner\)/);
+  // Fix 9 E12: the start-up read is capped at the newest 200 rows (the Audit Log tab reads the rest)
+  assert.match(ctx, /fetchAuditEvents\(owner, limit \?\? AUDIT_START_LIMIT\)/);
   assert.match(ctx, /mergeAuditRows\(prev, remote\)/);
   assert.ok(!/setAuditLogs\(prev => \[(audit|result\.auditLog), \.\.\.prev\]\)/.test(ctx), 'every audit row goes through appendAuditItem');
   const svc = read('../services/supabaseSyncService.ts');

@@ -7,7 +7,7 @@ import { LrPrint } from './prints/LrPrint';
 import { buildLrPrintModel } from '../../lib/truckingTrips';
 import { DocWatermark } from './prints/ManifestParts';
 import { cleanPackagesText } from '../../lib/packageKind';
-import { buildDoPrintView, containerSummary } from '../../lib/doForm';
+import { doMblNumber, buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import { isImportJob } from '../../lib/importRoute';
@@ -647,6 +647,7 @@ export const PrintModal: React.FC = () => {
     }
 
     const timer = setTimeout(async () => {
+      if (isCancelled) return;
       const targetEl = (
         type === 'DO' ? document.getElementById('delivery-order-doc') :
         type === 'ARRIVAL_NOTICE' ? document.getElementById('arrival-notice-doc') :
@@ -666,8 +667,10 @@ export const PrintModal: React.FC = () => {
           if (showsPageImages) setPdfPages([...manifestPagesRef.current]);
         }
       } catch (err) {
+        // Fix 9 E11: a build stopped because the preview was closed (or the page changed) is not an error
+        if (isCancelled || !targetEl.isConnected) return;
         console.error('Auto preview PDF generation failed:', err);
-        if (!isCancelled) setPreviewFailed(true);
+        setPreviewFailed(true);
       } finally {
         if (!isCancelled) {
           setIsGeneratingPreview(false);
@@ -2177,6 +2180,10 @@ export const PrintModal: React.FC = () => {
                         <div className="flex items-baseline">
                           <span className="w-[145px] shrink-0 text-black">BL Number:</span>
                           <span className="font-bold text-black uppercase">{data.blNumber}</span>
+                        </div>
+                        <div className="flex items-baseline" data-do-mbl>
+                          <span className="w-[145px] shrink-0 text-black">MBL No.:</span>
+                          <span className="font-bold text-black uppercase">{doMblNumber(data, shipments as any[], mbls as any[])}</span>
                         </div>
                         <div className="flex items-baseline">
                           <span className="w-[145px] shrink-0 text-black">Cargo Description:</span>
