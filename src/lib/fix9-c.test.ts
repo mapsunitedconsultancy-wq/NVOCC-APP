@@ -423,3 +423,70 @@ test('C6: details page has documents (Storage), status history from audit rows, 
   assert.match(page, /data-cha-open-egm/);
   assert.match(read('../context/AppContext.tsx'), /addAuditLog\('Created CHA Job'/);
 });
+
+// ───────────────────────────── C7 ─────────────────────────────
+const dgM = await import('./dgMaster.ts');
+const dgdM = await import('./dgdModel.ts');
+
+test('C7: a box with 3 DG lines has every pair checked, with "confirm with a DG specialist" and no hard verdict', () => {
+  const lines = [
+    { unNumber: 'UN1789', imdgClass: '8', segregationGroup: '1 - Acids' },
+    { unNumber: 'UN1824', imdgClass: '8', segregationGroup: '18 - Alkalis' },
+    { unNumber: 'UN1263', imdgClass: '3' },
+  ];
+  const res = dgM.checkContainerSegregation(lines);
+  assert.equal(res.length, 3, 'A+B, A+C, B+C');
+  assert.deepEqual(res.map(r => `${r.a}+${r.b}`), ['UN1789+UN1824', 'UN1789+UN1263', 'UN1824+UN1263']);
+  assert.match(res[0].message, /^Check: class 8 \(UN1789\) and class 8 \(UN1824\) are listed 'separated from' in the segregation table/);
+  for (const r of res) {
+    assert.match(r.message, /Confirm with a DG specialist\.$/);
+    assert.doesNotMatch(r.message, /MUST NOT|INCOMPATIBLE|COMPATIBLE \(/);
+  }
+  assert.equal(res[1].severity, 'INCOMPATIBLE', 'flammable and acid');
+  // a typed segregation group counts for a UN number not in the reference list
+  const typed = dgM.compareDgSegregation({ unNumber: 'UN9998', imdgClass: '8', segregationGroup: '18 - Alkalis' }, { unNumber: 'UN1789' });
+  assert.equal(typed.severity, 'INCOMPATIBLE');
+  const page = read('../pages/transport/DangerousGoodsPage.tsx');
+  assert.match(page, /checkContainerSegregation\(lines\)/);
+  assert.match(page, /data-dg-reference-note>\{DG_REFERENCE_NOTE\}/);
+  assert.equal(dgM.DG_REFERENCE_NOTE, 'Reference list for help only. Check every entry with a DG specialist.');
+});
+
+test('C7: reference data — UN1950 has no PG and prints none; UN1263 is PG I/II/III; alkalis are group 18', async () => {
+  const demo = await import('../data/v4DemoData.ts');
+  const ref = (un: string) => demo.UN_DATABASE_LOOKUP.find((u: any) => u.unNumber === un)!;
+  assert.equal(ref('UN1950').packingGroup, '');
+  assert.equal(dgM.getDgSubstanceSpec('UN1950')!.packingGroup, '');
+  assert.deepEqual(ref('UN1263').packingGroupOptions, ['I', 'II', 'III']);
+  assert.equal(dgM.getDgSubstanceSpec('UN1263')!.packingGroup, '', 'the user picks the PG for paint');
+  assert.match(ref('UN1824').segregationGroup, /^18 - Alkalis/);
+  assert.match(dgM.getDgSubstanceSpec('UN1824')!.segregationGroup, /^18 - Alkalis/);
+  assert.equal(dgM.IMDG_SEGREGATION_GROUPS.length, 18);
+  const pf = await import('./printFacts.ts');
+  const line = pf.dgLine({ commodityClass: 'HAZARDOUS', unNumber: 'UN1950', dgClass: '2.1', properShippingName: 'AEROSOLS' }, (un: string) => demo.UN_DATABASE_LOOKUP.find((u: any) => u.unNumber === 'UN' + un) as any);
+  assert.match(line, /CLASS 2.1/);
+  assert.doesNotMatch(line, /PG/);
+  const m = dgdM.buildDgdPrintModel({ item: { id: 'a1', unNumber: 'UN1950', imdgClass: '2.1', packingGroup: '', properShippingName: 'AEROSOLS, flammable', hblNumber: '' } as any });
+  assert.equal(m.pages[0][0].packingGroup, '—');
+  assert.doesNotMatch(read('../components/common/PrintModal.tsx'), /PG \{data\.packingGroup \|\| 'II'\}/);
+});
+
+test('C7: control / emergency temperature only for 4.1 and 5.2; DGD prints segregation group and temps; lines per box', () => {
+  assert.equal(dgM.needsControlTemperature('4.1'), true);
+  assert.equal(dgM.needsControlTemperature('5.2'), true);
+  assert.equal(dgM.needsControlTemperature('5.1'), false);
+  assert.equal(dgM.needsControlTemperature('3'), false);
+  const base = { hblNumber: 'H1', containerNumber: 'TGHU1234567', packingGroup: 'II', properShippingName: 'X', netQuantityKg: 10, grossWeightKg: 12, packageType: '1 DRUM' };
+  const a = { ...base, id: 'l1', unNumber: 'UN3105', imdgClass: '5.2', segregationGroup: '16 - Peroxides', controlTemperature: '+20', emergencyTemperature: '+25' };
+  const b = { ...base, id: 'l2', unNumber: 'UN1263', imdgClass: '3', segregationGroup: 'None' };
+  const c = { ...base, id: 'l3', unNumber: 'UN1824', imdgClass: '8', segregationGroup: '18 - Alkalis' };
+  const m = dgdM.buildDgdPrintModel({ item: a as any, dgShipments: [a, b, c] });
+  assert.equal(m.pages[0].length, 3, 'all three lines of the box on one DGD');
+  assert.deepEqual(m.lineDetails, ['UN3105: segregation group 16 - Peroxides · control temp +20 · emergency temp +25', 'UN1824: segregation group 18 - Alkalis']);
+  assert.match(read('../components/common/prints/DgdPrint.tsx'), /data-doc="dgd-line-details"/);
+  assert.match(read('./dgdPdf.ts'), /lineDetails/);
+  const page = read('../pages/transport/DangerousGoodsPage.tsx');
+  assert.match(page, /needsControlTemperature\(imdgClass\) && \(/, 'temperature inputs show only for 4.1 / 5.2');
+  assert.match(page, /const \[declarantName, setDeclarantName\] = useState\(''\)/, 'declaration names start empty');
+  assert.match(page, /data-dg-add-line/);
+});

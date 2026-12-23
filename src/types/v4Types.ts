@@ -390,6 +390,9 @@ export interface DangerousGoodsItem {
   declarantPlaceDate?: string;
   packerName?: string;
   packerPlaceDate?: string;
+  /** Fix 9 C7: control and emergency temperatures (division 4.1 self-reactive and 5.2 only), as typed. */
+  controlTemperature?: string;
+  emergencyTemperature?: string;
 }
 
 export interface UnReferenceItem {
@@ -397,7 +400,11 @@ export interface UnReferenceItem {
   properShippingName: string;
   imdgClass: string;
   subsidiaryRisk?: string;
-  packingGroup: 'I' | 'II' | 'III';
+  /** Fix 9 C7: '' when the entry has no packing group (e.g. UN1950 aerosols). */
+  packingGroup: 'I' | 'II' | 'III' | '';
+  /** Fix 9 C7: entries that can be more than one packing group (e.g. UN1263 paint: I, II or III). */
+  packingGroupOptions?: Array<'I' | 'II' | 'III'>;
+  packingGroupNote?: string;
   marinePollutant: boolean;
   segregationGroup: string;
   ems: string;

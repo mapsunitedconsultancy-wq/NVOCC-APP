@@ -32,7 +32,10 @@ export const DG_SUBSTANCES: Record<string, DgSubstanceSpec> = {
     unNumber: 'UN1263',
     properShippingName: 'PAINT (flammable liquid)',
     imdgClass: '3',
-    packingGroup: 'III',
+    // Fix 9 C7: PG I, II or III by flash point and viscosity, picked by the user
+    packingGroup: '',
+    packingGroupOptions: ['I', 'II', 'III'],
+    packingGroupNote: 'PG I, II or III by flash point and viscosity',
     physicalState: 'LIQUID',
     flashPoint: '23°C c.c.',
     isFlammable: true,
@@ -45,7 +48,8 @@ export const DG_SUBSTANCES: Record<string, DgSubstanceSpec> = {
     unNumber: 'UN1950',
     properShippingName: 'AEROSOLS, flammable',
     imdgClass: '2.1',
-    packingGroup: 'II',
+    // Fix 9 C7: aerosols have no packing group
+    packingGroup: '',
     physicalState: 'GAS',
     flashPoint: 'N/A (Pressurized Flammable Gas)',
     isFlammable: true,
@@ -169,8 +173,8 @@ export function resolveSegregationSpec(unNumber?: string): DgSubstanceSpec | und
   if (!hit) return undefined;
   const psn = hit.properShippingName || '';
   const group = /ACID/i.test(psn) && !/ACETIC ANHYDRIDE/i.test(psn)
-    ? 'Acid'
-    : /HYDROXIDE|ALKALI|AMMONIA SOLUTION/i.test(psn) ? 'Alkali' : (hit.segregationGroup || 'None');
+    ? '1 - Acids'
+    : /HYDROXIDE|ALKALI|AMMONIA SOLUTION/i.test(psn) ? '18 - Alkalis' : (hit.segregationGroup || 'None');
   return {
     ...hit,
     segregationGroup: group,
@@ -181,60 +185,122 @@ export function resolveSegregationSpec(unNumber?: string): DgSubstanceSpec | und
   };
 }
 
+/** Fix 9 C7: the segregation groups of IMDG 3.1.4 (labels for the DGD builder select). */
+export const IMDG_SEGREGATION_GROUPS: string[] = [
+  '1 - Acids',
+  '2 - Ammonium compounds',
+  '3 - Bromates',
+  '4 - Chlorates',
+  '5 - Chlorites',
+  '6 - Cyanides',
+  '7 - Heavy metals and their salts',
+  '8 - Hypochlorites',
+  '9 - Lead and its compounds',
+  '10 - Liquid halogenated hydrocarbons',
+  '11 - Mercury and mercury compounds',
+  '12 - Nitrites and their mixtures',
+  '13 - Perchlorates',
+  '14 - Permanganates',
+  '15 - Powdered metals',
+  '16 - Peroxides',
+  '17 - Azides',
+  '18 - Alkalis',
+];
+
+/** Fix 9 C7: the reference data is a help, not an authority. Shown on the DG page. */
+export const DG_REFERENCE_NOTE = 'Reference list for help only. Check every entry with a DG specialist.';
+
+/** Fix 9 C7: control and emergency temperatures apply to division 4.1 (self-reactive) and 5.2 only. */
+export function needsControlTemperature(imdgClass?: string): boolean {
+  const base = String(imdgClass || '').trim().split(/[\s(]/)[0];
+  return base === '4.1' || base === '5.2';
+}
+
+const classBase = (c?: string) => String(c || '').trim().split(/[\s(]/)[0];
+const isAcidGroup = (g?: string) => /acid/i.test(String(g || '')) || /^1\s*-/.test(String(g || '').trim());
+const isAlkaliGroup = (g?: string) => /alkali/i.test(String(g || '')) || /^18\s*-/.test(String(g || '').trim());
+
+type SegLine = { unNumber?: string; imdgClass?: string; segregationGroup?: string };
+
+/** A line's segregation facts: the typed class / group first, the reference list for what was not typed. */
+function segSpecOf(line: SegLine): { unNumber: string; imdgClass: string; segregationGroup: string } | undefined {
+  const ref = resolveSegregationSpec(line.unNumber);
+  const imdgClass = String(line.imdgClass || ref?.imdgClass || '').trim();
+  if (!imdgClass) return undefined;
+  const typedGroup = String(line.segregationGroup || '').trim();
+  const segregationGroup = typedGroup && typedGroup !== 'None' ? typedGroup : (ref?.segregationGroup || 'None');
+  return { unNumber: String(line.unNumber || ref?.unNumber || '').toUpperCase(), imdgClass, segregationGroup };
+}
+
+/**
+ * Fix 9 C7: compares two DG lines against the reference rules. The result is a prompt to check, never a verdict:
+ * every message ends "Confirm with a DG specialist."
+ */
+export function compareDgSegregation(lineA: SegLine, lineB: SegLine): {
+  compatible: boolean;
+  severity: 'INCOMPATIBLE' | 'CAUTION' | 'COMPATIBLE';
+  message: string;
+} {
+  const a = segSpecOf(lineA);
+  const b = segSpecOf(lineB);
+  const nameOf = (l: SegLine, s?: { unNumber: string; imdgClass: string }) => s ? `class ${s.imdgClass}${s.unNumber ? ` (${s.unNumber})` : ''}` : String(l.unNumber || 'this line');
+  if (!a || !b) {
+    return {
+      compatible: false,
+      severity: 'CAUTION',
+      message: `Check: ${nameOf(lineA, a)} and ${nameOf(lineB, b)}: not enough reference data to compare. Check them in the segregation table. Confirm with a DG specialist.`,
+    };
+  }
+  const A = nameOf(lineA, a);
+  const B = nameOf(lineB, b);
+  if ((isAcidGroup(a.segregationGroup) && isAlkaliGroup(b.segregationGroup)) || (isAlkaliGroup(a.segregationGroup) && isAcidGroup(b.segregationGroup))) {
+    return {
+      compatible: false,
+      severity: 'INCOMPATIBLE',
+      message: `Check: ${A} and ${B} are listed 'separated from' in the segregation table (segregation groups ${a.segregationGroup} / ${b.segregationGroup}). Confirm with a DG specialist.`,
+    };
+  }
+  const flam = (s: typeof a) => classBase(s.imdgClass).startsWith('3') || classBase(s.imdgClass) === '2.1';
+  const corr = (s: typeof a) => classBase(s.imdgClass) === '8';
+  if ((flam(a) && isAcidGroup(b.segregationGroup)) || (flam(b) && isAcidGroup(a.segregationGroup))) {
+    return {
+      compatible: false,
+      severity: 'INCOMPATIBLE',
+      message: `Check: ${A} and ${B} are listed 'separated from' in the segregation table (flammable and acid). Confirm with a DG specialist.`,
+    };
+  }
+  if ((flam(a) && corr(b)) || (flam(b) && corr(a))) {
+    return {
+      compatible: false,
+      severity: 'CAUTION',
+      message: `Check: ${A} and ${B} are listed 'away from' in the segregation table (flammable and corrosive). Confirm with a DG specialist.`,
+    };
+  }
+  return {
+    compatible: true,
+    severity: 'COMPATIBLE',
+    message: `Check: no entry for ${A} and ${B} in this reference list. Check the segregation table. Confirm with a DG specialist.`,
+  };
+}
+
 export function checkDgSegregation(unA: string, unB: string): {
   compatible: boolean;
   severity: 'INCOMPATIBLE' | 'CAUTION' | 'COMPATIBLE';
   message: string;
 } {
-  const a = resolveSegregationSpec(unA);
-  const b = resolveSegregationSpec(unB);
-  if (!a || !b) {
-    return {
-      compatible: false,
-      severity: 'CAUTION',
-      message: `Unable to auto-verify segregation for unknown UN (${unA} / ${unB}). Consult IMDG Code Table 7.2.4 manually.`,
-    };
+  return compareDgSegregation({ unNumber: unA }, { unNumber: unB });
+}
+
+/** Fix 9 C7: checks ALL the DG lines of one container together, every pair once. */
+export function checkContainerSegregation(lines: SegLine[]): Array<{ a: string; b: string; severity: 'INCOMPATIBLE' | 'CAUTION' | 'COMPATIBLE'; message: string }> {
+  const out: Array<{ a: string; b: string; severity: 'INCOMPATIBLE' | 'CAUTION' | 'COMPATIBLE'; message: string }> = [];
+  for (let i = 0; i < lines.length; i++) {
+    for (let j = i + 1; j < lines.length; j++) {
+      const r = compareDgSegregation(lines[i], lines[j]);
+      out.push({ a: String(lines[i].unNumber || ''), b: String(lines[j].unNumber || ''), severity: r.severity, message: r.message });
+    }
   }
-
-  const acidA = /Acid/i.test(a.segregationGroup);
-  const acidB = /Acid/i.test(b.segregationGroup);
-  const alkaliA = /Alkali/i.test(a.segregationGroup);
-  const alkaliB = /Alkali/i.test(b.segregationGroup);
-
-  if ((acidA && alkaliB) || (alkaliA && acidB)) {
-    return {
-      compatible: false,
-      severity: 'INCOMPATIBLE',
-      message: `INCOMPATIBLE (IMDG Segregation Group 1 vs 18): ${a.unNumber} (${a.segregationGroup}) and ${b.unNumber} (${b.segregationGroup}) MUST NOT be co-loaded in the same CTU. Segregation 2 ("Separated from") required.`,
-    };
-  }
-
-  const flamA = a.imdgClass.startsWith('3') || a.imdgClass.startsWith('2.1');
-  const flamB = b.imdgClass.startsWith('3') || b.imdgClass.startsWith('2.1');
-  const corrA = a.imdgClass.startsWith('8');
-  const corrB = b.imdgClass.startsWith('8');
-
-  if ((flamA && acidB) || (flamB && acidA)) {
-    return {
-      compatible: false,
-      severity: 'INCOMPATIBLE',
-      message: `INCOMPATIBLE (IMDG 7.2.4 Table 1): Flammable (${flamA ? a.unNumber : b.unNumber}) and Corrosive Acid (${acidA ? a.unNumber : b.unNumber}) MUST NOT share a container. Risk of exothermic reaction & fire.`,
-    };
-  }
-
-  if ((flamA && corrB) || (flamB && corrA)) {
-    return {
-      compatible: false,
-      severity: 'CAUTION',
-      message: `CAUTION (IMDG Table 7.2.4): Flammable Class ${flamA ? a.imdgClass : b.imdgClass} and Corrosive Class 8 require Segregation Code 1 ("Away from") or separate CTU depending on subsidiary hazards.`,
-    };
-  }
-
-  return {
-    compatible: true,
-    severity: 'COMPATIBLE',
-    message: `COMPATIBLE (per IMDG 7.2.4 general stowage): ${a.unNumber} (Class ${a.imdgClass}) and ${b.unNumber} (Class ${b.imdgClass}) have no Table 7.2.4 conflict.`,
-  };
+  return out;
 }
 
 /**

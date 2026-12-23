@@ -335,6 +335,19 @@ export async function buildDgdFormatPdfDoc(model: DgdPrintModel): Promise<JsPDFI
     );
     y += 4.8;
 
+    // Fix 9 C7: per-line segregation group / control and emergency temperatures, only when entered
+    const lineDetails: string[] = (model as any).lineDetails || [];
+    if (pageIdx === 0 && lineDetails.length > 0) {
+      pdf.setFont('helvetica', 'normal');
+      pdf.setFontSize(6.3);
+      pdf.setTextColor(...DARK_INK);
+      lineDetails.slice(0, 5).forEach(t => {
+        pdf.text(pdf.splitTextToSize(t, contentW)[0], margin, y + 2.8);
+        y += 3.2;
+      });
+      y += 1.2;
+    }
+
     // Totals row
     const totH = 9.2;
     const totW = contentW / 3;

@@ -3253,7 +3253,7 @@ export const PrintModal: React.FC = () => {
                   </div>
                   {data.isHazardous && (
                     <div className="w-full pt-1 border-t border-rose-200 text-rose-800 font-semibold text-[10px]">
-                      HAZMAT / IMDG CARGO: {data.unNumber || 'UN'} &bull; {data.dgClass || 'Class'} &bull; PG {data.packingGroup || 'II'} &bull; Flash Point: {data.flashPoint || 'N/A'} {data.properShippingName ? `· PSN: ${data.properShippingName}` : ''}
+                      HAZMAT / IMDG CARGO: {data.unNumber || 'UN'} &bull; {data.dgClass || 'Class'} {data.packingGroup ? <> &bull; PG {data.packingGroup}</> : null} &bull; Flash Point: {data.flashPoint || 'N/A'} {data.properShippingName ? `· PSN: ${data.properShippingName}` : ''}
                     </div>
                   )}
                 </div>

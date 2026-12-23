@@ -26,6 +26,10 @@ export interface DgdCargoRow {
   grossKg: number;
   netKg: number;
   emsNumber: string;
+  /** Fix 9 C7: printed under Box 7 for each line (only what was entered). */
+  segregationGroup?: string;
+  controlTemperature?: string;
+  emergencyTemperature?: string;
 }
 
 export interface DgdPrintModel {
@@ -50,6 +54,8 @@ export interface DgdPrintModel {
   totalPackages: number;
   totalGrossKg: number;
   totalNetKg: number;
+  /** Fix 9 C7: one line per DG line with its segregation group / control and emergency temperatures, when entered. */
+  lineDetails: string[];
   /** Boxes 8-12 */
   containerNo: string;
   containerCheckValid: boolean;
@@ -129,6 +135,7 @@ export function buildBlankDgdModel(params: {
     totalPackages: 0,
     totalGrossKg: 0,
     totalNetKg: 0,
+    lineDetails: [],
     containerNo: '',
     containerCheckValid: true,
     sealNo: '',
@@ -146,6 +153,20 @@ export function buildBlankDgdModel(params: {
     shipperDeclarationText: DGD_SHIPPER_DECLARATION_TEXT,
     packingCertificateText: DGD_CONTAINER_PACKING_CERT_TEXT,
   };
+}
+
+/** Fix 9 C7: "UN1230: segregation group 1 - Acids · control temp +20 °C · emergency temp +25 °C" (only what was entered). */
+export function dgdLineDetails(rows: DgdCargoRow[]): string[] {
+  return rows
+    .map(r => {
+      const parts = [
+        r.segregationGroup ? `segregation group ${r.segregationGroup}` : '',
+        r.controlTemperature ? `control temp ${r.controlTemperature}` : '',
+        r.emergencyTemperature ? `emergency temp ${r.emergencyTemperature}` : '',
+      ].filter(Boolean);
+      return parts.length ? `${r.unNumber}: ${parts.join(' · ')}` : '';
+    })
+    .filter(Boolean);
 }
 
 export function buildDgdPrintModel(params: {
@@ -246,8 +267,12 @@ export function buildDgdPrintModel(params: {
       grossKg: Number(line.grossWeightKg || 0),
       netKg: Number(line.netQuantityKg || 0),
       emsNumber: clean(line.emsNumber).toUpperCase(),
+      segregationGroup: clean(line.segregationGroup) && clean(line.segregationGroup) !== 'None' ? clean(line.segregationGroup) : '',
+      controlTemperature: clean(line.controlTemperature),
+      emergencyTemperature: clean(line.emergencyTemperature),
     };
   });
+  const lineDetails = dgdLineDetails(cargoRows);
 
   const totalPackages = cargoRows.reduce((s, r) => s + r.packageCount, 0);
   const totalDgGrossKg = cargoRows.reduce((s, r) => s + r.grossKg, 0);
@@ -327,6 +352,7 @@ export function buildDgdPrintModel(params: {
     totalPackages,
     totalGrossKg: totalDgGrossKg,
     totalNetKg,
+    lineDetails,
     containerNo,
     containerCheckValid: Boolean(isoCheck.valid),
     sealNo,

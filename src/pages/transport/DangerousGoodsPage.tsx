@@ -6,6 +6,10 @@ import { DangerousGoodsItem, UnReferenceItem } from '../../types/v4Types';
 import { UN_CATALOG, parseTypedUnNumber } from '../../data/unCatalog';
 import {
   checkDgSegregation,
+  checkContainerSegregation,
+  DG_REFERENCE_NOTE,
+  IMDG_SEGREGATION_GROUPS,
+  needsControlTemperature,
   getDgSubstanceSpec,
   resolveDgFlashPoint,
   resolveDgHandlingNote,
@@ -37,6 +41,13 @@ import {
   X,
   ChevronRight
 } from 'lucide-react';
+
+/** Fix 9 C7: a reference group ("18 - Alkalis (Incompatible with Acids)") as one of the IMDG 3.1.4 select values. */
+const segGroupLabel = (g?: string): string => {
+  const n = String(g || '').trim().match(/^(\d{1,2})\s*-/);
+  if (!n) return '';
+  return IMDG_SEGREGATION_GROUPS.find(x => x.startsWith(`${n[1]} -`)) || '';
+};
 
 export const DangerousGoodsPage: React.FC = () => {
   const {
@@ -71,6 +82,10 @@ export const DangerousGoodsPage: React.FC = () => {
   const [itemA, setItemA] = useState(demoSample('UN1789', '')); // sample: Hydrochloric Acid (demo company only)
   const [itemB, setItemB] = useState(demoSample('UN1824', '')); // sample: Sodium Hydroxide (demo company only)
   const [segregationResult, setSegregationResult] = useState<string | null>(null);
+  const [segregationSeverity, setSegregationSeverity] = useState<'INCOMPATIBLE' | 'CAUTION' | 'COMPATIBLE' | ''>('');
+  // Fix 9 C7: check every DG line of one container together
+  const [segBox, setSegBox] = useState('');
+  const [boxResults, setBoxResults] = useState<ReturnType<typeof checkContainerSegregation> | null>(null);
 
   // DGD Builder form
   const [selectedHblNo, setSelectedHblNo] = useState('');
@@ -95,6 +110,14 @@ export const DangerousGoodsPage: React.FC = () => {
   const [netQuantityKg, setNetQuantityKg] = useState(demoSample(18000, 0));
   const [grossWeightInputKg, setGrossWeightInputKg] = useState(demoSample(19500, 0));
   const [emergencyContact, setEmergencyContact] = useState(demoSample('Chemtrec / Dr. K. Mehta (+91 98250 99911)', ''));
+  // Fix 9 C7: the rest of the DGD fields; the declaration names / place and date are typed, never filled
+  const [segGroup, setSegGroup] = useState('');
+  const [controlTemp, setControlTemp] = useState('');
+  const [emergencyTemp, setEmergencyTemp] = useState('');
+  const [declarantName, setDeclarantName] = useState('');
+  const [declarantPlaceDate, setDeclarantPlaceDate] = useState('');
+  const [packerName, setPackerName] = useState('');
+  const [packerPlaceDate, setPackerPlaceDate] = useState('');
   const [isDownloadingPdfId, setIsDownloadingPdfId] = useState<string | null>(null);
   const effectiveLogoUrl = firmDetails?.logoUrl || readCachedBrandingAsset('logo') || '';
 
@@ -154,7 +177,8 @@ export const DangerousGoodsPage: React.FC = () => {
     setProperShippingName(spec?.properShippingName || item.properShippingName);
     setImdgClass(spec ? spec.imdgClass : item.imdgClass);
     setSubsidiaryRisk(spec?.subsidiaryRisk || '');
-    setPackingGroup(spec?.packingGroup || item.packingGroup);
+    setPackingGroup(spec ? spec.packingGroup : item.packingGroup);
+    setSegGroup(segGroupLabel(spec?.segregationGroup || item.segregationGroup));
     setEmsNumber(spec?.ems || '');
     setMarinePollutant(Boolean(spec?.marinePollutant ?? item.marinePollutant));
     setFlashPoint(resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass));
@@ -162,14 +186,64 @@ export const DangerousGoodsPage: React.FC = () => {
     showToast('info', 'UN Substance Selected', `Pre-filled ${item.unNumber} (${item.properShippingName}) with flash point ${resolveDgFlashPoint(item.unNumber, spec?.flashPoint, item.imdgClass)}.`);
   };
 
+  /** Fix 9 C7: the DG lines that share one container (each line keeps its own fields). */
+  const dgBoxes = (() => {
+    const map = new Map<string, DangerousGoodsItem[]>();
+    for (const d of dgShipments) {
+      // the same container the DGD prints (typed on the line, else the linked HBL / job box)
+      const box = String(d.containerNumber || resolveDgdContext(d).containerNumber || '').trim().toUpperCase();
+      if (!box) continue;
+      map.set(box, [...(map.get(box) || []), d]);
+    }
+    return map;
+  })();
+  const linesInThisBox = containerNumber.trim() ? (dgBoxes.get(containerNumber.trim().toUpperCase()) || []) : [];
+
+  const startLineForBox = (item: DangerousGoodsItem) => {
+    setSelectedHblNo(item.hblNumber);
+    setHblNumber(item.hblNumber);
+    const ctx = resolveDgdContext(item);
+    setContainerNumber(ctx.containerNumber || '');
+    if (ctx.containerType) setContainerType(ctx.containerType);
+    if (item.tareKg) setTareKg(item.tareKg);
+    setUnNumber('');
+    setProperShippingName('');
+    setTechnicalName('');
+    setImdgClass('');
+    setSubsidiaryRisk('');
+    setPackingGroup('');
+    setFlashPoint('');
+    setEmsNumber('');
+    setSegGroup('');
+    setControlTemp('');
+    setEmergencyTemp('');
+    setPackageCount('');
+    setPackageKind('');
+    setNetQuantityKg(0);
+    setGrossWeightInputKg(0);
+    setEmergencyContact(item.emergencyContact || '');
+    setDeclarantName(item.declarantName || '');
+    setDeclarantPlaceDate(item.declarantPlaceDate || '');
+    setPackerName(item.packerName || '');
+    setPackerPlaceDate(item.packerPlaceDate || '');
+    setActiveTab('dgd_builder');
+  };
+
+  const handleRunBoxSegregation = () => {
+    const lines = dgBoxes.get(segBox) || [];
+    setBoxResults(lines.length < 2 ? [] : checkContainerSegregation(lines));
+  };
+
   const handleRunSegregation = () => {
     if (!itemA || !itemB) {
+      setSegregationSeverity('');
       setSegregationResult('Choose both UN numbers first.');
       return;
     }
     const typedA = parseTypedUnNumber(itemA) || itemA;
     const typedB = parseTypedUnNumber(itemB) || itemB;
     const res = checkDgSegregation(typedA, typedB);
+    setSegregationSeverity(res.severity);
     setSegregationResult(res.message);
   };
 
@@ -259,7 +333,7 @@ export const DangerousGoodsPage: React.FC = () => {
       flashPoint: resolveDgFlashPoint(cleanUn, flashPoint, imdgClass),
       marinePollutant,
       lqEq,
-      segregationGroup: spec?.segregationGroup || 'None',
+      segregationGroup: segGroup || 'None',
       emsNumber: emsNumber.trim().toUpperCase(),
       status: 'DGD Submitted',
       netQuantityKg: Number(netQuantityKg),
@@ -267,9 +341,18 @@ export const DangerousGoodsPage: React.FC = () => {
       packageType: dgPackageText(packageCount, packageKind),
       packageCount: Number(String(packageCount).replace(/,/g, '')),
       emergencyContact,
-      consigneeNotice: resolveDgHandlingNote(cleanUn, imdgClass, marinePollutant)
+      consigneeNotice: resolveDgHandlingNote(cleanUn, imdgClass, marinePollutant),
+      ...(needsControlTemperature(imdgClass) && controlTemp.trim() ? { controlTemperature: controlTemp.trim() } : {}),
+      ...(needsControlTemperature(imdgClass) && emergencyTemp.trim() ? { emergencyTemperature: emergencyTemp.trim() } : {}),
+      ...(declarantName.trim() ? { declarantName: declarantName.trim() } : {}),
+      ...(declarantPlaceDate.trim() ? { declarantPlaceDate: declarantPlaceDate.trim() } : {}),
+      ...(packerName.trim() ? { packerName: packerName.trim() } : {}),
+      ...(packerPlaceDate.trim() ? { packerPlaceDate: packerPlaceDate.trim() } : {}),
     };
     addDgShipment(newDg);
+    setSegGroup('');
+    setControlTemp('');
+    setEmergencyTemp('');
     addAuditLog('CREATED_DGD', 'Dangerous Goods', newDg.hblNumber || newDg.unNumber, `Lodged DGD for ${cleanUn} (${imdgClass}) under IMDG Amdt ${firmDetails?.imdgAmendment || '42-24'}`);
     setActiveTab('shipments');
   };
@@ -356,6 +439,7 @@ export const DangerousGoodsPage: React.FC = () => {
               <p className="text-xs text-[#A8A299]">
                 IMO / IMDG Code Compliance &bull; Shipper's Declaration (DGD) Generator &bull; LCL Segregation Matrix &bull; Carrier Approval Tracking
               </p>
+              <p className="text-[11px] text-amber-300 mt-0.5" data-dg-reference-note>{DG_REFERENCE_NOTE}</p>
             </div>
           </div>
         </div>
@@ -636,6 +720,17 @@ export const DangerousGoodsPage: React.FC = () => {
                         <FileText className="w-3.5 h-3.5" />
                         <span>Print DGD</span>
                       </button>
+
+                      <button
+                        type="button"
+                        onClick={() => startLineForBox(item)}
+                        disabled={!resolveDgdContext(item).containerNumber}
+                        title={resolveDgdContext(item).containerNumber ? `Add another DG line to container ${resolveDgdContext(item).containerNumber}` : 'This DG line has no container number'}
+                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] disabled:opacity-40 disabled:cursor-not-allowed"
+                        data-dg-add-line
+                      >
+                        + DG line in this box
+                      </button>
                     </td>
                   </tr>
                 ))}
@@ -753,6 +848,34 @@ export const DangerousGoodsPage: React.FC = () => {
             </p>
           </div>
 
+          <div className="rounded-xl border border-[#26395A] bg-[#0A1628] p-3 space-y-2 text-xs" data-dg-box-check>
+            <label className="text-[#A8A299] block">Check all DG lines in one container:</label>
+            <div className="flex flex-wrap gap-2">
+              <select value={segBox} onChange={e => { setSegBox(e.target.value); setBoxResults(null); }} className="flex-1 min-w-[180px] bg-[#16263F] border border-[#26395A] rounded-xl p-2.5 text-[#F4EFE6] font-mono" data-dg-box-select>
+                <option value="">{dgBoxes.size ? 'Pick a container…' : 'No DG lines with a container yet'}</option>
+                {Array.from(dgBoxes.entries()).map(([box, lines]) => (
+                  <option key={box} value={box}>{box} · {lines.length} DG line{lines.length === 1 ? '' : 's'} ({lines.map(l => l.unNumber).join(', ')})</option>
+                ))}
+              </select>
+              <button type="button" onClick={handleRunBoxSegregation} disabled={!segBox} className="px-4 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs disabled:opacity-40" data-dg-box-run>
+                Check this container
+              </button>
+            </div>
+            {boxResults && (
+              boxResults.length === 0 ? (
+                <p className="text-[#A8A299]">This container has one DG line; there is nothing to compare.</p>
+              ) : (
+                <ul className="space-y-1.5" data-dg-box-results>
+                  {boxResults.map((r, i) => (
+                    <li key={i} className={`p-2.5 rounded-lg border ${r.severity === 'INCOMPATIBLE' ? 'bg-rose-950/60 border-rose-800 text-rose-200' : r.severity === 'CAUTION' ? 'bg-amber-950/60 border-amber-800 text-amber-200' : 'bg-[#16263F] border-[#26395A] text-[#F4EFE6]'}`}>
+                      <span className="font-mono font-bold">{r.a} + {r.b}:</span> {r.message}
+                    </li>
+                  ))}
+                </ul>
+              )
+            )}
+          </div>
+
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 text-xs">
               <div>
                 <label className="text-[#A8A299] block mb-1">Cargo Item A (UN Number):</label>
@@ -791,14 +914,14 @@ export const DangerousGoodsPage: React.FC = () => {
 
           {segregationResult && (
             <div className={`p-4 rounded-xl border text-xs leading-relaxed ${
-              segregationResult.includes('INCOMPATIBLE')
+              segregationSeverity === 'INCOMPATIBLE'
                 ? 'bg-rose-950/60 border-rose-800 text-rose-200'
-                : segregationResult.includes('CAUTION')
+                : segregationSeverity === 'CAUTION' || !segregationSeverity
                 ? 'bg-amber-950/60 border-amber-800 text-amber-200'
                 : 'bg-emerald-950/60 border-emerald-800 text-emerald-200'
             }`}>
               <div className="flex items-center gap-2 font-bold mb-1">
-                {segregationResult.includes('INCOMPATIBLE') ? <ShieldAlert className="w-4 h-4 text-rose-400" /> : <ShieldCheck className="w-4 h-4 text-emerald-400" />}
+                {segregationSeverity !== 'COMPATIBLE' ? <ShieldAlert className="w-4 h-4 text-rose-400" /> : <ShieldCheck className="w-4 h-4 text-emerald-400" />}
                 <span>Assessment Outcome</span>
               </div>
               <p>{segregationResult}</p>
@@ -886,6 +1009,7 @@ export const DangerousGoodsPage: React.FC = () => {
                       setImdgClass(spec.imdgClass);
                       setSubsidiaryRisk(spec.subsidiaryRisk || '');
                       setPackingGroup(spec.packingGroup);
+                      setSegGroup(segGroupLabel(spec.segregationGroup));
                       setEmsNumber(spec.ems || '');
                       setMarinePollutant(Boolean(spec.marinePollutant));
                       setFlashPoint(spec.flashPoint);
@@ -989,6 +1113,10 @@ export const DangerousGoodsPage: React.FC = () => {
                   <option value="II">PG II (Medium Danger)</option>
                   <option value="III">PG III (Minor Danger)</option>
                 </select>
+                {(() => {
+                  const ref = getDgSubstanceSpec(unNumber) || UN_CATALOG.find(u => u.unNumber === unNumber.trim().toUpperCase());
+                  return ref?.packingGroupNote ? <p className="text-[10px] text-amber-300 mt-1" data-dg-pg-note>{ref.unNumber}: {ref.packingGroupNote}. Pick it.</p> : null;
+                })()}
               </div>
               <div>
                 <label className="text-[#A8A299] block mb-1">
@@ -1003,6 +1131,28 @@ export const DangerousGoodsPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
               </div>
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div>
+                <label className="text-[#A8A299] block mb-1">Segregation group (IMDG 3.1.4)</label>
+                <select value={segGroup} onChange={e => setSegGroup(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" data-dg-seg-group>
+                  <option value="">None / not listed</option>
+                  {IMDG_SEGREGATION_GROUPS.map(g => <option key={g} value={g}>{g}</option>)}
+                </select>
+              </div>
+              {needsControlTemperature(imdgClass) && (
+                <>
+                  <div>
+                    <label className="text-[#A8A299] block mb-1">Control temperature (°C)</label>
+                    <input type="text" value={controlTemp} onChange={e => setControlTemp(e.target.value)} placeholder="For 4.1 self-reactive / 5.2" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono" data-dg-control-temp />
+                  </div>
+                  <div>
+                    <label className="text-[#A8A299] block mb-1">Emergency temperature (°C)</label>
+                    <input type="text" value={emergencyTemp} onChange={e => setEmergencyTemp(e.target.value)} placeholder="For 4.1 self-reactive / 5.2" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono" data-dg-emergency-temp />
+                  </div>
+                </>
+              )}
             </div>
 
             <div className="grid grid-cols-3 gap-3">
@@ -1109,6 +1259,31 @@ export const DangerousGoodsPage: React.FC = () => {
                 />
               </div>
             </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-dg-declarations>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Shipper's declaration: name / status of declarant</label>
+                <input type="text" value={declarantName} onChange={e => setDeclarantName(e.target.value)} placeholder="Name of the person signing" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Shipper's declaration: place and date</label>
+                <input type="text" value={declarantPlaceDate} onChange={e => setDeclarantPlaceDate(e.target.value)} placeholder="e.g. Gandhidham, 23-Dec-2026" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Container packing certificate: name of packer</label>
+                <input type="text" value={packerName} onChange={e => setPackerName(e.target.value)} placeholder="Name of the person who packed the box" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Container packing certificate: place and date</label>
+                <input type="text" value={packerPlaceDate} onChange={e => setPackerPlaceDate(e.target.value)} placeholder="e.g. Morbi, 22-Dec-2026" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+              </div>
+            </div>
+
+            {linesInThisBox.length > 0 && (
+              <div className="rounded-lg border border-sky-800 bg-sky-950/40 px-3 py-2 text-[11px] text-sky-200" data-dg-box-lines>
+                Container {containerNumber.trim().toUpperCase()} already has {linesInThisBox.length} DG line{linesInThisBox.length === 1 ? '' : 's'} ({linesInThisBox.map(l => l.unNumber).join(', ')}). This one is saved as line {linesInThisBox.length + 1} and printed on the same DGD.
+              </div>
+            )}
 
             <div className="rounded-lg bg-[#0A1628] border border-[#26395A] px-3 py-2 text-[11px] text-[#A8A299] flex flex-wrap items-center justify-between gap-2">
               <span>Air Transport Limits: <strong className="text-[#F4EFE6]">Not applicable - sea transport</strong></span>

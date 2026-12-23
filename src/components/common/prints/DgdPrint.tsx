@@ -249,6 +249,11 @@ export const DgdPrint: React.FC<{ m: DgdPrintModel }> = ({ m }) => {
                 <div className="px-2 py-1 text-[8.5px] italic text-slate-500 border-b border-slate-300 bg-white">
                   Flash point needed for class 3 (or subsidiary risk 3). EmS codes only (e.g. F-E, S-E). Write MARINE POLLUTANT after the name when yes. More lines: use a second sheet.
                 </div>
+                {pageIdx === 0 && (m.lineDetails || []).length > 0 && (
+                  <div className="px-2 py-1 text-[9px] text-slate-800 border-b border-slate-300 bg-white" data-doc="dgd-line-details">
+                    {m.lineDetails.map(t => <div key={t}>{t}</div>)}
+                  </div>
+                )}
                 <div className="grid grid-cols-3 text-[9px] font-bold" style={{ color: '#0B1F3A' }}>
                   <div className="p-2 border-r border-slate-300">
                     <div>TOTAL PACKAGES</div>
