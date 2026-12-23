@@ -784,6 +784,7 @@ export const PrintModal: React.FC = () => {
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
       type === 'LR' ? (data.lrNumber || data.tripNumber || 'LR') :
       type === 'RECEIPT' ? (data.payment?.receiptNo || 'Receipt') :
+      type === 'STATEMENT' && data?.kind === 'customer' ? `Statement-${data.statement?.party?.name || 'Customer'}` :
       'Document'
     ).replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -962,6 +963,7 @@ export const PrintModal: React.FC = () => {
                  type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || fallbackDocNo('DN')}` :
                  type === 'LR' ? `LR ${data.lrNumber || '—'} · ${data.containerNumber || ''}` :
                  type === 'RECEIPT' ? `Receipt ${data.payment?.receiptNo || '—'} · ${data.invoice?.invoiceNumber || ''}` :
+                 type === 'STATEMENT' && data?.kind === 'customer' ? `Statement · ${data.statement?.party?.name || ''}` :
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
@@ -3470,7 +3472,82 @@ export const PrintModal: React.FC = () => {
             {/* ══════════════════════════════════════════════════════════════════════════
                6. AGENT STATEMENT
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'STATEMENT' && (
+            {/* Fix 9 C12: customer statement of account, same STATEMENT OF ACCOUNT layout */}
+            {type === 'STATEMENT' && data?.kind === 'customer' && data.statement && ((st: any) => (
+              <div data-doc="customer-statement">
+                <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
+                  <div>
+                    <h1 className="font-bold text-base uppercase text-zinc-900">{firmDetails.legalName || firmDetails.tradeName}</h1>
+                    <p className="text-zinc-600 text-[10px]">{[firmDetails.registeredAddress, firmDetails.gstin ? `GSTIN ${firmDetails.gstin}` : ''].filter(Boolean).join(' · ')}</p>
+                  </div>
+                  <div className="text-right">
+                    <h2 className="text-lg font-serif font-black uppercase text-zinc-950">STATEMENT OF ACCOUNT</h2>
+                    <p className="text-[10px] font-mono text-zinc-600">Statement Date: {formatDateStandard(getSystemDate())}</p>
+                    <p className="text-[10px] font-mono text-zinc-600">Period: {data.periodLabel || '—'}</p>
+                  </div>
+                </div>
+                <div className="bg-zinc-100 p-3 rounded mb-3 text-[11px]">
+                  <strong>Customer:</strong> {st.party?.name || '—'}<br />
+                  <span className="text-zinc-600">Opening balance: ₹{Number(st.opening || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Closing balance: ₹{Number(st.closing || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+                <table className="w-full border border-zinc-300 text-[10px] text-left">
+                  <thead className="bg-zinc-200 font-bold border-b border-zinc-300">
+                    <tr>
+                      <th className="p-1.5">Date</th>
+                      <th className="p-1.5">Type</th>
+                      <th className="p-1.5">Ref</th>
+                      <th className="p-1.5">Details</th>
+                      <th className="p-1.5 text-right">Debit (INR)</th>
+                      <th className="p-1.5 text-right">Credit (INR)</th>
+                      <th className="p-1.5 text-right">Balance (INR)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 font-mono">
+                    <tr><td className="p-1.5 font-sans" colSpan={6}>Opening balance</td><td className="p-1.5 text-right font-bold">{Number(st.opening || 0).toFixed(2)}</td></tr>
+                    {(st.rows || []).map((r: any, i: number) => (
+                      <tr key={i}>
+                        <td className="p-1.5 font-sans">{r.date}</td>
+                        <td className="p-1.5 font-sans">{r.kind}</td>
+                        <td className="p-1.5">{r.ref}</td>
+                        <td className="p-1.5 font-sans">{r.detail || '—'}</td>
+                        <td className="p-1.5 text-right text-rose-700">{r.debit ? Number(r.debit).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-right text-emerald-700">{r.credit ? Number(r.credit).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-right font-bold">{Number(r.balance).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                    {(st.rows || []).length === 0 && (
+                      <tr><td colSpan={7} className="p-3 text-center font-sans text-zinc-500">No invoice, credit note or receipt in this period.</td></tr>
+                    )}
+                    <tr className="bg-zinc-100 font-bold">
+                      <td className="p-1.5 font-sans" colSpan={4}>Closing balance</td>
+                      <td className="p-1.5 text-right">{Number(st.totalDebit || 0).toFixed(2)}</td>
+                      <td className="p-1.5 text-right">{Number(st.totalCredit || 0).toFixed(2)}</td>
+                      <td className="p-1.5 text-right">{Number(st.closing || 0).toFixed(2)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <table className="w-full border border-zinc-300 text-[10px] text-left mt-3">
+                  <thead className="bg-zinc-200 font-bold"><tr><th className="p-1.5">Ageing (open today)</th><th className="p-1.5 text-right">0-30 days</th><th className="p-1.5 text-right">31-60 days</th><th className="p-1.5 text-right">61-90 days</th><th className="p-1.5 text-right">90+ days</th><th className="p-1.5 text-right">Total open</th></tr></thead>
+                  <tbody className="font-mono"><tr>
+                    <td className="p-1.5 font-sans">Days past due date</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b0_30 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b31_60 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b61_90 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b90 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right font-bold">{Number(st.ageing?.total || 0).toFixed(2)}</td>
+                  </tr></tbody>
+                </table>
+                <div className="mt-3 p-2 border border-zinc-300 rounded text-[10px]" data-statement-bank>
+                  <strong>Pay to:</strong>{' '}
+                  {data.bank && (data.bank.accountNumber || data.bank.upiId)
+                    ? [data.bank.bankName, data.bank.accountName ? `A/c ${data.bank.accountName}` : '', data.bank.accountNumber ? `No. ${data.bank.accountNumber}` : '', data.bank.ifsc ? `IFSC ${data.bank.ifsc}` : '', data.bank.upiId ? `UPI ${data.bank.upiId}` : ''].filter(Boolean).join(' · ')
+                    : 'Bank details not set (Settings > Bank Accounts)'}
+                </div>
+                <p className="text-[9px] text-zinc-500 mt-2">Receipts include TDS deducted by you.</p>
+              </div>
+            ))(data.statement)}
+
+            {type === 'STATEMENT' && data?.kind !== 'customer' && (
               <div>
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
                   <div>

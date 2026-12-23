@@ -5,6 +5,7 @@ import { Invoice } from '../../types';
 import { formatINR } from '../../utils/formatters';
 import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2 } from 'lucide-react';
 import { Modal } from '../../components/common/Modal';
+import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { calculateInvoiceAging, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { validateGSTIN } from '../../utils/validators';
@@ -59,6 +60,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [payRef, setPayRef] = useState('');
   const [payBankId, setPayBankId] = useState('');
   const [payNote, setPayNote] = useState('');
+  const [statementParty, setStatementParty] = useState<{ id?: string; name: string } | null>(null);
   const [reverseTarget, setReverseTarget] = useState<{ inv: Invoice; payment: InvoicePayment } | null>(null);
   const [reverseReason, setReverseReason] = useState('');
   // Payment Ledger filters (one row per receipt)
@@ -722,6 +724,14 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       </td>
                       <td className="p-3 text-right font-sans disabled:opacity-40 disabled:cursor-not-allowed">
                         <button
+                          type="button"
+                          data-outstanding-statement
+                          onClick={() => setStatementParty({ id: inv.billToPartyId || undefined, name: inv.billToPartyName })}
+                          className="mr-1.5 px-2.5 py-1 rounded bg-[#16263F] text-sky-300 hover:bg-[#1D3251] border border-[#26395A] text-[10px] font-bold"
+                        >
+                          Statement
+                        </button>
+                        <button
                           {...perm.btn('invoice.recordPayment')}
                           onClick={() => handleOpenPayment(inv)}
                           className="px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 hover:bg-emerald-900 border border-emerald-800 text-[10px] font-bold"
@@ -993,6 +1003,12 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </button>
             </div>
           </div>
+        </Modal>
+      )}
+
+      {statementParty && (
+        <Modal isOpen={true} onClose={() => setStatementParty(null)} title={`Statement: ${statementParty.name}`} subtitle="Opening balance, invoices, credit notes, receipts and ageing" maxWidth="6xl">
+          <PartyStatementPanel party={statementParty} />
         </Modal>
       )}
 

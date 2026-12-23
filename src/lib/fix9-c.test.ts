@@ -808,3 +808,52 @@ test('C13: AppContext records through the series and the shared function; revers
   assert.ok(!can({ role: 'operations' } as any, 'invoice.reversePayment'));
   assert.ok(!can({ role: 'sales' } as any, 'invoice.recordPayment'));
 });
+
+// ───────────────────────────── C12 ─────────────────────────────
+const cs = await import('./customerStatement.ts');
+
+test('C12: running and closing balance = invoices - credit notes - receipts; opening from before the range; a credit note reduces it', () => {
+  const inv1 = ip.withPayments({ id: 's1', invoiceNumber: 'MT/26-27/0005', invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '17-Dec-2026', dueDate: '2027-01-16', grandTotal: 59000, billToPartyId: 'P1', billToPartyName: 'Tapi Chem Industries Pvt Ltd' } as any,
+    [payment({ id: 'r1', receiptNo: 'MT/RCPT/26-27/0001', date: '2026-12-20', amount: 10000, tds: 1000 })]);
+  const inv0 = { id: 's0', invoiceNumber: 'MT/25-26/0099', invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '2026-03-10', dueDate: '2026-03-25', grandTotal: 5000, amountPaid: 0, balanceDue: 5000, billToPartyId: 'P1', billToPartyName: 'Tapi Chem Industries Pvt Ltd' };
+  const cn = { id: 's2', invoiceNumber: 'MT/26-27/CN/0001', invoiceType: 'Credit Note', status: 'Issued', invoiceDate: '2026-12-21', grandTotal: 8000, creditNoteForInvoiceId: 'MT/26-27/0005', billToPartyId: 'P1', billToPartyName: 'Tapi Chem Industries Pvt Ltd' };
+  const inv1b = ip.withPayments(inv1, inv1.payments, [inv1, cn]);
+  const other = { id: 's3', invoiceNumber: 'MT/26-27/0007', invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '2026-12-01', grandTotal: 999, balanceDue: 999, billToPartyName: 'Tapi Chemicals' };
+  const cancelled = { ...other, id: 's4', invoiceNumber: 'X', status: 'Cancelled', billToPartyId: 'P1' };
+  const all = [inv0, inv1b, cn, other, cancelled];
+  const st = cs.buildStatement(all, { id: 'P1', name: 'Tapi Chem Industries Pvt Ltd' }, { from: '2026-04-01', to: '2027-03-31' }, new Date(2026, 11, 23));
+  assert.equal(st.opening, 5000);
+  assert.deepEqual(st.rows.map(r => `${r.kind}:${r.debit}/${r.credit}=${r.balance}`), ['Invoice:59000/0=64000', 'Receipt:0/11000=53000', 'Credit Note:0/8000=45000']);
+  assert.equal(st.closing, 5000 + 59000 - 8000 - 11000);
+  assert.equal(st.totalDebit, 59000);
+  assert.equal(st.totalCredit, 19000);
+  assert.equal(inv1b.balanceDue, 40000);
+  assert.equal(st.ageing.total, 45000, 'what is open today equals the closing balance');
+  assert.deepEqual(st.alsoBilledAs, [], '"Tapi Chemicals" is a different name, not a spelling of this party');
+  // a credit note reduces the balance
+  const noCn = cs.buildStatement([inv0, inv1], { id: 'P1', name: 'x' }, { from: '2026-04-01', to: '2027-03-31' }, new Date(2026, 11, 23));
+  assert.equal(noCn.closing - st.closing, 8000);
+});
+
+test('C12: ageing buckets by days past due; names grouped by party id else exact name; other spellings listed, not merged', () => {
+  const mk = (id: string, due: string, bal: number, extra: any = {}) => ({ id, invoiceNumber: id, invoiceType: 'Tax Invoice', status: 'Issued', invoiceDate: '2026-08-01', dueDate: due, grandTotal: bal, balanceDue: bal, billToPartyName: 'Krishna Ceramics', ...extra });
+  const invs = [mk('a', '2026-12-30', 100), mk('b', '2026-12-01', 200), mk('c', '2026-11-01', 300), mk('d', '2026-10-01', 400), mk('e', '2026-08-01', 500), mk('f', '2026-08-01', 50, { billToPartyName: 'KRISHNA  CERAMICS ' }), mk('g', '2026-08-01', 70, { billToPartyName: 'Krishna Ceramics Pvt. Ltd.' })];
+  const st = cs.buildStatement(invs, { name: 'Krishna Ceramics' }, { from: '2026-04-01', to: '2027-03-31' }, new Date(2026, 11, 23));
+  assert.deepEqual(st.ageing, { b0_30: 300, b31_60: 300, b61_90: 400, b90: 550, total: 1550 });
+  assert.deepEqual(st.alsoBilledAs, ['Krishna Ceramics Pvt. Ltd.']);
+  const txt = cs.reminderText(st, { name: 'Local Test', bank: { bankName: 'HDFC', accountNumber: '5020001234', ifsc: 'HDFC0001', upiId: 'lt@hdfc' } }, new Date(2026, 11, 23));
+  assert.match(txt, /^Dear Krishna Ceramics,/);
+  assert.match(txt, /Total outstanding: ₹1,550/);
+  assert.match(txt, /UPI: lt@hdfc/);
+  assert.equal(cs.reminderText({ ...st, openInvoices: [] }, { name: 'x' }, new Date()), '');
+  assert.deepEqual(cs.fyIsoRange(new Date(2027, 1, 1)), { from: '2026-04-01', to: '2027-03-31' });
+});
+
+test('C12: Statement tab in Party Master, Statement button in Outstanding, PDF in the STATEMENT OF ACCOUNT layout with bank / UPI', () => {
+  assert.match(read('../pages/parties/PartyMasterPage.tsx'), /\{ id: 'statement', label: 'Statement' \}/);
+  assert.match(read('../pages/invoicing/InvoicingPage.tsx'), /data-outstanding-statement/);
+  const pm3 = read('../components/common/PrintModal.tsx');
+  assert.match(pm3, /data-doc="customer-statement"/);
+  assert.match(pm3, /data-statement-bank/);
+  assert.match(read('../components/common/PartyStatementPanel.tsx'), /kind: 'customer'/);
+});
