@@ -73,7 +73,8 @@ export const MblPage: React.FC = () => {
   const mblReconMap = React.useMemo(() => {
     const map = new Map<string, ReturnType<typeof reconcileMblRecord>>();
     mbls.forEach(item => {
-      map.set(item.id, reconcileMblRecord(item, hbls, mbls));
+      // Fix 9 C14: a cancelled HBL is out of MBL reconciliation
+      map.set(item.id, reconcileMblRecord(item, hbls.filter(h => h.status !== 'Cancelled'), mbls));
     });
     return map;
   }, [mbls, hbls]);

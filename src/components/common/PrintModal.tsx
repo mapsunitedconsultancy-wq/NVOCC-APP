@@ -1,3 +1,4 @@
+import { amendedPrintMark } from '../../lib/hblAmend';
 import { ReceiptPrint } from './prints/ReceiptPrint';
 import { buildReceiptPrintModel } from '../../lib/invoicePayments';
 import { LrPrint } from './prints/LrPrint';
@@ -837,6 +838,7 @@ export const PrintModal: React.FC = () => {
 
   const getWatermarkText = () => {
     if (type === 'HBL') {
+      if (data.status === 'Cancelled') return 'CANCELLED';
       if (data.status === 'Draft' || !data.status) return 'DRAFT - NOT NEGOTIABLE';
       if (selectedCopy === 'COPY NON-NEGOTIABLE') return 'NON-NEGOTIABLE COPY';
       if (selectedCopy === 'TELEX RELEASED') return 'SURRENDERED / TELEX RELEASE';
@@ -1515,6 +1517,17 @@ export const PrintModal: React.FC = () => {
                       id="hbl-page-1"
                       className="relative z-10 bg-white text-black font-sans text-[8px] leading-tight select-text w-full p-2"
                     >
+                      {/* Fix 9 C14: a cancelled HBL prints CANCELLED; an amended one prints AMENDED - Rev n with the date */}
+                      {data.status === 'Cancelled' && (
+                        <div className="mb-1.5 p-1.5 border-4 border-rose-600 text-rose-700 text-center font-black tracking-[0.3em] text-base" data-hbl-print-cancelled>
+                          CANCELLED{data.cancelReason ? <span className="block text-[9px] tracking-normal font-bold">Reason: {data.cancelReason}{data.cancelledAt ? ` · ${formatDateStandard(data.cancelledAt)}` : ''}</span> : null}
+                        </div>
+                      )}
+                      {amendedPrintMark(data, (iso: string) => formatDateStandard(iso)) && (
+                        <div className="mb-1.5 p-1 border-2 border-amber-600 text-amber-800 text-center font-black tracking-widest text-[10px]" data-hbl-print-amended>
+                          {amendedPrintMark(data, (iso: string) => formatDateStandard(iso))}
+                        </div>
+                      )}
                       {/* Document Title Header with Dynamic Firm Letterhead / Logo */}
                       {effectiveLetterheadUrl && (
                         <div className="mb-1.5 border-b border-black pb-1 flex justify-center bg-white">

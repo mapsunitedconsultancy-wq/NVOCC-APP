@@ -517,6 +517,11 @@ export interface HBL {
   coloadFromPartyName?: string;
   coloadToPartyId?: string;
   coloadToPartyName?: string;
+  // Fix 9 C14: amendments (Rev 2, 3 ...) and cancellation, all optional so old HBLs load
+  revisions?: import('../lib/hblAmend').HblRevision[];
+  cancelReason?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
 }
 
 export interface MBL {

@@ -209,6 +209,7 @@ import { getViewForPath, getPathForView } from '../utils/router';
 import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
+import { hblAmendRule, hblCancelBlockers, hblChanges, nextRevision } from '../lib/hblAmend';
 import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
@@ -350,6 +351,8 @@ interface AppContextType {
   hbls: HBL[];
   addHBL: (hbl: HBL) => void;
   updateHBL: (id: string, updates: Partial<HBL>) => void;
+  amendHBL: (id: string, updates: Partial<HBL>, reason: string) => boolean;
+  cancelHBL: (id: string, reason: string) => boolean;
 
   mbls: MBL[];
   addMBL: (mbl: MBL, directorOverrideReason?: string) => void;
@@ -2902,6 +2905,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diff.newValue
     );
     showToast('info', `HBL ${existing?.hblNumber || id} Updated`, 'Status updated.');
+  };
+
+  // Fix 9 C14: amend an issued HBL (reason required; a revision with old -> new is saved). After surrender / telex only a
+  // Super Admin may amend, with a reason (audit row).
+  const amendHBL = (id: string, updates: Partial<HBL>, reason: string): boolean => {
+    const existing = hbls.find(h => h.id === id);
+    if (!existing) return false;
+    if (!requirePermission('hbl.amend', existing.hblNumber)) return false;
+    const rule = hblAmendRule(existing, currentUser?.role);
+    if (!rule.allowed) {
+      showToast('error', `HBL ${existing.hblNumber} not amended`, rule.blockReason);
+      addAuditLog('Blocked HBL Amendment', 'HBL', existing.hblNumber, rule.blockReason);
+      return false;
+    }
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the HBL is amended. It prints in the history.'); return false; }
+    const changes = hblChanges(existing, updates);
+    if (changes.length === 0) { showToast('info', 'No changes', `HBL ${existing.hblNumber} is unchanged.`); return false; }
+    const pol = updates.portOfLoading ?? existing.portOfLoading;
+    const pod = updates.portOfDischarge ?? existing.portOfDischarge;
+    if (isSamePort(pol, pod)) { showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol)); return false; }
+    const revision = nextRevision(existing, changes, reason, currentUser?.name || 'User', getNow().toISOString(), rule.needsSuperAdminOverride);
+    setHbls(prev => prev.map(h => (h.id === id ? { ...h, ...updates, revisions: [...(h.revisions || []), revision] } : h)));
+    addAuditLog(
+      rule.needsSuperAdminOverride ? 'Amended HBL after release (Super Admin)' : 'Amended HBL',
+      'HBL',
+      existing.hblNumber,
+      `Rev ${revision.rev}. Reason: ${reason.trim()}. ${changes.map(c => `${c.field}: ${c.from} -> ${c.to}`).join('; ')}`,
+      changes.map(c => `${c.field}: ${c.from}`).join('; '),
+      changes.map(c => `${c.field}: ${c.to}`).join('; '),
+    );
+    showToast('success', `HBL ${existing.hblNumber} amended`, `Saved as Rev ${revision.rev}. The print shows AMENDED - Rev ${revision.rev}.`);
+    return true;
+  };
+
+  // Fix 9 C14: cancel an HBL with a reason; blocked by a DO or an issued invoice (named). The record stays.
+  const cancelHBL = (id: string, reason: string): boolean => {
+    const existing = hbls.find(h => h.id === id);
+    if (!existing) return false;
+    if (!requirePermission('hbl.cancel', existing.hblNumber)) return false;
+    if (existing.status === 'Cancelled') { showToast('info', 'Already cancelled', `HBL ${existing.hblNumber} is already cancelled.`); return false; }
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the HBL is cancelled.'); return false; }
+    const blockers = hblCancelBlockers(existing, { deliveryOrders, invoices });
+    if (blockers.length > 0) {
+      showToast('error', `HBL ${existing.hblNumber} not cancelled`, blockers.join(' '));
+      addAuditLog('Blocked HBL Cancel', 'HBL', existing.hblNumber, blockers.join(' '));
+      return false;
+    }
+    const at = getNow().toISOString();
+    setHbls(prev => prev.map(h => (h.id === id ? { ...h, status: 'Cancelled', cancelReason: reason.trim(), cancelledAt: at, cancelledBy: currentUser?.name || 'User' } : h)));
+    addAuditLog('Cancelled HBL', 'HBL', existing.hblNumber, `Reason: ${reason.trim()}`, existing.status, 'Cancelled');
+    showToast('success', `HBL ${existing.hblNumber} cancelled`, 'The record is kept with a CANCELLED mark.');
+    return true;
   };
 
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
@@ -5996,6 +6051,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hbls,
         addHBL,
         updateHBL,
+        amendHBL,
+        cancelHBL,
         mbls,
         addMBL,
         updateMBL,

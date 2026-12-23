@@ -30,6 +30,8 @@ import { hblContainerRows, parentMblNumber, routeForHbl, vgmKgForContainer } fro
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { hblIssueBlocks, hblIssueWarnings } from '../../lib/hblIssueChecks';
+import { HBL_AMEND_FIELDS, hblAmendRule, hblCancelBlockers, revisionLabel } from '../../lib/hblAmend';
+import { Modal } from '../../components/common/Modal';
 import jsPDF from 'jspdf';
 
 interface HblPageProps {
@@ -37,7 +39,11 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+  // Fix 9 C14: amend / cancel dialogs
+  const [amendForm, setAmendForm] = useState<{ id: string; values: Record<string, string>; reason: string } | null>(null);
+  const [cancelForm, setCancelForm] = useState<{ id: string; reason: string } | null>(null);
+  const fmtRevDate = (iso: string) => formatDateStandard(iso);
 
   // R13 / R32: the parent MBL and (on an import) the origin POL are worked out on display from the MBL list and the job.
   // Nothing is saved or deleted; older HBLs simply show what the MBL / job already hold.
@@ -250,9 +256,12 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
                 {detailHbl.hblNumber}
               </h1>
-              <span className="px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider bg-blue-950 text-blue-300 border border-blue-800">
+              <span className={`px-2.5 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider border ${detailHbl.status === 'Cancelled' ? 'bg-rose-950 text-rose-300 border-rose-800' : 'bg-blue-950 text-blue-300 border-blue-800'}`}>
                 {detailHbl.status}
               </span>
+              {revisionLabel(detailHbl, fmtRevDate) && (
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-amber-950 text-amber-300 border border-amber-800" data-hbl-rev>{revisionLabel(detailHbl, fmtRevDate)}</span>
+              )}
               <span className="text-xs font-mono text-[#A8A299]">
                 MBL: <strong className="text-[#F4EFE6]">{detailHbl.mblNumber || '—'}</strong>
               </span>
@@ -299,6 +308,41 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                 Issue Telex Release
               </button>
             )}
+            {detailHbl.status !== 'Draft' && detailHbl.status !== 'Cancelled' && (() => {
+              const rule = hblAmendRule(detailHbl, currentUser?.role);
+              const why = perm.why('hbl.amend') || rule.blockReason;
+              return (
+                <button
+                  type="button"
+                  data-hbl-amend
+                  disabled={Boolean(why)}
+                  title={why || (rule.needsSuperAdminOverride ? 'Amend after release: Super Admin, reason required' : 'Amend this issued HBL (reason required)')}
+                  onClick={() => {
+                    const stored = storedHbls.find(h => h.id === detailHbl.id) || detailHbl;
+                    setAmendForm({ id: stored.id, reason: '', values: Object.fromEntries(HBL_AMEND_FIELDS.map(f => [f.key, String((stored as any)[f.key] ?? '')])) });
+                  }}
+                  className="px-3 py-1.5 rounded-lg bg-amber-950/70 hover:bg-amber-900 text-amber-300 border border-amber-800 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Amend HBL
+                </button>
+              );
+            })()}
+            {detailHbl.status !== 'Cancelled' && (() => {
+              const blockers = hblCancelBlockers(detailHbl, { deliveryOrders: deliveryOrders as any[], invoices: invoices as any[] });
+              const why = perm.why('hbl.cancel') || blockers.join(' ');
+              return (
+                <button
+                  type="button"
+                  data-hbl-cancel
+                  disabled={Boolean(why)}
+                  title={why || 'Cancel this HBL (reason required). The record is kept with a CANCELLED mark.'}
+                  onClick={() => setCancelForm({ id: detailHbl.id, reason: '' })}
+                  className="px-3 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Cancel HBL
+                </button>
+              );
+            })()}
             <button
               onClick={() => setSelectedHblForWa(detailHbl)}
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-emerald-950/80 hover:bg-emerald-900 text-emerald-300 border border-emerald-800/60 font-semibold"
@@ -399,6 +443,106 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             )}
           </div>
         </div>
+
+        {detailHbl.status === 'Cancelled' && (
+          <div className="p-3 rounded-xl border-2 border-rose-700 bg-rose-950/40 text-rose-200 font-bold" data-hbl-cancelled>
+            CANCELLED{detailHbl.cancelReason ? `: ${detailHbl.cancelReason}` : ''}{detailHbl.cancelledAt ? ` · ${formatDateStandard(detailHbl.cancelledAt)}` : ''}{detailHbl.cancelledBy ? ` · ${detailHbl.cancelledBy}` : ''}
+          </div>
+        )}
+
+        {/* Fix 9 C14: revision history (old -> new for every amendment) */}
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-hbl-history>
+          <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">Revision history</span>
+          {(detailHbl.revisions || []).length === 0 ? (
+            <p className="text-[#A8A299]">Rev 1 (as issued). Not amended.</p>
+          ) : (
+            <ul className="space-y-2">
+              {[...(detailHbl.revisions || [])].reverse().map(r => (
+                <li key={r.rev} className="p-2 rounded-lg bg-[#16263F] border border-[#26395A]" data-hbl-revision={r.rev}>
+                  <div className="flex flex-wrap justify-between gap-2">
+                    <span className="font-bold text-amber-300">Rev {r.rev}{r.afterRelease ? ' (after release, Super Admin)' : ''}</span>
+                    <span className="text-[#A8A299] font-mono">{formatDateStandard(r.at)} · {r.by}</span>
+                  </div>
+                  <p className="text-[#F4EFE6]">Reason: {r.reason}</p>
+                  <ul className="font-mono text-[11px] text-[#A8A299]">
+                    {r.changes.map((c, i) => <li key={i}>{c.field}: <span className="text-rose-300">{c.from}</span> → <span className="text-emerald-300">{c.to}</span></li>)}
+                  </ul>
+                </li>
+              ))}
+            </ul>
+          )}
+        </div>
+
+        {amendForm && amendForm.id === detailHbl.id && (() => {
+          const rule = hblAmendRule(detailHbl, currentUser?.role);
+          return (
+            <Modal isOpen={true} onClose={() => setAmendForm(null)} title={`Amend HBL ${detailHbl.hblNumber}`} subtitle="Change the B/L text. A reason is required; the change is saved as a new revision." maxWidth="4xl">
+              <div className="space-y-3 text-xs" data-hbl-amend-form>
+                {rule.needsSuperAdminOverride && (
+                  <p className="p-2 rounded-lg bg-rose-950/40 border border-rose-700 text-rose-200">The original is {detailHbl.status.toLowerCase()}. You are amending it as Super Admin; your reason is written to the audit log.</p>
+                )}
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 max-h-[55vh] overflow-y-auto pr-1">
+                  {HBL_AMEND_FIELDS.map(f => (
+                    <label key={String(f.key)} className={`block ${f.multiline ? 'sm:col-span-2' : ''}`}>
+                      <span className="text-[#A8A299] font-semibold block mb-0.5">{f.label}</span>
+                      {f.key === 'freightTerm' ? (
+                        <select data-amend-field={String(f.key)} value={amendForm.values[f.key as string]} onChange={e => setAmendForm({ ...amendForm, values: { ...amendForm.values, [f.key]: e.target.value } })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]">
+                          <option value="Prepaid">Prepaid</option>
+                          <option value="Collect">Collect</option>
+                        </select>
+                      ) : f.multiline ? (
+                        <textarea data-amend-field={String(f.key)} rows={3} value={amendForm.values[f.key as string]} onChange={e => setAmendForm({ ...amendForm, values: { ...amendForm.values, [f.key]: e.target.value } })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6] font-mono" />
+                      ) : (
+                        <input data-amend-field={String(f.key)} type={f.numeric ? 'number' : 'text'} value={amendForm.values[f.key as string]} onChange={e => setAmendForm({ ...amendForm, values: { ...amendForm.values, [f.key]: e.target.value } })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]" />
+                      )}
+                    </label>
+                  ))}
+                </div>
+                <label className="block">
+                  <span className="text-[#A8A299] font-semibold block mb-0.5">Reason for amendment (required)</span>
+                  <input data-amend-reason value={amendForm.reason} onChange={e => setAmendForm({ ...amendForm, reason: e.target.value })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]" placeholder="e.g. consignee name corrected as per L/C" />
+                </label>
+                <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+                  <button type="button" onClick={() => setAmendForm(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">Cancel</button>
+                  <button
+                    type="button"
+                    data-amend-save
+                    disabled={!amendForm.reason.trim()}
+                    onClick={() => {
+                      const stored = storedHbls.find(h => h.id === amendForm.id);
+                      if (!stored) return;
+                      const updates: Record<string, any> = {};
+                      for (const f of HBL_AMEND_FIELDS) {
+                        const raw = amendForm.values[f.key as string];
+                        const val = f.numeric ? (raw === '' ? 0 : Number(raw)) : raw;
+                        if (String((stored as any)[f.key] ?? '') !== String(raw)) updates[f.key as string] = val;
+                      }
+                      if (amendHBL(amendForm.id, updates as any, amendForm.reason)) setAmendForm(null);
+                    }}
+                    className="px-4 py-1.5 rounded font-bold bg-amber-500 hover:bg-amber-400 text-slate-950 disabled:opacity-40"
+                  >
+                    Save as Rev {(detailHbl.revisions || []).length + 2}
+                  </button>
+                </div>
+              </div>
+            </Modal>
+          );
+        })()}
+
+        {cancelForm && cancelForm.id === detailHbl.id && (
+          <Modal isOpen={true} onClose={() => setCancelForm(null)} title={`Cancel HBL ${detailHbl.hblNumber}`} subtitle="The record is kept with a CANCELLED mark and leaves open counts, MBL reconciliation and the EGM line pickers." maxWidth="md">
+            <div className="space-y-3 text-xs" data-hbl-cancel-form>
+              <label className="block">
+                <span className="text-[#A8A299] font-semibold block mb-0.5">Reason (required)</span>
+                <input data-cancel-reason value={cancelForm.reason} onChange={e => setCancelForm({ ...cancelForm, reason: e.target.value })} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]" />
+              </label>
+              <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+                <button type="button" onClick={() => setCancelForm(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">Keep HBL</button>
+                <button type="button" data-cancel-confirm disabled={!cancelForm.reason.trim()} onClick={() => { if (cancelHBL(cancelForm.id, cancelForm.reason)) setCancelForm(null); }} className="px-4 py-1.5 rounded font-bold bg-rose-600 hover:bg-rose-500 text-white disabled:opacity-40">Cancel HBL</button>
+              </div>
+            </div>
+          </Modal>
+        )}
 
         {selectedHblForWa && (
           <WhatsAppPreviewModal
@@ -582,6 +726,8 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                               ? 'bg-emerald-950 text-emerald-300 border-emerald-800'
                               : hbl.status === 'Surrendered' || hbl.status === 'Telex Released'
                               ? 'bg-purple-950 text-purple-300 border-purple-800'
+                              : hbl.status === 'Cancelled'
+                              ? 'bg-rose-950 text-rose-300 border-rose-800'
                               : 'bg-zinc-800 text-zinc-400 border-zinc-700'
                           }`}
                         >

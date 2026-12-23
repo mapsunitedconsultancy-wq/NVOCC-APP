@@ -857,3 +857,68 @@ test('C12: Statement tab in Party Master, Statement button in Outstanding, PDF i
   assert.match(pm3, /data-statement-bank/);
   assert.match(read('../components/common/PartyStatementPanel.tsx'), /kind: 'customer'/);
 });
+
+// ───────────────────────────── C14 ─────────────────────────────
+const ha = await import('./hblAmend.ts');
+
+test('C14: amend creates revision 2 with the field diff; label and print mark; reason required in AppContext', () => {
+  const h: any = { id: 'h1', hblNumber: 'MT/HBL/0001', status: 'Issued', consigneeText: 'TO ORDER', grossWeightKg: 21500, shipperName: 'Tapi Chem' };
+  const changes = ha.hblChanges(h, { consigneeText: 'TO ORDER OF HDFC BANK', grossWeightKg: 21500, shipperName: 'Tapi Chem' } as any);
+  assert.deepEqual(changes, [{ field: 'Consignee', from: 'TO ORDER', to: 'TO ORDER OF HDFC BANK' }]);
+  const r = ha.nextRevision(h, changes, ' consignee as per L/C ', 'Ops', '2026-12-23T06:30:00.000Z');
+  assert.equal(r.rev, 2);
+  assert.equal(r.reason, 'consignee as per L/C');
+  const amended = { ...h, revisions: [r] };
+  const fmt = (iso: string) => (iso.startsWith('2026-12-23') ? '23-Dec-2026' : iso);
+  assert.equal(ha.revisionLabel(amended, fmt), 'Rev 2, amended 23-Dec-2026');
+  assert.equal(ha.amendedPrintMark(amended, fmt), 'AMENDED - Rev 2 · 23-Dec-2026');
+  assert.equal(ha.nextRevision(amended, changes, 'again', 'Ops', 'x').rev, 3);
+  assert.equal(ha.revisionLabel(h, fmt), '');
+  const ctx = read('../context/AppContext.tsx');
+  const am = ctx.slice(ctx.indexOf('const amendHBL = '), ctx.indexOf('const cancelHBL = '));
+  assert.match(am, /requirePermission\('hbl\.amend'/);
+  assert.match(am, /if \(!reason\.trim\(\)\)/);
+  assert.match(am, /revisions: \[\.\.\.\(h\.revisions \|\| \[\]\), revision\]/);
+  assert.match(read('../components/common/PrintModal.tsx'), /data-hbl-print-amended/);
+});
+
+test('C14: amendment blocked after surrender / telex unless Super Admin (who must give a reason); drafts are not amended', () => {
+  assert.equal(ha.hblAmendRule({ status: 'Issued' } as any, 'operations').allowed, true);
+  assert.equal(ha.hblAmendRule({ status: 'Original Released' } as any, 'operations').allowed, true);
+  const telex = ha.hblAmendRule({ status: 'Telex Released' } as any, 'operations');
+  assert.equal(telex.allowed, false);
+  assert.match(telex.blockReason, /Super Admin/);
+  const sa = ha.hblAmendRule({ status: 'Surrendered' } as any, 'super_admin');
+  assert.equal(sa.allowed, true);
+  assert.equal(sa.needsSuperAdminOverride, true);
+  assert.equal(ha.hblAmendRule({ status: 'Draft' } as any, 'super_admin').allowed, false);
+  assert.equal(ha.hblAmendRule({ status: 'Cancelled' } as any, 'super_admin').allowed, false);
+});
+
+test('C14: cancel blocked by a DO or an issued invoice (named); cancelled HBL not in the EGM picker, MBL picker or reconciliation', async () => {
+  const h: any = { id: 'h1', hblNumber: 'MT/HBL/0001', shipmentId: 'J1', status: 'Issued' };
+  const withDo = ha.hblCancelBlockers(h, { deliveryOrders: [{ doNumber: 'MT/DO/0003', blNumber: 'mt/hbl/0001', status: 'Issued' }] });
+  assert.equal(withDo.length, 1);
+  assert.match(withDo[0], /MT\/DO\/0003/);
+  assert.deepEqual(ha.hblCancelBlockers(h, { deliveryOrders: [{ doNumber: 'X', blNumber: 'MT/HBL/0001', status: 'Cancelled' }] }), []);
+  const withInv = ha.hblCancelBlockers(h, { invoices: [{ invoiceNumber: 'MT/26-27/0005', shipmentId: 'J1', status: 'Issued', invoiceType: 'Tax Invoice' }, { invoiceNumber: 'D', shipmentId: 'J1', status: 'Draft' }] });
+  assert.equal(withInv.length, 1);
+  assert.match(withInv[0], /MT\/26-27\/0005/);
+  const { listVoyageCandidates } = await import('../egm-filing/utils/egmLines.ts');
+  const hbls: any[] = [
+    { hblNumber: 'A1', shipmentId: 'J1', status: 'Issued', oceanVessel: 'MAERSK KUTCH', voyageNo: '652W', containers: [] },
+    { hblNumber: 'A2', shipmentId: 'J2', status: 'Cancelled', oceanVessel: 'MAERSK KUTCH', voyageNo: '652W', containers: [] },
+  ];
+  const cands = listVoyageCandidates('MAERSK KUTCH', '652W', { hbls, shipments: [] as any[] });
+  assert.deepEqual(cands.map(c => c.hblNumber), ['A1']);
+  const { mblHblCandidates } = await import('./mblActions.ts');
+  assert.equal(mblHblCandidates(hbls as any, [], { vesselVoyage: 'MAERSK KUTCH / 652W', pol: '', pod: '' }).find(c => c.hbl.hblNumber === 'A2')!.fits, false);
+  assert.match(read('../pages/mbl/MblPage.tsx'), /reconcileMblRecord\(item, hbls\.filter\(h => h\.status !== 'Cancelled'\), mbls\)/);
+  const ctx = read('../context/AppContext.tsx');
+  const cc = ctx.slice(ctx.indexOf('const cancelHBL = '), ctx.indexOf('const addMBL = '));
+  assert.match(cc, /requirePermission\('hbl\.cancel'/);
+  assert.match(cc, /hblCancelBlockers\(existing, \{ deliveryOrders, invoices \}\)/);
+  const { can } = await import('../utils/rbac.ts');
+  assert.ok(!can({ role: 'finance' } as any, 'hbl.amend'));
+  assert.ok(can({ role: 'operations' } as any, 'hbl.cancel'));
+});
