@@ -111,6 +111,7 @@ import {
 import {
   EgmFiling,
   IgmRecord,
+  IgmConsignment,
   ShippingInstruction,
   SalesQuotation,
   ChaJob,
@@ -204,7 +205,7 @@ import {
 } from '../lib/userAdmin';
 import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
-import { setFileWorkspaceKeyProvider } from '../lib/fileStore';
+import { setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
@@ -439,6 +440,8 @@ interface AppContextType {
 
   igmRecords: IgmRecord[];
   addIgmRecord: (record: IgmRecord) => void;
+  updateIgmConsignment: (igmId: string, consignmentId: string, patch: Partial<IgmConsignment>) => void;
+  setIgmFile: (igmId: string, file: FileRef | null) => void;
   sendIgmArrivalNotices: (igmId: string) => void;
 
   shippingInstructions: ShippingInstruction[];
@@ -3770,7 +3773,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     for (const job of todo as any[]) {
       const line = igmLineFromJob(job, hbls as any[]);
       const matched = evaluateIgmConsignmentMatch({ mblNumber: line.mblNumber, hblNumber: line.hblNumber, containerNumber: line.containerNumber }, mbls, hbls as any[]).matched;
-      fresh.push({ ...buildIgmRecordFromLine(line, { id: `igm-job-${job.id}`, lineMatched: matched }), sourceJobId: job.id });
+      // Fix 9 C5: each new IGM gets the next number of the company IGM series
+      const igmNumber = allocateSeriesNumber('IGM', fresh.map(r => r.igmNumber || ''));
+      fresh.push({ ...buildIgmRecordFromLine(line, { id: `igm-job-${job.id}`, lineMatched: matched }), sourceJobId: job.id, ...(igmNumber ? { igmNumber } : {}) });
       listed.add(job.id);
     }
     try { localStorage.setItem('maps_igm_autolisted', JSON.stringify([...listed])); } catch {}
@@ -3781,9 +3786,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addIgmRecord = (record: IgmRecord) => {
     if (blockBadContainers(record, 'Import manifest')) return;
+    if (!record.igmNumber) {
+      const igmNumber = allocateSeriesNumber('IGM');
+      if (igmNumber) record = { ...record, igmNumber };
+    }
     setIgmRecords(prev => [record, ...prev]);
     addAuditLog('Uploaded Inward Manifest (IGM)', 'IGM', record.vesselVoyage || record.id, `IGM added for ${record.vesselVoyage || 'vessel'} with ${record.hblCount} HBL(s)`);
     showToast('success', 'Inward Manifest Added', `${record.vesselVoyage} added with ${record.hblCount} HBLs.`);
+  };
+
+  // Fix 9 C5: edit the particulars of one IGM line (cargo movement, nature of cargo, packages, marks ...), with an audit row.
+  const updateIgmConsignment = (igmId: string, consignmentId: string, patch: Partial<IgmConsignment>) => {
+    const rec = igmRecords.find(r => r.id === igmId);
+    const before = rec?.consignments.find(c => c.id === consignmentId);
+    if (!rec || !before) return;
+    const diff = formatAuditDiff(before as any, patch as any);
+    if (diff.keys.length === 0) return;
+    setIgmRecords(prev => prev.map(r => (r.id === igmId ? { ...r, consignments: r.consignments.map(c => (c.id === consignmentId ? { ...c, ...patch } : c)) } : r)));
+    addAuditLog('Updated IGM line', 'IGM', rec.igmNumber || rec.vesselVoyage || rec.id, `${before.hblNumber || before.mblNumber || 'Line'}: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+  };
+
+  // Fix 9 C5: attach (or replace) the carrier's IGM file on an IGM record. The file itself is in Storage.
+  const setIgmFile = (igmId: string, file: FileRef | null) => {
+    const rec = igmRecords.find(r => r.id === igmId);
+    if (!rec) return;
+    setIgmRecords(prev => prev.map(r => (r.id === igmId ? { ...r, attachedFile: file || undefined } : r)));
+    addAuditLog(file ? 'Attached IGM file' : 'Removed IGM file', 'IGM', rec.igmNumber || rec.vesselVoyage || rec.id, file ? file.fileName : (rec.attachedFile?.fileName || ''));
   };
 
   const sendIgmArrivalNotices = (igmId: string) => {
@@ -5137,14 +5165,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
    * Fix 9 (B4): SI, LR, trip and payment-receipt numbers from the company series (<prefix>/SI/26-27/0001), restarting each
    * financial year. Returns '' when the company has no prefix yet (the person is asked to set it first).
    */
-  const allocateSeriesNumber = (kind: ExtraSeriesKind): string => {
+  const allocateSeriesNumber = (kind: ExtraSeriesKind, alsoUsed: string[] = []): string => {
     if (NEW_TENANT && !ensureNumberingPrefix()) return '';
     const fy = getCurrentFinancialYear();
-    const used: string[] =
-      kind === 'SI' ? shippingInstructions.map(si => si.siNumber)
+    const used: string[] = [...alsoUsed, ...(
+      kind === 'IGM' ? igmRecords.map(r => r.igmNumber || '')
+      : kind === 'SI' ? shippingInstructions.map(si => si.siNumber)
       : kind === 'LR' ? truckingTrips.map(t => t.lrNumber)
       : kind === 'TRIP' ? truckingTrips.map(t => t.tripNumber)
-      : invoices.flatMap(inv => ((inv as any).payments || []).map((p: any) => p?.receiptNo || ''));
+      : invoices.flatMap(inv => ((inv as any).payments || []).map((p: any) => p?.receiptNo || '')))];
     const res = nextExtraSeriesNumber(kind, effectiveNumberingConfig() as any, used.filter(Boolean), fy, !NEW_TENANT);
     if (!res.prefix && NEW_TENANT) return '';
     setNumberingConfig(prev => ({ ...prev, ...res.patch }));
@@ -5894,6 +5923,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fileEgmWithIem,
         igmRecords,
         addIgmRecord,
+        updateIgmConsignment,
+        setIgmFile,
         sendIgmArrivalNotices,
         shippingInstructions,
         addShippingInstruction,

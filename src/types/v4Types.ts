@@ -58,6 +58,15 @@ export interface IgmConsignment {
   doStatus: 'Not Requested' | 'Requested' | 'Issued';
   cfsName: string;
   chargesEstimateINR: number;
+  /** Fix 9 C5: IGM line particulars (all optional; old lines load as blank). Codes: check with your customs broker. */
+  cargoMovement?: '' | 'LC' | 'TI' | 'TC';
+  natureOfCargo?: string;
+  itemType?: string;
+  finalDestination?: string;
+  cfsCode?: string;
+  packagesNumber?: number;
+  packageKind?: string;
+  marks?: string;
 }
 
 export interface IgmRecord {
@@ -82,6 +91,10 @@ export interface IgmRecord {
   discrepanciesCount: number;
   /** Set when the line was listed automatically from a saved import job. */
   sourceJobId?: string;
+  /** Fix 9 C5: the company IGM series number (<prefix>/IGM/26-27/0001). Old records have none. */
+  igmNumber?: string;
+  /** Fix 9 C5: the carrier's IGM file (Storage). */
+  attachedFile?: import('../lib/fileStore').FileRef;
 }
 
 // A3. Shipping Instructions (SI)

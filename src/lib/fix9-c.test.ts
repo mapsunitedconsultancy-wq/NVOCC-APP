@@ -279,3 +279,83 @@ test('C4: HBL picker shows only HBLs of the same vessel/voyage, POL, POD, direct
   assert.match(modal, /<FileUploadField[\s\S]*module="mbl"/);
   assert.doesNotMatch(modal, /readAsDataURL/, 'no new base64 files');
 });
+
+// ───────────────────────────── C5 ─────────────────────────────
+const igmL = await import('./igmLine.ts');
+const igmF = await import('./igmFile.ts');
+const mpm = await import('./manifestPrintModels.ts');
+
+test('C5: three lines get items 1, 2, 3; one MBL with two HBLs gets sub-lines 1 and 2; containers of one HBL share it', () => {
+  assert.deepEqual(igmL.igmLineNumbers([{ mblNumber: 'M1', hblNumber: 'H1' }, { mblNumber: 'M2', hblNumber: 'H2' }, { mblNumber: 'M3', hblNumber: 'H3' }]), [
+    { item: 1, subLine: 1 }, { item: 2, subLine: 1 }, { item: 3, subLine: 1 },
+  ]);
+  assert.deepEqual(igmL.igmLineNumbers([{ mblNumber: 'M1', hblNumber: 'H1' }, { mblNumber: 'm1 ', hblNumber: 'H2' }, { mblNumber: 'M1', hblNumber: 'H1' }]), [
+    { item: 1, subLine: 1 }, { item: 1, subLine: 2 }, { item: 1, subLine: 1 },
+  ]);
+  const rec = igmL.buildIgmRecordFromLine({ ...igmL.blankIgmLine(), vesselName: 'MSC JADE', hblNumber: 'H1', consignee: 'X' }, { id: 'i1', lineMatched: false });
+  assert.notEqual(rec.itemNumber, '001', 'no fixed 001');
+  assert.doesNotMatch(read('./igmLine.ts'), /itemNumber: '001'/);
+});
+
+test('C5: line particulars print and go to the CSV; DRAFT mark and the customs-broker note stay', () => {
+  const ctx = { firm: { manifestFormatsApproved: false } as any, logoUrl: '', docPrefix: 'MT', fy: '26-27', seqs: {}, now: new Date('2026-12-23T10:00:00') };
+  const m = mpm.buildIgmPrintModel({ igmNumber: 'MT/IGM/26-27/0003', vesselName: 'MSC JADE', voyageNumber: '439W', lines: [
+    { mblNumber: 'M1', hblNumber: 'H1', consigneeName: 'A', packageCount: '80 DRUMS', cargoMovement: 'LC', natureOfCargo: 'Containerised', marks: 'KCI/01-80' },
+    { mblNumber: 'M1', hblNumber: 'H2', consigneeName: 'B', packagesNumber: 1200, packageKind: 'BAGS', cargoMovement: 'TI', cfsCode: 'INMUN1CFS' },
+  ] }, ctx);
+  assert.equal(m.igmNumber, 'MT/IGM/26-27/0003');
+  assert.equal(m.showDraft, true);
+  assert.deepEqual(m.lines.map(l => [l.item, l.subLine, l.cargoMovement, l.packagesNumber, l.packageKind]), [[1, 1, 'LC', 80, 'DRUMS'], [1, 2, 'TI', 1200, 'BAGS']]);
+  const rows = mpm.igmCsvRows(m);
+  assert.match(rows[0][0], /DRAFT/);
+  assert.match(rows[0][0], /check with your customs broker/);
+  const head = rows[1];
+  const r2 = rows[3];
+  assert.equal(r2[head.indexOf('Sub-line no.')], '2');
+  assert.equal(r2[head.indexOf('Cargo movement')], 'TI');
+  assert.equal(r2[head.indexOf('CFS / ICD code')], 'INMUN1CFS');
+  assert.equal(rows[2][head.indexOf('Marks and numbers')], 'KCI/01-80');
+  const print = read('../components/common/prints/IgmPrint.tsx');
+  assert.match(print, /DocWatermark text="DRAFT/);
+  assert.match(print, /data-doc="igm-movement"/);
+  assert.match(print, /Codes: check with your customs broker/);
+});
+
+test('C5: an IGM CSV / Excel file is read into lines by the paste reader; a PDF is attached only', () => {
+  const rows = [
+    ['Vessel', 'MSC JADE V.439W'], ['ETA', '30-Dec-2026'], [],
+    ['MBL No', 'HBL No', 'Consignee', 'Container No', 'Seal', 'No of Packages', 'Kind of Package', 'Gross Weight', 'Description', 'Cargo Movement'],
+    ['MEDUMUN991040', 'LCMUNHAM2600299', 'KUTCH CHEMICAL INDUSTRIES LTD', 'MSCU7710926', 'MSC88192', '80', 'DRUMS', '24500', 'ADHESIVES', 'LC'],
+    ['MEDUMUN991040', 'LCMUNHAM2600300', 'TAPI CHEM INDUSTRIES PVT LTD', 'MSCU7712343', 'MSC88193', '1200', 'BAGS', '21,500', 'PVC RESIN', 'XX'],
+    ['', '', '', '', '', '', '', '', '', ''],
+  ];
+  const lines = igmF.igmLinesFromRows(rows);
+  assert.equal(lines.length, 2);
+  assert.equal(lines[0].line.vesselName, 'MSC JADE');
+  assert.equal(lines[0].line.voyageNumber, '439W');
+  assert.equal(lines[1].line.grossWeightKg, 21500);
+  assert.equal(lines[1].line.packageCount, '1200 BAGS');
+  assert.equal(lines[0].extra.cargoMovement, 'LC');
+  assert.equal(lines[1].extra.cargoMovement, undefined, 'an unknown code is not stored');
+  assert.deepEqual(lines.map(l => l.problems), [[], []]);
+  assert.equal(igmF.groupIgmFileLines(lines).length, 1);
+  assert.match(read('./igmFile.ts'), /extractIgmDraftFromText\(text\)/, 'same reader as the paste box');
+  const page = read('../pages/manifests/ImportManifestPage.tsx');
+  assert.match(page, /<FileUploadField[\s\S]*module="igm"/);
+  assert.match(page, /data-igm-csv/);
+  assert.match(page, /allocateSeriesNumber|igmNumber/);
+  assert.match(read('../context/AppContext.tsx'), /allocateSeriesNumber\('IGM'/);
+});
+
+test('C5: inbound list keeps an ETA-passed vessel with no arrival, labelled; future-only rule stays for the rest', async () => {
+  const today = new Date('2026-12-23T00:00:00');
+  assert.equal(igmL.igmInboundState('2026-12-30', today, false), 'upcoming');
+  assert.equal(igmL.igmInboundState('2026-12-19', today, false), 'eta-passed');
+  assert.equal(igmL.igmInboundState('2026-12-19', today, true), 'hidden', 'arrived vessels leave the list');
+  assert.equal(igmL.igmInboundState('2027-03-01', today, false), 'hidden', 'beyond 30 days stays out');
+  assert.equal(igmL.igmInboundState('', today, false), 'hidden');
+  assert.equal(igmL.ETA_PASSED_LABEL, 'ETA passed - arrival not updated');
+  assert.match(read('../pages/manifests/ImportManifestPage.tsx'), /data-igm-eta-passed/);
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_igm_records', snapshotKey: 'igmRecords', list: true }), []);
+});

@@ -98,7 +98,7 @@ export function stripDoSuffix(doPrefix?: string): string {
   return v.endsWith('DO') && v.length > 3 ? v.slice(0, -2) : v === 'DO' ? '' : v;
 }
 
-export type TypedSeriesKind = 'DO' | 'QTN' | 'SI' | 'LR' | 'TRIP' | 'RCPT';
+export type TypedSeriesKind = 'DO' | 'QTN' | 'SI' | 'LR' | 'TRIP' | 'RCPT' | 'IGM';
 
 /** R6: "MT/DO/26-27/0001", "MT/QTN/26-27/0001": one series per document type per financial year. */
 export function buildTypedSeriesNumber(kind: TypedSeriesKind, prefix: string, fy: string, seq: number): string {
@@ -254,6 +254,7 @@ export const EXTRA_SERIES_FIELDS = {
   LR: { next: 'lrNextSeq', fy: 'lrSeqFy', label: 'Lorry Receipt (LR / bilty)' },
   TRIP: { next: 'tripNextSeq', fy: 'tripSeqFy', label: 'Trucking trip' },
   RCPT: { next: 'receiptNextSeq', fy: 'receiptSeqFy', label: 'Payment receipt' },
+  IGM: { next: 'igmNextSeq', fy: 'igmSeqFy', label: 'Import General Manifest (IGM)' },
 } as const;
 export type ExtraSeriesKind = keyof typeof EXTRA_SERIES_FIELDS;
 

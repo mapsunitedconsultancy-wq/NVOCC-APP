@@ -221,6 +221,8 @@ export interface DocumentNumberingConfig {
   tripSeqFy?: string;
   receiptNextSeq?: number;
   receiptSeqFy?: string;
+  /** Fix 9 C5: the IGM series restarts every financial year like the others. */
+  igmSeqFy?: string;
   resetYearly: boolean;
 }
 
