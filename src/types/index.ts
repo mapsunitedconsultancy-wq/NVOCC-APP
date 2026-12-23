@@ -530,7 +530,7 @@ export interface MBL {
   pod: string;
   etd: string;
   eta: string;
-  status: 'Carrier Draft' | 'Issued' | 'Originals Received' | 'Surrendered' | 'Telex Released';
+  status: 'Carrier Draft' | 'Issued' | 'Originals Received' | 'Surrendered' | 'Telex Released' | 'Cancelled';
   containerNumbers: string[];
   totalContainers: number;
   totalTeu: number;
@@ -549,6 +549,24 @@ export interface MBL {
   packageCount?: string;
   uploadedCopyName?: string;
   uploadedCopyUrl?: string;
+  /** Fix 9 C4: the carrier MBL file in Storage (B1). Old copies keep uploadedCopyUrl (base64, display only). */
+  uploadedCopy?: import('../lib/fileStore').FileRef;
+  /** Fix 9 C4: printed on the MBL. */
+  consigneeAddress?: string;
+  notifyAddress?: string;
+  /** Fix 9 C4: edits after Issued (with reason) and the cancellation, oldest first. */
+  history?: MblHistoryEntry[];
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+}
+
+export interface MblHistoryEntry {
+  at: string;
+  by: string;
+  action: 'Edited' | 'Cancelled';
+  reason: string;
+  changes: Array<{ field: string; from: string; to: string }>;
 }
 
 export interface ChargeMasterItem {

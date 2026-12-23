@@ -2366,8 +2366,17 @@ export const PrintModal: React.FC = () => {
               const mblPod = (mblRoute.isImport ? mblRoute.podName : data.pod) || '—';
               const mblTotalKg = Number(data.totalWeightKg) > 0 ? Number(data.totalWeightKg) : 0;
               const mblParty = mblParties(data, mblJob, firmDetails, parties as any[]);
+              // Fix 9 C4: typed consignee address and notify party print; a cancelled MBL carries a CANCELLED mark
+              const mblConsigneeAddress = String(data.consigneeAddress || '').trim() || mblParty.consignee.address;
+              const mblNotifyName = String(data.notifyParty || '').trim();
+              const mblNotifyAddress = String(data.notifyAddress || '').trim();
               return (
               <div className="relative z-10">
+                {data.status === 'Cancelled' && (
+                  <div className="mb-2 p-2 border-4 border-rose-600 text-rose-700 text-center font-black tracking-[0.3em] text-lg" data-mbl-print-cancelled>
+                    CANCELLED{data.cancelReason ? <span className="block text-[10px] tracking-normal font-bold">Reason: {data.cancelReason}{data.cancelledAt ? ` · ${formatDateStandard(data.cancelledAt)}` : ''}</span> : null}
+                  </div>
+                )}
                 {/* Internal Carrier MBL Record Summary Header (MBL3: Not carrier-issued B/L) */}
                 <div className="border-2 border-zinc-900 pb-3 mb-0 bg-zinc-900 text-white p-4 rounded-t-sm flex justify-between items-center">
                   <div>
@@ -2416,11 +2425,17 @@ export const PrintModal: React.FC = () => {
                       {mblParty.consignee.name || '—'}
                     </p>
                     <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">
-                      {mblParty.consignee.address}
+                      {mblConsigneeAddress}
                       {mblParty.consignee.gstin ? <><br />GSTIN: {mblParty.consignee.gstin}</> : null}
                       {data.uploadedCopyName ? <><br />Attached Carrier PDF: {data.uploadedCopyName}</> : null}
                     </p>
                   </div>
+                </div>
+
+                <div className="border-x-2 border-b-2 border-zinc-900 p-3 text-xs" data-mbl-print-notify>
+                  <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">Notify Party:</span>
+                  <p className="font-bold text-zinc-950 text-[11px] uppercase">{mblNotifyName || '—'}</p>
+                  {mblNotifyAddress && <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">{mblNotifyAddress}</p>}
                 </div>
 
                 {/* Routing & Vessel Row */}

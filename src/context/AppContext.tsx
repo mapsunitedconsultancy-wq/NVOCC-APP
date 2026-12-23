@@ -63,6 +63,8 @@ import { allocateVgmNumber } from '../lib/vgmNumbering';
 import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
+import { mblCancelBlock, mblChanges, mblEditRule } from '../lib/mblActions';
+import type { MblHistoryEntry } from '../types';
 import { extractSiFull } from '../lib/siFull';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
@@ -348,6 +350,8 @@ interface AppContextType {
   mbls: MBL[];
   addMBL: (mbl: MBL, directorOverrideReason?: string) => void;
   updateMBL: (id: string, updates: Partial<MBL>) => void;
+  editMBL: (id: string, updates: Partial<MBL>, reason?: string, directorOverrideReason?: string) => boolean;
+  cancelMBL: (id: string, reason: string) => boolean;
   deleteMBL: (id: string) => void;
 
   invoices: Invoice[];
@@ -3007,6 +3011,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diff.newValue
     );
     showToast('info', `MBL ${existing?.mblNumber || id} Updated`, 'Status updated.');
+  };
+
+  // Fix 9 C4: edit a saved MBL. Before Issued any field may change; after Issued a reason is required and the change is
+  // listed in the MBL's history (old -> new); after Telex Released (or Cancelled) the edit is refused with the reason.
+  const editMBL = (id: string, updates: Partial<MBL>, reason = '', directorOverrideReason?: string): boolean => {
+    const existing = mbls.find(m => m.id === id);
+    if (!existing) return false;
+    if (!requirePermission('mbl.edit', existing.mblNumber)) return false;
+    const rule = mblEditRule(existing);
+    if (!rule.allowed) {
+      showToast('error', `MBL ${existing.mblNumber} not edited`, rule.blockReason);
+      addAuditLog('Blocked MBL Edit', 'MBL', existing.mblNumber, rule.blockReason);
+      return false;
+    }
+    const changes = mblChanges(existing, updates);
+    if (changes.length === 0) { showToast('info', 'No changes', `MBL ${existing.mblNumber} is unchanged.`); return true; }
+    if (rule.needsReason && !reason.trim()) {
+      showToast('error', 'Reason needed', `MBL ${existing.mblNumber} is ${existing.status}: type why it is changed.`);
+      return false;
+    }
+    if (updates.mblNumber && findDuplicateMbl(mbls, updates.mblNumber, existing.id)) {
+      showToast('error', `Duplicate MBL ${String(updates.mblNumber).toUpperCase()}`, duplicateMblMessage(updates.mblNumber, findDuplicateMbl(mbls, updates.mblNumber, existing.id)!));
+      return false;
+    }
+    const entry: MblHistoryEntry = { at: getNow().toISOString(), by: currentUser?.name || 'User', action: 'Edited', reason: reason.trim() || 'Edited before issue', changes };
+    updateMBL(id, { ...updates, history: [...(existing.history || []), entry], ...(directorOverrideReason ? { directorOverrideReason } : {}) } as any);
+    addAuditLog('Edited MBL', 'MBL', existing.mblNumber, `${reason.trim() ? `Reason: ${reason.trim()}. ` : ''}${changes.map(c => `${c.field}: ${c.from} -> ${c.to}`).join('; ')}`, changes.map(c => `${c.field}: ${c.from}`).join('; '), changes.map(c => `${c.field}: ${c.to}`).join('; '));
+    return true;
+  };
+
+  // Fix 9 C4: cancel an MBL with a reason. Blocked while a DO is issued on any linked HBL. The record stays (status Cancelled).
+  const cancelMBL = (id: string, reason: string): boolean => {
+    const existing = mbls.find(m => m.id === id);
+    if (!existing) return false;
+    if (!requirePermission('mbl.cancel', existing.mblNumber)) return false;
+    if (existing.status === 'Cancelled') { showToast('info', 'Already cancelled', `MBL ${existing.mblNumber} is already cancelled.`); return false; }
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the MBL is cancelled.'); return false; }
+    const block = mblCancelBlock(existing, deliveryOrders);
+    if (block) {
+      showToast('error', `MBL ${existing.mblNumber} not cancelled`, block);
+      addAuditLog('Blocked MBL Cancel', 'MBL', existing.mblNumber, block);
+      return false;
+    }
+    const at = getNow().toISOString();
+    const by = currentUser?.name || 'User';
+    const entry: MblHistoryEntry = { at, by, action: 'Cancelled', reason: reason.trim(), changes: [{ field: 'Status', from: existing.status, to: 'Cancelled' }] };
+    setMbls(prev => prev.map(m => (m.id === id ? { ...m, status: 'Cancelled', cancelledAt: at, cancelledBy: by, cancelReason: reason.trim(), reconciled: false, history: [...(m.history || []), entry] } : m)));
+    addAuditLog('Cancelled MBL', 'MBL', existing.mblNumber, `Reason: ${reason.trim()}`, existing.status, 'Cancelled');
+    showToast('success', `MBL ${existing.mblNumber} cancelled`, 'The record is kept with a CANCELLED mark.');
+    return true;
   };
 
   const deleteMBL = (id: string) => {
@@ -5771,6 +5825,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         mbls,
         addMBL,
         updateMBL,
+        editMBL,
+        cancelMBL,
         deleteMBL,
         invoices,
         addInvoice,

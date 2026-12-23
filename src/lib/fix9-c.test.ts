@@ -218,3 +218,64 @@ test('C3: SI number from the company series; Convert to HBL draft carries the ne
   const { syncProblems } = await import('./syncProof.ts');
   assert.deepEqual(syncProblems({ storageKey: 'maps_shipping_instructions', snapshotKey: 'shippingInstructions', list: true }), []);
 });
+
+// ───────────────────────────── C4 ─────────────────────────────
+const mblA = await import('./mblActions.ts');
+
+test('C4: edit rules — draft free, Issued needs a reason, Telex Released blocked; changes listed old -> new', () => {
+  assert.deepEqual(mblA.mblEditRule({ status: 'Carrier Draft' }), { allowed: true, needsReason: false, blockReason: '' });
+  assert.equal(mblA.mblEditRule({ status: 'Issued' }).needsReason, true);
+  assert.equal(mblA.mblEditRule({ status: 'Originals Received' }).needsReason, true);
+  const telex = mblA.mblEditRule({ status: 'Telex Released' });
+  assert.equal(telex.allowed, false);
+  assert.match(telex.blockReason, /Telex Released/);
+  assert.equal(mblA.mblEditRule({ status: 'Cancelled' }).allowed, false);
+  const ch = mblA.mblChanges({ totalWeightKg: 21000, pod: 'Jebel Ali (AEJEA)', notifyParty: '' } as any, { totalWeightKg: 21500, pod: 'Jebel Ali (AEJEA)', notifyParty: 'SAME AS CONSIGNEE' } as any);
+  assert.deepEqual(ch, [
+    { field: 'Weight (kg)', from: '21000', to: '21500' },
+    { field: 'Notify party', from: '—', to: 'SAME AS CONSIGNEE' },
+  ]);
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /const editMBL = [\s\S]*?requirePermission\('mbl\.edit'[\s\S]*?rule\.needsReason && !reason\.trim\(\)/);
+});
+
+test('C4: cancel is blocked by a live DO on a linked HBL (message names the DO); cancelled MBL leaves counts and frees boxes', async () => {
+  const mbl = { mblNumber: 'MEDU1234567', linkedHbls: ['MT/HBL/0001', 'MT/HBL/0002'] };
+  const dos = [{ doNumber: 'MT/DO/0007', blNumber: 'MT/HBL/0002', mblNumber: '', status: 'Issued' }] as any;
+  assert.match(mblA.mblCancelBlock(mbl, dos), /MT\/DO\/0007/);
+  assert.equal(mblA.mblCancelBlock(mbl, [{ ...dos[0], status: 'Cancelled' }]), '');
+  assert.equal(mblA.mblCancelBlock(mbl, []), '');
+  assert.equal(mblA.isLiveMbl({ status: 'Cancelled' }), false);
+  const { findActiveContainerConflicts } = await import('./iso6346.ts');
+  const r = findActiveContainerConflicts('MSCU7712359', 'new', [], [{ id: 'm1', mblNumber: 'X', status: 'Cancelled', containerNumbers: ['MSCU7712359'] }]);
+  assert.equal(r.mblConflicts.length, 0);
+  const page = read('../pages/mbl/MblPage.tsx');
+  assert.match(page, /const liveMbls = mbls\.filter\(isLiveMbl\)/);
+  assert.match(page, /data-mbl-cancelled-mark/);
+  assert.match(page, /perm\.why\('mbl\.cancel'\)/);
+  const print = read('../components/common/PrintModal.tsx');
+  assert.match(print, /data-mbl-print-cancelled/);
+  assert.match(print, /data-mbl-print-notify/);
+});
+
+test('C4: HBL picker shows only HBLs of the same vessel/voyage, POL, POD, direction and not on another live MBL', () => {
+  const h = (n: string, o: any = {}) => ({ hblNumber: n, oceanVessel: 'MSC ANNA', voyageNo: '652W', portOfLoading: 'Mundra (INMUN)', polCode: 'INMUN', portOfDischarge: 'Jebel Ali (AEJEA)', podCode: 'AEJEA', status: 'Issued', shipmentId: 'j1', ...o });
+  const hbls = [h('A'), h('B', { voyageNo: '653W' }), h('C', { podCode: 'AESHJ', portOfDischarge: 'Sharjah (AESHJ)' }), h('D'), h('E', { status: 'Cancelled' }), h('F', { shipmentId: 'j2' })] as any;
+  const mbls = [{ mblNumber: 'OTHER', status: 'Issued', linkedHbls: ['D'] }, { mblNumber: 'DEAD', status: 'Cancelled', linkedHbls: ['A'] }] as any;
+  const res = mblA.mblHblCandidates(hbls, mbls, {
+    vesselVoyage: 'MSC ANNA / 652W', pol: 'Mundra (INMUN)', pod: 'Jebel Ali (AEJEA)', direction: 'Export',
+    jobDirection: (x: any) => (x.shipmentId === 'j2' ? 'Import' : 'Export'),
+  });
+  const by = Object.fromEntries(res.map(r => [r.hbl.hblNumber, r]));
+  assert.equal(by.A.fits, true, 'an HBL on a cancelled MBL is free again');
+  assert.match(by.B.reasons.join(), /voyage 653W/);
+  assert.match(by.C.reasons.join(), /POD/);
+  assert.match(by.D.reasons.join(), /already on MBL OTHER/);
+  assert.match(by.E.reasons.join(), /cancelled/);
+  assert.match(by.F.reasons.join(), /import job/);
+  const modal = read('../pages/mbl/RecordMblModal.tsx');
+  assert.match(modal, /data-mbl-show-all/);
+  assert.match(modal, /Doesn't fit: \{reasons\.join/);
+  assert.match(modal, /<FileUploadField[\s\S]*module="mbl"/);
+  assert.doesNotMatch(modal, /readAsDataURL/, 'no new base64 files');
+});

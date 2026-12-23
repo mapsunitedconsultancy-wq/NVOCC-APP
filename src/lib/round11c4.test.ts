@@ -411,7 +411,8 @@ test('C2: import MBL shipper is the overseas agent and the consignee is the comp
   const placeholder = pfacts.mblParties({}, { id: 'J3', jobType: 'Export', agentName: 'Jebel Ali Destination Agent (United Arab Emirates)' }, firm, []);
   assert.equal(placeholder.consignee.name, '', 'a placeholder agent is never printed');
   const modal = read('../pages/mbl/RecordMblModal.tsx');
-  assert.equal((modal.match(/setBookingRef\(/g) || []).length, 1, 'our booking number is never copied into the carrier booking reference (only the typing box sets it)');
+  // fix 9 C4: the edit form also refills it from the saved MBL's own carrier reference (not from our booking number)
+  assert.equal((modal.replace(/setBookingRef\(editMbl\.carrierBookingRef \|\| ''\)/g, '').match(/setBookingRef\(/g) || []).length, 1, 'our booking number is never copied into the carrier booking reference (only the typing box sets it)');
   assert.match(modal, /data-mbl-parties/);
 });
 
