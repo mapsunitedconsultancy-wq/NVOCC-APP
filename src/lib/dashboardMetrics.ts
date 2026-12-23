@@ -4,7 +4,7 @@
  * "Today" always comes from getToday() (Asia/Kolkata).
  */
 import type { Shipment, Invoice, VendorBill } from '../types';
-import { computeJobPnl } from './jobPnl';
+import { computeJobPnl, isActiveShipment } from './jobPnl';
 import { getToday, daysBetween, parseCutoffDateTime } from './time';
 import { parseStandardDate } from '../utils/systemClock';
 
@@ -279,6 +279,76 @@ export function portThroughput(shipments: Shipment[]): PortThroughputRow[] {
     map.set(code, row);
   }
   return Array.from(map.values()).sort((a, b) => b.jobs - a.jobs || b.teu - a.teu);
+}
+
+export interface TradeLaneRow {
+  /** "INMUN>AEJEA" (codes; a job without a code uses its port name). */
+  key: string;
+  polCode: string;
+  podCode: string;
+  polName: string;
+  podName: string;
+  direction: 'Export' | 'Import' | 'Cross-trade';
+  jobs: number;
+  teu: number;
+  carriers: string[];
+  jobIds: string[];
+  /** Earliest ETD / ETA from today on among the lane's jobs; '' when none is dated. */
+  nextEtd: string;
+  nextEta: string;
+}
+
+const laneCode = (code: unknown, name: unknown) => {
+  const c = String(code || '').trim().toUpperCase();
+  if (c) return c;
+  return String(name || '').trim().toLowerCase().replace(/\bport\b/g, '').replace(/[^a-z0-9]+/g, ' ').trim();
+};
+
+/**
+ * Fix 9 C1: the company's active trade lanes (POL -> POD), one row per lane, grouped by port CODE (so "Mundra" and
+ * "Mundra Port" are one lane). Used by the lane cards AND the world map, so both always agree.
+ * Only active jobs count (isActiveShipment: no delivered, closed, cancelled or sample jobs).
+ */
+export function tradeLanes(
+  shipments: Shipment[],
+  opts: { today?: Date; portName?: (code: string) => string | null | undefined } = {},
+): TradeLaneRow[] {
+  const today = opts.today || getToday();
+  const t0 = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
+  const map = new Map<string, TradeLaneRow & { etdT: number; etaT: number }>();
+  for (const s of shipments || []) {
+    if (!isActiveShipment(s)) continue;
+    const pol = laneCode(s.polCode, s.polName);
+    const pod = laneCode(s.podCode, s.podName);
+    if (!pol || !pod) continue;
+    const direction = (s.jobType === 'Import' || s.jobType === 'Cross-trade' ? s.jobType : 'Export') as TradeLaneRow['direction'];
+    const key = `${pol}>${pod}`;
+    const nameOf = (code: string, fallback: unknown) =>
+      (/^[A-Z]{2}[A-Z0-9]{3}$/.test(code) && opts.portName?.(code)) || String(fallback || code).trim() || code;
+    const row = map.get(key) || {
+      key, polCode: /^[A-Z]{2}[A-Z0-9]{3}$/.test(pol) ? pol : '', podCode: /^[A-Z]{2}[A-Z0-9]{3}$/.test(pod) ? pod : '',
+      polName: nameOf(pol, s.polName), podName: nameOf(pod, s.podName), direction,
+      jobs: 0, teu: 0, carriers: [], jobIds: [], nextEtd: '', nextEta: '', etdT: Infinity, etaT: Infinity,
+    };
+    row.jobs += 1;
+    row.teu += teuOf(s);
+    row.jobIds.push(s.id);
+    const c = (s.carrierName || '').trim();
+    if (c && !row.carriers.includes(c)) row.carriers.push(c);
+    const etd = validDate(s.etd);
+    if (etd && etd.getTime() >= t0 && etd.getTime() < row.etdT) { row.etdT = etd.getTime(); row.nextEtd = String(s.etd); }
+    const eta = validDate(s.eta);
+    if (eta && eta.getTime() >= t0 && eta.getTime() < row.etaT) { row.etaT = eta.getTime(); row.nextEta = String(s.eta); }
+    map.set(key, row);
+  }
+  return Array.from(map.values())
+    .map(({ etdT, etaT, ...r }) => r)
+    .sort((a, b) => b.teu - a.teu || b.jobs - a.jobs || a.key.localeCompare(b.key));
+}
+
+/** Fix 9 C1: does a job belong to a lane (same grouping rule as tradeLanes)? */
+export function shipmentOnLane(s: Shipment, laneKey: string): boolean {
+  return `${laneCode(s.polCode, s.polName)}>${laneCode(s.podCode, s.podName)}` === laneKey;
 }
 
 /** "Oct 2026 - Nov 2026" from the real ETD/ETA of the jobs shown; "" when no job has a valid date. */

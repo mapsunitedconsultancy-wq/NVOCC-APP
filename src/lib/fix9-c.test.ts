@@ -27,8 +27,11 @@ test('C2: port file names its source and version; search "jebel" finds AEJEA; IN
   assert.ok(ports.some(p => p.code === 'INAMD'));
 });
 
-test('C2: coordinates come only from UN/LOCODE (Kandla has them, Jebel Ali has none in the list)', () => {
+test('C2: coordinates from UN/LOCODE, else the named second source (map only); the file says which', () => {
+  assert.match(portFile.coordinates, /UN\/LOCODE/);
   assert.ok(full.portCoordinates('INIXY', ports));
+  assert.ok(full.portCoordinates('AEJEA', ports), 'Jebel Ali drawn from the second source');
+  assert.ok(full.portCoordinates('INMUN', ports), 'Mundra drawn from the second source');
   const kandla = full.portCoordinates('INIXY', ports)!;
   assert.ok(Math.abs(kandla[0] - 23.03) < 0.1 && Math.abs(kandla[1] - 70.22) < 0.1);
 });
@@ -94,4 +97,43 @@ test('C2: DG class picker lists every IMDG class and division; the quote uses it
   const nums = dg.IMDG_CLASS_OPTIONS.map(o => dg.imdgClassNumber(o.value));
   for (const c of ['1.1','1.2','1.3','1.4','1.5','1.6','2.1','2.2','2.3','3','4.1','4.2','4.3','5.1','5.2','6.1','6.2','7','8','9']) assert.ok(nums.includes(c), c);
   assert.match(read('../pages/rates-quotes/QuotationPipelinePage.tsx'), /IMDG_CLASS_OPTIONS\.map/);
+});
+
+// ───────────────────────────── C1 ─────────────────────────────
+test('C1: lanes grouped by port code ("Mundra" and "Mundra Port" are one lane), active jobs only, TEU and next ETD', async () => {
+  const dm = await import('./dashboardMetrics.ts');
+  const job = (id: string, extra: any) => ({ id, jobType: 'Export', status: 'booked', polCode: 'INMUN', podCode: 'AEJEA', containers: [{ equipmentType: "40'HC" }], ...extra });
+  const lanes = dm.tradeLanes([
+    job('J1', { polName: 'Mundra', etd: '28-Dec-2026' }),
+    job('J2', { polName: 'Mundra Port', etd: '24-Dec-2026' }),
+    job('J3', { status: 'delivered' }),
+    job('J4', { jobType: 'Import', polCode: 'CNSHA', podCode: 'INIXY', containers: [{ equipmentType: "20'GP" }] }),
+  ] as any, { today: new Date(2026, 11, 23), portName: c => ({ INMUN: 'Mundra', AEJEA: 'Jebel Ali' } as any)[c] });
+  assert.equal(lanes.length, 2);
+  const mun = lanes.find(l => l.key === 'INMUN>AEJEA')!;
+  assert.equal(mun.jobs, 2);
+  assert.equal(mun.teu, 4);
+  assert.equal(mun.polName, 'Mundra');
+  assert.equal(mun.nextEtd, '24-Dec-2026');
+  assert.equal(lanes.find(l => l.key === 'CNSHA>INIXY')!.direction, 'Import');
+  assert.equal(dm.shipmentOnLane({ polCode: 'INMUN', podCode: 'AEJEA' } as any, 'INMUN>AEJEA'), true);
+  assert.equal(dm.tradeLanes([], {}).length, 0);
+});
+
+test('C1: map drawing helpers (projection, line width by TEU) and the page uses one lane list for cards and map', async () => {
+  const lm = await import('./laneMap.ts');
+  const [x, y] = lm.project(0, 0);
+  assert.equal(x, lm.MAP_W / 2);
+  assert.ok(y > 0 && y < lm.MAP_H);
+  assert.equal(lm.laneWidth(10, 10), 6);
+  assert.equal(lm.laneWidth(0, 10), 1.5);
+  assert.match(lm.geometryPath({ type: 'Polygon', coordinates: [[[0, 0], [10, 0], [10, 10], [0, 0]]] }), /^M.*Z$/);
+  const page = read('../pages/shipments/ShipmentsPage.tsx');
+  assert.match(page, /tradeLanes\(shipments/);
+  assert.match(page, /<LaneMap lanes=\{portRows\}/);
+  assert.match(page, /shipmentOnLane\(s, laneFilter\)/);
+  const map = read('../pages/shipments/LaneMap.tsx');
+  assert.match(map, /No active lanes yet/);
+  assert.match(map, /Not on map:/);
+  assert.match(map, /import\('world-atlas\/countries-110m\.json\?url'\)/);
 });
