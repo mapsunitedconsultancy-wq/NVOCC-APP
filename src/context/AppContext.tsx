@@ -63,6 +63,7 @@ import { allocateVgmNumber } from '../lib/vgmNumbering';
 import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
+import { extractSiFull } from '../lib/siFull';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
@@ -462,7 +463,16 @@ interface AppContextType {
       sealNumber?: string;
       containerType?: string;
       grossWeightKg?: number;
+      packageCount?: string;
+      packageDescription?: string;
+      volumeCbm?: number;
     }>;
+    marksAndNumbers?: string;
+    freightTerm?: 'Prepaid' | 'Collect';
+    numberOfOriginals?: number;
+    placeOfReceipt?: string;
+    placeOfDelivery?: string;
+    measurementCbm?: number;
   }) => string | null;
 
   salesQuotations: SalesQuotation[];
@@ -3789,6 +3799,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
         : undefined,
     };
+    // Fix 9 C3: the same full SI reading as the SI screen (container lines, summed totals, new fields).
+    const fullSi = extractSiFull(si.rawContent || '', []);
+    for (const [k, v] of Object.entries(fullSi.parsedData)) {
+      if (v !== undefined && (parsedData as any)[k] === undefined) (parsedData as any)[k] = v;
+    }
+    if (fullSi.parsedData.grossWeightKg) parsedData.grossWeightKg = fullSi.parsedData.grossWeightKg;
+    if (fullSi.parsedData.packageCount) parsedData.packageCount = fullSi.parsedData.packageCount;
     const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
     // Round 11c fix 2 (Part 2.2): auto-link the SI to an existing booking when the text names a job / booking number.
     let matchedShipmentId = si.matchedShipmentId;
@@ -3870,7 +3887,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sealNumber?: string;
         containerType?: string;
         grossWeightKg?: number;
+        packageCount?: string;
+        packageDescription?: string;
+        volumeCbm?: number;
       }>;
+      // Fix 9 C3: the new SI fields go to the HBL draft too.
+      marksAndNumbers?: string;
+      freightTerm?: 'Prepaid' | 'Collect';
+      numberOfOriginals?: number;
+      placeOfReceipt?: string;
+      placeOfDelivery?: string;
+      measurementCbm?: number;
     }
   ): string | null => {
     const si = shippingInstructions.find(s => s.id === siId);
@@ -3909,7 +3936,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notifyPartyText: overrides?.notifyPartyText || si.parsedData.notifyParty || 'SAME AS CONSIGNEE',
       deliveryContact: '',
       preCarriageBy: '',
-      placeOfReceipt: finalPol,
+      placeOfReceipt: overrides?.placeOfReceipt || si.parsedData.placeOfReceipt || finalPol,
       oceanVessel: overrides?.oceanVessel || linkedShip?.vesselName || '',
       voyageNo: overrides?.voyageNo || linkedShip?.voyageNumber || '',
       polCode,
@@ -3917,8 +3944,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       podCode: linkedShip?.podCode || podCode,
       portOfDischarge: finalPod,
       fpodName: overrides?.fpodName || finalPod,
-      placeOfDelivery: overrides?.fpodName || finalPod,
-      marksAndNumbers: '',
+      placeOfDelivery: overrides?.placeOfDelivery || si.parsedData.placeOfDelivery || overrides?.fpodName || finalPod,
+      marksAndNumbers: overrides?.marksAndNumbers ?? si.parsedData.marksAndNumbers ?? '',
       containerAndSeals:
         finalContainers.length > 0
           ? finalContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / SEAL ${c.sealNumber}` : ''}`).join('\n')
@@ -3928,12 +3955,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hsCodes: overrides?.hsCodes && overrides.hsCodes.length > 0 ? overrides.hsCodes : si.parsedData.hsCode ? [si.parsedData.hsCode] : undefined,
       usesOfProduct: (overrides?.usesOfProduct || si.parsedData.usesOfProduct || resolveUsesOfProduct('', overrides?.hsCodes || si.parsedData.hsCode).toUpperCase()) || undefined,
       grossWeightKg: overrides?.grossWeightKg ?? si.parsedData.grossWeightKg ?? 0,
-      measurementCbm: si.parsedData.volumeCbm || 0,
+      measurementCbm: overrides?.measurementCbm || si.parsedData.volumeCbm || 0,
       freightPayableAt: finalPol || 'Mundra, India',
-      freightTerm: 'Prepaid',
+      freightTerm: overrides?.freightTerm || si.parsedData.freightTerms || 'Prepaid',
       freightCharges: [],
       totalFreightUSD: 0,
-      numberOfOriginals: 3,
+      numberOfOriginals: overrides?.numberOfOriginals || si.parsedData.originalBls || 3,
       placeOfIssue: 'Gandhidham, Gujarat',
       dateOfIssue: formatDateStandard(getSystemDate()),
       status: 'Draft',
@@ -3946,11 +3973,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         containerNumber: c.containerNumber,
         containerType: c.containerType || "20'GP",
         sealNumber: c.sealNumber || '',
-        packageCount: '',
-        packageDescription: '',
+        packageCount: (c as any).packageCount || '',
+        packageDescription: (c as any).packageDescription || '',
         grossWeightKg: c.grossWeightKg || 0,
         netWeightKg: 0,
-        volumeCbm: 0
+        volumeCbm: (c as any).volumeCbm || 0
       }))
     };
 

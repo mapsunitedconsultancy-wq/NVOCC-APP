@@ -73,9 +73,11 @@ const SI_LABELS =
   'port\\s*of\\s*loading|loading\\s*port|pol|port\\s*of\\s*discharge|discharge\\s*port|pod|destination|' +
   'commodity|cargo(?:\\s*description)?|goods|description|hs\\s*code|hsn|vessel|vsl|packages|pkgs|packing|cartons|boxes|' +
   'quantity|equipment|cntr\\s*qty|gross\\s*(?:wt|weight)|total\\s*(?:gross\\s*)?(?:wt|weight)|net\\s*(?:wt|weight)|weight|wt|' +
-  'containers?(?:\\s*no)?|seals?(?:\\s*no)?|marks';
+  'containers?(?:\\s*no)?|seals?(?:\\s*no)?|marks|' +
+  // Fix 9 C3: the new SI fields end the value before them too.
+  'freight(?:\\s*terms?)?|place\\s*of\\s*receipt|place\\s*of\\s*delivery|final\\s*destination|original\\s*b\\/?ls?|no\\.?\\s*of\\s*originals';
 const SI_VALUE_END = `(?=\\s*(?:[|;\\r\\n]|\\s+(?:${SI_LABELS})(?![A-Za-z])\\s*[:\\-]\\s|,\\s+(?:pol|pod|hs|hsn|vessel|vsl|etd|eta|gross|net|total|port\\s*of)\\b)|\\s*$)`;
-function labelRegex(labelAlt: string): RegExp {
+export function labelRegex(labelAlt: string): RegExp {
   return new RegExp(`\\b(?:${labelAlt})(?![A-Za-z])\\s*[:\\-]\\s*(.+?)${SI_VALUE_END}`, 'i');
 }
 
@@ -94,7 +96,7 @@ function matchPortField(f: ExtractedFieldProvenance<string>): ExtractedFieldProv
   return hit ? { ...f, value: portLabel(hit) } : f;
 }
 
-const SI_PACKAGE_UNITS = 'Boxes|Cartons|Bags|Jumbo Bags|Bulk Bags?|Pallets|Drums|Bundles|Packages|Pkgs|Pieces|Pcs|Rolls|Crates|Cases|Barrels|Sacks|Bales|Coils|Reels';
+export const SI_PACKAGE_UNITS = 'Boxes|Cartons|Bags|Jumbo Bags|Bulk Bags?|Pallets|Drums|Bundles|Packages|Pkgs|Pieces|Pcs|Rolls|Crates|Cases|Barrels|Sacks|Bales|Coils|Reels';
 
 /**
  * Package count: a stated TOTAL wins; "N bags per container" is multiplied by the number of containers; the same
@@ -142,7 +144,7 @@ export function readPackageCount(raw: string, containerCount: number): Extracted
 }
 
 /** The equipment size and type only when the text states it ("2 x 20GP", "1x40HC", "40' HC"). */
-function statedEquipmentType(text: string): string {
+export function statedEquipmentType(text: string): string {
   const m = /(?<![0-9])(20|40|45)\s*['\u2032]?\s*(GP|DC|HC|HQ|RF|OT|FR|Dry|Reefer)?/i.exec(text || '');
   if (!m) return '';
   const kind = (m[2] || '').toUpperCase();

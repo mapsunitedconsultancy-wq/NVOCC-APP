@@ -120,9 +120,34 @@ export interface ShippingInstruction {
       sizeType: string;
     }>;
     specialInstructions?: string;
+    /** Fix 9 C3: one line per container (all optional; old SIs have none). */
+    containerLines?: SiContainerLine[];
+    marksAndNumbers?: string;
+    freightTerms?: 'Prepaid' | 'Collect' | '';
+    bookingNo?: string;
+    placeOfReceipt?: string;
+    placeOfDelivery?: string;
+    /** Number of original B/Ls asked for. */
+    originalBls?: number;
+    packageKind?: string;
   };
   parsingConfidence: number;
   attachedDocName?: string;
+  /** Fix 9 C3: the SI file uploaded to Storage (B1). Old SIs keep attachedDocName only. */
+  attachedFile?: import('../lib/fileStore').FileRef;
+}
+
+/** Fix 9 C3: one container line of a Shipping Instruction. */
+export interface SiContainerLine {
+  /** Number of containers on this line (1 for a numbered box; "2 x 40HC" lines without numbers keep 2). */
+  count: number;
+  sizeType: string;
+  containerNumber: string;
+  sealNumber: string;
+  packages: number;
+  packageKind: string;
+  grossKg: number;
+  cbm: number;
 }
 
 // A4. Quotation Pipeline (Sales CRM)

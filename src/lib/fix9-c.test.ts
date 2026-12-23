@@ -137,3 +137,84 @@ test('C1: map drawing helpers (projection, line width by TEU) and the page uses 
   assert.match(map, /Not on map:/);
   assert.match(map, /import\('world-atlas\/countries-110m\.json\?url'\)/);
 });
+
+// ───────────────────────────── C3 ─────────────────────────────
+const siFull = await import('./siFull.ts');
+const SI_TWO_BOXES = `Booking No: MAPS-241397
+Shipper: TAPI CHEM INDUSTRIES PVT LTD,, Morbi,, Gujarat
+Consignee: GULF POLYMERS LLC, Dubai
+POL: Mundra
+POD: Jebel Ali
+Cargo: Polypropylene Granules
+HS Code: 39021000
+Container: MSCU7712343 / SEAL ML123456 / 40HC
+Packages: 1,200 Bags
+Gross Weight: 21,500 KGS
+Container: MSCU7712359 / SEAL ML123457 / 40HC
+Packages: 1,200 Bags
+Gross Weight: 21,500 KGS
+Freight: Prepaid
+Marks: TCI/GPL/01
+No of Originals: 3`;
+
+test('C3: two-container SI gives 43,000 kg and 2,400 packages, linked to its booking, commas tidied', () => {
+  const r = siFull.extractSiFull(SI_TWO_BOXES, [{ id: 'MAPS-241397' }, { id: 'MAPS-999999' }]);
+  assert.equal(r.parsedData.grossWeightKg, 43000);
+  assert.equal(r.parsedData.packageCount, '2,400 BAGS');
+  assert.equal(r.linkedShipmentId, 'MAPS-241397');
+  assert.equal(r.parsedData.shipperName, 'TAPI CHEM INDUSTRIES PVT LTD, Morbi, Gujarat');
+  assert.equal(r.parsedData.containerLines!.length, 2);
+  assert.deepEqual(r.parsedData.containerLines!.map(l => [l.sealNumber, l.packages, l.grossKg, l.sizeType]), [['ML123456', 1200, 21500, "40'HC"], ['ML123457', 1200, 21500, "40'HC"]]);
+  assert.equal(r.parsedData.freightTerms, 'Prepaid');
+  assert.equal(r.parsedData.marksAndNumbers, 'TCI/GPL/01');
+  assert.equal(r.parsedData.originalBls, 3);
+  // "2 x 21,500 kg" written on one line also sums.
+  const r2 = siFull.extractSiFull('Shipper: A\nWeight: 2 x 21,500 kg\nPackages: 2 x 1,200 bags');
+  assert.equal(r2.parsedData.grossWeightKg, 43000);
+  assert.equal(r2.parsedData.packageCount, '2,400 BAGS');
+  // nothing invented: a field not in the text stays empty
+  assert.equal(r2.parsedData.freightTerms, undefined);
+  assert.equal(r2.parsedData.originalBls, undefined);
+});
+
+test('C3: a CSV / Excel SI is turned into text the same parser reads', async () => {
+  const ft = await import('./fileText.ts');
+  const csv = 'Shipper,TAPI CHEM INDUSTRIES PVT LTD\nConsignee,GULF POLYMERS LLC\nPOL,Mundra\nPOD,Jebel Ali\nBooking No,MAPS-241397\n' +
+    'Container No,Seal,Type,Packages,Kind,Gross Weight\nMSCU7712343,ML123456,40HC,1200,Bags,21500\nMSCU7712359,ML123457,40HC,1200,Bags,21500\n';
+  const text = ft.rowsToText(ft.parseCsvRows(csv));
+  const r = siFull.extractSiFull(text, [{ id: 'MAPS-241397' }]);
+  assert.equal(r.parsedData.shipperName, 'TAPI CHEM INDUSTRIES PVT LTD');
+  assert.equal(r.parsedData.grossWeightKg, 43000);
+  assert.equal(r.parsedData.packageCount, '2,400 BAGS');
+  assert.equal(r.linkedShipmentId, 'MAPS-241397');
+  assert.match(ft.emlBody('Subject: SI\nContent-Type: text/plain\n\nShipper: A'), /Shipper: A/);
+  assert.equal(ft.SCANNED_PDF_MESSAGE, 'This PDF has no text (scanned). Type the details or paste the text.');
+});
+
+test('C3: status words (old Unparsed shows as New), "<n> to review" badge, "Fields found" column', () => {
+  assert.equal(siFull.siStatusLabel('Unparsed'), 'New');
+  assert.equal(siFull.siStatusLabel('New'), 'New');
+  assert.equal(siFull.siStatusLabel('Parsed'), 'Parsed');
+  assert.equal(siFull.siStatusLabel('Converted to HBL Draft'), 'Converted');
+  assert.equal(siFull.siStatusLabel('Rejected'), 'Rejected');
+  assert.equal(siFull.siToReviewCount([{ status: 'Unparsed' }, { status: 'Parsed' }, { status: 'Converted to HBL Draft' }, { status: 'Rejected' }, { status: 'New' }]), 3);
+  assert.equal(siFull.siFieldsFound({ shipperName: 'A', grossWeightKg: 10, containers: [] } as any), 2);
+  const page = read('../pages/customs-cha/ShippingInstructionsPage.tsx');
+  assert.match(page, /<th className="p-3\.5">Fields found<\/th>/);
+  assert.doesNotMatch(page, /AI Confidence/);
+  assert.doesNotMatch(page, /errors\.join\(' \| '\)/, 'errors are listed on the page, not joined in one toast');
+  assert.match(page, /data-si-review-errors/);
+  assert.match(page, /<FileUploadField[\s\S]*module="si"/);
+  assert.match(read('../components/layout/Sidebar.tsx'), /to review/);
+});
+
+test('C3: SI number from the company series; Convert to HBL draft carries the new fields; SIs sync', async () => {
+  const page = read('../pages/customs-cha/ShippingInstructionsPage.tsx');
+  assert.match(page, /allocateSeriesNumber\('SI'\)/);
+  assert.match(page, /marksAndNumbers: draftReviewModal\.marksAndNumbers/);
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx, /marksAndNumbers: overrides\?\.marksAndNumbers \?\? si\.parsedData\.marksAndNumbers/);
+  assert.match(ctx, /numberOfOriginals: overrides\?\.numberOfOriginals \|\| si\.parsedData\.originalBls/);
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_shipping_instructions', snapshotKey: 'shippingInstructions', list: true }), []);
+});
