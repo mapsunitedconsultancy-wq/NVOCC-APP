@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { carrierFilterOptions, matchesCarrier } from '../../lib/carrierOptions';
 import { useApp } from '../../context/AppContext';
 import {
   ManagedContainer,
@@ -50,20 +51,23 @@ import {
 import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
-import { computeDnD, ddDirectionLabel, defaultTariffsForPairs, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
+import { computeDnD, ddDirectionLabel, getDdExchangeRate, yardStayDays, yardStayText } from '../../lib/ddTariffs';
 import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, jobStatusAheadLabel } from '../../lib/containerStageSync';
 import { shortCarrierName } from '../../lib/carrierLabel';
 import { DdTariffManager } from '../../components/container-control/DdTariffManager';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildActiveFleetContainers, containerPartyName, fleetRowDnD, summarizeFleetRisk } from '../../lib/containerFleet';
+import { buildActiveFleetContainers, containerPartyName, ddAccruedText, ddGroupOf, fleetRowDnD, stageDaysText, summarizeFleetRisk } from '../../lib/containerFleet';
 import { jobCarrierScac } from '../../lib/trackingMilestones';
 import { EirEntryModal } from '../../components/container-control/EirEntryModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
 import { BulkImportContainersModal } from '../../components/container-control/BulkImportContainersModal';
 import { ContainerInvoiceModal } from '../../components/container-control/ContainerInvoiceModal';
+import { CreateDdInvoiceButton, DdBoxesToBill, DdInvoicesList } from '../../components/container-control/DdBillingPanel';
+import { ContainerDetailsEditor, EmptyStockPanel, useEmptyStock } from '../../components/container-control/EmptyStockPanel';
+import { ddBillingClocks, ddBillingText, ddBoxBilling, ddInvoiceList } from '../../lib/ddInvoice';
 import { PublicContainerTrackingView } from '../../components/container-control/PublicContainerTrackingView';
 
 export const ContainerControlPage: React.FC = () => {
@@ -87,11 +91,15 @@ export const ContainerControlPage: React.FC = () => {
     sailings,
     deliveryOrders,
     ddTariffs,
-    firmDetails
+    firmDetails,
+    invoices,
+    parties
   } = useApp();
 
   // Active top-level sub-module tab
-  const [activeTab, setActiveTab] = useState<'fleet' | 'dnd' | 'cfs' | 'alerts' | 'billing' | 'ledger'>('fleet');
+  const [activeTab, setActiveTab] = useState<'fleet' | 'dnd' | 'cfs' | 'alerts' | 'billing' | 'ledger' | 'empty'>('fleet');
+  // Fix 9 C16: empty stock (same fleet rows)
+  const emptyStock = useEmptyStock();
 
   // Sub-Module 1 view mode (Table, Kanban, Risk Grid, CFS View)
   const [fleetViewMode, setFleetViewMode] = useState<'table' | 'kanban' | 'risk_grid' | 'cfs_view'>('table');
@@ -177,22 +185,17 @@ export const ContainerControlPage: React.FC = () => {
   );
 
   // B6: the company's own tariffs first, then a built-in default only for a line and port on this company's own jobs
-  const dndOptions = useMemo(() => {
-    const pairs = activeShipments.map(sh => ({
-      line: jobCarrierScac(sh as any, mbls as any[], hbls as any[], sailings as any[]) || (sh as any).carrierName,
-      port: (sh as any).jobType === 'Import' ? ((sh as any).podCode || (sh as any).polCode) : ((sh as any).polCode || (sh as any).podCode),
-    }));
-    return [
-      ...ddTariffs.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.size as string, direction: t.direction as string, freeDays: t.freeDays, own: true })),
-      ...defaultTariffsForPairs(pairs).map(t => ({ id: t.id, line: t.line, port: t.port, size: t.containerType === '20' ? '20' : '40', direction: 'Import Demurrage' as string, freeDays: t.freeDays, own: false })),
-    ];
-  }, [ddTariffs, activeShipments, mbls, hbls, sailings]);
+  // Fix 9 E10: only the company's own tariffs are offered; the built-in example rows are never used for a charge
+  const dndOptions = useMemo(() => (
+    ddTariffs.map(t => ({ id: t.id, line: t.line, port: t.port, size: t.size as string, direction: t.direction as string, freeDays: t.freeDays, own: true }))
+  ), [ddTariffs]);
   const activeDndOption = dndOptions.find(o => o.id === dndTariffId) || dndOptions[0];
   const dndEquipEffective = dndEquip || (activeDndOption?.size === '20' ? "20'GP" : "40'HC");
 
   const selectedContainerForLifecycle: ManagedContainer | null = useMemo(
-    () => (lifecycleId ? activeFleetContainers.find(c => c.id === lifecycleId) || null : null),
-    [lifecycleId, activeFleetContainers]
+    // Fix 9 C16: an empty box on a finished job is opened from Empty stock (same fleet function, all jobs)
+    () => (lifecycleId ? activeFleetContainers.find(c => c.id === lifecycleId) || emptyStock.fleet.find(c => c.id === lifecycleId) || null : null),
+    [lifecycleId, activeFleetContainers, emptyStock.fleet]
   );
 
   // Item 9: Escape closes the container lifecycle modal
@@ -219,6 +222,12 @@ export const ContainerControlPage: React.FC = () => {
     [activeFleetContainers, shipments, ddTariffs, sailings, clockTick]
   );
   const dndByContainerId = fleetSummary.byRowId;
+  // Fix 9 C15: what is left to bill on each box ("To bill: Rs X" / "Billed"), from the same D&D clocks
+  const ddBillingById = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof ddBoxBilling>>();
+    activeFleetContainers.forEach(c => m.set(c.id, ddBoxBilling(c as any, ddBillingClocks(c as any, shipments as any[], ddTariffs, { sailings: sailings as any[] }), invoices as any[])));
+    return m;
+  }, [activeFleetContainers, shipments, ddTariffs, sailings, invoices]);
 
   // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, rate set, not closed, 3 days or less left.
   const nearExpiryBoxes = useMemo(() => {
@@ -270,11 +279,13 @@ export const ContainerControlPage: React.FC = () => {
       const matchStage = stageFilter === 'ALL' || c.currentStage === stageFilter;
       const matchRisk = riskFilter === 'ALL' || effectiveRisk === riskFilter;
       const matchCfs = cfsFilter === 'ALL' || c.cfsName.toLowerCase().includes(cfsFilter.toLowerCase());
-      const matchCarrier = carrierFilter === 'ALL' || c.carrierName.toLowerCase().includes(carrierFilter.toLowerCase());
+      const matchCarrier = matchesCarrier(carrierFilter, c.carrierName);
 
       return matchSearch && matchDirection && matchStage && matchRisk && matchCfs && matchCarrier;
     });
   }, [activeFleetContainers, dndByContainerId, searchTerm, directionFilter, stageFilter, riskFilter, cfsFilter, carrierFilter]);
+
+  const carrierOptions = useMemo(() => carrierFilterOptions(parties || [], activeFleetContainers), [parties, activeFleetContainers]);
 
   // Bulk Selection Helpers
   const handleToggleSelectAll = () => {
@@ -308,7 +319,7 @@ export const ContainerControlPage: React.FC = () => {
         c.shipmentId,
         c.direction,
         c.currentStage,
-        c.daysAtStage,
+        c.stageSince ? c.daysAtStage : '—',
         dd ? dd.riskLevel : c.riskLevel,
         dd ? dd.expiryDateISO : c.freeTimeEnd,
         `"${c.cfsName}"`,
@@ -526,8 +537,9 @@ export const ContainerControlPage: React.FC = () => {
           { id: 'dnd', label: '2. D&D Exposure Engine', icon: Clock, badge: '10 Carriers' },
           { id: 'cfs', label: '3. CFS Charge Calculator', icon: Sliders, badge: '12 CFS Tariffs' },
           { id: 'alerts', label: '4. WhatsApp Alert Hub', icon: MessageSquare, badge: '4 Templates' },
-          { id: 'billing', label: '5. Invoices & Billing', icon: FileText, badge: `${containerControlInvoices.length}` },
-          { id: 'ledger', label: '6. Party Ledger & Aging', icon: Coins, badge: '5 Buckets' }
+          { id: 'billing', label: '5. Invoices & Billing', icon: FileText, badge: `${ddInvoiceList(invoices as any[]).length + (isNewTenantWorkspace() ? 0 : containerControlInvoices.length)}` },
+          { id: 'ledger', label: '6. Party Ledger & Aging', icon: Coins, badge: '5 Buckets' },
+          { id: 'empty', label: '7. Empty stock', icon: Boxes, badge: `${emptyStock.rows.length}` }
         ].map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -694,12 +706,10 @@ export const ContainerControlPage: React.FC = () => {
                 className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1 text-xs text-[#F4EFE6] font-semibold"
               >
                 <option value="ALL">Shipping Line: All</option>
-                <option value="Maersk">Maersk Line</option>
-                <option value="MSC">MSC</option>
-                <option value="CMA">CMA CGM</option>
-                <option value="Hapag">Hapag-Lloyd</option>
-                <option value="COSCO">COSCO</option>
-                <option value="ONE">ONE</option>
+                {/* Fix 9 C18: the company's carriers (Party Master type Carrier + carriers on its jobs) */}
+                {carrierOptions.map(name => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
               </select>
 
               {(searchTerm || directionFilter !== 'ALL' || riskFilter !== 'ALL' || cfsFilter !== 'ALL' || carrierFilter !== 'ALL') && (
@@ -894,7 +904,7 @@ export const ContainerControlPage: React.FC = () => {
                               ) : null;
                             })()}
                             <span className="text-[9.5px] text-[#A8A299] block mt-0.5 font-mono">
-                              {c.daysAtStage === 0 ? 'Today' : `${c.daysAtStage}d at this stage`}
+                              {stageDaysText(c)}
                             </span>
                           </td>
 
@@ -931,11 +941,15 @@ export const ContainerControlPage: React.FC = () => {
                                   <span className="text-[10px] text-[#A8A299] block font-mono">
                                     {/* B1/B2/Item 1/5: clock starts at saved stage/EIR event; no invented rate when unset */}
                                     {!dd.hasRate
-                                      ? (dd.clockStarted ? `${dd.clockKind} from ${dd.startDateFormatted} (${dd.daysUsed}d)` : dd.rateMissingMessage)
+                                      ? (dd.clockStarted ? `${dd.clockKind} from ${dd.startDateFormatted} (${dd.daysUsed}d)${dd.isClosed && dd.endDateFormatted ? ` · stopped on ${dd.endDateFormatted}${dd.clockEndNote ? ` · ${dd.clockEndNote}` : ''}` : ''}` : dd.rateMissingMessage)
                                       : dd.clockStarted
                                       ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • ${dd.endDateFormatted ? `Final charge ₹${dd.accruedChargesINR.toLocaleString('en-IN')}` : `Exp: ${dd.expiryDateFormatted}`}`
                                       : `starts at ${dd.clockEvent}`}
                                   </span>
+                                  {!dd.isClosed && ddAccruedText(dd) && (
+                                    <span className="text-[10px] font-bold block font-mono text-rose-400" data-dd-accrued={c.containerNumber}>{ddAccruedText(dd)}</span>
+                                  )}
+                                  {(() => { const t = ddBillingById.get(c.id); const txt = t ? ddBillingText(t) : ''; return txt ? <span className={`text-[10px] font-bold block font-mono ${t!.toBill > 0 ? 'text-amber-300' : 'text-emerald-400'}`} data-dd-bill-text={c.containerNumber}>{txt}</span> : null; })()}
                                 </td>
 
                                 {/* Risk Status */}
@@ -985,6 +999,9 @@ export const ContainerControlPage: React.FC = () => {
                               >
                                 <Boxes className="w-3.5 h-3.5 text-[#E88B2A]" />
                               </button>
+
+                              {/* Fix 9 C15: D&D invoice from the clock */}
+                              <CreateDdInvoiceButton row={c} billing={ddBillingById.get(c.id)} compact />
 
                               {/* WhatsApp Direct Alert */}
                               <button
@@ -1116,7 +1133,10 @@ export const ContainerControlPage: React.FC = () => {
                               <div className="flex items-center justify-between font-mono">
                                 <span className="font-bold text-xs text-[#F4EFE6]">{c.containerNumber}</span>
                                 <span className="text-[10px] font-bold text-rose-400">
-                                  {effRisk === 'Overdue'
+                                  {/* Fix 9 D26: a closed / not-started / no-rate box shows its group, never a countdown */}
+                                  {dd && ddGroupOf(dd) !== 'Safe' && ddGroupOf(dd) !== 'Watch' && ddGroupOf(dd) !== 'Critical' && ddGroupOf(dd) !== 'Overdue'
+                                    ? <span data-dd-group-text>{ddGroupOf(dd)}{dd.isClosed && dd.accruedChargesINR > 0 ? ` · ${formatINR(dd.accruedChargesINR)}` : ''}</span>
+                                    : effRisk === 'Overdue'
                                     ? formatINR(dd ? dd.accruedChargesINR : 0)
                                     : `${dd ? Math.max(0, dd.hoursRemaining) : 0}h left`}
                                 </span>
@@ -1209,6 +1229,8 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE 3: D&D EXPOSURE ENGINE & FLEET CALCULATOR
          ══════════════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'empty' && <EmptyStockPanel onOpenBox={row => setSelectedContainerForLifecycle(row)} />}
+      {activeTab === 'dnd' && <DdBoxesToBill />}
       {activeTab === 'dnd' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Left 2 Cols: Carrier Tariff Master & Live Calculator */}
@@ -1368,14 +1390,22 @@ export const ContainerControlPage: React.FC = () => {
               {/* Visual Meter */}
               <div className="space-y-2">
                 <div className="flex justify-between text-xs font-mono">
-                  <span className="text-emerald-400 font-bold">{safeCount} Safe ({Math.round((safeCount / Math.max(1, totalFleetCount)) * 100)}%)</span>
+                  <span className="text-emerald-400 font-bold">{fleetSummary.running} Safe ({Math.round((fleetSummary.running / Math.max(1, totalFleetCount)) * 100)}%)</span>
                   <span className="text-amber-400 font-bold">{watchCount + criticalCount} Warning</span>
                   <span className="text-rose-400 font-bold">{overdueCount} Overdue</span>
                 </div>
+                {/* Fix 9 D2: boxes whose clock has not started, that have no D&D rate, or whose clock is closed are their own groups */}
+                <div className="flex flex-wrap justify-between gap-2 text-[10.5px] font-mono text-[#A8A299]" data-dd-gauge-groups>
+                  <span data-dd-gauge-running>{fleetSummary.running} Running</span>
+                  <span data-dd-gauge-not-started>{fleetSummary.notStarted} Not started</span>
+                  <span data-dd-gauge-no-rate>{fleetSummary.noRate} No rate</span>
+                  <span data-dd-gauge-closed>{fleetSummary.closed} Closed</span>
+                </div>
                 <div className="w-full bg-[#16263F] h-3 rounded-full overflow-hidden flex">
-                  <div className="bg-emerald-500 h-full" style={{ width: `${(safeCount / Math.max(1, totalFleetCount)) * 100}%` }}></div>
+                  <div className="bg-emerald-500 h-full" style={{ width: `${(fleetSummary.running / Math.max(1, totalFleetCount)) * 100}%` }}></div>
                   <div className="bg-amber-500 h-full" style={{ width: `${((watchCount + criticalCount) / Math.max(1, totalFleetCount)) * 100}%` }}></div>
                   <div className="bg-rose-600 h-full" style={{ width: `${(overdueCount / Math.max(1, totalFleetCount)) * 100}%` }}></div>
+                  <div className="bg-zinc-500 h-full" style={{ width: `${((fleetSummary.notStarted + fleetSummary.noRate + fleetSummary.closed) / Math.max(1, totalFleetCount)) * 100}%` }}></div>
                 </div>
               </div>
 
@@ -1975,7 +2005,12 @@ export const ContainerControlPage: React.FC = () => {
             ))}
           </div>
 
-          {/* 8 Container Control Invoices Table */}
+          {/* Fix 9 C15: the company's real D&D billing: boxes with unbilled D&D and the D&D invoices made from the clock */}
+          <DdBoxesToBill />
+          <DdInvoicesList />
+
+          {/* 8 Container Control Invoices Table (demo sample only; a customer company never sees it) */}
+          {!isNewTenantWorkspace() && (
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
             <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex flex-col sm:flex-row items-center justify-between gap-2">
               <div>
@@ -1987,18 +2022,9 @@ export const ContainerControlPage: React.FC = () => {
                 </p>
               </div>
 
-              <button
-                onClick={() => {
-                  if (containerControlInvoices.length === 0) {
-                    showToast('info', 'Nothing to bill yet', 'There are no container charges to invoice yet.');
-                    return;
-                  }
-                  showToast('success', 'Auto-Billing Complete', `1st of month billing executed for ${containerControlInvoices.length} invoice(s).`);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow"
-              >
-                + Run 1st-of-Month Auto-Billing
-              </button>
+              <span className="px-2 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[10px] font-bold text-[#A8A299]" data-cc-demo-sample>
+                Demo sample (demo company only). Real D&amp;D billing is in &quot;Boxes to bill&quot; above.
+              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -2064,6 +2090,7 @@ export const ContainerControlPage: React.FC = () => {
               </table>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -2197,7 +2224,7 @@ export const ContainerControlPage: React.FC = () => {
                     if (!ddc.clockStarted && !ddc.isClosed) return ddc.statusText;
                     if (!ddc.hasRate) return ddc.rateMissingMessage;
                     return ddc.clockStarted && !ddc.isClosed
-                      ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})`
+                      ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})${ddAccruedText(ddc) ? ` • ${ddAccruedText(ddc)}` : ''}`
                       : ddc.isClosed ? `${ddc.statusText} • ${ddc.daysUsed} day${ddc.daysUsed === 1 ? '' : 's'} used • Final charge ₹${ddc.accruedChargesINR.toLocaleString('en-IN')}` : ddc.statusText;
                   })()}
                 </p>
@@ -2205,6 +2232,17 @@ export const ContainerControlPage: React.FC = () => {
                   const ddf = dndByContainerId.get(selectedContainerForLifecycle.id) || fleetRowDnD(selectedContainerForLifecycle, shipments, ddTariffs, { sailings: sailings as any[] });
                   return <p className="text-[10px] text-[#A8A299] mt-0.5 font-mono" data-free-days-source>{ddf.freeDaysText}</p>;
                 })()}
+                {(() => {
+                  const lb = ddBillingById.get(selectedContainerForLifecycle.id);
+                  const txt = lb ? ddBillingText(lb) : '';
+                  return (
+                    <div className="mt-1 flex flex-wrap items-center gap-2" data-lifecycle-dd-billing>
+                      {txt && <span className={`text-[11px] font-bold font-mono ${lb!.toBill > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>{txt}</span>}
+                      <CreateDdInvoiceButton row={selectedContainerForLifecycle} billing={lb} />
+                    </div>
+                  );
+                })()}
+                <div className="mt-2"><ContainerDetailsEditor key={selectedContainerForLifecycle.id} row={selectedContainerForLifecycle} /></div>
               </div>
 
               {/* Fast Advance Dropdown */}

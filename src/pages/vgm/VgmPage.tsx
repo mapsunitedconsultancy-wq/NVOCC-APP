@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { VgmDeclaration, EquipmentType } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { getEquipmentSpec, EQUIPMENT_MASTER } from '../../utils/equipmentMaster';
-import { isVgmAcknowledged } from '../../lib/vgmChecks';
+import { isVgmAcknowledged, vgmCarrierAckPatch } from '../../lib/vgmChecks';
 import { vgmNumberOf } from '../../lib/vgmNumbering';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
@@ -34,7 +34,9 @@ export const VgmPage: React.FC = () => {
     setActivePrintDoc,
     addAuditLog,
     firmDetails,
-    showToast
+    showToast,
+    viewParam,
+    setViewParam
   } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
@@ -230,14 +232,21 @@ export const VgmPage: React.FC = () => {
   // R4 / P8: carrier acknowledged / accepted by terminal, marked by hand with an optional reference, logged in the audit log
   const [ackAsk, setAckAsk] = useState<{ vgm: VgmDeclaration; kind: 'carrier' | 'terminal' } | null>(null);
   const [ackRef, setAckRef] = useState('');
+  // Fix 9 (A8): the date the line confirmed, typed with a date picker (no default)
+  const [ackDate, setAckDate] = useState('');
   const confirmAck = () => {
     if (!ackAsk) return;
     const { vgm, kind } = ackAsk;
     const ref = ackRef.trim();
     const when = formatDateStandard(getSystemDate());
     if (kind === 'carrier') {
-      updateVgmDeclaration(vgm.id, { status: 'Acknowledged', lineAckRef: ref || vgm.lineAckRef || '', submittedToLineAt: vgm.submittedToLineAt || when, carrierAckMarkedBy: currentUser.name });
-      addAuditLog('Marked VGM Carrier Acknowledged', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgmNumberOf(vgm)} (${vgm.containerNumber}) as acknowledged by the carrier${ref ? `, ref ${ref}` : ''}.`);
+      const patch = vgmCarrierAckPatch(ref, ackDate, currentUser.name, vgm);
+      if (!patch) {
+        showToast('error', 'Reference and date needed', 'Type the acknowledgement reference and the date the shipping line confirmed this VGM.');
+        return;
+      }
+      updateVgmDeclaration(vgm.id, patch);
+      addAuditLog('Marked VGM Carrier Acknowledged', 'VGM', vgm.id, `${currentUser.name} marked VGM ${vgmNumberOf(vgm)} (${vgm.containerNumber}) as acknowledged by the carrier, ref ${ref}, dated ${formatDateStandard(ackDate)}.`, vgm.status, 'Acknowledged');
       showToast('success', 'Carrier Acknowledged', `${vgm.containerNumber} is marked acknowledged by the carrier.`);
     } else {
       updateVgmDeclaration(vgm.id, { terminalAcceptedAt: when, terminalAcceptedRef: ref, terminalAcceptedBy: currentUser.name, status: vgm.status === 'Draft' ? 'Verified' : vgm.status });
@@ -246,17 +255,28 @@ export const VgmPage: React.FC = () => {
     }
     setAckAsk(null);
     setAckRef('');
+    setAckDate('');
   };
 
-  const handleTransmitToLine = (vgm: VgmDeclaration) => {
-    const ackRef = `${vgm.containerNumber.slice(0, 4)}-VERMAS-${Math.floor(10000 + Math.random() * 89999)}`;
-    updateVgmDeclaration(vgm.id, {
-      status: 'Acknowledged',
-      submittedToLineAt: formatDateStandard(getSystemDate()),
-      lineAckRef: ackRef
-    });
-    showToast('success', 'VERMAS EDI Accepted', `Carrier acknowledged VGM for ${vgm.containerNumber} (Ref: ${ackRef}). Container cleared for vessel loading.`);
-  };
+  // Fix 9 (A8): there is no VERMAS connection, so nothing is "sent" and no acknowledgement is made up. The person sends the
+  // VGM through the line's own portal and records the line's confirmation with "Mark carrier acknowledged".
+
+  // Fix 9 (A8): "+ New VGM" from a job opens with that job (and box) chosen. viewParam = "<jobId>" or "<jobId>|<container>".
+  React.useEffect(() => {
+    const raw = String(viewParam || '');
+    if (!raw) return;
+    const [jobId, boxNo] = raw.split('|');
+    const job = shipments.find(s => s.id === jobId);
+    if (!job) return;
+    openCreateForm();
+    setSelectedShipmentId(job.id);
+    const box = (job.containers || []).find(c => !boxNo || (c.containerNumber || '').toUpperCase() === boxNo.toUpperCase()) || job.containers?.[0];
+    setContainerNumber(box?.containerNumber || '');
+    if (box) fillFromBox(job, box);
+    else setCargoWeightKg(Number(job.grossWeight) || 0);
+    setViewParam(undefined as any);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [viewParam]);
 
   const filteredVgm = vgmDeclarations.filter(v => {
     const term = searchTerm.toLowerCase();
@@ -354,6 +374,7 @@ export const VgmPage: React.FC = () => {
           <option value="Verified">Verified</option>
           <option value="Submitted to Line">Submitted to Line</option>
           <option value="Acknowledged">Acknowledged (VERMAS OK)</option>
+          <option value="Rejected">Rejected</option>
         </select>
       </div>
 
@@ -473,19 +494,11 @@ export const VgmPage: React.FC = () => {
                         )}
                         {v.status !== 'Draft' && v.status !== 'Acknowledged' && v.status !== 'Rejected' && (
                           <button
-                            onClick={() => { setAckRef(v.lineAckRef || ''); setAckAsk({ vgm: v, kind: 'carrier' }); }}
+                            onClick={() => { setAckRef(''); setAckDate(''); setAckAsk({ vgm: v, kind: 'carrier' }); }}
                             className="flex items-center gap-1 px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-emerald-300 border border-[#26395A] font-semibold text-[11px]"
                             title="The carrier acknowledged this VGM (logged in the audit log)"
                           >
                             Mark carrier acknowledged
-                          </button>
-                        )}
-                        {v.status !== 'Acknowledged' && v.status !== 'Draft' && (
-                          <button
-                            onClick={() => handleTransmitToLine(v)}
-                            className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-semibold text-[11px]"
-                          >
-                            <Send className="w-3 h-3" /> Send VERMAS EDI
                           </button>
                         )}
                         <button
@@ -595,7 +608,7 @@ export const VgmPage: React.FC = () => {
               : 'Use this when the shipping line has confirmed the VGM (VERMAS). It is saved in the audit log with your name.'}
           </p>
           <div>
-            <label className="block text-[#A8A299] font-semibold mb-1">Reference (optional)</label>
+            <label className="block text-[#A8A299] font-semibold mb-1">{ackAsk?.kind === 'carrier' ? 'Acknowledgement reference from the line *' : 'Reference (optional)'}</label>
             <input
               type="text"
               value={ackRef}
@@ -604,9 +617,21 @@ export const VgmPage: React.FC = () => {
               className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
             />
           </div>
+          {ackAsk?.kind === 'carrier' && (
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Date the line confirmed *</label>
+              <input
+                type="date"
+                value={ackDate}
+                data-vgm-ack-date
+                onChange={e => setAckDate(e.target.value)}
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+              />
+            </div>
+          )}
           <div className="flex justify-end gap-2">
             <button type="button" onClick={() => setAckAsk(null)} className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Cancel</button>
-            <button type="button" onClick={confirmAck} className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">Confirm</button>
+            <button type="button" onClick={confirmAck} disabled={ackAsk?.kind === 'carrier' && (!ackRef.trim() || !ackDate)} title={ackAsk?.kind === 'carrier' && (!ackRef.trim() || !ackDate) ? 'Type the reference and the date first' : undefined} className="px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold disabled:opacity-40 disabled:cursor-not-allowed">Confirm</button>
           </div>
         </div>
       </Modal>

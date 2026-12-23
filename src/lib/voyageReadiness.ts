@@ -1,4 +1,5 @@
 import { isVgmCertified } from './vgmChecks.ts';
+import { shippingBillOf } from './shippingBill';
 import {
   HBL,
   HblContainerItem,
@@ -138,20 +139,9 @@ export function resolveHblCustoms(
   shipment: any,
   chaList: any[]
 ): { sbNo: string; leoDate: string; hasSb: boolean; hasLeo: boolean } {
-  const hblKey = alnum(hbl?.hblNumber);
-  const jobKeys = new Set([hbl?.shipmentId, shipment?.id, shipment?.bookingNo, shipment?.jobNumber].filter(Boolean).map((x: string) => alnum(x)));
-  const linked = (chaList || []).filter(j => {
-    if (j?.direction === 'Import') return false;
-    if (hblKey && alnum(j.hblNumber) === hblKey) return true;
-    return Boolean(j.shipmentId) && jobKeys.has(alnum(j.shipmentId));
-  });
-  const sbFromHbl = (hbl?.shippingBills || []).find((b: any) => (b?.sbNo || '').trim());
-  const leoFromHbl = (hbl?.shippingBills || []).find((b: any) => (b?.leoDate || '').trim());
-  const sbFromCha = linked.find(j => (j.shippingBillNumber || '').trim());
-  const leoFromCha = linked.find(j => (j.leoDate || '').trim() || j.currentStage === 'LEO' || j.currentStage === 'Loaded');
-  const sbNo = (sbFromHbl?.sbNo || shipment?.shippingBillNo || sbFromCha?.shippingBillNumber || '').trim();
-  const leoDate = (leoFromHbl?.leoDate || shipment?.leoDate || leoFromCha?.leoDate || (leoFromCha ? leoFromCha.currentStage : '') || '').trim();
-  return { sbNo, leoDate, hasSb: Boolean(sbNo), hasLeo: Boolean(leoDate) };
+  // Fix 9 C6: one function for SB / LEO everywhere (CHA record first, then the job, then the B/L)
+  const sb = shippingBillOf(shipment, chaList, hbl);
+  return { sbNo: sb.sbNo, leoDate: sb.leoDate, hasSb: sb.hasSb, hasLeo: sb.hasLeo };
 }
 
 const PLACEHOLDER_SEALS = new Set([

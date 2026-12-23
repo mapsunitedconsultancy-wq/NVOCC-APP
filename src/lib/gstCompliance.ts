@@ -6,6 +6,7 @@
  * - Table 12 (HSN/SAC Summary) & Table 13 (Document Summary)
  * - Pre-export validation checks blocking invalid JSON filing
  */
+import { SAC_MISSING } from './sacCode';
 import { Invoice, Party } from '../types';
 import { validateGSTIN } from '../utils/validators';
 
@@ -412,7 +413,8 @@ export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode 
     const isInter = cls.posCode === '96' || (firmStateCode && cls.posCode && cls.posCode !== firmStateCode) || (inv.igstAmount || 0) > 0;
 
     for (const li of inv.lineItems || []) {
-      const sacCode = (li.hsnSacCode || '996511').trim();
+      // Fix 9 D11: no made-up SAC in the HSN summary; a line saved without one is listed as "SAC missing"
+      const sacCode = String(li.hsnSacCode || '').trim() || SAC_MISSING;
       const gstRate = Number(li.gstRate || 0);
       const uqc = 'OTH';
       const key = `${sacCode}::${gstRate}`;

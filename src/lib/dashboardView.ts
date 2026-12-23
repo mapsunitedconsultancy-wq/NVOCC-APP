@@ -9,6 +9,7 @@
  *  - "Last 24h" counts rows with a stored time inside the last 24 hours.
  *  - No fixed shipper scores, no fixed document counts, no fixed progress bars.
  */
+import { visibleSailings } from './importWizard';
 import { formatDocDate, parseManifestDate, toIsoDay, wholeDaysBetween } from './manifestDocs';
 import { parseCutoffDateTime } from './time';
 import { isInvoiceOverdue } from './invoiceOverdue';
@@ -257,4 +258,12 @@ export function formatDashDateTime(raw?: string | null): string {
   const date = formatDashDate(s);
   const t = /(\d{1,2}):(\d{2})/.exec(s);
   return t ? `${date} ${t[1].padStart(2, '0')}:${t[2]}` : date;
+}
+
+/**
+ * Fix 9 E8: the Dashboard's "active sailings" counted like the Sailing Hub: saved sailings that the hub shows
+ * (no same-port legs, not deleted) and that have not sailed or closed.
+ */
+export function hubActiveSailingCount(sailings: Array<{ status?: string; deleted_at?: string | null; polCode?: string; podCode?: string; polName?: string; podName?: string }>): number {
+  return visibleSailings((sailings || []).filter(s => s && !s.deleted_at) as any[]).filter((s: any) => s.status !== 'SAILED' && s.status !== 'CLOSED').length;
 }

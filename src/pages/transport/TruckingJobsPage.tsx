@@ -1,5 +1,10 @@
-import { demoOnly, demoSample } from '../../lib/tenantWorkspace';
-import React, { useState } from 'react';
+import { demoOnly } from '../../lib/tenantWorkspace';
+import React, { useMemo, useState } from 'react';
+import { DateTimeField } from '../../components/common/DateTimeField';
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { FilePreview } from '../../components/common/FilePreview';
+import { canViewFinancialMetrics } from '../../utils/rbac';
+import { TRIP_STEPS, duplicateTripOf, hasPod, jobPlacesOf, nextTripStep, tripCounts, tripFormProblems, tripStepOf, tripTime } from '../../lib/truckingTrips';
 import { useApp } from '../../context/AppContext';
 import { TruckingTrip, TransporterRateMatrix } from '../../types/v4Types';
 import { MOCK_TRANSPORTER_RATES } from '../../data/v4DemoData';
@@ -26,23 +31,44 @@ import {
 export const TruckingJobsPage: React.FC = () => {
   // Sample transporter rate cards belong to the demo company only
   const transporterRates = demoOnly(MOCK_TRANSPORTER_RATES);
-  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast } = useApp();
+  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast, allocateSeriesNumber, shipments, parties, currentUser, advanceTruckingTrip, setTripPod, setActivePrintDoc } = useApp();
 
   const [activeTab, setActiveTab] = useState<'trips' | 'rate_cards' | 'new_trip'>('trips');
   const [searchQuery, setSearchQuery] = useState('');
   const [filterStatus, setFilterStatus] = useState<string>('ALL');
   const [selectedTrip, setSelectedTrip] = useState<TruckingTrip | null>(null);
 
-  // New Trip form state
-  const [containerNumber, setContainerNumber] = useState(demoSample('FCIU2316385', ''));
+  // New Trip form state (Fix 9 C8: nothing prefilled, nothing invented)
+  const [tripShipmentId, setTripShipmentId] = useState('');
+  const [containerNumber, setContainerNumber] = useState('');
   const [tripType, setTripType] = useState<TruckingTrip['tripType']>('Factory to CFS');
-  const [origin, setOrigin] = useState(demoSample('Krishna Ceramics, Morbi Zone 2', ''));
-  const [destination, setDestination] = useState(demoSample('Mundhra CFS, Mundra Port', ''));
-  const [transporterName, setTransporterName] = useState(demoSample('Shree Kutch Roadways', ''));
-  const [truckNumber, setTruckNumber] = useState(demoSample('GJ-12-BV-4420', ''));
-  const [driverName, setDriverName] = useState(demoSample('Pravin Ahir', ''));
-  const [driverPhone, setDriverPhone] = useState(demoSample('+91 94288 33198', ''));
-  const [agreedRateINR, setAgreedRateINR] = useState(demoSample(18500, 0));
+  const [origin, setOrigin] = useState('');
+  const [destination, setDestination] = useState('');
+  const [transporterId, setTransporterId] = useState('');
+  const [transporterName, setTransporterName] = useState('');
+  const [truckNumber, setTruckNumber] = useState('');
+  const [driverName, setDriverName] = useState('');
+  const [driverPhone, setDriverPhone] = useState('');
+  const [scheduledPickup, setScheduledPickup] = useState('');
+  const [agreedRateINR, setAgreedRateINR] = useState('');
+  const [fuelSurchargeINR, setFuelSurchargeINR] = useState('');
+  const [tripProblems, setTripProblems] = useState<string[]>([]);
+  const [dupConfirmedFor, setDupConfirmedFor] = useState('');
+  // Trip card step inputs
+  const [stepAt, setStepAt] = useState('');
+  const [receiverName, setReceiverName] = useState('');
+  const [pendingPod, setPendingPod] = useState<any>(null);
+  const [delayReason, setDelayReason] = useState('');
+
+  const counts = tripCounts(truckingTrips);
+  const tripJobs = useMemo(() => (shipments as any[]).filter(j => !j.deleted_at), [shipments]);
+  const tripJob = tripJobs.find(j => j.id === tripShipmentId);
+  const jobBoxes: string[] = (tripJob?.containers || []).map((c: any) => String(c.containerNumber || '')).filter(Boolean);
+  const transporters = (parties as any[]).filter(p => p.type === 'Transporter' && p.isActive !== false);
+  const places = jobPlacesOf(tripJob);
+  const dupTrip = duplicateTripOf(truckingTrips, containerNumber, tripType);
+  const canPrintFreight = canViewFinancialMetrics(currentUser?.role);
+  const liveTrip = selectedTrip ? (truckingTrips.find(t => t.id === selectedTrip.id) || selectedTrip) : null;
 
   const ratedTrips = truckingTrips.filter(t => Number((t as any).agreedRateINR) > 0);
   const avgHaulage = ratedTrips.length ? Math.round(ratedTrips.reduce((a, t) => a + Number((t as any).agreedRateINR), 0) / ratedTrips.length) : 0;
@@ -56,42 +82,66 @@ export const TruckingJobsPage: React.FC = () => {
     return matchStatus && matchQuery;
   });
 
+  const resetTripForm = () => {
+    setTripShipmentId(''); setContainerNumber(''); setOrigin(''); setDestination(''); setTransporterId(''); setTransporterName('');
+    setTruckNumber(''); setDriverName(''); setDriverPhone(''); setScheduledPickup(''); setAgreedRateINR(''); setFuelSurchargeINR('');
+    setTripProblems([]); setDupConfirmedFor('');
+  };
+
   const handleCreateTrip = (e: React.FormEvent) => {
     e.preventDefault();
+    const problems = tripFormProblems({ shipmentId: tripShipmentId, containerNumber, transporterName, truckNumber, origin, destination, scheduledPickup });
+    setTripProblems(problems);
+    if (problems.length) return;
+    // TRK3: warn before saving a second open trip for the same box and leg; a second click saves anyway
+    const dupKey = `${containerNumber.trim().toUpperCase()}|${tripType}`;
+    if (dupTrip && dupConfirmedFor !== dupKey) {
+      setDupConfirmedFor(dupKey);
+      return;
+    }
+    // Fix 9 (B4): trip and LR numbers from the company series (never random)
+    const tripNo = allocateSeriesNumber('TRIP');
+    if (!tripNo) return;
+    const lrNo = allocateSeriesNumber('LR');
     const newTrip: TruckingTrip = {
       id: 'trip-' + Date.now(),
-      tripNumber: `TRIP-2026-${Math.floor(1000 + Math.random() * 9000)}`,
-      containerNumber,
+      tripNumber: tripNo,
+      shipmentId: tripShipmentId,
+      containerNumber: containerNumber.trim().toUpperCase(),
       tripType,
-      origin,
-      destination,
-      transporterId: 'tr-' + Date.now(),
-      transporterName,
-      lrNumber: `LR-${Math.floor(10000 + Math.random() * 90000)}`,
-      truckNumber,
-      driverName,
-      driverPhone,
-      scheduledPickup: formatSystemTimestamp(getNow()),
+      origin: origin.trim(),
+      destination: destination.trim(),
+      transporterId,
+      transporterName: transporterName.trim(),
+      lrNumber: lrNo,
+      truckNumber: truckNumber.trim().toUpperCase(),
+      driverName: driverName.trim(),
+      driverPhone: driverPhone.trim(),
+      scheduledPickup,
       status: 'Assigned',
-      agreedRateINR: Number(agreedRateINR),
-      fuelSurchargeINR: 1200,
+      agreedRateINR: Number(agreedRateINR) || 0,
+      fuelSurchargeINR: Number(fuelSurchargeINR) || 0,
       detentionChargeINR: 0,
-      notes: 'Dispatched for direct port loading'
     };
     addTruckingTrip(newTrip);
+    resetTripForm();
     setActiveTab('trips');
   };
 
-  const handleMarkDelivered = (tripId: string) => {
-    const timeStr = formatSystemTimestamp();
-    updateTruckingTrip(tripId, {
-      status: 'Completed',
-      deliveredTime: timeStr
-    });
-    if (selectedTrip && selectedTrip.id === tripId) {
-      setSelectedTrip(prev => prev ? { ...prev, status: 'Completed', deliveredTime: timeStr } : null);
+  const nowLocal = () => {
+    const d = getNow();
+    const p = (n: number) => String(n).padStart(2, '0');
+    return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}T${p(d.getHours())}:${p(d.getMinutes())}`;
+  };
+
+  const handleStep = (tripId: string, status: TruckingTrip['status']) => {
+    const ok = advanceTruckingTrip(tripId, status === 'Delayed'
+      ? { status, reason: delayReason, at: stepAt || undefined }
+      : { status, at: stepAt, receiverName, podFile: pendingPod || undefined });
+    if (ok) {
+      setStepAt(''); setReceiverName(''); setPendingPod(null); setDelayReason('');
+      showToast('success', status === 'Delayed' ? 'Trip marked delayed' : `Trip ${status}`, status === 'Completed' ? 'Delivery recorded.' : 'Step saved.');
     }
-    showToast('success', 'Trip Completed', 'Container delivered at destination. Gate-in receipt verified.');
   };
 
   return (
@@ -153,8 +203,8 @@ export const TruckingJobsPage: React.FC = () => {
               <Truck className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-[#F4EFE6] font-mono">{truckingTrips.length}</span>
-          <span className="text-[11px] text-[#A8A299] block mt-1">Gujarat port corridor</span>
+          <span className="text-2xl font-black text-[#F4EFE6] font-mono" data-trip-card-active>{counts.active}</span>
+          <span className="text-[11px] text-[#A8A299] block mt-1">Not completed{counts.delayed ? ` · ${counts.delayed} delayed` : ''}</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -165,10 +215,10 @@ export const TruckingJobsPage: React.FC = () => {
             </span>
           </div>
           <span className="text-2xl font-black text-amber-400 font-mono">
-            {truckingTrips.filter(t => t.status === 'En Route' || t.status === 'Assigned').length}
+            <span data-trip-card-enroute>{counts.enRoute}</span>
           </span>
           {/* Round 11c fix 2 (Part 1.14): no claim of live tracking unless a tracking integration is connected. */}
-          <span className="text-[11px] text-amber-300/80 block mt-1">On the road</span>
+          <span className="text-[11px] text-amber-300/80 block mt-1">On the road · No GPS feed connected</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -179,9 +229,9 @@ export const TruckingJobsPage: React.FC = () => {
             </span>
           </div>
           <span className="text-2xl font-black text-emerald-400 font-mono">
-            {truckingTrips.filter(t => t.status === 'Completed').length}
+            <span data-trip-card-completed>{counts.completed}</span>
           </span>
-          <span className="text-[11px] text-emerald-300/80 block mt-1">POD &amp; EIR signed off</span>
+          <span className="text-[11px] text-emerald-300/80 block mt-1">{counts.withPod > 0 ? `POD & EIR signed off: ${counts.withPod} of ${counts.completed}` : counts.completed > 0 ? 'No POD file attached yet' : 'None yet'}</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -197,9 +247,13 @@ export const TruckingJobsPage: React.FC = () => {
       </div>
 
       {/* Trip Card Detail View */}
-      {selectedTrip ? (
-        <div className="space-y-4">
-          <div className="flex items-center justify-between bg-[#16263F] border border-[#26395A] rounded-xl p-3 sm:p-4">
+      {liveTrip ? (() => {
+        const t = liveTrip;
+        const next = nextTripStep(t);
+        const job = (shipments as any[]).find(j => j.id === t.shipmentId);
+        return (
+        <div className="space-y-4" data-trip-card>
+          <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 bg-[#16263F] border border-[#26395A] rounded-xl p-3 sm:p-4">
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setSelectedTrip(null)}
@@ -210,30 +264,95 @@ export const TruckingJobsPage: React.FC = () => {
               <div>
                 <div className="flex items-center gap-2">
                   <h2 className="text-base font-bold text-[#F4EFE6] font-mono">
-                    {selectedTrip.tripNumber} &bull; {selectedTrip.containerNumber}
+                    {t.tripNumber} &bull; {t.containerNumber}
                   </h2>
                   <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
-                    selectedTrip.status === 'Completed'
+                    t.status === 'Completed'
                       ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
+                      : t.status === 'Delayed' ? 'bg-rose-950 text-rose-300 border border-rose-800'
                       : 'bg-amber-950 text-amber-300 border border-amber-800'
-                  }`}>
-                    {selectedTrip.status}
+                  }`} data-trip-status>
+                    {t.status}
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  Transporter: <strong className="text-[#F4EFE6]">{selectedTrip.transporterName}</strong> &bull; Truck: <strong className="font-mono text-[#E88B2A]">{selectedTrip.truckNumber}</strong> &bull; LR: <span className="font-mono">{selectedTrip.lrNumber}</span>
+                  Transporter: <strong className="text-[#F4EFE6]">{t.transporterName}</strong> &bull; Truck: <strong className="font-mono text-[#E88B2A]">{t.truckNumber}</strong> &bull; LR: <span className="font-mono">{t.lrNumber || '—'}</span>{job ? <> &bull; Job: <span className="font-mono">{job.referenceNo || job.id}</span></> : null}
                 </p>
+                {t.status === 'Delayed' && <p className="text-[11px] text-rose-300">Delayed{t.delayedAt ? ` at ${tripTime(t.delayedAt)}` : ''}: {t.delayReason || '—'}</p>}
               </div>
             </div>
 
-            {selectedTrip.status !== 'Completed' && (
+            <div className="flex flex-wrap items-center gap-2">
               <button
-                onClick={() => handleMarkDelivered(selectedTrip.id)}
-                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+                type="button"
+                onClick={() => setActivePrintDoc({ type: 'LR', data: { ...t, job } })}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#0F1D33] border border-[#26395A] text-[#F4EFE6] font-bold text-xs"
+                data-trip-lr-print
               >
-                <CheckCircle2 className="w-3.5 h-3.5" />
-                <span>Mark Delivered at Gate</span>
+                <FileText className="w-3.5 h-3.5" />
+                <span>Print LR (Bilty)</span>
               </button>
+              <label className={`flex items-center gap-1.5 text-[11px] ${canPrintFreight ? 'text-[#A8A299]' : 'text-[#6E6A64]'}`} title={canPrintFreight ? 'Print the freight amount on the LR (else "As agreed")' : 'Needs Finance or Super Admin'}>
+                <input type="checkbox" disabled={!canPrintFreight} checked={Boolean(t.printFreightAmount)} onChange={e => updateTruckingTrip(t.id, { printFreightAmount: e.target.checked })} data-trip-print-freight />
+                Print freight amount on LR
+              </label>
+            </div>
+          </div>
+
+          {/* Steps, each with its time */}
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3" data-trip-steps>
+            <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Trip steps</span>
+            <ol className="grid grid-cols-1 sm:grid-cols-5 gap-2 text-[11px]">
+              {TRIP_STEPS.map((st, i) => {
+                const reached = TRIP_STEPS.findIndex(x => x.status === tripStepOf(t)) >= i;
+                const when = st.timeField ? (t as any)[st.timeField] : t.scheduledPickup;
+                return (
+                  <li key={st.status} className={`p-2 rounded-lg border ${reached ? 'border-emerald-800 bg-emerald-950/30 text-emerald-200' : 'border-[#26395A] text-[#A8A299]'}`}>
+                    <span className="font-bold block">{st.label}</span>
+                    <span className="block">{st.timeLabel}: <span className="font-mono">{tripTime(when)}</span></span>
+                    {st.status === 'Completed' && t.receiverName && <span className="block">Received by {t.receiverName}</span>}
+                  </li>
+                );
+              })}
+            </ol>
+            {next ? (
+              <div className="flex flex-wrap items-end gap-2 pt-2 border-t border-[#1C2D4A] text-xs">
+                <div>
+                  <label className="text-[#A8A299] block mb-1">{next.timeLabel} time</label>
+                  <div className="flex gap-1">
+                    <DateTimeField value={stepAt} onChange={setStepAt} withTime ariaLabel={`${next.timeLabel} time`} className="bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]" />
+                    <button type="button" onClick={() => setStepAt(nowLocal())} className="px-2 rounded-lg bg-[#16263F] border border-[#26395A] text-[#A8A299]">Now</button>
+                  </div>
+                </div>
+                {next.status === 'Completed' && (
+                  <>
+                    <div>
+                      <label className="text-[#A8A299] block mb-1">Receiver name</label>
+                      <input value={receiverName} onChange={e => setReceiverName(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]" data-trip-receiver />
+                    </div>
+                    <div>
+                      <label className="text-[#A8A299] block mb-1">POD (photo / PDF)</label>
+                      <FileUploadField module="trucking" recordId={t.id} label={pendingPod ? `POD: ${pendingPod.fileName}` : 'Upload POD'} allowed={['pdf', 'png', 'jpg', 'jpeg', 'webp']} onUploaded={ref => setPendingPod(ref)} />
+                    </div>
+                  </>
+                )}
+                <button
+                  type="button"
+                  onClick={() => handleStep(t.id, next.status)}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs"
+                  data-trip-next
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{next.status === 'Completed' ? 'Mark Delivered at Gate' : `Move to ${next.label}`}</span>
+                </button>
+                <span className="flex-1" />
+                <input value={delayReason} onChange={e => setDelayReason(e.target.value)} placeholder="Delay reason" className="bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6]" data-trip-delay-reason />
+                <button type="button" onClick={() => handleStep(t.id, 'Delayed')} className="px-3 py-1.5 rounded-lg bg-rose-950 border border-rose-800 text-rose-200 font-bold text-xs" data-trip-delay>
+                  Mark delayed
+                </button>
+              </div>
+            ) : (
+              <p className="text-[11px] text-emerald-300">Trip completed.</p>
             )}
           </div>
 
@@ -242,39 +361,55 @@ export const TruckingJobsPage: React.FC = () => {
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">Route Particulars</span>
               <div className="text-xs">
                 <span className="text-[#A8A299] block">Origin / Pickup:</span>
-                <span className="font-semibold text-[#F4EFE6] block">{selectedTrip.origin}</span>
+                <span className="font-semibold text-[#F4EFE6] block">{t.origin}</span>
                 <span className="text-[#A8A299] block mt-2">Destination / Delivery:</span>
-                <span className="font-semibold text-sky-400 block">{selectedTrip.destination}</span>
+                <span className="font-semibold text-sky-400 block">{t.destination}</span>
+                <span className="text-[10px] text-[#6E6A64] block mt-2">No GPS feed connected: times are as entered.</span>
               </div>
             </div>
 
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">Driver &amp; Vehicle</span>
               <div className="text-xs space-y-1">
-                <p><span className="text-[#A8A299]">Driver:</span> <strong className="text-[#F4EFE6]">{selectedTrip.driverName}</strong></p>
-                <p><span className="text-[#A8A299]">Phone:</span> <strong className="font-mono text-emerald-400">{selectedTrip.driverPhone}</strong></p>
-                <p><span className="text-[#A8A299]">Truck:</span> <strong className="font-mono text-[#F4EFE6]">{selectedTrip.truckNumber}</strong></p>
+                <p><span className="text-[#A8A299]">Driver:</span> <strong className="text-[#F4EFE6]">{t.driverName || '—'}</strong></p>
+                <p><span className="text-[#A8A299]">Phone:</span> <strong className="font-mono text-emerald-400">{t.driverPhone || '—'}</strong></p>
+                <p><span className="text-[#A8A299]">Truck:</span> <strong className="font-mono text-[#F4EFE6]">{t.truckNumber}</strong></p>
               </div>
             </div>
 
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">Financials &amp; Charges</span>
               <div className="text-xs space-y-1 font-mono">
-                <p className="flex justify-between"><span className="text-[#A8A299]">Base Rate:</span> <span>₹{selectedTrip.agreedRateINR.toLocaleString()}</span></p>
-                <p className="flex justify-between"><span className="text-[#A8A299]">Fuel Surcharge:</span> <span>₹{selectedTrip.fuelSurchargeINR.toLocaleString()}</span></p>
+                <p className="flex justify-between"><span className="text-[#A8A299]">Base Rate:</span> <span>{t.agreedRateINR ? `₹${t.agreedRateINR.toLocaleString('en-IN')}` : '—'}</span></p>
+                <p className="flex justify-between"><span className="text-[#A8A299]">Fuel Surcharge:</span> <span>{t.fuelSurchargeINR ? `₹${t.fuelSurchargeINR.toLocaleString('en-IN')}` : '—'}</span></p>
                 <p className="flex justify-between font-bold text-emerald-400 border-t border-[#26395A] pt-1">
-                  <span>Total Payable:</span> <span>₹{(selectedTrip.agreedRateINR + selectedTrip.fuelSurchargeINR).toLocaleString()}</span>
+                  <span>Total Payable:</span> <span>{(t.agreedRateINR + t.fuelSurchargeINR) > 0 ? `₹${(t.agreedRateINR + t.fuelSurchargeINR).toLocaleString('en-IN')}` : '—'}</span>
                 </p>
               </div>
             </div>
           </div>
+
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-trip-pod>
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-[10px] text-[#A8A299] uppercase font-bold">Proof of delivery</span>
+              {t.status === 'Completed' && (
+                <FileUploadField module="trucking" recordId={t.id} label={hasPod(t) ? 'Replace POD' : 'Upload POD'} allowed={['pdf', 'png', 'jpg', 'jpeg', 'webp']} onUploaded={ref => setTripPod(t.id, ref)} />
+              )}
+            </div>
+            {t.podFile ? (
+              <FilePreview file={t.podFile} height={260} />
+            ) : (
+              <p className="text-[11px] text-[#6E6A64]">{t.status === 'Completed' ? 'No POD file attached yet.' : 'The POD is added when the trip is completed.'}</p>
+            )}
+          </div>
         </div>
-      ) : activeTab === 'trips' ? (
+        );
+      })() : activeTab === 'trips' ? (
         /* Screen 1: Trips Table */
         <div className="space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
             <div className="flex items-center gap-1 p-1 bg-[#16263F] rounded-lg">
-              {['ALL', 'Assigned', 'En Route', 'Completed'].map(st => (
+              {['ALL', 'Assigned', 'En Route', 'At Terminal/CFS', 'Gate Out', 'Delayed', 'Completed'].map(st => (
                 <button
                   key={st}
                   onClick={() => setFilterStatus(st)}
@@ -375,7 +510,7 @@ export const TruckingJobsPage: React.FC = () => {
             <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
               Standard Transporter Haulage Rate Cards
             </h3>
-            <span className="text-[11px] text-[#A8A299]">Auto-applies when dispatching trips</span>
+            <span className="text-[11px] text-[#A8A299]">For reference only (not applied to trips)</span>
           </div>
 
           <div className="overflow-x-auto">
@@ -415,7 +550,7 @@ export const TruckingJobsPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-6 max-w-2xl mx-auto space-y-4">
           <div className="flex justify-between items-center pb-3 border-b border-[#1C2D4A]">
             <h2 className="text-base font-bold text-[#F4EFE6]">Dispatch Container Drayage / Trip</h2>
-            <button onClick={() => setActiveTab('trips')} className="px-3 py-1 text-xs text-[#A8A299] bg-[#16263F] rounded-lg">
+            <button onClick={() => { resetTripForm(); setActiveTab('trips'); }} className="px-3 py-1 text-xs text-[#A8A299] bg-[#16263F] rounded-lg">
               Cancel
             </button>
           </div>
@@ -423,15 +558,45 @@ export const TruckingJobsPage: React.FC = () => {
           <form onSubmit={handleCreateTrip} className="space-y-3 text-xs">
             <div className="grid grid-cols-2 gap-3">
               <div>
-                <label className="text-[#A8A299] block mb-1">Container Number:</label>
-                <input
-                  type="text"
-                  required
-                  value={containerNumber}
-                  onChange={e => setContainerNumber(e.target.value)}
+                <label className="text-[#A8A299] block mb-1">Job:</label>
+                <select
+                  value={tripShipmentId}
+                  onChange={e => {
+                    const id = e.target.value;
+                    setTripShipmentId(id);
+                    const job = tripJobs.find(j => j.id === id);
+                    const boxes = (job?.containers || []).map((c: any) => c.containerNumber).filter(Boolean);
+                    setContainerNumber(boxes.length === 1 ? boxes[0] : '');
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                />
+                  data-trip-job
+                >
+                  <option value="">Pick the job…</option>
+                  {tripJobs.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+                </select>
               </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Container Number:</label>
+                {jobBoxes.length > 0 ? (
+                  <select value={containerNumber} onChange={e => setContainerNumber(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono" data-trip-container>
+                    <option value="">Pick the container…</option>
+                    {jobBoxes.map(b => <option key={b} value={b}>{b}</option>)}
+                  </select>
+                ) : (
+                  <input
+                    type="text"
+                    value={containerNumber}
+                    disabled={!tripShipmentId}
+                    placeholder={tripShipmentId ? 'This job has no container yet: type it' : 'Pick the job first'}
+                    onChange={e => setContainerNumber(e.target.value)}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono disabled:opacity-50"
+                    data-trip-container
+                  />
+                )}
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[#A8A299] block mb-1">Trip Type:</label>
                 <select
@@ -446,15 +611,23 @@ export const TruckingJobsPage: React.FC = () => {
                   <option value="Empty Pickup">Empty Pickup from Yard</option>
                 </select>
               </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Scheduled Pickup:</label>
+                <DateTimeField value={scheduledPickup} onChange={setScheduledPickup} withTime ariaLabel="Scheduled pickup" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+              </div>
             </div>
 
+            <datalist id="trip-job-places">
+              {places.map(pl => <option key={pl} value={pl} />)}
+            </datalist>
             <div className="grid grid-cols-2 gap-3">
               <div>
                 <label className="text-[#A8A299] block mb-1">Pickup Origin:</label>
                 <input
                   type="text"
-                  required
+                  list="trip-job-places"
                   value={origin}
+                  placeholder={places.length ? 'Pick from the job or type' : 'Type the pickup place'}
                   onChange={e => setOrigin(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
@@ -463,8 +636,9 @@ export const TruckingJobsPage: React.FC = () => {
                 <label className="text-[#A8A299] block mb-1">Delivery Destination:</label>
                 <input
                   type="text"
-                  required
+                  list="trip-job-places"
                   value={destination}
+                  placeholder={places.length ? 'Pick from the job or type' : 'Type the delivery place'}
                   onChange={e => setDestination(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
@@ -476,17 +650,26 @@ export const TruckingJobsPage: React.FC = () => {
                 <label className="text-[#A8A299] block mb-1">Transporter:</label>
                 <input
                   type="text"
-                  required
+                  list="trip-transporters"
                   value={transporterName}
-                  onChange={e => setTransporterName(e.target.value)}
+                  placeholder={transporters.length ? 'Pick from Party Master' : 'No transporter in Party Master: type the name'}
+                  onChange={e => {
+                    const v = e.target.value;
+                    setTransporterName(v);
+                    const hit = transporters.find((p: any) => String(p.name).trim().toLowerCase() === v.trim().toLowerCase());
+                    setTransporterId(hit?.id || '');
+                  }}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                  data-trip-transporter
                 />
+                <datalist id="trip-transporters">
+                  {transporters.map((p: any) => <option key={p.id} value={p.name} />)}
+                </datalist>
               </div>
               <div>
                 <label className="text-[#A8A299] block mb-1">Truck Number:</label>
                 <input
                   type="text"
-                  required
                   value={truckNumber}
                   onChange={e => setTruckNumber(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
@@ -496,13 +679,41 @@ export const TruckingJobsPage: React.FC = () => {
                 <label className="text-[#A8A299] block mb-1">Agreed Rate (INR):</label>
                 <input
                   type="number"
-                  required
+                  min={0}
                   value={agreedRateINR}
-                  onChange={e => setAgreedRateINR(Number(e.target.value))}
+                  placeholder="Type the agreed rate"
+                  onChange={e => setAgreedRateINR(e.target.value)}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono font-bold text-emerald-400"
                 />
               </div>
             </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="text-[#A8A299] block mb-1">Driver Name:</label>
+                <input type="text" value={driverName} onChange={e => setDriverName(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Driver Phone:</label>
+                <input type="tel" value={driverPhone} onChange={e => setDriverPhone(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono" />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Fuel Surcharge (INR):</label>
+                <input type="number" min={0} value={fuelSurchargeINR} placeholder="If any" onChange={e => setFuelSurchargeINR(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono" />
+              </div>
+            </div>
+
+            {dupTrip && (
+              <div className="p-2.5 rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px]" data-trip-duplicate>
+                Container {dupTrip.containerNumber} already has an open {dupTrip.tripType} trip: {dupTrip.tripNumber} ({dupTrip.status}, {dupTrip.transporterName}).
+                {dupConfirmedFor === `${containerNumber.trim().toUpperCase()}|${tripType}` ? ' Press Dispatch Trip again to save anyway.' : ' Check before dispatching another.'}
+              </div>
+            )}
+            {tripProblems.length > 0 && (
+              <ul className="p-2.5 rounded-lg border border-rose-800 bg-rose-950/40 text-rose-200 text-[11px] list-disc pl-5 space-y-0.5" data-trip-problems>
+                {tripProblems.map(p => <li key={p}>{p}</li>)}
+              </ul>
+            )}
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">
               <button

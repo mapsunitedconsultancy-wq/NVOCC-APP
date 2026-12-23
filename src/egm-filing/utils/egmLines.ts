@@ -5,6 +5,7 @@
  */
 import { HBL, Shipment, VgmDeclaration } from '../../types';
 import { resolveHblCustoms, resolveHblHsCodes } from '../../lib/voyageReadiness';
+import { shippingBillOf } from '../../lib/shippingBill';
 import { EgmConsignmentDetail, EgmFiling } from '../types';
 import { vgmCoverage, VgmCoverage } from '../../lib/manifestDocs';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
@@ -32,6 +33,8 @@ export interface EgmLine {
   cargoDescription: string;
   hsCode: string;
   sbNumber: string;
+  /** Fix 9 C6: the SB date from the shared reader (blank when not entered). */
+  sbDate?: string;
   leoDate: string;
   scheme: string;
   isDg: boolean;
@@ -114,6 +117,7 @@ export function resolveEgmLine(
   const sb = (hbl?.shippingBills && hbl.shippingBills[0]) || undefined;
   // R16: the Shipping Bill and LEO already entered (on the B/L, the job or the customs-broker record)
   const customs = resolveHblCustoms(hbl, ship, src.chaJobs || []);
+  const sbFacts = shippingBillOf(ship, src.chaJobs || [], hbl);
   const sbNumber = customs.sbNo;
   const leoDate = customs.leoDate;
   const scheme = str(sb?.scheme);
@@ -133,6 +137,7 @@ export function resolveEgmLine(
     cargoDescription: str(detail?.cargoDescription || hbl?.cargoDescription || ship?.cargoDescription),
     hsCode,
     sbNumber,
+    sbDate: sbFacts.sbDate,
     leoDate,
     scheme,
     isDg,
@@ -260,4 +265,51 @@ export function listVoyageCandidates(
     });
   }
   return out;
+}
+
+/** Fix 9 D8: how complete an EGM is against EVERY export job of the company on its vessel + voyage. */
+export interface EgmCompleteness {
+  /** export jobs / HBLs on the voyage plus HBLs already on the EGM (each once) */
+  total: number;
+  /** lines that are VALIDATED */
+  validated: number;
+  /** 0-100, validated lines over the total (a job not on the EGM counts as not done) */
+  percent: number;
+  /** jobs on the voyage whose HBL is not on the EGM (job id, else the HBL number) */
+  missingJobs: string[];
+  /** lines on the EGM that are not VALIDATED */
+  incompleteLines: number;
+  /** true only when nothing is missing: every voyage job is on the EGM and every line is VALIDATED */
+  ready: boolean;
+  /** false while the sailing date is blank or in the future */
+  sailed: boolean;
+}
+
+const parseDmy = (s: unknown): Date | null => {
+  const t = str(s);
+  if (!t) return null;
+  const m = t.match(/^(\d{1,2})[-/](\d{1,2})[-/](\d{4})$/);
+  if (m) return new Date(Number(m[3]), Number(m[2]) - 1, Number(m[1]));
+  const d = new Date(t);
+  return isNaN(d.getTime()) ? null : new Date(d.getFullYear(), d.getMonth(), d.getDate());
+};
+
+export function egmCompleteness(filing: Pick<EgmFiling, 'vesselName' | 'voyageNumber' | 'hblList' | 'sailedDate'>, lines: EgmLine[], src: Pick<EgmLineSource, 'hbls' | 'shipments'>, today: Date = new Date()): EgmCompleteness {
+  const onEgm = new Set((filing.hblList || []).map(h => normHbl(h)).filter(Boolean));
+  const voyage = listVoyageCandidates(filing.vesselName, filing.voyageNumber, src);
+  const missing = voyage.filter(c => !onEgm.has(normHbl(c.hblNumber)));
+  const total = onEgm.size + missing.length;
+  const validated = lines.filter(l => l.validated).length;
+  const incompleteLines = lines.filter(l => !l.validated).length;
+  const sd = parseDmy(filing.sailedDate);
+  const t = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  return {
+    total,
+    validated,
+    percent: total > 0 ? Math.floor((validated / total) * 100) : 0,
+    missingJobs: missing.map(c => c.jobId || c.hblNumber),
+    incompleteLines,
+    ready: total > 0 && missing.length === 0 && incompleteLines === 0 && lines.length > 0,
+    sailed: Boolean(sd && sd.getTime() <= t.getTime()),
+  };
 }

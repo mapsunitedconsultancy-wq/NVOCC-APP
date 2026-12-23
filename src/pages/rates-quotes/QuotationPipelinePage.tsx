@@ -1,6 +1,7 @@
 import { quoteHasBooking } from '../../lib/quoteBooking';
 import { quoteDeskOptions } from '../../lib/quoteDesks';
-import React, { useMemo, useState } from 'react';
+import { dgStubFromQuote, dgStubToastText } from '../../lib/dgForm';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   QuotationEquipmentRow,
@@ -9,7 +10,9 @@ import {
   SalesQuotation,
 } from '../../types/v4Types';
 import { Party } from '../../types';
-import { MOCK_HS_CODES } from '../../data/mockData';
+import { HsCodeInput } from '../../components/common/HsCodeInput';
+import { getLoadedHs, loadHsList, onHsLoaded, searchHs } from '../../lib/fullLists';
+import { IMDG_CLASS_OPTIONS, imdgClassNumber } from '../../lib/dgMaster';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { PortSelect } from '../../components/common/PortSelect';
 import { findPort, getAllPorts, portLabel } from '../../lib/portList';
@@ -21,7 +24,7 @@ import {
   getSystemDateISO,
   parseStandardDate,
 } from '../../utils/systemClock';
-import { daysBetween } from '../../lib/time';
+import { daysBetween, getToday } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { quoteSigner } from '../../lib/quoteSigner';
 import {
@@ -40,7 +43,9 @@ import {
 } from '../../utils/quotationHelpers';
 import { QuoteRateBuilder } from './QuoteRateBuilder';
 import { QuickTradePartyModal } from './QuickTradePartyModal';
-import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats } from '../../lib/quoteAnalytics';
+import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats, quoteAgeDays, quoteCloseDays, winRateLast30Days, quoteUsdRate } from '../../lib/quoteAnalytics';
+import { resolveCompanyUsdRate } from '../../lib/companyFx';
+import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { Modal } from '../../components/common/Modal';
@@ -85,6 +90,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const {
     salesQuotations,
     shipments,
+    invoices,
     addSalesQuotation,
     updateSalesQuotation,
     setActiveView,
@@ -163,7 +169,9 @@ export const QuotationPipelinePage: React.FC = () => {
     );
     const { chargeLines: hydratedLines, financials: fin, totalUsdDisplay, totalSellINR } = getCanonicalQuoteTotals(quote);
     const fx = quote.fxRates || DEFAULT_FX_RATES;
-    const preferredCarrier = quote.carrierOptions?.[0];
+    // Fix 9 D18: the carrier is printed only when one was chosen on the quote (never the first option by default)
+    const chosenCarrier = String(quote.selectedCarrier || '').trim();
+    const preferredCarrier = chosenCarrier ? quote.carrierOptions?.find(o => String(o.carrier || '').trim().toUpperCase() === chosenCarrier.toUpperCase()) : undefined;
 
     setActivePrintDoc({
       type: 'QUOTE',
@@ -205,7 +213,7 @@ export const QuotationPipelinePage: React.FC = () => {
         packingGroup: quote.packingGroup,
         flashPoint: quote.flashPoint,
         properShippingName: quote.properShippingName,
-        carrierName: quote.selectedCarrier || preferredCarrier?.carrier || '',
+        carrierName: chosenCarrier,
         vesselName: quote.vesselName || '',
         voyageNo: quote.voyageNo || '',
         etd: quote.etd || '',
@@ -381,13 +389,15 @@ export const QuotationPipelinePage: React.FC = () => {
     );
   }, [shipperParties, shipperSearch]);
 
+  // Fix 9 C2: the search box reads the full HS 2022 list (loaded on first use).
+  const [hsListTick, setHsListTick] = useState(0);
+  useEffect(() => onHsLoaded(() => setHsListTick(t => t + 1)), []);
   const filteredHsCodes = useMemo(() => {
-    const q = hsSearch.trim().toLowerCase();
-    if (!q) return MOCK_HS_CODES;
-    return MOCK_HS_CODES.filter(
-      h => h.code.includes(q) || h.desc.toLowerCase().includes(q)
-    );
-  }, [hsSearch]);
+    const q = hsSearch.trim();
+    if (!q) return [];
+    return searchHs(q, getLoadedHs(), [], 8);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hsSearch, hsListTick]);
 
   const handleSelectShipperParty = (party: Party) => {
     setSelectedShipperId(party.id);
@@ -446,12 +456,15 @@ export const QuotationPipelinePage: React.FC = () => {
   const corridors = corridorStats(salesQuotations);
   const salesStats = salespersonStats(salesQuotations);
   const lostReasons = lostReasonBreakdown(salesQuotations);
-  const quoteToCloseDays = avgQuoteToCloseDays(salesQuotations);
+  const quoteToCloseDays = avgQuoteToCloseDays(salesQuotations, shipments as any[]);
   const carrierStats = carrierMarginStats(salesQuotations);
   const mixStats = containerMixStats(salesQuotations);
   // Win rate, quote-to-close and top desk need a meaningful sample: they are hidden below 5 quotes
   const kpiReady = totalQuotes >= 5;
   const winRate = totalQuotes > 0 ? Math.round((wonQuotes / (wonQuotes + lostQuotes || 1)) * 100) : 0;
+  // Fix 9 E15: the KPI card counts only the quotes decided in the last 30 days
+  const win30 = winRateLast30Days(salesQuotations, getToday());
+  const companyUsd = resolveCompanyUsdRate(invoices as any[]);
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
     .reduce((acc, q) => acc + q.offeredRateUSD * q.containerCount, 0);
@@ -515,7 +528,7 @@ export const QuotationPipelinePage: React.FC = () => {
         basis: 'Per Container' as const,
         qty: totalContainers,
         currency: 'USD' as const,
-        buyRate: Math.round(offeredNum * 0.85),
+        buyRate: 0, // Fix 9 E15: the buy rate is typed (starts empty)
         rate: offeredNum,
         amount: totalContainers * offeredNum,
         paymentTerm: 'Prepaid' as const,
@@ -527,7 +540,7 @@ export const QuotationPipelinePage: React.FC = () => {
         basis: 'Per Container' as const,
         qty: totalContainers,
         currency: 'INR' as const,
-        buyRate: Math.round((originChargesINR / totalContainers) * 0.82),
+        buyRate: 0,
         rate: Math.round(originChargesINR / totalContainers),
         amount: originChargesINR,
         paymentTerm: 'Prepaid' as const,
@@ -539,7 +552,7 @@ export const QuotationPipelinePage: React.FC = () => {
         basis: 'Per BL' as const,
         qty: 1,
         currency: 'INR' as const,
-        buyRate: 1200,
+        buyRate: 0,
         rate: 4500,
         amount: 4500,
         paymentTerm: 'Prepaid' as const,
@@ -608,7 +621,8 @@ export const QuotationPipelinePage: React.FC = () => {
       originChargesINR,
       destinationChargesINR,
       termsConditions,
-      fxRates: DEFAULT_FX_RATES,
+      // Fix 9 E15: the company's own USD rate (from its invoices) when there is one
+      fxRates: companyUsd.source === 'invoice' ? { ...DEFAULT_FX_RATES, USD: companyUsd.rate } : DEFAULT_FX_RATES,
       chargeLines: initialLines,
       // P2: a new company's quote starts with NO carrier, free days or carrier rows: they are typed on the rate builder
       selectedCarrier: isNewTenantWorkspace() ? '' : 'Maersk',
@@ -627,26 +641,21 @@ export const QuotationPipelinePage: React.FC = () => {
 
     // Section 4: Auto-create DG shipment stub when Hazardous cargo is flagged
     if (rfqHazardous) {
-      addDgShipment({
+      // Fix 9 (A3): only what was typed is copied; every other DG field stays blank until the DG desk fills it
+      const stub = dgStubFromQuote({
         id: `dg-q-${Date.now()}`,
-        shipmentId: allocatedQuoteNumber,
-        hblNumber: `RFQ-${allocatedQuoteNumber}`,
-        unNumber: rfqUnNumber || 'UN 1823',
-        properShippingName: rfqProperShippingName || commodity.toUpperCase(),
-        imdgClass: rfqDgClass || 'Class 8',
+        quoteNumber: allocatedQuoteNumber,
+        unNumber: rfqUnNumber,
+        dgClass: rfqDgClass,
         packingGroup: rfqPackingGroup,
-        flashPoint: rfqFlashPoint || 'N/A',
-        marinePollutant: false,
-        segregationGroup: 'SG35 (Acids / Alkalis check)',
-        emsNumber: 'F-A, S-B',
-        status: 'DGD Drafted',
-        netQuantityKg: Math.round(cargoWeightKg * 0.92),
+        flashPoint: rfqFlashPoint,
+        properShippingName: rfqProperShippingName,
         grossWeightKg: cargoWeightKg,
-        packageType: packagesText || 'UN Certified Drums / Pallets',
-        emergencyContact: contactPhone || firmDetails.phone || '+91 2836 123456',
-        consigneeNotice: consigneeName || 'Consignee DG Handling Advisory Pending',
+        packagesText,
+        firmPhone: firmDetails?.phone,
       });
-      showToast('warning', 'IMDG Stub Auto-Created', `Drafted Dangerous Goods check for ${rfqUnNumber} (${allocatedQuoteNumber}).`);
+      addDgShipment(stub);
+      showToast('warning', 'Needs DG details', dgStubToastText(stub));
     }
 
     setSelectedQuote(newQ);
@@ -765,8 +774,8 @@ export const QuotationPipelinePage: React.FC = () => {
               <TrendingUp className="w-4 h-4" />
             </span>
           </div>
-          <span className="text-2xl font-black text-emerald-400 font-mono">{winRate}%</span>
-          <span className="text-[11px] text-emerald-300/80 block mt-1">{wonQuotes} Won / {lostQuotes} Lost deals</span>
+          <span className="text-2xl font-black text-emerald-400 font-mono" data-win-rate-30>{win30.pct === null ? '—' : `${win30.pct}%`}</span>
+          <span className="text-[11px] text-emerald-300/80 block mt-1">{win30.won} Won / {win30.lost} Lost in the last 30 days</span>
         </div>
 
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5">
@@ -1110,7 +1119,7 @@ export const QuotationPipelinePage: React.FC = () => {
                               <td className="p-2.5 text-right text-sky-300 font-bold">${effectiveSellUsd.toLocaleString()}</td>
                               {canViewMargin && (
                                 <td className={`p-2.5 text-right font-bold ${unitMarginUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd.toLocaleString()} (₹{Math.round(unitMarginUsd * (detailQuote.fxRates?.USD || 84.25)).toLocaleString('en-IN')})
+                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd.toLocaleString()} ({(() => { const r = quoteUsdRate(detailQuote.fxRates, companyUsd, DEFAULT_SYSTEM_ROE); return r === null ? 'set FX rate' : `₹${Math.round(unitMarginUsd * r).toLocaleString('en-IN')}`; })()})
                                 </td>
                               )}
                             </tr>
@@ -1275,7 +1284,7 @@ export const QuotationPipelinePage: React.FC = () => {
                                   {cardExpired ? (
                                     <span className="px-1 py-0.5 rounded bg-rose-950 text-rose-300 text-[9px] font-bold">EXP</span>
                                   ) : (
-                                    <span className="text-[10px] text-[#A8A299] font-mono">{quote.ageDays}d</span>
+                                    <span className="text-[10px] text-[#A8A299] font-mono" data-quote-age>{(() => { const d = quote.bookingCreatedId ? quoteCloseDays(quote as any, shipments as any[]) : quoteAgeDays(quote as any, getToday()); return d === null ? '—' : `${d}d`; })()}</span>
                                   )}
                                 </div>
                               </div>
@@ -1817,28 +1826,32 @@ export const QuotationPipelinePage: React.FC = () => {
                         <input
                           type="text"
                           value={hsSearch}
+                          onFocus={() => { void loadHsList(); }}
                           onChange={e => setHsSearch(e.target.value)}
                           placeholder="Filter 8-digit code or desc..."
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                         />
+                        {filteredHsCodes.length > 0 && (
+                          <ul className="mt-1 max-h-40 overflow-auto rounded-lg border border-[#26395A] bg-[#0F1D33] text-[11px]">
+                            {filteredHsCodes.map(h => (
+                              <li key={h.code}>
+                                <button type="button" onClick={() => { setHsCode(h.code); setHsSearch(''); }} className="w-full text-left px-2 py-1 hover:bg-[#1e3252] text-[#D9D4C9] flex gap-2">
+                                  <span className="font-mono text-[#E88B2A] shrink-0">{h.code}</span>
+                                  <span className="truncate">{h.desc}</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                       <div>
                         <label className="text-[#A8A299] block mb-1">HS / ITC-HS Code (8-digit)</label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={8}
-                          list="quote-hs-codes"
+                        <HsCodeInput
                           value={hsCode}
-                          onChange={e => setHsCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                          placeholder="Type any 8-digit HS code"
+                          onChange={code => setHsCode(code)}
+                          placeholder="Type any 8-digit HS code or words"
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                         />
-                        <datalist id="quote-hs-codes">
-                          {filteredHsCodes.map(h => (
-                            <option key={h.code} value={h.code}>{h.desc.slice(0, 40)}</option>
-                          ))}
-                        </datalist>
                       </div>
                     </div>
 
@@ -1901,16 +1914,23 @@ export const QuotationPipelinePage: React.FC = () => {
                             type="text"
                             value={rfqUnNumber}
                             onChange={e => setRfqUnNumber(e.target.value.toUpperCase())}
-                            placeholder="UN Number (UN 1823)"
+                            placeholder="UN Number (e.g. UN1993)"
                             className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6] font-mono"
                           />
-                          <input
-                            type="text"
+                          <select
                             value={rfqDgClass}
                             onChange={e => setRfqDgClass(e.target.value)}
-                            placeholder="IMDG Class (Class 8)"
+                            aria-label="IMDG Class"
                             className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6]"
-                          />
+                          >
+                            <option value="">IMDG class / division…</option>
+                            {rfqDgClass && !IMDG_CLASS_OPTIONS.some(o => imdgClassNumber(o.value) === rfqDgClass) && (
+                              <option value={rfqDgClass}>{rfqDgClass}</option>
+                            )}
+                            {IMDG_CLASS_OPTIONS.map(o => (
+                              <option key={o.value} value={imdgClassNumber(o.value)}>{o.label}</option>
+                            ))}
+                          </select>
                           <select
                             value={rfqPackingGroup}
                             onChange={e => setRfqPackingGroup(e.target.value as 'I' | 'II' | 'III')}

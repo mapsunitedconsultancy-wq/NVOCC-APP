@@ -87,3 +87,40 @@ export function splitCollected(inv: { amountPaid?: number; grandTotal?: number; 
   const collected = Math.min(paid, total);
   return { collected, excess: Math.max(0, Math.round((paid - total) * 100) / 100) };
 }
+
+/**
+ * Fix 9 (A6): the heading of an invoice print. A credit note prints as "Credit Note" (never "Tax Invoice") with the invoice it
+ * reverses and the reason; a debit note likewise. Every other type keeps "Tax Invoice". Same for screen preview, PDF and A4
+ * (one render).
+ */
+export interface InvoiceDocHeading {
+  title: string;
+  numberLabel: string;
+  dateLabel: string;
+  /** "Against Tax Invoice MT/26-27/0005 dated 17-Dec-2026", or '' */
+  againstLine: string;
+  reason: string;
+}
+
+export function invoiceDocHeading(
+  inv: { invoiceType?: string; creditNoteForInvoiceId?: string; debitNoteForInvoiceId?: string; notes?: string },
+  all: Array<{ id?: string; invoiceNumber?: string; invoiceDate?: string; invoiceType?: string }> = [],
+  fmtDate: (d: string) => string = d => d,
+): InvoiceDocHeading {
+  const type = String(inv?.invoiceType || '');
+  const isCn = type === 'Credit Note';
+  const isDn = type === 'Debit Note';
+  if (!isCn && !isDn) return { title: 'Tax Invoice', numberLabel: 'INVOICE NO', dateLabel: 'INVOICE DATE', againstLine: '', reason: '' };
+  const key = String((isCn ? inv.creditNoteForInvoiceId : (inv.debitNoteForInvoiceId || inv.creditNoteForInvoiceId)) || '').trim();
+  const orig = key ? (all || []).find(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note' && (i.invoiceNumber === key || i.id === key)) : undefined;
+  const origNo = orig?.invoiceNumber || key;
+  const origDate = orig?.invoiceDate ? fmtDate(orig.invoiceDate) : '';
+  const againstLine = origNo ? `Against Tax Invoice ${origNo}${origDate ? ` dated ${origDate}` : ''}` : '';
+  return {
+    title: isCn ? 'Credit Note' : 'Debit Note',
+    numberLabel: isCn ? 'CREDIT NOTE NO.' : 'DEBIT NOTE NO.',
+    dateLabel: isCn ? 'CREDIT NOTE DATE' : 'DEBIT NOTE DATE',
+    againstLine,
+    reason: String(inv?.notes || '').trim(),
+  };
+}

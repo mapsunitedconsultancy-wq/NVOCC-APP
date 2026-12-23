@@ -69,7 +69,9 @@ const AppContent: React.FC = () => {
     setActivePrintDoc,
     quoteToBookingDraft,
     setQuoteToBookingDraft,
-    showToast
+    showToast,
+    ddInvoiceDraft,
+    closeDdInvoice
   } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -477,6 +479,16 @@ const AppContent: React.FC = () => {
         <CreateInvoiceModal
           isOpen={showNewInvoiceModal}
           onClose={() => setShowNewInvoiceModal(false)}
+        />
+      )}
+
+      {/* Fix 9 C15: the same Create Invoice form, opened prefilled from the D&D clock */}
+      {ddInvoiceDraft && !showNewInvoiceModal && (
+        <CreateInvoiceModal
+          key={`dd-${ddInvoiceDraft.containerNumber}-${ddInvoiceDraft.fromIso}`}
+          isOpen={true}
+          ddDraft={ddInvoiceDraft}
+          onClose={closeDdInvoice}
         />
       )}
 

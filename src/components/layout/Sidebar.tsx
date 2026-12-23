@@ -1,3 +1,4 @@
+import { siToReviewCount } from '../../lib/siFull';
 import { getWorkspaceLabel } from '../../lib/tenantWorkspace';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -90,7 +91,8 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   // Live operational telemetry counts
   const pendingEgmCount = egmFilings ? egmFilings.filter(f => f.status === 'Draft').length : 0;
-  const pendingSiCount = shippingInstructions ? shippingInstructions.filter(s => s.status === 'Unparsed' || s.status === 'Parsed').length : 0;
+  // Fix 9 C3: New (old "Unparsed") + Parsed SIs are the ones still to review.
+  const pendingSiCount = siToReviewCount(shippingInstructions || []);
   const pendingApprovalsCount = approvalRequests ? approvalRequests.filter(r => r.status === 'Pending').length : 0;
   const { activeShipmentsCount } = getActiveTelemetry(shipments || []);
 
@@ -123,7 +125,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'shipping_instructions',
           label: 'Shipping Instructions (SI)',
           icon: FileSpreadsheet,
-          badge: pendingSiCount > 0 ? `${pendingSiCount} New` : undefined,
+          badge: pendingSiCount > 0 ? `${pendingSiCount} to review` : undefined,
           badgeColor: 'purple',
           tooltip: 'Multi-Channel SI Inbox & Verification',
           roles: ['super_admin', 'operations', 'sales']
@@ -345,7 +347,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           id: 'intelligence',
           label: 'Corridor Intelligence',
           icon: Activity,
-          tooltip: 'Real-Time Port Alerts & Margin Optimization Telemetry',
+          tooltip: 'Port notes and lane margins from your own jobs',
           roles: ['super_admin', 'operations', 'finance']
         },
         {

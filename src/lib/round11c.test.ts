@@ -194,7 +194,8 @@ test('A1(c): the audit table is insert-only in SQL, migrates existing rows, and 
   assert.match(sql, /payload -> 'auditLogs'/, 'existing audit rows are copied from the snapshots');
   assert.match(sql, /on conflict \(tenant_id, event_id\) do nothing/);
   const ctx = read('../context/AppContext.tsx');
-  assert.match(ctx, /fetchAuditEvents\(owner\)/);
+  // Fix 9 E12: the start-up read is capped at the newest 200 rows (the Audit Log tab reads the rest)
+  assert.match(ctx, /fetchAuditEvents\(owner, limit \?\? AUDIT_START_LIMIT\)/);
   assert.match(ctx, /mergeAuditRows\(prev, remote\)/);
   assert.ok(!/setAuditLogs\(prev => \[(audit|result\.auditLog), \.\.\.prev\]\)/.test(ctx), 'every audit row goes through appendAuditItem');
   const svc = read('../services/supabaseSyncService.ts');
@@ -528,7 +529,7 @@ test('C5: an empty DO cannot be issued; the gates (or a logged waiver) decide', 
   const noValidity = dof.doIssueReadiness({ ...form, containers: [{ ...form.containers[0], doValidTill: '' }], hblGateCleared: true, paymentGateCleared: true });
   assert.equal(noValidity.canIssue, false, 'no default valid-till: it must be entered');
   const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
-  assert.match(modal, /disabled=\{!issueReadiness\.canIssue\}/);
+  assert.match(modal, /disabled=\{!issueReadiness\.canIssue( \|\| !perm\.can\('do\.release'\))?\}/); // fix 9 A7: also disabled without the role
   assert.match(modal, /data-do-missing/);
   // issuing marks the job and uses the data layer's release check
   const ctx = read('../context/AppContext.tsx');
@@ -883,7 +884,13 @@ test('C10: vessel name once, ETA from the job, origin from the real shipper / ag
   assert.equal(notice.polName, 'Colombo');
   assert.equal(notice.shipperName, 'Colombo Metals Ltd');
   assert.equal(notice.grantedFreeDays, 14);
-  assert.equal(notice.freeDaysExpiryDate, '02-Jan-2027');
+  // Fix 9 D6: free time ends on the REAL arrival + free days; with only an ETA the expiry is blank ("from arrival date")
+  assert.equal(notice.freeDaysExpiryDate, '');
+  const arrived: any = an.buildArrivalNoticeFromIgmLine({
+    igm: { vesselName: 'MSC ALPHA', voyageNumber: '650W' }, line: { hblNumber: 'H1', mblNumber: 'M1', consignee: 'Kutch Traders' },
+    job: { eta: '2026-12-17', actualArrival: '2026-12-19', freeDaysQty: 14 }, parties: [], firm: {}, now: '20-Dec-2026', id: 'an-1b',
+  });
+  assert.equal(arrived.freeDaysExpiryDate, '02-Jan-2027');
   assert.equal(notice.cfsName, 'Gateway CFS');
   assert.equal(notice.consigneeAddress, 'Plot 5, GIDC, Gandhidham, 370201, India');
   assert.equal(notice.consigneeEmail, 'imports@kutch.example', 'recipient is the consignee\'s own Party Master email');
@@ -1077,10 +1084,12 @@ test('C13: quote, IGM upload, SI ingest and EGM draft actions are written to the
 });
 
 test('F11: cargo manifest overrides log the user and a reason in the audit log (already fixed)', () => {
-  const page = read('../pages/manifests/CargoManifestPage.tsx');
+  // Fix 9 D9: the override (and its audit row) is saved by AppContext.saveManifestOverride on the voyage's manifest record
+  const page = read('../context/AppContext.tsx');
   assert.match(page, /'MANIFEST_OVERRIDE'/);
-  assert.match(page, /Reason: \$\{editingRow\.reason\.trim\(\)\}/);
-  assert.match(page, /currentUser\.name/);
+  assert.match(page, /Reason: \$\{reason\.trim\(\)\}/);
+  assert.match(page, /currentUser\?\.name/);
+  assert.match(read('../pages/manifests/CargoManifestPage.tsx'), /saveManifestOverride\(activeSailing\.vesselName, activeSailing\.voyageNo, editingRow\.key, editingRow\.draft, editingRow\.reason/);
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════

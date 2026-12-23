@@ -63,6 +63,9 @@ import { allocateVgmNumber } from '../lib/vgmNumbering';
 import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
+import { mblCancelBlock, mblChanges, mblEditRule } from '../lib/mblActions';
+import type { MblHistoryEntry } from '../types';
+import { extractSiFull } from '../lib/siFull';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
@@ -71,6 +74,7 @@ import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../l
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
+import { nextTripStep, tripStepAuditText, tripStepOf } from '../lib/truckingTrips';
 import { resolveUsesOfProduct } from '../lib/usesOfProduct';
 import { cancelBlockReason } from '../lib/invoiceRules';
 import { isSamePort, resolveJobRoute, samePortMessage } from '../lib/importRoute';
@@ -108,6 +112,7 @@ import {
 import {
   EgmFiling,
   IgmRecord,
+  IgmConsignment,
   ShippingInstruction,
   SalesQuotation,
   ChaJob,
@@ -201,7 +206,15 @@ import {
 } from '../lib/userAdmin';
 import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
-import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, type CustomRoleDef } from '../utils/rbac';
+import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
+import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
+import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
+import { hblAmendRule, hblCancelBlockers, hblChanges, nextRevision } from '../lib/hblAmend';
+import { ddBilledUpTo, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoice';
+import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
+import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
+import { withManifestOverride, type CargoManifestRecord } from '../lib/cargoManifestRecord';
+import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
@@ -270,9 +283,9 @@ interface AppContextType {
   /** B4: Super Admin removes a company tariff. */
   removeDdTariff: (id: string) => void;
   /** D1: Super Admin adds a custom role. */
-  addCustomRole: (name: string, view: string[], edit: string[]) => UserAdminResult & { id?: string };
+  addCustomRole: (name: string, view: string[], edit: string[], actions?: string[]) => UserAdminResult & { id?: string };
   /** D1: Super Admin renames a custom role and/or changes what it can view and edit. */
-  updateCustomRole: (id: string, changes: { name?: string; view?: string[]; edit?: string[] }) => UserAdminResult;
+  updateCustomRole: (id: string, changes: { name?: string; view?: string[]; edit?: string[]; actions?: string[] }) => UserAdminResult;
   /** D1: Super Admin deletes a custom role. If users hold it, `moveUsersTo` says which role they move to first. */
   deleteCustomRole: (id: string, moveUsersTo?: string) => Promise<UserAdminResult>;
   /** D2: Super Admin deletes a user's login (never yourself, never the last active Super Admin). Their records keep their name. */
@@ -340,15 +353,25 @@ interface AppContextType {
   hbls: HBL[];
   addHBL: (hbl: HBL) => void;
   updateHBL: (id: string, updates: Partial<HBL>) => void;
+  amendHBL: (id: string, updates: Partial<HBL>, reason: string) => boolean;
+  /** Fix 9 C15: a D&D invoice draft waiting to open in the Create Invoice form (not saved until the user saves it) */
+  ddInvoiceDraft: DdInvoiceDraft | null;
+  openDdInvoice: (draft: DdInvoiceDraft) => void;
+  updateContainerDetails: (base: ManagedContainer, patch: Pick<ManagedContainer, 'ownership' | 'depotName' | 'depotPartyId' | 'condition'>) => boolean;
+  closeDdInvoice: () => void;
+  cancelHBL: (id: string, reason: string) => boolean;
 
   mbls: MBL[];
   addMBL: (mbl: MBL, directorOverrideReason?: string) => void;
   updateMBL: (id: string, updates: Partial<MBL>) => void;
+  editMBL: (id: string, updates: Partial<MBL>, reason?: string, directorOverrideReason?: string) => boolean;
+  cancelMBL: (id: string, reason: string) => boolean;
   deleteMBL: (id: string) => void;
 
   invoices: Invoice[];
   addInvoice: (invoice: Invoice) => void;
-  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => void;
+  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => string | null;
+  reversePayment: (invoiceId: string, paymentId: string, reason: string) => boolean;
   cancelInvoice: (invoiceId: string, reason: string) => void;
   createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string) => Invoice | null;
 
@@ -374,20 +397,23 @@ interface AppContextType {
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
   updateDocument: (id: string, updates: Partial<DocumentItem>) => void;
+  removeDocument: (id: string) => Promise<boolean>;
 
   communications: CommunicationMessage[];
   sendMessage: (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => void;
 
   auditLogs: AuditLogItem[];
   addAuditLog: (action: string, module: string, entityId: string, details: string, oldValue?: string, newValue?: string, eventId?: string) => void;
+  /** Fix 9 E12: reads the full audit history (Settings > Audit Log calls it once when it opens). */
+  loadFullAuditLog: () => void;
 
   // Toasts
   toasts: ToastMessage[];
   showToast: (type: ToastMessage['type'], title: string, description?: string) => void;
   removeToast: (id: string) => void;
   // Print & Modal state
-  activePrintDoc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null;
-  setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null) => void;
+  activePrintDoc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null;
+  setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null) => void;
   quoteToBookingDraft: SalesQuotation | null;
   setQuoteToBookingDraft: (quote: SalesQuotation | null) => void;
   openBookingFromQuote: (quote: SalesQuotation) => void;
@@ -431,6 +457,8 @@ interface AppContextType {
 
   igmRecords: IgmRecord[];
   addIgmRecord: (record: IgmRecord) => void;
+  updateIgmConsignment: (igmId: string, consignmentId: string, patch: Partial<IgmConsignment>) => void;
+  setIgmFile: (igmId: string, file: FileRef | null) => void;
   sendIgmArrivalNotices: (igmId: string) => void;
 
   shippingInstructions: ShippingInstruction[];
@@ -459,7 +487,16 @@ interface AppContextType {
       sealNumber?: string;
       containerType?: string;
       grossWeightKg?: number;
+      packageCount?: string;
+      packageDescription?: string;
+      volumeCbm?: number;
     }>;
+    marksAndNumbers?: string;
+    freightTerm?: 'Prepaid' | 'Collect';
+    numberOfOriginals?: number;
+    placeOfReceipt?: string;
+    placeOfDelivery?: string;
+    measurementCbm?: number;
   }) => string | null;
 
   salesQuotations: SalesQuotation[];
@@ -471,8 +508,21 @@ interface AppContextType {
   updateChaJob: (id: string, updates: Partial<ChaJob>) => void;
 
   truckingTrips: TruckingTrip[];
+  /** Fix 9 (A9): the company's own branch offices (synced) */
+  branchOffices: BranchOffice[];
+  waTemplates: WaTemplate[];
+  waRules: Record<string, boolean>;
+  /** Fix 9 D9: Cargo Manifest overrides per voyage (synced) */
+  cargoManifests: CargoManifestRecord[];
+  saveManifestOverride: (vessel: string, voyage: string, rowKey: string, text: string | null, reason: string, oldText?: string) => boolean;
+  saveWaTemplate: (t: WaTemplate) => boolean;
+  resetWaTemplate: (id: string) => boolean;
+  setWaRule: (id: string, on: boolean) => boolean;
+  addBranchOffice: (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => { ok: boolean; errors: string[]; warnings: string[] };
   addTruckingTrip: (trip: TruckingTrip) => void;
   updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => void;
+  advanceTruckingTrip: (id: string, step: { status: TruckingTrip['status']; at?: string; receiverName?: string; podFile?: FileRef; reason?: string }) => boolean;
+  setTripPod: (id: string, podFile: FileRef) => void;
 
   dgShipments: DangerousGoodsItem[];
   addDgShipment: (item: DangerousGoodsItem) => void;
@@ -521,6 +571,8 @@ interface AppContextType {
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
   allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  /** Fix 9 (B4): SI / LR / trip / receipt number from the company series ('' when no prefix is set yet) */
+  allocateSeriesNumber: (kind: 'SI' | 'LR' | 'TRIP' | 'RCPT') => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
   ensureNumberingPrefix: () => boolean;
   getCompanyPrefix: () => string;
@@ -549,6 +601,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const NEW_TENANT = isNewTenantWorkspace();
   // The company this page was opened for. Records are only ever saved to / loaded from THIS company's row.
   const OWNER_AT_MOUNT = useRef(getStoredWorkspaceOwner()).current;
+  // Fix 9 (B1): every upload is saved under this company's own folder in Storage
+  setFileWorkspaceKeyProvider(() => OWNER_AT_MOUNT);
   const seed = <T,>(demoRecords: T[]): T[] => (NEW_TENANT ? [] : demoRecords);
 
   // Theme state for dashboard workspace (persisted per workstation)
@@ -583,7 +637,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [removeToast]);
 
   // Print Document Modal State
-  const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE'; data: any } | null>(null);
+  const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null>(null);
   const [quoteToBookingDraft, setQuoteToBookingDraft] = useState<SalesQuotation | null>(null);
   const openBookingFromQuote = useCallback((quote: SalesQuotation) => {
     setQuoteToBookingDraft(quote);
@@ -808,7 +862,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Round 11c: load / save of the company workspace. The functions are filled in further down, once all the lists exist.
   const loadLatestWorkspaceRef = useRef<(reason: 'load' | 'stale') => Promise<boolean>>(async () => false);
-  const loadAuditLogRef = useRef<() => Promise<void>>(async () => {});
+  const loadAuditLogRef = useRef<(limit?: number) => Promise<void>>(async () => {});
+  // Fix 9 E12: app start reads the newest 200 audit rows; Settings > Audit Log reads the rest once when it opens
+  const AUDIT_START_LIMIT = 200;
+  const fullAuditLoadedRef = useRef(false);
+  // Fix 9 E12: one trusted-user lookup per login (the start-up session check and the auth event share it)
+  const trustedUserLookupRef = useRef<{ id: string; at: number; promise: Promise<any> } | null>(null);
   const loadRosterRef = useRef<() => Promise<void>>(async () => {});
 
   // Round 11c: the audit log has its own insert-only table (tenant_audit_events). Rows that could not be stored yet
@@ -866,6 +925,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     appendAuditItem(item, { userId: currentUser?.id, userRole: currentUser?.role });
   }, [currentUser?.name, currentUser?.id, currentUser?.role, appendAuditItem]);
+
+  /**
+   * Fix 9 (A7): every risky action is checked here as well as on its button, so a call from anywhere is refused with a
+   * toast and an audit row. Returns true when the signed-in user may do it.
+   */
+  const requirePermission = (action: PermissionAction, entityId = '', ctx: CanContext = {}): boolean => {
+    if (can(currentUser, action, ctx)) return true;
+    const why = cannotReason(currentUser, action, ctx);
+    addAuditLog('Blocked Action', 'Permissions', entityId || action, `${currentUser?.name || 'User'} (${currentUser?.role || '—'}) tried "${PERMISSION_ACTION_LABELS[action]}". ${why}.`);
+    showToast('error', 'Not allowed for your role', `${PERMISSION_ACTION_LABELS[action]}: ${why}.`);
+    return false;
+  };
 
   // A new tenant's team list starts with only the owner who signed up (never the demo staff)
   useEffect(() => {
@@ -1612,7 +1683,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       isAuthenticatedRef.current = true;
       if (rawSession.user) {
         // Role and company come from the company users table / app_metadata (never user_metadata).
-        const trustedUser = await loadTrustedAuthUser(rawSession.user);
+        const uid = String(rawSession.user.id || '');
+        const cached = trustedUserLookupRef.current;
+        const reuse = cached && cached.id === uid && Date.now() - cached.at < 5 * 60_000;
+        if (!reuse) trustedUserLookupRef.current = { id: uid, at: Date.now(), promise: loadTrustedAuthUser(rawSession.user) };
+        const trustedUser = await trustedUserLookupRef.current!.promise;
         if (!isMounted) return;
         const session = { ...rawSession, user: trustedUser };
         const formatted = formatSupabaseUser(session.user);
@@ -1902,11 +1977,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const local = localStorage.getItem('maps_managed_containers_v2');
       if (local) {
         const parsed: ManagedContainer[] = JSON.parse(local);
+        // Fix 9 E4: a saved container is never swapped for a sample record (the old Sep / Oct free-time swap is gone)
         return parsed.map(c => {
-          if (/^\d{4}-(09|10)-/.test(c.freeTimeEnd || '')) {
-            const freshSeed = MOCK_MANAGED_CONTAINERS.find(m => m.id === c.id || m.containerNumber === c.containerNumber);
-            if (freshSeed) return freshSeed;
-          }
           const dd = computeDnD(c.shipmentId, { shipments, managedContainers: [c], containerNumber: c.containerNumber });
           return {
             ...c,
@@ -2040,6 +2112,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addDeliveryOrder = (doItem: DeliveryOrderItem): boolean => {
+    if (!requirePermission('do.release', doItem.doNumber)) return false;
     if (!guardDoRelease(doItem, undefined)) return false;
     setDeliveryOrders(prev => [doItem, ...prev]);
     // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
@@ -2186,6 +2259,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
    * tracking milestones read), the job records the same real event date, and an audit line is written. A save that cannot be made
    * shows an ERROR and returns false: the success toast only follows a real save.
    */
+  // Fix 9 C16: ownership, depot and condition of a box (empty stock). The row shown may be built from the job only: then
+  // the saved record is created from it. Old records simply have none of these fields.
+  const updateContainerDetails = (base: ManagedContainer, patch: Pick<ManagedContainer, 'ownership' | 'depotName' | 'depotPartyId' | 'condition'>): boolean => {
+    if (currentUser?.role === 'customer') { showToast('error', 'Not allowed', 'A customer login cannot change container records.'); return false; }
+    const clean = {
+      ownership: patch.ownership || undefined,
+      depotName: String(patch.depotName || '').trim() || undefined,
+      depotPartyId: patch.depotPartyId || undefined,
+      condition: patch.condition || undefined,
+    };
+    const existing = managedContainers.find(c => c.id === base.id || c.containerNumber === base.containerNumber);
+    const before = existing || base;
+    const changes = (['ownership', 'depotName', 'condition'] as const)
+      .filter(k => String((before as any)[k] || '') !== String((clean as any)[k] || ''))
+      .map(k => `${k === 'depotName' ? 'Depot' : k === 'ownership' ? 'Ownership' : 'Condition'}: ${(before as any)[k] || '—'} -> ${(clean as any)[k] || '—'}`);
+    if (changes.length === 0) { showToast('info', 'No changes', `${base.containerNumber} is unchanged.`); return true; }
+    const stored = { ...(existing || { ...base, stageHistory: (base.stageHistory || []).filter(h => !h.derived) }), ...clean } as ManagedContainer;
+    setManagedContainers(prev => prev.some(c => c.id === stored.id || c.containerNumber === stored.containerNumber)
+      ? prev.map(c => (c.id === stored.id || c.containerNumber === stored.containerNumber ? { ...c, ...clean } : c))
+      : [stored, ...prev]);
+    addAuditLog('Updated Container Details', 'Container Control', base.containerNumber, changes.join('; '));
+    showToast('success', `${base.containerNumber} saved`, changes.join('; '));
+    return true;
+  };
+
   const updateContainerStage = (
     containerId: string,
     newStage: LifecycleStage,
@@ -2785,6 +2883,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
     }
+    // Fix 9 (A7): issuing an HBL final is for Operations / Super Admin (or a role ticked for it)
+    if (existing && existing.status === 'Draft' && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
+      if (!requirePermission('hbl.issueFinal', existing.hblNumber)) return;
+    }
+    if (existing && updates.status === 'Cancelled' && existing.status !== 'Cancelled') {
+      if (!requirePermission('hbl.cancel', existing.hblNumber)) return;
+    }
     // H1: moving a DRAFT HBL on to Issued (final) is where a container number is really needed.
     if (existing && (existing.status === 'Draft') && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
       const nextHblContainers = updates.containers || existing.containers || [];
@@ -2843,6 +2948,58 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diff.newValue
     );
     showToast('info', `HBL ${existing?.hblNumber || id} Updated`, 'Status updated.');
+  };
+
+  // Fix 9 C14: amend an issued HBL (reason required; a revision with old -> new is saved). After surrender / telex only a
+  // Super Admin may amend, with a reason (audit row).
+  const amendHBL = (id: string, updates: Partial<HBL>, reason: string): boolean => {
+    const existing = hbls.find(h => h.id === id);
+    if (!existing) return false;
+    if (!requirePermission('hbl.amend', existing.hblNumber)) return false;
+    const rule = hblAmendRule(existing, currentUser?.role);
+    if (!rule.allowed) {
+      showToast('error', `HBL ${existing.hblNumber} not amended`, rule.blockReason);
+      addAuditLog('Blocked HBL Amendment', 'HBL', existing.hblNumber, rule.blockReason);
+      return false;
+    }
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the HBL is amended. It prints in the history.'); return false; }
+    const changes = hblChanges(existing, updates);
+    if (changes.length === 0) { showToast('info', 'No changes', `HBL ${existing.hblNumber} is unchanged.`); return false; }
+    const pol = updates.portOfLoading ?? existing.portOfLoading;
+    const pod = updates.portOfDischarge ?? existing.portOfDischarge;
+    if (isSamePort(pol, pod)) { showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol)); return false; }
+    const revision = nextRevision(existing, changes, reason, currentUser?.name || 'User', getNow().toISOString(), rule.needsSuperAdminOverride);
+    setHbls(prev => prev.map(h => (h.id === id ? { ...h, ...updates, revisions: [...(h.revisions || []), revision] } : h)));
+    addAuditLog(
+      rule.needsSuperAdminOverride ? 'Amended HBL after release (Super Admin)' : 'Amended HBL',
+      'HBL',
+      existing.hblNumber,
+      `Rev ${revision.rev}. Reason: ${reason.trim()}. ${changes.map(c => `${c.field}: ${c.from} -> ${c.to}`).join('; ')}`,
+      changes.map(c => `${c.field}: ${c.from}`).join('; '),
+      changes.map(c => `${c.field}: ${c.to}`).join('; '),
+    );
+    showToast('success', `HBL ${existing.hblNumber} amended`, `Saved as Rev ${revision.rev}. The print shows AMENDED - Rev ${revision.rev}.`);
+    return true;
+  };
+
+  // Fix 9 C14: cancel an HBL with a reason; blocked by a DO or an issued invoice (named). The record stays.
+  const cancelHBL = (id: string, reason: string): boolean => {
+    const existing = hbls.find(h => h.id === id);
+    if (!existing) return false;
+    if (!requirePermission('hbl.cancel', existing.hblNumber)) return false;
+    if (existing.status === 'Cancelled') { showToast('info', 'Already cancelled', `HBL ${existing.hblNumber} is already cancelled.`); return false; }
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the HBL is cancelled.'); return false; }
+    const blockers = hblCancelBlockers(existing, { deliveryOrders, invoices });
+    if (blockers.length > 0) {
+      showToast('error', `HBL ${existing.hblNumber} not cancelled`, blockers.join(' '));
+      addAuditLog('Blocked HBL Cancel', 'HBL', existing.hblNumber, blockers.join(' '));
+      return false;
+    }
+    const at = getNow().toISOString();
+    setHbls(prev => prev.map(h => (h.id === id ? { ...h, status: 'Cancelled', cancelReason: reason.trim(), cancelledAt: at, cancelledBy: currentUser?.name || 'User' } : h)));
+    addAuditLog('Cancelled HBL', 'HBL', existing.hblNumber, `Reason: ${reason.trim()}`, existing.status, 'Cancelled');
+    showToast('success', `HBL ${existing.hblNumber} cancelled`, 'The record is kept with a CANCELLED mark.');
+    return true;
   };
 
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
@@ -2969,6 +3126,56 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', `MBL ${existing?.mblNumber || id} Updated`, 'Status updated.');
   };
 
+  // Fix 9 C4: edit a saved MBL. Before Issued any field may change; after Issued a reason is required and the change is
+  // listed in the MBL's history (old -> new); after Telex Released (or Cancelled) the edit is refused with the reason.
+  const editMBL = (id: string, updates: Partial<MBL>, reason = '', directorOverrideReason?: string): boolean => {
+    const existing = mbls.find(m => m.id === id);
+    if (!existing) return false;
+    if (!requirePermission('mbl.edit', existing.mblNumber)) return false;
+    const rule = mblEditRule(existing);
+    if (!rule.allowed) {
+      showToast('error', `MBL ${existing.mblNumber} not edited`, rule.blockReason);
+      addAuditLog('Blocked MBL Edit', 'MBL', existing.mblNumber, rule.blockReason);
+      return false;
+    }
+    const changes = mblChanges(existing, updates);
+    if (changes.length === 0) { showToast('info', 'No changes', `MBL ${existing.mblNumber} is unchanged.`); return true; }
+    if (rule.needsReason && !reason.trim()) {
+      showToast('error', 'Reason needed', `MBL ${existing.mblNumber} is ${existing.status}: type why it is changed.`);
+      return false;
+    }
+    if (updates.mblNumber && findDuplicateMbl(mbls, updates.mblNumber, existing.id)) {
+      showToast('error', `Duplicate MBL ${String(updates.mblNumber).toUpperCase()}`, duplicateMblMessage(updates.mblNumber, findDuplicateMbl(mbls, updates.mblNumber, existing.id)!));
+      return false;
+    }
+    const entry: MblHistoryEntry = { at: getNow().toISOString(), by: currentUser?.name || 'User', action: 'Edited', reason: reason.trim() || 'Edited before issue', changes };
+    updateMBL(id, { ...updates, history: [...(existing.history || []), entry], ...(directorOverrideReason ? { directorOverrideReason } : {}) } as any);
+    addAuditLog('Edited MBL', 'MBL', existing.mblNumber, `${reason.trim() ? `Reason: ${reason.trim()}. ` : ''}${changes.map(c => `${c.field}: ${c.from} -> ${c.to}`).join('; ')}`, changes.map(c => `${c.field}: ${c.from}`).join('; '), changes.map(c => `${c.field}: ${c.to}`).join('; '));
+    return true;
+  };
+
+  // Fix 9 C4: cancel an MBL with a reason. Blocked while a DO is issued on any linked HBL. The record stays (status Cancelled).
+  const cancelMBL = (id: string, reason: string): boolean => {
+    const existing = mbls.find(m => m.id === id);
+    if (!existing) return false;
+    if (!requirePermission('mbl.cancel', existing.mblNumber)) return false;
+    if (existing.status === 'Cancelled') { showToast('info', 'Already cancelled', `MBL ${existing.mblNumber} is already cancelled.`); return false; }
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the MBL is cancelled.'); return false; }
+    const block = mblCancelBlock(existing, deliveryOrders);
+    if (block) {
+      showToast('error', `MBL ${existing.mblNumber} not cancelled`, block);
+      addAuditLog('Blocked MBL Cancel', 'MBL', existing.mblNumber, block);
+      return false;
+    }
+    const at = getNow().toISOString();
+    const by = currentUser?.name || 'User';
+    const entry: MblHistoryEntry = { at, by, action: 'Cancelled', reason: reason.trim(), changes: [{ field: 'Status', from: existing.status, to: 'Cancelled' }] };
+    setMbls(prev => prev.map(m => (m.id === id ? { ...m, status: 'Cancelled', cancelledAt: at, cancelledBy: by, cancelReason: reason.trim(), reconciled: false, history: [...(m.history || []), entry] } : m)));
+    addAuditLog('Cancelled MBL', 'MBL', existing.mblNumber, `Reason: ${reason.trim()}`, existing.status, 'Cancelled');
+    showToast('success', `MBL ${existing.mblNumber} cancelled`, 'The record is kept with a CANCELLED mark.');
+    return true;
+  };
+
   const deleteMBL = (id: string) => {
     const existing = mbls.find(m => m.id === id);
     if (existing) setHbls(prev => prev.map(h => (h.mblNumber === existing.mblNumber ? { ...h, mblNumber: '' } : h)));
@@ -2977,8 +3184,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', `MBL ${id} Removed`, 'Record deleted from carrier ledger.');
   };
 
+  // Fix 9 C15: the box keeps the last D&D day billed and its D&D invoice ids, worked out from the invoices (so a cancel frees days)
+  const [ddInvoiceDraft, setDdInvoiceDraft] = useState<DdInvoiceDraft | null>(null);
+  const openDdInvoice = (draft: DdInvoiceDraft) => {
+    if (!requirePermission('dd.createInvoice', draft.containerNumber)) return;
+    setDdInvoiceDraft(draft);
+  };
+  const closeDdInvoice = () => setDdInvoiceDraft(null);
+
+  const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string) => {
+    const box = String(containerNumber || '').replace(/\s+/g, '').toUpperCase();
+    const upTo = ddBilledUpTo(nextInvoices as any[], box);
+    const ids = ddInvoicesFor(nextInvoices as any[], box).map(i => String(i.id));
+    setManagedContainers(prev => prev.map(c => (String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() === box ? { ...c, ddBilledUpTo: upTo, ddInvoiceIds: ids } : c)));
+  };
+
   const addInvoice = (invoice: Invoice) => {
     const normalized = normalizeInvoiceRecord(invoice);
+    // Fix 9 C15: a D&D invoice needs dd.createInvoice, and never bills a day that is already billed
+    if (normalized.ddContainerNumber) {
+      if (!requirePermission('dd.createInvoice', normalized.ddContainerNumber)) return;
+      const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber);
+      if (upTo && normalized.ddFrom && String(normalized.ddFrom).slice(0, 10) <= upTo) {
+        const msg = `${normalized.ddContainerNumber} is already billed up to ${formatDateStandard(upTo)}. Open Create D&D invoice again for the days after that.`;
+        showToast('error', 'D&D days already billed', msg);
+        addAuditLog('Blocked D&D Invoice', 'Invoicing', normalized.invoiceNumber, msg);
+        return;
+      }
+    }
+    // Fix 9 (A7): a draft may be saved by anyone who can open Invoicing; issuing needs Finance / Super Admin
+    if (normalized.status !== 'Draft' && normalized.invoiceType !== 'Credit Note' && !requirePermission('invoice.issue', normalized.invoiceNumber)) return;
+    if (normalized.invoiceType === 'Credit Note' && !requirePermission('creditNote.create', normalized.invoiceNumber)) return;
     // I5: number must be in this financial year's series (credit notes in their own series) and never used before
     {
       const isCn = normalized.invoiceType === 'Credit Note';
@@ -3038,48 +3274,80 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const nextInvoices = [normalized, ...invoices];
     setInvoices(nextInvoices);
-    addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
+    if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber);
+    addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${normalized.ddFrom} to ${normalized.ddTo})` : ''}`);
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
 
-  const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => {
+  // Fix 9 C13: each receipt is one entry in invoice.payments (receipt number from the company series); paid, TDS,
+  // balance and status come from invoiceMoney (lib/invoicePayments.ts), the one function every screen uses.
+  const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }): string | null => {
     const target = invoices.find(inv => inv.id === invoiceId);
-    if (!target) return;
+    if (!target) return null;
+    if (!requirePermission('invoice.recordPayment', target.invoiceNumber)) return null;
     const tds = Math.max(0, Number(meta?.tdsDeductedINR) || 0);
     const cash = Number(amount) || 0;
-    if (!(cash > 0) && !(tds > 0)) {
-      showToast('error', 'Amount Needed', 'Enter the amount received (or the TDS amount) to record.');
-      return;
+    const open = invoiceMoney(target as any, invoices as any).balance;
+    const problems = paymentProblems({ amount: cash, tds, open, date: meta?.paymentDateIso || getSystemDateISO(), mode, todayIso: getSystemDateISO() });
+    if (problems.length > 0) {
+      showToast('error', 'Payment not recorded', problems.join(' '));
+      return null;
     }
-    // R14: a payment can never be larger than what is open; nothing is allowed to vanish
-    const open = Math.max(0, Number(target.balanceDue ?? (target.grandTotal - (target.amountPaid || 0))) || 0);
-    if (cash + tds > open + 0.005) {
-      showToast('error', 'Amount Above Open Balance', `₹${(cash + tds).toLocaleString('en-IN', { maximumFractionDigits: 2 })} is more than the open balance of ₹${open.toLocaleString('en-IN', { maximumFractionDigits: 2 })}. Enter the balance or less.`);
-      return;
+    const receiptNo = allocateSeriesNumber('RCPT');
+    if (!receiptNo) {
+      showToast('error', 'Payment not recorded', 'Set the company number prefix in Settings > Numbering first, so the receipt gets its number.');
+      return null;
     }
-    const result = executePaymentReceivedChain(target, cash, mode, ref, currentUser.name);
-    const newPaid = (target.amountPaid || 0) + cash;
-    const totalTds = (target.tdsDeductedINR || 0) + tds;
-    const newBal = Math.max(0, Math.round((target.grandTotal - newPaid - totalTds) * 100) / 100);
-    const newStatus = newBal <= 0.005 ? 'Paid' : 'Partially Paid';
-    setInvoices(prev => prev.map(inv => inv.id === invoiceId ? {
-      ...inv,
-      ...result.updatedInvoice,
-      amountPaid: newPaid,
-      tdsDeductedINR: totalTds,
-      balanceDue: newBal,
-      status: newStatus as any,
-      receiptDate: meta?.receiptDate || formatDateStandard(getSystemDate()),
-      receiptUtr: meta?.receiptUtr || ref,
-      receiptBank: meta?.receiptBank || inv.receiptBank || '',
-      receiptMode: mode,
-    } : inv));
+    const bankAcc = (firmDetails?.bankAccounts || []).find(b => b.id === meta?.bankAccountId);
+    const payment: InvoicePayment = {
+      id: `pay-${Date.now()}`,
+      receiptNo,
+      date: meta?.paymentDateIso || getSystemDateISO(),
+      amount: cash,
+      tds,
+      mode,
+      utr: (meta?.receiptUtr || ref || '').trim(),
+      bankAccountId: bankAcc?.id,
+      bankLabel: bankAcc ? bankLabelOf(bankAcc) : (meta?.receiptBank || '').trim(),
+      note: meta?.note?.trim() || undefined,
+      recordedBy: currentUser.name,
+      recordedAt: new Date().toISOString(),
+    };
+    const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name);
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
+    const newBal = invoiceMoney(withPayments(target as any, paymentsWithNew(target as any, payment), invoices as any), invoices as any).balance;
     setCommunications(prev => [result.thankYouMessage, ...prev]);
     appendAuditItem({
       ...result.auditLog,
-      details: `Applied payment of ₹${cash.toLocaleString('en-IN')} via ${mode}${tds > 0 ? ` and TDS of ₹${tds.toLocaleString('en-IN')}` : ''} on ${meta?.receiptDate || formatDateStandard(getSystemDate())}. Open balance now ₹${newBal.toLocaleString('en-IN')}.`,
+      details: `Receipt ${receiptNo}: ₹${cash.toLocaleString('en-IN')} via ${mode}${payment.utr ? ` (UTR / ref ${payment.utr})` : ''}${payment.bankLabel ? ` into ${payment.bankLabel}` : ''}${tds > 0 ? ` and TDS of ₹${tds.toLocaleString('en-IN')}` : ''} on ${formatDateStandard(new Date(`${payment.date}T00:00:00`))}. Open balance now ₹${newBal.toLocaleString('en-IN')}.`,
     });
-    showToast('success', `Payment Recorded`, `₹${cash.toLocaleString('en-IN')}${tds > 0 ? ` + TDS ₹${tds.toLocaleString('en-IN')}` : ''} applied against ${target.invoiceNumber || invoiceId}.`);
+    showToast('success', `Payment Recorded`, `Receipt ${receiptNo}: ₹${cash.toLocaleString('en-IN')}${tds > 0 ? ` + TDS ₹${tds.toLocaleString('en-IN')}` : ''} against ${target.invoiceNumber || invoiceId}.`);
+    return receiptNo;
+  };
+
+  /** Fix 9 C13: a reversed receipt stays in the list, marked Reversed, and no longer counts. Nothing is deleted. */
+  const reversePayment = (invoiceId: string, paymentId: string, reason: string): boolean => {
+    const target = invoices.find(inv => inv.id === invoiceId);
+    if (!target) return false;
+    if (!requirePermission('invoice.reversePayment', target.invoiceNumber)) return false;
+    if (!reason.trim()) {
+      showToast('error', 'Reason needed', 'Type why this receipt is reversed (it is kept in the audit log).');
+      return false;
+    }
+    const list = paymentsOf(target as any);
+    const p = list.find(x => x.id === paymentId);
+    if (!p || p.reversed) {
+      showToast('error', 'Not reversed', 'That receipt is not on this invoice or was already reversed.');
+      return false;
+    }
+    const reversed = { at: new Date().toISOString(), by: currentUser.name, reason: reason.trim() };
+    const nextList = list.map(x => (x.id === paymentId ? { ...x, reversed } : x));
+    const before = invoiceMoney(target as any, invoices as any);
+    const after = invoiceMoney(withPayments(target as any, nextList, invoices as any), invoices as any);
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, nextList, prev as any) as any : inv)));
+    addAuditLog('Reversed Payment', 'Invoicing', target.invoiceNumber, `Receipt ${p.receiptNo || '(old receipt)'} of ₹${Number(p.amount).toLocaleString('en-IN')} reversed by ${currentUser.name}. Reason: ${reason.trim()}`, `Balance ₹${before.balance.toLocaleString('en-IN')} (${before.status})`, `Balance ₹${after.balance.toLocaleString('en-IN')} (${after.status})`);
+    showToast('warning', 'Payment reversed', `${p.receiptNo || 'Old receipt'} no longer counts. Balance on ${target.invoiceNumber}: ₹${after.balance.toLocaleString('en-IN')}.`);
+    return true;
   };
 
   const cancelInvoice = (invoiceId: string, reason: string) => {
@@ -3092,13 +3360,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Cannot Cancel Invoice', blocked);
       return;
     }
-    setInvoices(prev => prev.map(inv => (inv.id === target.id ? {
+    const afterCancel = invoices.map(inv => (inv.id === target.id ? {
       ...inv,
-      status: 'Cancelled',
+      status: 'Cancelled' as const,
       cancellationReason: reason.trim(),
       cancelledAt: formatSystemTimestamp(),
       balanceDue: 0,
-    } : inv)));
+    } : inv));
+    setInvoices(afterCancel);
+    // Fix 9 C15: a cancelled D&D invoice frees its days again
+    if (target.ddContainerNumber) syncDdBilling(afterCancel, target.ddContainerNumber);
     addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Cancelled by ${currentUser.name} (${currentUser.role}). Reason: ${reason.trim()}`, target.status, 'Cancelled');
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };
@@ -3106,6 +3377,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string): Invoice | null => {
     const orig = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!orig || creditAmountINR <= 0) return null;
+    if (!requirePermission('creditNote.create', orig.invoiceNumber)) return null;
     // AP1: Invoice write-off / credit note > ₹25,000 requires Super Admin / Finance approval unless already approved
     if (creditAmountINR > 25000 && currentUser.role !== 'super_admin') {
       const approved = approvalRequests.some(
@@ -3159,6 +3431,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     setInvoices(prev => [cn, ...prev.map(inv => {
       if (inv.id !== orig.id) return inv;
+      // Fix 9 C13: an invoice with a payments list is recomputed by the shared function (credit notes count there)
+      if (Array.isArray((inv as any).payments)) return withPayments(inv as any, (inv as any).payments, [cn, ...prev] as any) as any;
       const updatedBal = Math.max(0, inv.balanceDue - creditAmountINR);
       return { ...inv, balanceDue: updatedBal, status: updatedBal === 0 ? 'Paid' : inv.status };
     })]);
@@ -3206,6 +3480,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'HBL Not Found', `Cannot issue HBL ${hblId}`);
       return;
     }
+    if (!requirePermission('hbl.issueFinal', hbl.hblNumber)) return;
     const shipment = shipments.find(s => s.id === hbl.shipmentId);
     const result = executeHblIssueChain(hbl, shipment, currentUser.name);
 
@@ -3487,6 +3762,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Party Not Found', 'Unable to locate the selected trade party.');
       return { success: false, linkedShipments: [] };
     }
+    if (!requirePermission('party.archive', target.name)) return { success: false, linkedShipments: [] };
 
     const linkedShipments = getLinkedShipmentsForParty(target);
     if (linkedShipments.length > 0) {
@@ -3569,6 +3845,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addAgentTransaction = (tx: AgentTransaction) => {
+    if (!requirePermission('agent.settle', tx.id)) return;
     setAgentTransactions(prev => [tx, ...prev]);
     showToast('success', `Transaction Logged`, `${tx.currency} ${tx.amount} recorded for agent.`);
   };
@@ -3587,6 +3864,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateDocument = (id: string, updates: Partial<DocumentItem>) => {
     setDocuments(prev => prev.map(d => (d.id === id ? { ...d, ...updates } : d)));
     addAuditLog('Updated Document', 'Vault', id, `Updated document fields: ${Object.keys(updates).join(', ')}`);
+  };
+
+  /**
+   * Fix 9 C9: remove a vault document (can doc.delete). The file is removed from Storage; the record stays hidden
+   * with who / when, and an audit row is written.
+   */
+  const removeDocument = async (id: string): Promise<boolean> => {
+    const doc = documents.find(d => d.id === id);
+    if (!doc) return false;
+    if (!requirePermission('doc.delete', doc.title)) return false;
+    if (doc.file?.storagePath) {
+      const res = await deleteWorkspaceFile(doc.file, currentUser);
+      if (!res.ok) { showToast('error', 'File not removed', res.error || 'The file could not be removed.'); return false; }
+    }
+    const at = formatSystemTimestamp();
+    setDocuments(prev => prev.map(d => (d.id === id ? { ...d, deleted: { at, by: currentUser?.name || 'User' } } : d)));
+    addAuditLog('Removed Document', 'Vault', doc.title, `Removed ${doc.fileName} (${doc.category})${doc.shipmentId ? ` from job ${doc.shipmentId}` : ''}${doc.file?.storagePath ? ' · file removed from Storage' : ''}`, doc.fileName, '');
+    showToast('success', 'Document removed', `${doc.fileName} is removed from the vault.`);
+    return true;
   };
 
   const sendMessage = (msg: Omit<CommunicationMessage, 'id' | 'timestamp'>) => {
@@ -3668,7 +3964,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     for (const job of todo as any[]) {
       const line = igmLineFromJob(job, hbls as any[]);
       const matched = evaluateIgmConsignmentMatch({ mblNumber: line.mblNumber, hblNumber: line.hblNumber, containerNumber: line.containerNumber }, mbls, hbls as any[]).matched;
-      fresh.push({ ...buildIgmRecordFromLine(line, { id: `igm-job-${job.id}`, lineMatched: matched }), sourceJobId: job.id });
+      // Fix 9 C5: each new IGM gets the next number of the company IGM series
+      const igmNumber = allocateSeriesNumber('IGM', fresh.map(r => r.igmNumber || ''));
+      fresh.push({ ...buildIgmRecordFromLine(line, { id: `igm-job-${job.id}`, lineMatched: matched }), sourceJobId: job.id, ...(igmNumber ? { igmNumber } : {}) });
       listed.add(job.id);
     }
     try { localStorage.setItem('maps_igm_autolisted', JSON.stringify([...listed])); } catch {}
@@ -3679,9 +3977,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addIgmRecord = (record: IgmRecord) => {
     if (blockBadContainers(record, 'Import manifest')) return;
+    if (!record.igmNumber) {
+      const igmNumber = allocateSeriesNumber('IGM');
+      if (igmNumber) record = { ...record, igmNumber };
+    }
     setIgmRecords(prev => [record, ...prev]);
     addAuditLog('Uploaded Inward Manifest (IGM)', 'IGM', record.vesselVoyage || record.id, `IGM added for ${record.vesselVoyage || 'vessel'} with ${record.hblCount} HBL(s)`);
     showToast('success', 'Inward Manifest Added', `${record.vesselVoyage} added with ${record.hblCount} HBLs.`);
+  };
+
+  // Fix 9 C5: edit the particulars of one IGM line (cargo movement, nature of cargo, packages, marks ...), with an audit row.
+  const updateIgmConsignment = (igmId: string, consignmentId: string, patch: Partial<IgmConsignment>) => {
+    const rec = igmRecords.find(r => r.id === igmId);
+    const before = rec?.consignments.find(c => c.id === consignmentId);
+    if (!rec || !before) return;
+    const diff = formatAuditDiff(before as any, patch as any);
+    if (diff.keys.length === 0) return;
+    setIgmRecords(prev => prev.map(r => (r.id === igmId ? { ...r, consignments: r.consignments.map(c => (c.id === consignmentId ? { ...c, ...patch } : c)) } : r)));
+    addAuditLog('Updated IGM line', 'IGM', rec.igmNumber || rec.vesselVoyage || rec.id, `${before.hblNumber || before.mblNumber || 'Line'}: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
+  };
+
+  // Fix 9 C5: attach (or replace) the carrier's IGM file on an IGM record. The file itself is in Storage.
+  const setIgmFile = (igmId: string, file: FileRef | null) => {
+    const rec = igmRecords.find(r => r.id === igmId);
+    if (!rec) return;
+    setIgmRecords(prev => prev.map(r => (r.id === igmId ? { ...r, attachedFile: file || undefined } : r)));
+    addAuditLog(file ? 'Attached IGM file' : 'Removed IGM file', 'IGM', rec.igmNumber || rec.vesselVoyage || rec.id, file ? file.fileName : (rec.attachedFile?.fileName || ''));
   };
 
   const sendIgmArrivalNotices = (igmId: string) => {
@@ -3751,6 +4072,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
         : undefined,
     };
+    // Fix 9 C3: the same full SI reading as the SI screen (container lines, summed totals, new fields).
+    const fullSi = extractSiFull(si.rawContent || '', []);
+    for (const [k, v] of Object.entries(fullSi.parsedData)) {
+      if (v !== undefined && (parsedData as any)[k] === undefined) (parsedData as any)[k] = v;
+    }
+    if (fullSi.parsedData.grossWeightKg) parsedData.grossWeightKg = fullSi.parsedData.grossWeightKg;
+    if (fullSi.parsedData.packageCount) parsedData.packageCount = fullSi.parsedData.packageCount;
     const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
     // Round 11c fix 2 (Part 2.2): auto-link the SI to an existing booking when the text names a job / booking number.
     let matchedShipmentId = si.matchedShipmentId;
@@ -3832,7 +4160,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         sealNumber?: string;
         containerType?: string;
         grossWeightKg?: number;
+        packageCount?: string;
+        packageDescription?: string;
+        volumeCbm?: number;
       }>;
+      // Fix 9 C3: the new SI fields go to the HBL draft too.
+      marksAndNumbers?: string;
+      freightTerm?: 'Prepaid' | 'Collect';
+      numberOfOriginals?: number;
+      placeOfReceipt?: string;
+      placeOfDelivery?: string;
+      measurementCbm?: number;
     }
   ): string | null => {
     const si = shippingInstructions.find(s => s.id === siId);
@@ -3871,7 +4209,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       notifyPartyText: overrides?.notifyPartyText || si.parsedData.notifyParty || 'SAME AS CONSIGNEE',
       deliveryContact: '',
       preCarriageBy: '',
-      placeOfReceipt: finalPol,
+      placeOfReceipt: overrides?.placeOfReceipt || si.parsedData.placeOfReceipt || finalPol,
       oceanVessel: overrides?.oceanVessel || linkedShip?.vesselName || '',
       voyageNo: overrides?.voyageNo || linkedShip?.voyageNumber || '',
       polCode,
@@ -3879,8 +4217,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       podCode: linkedShip?.podCode || podCode,
       portOfDischarge: finalPod,
       fpodName: overrides?.fpodName || finalPod,
-      placeOfDelivery: overrides?.fpodName || finalPod,
-      marksAndNumbers: '',
+      placeOfDelivery: overrides?.placeOfDelivery || si.parsedData.placeOfDelivery || overrides?.fpodName || finalPod,
+      marksAndNumbers: overrides?.marksAndNumbers ?? si.parsedData.marksAndNumbers ?? '',
       containerAndSeals:
         finalContainers.length > 0
           ? finalContainers.map(c => `${c.containerNumber}${c.sealNumber ? ` / SEAL ${c.sealNumber}` : ''}`).join('\n')
@@ -3890,12 +4228,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hsCodes: overrides?.hsCodes && overrides.hsCodes.length > 0 ? overrides.hsCodes : si.parsedData.hsCode ? [si.parsedData.hsCode] : undefined,
       usesOfProduct: (overrides?.usesOfProduct || si.parsedData.usesOfProduct || resolveUsesOfProduct('', overrides?.hsCodes || si.parsedData.hsCode).toUpperCase()) || undefined,
       grossWeightKg: overrides?.grossWeightKg ?? si.parsedData.grossWeightKg ?? 0,
-      measurementCbm: si.parsedData.volumeCbm || 0,
+      measurementCbm: overrides?.measurementCbm || si.parsedData.volumeCbm || 0,
       freightPayableAt: finalPol || 'Mundra, India',
-      freightTerm: 'Prepaid',
+      freightTerm: overrides?.freightTerm || si.parsedData.freightTerms || 'Prepaid',
       freightCharges: [],
       totalFreightUSD: 0,
-      numberOfOriginals: 3,
+      numberOfOriginals: overrides?.numberOfOriginals || si.parsedData.originalBls || 3,
       placeOfIssue: 'Gandhidham, Gujarat',
       dateOfIssue: formatDateStandard(getSystemDate()),
       status: 'Draft',
@@ -3908,11 +4246,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         containerNumber: c.containerNumber,
         containerType: c.containerType || "20'GP",
         sealNumber: c.sealNumber || '',
-        packageCount: '',
-        packageDescription: '',
+        packageCount: (c as any).packageCount || '',
+        packageDescription: (c as any).packageDescription || '',
         grossWeightKg: c.grossWeightKg || 0,
         netWeightKg: 0,
-        volumeCbm: 0
+        volumeCbm: (c as any).volumeCbm || 0
       }))
     };
 
@@ -3998,49 +4336,135 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return seed(MOCK_CHA_JOBS);
   });
 
+  // Fix 9 C6: a LEO logged on a CHA record moves its job to "LEO granted", dated with the LEO date that was typed.
+  const leoEventForShipment = (j: ChaJob, leoDate?: string) => {
+    if (!j.shipmentId) return;
+    const leoDay = leoDate ? parseManifestDate(leoDate) : null;
+    const when = leoDay ? formatSystemTimestamp(leoDay) : formatSystemTimestamp();
+    setShipments(sPrev => sPrev.map(shipment => {
+      if (shipment.id !== j.shipmentId) return shipment;
+      const leoEvent: TimelineEvent = {
+        id: 'ev-leo-' + Date.now(),
+        timestamp: when,
+        title: 'Customs Let Export Order (LEO) Granted',
+        location: shipment.polName || shipment.polCode || '',
+        description: `Shipping Bill ${j.shippingBillNumber}: LEO logged from the CHA record${leoDay ? ` (LEO date ${formatDateStandard(leoDay)})` : ''}.`,
+        category: 'customs',
+        source: 'MANUAL',
+        user: currentUser?.name || 'User'
+      };
+      return {
+        ...shipment,
+        status: 'customs_cleared',
+        statusLabel: 'LEO Granted - Cleared for Loading',
+        ...(leoDay && !(shipment as any).leoDate ? { leoDate: leoDate } : {}),
+        events: [leoEvent, ...shipment.events]
+      };
+    }));
+  };
+
   const addChaJob = (job: ChaJob) => {
     setChaJobs(prev => [job, ...prev]);
+    if ((job.currentStage === 'LEO' || job.currentStage === 'Loaded') && job.leoDate) leoEventForShipment(job, job.leoDate);
+    addAuditLog('Created CHA Job', 'Customs / CHA', job.shippingBillNumber || job.id, `CHA ${job.chaName} · ${job.direction || 'Export'} · job ${job.shipmentId || '—'} · HBL ${job.hblNumber || '—'} · SB date ${job.shippingBillDate || '—'}${job.leoDate ? ` · LEO ${job.leoDate}` : ''}`, '', job.currentStage);
     showToast('success', 'CHA Job Initiated', `SB ${job.shippingBillNumber} assigned to ${job.chaName}`);
   };
 
   const updateChaJob = (id: string, updates: Partial<ChaJob>) => {
     const existingCha = chaJobs.find(c => c.id === id);
     const diff = formatAuditDiff(existingCha as any, updates as any);
-    setChaJobs(prev => prev.map(j => {
-      if (j.id === id) {
-        const updated = { ...j, ...updates };
-        // Integration Path 11: CHA LEO -> Shipment timeline & status
-        if ((updates.currentStage === 'Loaded' || updates.currentStage === 'LEO') && j.shipmentId) {
-          const nowStr = formatSystemTimestamp();
-          setShipments(sPrev => sPrev.map(shipment => {
-            if (shipment.id === j.shipmentId) {
-              const leoEvent: TimelineEvent = {
-                id: 'ev-leo-' + Date.now(),
-                timestamp: nowStr,
-                title: 'Customs Let Export Order (LEO) Granted',
-                location: 'APSEZ Mundra Customs Station',
-                description: `Shipping Bill ${j.shippingBillNumber} cleared by Customs Officer. Goods cleared for vessel loading.`,
-                category: 'customs',
-                source: 'ICEGATE',
-                user: 'ICEGATE EDI Automated Sync'
-              };
-              return {
-                ...shipment,
-                status: 'customs_cleared',
-                statusLabel: 'LEO Granted - Cleared for Loading',
-                events: [leoEvent, ...shipment.events]
-              };
-            }
-            return shipment;
-          }));
-        }
-        return updated;
-      }
-      return j;
-    }));
+    setChaJobs(prev => prev.map(j => (j.id === id ? { ...j, ...updates } : j)));
+    // Integration Path 11: CHA LEO -> Shipment timeline & status
+    if (existingCha && (updates.currentStage === 'Loaded' || updates.currentStage === 'LEO')) {
+      leoEventForShipment({ ...existingCha, ...updates } as ChaJob, updates.leoDate || existingCha.leoDate);
+    }
     if (diff.oldValue || diff.newValue) {
       addAuditLog('Updated CHA Job', 'Customs / CHA', existingCha?.shippingBillNumber || id, `Updated CHA: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     }
+  };
+
+  // Fix 9 (A9): branch offices, a synced list (never sample data)
+  const [branchOffices, setBranchOffices] = useState<BranchOffice[]>(() => {
+    try {
+      const raw = localStorage.getItem('maps_branch_offices_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_branch_offices_v1', JSON.stringify(branchOffices)); } catch {} }, [branchOffices]);
+
+  // Fix 9 C10: the company's message templates (empty until the first edit = the built-ins) and the rules' on/off
+  const [waTemplates, setWaTemplates] = useState<WaTemplate[]>(() => {
+    try { const raw = localStorage.getItem('maps_wa_templates_v1'); const p = raw ? JSON.parse(raw) : []; return Array.isArray(p) ? p : []; } catch { return []; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_wa_templates_v1', JSON.stringify(waTemplates)); } catch {} }, [waTemplates]);
+  const [waRules, setWaRules] = useState<Record<string, boolean>>(() => {
+    try { const raw = localStorage.getItem('maps_wa_rules_v1'); const p = raw ? JSON.parse(raw) : {}; return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; } catch { return {}; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_wa_rules_v1', JSON.stringify(waRules)); } catch {} }, [waRules]);
+  // Fix 9 D9: Cargo Manifest overrides are saved on a manifest record per voyage (synced), not in page state
+  const [cargoManifests, setCargoManifests] = useState<CargoManifestRecord[]>(() => {
+    try { const raw = localStorage.getItem('maps_cargo_manifests_v1'); const p = raw ? JSON.parse(raw) : []; return Array.isArray(p) ? p : []; } catch { return []; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_cargo_manifests_v1', JSON.stringify(cargoManifests)); } catch {} }, [cargoManifests]);
+  const saveManifestOverride = (vessel: string, voyage: string, rowKey: string, text: string | null, reason: string, oldText = ''): boolean => {
+    // Existing limit kept: only a Super Admin changes the manifested cargo text, always with a reason
+    if (currentUser?.role !== 'super_admin') {
+      showToast('error', 'Not allowed', 'Only a Super Admin can change the Cargo Manifest cargo text.');
+      return false;
+    }
+    if (text !== null && !reason.trim()) {
+      showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before saving a manifest override.');
+      return false;
+    }
+    const at = new Date().toISOString();
+    setCargoManifests(prev => withManifestOverride(prev, vessel, voyage, rowKey, text, { reason: reason.trim(), by: currentUser?.name || 'User', at }));
+    addAuditLog(
+      text === null ? 'RESET_MANIFEST_OVERRIDE' : 'MANIFEST_OVERRIDE',
+      'Cargo Manifest',
+      rowKey,
+      text === null
+        ? `Reset custom manifest override to automated HBL block by ${currentUser?.name || 'User'} (${vessel} ${voyage})`
+        : `Super Admin ${currentUser?.name || 'User'} overrode cargo block on ${vessel} ${voyage} (Reason: ${reason.trim()})`,
+      oldText.slice(0, 300),
+      (text ?? '').slice(0, 300)
+    );
+    return true;
+  };
+  const saveWaTemplate = (t: WaTemplate): boolean => {
+    if (!requirePermission('templates.edit', t.title)) return false;
+    const before = effectiveTemplates(waTemplates).find(x => x.id === t.id);
+    const next = { ...t, updatedAt: new Date().toISOString(), updatedBy: currentUser?.name || 'User' };
+    setWaTemplates(prev => withTemplate(prev, next));
+    addAuditLog('Edited Message Template', 'Communication Hub', t.title, `Template ${t.id} (${t.language})`, before ? `${before.title}: ${before.text}` : '', `${next.title}: ${next.text}`);
+    return true;
+  };
+  const resetWaTemplate = (id: string): boolean => {
+    const before = effectiveTemplates(waTemplates).find(x => x.id === id);
+    if (!requirePermission('templates.edit', before?.title || id)) return false;
+    setWaTemplates(prev => resetTemplate(prev, id));
+    addAuditLog('Reset Message Template', 'Communication Hub', before?.title || id, `Template ${id} reset to the built-in text`, before?.text || '', DEFAULT_WA_TEMPLATES.find(d => d.id === id)?.text || '');
+    return true;
+  };
+  const setWaRule = (id: string, on: boolean): boolean => {
+    if (!requirePermission('templates.edit', id)) return false;
+    setWaRules(prev => ({ ...prev, [id]: on }));
+    addAuditLog('Changed Message Rule', 'Communication Hub', id, `Rule ${id} turned ${on ? 'on' : 'off'} (nothing is sent until WhatsApp is connected)`, String(Boolean(waRules[id])), String(on));
+    return true;
+  };
+  const addBranchOffice = (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => {
+    if (!requirePermission('settings.edit', b.name || 'Branch')) return { ok: false, errors: ['Not allowed'], warnings: [] };
+    const clean = { ...b, name: String(b.name || '').trim(), address: String(b.address || '').trim(), gstin: String(b.gstin || '').trim().toUpperCase(), code: String(b.code || '').trim().toUpperCase() };
+    const check = checkBranch(clean, firmDetailsRef.current?.pan);
+    if (check.errors.length > 0) {
+      showToast('error', 'Check the branch', check.errors.join(' '));
+      return { ok: false, ...check };
+    }
+    const rec: BranchOffice = { ...clean, stateName: stateNameOf(clean.stateCode), id: `br-${Date.now()}`, createdAt: new Date().toISOString(), createdBy: currentUser.name };
+    setBranchOffices(prev => [...prev, rec]);
+    addAuditLog('Added Branch Office', 'Tenant Settings', rec.code || rec.name, `${currentUser.name} added branch "${rec.name}" (${rec.stateName || rec.stateCode})${rec.gstin ? `, GSTIN ${rec.gstin}` : ''}.`, undefined, JSON.stringify({ name: rec.name, stateCode: rec.stateCode, gstin: rec.gstin }));
+    showToast(check.warnings.length ? 'warning' : 'success', 'Branch saved', check.warnings.length ? check.warnings.join(' ') : `${rec.name} is saved.`);
+    return { ok: true, ...check };
   };
 
   const [truckingTrips, setTruckingTrips] = useState<TruckingTrip[]>(() => {
@@ -4050,7 +4474,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addTruckingTrip = (trip: TruckingTrip) => {
     setTruckingTrips(prev => [trip, ...prev]);
+    addAuditLog('Created Trucking Trip', 'Trucking', trip.tripNumber, `Trip ${trip.tripNumber} · LR ${trip.lrNumber || '—'} · ${trip.tripType} · ${trip.containerNumber} · ${trip.origin} → ${trip.destination} · ${trip.transporterName}`, '', trip.status);
     showToast('success', 'Trucking Trip Assigned', `Trip ${trip.tripNumber} to ${trip.transporterName}`);
+  };
+
+  /**
+   * Fix 9 C8: move a trip one step on (or mark it delayed), with the time the user typed for that step.
+   * Each step writes an audit row. Completed needs the receiver's name; the POD file is optional.
+   */
+  const advanceTruckingTrip = (id: string, step: { status: TruckingTrip['status']; at?: string; receiverName?: string; podFile?: FileRef; reason?: string }): boolean => {
+    const trip = truckingTrips.find(t => t.id === id);
+    if (!trip) return false;
+    const next = nextTripStep(trip);
+    if (step.status === 'Delayed') {
+      if (!String(step.reason || '').trim()) { showToast('error', 'Reason needed', 'Type why the trip is delayed.'); return false; }
+      if (trip.status === 'Completed') { showToast('error', 'Trip completed', 'A completed trip cannot be marked delayed.'); return false; }
+    } else {
+      if (!next || next.status !== step.status) { showToast('error', 'Step not allowed', `The next step for ${trip.tripNumber} is ${next ? next.label : 'none (completed)'}.`); return false; }
+      if (!step.at) { showToast('error', 'Time needed', `Pick the ${next.timeLabel.toLowerCase()} time.`); return false; }
+      if (step.status === 'Completed' && !String(step.receiverName || '').trim()) { showToast('error', 'Receiver needed', 'Type the name of the person who received the container.'); return false; }
+    }
+    const updates: Partial<TruckingTrip> = step.status === 'Delayed'
+      ? { status: 'Delayed', statusBeforeDelay: tripStepOf(trip) as any, delayReason: String(step.reason).trim(), delayedAt: step.at || '' }
+      : {
+          status: step.status,
+          ...(next?.timeField ? { [next.timeField]: step.at } : {}),
+          ...(step.status === 'Completed' ? { receiverName: String(step.receiverName).trim(), ...(step.podFile ? { podFile: step.podFile } : {}) } : {}),
+        };
+    updateTruckingTrip(id, updates);
+    addAuditLog(
+      step.status === 'Delayed' ? 'Trip Delayed' : `Trip ${step.status}`,
+      'Trucking',
+      trip.tripNumber,
+      tripStepAuditText(trip, step.status, step.at, step.status === 'Delayed' ? `reason: ${step.reason}` : step.status === 'Completed' ? `received by ${step.receiverName}${step.podFile ? ` · POD ${step.podFile.fileName}` : ' · no POD file'}` : ''),
+      trip.status,
+      step.status,
+    );
+    return true;
+  };
+
+  /** Fix 9 C8: attach the POD file to a completed trip (Storage). */
+  const setTripPod = (id: string, podFile: FileRef) => {
+    const trip = truckingTrips.find(t => t.id === id);
+    if (!trip) return;
+    updateTruckingTrip(id, { podFile });
+    addAuditLog('Trip POD Attached', 'Trucking', trip.tripNumber, `POD ${podFile.fileName} attached to trip ${trip.tripNumber}`, trip.podFile?.fileName || '', podFile.fileName);
   };
 
   const updateTruckingTrip = (id: string, updates: Partial<TruckingTrip>) => {
@@ -4059,7 +4527,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const updated = { ...t, ...updates };
         // Integration Path 12: Trucking trip complete -> Shipment timeline & delivery advance
         if (updates.status === 'Completed' && t.shipmentId) {
-          const nowStr = formatSystemTimestamp();
+          // Fix 9 C8: the delivered time typed on the trip, the receiver's name, and a POD claim only when a POD file exists
+          const nowStr = updates.deliveredTime ? formatSystemTimestamp(new Date(updates.deliveredTime)) : formatSystemTimestamp();
           setShipments(sPrev => sPrev.map(shipment => {
             if (shipment.id === t.shipmentId) {
               const podEvent: TimelineEvent = {
@@ -4067,7 +4536,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
                 timestamp: nowStr,
                 title: 'Drayage Transport Delivered (POD Received)',
                 location: t.destination,
-                description: `Container ${t.containerNumber} safely delivered by ${t.transporterName} (LR #${t.lrNumber}). Receiver signed proof of delivery.`,
+                description: `Container ${t.containerNumber} delivered by ${t.transporterName} (LR ${t.lrNumber || '—'})${updates.receiverName ? `, received by ${updates.receiverName}` : ''}.${(updates.podFile || t.podFile) ? ' POD attached.' : ''}`,
                 category: 'delivery',
                 source: 'MANUAL',
                 user: t.driverName || 'Truck Driver'
@@ -4096,10 +4565,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addDgShipment = (item: DangerousGoodsItem) => {
     if (blockBadContainers(item, 'Dangerous goods')) return;
     setDgShipments(prev => [item, ...prev]);
-    const unLabel = item.unNumber.toUpperCase().startsWith('UN') ? item.unNumber.toUpperCase() : `UN${item.unNumber}`;
+    const unRaw = String(item.unNumber || '').trim().toUpperCase();
+    const unLabel = !unRaw ? 'DG record' : unRaw.startsWith('UN') ? unRaw : `UN${unRaw}`;
     // Round 11c fix 2 (Part 2.1): record DG declaration create event in the audit log.
     addAuditLog('Created DG Declaration', 'Dangerous Goods', item.id || unLabel, `Added DG ${unLabel} (${item.properShippingName || ''}) for HBL ${item.hblNumber || '—'}`);
-    showToast('warning', 'Dangerous Goods Manifested', `${unLabel} (${item.properShippingName}) recorded.`);
+    showToast('warning', 'Dangerous Goods Manifested', `${unLabel}${item.properShippingName ? ` (${item.properShippingName})` : ''} recorded.`);
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
@@ -4154,6 +4624,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const decideApprovalRequest = (id: string, status: 'Approved' | 'Rejected', decisionNotes: string) => {
     const timeStr = formatSystemTimestamp();
+    {
+      const target = approvalRequests.find(r => r.id === id);
+      if (target && !requirePermission('approval.decide', target.entityReference || id, { approverRole: target.requiredRole })) return;
+    }
 
     setApprovalRequests(prev => prev.map(r => r.id === id ? {
       ...r,
@@ -4444,7 +4918,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /** D1: add a custom role (name + modules it can view and edit). */
-  const addCustomRole = (name: string, view: string[], edit: string[]): UserAdminResult & { id?: string } => {
+  const addCustomRole = (name: string, view: string[], edit: string[], actions: string[] = []): UserAdminResult & { id?: string } => {
     if (!canManageUsers(currentUser.role)) {
       showToast('error', 'Not Allowed', 'Only a Super Admin can add roles.');
       return { ok: false, error: 'Only a Super Admin can add roles.' };
@@ -4459,7 +4933,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
       return { ok: false, error: 'Choose at least one module.' };
     }
-    const role: CustomRoleDef = { id: check.id, name: check.name, view: perms.view, edit: perms.edit };
+    const role: CustomRoleDef = { id: check.id, name: check.name, view: perms.view, edit: perms.edit, actions: cleanRoleActions(actions) };
     setCustomRoles(prev => [...prev, role]);
     addAuditLog('Added Role', 'Users & Roles', role.id, `${currentUser.name} added the role "${role.name}". Can view ${perms.view.length} module(s), edit ${perms.edit.length}.`, undefined, `view: ${perms.view.join(', ')} | edit: ${perms.edit.join(', ')}`);
     showToast('success', 'Role Added', `"${role.name}" can now be given to users.`);
@@ -4511,7 +4985,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /** D1: rename a custom role and/or change its permissions. The role id (and so who holds it) never changes. */
-  const updateCustomRole = (id: string, changes: { name?: string; view?: string[]; edit?: string[] }): UserAdminResult => {
+  const updateCustomRole = (id: string, changes: { name?: string; view?: string[]; edit?: string[]; actions?: string[] }): UserAdminResult => {
     if (!canManageUsers(currentUser.role)) {
       showToast('error', 'Not Allowed', 'Only a Super Admin can change roles.');
       return { ok: false, error: 'Only a Super Admin can change roles.' };
@@ -4540,8 +5014,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
       return { ok: false, error: 'Choose at least one module.' };
     }
-    const next: CustomRoleDef = { id, name, view: perms.view, edit: perms.edit };
+    const nextActions = changes.actions !== undefined ? cleanRoleActions(changes.actions) : (existing.actions || []);
+    const next: CustomRoleDef = { id, name, view: perms.view, edit: perms.edit, actions: nextActions };
     setCustomRoles(prev => prev.map(r => r.id === id ? next : r));
+    if ((existing.actions || []).join(',') !== nextActions.join(',')) {
+      addAuditLog('Changed Role Actions', 'Users & Roles', id, `${currentUser.name} changed the actions "${name}" may do.`, (existing.actions || []).join(', ') || '(none)', nextActions.join(', ') || '(none)');
+    }
     if (name !== existing.name) {
       addAuditLog('Renamed Role', 'Users & Roles', id, `${currentUser.name} renamed the role "${existing.name}" to "${name}".`, existing.name, name);
     }
@@ -4829,6 +5307,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const recordVendorPayment = (id: string, amountINR: number, ref: string) => {
+    if (!requirePermission('vendorBill.pay', id)) return;
     setVendorBills(prev => prev.map(b => {
       if (b.id !== id) return b;
       const newPaid = (b.paidAmountINR || 0) + amountINR;
@@ -4840,6 +5319,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteVendorBill = (id: string) => {
+    if (!requirePermission('vendorBill.delete', id)) return;
     addAuditLog('Deleted Vendor Bill', 'Payables', id, 'Deleted vendor bill', snapshotForAudit(vendorBills.find(b => b.id === id)), 'deleted');
     setVendorBills(prev => {
       const target = prev.find(b => b.id === id);
@@ -4977,6 +5457,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const getCompanyPrefix = (): string => {
     const cfg = effectiveNumberingConfig();
     return pickSavedCompanyPrefix({ ...cfg, docPrefix: cfg.docPrefix || '' }, '', !NEW_TENANT);
+  };
+
+  /**
+   * Fix 9 (B4): SI, LR, trip and payment-receipt numbers from the company series (<prefix>/SI/26-27/0001), restarting each
+   * financial year. Returns '' when the company has no prefix yet (the person is asked to set it first).
+   */
+  const allocateSeriesNumber = (kind: ExtraSeriesKind, alsoUsed: string[] = []): string => {
+    if (NEW_TENANT && !ensureNumberingPrefix()) return '';
+    const fy = getCurrentFinancialYear();
+    const used: string[] = [...alsoUsed, ...(
+      kind === 'IGM' ? igmRecords.map(r => r.igmNumber || '')
+      : kind === 'SI' ? shippingInstructions.map(si => si.siNumber)
+      : kind === 'LR' ? truckingTrips.map(t => t.lrNumber)
+      : kind === 'TRIP' ? truckingTrips.map(t => t.tripNumber)
+      : invoices.flatMap(inv => ((inv as any).payments || []).map((p: any) => p?.receiptNo || '')))];
+    const res = nextExtraSeriesNumber(kind, effectiveNumberingConfig() as any, used.filter(Boolean), fy, !NEW_TENANT);
+    if (!res.prefix && NEW_TENANT) return '';
+    setNumberingConfig(prev => ({ ...prev, ...res.patch }));
+    return res.number;
   };
 
   const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
@@ -5283,6 +5782,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
     sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles, ddTariffs,
+    truckingTrips, branchOffices, waTemplates, waRules, cargoManifests,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5311,6 +5811,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
     if (Array.isArray(snap.ddTariffs)) setDdTariffs(snap.ddTariffs.filter((t: any) => t && t.id && Array.isArray(t.slabs)));
     if (Array.isArray(snap.customRoles)) setCustomRoles(snap.customRoles.filter((r: any) => r && isCustomRoleId(r.id)));
+    if (take(snap.truckingTrips)) setTruckingTrips(snap.truckingTrips!);
+    if (take(snap.branchOffices)) setBranchOffices(snap.branchOffices!);
+    if (take(snap.waTemplates)) setWaTemplates(snap.waTemplates!);
+    if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
+    if (take(snap.cargoManifests)) setCargoManifests(snap.cargoManifests!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -5396,9 +5901,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   };
 
-  loadAuditLogRef.current = async () => {
+  const loadFullAuditLog = useCallback(() => {
+    if (fullAuditLoadedRef.current) return;
+    fullAuditLoadedRef.current = true;
+    loadAuditLogRef.current(5000).catch(() => { fullAuditLoadedRef.current = false; });
+  }, []);
+
+  loadAuditLogRef.current = async (limit?: number) => {
     const owner = OWNER_AT_MOUNT;
-    const rows = await fetchAuditEvents(owner);
+    const rows = await fetchAuditEvents(owner, limit ?? AUDIT_START_LIMIT);
     if (!rows || getStoredWorkspaceOwner() !== owner) return;
     const remote = rows.map(r => auditRowToItem(r, iso => formatSystemTimestamp(iso)));
     setAuditLogs(prev => mergeAuditRows(prev, remote));
@@ -5446,6 +5957,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // than what this page showed, so the change is not written; the person is told and re-saves on the latest data.
         const ok = await loadLatestWorkspaceRef.current('stale');
         if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
+        return;
+      }
+      // Fix 9 (A7): a Customer login saves nothing except its own portal uploads / shipping instructions
+      if (tracker.loaded && !customerSaveAllowed(currentUser?.role, tracker.changedSince(sig))) {
+        showToast('error', 'Not saved', CUSTOMER_SAVE_BLOCKED_MESSAGE);
+        await loadLatestWorkspaceRef.current('stale');
         return;
       }
       if (tracker.decide(sig) !== 'save') return;
@@ -5556,6 +6073,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customPorts,
     customRoles,
     ddTariffs,
+    truckingTrips,
+    branchOffices,
+    waTemplates,
+    waRules,
+    cargoManifests,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -5639,13 +6161,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         hbls,
         addHBL,
         updateHBL,
+        amendHBL,
+        cancelHBL,
+        ddInvoiceDraft,
+        openDdInvoice,
+        updateContainerDetails,
+        closeDdInvoice,
         mbls,
         addMBL,
         updateMBL,
+        editMBL,
+        cancelMBL,
         deleteMBL,
         invoices,
         addInvoice,
         recordPayment,
+        reversePayment,
         cancelInvoice,
         createCreditNote,
         parties,
@@ -5665,11 +6196,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         reconcileTransaction,
         documents,
         addDocument,
+        removeDocument,
         updateDocument,
         communications,
         sendMessage,
         auditLogs,
         addAuditLog,
+        loadFullAuditLog,
         toasts,
         showToast,
         removeToast,
@@ -5709,6 +6242,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         fileEgmWithIem,
         igmRecords,
         addIgmRecord,
+        updateIgmConsignment,
+        setIgmFile,
         sendIgmArrivalNotices,
         shippingInstructions,
         addShippingInstruction,
@@ -5721,8 +6256,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addChaJob,
         updateChaJob,
         truckingTrips,
+        branchOffices,
+        waTemplates,
+        waRules,
+        cargoManifests,
+        saveManifestOverride,
+        saveWaTemplate,
+        resetWaTemplate,
+        setWaRule,
+        addBranchOffice,
         addTruckingTrip,
         updateTruckingTrip,
+        advanceTruckingTrip,
+        setTripPod,
         dgShipments,
         addDgShipment,
         updateDgShipment,
@@ -5755,6 +6301,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         numberingConfig,
         updateNumberingConfig,
         allocateNextDocNumber,
+        allocateSeriesNumber,
         ensureNumberingPrefix,
         getCompanyPrefix,
         peekNextDocNumber,

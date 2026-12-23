@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { findPort, getAllPorts, portLabel, searchPorts, type PortEntry, type PortKind } from '../../lib/portList';
+import { getLoadedFullPorts, loadFullPortList, onFullPortsLoaded } from '../../lib/fullLists';
 
 /**
  * Round 11c, C1: the ONE port picker used by booking, quote, MBL, LCL, EGM, IGM and DO.
@@ -29,7 +30,22 @@ export const PortSelect: React.FC<PortSelectProps> = ({
   value, onChange, onClear, placeholder = 'Type a port name or code…', kinds, countries, excludeCountries, className, disabled, id, ariaLabel,
 }) => {
   const { customPorts } = useApp();
-  const ports = useMemo(() => getAllPorts(customPorts), [customPorts]);
+  // Fix 9 C2: the full UN/LOCODE list is loaded on the first search (separate download), not at app start.
+  const [fullTick, setFullTick] = useState(0);
+  useEffect(() => onFullPortsLoaded(() => setFullTick(t => t + 1)), []);
+  useEffect(() => {
+    // A saved code that is not in the short list (e.g. CATOR) needs the full list to show its name.
+    if (value && !getLoadedFullPorts() && !findPort(value, getAllPorts(customPorts))) void loadFullPortList();
+  }, [value, customPorts]);
+  const ports = useMemo(() => {
+    const full = getLoadedFullPorts();
+    if (!full) return getAllPorts(customPorts);
+    const own = (customPorts || []) as PortEntry[];
+    const ownIds = new Set(own.map(p => p.id));
+    const ownCodes = new Set(own.map(p => p.code).filter(Boolean));
+    return [...own, ...full.filter(p => !ownIds.has(p.id) && !(p.code && ownCodes.has(p.code)))];
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [customPorts, fullTick]);
   const selected = useMemo(() => findPort(value, ports), [value, ports]);
   const shown = selected ? portLabel(selected) : String(value || '');
 
@@ -69,7 +85,7 @@ export const PortSelect: React.FC<PortSelectProps> = ({
         disabled={disabled}
         value={open ? query : shown}
         placeholder={shown ? shown : placeholder}
-        onFocus={() => { setOpen(true); setQuery(''); setActive(0); }}
+        onFocus={() => { setOpen(true); setQuery(''); setActive(0); void loadFullPortList(); }}
         onChange={e => {
           setQuery(e.target.value);
           setOpen(true);

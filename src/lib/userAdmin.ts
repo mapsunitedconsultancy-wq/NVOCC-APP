@@ -8,7 +8,7 @@
  * text: Supabase Auth stores only a hash; we only show the password once on screen.
  */
 import { validateEmail, validatePhoneIN, normalizePhoneIN } from '../utils/validators';
-import { CUSTOM_ROLE_ID_PATTERN, ROLE_ALLOWED_MODULES, isCustomRoleId, type CustomRoleDef } from '../utils/rbac';
+import { CUSTOM_ROLE_ID_PATTERN, ROLE_ALLOWED_MODULES, isCustomRoleId, can, type CustomRoleDef } from '../utils/rbac';
 
 export type AdminRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
 
@@ -25,7 +25,7 @@ export interface UserLike {
 
 /** Only a Super Admin may create logins, reset passwords, change roles/branches and deactivate users. */
 export function canManageUsers(role?: string | null): boolean {
-  return role === 'super_admin';
+  return can(role, 'users.manage');
 }
 
 /**
@@ -400,7 +400,7 @@ export function describeLoginCreated(adminName: string, role: string, newUserNam
  *  - Company-level settings (the company HBL seal) are changed by a Super Admin only.
  */
 export function canChangeCompanySettings(role?: string | null): boolean {
-  return role === 'super_admin';
+  return can(role, 'settings.edit');
 }
 
 export function sanitizeSelfProfileUpdate<T extends Record<string, any>>(
@@ -577,6 +577,20 @@ export function displayUserName(name: string | null | undefined, role: string | 
 export function personDisplayName(name: string | null | undefined, email?: string | null): string {
   const n = String(name || '').trim();
   const roleLabels = /^(super[\s_-]?admin|operations?|finance|sales|customer|admin)$/i;
-  if (n && !roleLabels.test(n)) return n;
+  // Fix 9 E1: "Super Admin (Local Test)" is still only a role label
+  const bare = n.replace(/\s*\([^)]*\)\s*$/, '').trim();
+  if (n && !roleLabels.test(n) && !roleLabels.test(bare)) return n;
   return nameFromEmail(email) || n || 'Team Member';
+}
+
+/**
+ * Fix 9 E1: the "Assigned" text on a job: the saved person's name; an old value that is only a role code
+ * ("super_admin") is shown as the plain role name; '—' when nobody is assigned.
+ */
+export function assignedPersonText(v: string | null | undefined): string {
+  const t = String(v || '').trim();
+  if (!t) return '—';
+  if (/^[a-z]+(_[a-z]+)*$/.test(t) && isBuiltInRole(t)) return roleDisplayName(t);
+  if (t.includes('@')) return nameFromEmail(t) || t;
+  return t;
 }

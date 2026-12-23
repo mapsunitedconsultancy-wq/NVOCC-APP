@@ -1,7 +1,13 @@
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
 import { LifecycleStage } from '../data/container-control/types';
-import { computeDnD, yardStayDays, type CompanyDdTariff, type UnifiedDnDResult } from './ddTariffs';
+import { computeDnD, stageEventDate, yardStayDays, type CompanyDdTariff, type UnifiedDnDResult } from './ddTariffs';
+
+/** Fix 9 D4: "Today" / "11d at this stage", or "—" when the stage shown has no date */
+export function stageDaysText(row: { stageSince?: string; daysAtStage?: number }, suffix = 'at this stage'): string {
+  if (!row?.stageSince) return '—';
+  return row.daysAtStage === 0 ? 'Today' : `${row.daysAtStage}d ${suffix}`;
+}
 import { resolveJobCarrier } from './trackingMilestones';
 import { deriveBoxStage } from './containerStageSync';
 import { daysBetween, getToday } from './time';
@@ -81,6 +87,56 @@ export function fleetRowDnD(row: ManagedContainer, shipments: Shipment[], compan
     today: opts.today,
     lineOrScac: row.carrierScac || row.carrierName || undefined,
   });
+}
+
+/**
+ * Fix 9 D2: ONE D&D group per box, used by the gauge, the cards, the Dashboard and the client view.
+ * A closed (returned / delivered / stopped) box is never "Safe" with a countdown (D26); a box whose clock has not started, or
+ * that has no D&D rate, has its own group.
+ */
+export type DdGroup = 'Closed' | 'Not started' | 'No rate' | 'Safe' | 'Watch' | 'Critical' | 'Overdue';
+export function ddGroupOf(dd: UnifiedDnDResult): DdGroup {
+  if (dd.isClosed) return 'Closed';
+  if (!dd.clockStarted) return 'Not started';
+  if (!dd.hasRate) return 'No rate';
+  return dd.riskLevel === 'Overdue' || dd.riskLevel === 'Critical' || dd.riskLevel === 'Watch' ? dd.riskLevel : 'Safe';
+}
+
+/** Fix 9 D2: the clock by its kind: "Import demurrage" / "Import detention" / "Export detention" */
+export function ddClockLabel(dd: UnifiedDnDResult, direction: unknown): string {
+  const isImport = String(direction || '').toUpperCase() === 'IMPORT';
+  return isImport ? (dd.clockKind === 'Detention' ? 'Import detention' : 'Import demurrage') : 'Export detention';
+}
+
+const rs = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
+/** Fix 9 D2: "Rs X accrued" on a running clock with a charge; "Final charge Rs X" on a closed one; '' when there is none */
+export function ddAccruedText(dd: UnifiedDnDResult): string {
+  const v = Number(dd.accruedChargesINR || 0);
+  if (v <= 0) return '';
+  return dd.isClosed ? `Final charge ${rs(v)}` : `${rs(v)} accrued`;
+}
+
+/**
+ * Fix 9 D1: every box of ONE job with its own clock (the same rows and the same function as Container Control) and the
+ * job total = the sum of its boxes.
+ */
+export function jobBoxClocks(
+  job: Shipment,
+  managedContainers: ManagedContainer[],
+  companyTariffs: CompanyDdTariff[] | undefined,
+  mbls: any[] = [],
+  hbls: any[] = [],
+  sailings: any[] = [],
+  opts: { today?: Date } = {},
+): { boxes: Array<{ row: ManagedContainer; dd: UnifiedDnDResult; group: DdGroup }>; totalINR: number; liveINR: number } {
+  const rows = buildActiveFleetContainers([job], managedContainers, companyTariffs, mbls, hbls, sailings, opts);
+  const boxes = rows.map(row => {
+    const dd = fleetRowDnD(row, [job], companyTariffs, { sailings, today: opts.today });
+    return { row, dd, group: ddGroupOf(dd) };
+  });
+  const totalINR = boxes.reduce((a, b) => a + Number(b.dd.accruedChargesINR || 0), 0);
+  const liveINR = boxes.filter(b => b.group !== 'Closed').reduce((a, b) => a + Number(b.dd.accruedChargesINR || 0), 0);
+  return { boxes, totalINR, liveINR };
 }
 
 const isoDay = (d: Date) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
@@ -184,6 +240,13 @@ export function buildActiveFleetContainers(
         };
       }
 
+      // Fix 9 D4: "days at this stage" = whole days from the date of the stage shown (its stage line or the EIR it came from)
+      {
+        const since = stageEventDate(base, [String(base.currentStage || '').toUpperCase()]);
+        const sinceOk = since && since.getTime() <= today.getTime() ? since : null;
+        base = { ...base, daysAtStage: sinceOk ? Math.max(0, daysBetween(sinceOk, today)) : 0, stageSince: sinceOk ? isoDay(sinceOk) : '' };
+      }
+
       const dd = computeDnD(shp.id, {
         shipments: [shp],
         managedContainers: [base],
@@ -241,7 +304,7 @@ export interface ContainerRiskCounts {
 export function countContainerRisk(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[], opts: FleetOptions = {}): ContainerRiskCounts {
   const counts: ContainerRiskCounts = { total: fleet.length, safe: 0, watch: 0, urgent: 0, overdue: 0 };
   for (const c of fleet) {
-    const level = fleetRowDnD(c, shipments, companyTariffs, opts).riskLevel || c.riskLevel;
+    const level = ddGroupOf(fleetRowDnD(c, shipments, companyTariffs, opts));
     if (level === 'Overdue') counts.overdue++;
     else if (level === 'Critical') counts.urgent++;
     else if (level === 'Watch') counts.watch++;
@@ -255,7 +318,7 @@ export function sumContainerExposureINR(fleet: ManagedContainer[], shipments: Sh
   let total = 0;
   for (const c of fleet) {
     const dd = fleetRowDnD(c, shipments, companyTariffs, opts);
-    const level = dd.riskLevel || c.riskLevel;
+    const level = ddGroupOf(dd);
     if (level === 'Overdue' || level === 'Critical') total += Number(dd.accruedChargesINR || 0);
   }
   return total;
@@ -271,8 +334,15 @@ export interface FleetRiskSummary {
   overdue: number;
   /** the "Free-time expiry alert" card: boxes with less than 72 h left (Watch + Critical) */
   expiryAlert: number;
-  /** the "Demurrage penal risk" card: the charge of every row added up */
+  /** the "Demurrage penal risk" card: the charge of every LIVE row added up (Fix 9 D17: closed clocks are "To bill", not exposure) */
   exposureINR: number;
+  /** Fix 9 D2: the "safe" boxes split into their own groups (running + notStarted + noRate + closed = safe) */
+  running: number;
+  notStarted: number;
+  noRate: number;
+  closed: number;
+  /** Fix 9 D17: final charges of closed clocks (left to bill, see the D&D invoice) */
+  closedChargeINR: number;
   /** every row's own D&D result, by row id, so the table shows exactly what the cards added up */
   byRowId: Map<string, UnifiedDnDResult>;
 }
@@ -281,17 +351,27 @@ export interface FleetRiskSummary {
  * Fix 7 (B5): the top cards add up EXACTLY the rows of the fleet (each box counted once). The page shows the same per-row results.
  */
 export function summarizeFleetRisk(fleet: ManagedContainer[], shipments: Shipment[], companyTariffs?: CompanyDdTariff[], opts: FleetOptions = {}): FleetRiskSummary {
-  const out: FleetRiskSummary = { total: fleet.length, imports: 0, exports: 0, safe: 0, watch: 0, critical: 0, overdue: 0, expiryAlert: 0, exposureINR: 0, byRowId: new Map() };
+  const out: FleetRiskSummary = {
+    total: fleet.length, imports: 0, exports: 0, safe: 0, watch: 0, critical: 0, overdue: 0, expiryAlert: 0, exposureINR: 0,
+    running: 0, notStarted: 0, noRate: 0, closed: 0, closedChargeINR: 0, byRowId: new Map(),
+  };
   for (const c of fleet) {
     const dd = fleetRowDnD(c, shipments, companyTariffs, opts);
     out.byRowId.set(c.id, dd);
     if (String(c.direction).toUpperCase() === 'IMPORT') out.imports++; else out.exports++;
-    const level = dd.riskLevel || c.riskLevel;
-    if (level === 'Overdue') out.overdue++;
-    else if (level === 'Critical') out.critical++;
-    else if (level === 'Watch') out.watch++;
-    else out.safe++;
-    out.exposureINR += Number(dd.accruedChargesINR || 0);
+    const group = ddGroupOf(dd);
+    if (group === 'Overdue') out.overdue++;
+    else if (group === 'Critical') out.critical++;
+    else if (group === 'Watch') out.watch++;
+    else {
+      out.safe++;
+      if (group === 'Closed') out.closed++;
+      else if (group === 'Not started') out.notStarted++;
+      else if (group === 'No rate') out.noRate++;
+      else out.running++;
+    }
+    if (group === 'Closed') out.closedChargeINR += Number(dd.accruedChargesINR || 0);
+    else out.exposureINR += Number(dd.accruedChargesINR || 0);
   }
   out.expiryAlert = out.watch + out.critical;
   return out;

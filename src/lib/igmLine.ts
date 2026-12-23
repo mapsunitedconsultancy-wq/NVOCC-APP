@@ -7,7 +7,7 @@
  * - The ETA is saved as a real date (YYYY-MM-DD) so the inbound-vessel counts work.
  */
 import type { IgmRecord, IgmConsignment } from '../types/v4Types';
-import { igmEtaIso, parseVesselLine } from './manifestDocs';
+import { arrivesWithinDays, igmEtaIso, parseManifestDate, parseVesselLine } from './manifestDocs';
 import { cleanIgmAgent } from './igmHeader';
 import { formatPackages } from './packageKind';
 import { listImportJobs } from './doJobPicker';
@@ -141,7 +141,8 @@ export function buildIgmRecordFromLine(
     // No Customs number typed: keep it blank. The screen shows "Line IGM no. not received".
     lineIgmNumber: igmNum,
     lineIgmDate: line.lineIgmDate.trim(),
-    itemNumber: '001',
+    // Fix 9 C5: the first line of a new IGM is item 1 (the lines are numbered 1, 2, 3 ... in line order; was a fixed '001')
+    itemNumber: '1',
     status: opts.lineMatched ? 'Reconciled' : 'Pending Review',
     matchPercentage: opts.lineMatched ? 100 : 0,
     discrepanciesCount: opts.lineMatched ? 0 : 1,
@@ -213,4 +214,62 @@ export function jobsMissingFromIgm<J extends JobForIgm & { deleted_at?: string }
     if (!line.hblNumber && line.mblNumber && mblSeen.has(line.mblNumber.toUpperCase())) return false;
     return true;
   }) as J[];
+}
+
+// ─────────────────────────────────────────────────────────────────────────────
+// Fix 9 C5: IGM line numbers and line particulars
+// ─────────────────────────────────────────────────────────────────────────────
+
+/** Cargo movement codes on an IGM line. The codes are shown with "check with your customs broker". */
+export const IGM_CARGO_MOVEMENT = [
+  { value: 'LC', label: 'LC — Local cargo' },
+  { value: 'TI', label: 'TI — Transhipment' },
+  { value: 'TC', label: 'TC — Through cargo' },
+] as const;
+
+export const IGM_NATURE_OF_CARGO = ['Containerised', 'Bulk', 'Break bulk', 'Liquid bulk', 'Dry bulk', 'Ro-Ro', 'Other'] as const;
+
+export const IGM_CODES_NOTE = 'Codes: check with your customs broker.';
+
+/**
+ * Item and sub-line numbers of the lines of one IGM, in line order:
+ * - item number = 1, 2, 3 ... one per MBL (a line without an MBL is its own item);
+ * - sub-line number = 1, 2 ... one per HBL under that MBL. Extra containers of the same HBL keep its numbers.
+ */
+export function igmLineNumbers(lines: Array<Pick<IgmConsignment, 'mblNumber' | 'hblNumber'>>): Array<{ item: number; subLine: number }> {
+  const norm = (s: unknown) => String(s || '').trim().toUpperCase();
+  const itemOf = new Map<string, number>();
+  const subOf = new Map<string, Map<string, number>>();
+  return (lines || []).map((l, idx) => {
+    const mbl = norm(l.mblNumber);
+    const hbl = norm(l.hblNumber);
+    const key = mbl ? `M:${mbl}` : hbl ? `H:${hbl}` : `#${idx}`;
+    if (!itemOf.has(key)) { itemOf.set(key, itemOf.size + 1); subOf.set(key, new Map()); }
+    const subs = subOf.get(key)!;
+    const subKey = hbl || `#${idx}`;
+    if (!subs.has(subKey)) subs.set(subKey, subs.size + 1);
+    return { item: itemOf.get(key)!, subLine: subs.get(subKey)! };
+  });
+}
+
+/** Number and kind of packages for one line: the typed fields, else read from the old "1200 BAGS" text. */
+export function igmPackages(line: Pick<IgmConsignment, 'packageCount' | 'packagesNumber' | 'packageKind'>): { number: number; kind: string } {
+  const m = /^\s*([\d,]+)\s*(.*)$/.exec(String(line.packageCount || ''));
+  const number = Number(line.packagesNumber) || (m ? Number(m[1].replace(/,/g, '')) || 0 : 0);
+  const kind = String(line.packageKind || '').trim() || (m ? m[2].trim() : '');
+  return { number, kind };
+}
+
+export const ETA_PASSED_LABEL = 'ETA passed - arrival not updated';
+
+/**
+ * Fix 9 C5: which inbound vessels the 30-day list shows. Vessels arriving in the next 30 days are listed (the IGM3
+ * future-only rule stays); a vessel whose ETA has passed and whose jobs have no real arrival date yet stays listed
+ * with the label "ETA passed - arrival not updated".
+ */
+export function igmInboundState(etaIso: string, today: Date, arrived: boolean, days = 30): 'upcoming' | 'eta-passed' | 'hidden' {
+  if (arrivesWithinDays(etaIso, today, days)) return 'upcoming';
+  const d = parseManifestDate(etaIso);
+  if (d && d.getTime() < new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() && !arrived) return 'eta-passed';
+  return 'hidden';
 }

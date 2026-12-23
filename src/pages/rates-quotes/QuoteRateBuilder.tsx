@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { CHARGE_BASES, quantityForBasis, quoteChargeFacts, type ChargeBasis } from '../../lib/chargeBasis';
 import {
   QuotationChargeBasis,
   QuotationChargeLine,
@@ -88,7 +89,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     sailings[0];
 
   const [selectedCarrier, setSelectedCarrier] = useState(
-    quote.selectedCarrier || resolvedInitialSailing?.carrierName || quote.carrierOptions?.[0]?.carrier || ''
+    // Fix 9 D18: no carrier is picked for the user (not the first option)
+    quote.selectedCarrier || resolvedInitialSailing?.carrierName || ''
   );
   const [vesselName, setVesselName] = useState(quote.vesselName || resolvedInitialSailing?.vesselName || '');
   const [voyageNo, setVoyageNo] = useState(quote.voyageNo || resolvedInitialSailing?.voyageNo || '');
@@ -133,7 +135,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     const extractLoc = (val?: string) => (val || '').match(/\(([A-Z]{5})\)/)?.[1]?.toUpperCase() || '';
     const qPol = quote.polCode || extractLoc(quote.pol);
     const qPod = quote.podCode || extractLoc(quote.pod);
-    const qPrefCarrier = (quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || '').trim();
+    const qPrefCarrier = (quote.selectedCarrier || '').trim();
     const matched =
       findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
       sailings.find(s =>
@@ -144,7 +146,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       ) ||
       sailings.find(s => (!qPol || s.polCode === qPol) && (!qPod || s.podCode === qPod));
 
-    const carrier = quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || matched?.carrierName || '';
+    const carrier = quote.selectedCarrier || matched?.carrierName || '';
     setSelectedCarrier(carrier);
     setVesselName(quote.vesselName || matched?.vesselName || '');
     setVoyageNo(quote.voyageNo || matched?.voyageNo || '');
@@ -236,7 +238,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       basis: preset.basis,
       qty,
       currency: preset.currency,
-      buyRate: preset.defaultBuy,
+      buyRate: 0, // Fix 9 E15: a new line's buy rate is typed (starts empty)
       rate: preset.defaultSell,
       amount: Math.round(qty * preset.defaultSell * 100) / 100,
       paymentTerm: 'Prepaid',
@@ -255,6 +257,12 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
         };
       })
     );
+  };
+
+  // Fix 9 C17: a basis from the shared list fills the quantity from the quote's equipment (20' / 40' boxes, CBM, weight); editable
+  const setLineBasis = (id: string, basis: QuotationChargeBasis) => {
+    const shared = (CHARGE_BASES as readonly string[]).includes(basis);
+    updateLine(id, shared ? { basis, qty: quantityForBasis(basis as ChargeBasis, quoteChargeFacts(quote)) } : { basis });
   };
 
   const handleTermsTemplateSelect = (tplLabel: string) => {
@@ -564,13 +572,14 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                   <label className="text-[9.5px] text-[#A8A299] block mb-0.5">Basis</label>
                   <select
                     value={line.basis}
-                    onChange={e => updateLine(line.id, { basis: e.target.value as QuotationChargeBasis })}
+                    onChange={e => setLineBasis(line.id, e.target.value as QuotationChargeBasis)}
                     className={inputCls}
                   >
                     <option value="Per Container">Per Ctr</option>
                     <option value="Per BL">Per BL</option>
                     <option value="Per CBM">Per CBM</option>
                     <option value="Per Lot">Per Lot</option>
+                    {CHARGE_BASES.filter(b => b !== 'Per CBM').map(b => <option key={b} value={b}>{b}</option>)}
                   </select>
                 </div>
                 <div>
@@ -605,7 +614,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                     <input
                       type="number"
                       min={0}
-                      value={line.buyRate}
+                      value={line.buyRate || ''}
+                      placeholder="Buy rate"
                       onFocus={e => e.currentTarget.select()}
                     onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
                       className={`${inputCls} font-mono text-amber-300 text-right`}
@@ -666,13 +676,15 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                   <td className="p-1.5">
                     <select
                       value={line.basis}
-                      onChange={e => updateLine(line.id, { basis: e.target.value as QuotationChargeBasis })}
+                      onChange={e => setLineBasis(line.id, e.target.value as QuotationChargeBasis)}
+                      data-quote-line-basis
                       className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
                     >
                       <option value="Per Container">Per Container</option>
                       <option value="Per BL">Per BL</option>
                       <option value="Per CBM">Per CBM</option>
                       <option value="Per Lot">Per Lot</option>
+                      {CHARGE_BASES.filter(b => b !== 'Per CBM').map(b => <option key={b} value={b}>{b}</option>)}
                     </select>
                   </td>
                   <td className="p-1.5">
@@ -702,7 +714,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                       <input
                         type="number"
                         min={0}
-                        value={line.buyRate}
+                        value={line.buyRate || ''}
                         onFocus={e => e.currentTarget.select()}
                     onChange={e => updateLine(line.id, { buyRate: Number(e.target.value) })}
                         className="w-20 bg-[#0A1628] border border-[#26395A] rounded-lg px-2 py-1 text-right font-mono text-amber-300 focus:outline-none focus:border-[#E88B2A]"

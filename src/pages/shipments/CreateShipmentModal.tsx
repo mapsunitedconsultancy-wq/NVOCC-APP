@@ -1,4 +1,5 @@
 import { PACKAGE_KINDS, PACKAGE_KIND_OTHER, canonicalPackageKind, formatPackages, kindSelectState } from '../../lib/packageKind';
+import { personDisplayName } from '../../lib/userAdmin';
 import { IMDG_CLASS_OPTIONS, suggestDgForHs } from '../../lib/dgMaster';
 import React, { useEffect, useState } from 'react';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
@@ -9,8 +10,12 @@ import { Modal } from '../../components/common/Modal';
 import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
 import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
+import { CHARGE_BASES, basisText, lineAmount, normalizeBasis, quantityForBasis, type ChargeBasis, type ChargeJobFacts } from '../../lib/chargeBasis';
 import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { PortSelect } from '../../components/common/PortSelect';
+import { DateTimeField } from '../../components/common/DateTimeField';
+import { HsCodeInput } from '../../components/common/HsCodeInput';
+import { isNotifyCandidate } from '../../lib/partyPickers';
 import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
 import { bookingContainerCheck, isBlankContainer } from '../../lib/containerRequired';
@@ -27,7 +32,6 @@ import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
-import { lookupDdTariff } from '../../lib/ddTariffs';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
@@ -41,7 +45,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -242,6 +246,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           SEAL: 'CFS',
           TRP: 'Transport',
         };
+        // Fix 9 C17: the quote's basis and quantity come across; the rates are in the line's currency (non-USD converted to INR)
+        const qQty = Number(ql.qty) || 1;
+        const toLineCcy = (v: number) => (isUsd ? v : Math.round(v * (fx[ql.currency] || 1) * 100) / 100);
         return {
           id: `qchg-${idx}`,
           chargeCode: ql.code,
@@ -251,6 +258,10 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           sellAmount: sellAmt,
           buyCostAmount: buyAmt,
           paymentTerm: ql.paymentTerm || 'Prepaid',
+          basis: normalizeBasis(ql.basis),
+          quantity: qQty,
+          sellRate: toLineCcy(Number(ql.rate) || 0),
+          buyRate: toLineCcy(Number(ql.buyRate) || 0),
         };
       })
     );
@@ -296,9 +307,42 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     sellAmount: number;
     buyCostAmount: number;
     paymentTerm: 'Prepaid' | 'Collect';
+    // Fix 9 C17: basis, quantity and unit rates; sellAmount / buyCostAmount stay the line totals (= quantity x rate)
+    basis?: ChargeBasis;
+    quantity?: number;
+    sellRate?: number;
+    buyRate?: number;
   }
 
   const FX_USD_INR = DEFAULT_SYSTEM_ROE;
+  // Fix 9 C17: the quantity of a basis fills from this booking (boxes, HBL, CBM, weight) and stays editable
+  const bookingFacts = (): ChargeJobFacts => ({ boxes: containersList.map(c => c.equipmentType), hblCount: 1, cbm: Number(volumeCbm) || 0, weightKg: Number(grossWeight) || 0 });
+  const withQty = (c: BookingChargeLine, qty: number): BookingChargeLine => ({
+    ...c,
+    quantity: qty,
+    sellAmount: lineAmount(qty, c.sellRate ?? c.sellAmount),
+    buyCostAmount: lineAmount(qty, c.buyRate ?? c.buyCostAmount),
+    sellRate: c.sellRate ?? c.sellAmount,
+    buyRate: c.buyRate ?? c.buyCostAmount,
+  });
+  const setLineBasis = (idx: number, basis: ChargeBasis) =>
+    setChargeLines(prev => prev.map((c, i) => (i === idx ? { ...withQty(c, quantityForBasis(basis, bookingFacts())), basis } : c)));
+  const setLineQty = (idx: number, qty: number) =>
+    setChargeLines(prev => prev.map((c, i) => (i === idx ? withQty(c, Math.max(0, qty)) : c)));
+  const setLineRate = (idx: number, side: 'sell' | 'buy', rate: number) =>
+    setChargeLines(prev => prev.map((c, i) => {
+      if (i !== idx) return c;
+      const q = c.quantity ?? 1;
+      return side === 'sell' ? { ...c, sellRate: rate, sellAmount: lineAmount(q, rate) } : { ...c, buyRate: rate, buyCostAmount: lineAmount(q, rate) };
+    }));
+  // A code that matches a Charge Master entry with a default basis starts on that basis (only while the line has none)
+  const setLineCode = (idx: number, code: string) =>
+    setChargeLines(prev => prev.map((c, i) => {
+      if (i !== idx) return c;
+      const cm = (chargeMaster || []).find(m => m.code.toUpperCase() === code.trim().toUpperCase());
+      const next = { ...c, chargeCode: code };
+      return cm?.defaultBasis && !c.basis ? { ...withQty(next, quantityForBasis(cm.defaultBasis, bookingFacts())), basis: cm.defaultBasis } : next;
+    }));
   const [chargeLines, setChargeLines] = useState<BookingChargeLine[]>(isNewCompany ? [
     { id: 'bchg-1', chargeCode: '', chargeName: '', category: 'Ocean Freight', currency: 'USD', sellAmount: 0, buyCostAmount: 0, paymentTerm: 'Prepaid' },
   ] : [
@@ -507,8 +551,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     const perUnitCargoWeight = Math.round(grossWeight / Math.max(1, containersList.length));
     const mappedContainers: ContainerItem[] = containersList.map((cDraft, idx) => {
       const unitSpec = getEquipmentSpec(cDraft.equipmentType);
-      const ddTariff = lookupDdTariff(carrier.code, pod.code, unitSpec.type);
-      const paidSlab = ddTariff.slabs.find(s => s.rateINRPerDay > 0);
       return {
         id: `cntr-${Date.now()}-${idx}`,
         containerNumber: cDraft.containerNumber.trim().toUpperCase(),
@@ -523,9 +565,10 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         vgmDate: '',
         currentLocation: pol.name + ' (Booked)',
         status: 'Booking Created',
-        freeTimeDays: initialQuote?.freeDaysPod ?? ddTariff.freeDays,
+        // Fix 9 E10: free days come from the quote; the built-in example tariff is never copied onto a box
+        freeTimeDays: initialQuote?.freeDaysPod ?? 0,
         freeTimeExpiry: '',
-        demurragePerDay: paidSlab?.rateINRPerDay || 3500,
+        demurragePerDay: 0,
       };
     });
 
@@ -549,7 +592,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       status: 'booked',
       statusLabel: isCreditBreached && creditResolution === 'NONE' ? 'Credit Hold' : jobType === 'Import' ? 'Booked' : 'Booked (Awaiting CFS)',
       createdDate: formatDateStandard(getSystemDate()),
-      assignedTo: currentUser.name,
+      // Fix 9 E1: the person's name, not a role label
+      assignedTo: personDisplayName(currentUser.name, currentUser.email),
       shipperId: shipper.id,
       shipperName: shipper.name,
       shipperAddress: shipper.address,
@@ -618,6 +662,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         billedTo: line.paymentTerm === 'Collect' ? 'consignee' : 'shipper',
         paymentTerm: line.paymentTerm,
         status: 'pending',
+        basis: line.basis || 'Per shipment',
+        quantity: line.quantity ?? 1,
+        unitRate: line.sellRate ?? Number(line.sellAmount) ?? 0,
       })),
       totalRevenueINR,
       totalCostINR,
@@ -1132,7 +1179,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   <option value="SAME_AS_CONSIGNEE">Same as Consignee</option>
-                  {parties.filter(p => !p.deleted_at && !isSelfFirmParty(p)).map(p => (
+                  {parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && isNotifyCandidate(p)).map(p => (
                     <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
                   ))}
                   <option value={NEW_PARTY_VALUE}>+ New party…</option>
@@ -1283,7 +1330,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">
-                  {jobType === 'Import' ? 'Port of Discharge (India)' : 'Port of Discharge (POD — Transhipment)'}
+                  {jobType === 'Import' ? 'Port of Discharge (India)' : 'Port of Discharge (POD)'}
                 </label>
                 <PortSelect
                   value={podCode}
@@ -1349,21 +1396,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">HS Code (8-digit, ITC-HS)</label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={8}
-                  list="booking-hs-codes"
+                <HsCodeInput
                   value={hsCode}
-                  onChange={e => setHsCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                  placeholder="Type the 8-digit HS code"
+                  onChange={code => setHsCode(code)}
+                  placeholder="Type the 8-digit HS code or words"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:border-[#E88B2A]"
                 />
-                <datalist id="booking-hs-codes">
-                  {MOCK_HS_CODES.map(h => (
-                    <option key={h.code} value={h.code}>{h.desc.slice(0, 40)}</option>
-                  ))}
-                </datalist>
               </div>
             </div>
 
@@ -1416,13 +1454,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                         <div className="sm:col-span-5">
                           <div className="flex items-center justify-between mb-1">
                             <label className="text-[#A8A299] text-[10px] font-medium">Container # (ISO 6346)</label>
-                            <button
-                              type="button"
-                              onClick={() => { setActiveScannerIdx(idx); setShowBarcodeScanner(true); }}
-                              className="text-[10px] text-[#E88B2A] hover:underline flex items-center gap-1 font-semibold"
-                            >
-                              <Scan className="w-3 h-3" /> Scan EIR
-                            </button>
+                            {/* Fix 9 D13: no scan button (there is no real scanner); the container number is typed */}
                           </div>
                           <input
                             type="text"
@@ -1731,19 +1763,19 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">ETD at {polCode || 'POL'}</label>
-                <input
-                  type="text"
+                <DateTimeField
                   value={etd}
-                  onChange={e => setEtd(e.target.value)}
+                  onChange={v => setEtd(v)}
+                  ariaLabel="ETD"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">ETA at {podCode || 'POD'}</label>
-                <input
-                  type="text"
+                <DateTimeField
                   value={eta}
-                  onChange={e => setEta(e.target.value)}
+                  onChange={v => setEta(v)}
+                  ariaLabel="ETA"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
@@ -1766,42 +1798,42 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
                   Mandatory Liner &amp; Terminal Cutoffs
                 </span>
-                <span className="text-[10px] text-[#A8A299]">Format: DD MMM YYYY HH:MM</span>
+                <span className="text-[10px] text-[#A8A299]">Pick date and time</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">CY Gate-In Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={cyCutoff}
-                    onChange={e => setCyCutoff(e.target.value)}
+                    onChange={v => setCyCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">SI Filing Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={siCutoff}
-                    onChange={e => setSiCutoff(e.target.value)}
+                    onChange={v => setSiCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">SOLAS VGM Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={vgmCutoff}
-                    onChange={e => setVgmCutoff(e.target.value)}
+                    onChange={v => setVgmCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">Documentation Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={docCutoff}
-                    onChange={e => setDocCutoff(e.target.value)}
+                    onChange={v => setDocCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>
@@ -1847,7 +1879,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   <input
                     type="text"
                     value={line.chargeCode}
-                    onChange={e => setChargeLines(prev => prev.map((c, i) => i === idx ? { ...c, chargeCode: e.target.value.toUpperCase() } : c))}
+                    onChange={e => setLineCode(idx, e.target.value.toUpperCase())}
                     placeholder="Code"
                     className="col-span-2 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#E88B2A] font-mono font-bold"
                   />
@@ -1868,17 +1900,18 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   </select>
                   <input
                     type="number"
-                    value={line.sellAmount}
-                    onChange={e => setChargeLines(prev => prev.map((c, i) => i === idx ? { ...c, sellAmount: Number(e.target.value) } : c))}
-                    title="Sell / Customer Rate"
+                    value={line.sellRate ?? line.sellAmount}
+                    onChange={e => setLineRate(idx, 'sell', Number(e.target.value))}
+                    title="Sell / Customer Rate (per unit of the basis)"
                     placeholder="Sell"
+                    data-charge-sell-rate={idx}
                     className="col-span-2 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-emerald-300 font-mono text-right"
                   />
                   <input
                     type="number"
-                    value={line.buyCostAmount}
-                    onChange={e => setChargeLines(prev => prev.map((c, i) => i === idx ? { ...c, buyCostAmount: Number(e.target.value) } : c))}
-                    title="Buy / Vendor Cost"
+                    value={line.buyRate ?? line.buyCostAmount}
+                    onChange={e => setLineRate(idx, 'buy', Number(e.target.value))}
+                    title="Buy / Vendor Cost (per unit of the basis)"
                     placeholder="Buy"
                     className="col-span-2 bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-amber-300 font-mono text-right"
                   />
@@ -1891,6 +1924,33 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
+                  {/* Fix 9 C17: basis and quantity; amount = quantity x rate */}
+                  <div className="col-span-12 flex flex-wrap items-center gap-2 text-[10.5px]" data-charge-basis-row={idx}>
+                    <select
+                      value={line.basis || 'Per shipment'}
+                      onChange={e => setLineBasis(idx, e.target.value as ChargeBasis)}
+                      data-charge-basis={idx}
+                      className="bg-[#0F1D33] border border-[#26395A] rounded p-1 text-[#F4EFE6]"
+                    >
+                      {CHARGE_BASES.map(b => <option key={b} value={b}>{b}</option>)}
+                    </select>
+                    <label className="flex items-center gap-1 text-[#A8A299]">
+                      Qty
+                      <input
+                        type="number"
+                        min={0}
+                        step="any"
+                        value={line.quantity ?? 1}
+                        onChange={e => setLineQty(idx, Number(e.target.value))}
+                        data-charge-qty={idx}
+                        className="w-20 bg-[#0F1D33] border border-[#26395A] rounded p-1 text-[#F4EFE6] font-mono text-right"
+                      />
+                    </label>
+                    <span className="font-mono text-[#A8A299]" data-charge-amount={idx}>
+                      {basisText(line.basis || 'Per shipment', line.quantity ?? 1, line.currency, line.sellRate ?? line.sellAmount)} = <strong className="text-emerald-300">{line.currency} {Number(line.sellAmount || 0).toLocaleString('en-IN')}</strong>
+                      {' '}· cost {line.currency} {Number(line.buyCostAmount || 0).toLocaleString('en-IN')}
+                    </span>
+                  </div>
                 </div>
               ))}
             </div>

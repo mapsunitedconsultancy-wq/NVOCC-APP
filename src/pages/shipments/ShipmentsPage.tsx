@@ -1,5 +1,10 @@
 import React, { useState } from 'react';
-import { portThroughput } from '../../lib/dashboardMetrics';
+import { assignedPersonText } from '../../lib/userAdmin';
+import { statusPillLabel } from '../../lib/trackingMilestones';
+import { shipmentOnLane, tradeLanes } from '../../lib/dashboardMetrics';
+import { findPort } from '../../lib/portList';
+import { formatDateStandard as fmtLaneDate } from '../../utils/systemClock';
+const LaneMap = React.lazy(() => import('./LaneMap'));
 import { activeTimelineJobs, buildTimeline } from '../../lib/timelineView';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ShipmentStatus } from '../../types';
@@ -51,7 +56,9 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   // A2: the status shown comes from the job's recorded events, the same on every screen
   const { trackingOf, carrierScacOf } = useJobTracking();
   const { activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
-  const portRows = portThroughput(shipments);
+  // Fix 9 C1: one lane list (POL -> POD, grouped by port code) for the lane cards AND the world map.
+  const portRows = React.useMemo(() => tradeLanes(shipments, { portName: code => findPort(code)?.name }), [shipments]);
+  const [laneFilter, setLaneFilter] = useState<string | null>(null);
 
   const [viewMode, setViewMode] = useState<'table' | 'kanban' | 'timeline' | 'map'>('table');
   const [searchTerm, setSearchTerm] = useState('');
@@ -82,6 +89,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 
   // Filtered dataset
   const filteredShipments = shipments.filter(s => {
+    if (laneFilter && !shipmentOnLane(s, laneFilter)) return false;
     const matchesSearch =
       searchTerm.trim() === '' ||
       s.id.toLowerCase().includes(searchTerm.toLowerCase()) ||
@@ -334,6 +342,16 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         </div>
       )}
 
+      {laneFilter && (() => {
+        const lane = portRows.find(l => l.key === laneFilter);
+        return (
+          <div className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-sky-950/40 border border-sky-800/60 text-xs text-sky-200" data-lane-filter>
+            <span>Showing the jobs on lane {lane ? `${lane.polName} → ${lane.podName}` : laneFilter.replace('>', ' → ')}.</span>
+            <button type="button" onClick={() => setLaneFilter(null)} className="underline font-semibold hover:text-[#F4EFE6]">Show all jobs</button>
+          </div>
+        );
+      })()}
+
       {/* 3. VIEW MODE 1: TABLE */}
       {viewMode === 'table' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
@@ -390,7 +408,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         )}
                       </td>
                       <td className="p-3 font-sans">
-                        <StatusPill status={trackingOf(shipment).status} size="xs" pulse={trackingOf(shipment).status === 'on_vessel' || shipment.status === 'delayed'} />
+                        <StatusPill status={trackingOf(shipment).status} label={statusPillLabel(trackingOf(shipment))} size="xs" pulse={trackingOf(shipment).status === 'on_vessel' || shipment.status === 'delayed'} />
                         {(() => {
                           // G1: voyage dates drive these flags (ETD passed => status behind voyage, ETA passed => arrival not updated)
                           const flags = getVoyageDateFlags(shipment, sailings);
@@ -441,7 +459,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         </span>
                       </td>
                       <td className="p-3 font-sans text-zinc-400 text-[11px]">
-                        {shipment.assignedTo}
+                        {assignedPersonText(shipment.assignedTo)}
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
@@ -602,21 +620,25 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
             <span className="text-emerald-400 font-mono">{portRows.length} Trade {portRows.length === 1 ? 'Lane' : 'Lanes'} Active</span>
           </div>
 
+          <React.Suspense fallback={<p className="text-[#A8A299]">Loading map…</p>}>
+            <LaneMap lanes={portRows} onPickLane={key => { setLaneFilter(key); setViewMode('table'); }} />
+          </React.Suspense>
+
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {portRows.length === 0 && <p className="text-[#6E6A64] sm:col-span-3">No data yet</p>}
-            {portRows.map((p, idx) => (
+            {portRows.map(p => (
               <div
-                key={idx}
+                key={p.key}
                 className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg hover:border-[#E88B2A]/50 transition-colors"
               >
-                <div className="flex items-center justify-between">
-                  <h4 className="font-bold text-sm text-[#F4EFE6]">{p.port}</h4>
-                  <span className="font-mono text-[#E88B2A] font-bold">{p.jobs} {p.jobs === 1 ? 'Job' : 'Jobs'}</span>
+                <div className="flex items-center justify-between gap-2">
+                  <h4 className="font-bold text-sm text-[#F4EFE6] truncate">{p.polName} → {p.podName}</h4>
+                  <span className="font-mono text-[#E88B2A] font-bold shrink-0">{p.jobs} {p.jobs === 1 ? 'Job' : 'Jobs'}</span>
                 </div>
-                <p className="text-[10px] text-[#A8A299] mt-1">{p.teu} TEU Volume{p.carriers.length ? ` • Carriers: ${p.carriers.join(' / ')}` : ''}</p>
+                <p className="text-[10px] text-[#A8A299] mt-1">{p.direction} • {p.teu} TEU Volume{p.carriers.length ? ` • Carriers: ${p.carriers.join(' / ')}` : ''}</p>
+                <p className="text-[10px] text-[#A8A299]">Next ETD {p.nextEtd ? fmtLaneDate(p.nextEtd) : '—'} • Next ETA {p.nextEta ? fmtLaneDate(p.nextEta) : '—'}</p>
                 <div className="mt-2 pt-2 border-t border-[#1C2D4A] flex justify-between items-center text-[10px]">
-                  <span className="text-emerald-400">{p.portCode}</span>
-                  <span className="underline text-sky-400 cursor-pointer" onClick={() => { setSearchTerm(p.portCode); setViewMode('table'); }}>Filter Port</span>
+                  <span className="text-emerald-400">{[p.polCode, p.podCode].filter(Boolean).join(' → ')}</span>
+                  <span className="underline text-sky-400 cursor-pointer" onClick={() => { setLaneFilter(p.key); setViewMode('table'); }}>Filter Lane</span>
                 </div>
               </div>
             ))}

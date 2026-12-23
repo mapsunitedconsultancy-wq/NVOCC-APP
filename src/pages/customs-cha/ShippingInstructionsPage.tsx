@@ -7,6 +7,12 @@ import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
+import { extractSiFull, siFieldsFound, siStatusAfterRead, siStatusLabel } from '../../lib/siFull';
+import { SiMoreFields } from './SiMoreFields';
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { FilePreview } from '../../components/common/FilePreview';
+import { readFileText } from '../../lib/fileText';
+import type { FileRef } from '../../lib/fileStore';
 import {
   FileText,
   MessageSquare,
@@ -32,7 +38,9 @@ export const ShippingInstructionsPage: React.FC = () => {
     convertSiToHblDraft,
     shipments,
     showToast,
-    setActiveView
+    setActiveView,
+    allocateSeriesNumber,
+    addAuditLog,
   } = useApp();
 
   const [selectedSi, setSelectedSi] = useState<ShippingInstruction | null>(null);
@@ -56,7 +64,17 @@ export const ShippingInstructionsPage: React.FC = () => {
     grossWeightKg: number;
     equipmentSummary: string;
     containerLines: string;
+    // Fix 9 C3: the new SI fields, carried to the HBL draft
+    marksAndNumbers: string;
+    freightTerm: '' | 'Prepaid' | 'Collect';
+    originalBls: number;
+    placeOfReceipt: string;
+    placeOfDelivery: string;
+    volumeCbm: number;
+    siLines: import('../../types/v4Types').SiContainerLine[];
   } | null>(null);
+  // Fix 9 C3: problems found when saving the draft are listed on the page, one line each with the field to fix.
+  const [reviewErrors, setReviewErrors] = useState<string[]>([]);
   const [filterChannel, setFilterChannel] = useState<'ALL' | 'WhatsApp' | 'Portal' | 'Email'>('ALL');
   const [searchQuery, setSearchQuery] = useState('');
   const [showNewSiModal, setShowNewSiModal] = useState(false);
@@ -68,6 +86,27 @@ export const ShippingInstructionsPage: React.FC = () => {
   const [newMode, setNewMode] = useState<'paste' | 'typed'>('paste');
   const [newShipmentId, setNewShipmentId] = useState('');
   const [typedSi, setTypedSi] = useState<TypedSiInput>(blankTypedSi());
+  // Fix 9 C3 (SI6): the SI file is uploaded to Storage under the SI's own id, so the id exists before the save.
+  const [pendingSiId, setPendingSiId] = useState('');
+  const [newAttachedFile, setNewAttachedFile] = useState<FileRef | null>(null);
+  const [uploadNote, setUploadNote] = useState<{ tone: 'ok' | 'warn'; text: string } | null>(null);
+  const openNewSi = () => {
+    setPendingSiId(`si-${Date.now()}`);
+    setNewAttachedFile(null);
+    setUploadNote(null);
+    setShowNewSiModal(true);
+  };
+  const handleSiFileUploaded = async (ref: FileRef, file: File) => {
+    setNewAttachedFile(ref);
+    const read = await readFileText(file);
+    if (read.ok && read.text.trim()) {
+      setNewMode('paste');
+      setNewRawText(read.text);
+      setUploadNote({ tone: 'ok', text: `Read the text of ${ref.fileName}. Check it below, then save.` });
+    } else {
+      setUploadNote({ tone: 'warn', text: read.ok ? 'No text found in the file. Type the details or paste the text.' : read.error });
+    }
+  };
   // Round 11c fix 2 (Part 2.2): keep one row per booking id (no duplicate entries for different shippers).
   const exportBookings = (() => {
     const seen = new Set<string>();
@@ -92,9 +131,11 @@ export const ShippingInstructionsPage: React.FC = () => {
   });
 
   // Deterministic source-only extractor (SI1: never invents entities or retains stale hallucinations absent from rawContent)
-  const runStrictSiExtraction = (raw: string): { parsedData: NonNullable<ShippingInstruction['parsedData']>; report: SiExtractionResult } => {
-    const report = extractShippingInstructionFromText(raw);
-    const parsedData: NonNullable<ShippingInstruction['parsedData']> = {
+  const runStrictSiExtraction = (raw: string): { parsedData: NonNullable<ShippingInstruction['parsedData']>; report: SiExtractionResult; linkedShipmentId: string } => {
+    // Fix 9 C3: the full SI reading (container lines, totals across lines, new fields, tidied commas).
+    const full = extractSiFull(raw, shipments as any[]);
+    const report = full.report;
+    const legacyParsed: NonNullable<ShippingInstruction['parsedData']> = {
       shipperName: report.fields.shipperName.value || undefined,
       consigneeName: report.fields.consigneeName.value || undefined,
       notifyParty: report.fields.notifyParty.value || undefined,
@@ -110,26 +151,29 @@ export const ShippingInstructionsPage: React.FC = () => {
         ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
         : undefined,
     };
-    return { parsedData, report };
+    const parsedData = { ...legacyParsed, ...full.parsedData };
+    return { parsedData, report, linkedShipmentId: full.linkedShipmentId };
   };
 
   const handleRerunExtraction = (si: ShippingInstruction) => {
-    const { parsedData, report } = runStrictSiExtraction(si.rawContent || '');
+    const { parsedData, report, linkedShipmentId } = runStrictSiExtraction(si.rawContent || '');
     const confidence = report.overallConfidence;
-    const populatedFields = Object.values(report.fields).filter(f => Boolean(f.value)).length + (report.containers.length > 0 ? 1 : 0);
+    const found = siFieldsFound(parsedData);
     const nextSi: ShippingInstruction = {
       ...si,
-      status: populatedFields >= 4 ? 'Parsed' : 'Unparsed',
+      // Fix 9 C3: a converted or rejected SI keeps its status; otherwise Parsed / New by what was found.
+      status: si.status === 'Converted to HBL Draft' || si.status === 'Rejected' ? si.status : siStatusAfterRead(parsedData),
       parsingConfidence: confidence,
-      parsedData
+      matchedShipmentId: si.matchedShipmentId || linkedShipmentId || undefined,
+      parsedData: { ...parsedData, usesOfProduct: si.parsedData?.usesOfProduct ?? parsedData.usesOfProduct, shipperAddress: si.parsedData?.shipperAddress ?? parsedData.shipperAddress, consigneeAddress: si.parsedData?.consigneeAddress ?? parsedData.consigneeAddress, specialInstructions: si.parsedData?.specialInstructions ?? parsedData.specialInstructions },
     };
     setExtractionReport(prev => ({ ...prev, [si.id]: report }));
     updateShippingInstruction(si.id, nextSi);
     setSelectedSi(nextSi);
     showToast(
-      confidence < 80 ? 'warning' : 'success',
-      `Source Text Parsed (${confidence}% Verified)`,
-      'Fields absent from source SI were cleared for manual entry. Review provenance before converting to Draft HBL.'
+      found < 4 ? 'warning' : 'success',
+      `Source Text Read (${found} fields found)`,
+      `Fields absent from the SI were left empty for you to fill.${linkedShipmentId && !si.matchedShipmentId ? ` Linked to booking ${linkedShipmentId}.` : ''} Check every field before converting to a Draft HBL.`
     );
   };
 
@@ -181,7 +225,15 @@ export const ShippingInstructionsPage: React.FC = () => {
       grossWeightKg: Number(si.parsedData.grossWeightKg || 0),
       equipmentSummary: si.parsedData.equipmentSummary || '',
       containerLines: (si.parsedData.containers || []).map(c => c.containerNumber).join(', '),
+      marksAndNumbers: si.parsedData.marksAndNumbers || '',
+      freightTerm: si.parsedData.freightTerms || '',
+      originalBls: si.parsedData.originalBls || 0,
+      placeOfReceipt: si.parsedData.placeOfReceipt || '',
+      placeOfDelivery: si.parsedData.placeOfDelivery || '',
+      volumeCbm: Number(si.parsedData.volumeCbm || 0),
+      siLines: si.parsedData.containerLines || [],
     });
+    setReviewErrors([]);
   };
 
   const handleSaveReviewedHblDraft = (e: React.FormEvent) => {
@@ -193,19 +245,19 @@ export const ShippingInstructionsPage: React.FC = () => {
       .filter(Boolean);
 
     const errors: string[] = [];
-    if (!draftReviewModal.shipperName.trim()) errors.push('Shipper Name');
-    if (!draftReviewModal.consigneeText.trim()) errors.push('Consignee');
-    if (!draftReviewModal.pol.trim()) errors.push('POL');
-    if (!draftReviewModal.pod.trim()) errors.push('POD');
-    if (!draftReviewModal.cargoDescription.trim()) errors.push('Cargo Description');
-    if (!draftReviewModal.grossWeightKg || draftReviewModal.grossWeightKg <= 0) errors.push('Gross Weight (KG) > 0');
+    if (!draftReviewModal.shipperName.trim()) errors.push('Shipper name: fill it in.');
+    if (!draftReviewModal.consigneeText.trim()) errors.push('Consignee: fill it in.');
+    if (!draftReviewModal.pol.trim()) errors.push('Port of loading (POL): fill it in.');
+    if (!draftReviewModal.pod.trim()) errors.push('Port of discharge (POD): fill it in.');
+    if (!draftReviewModal.cargoDescription.trim()) errors.push('Cargo description: fill it in.');
+    if (!draftReviewModal.grossWeightKg || draftReviewModal.grossWeightKg <= 0) errors.push('Gross weight (KG): must be more than 0.');
     if (rawCntrTokens.length === 0 && !draftReviewModal.equipmentSummary.trim()) {
-      errors.push('Containers or Equipment Allocation');
+      errors.push('Container numbers or Equipment allocation: fill one of them.');
     }
     for (const c of rawCntrTokens) {
       const iso = validateContainerNo(c);
       if (!iso.valid) {
-        errors.push(`Container ${c}: ${iso.message}`);
+        errors.push(`Container numbers: ${c} ${iso.message}`);
       }
     }
     const eqSummary = draftReviewModal.equipmentSummary || '';
@@ -214,20 +266,28 @@ export const ShippingInstructionsPage: React.FC = () => {
     const eqType = eqSummary.includes('20') ? "20'GP" : "40'HC";
     const capCheck = validateContainerLoadCapacity(eqType, eqCount, Number(draftReviewModal.grossWeightKg) || 0);
     if (!capCheck.valid && capCheck.error) {
-      errors.push(capCheck.error);
+      errors.push(`Gross weight (KG): ${capCheck.error}`);
     }
 
+    setReviewErrors(errors);
     if (errors.length > 0) {
-      showToast('error', 'Draft HBL Validation Failed', errors.join(' | '));
+      showToast('error', 'Draft HBL not saved', `${errors.length} problem${errors.length === 1 ? '' : 's'} listed at the top of the form.`);
       return;
     }
 
-    const parsedContainers = rawCntrTokens.map(code => ({
-      containerNumber: code,
-      containerType: draftReviewModal.equipmentSummary.includes('20') ? "20'GP" : "40'HC",
-      sealNumber: '',
-      grossWeightKg: rawCntrTokens.length === 1 ? draftReviewModal.grossWeightKg : Math.round(draftReviewModal.grossWeightKg / rawCntrTokens.length),
-    }));
+    const parsedContainers = rawCntrTokens.map(code => {
+      // Fix 9 C3: a container line from the SI gives this box its own seal, size, packages and weight.
+      const line = draftReviewModal.siLines.find(l => l.containerNumber.toUpperCase() === code);
+      return {
+        containerNumber: code,
+        containerType: line?.sizeType || (draftReviewModal.equipmentSummary.includes('20') ? "20'GP" : "40'HC"),
+        sealNumber: line?.sealNumber || '',
+        grossWeightKg: line?.grossKg || (rawCntrTokens.length === 1 ? draftReviewModal.grossWeightKg : Math.round(draftReviewModal.grossWeightKg / rawCntrTokens.length)),
+        packageCount: line?.packages ? String(line.packages) : '',
+        packageDescription: line?.packageKind || '',
+        volumeCbm: line?.cbm || 0,
+      };
+    });
 
     const hblNo = convertSiToHblDraft(draftReviewModal.siId, {
       shipmentId: draftReviewModal.shipmentId || undefined,
@@ -247,6 +307,12 @@ export const ShippingInstructionsPage: React.FC = () => {
       grossWeightKg: draftReviewModal.grossWeightKg,
       equipmentSummary: draftReviewModal.equipmentSummary.trim(),
       containers: parsedContainers,
+      marksAndNumbers: draftReviewModal.marksAndNumbers.trim() || undefined,
+      freightTerm: draftReviewModal.freightTerm || undefined,
+      numberOfOriginals: draftReviewModal.originalBls || undefined,
+      placeOfReceipt: draftReviewModal.placeOfReceipt.trim() || undefined,
+      placeOfDelivery: draftReviewModal.placeOfDelivery.trim() || undefined,
+      measurementCbm: draftReviewModal.volumeCbm || undefined,
     });
     if (hblNo) {
       setDraftReviewModal(null);
@@ -260,16 +326,19 @@ export const ShippingInstructionsPage: React.FC = () => {
       showToast('error', 'Missing Information', 'Please provide the sender name.');
       return;
     }
-    const id = 'si-' + Date.now();
-    const seq = String(shippingInstructions.length + 1).padStart(3, '0');
+    const id = pendingSiId || 'si-' + Date.now();
+    // Fix 9 (B4): the SI number comes from the company series (<prefix>/SI/26-27/0001)
+    const siNo = allocateSeriesNumber('SI');
+    if (!siNo) return;
     const base = {
       id,
-      siNumber: `SI-${newChannel.toUpperCase().slice(0, 2)}-${new Date().getFullYear()}-${seq}`,
+      siNumber: siNo,
       channel: newChannel,
       senderName: newSenderName.trim(),
       senderContact: newSenderContact || '',
       receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
       matchedShipmentId: newShipmentId || undefined,
+      ...(newAttachedFile ? { attachedFile: newAttachedFile, attachedDocName: newAttachedFile.fileName } : {}),
     };
     let newSi: ShippingInstruction;
     if (newMode === 'typed') {
@@ -285,10 +354,11 @@ export const ShippingInstructionsPage: React.FC = () => {
         showToast('error', 'Missing Information', 'Please paste the SI content, or switch to "Type the SI".');
         return;
       }
-      const { parsedData, report } = runStrictSiExtraction(newRawText);
+      const { parsedData, report, linkedShipmentId } = runStrictSiExtraction(newRawText);
       newSi = {
         ...base,
-        status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
+        matchedShipmentId: base.matchedShipmentId || linkedShipmentId || undefined,
+        status: siStatusAfterRead(parsedData),
         rawContent: newRawText,
         parsingConfidence: report.overallConfidence,
         parsedData,
@@ -302,6 +372,9 @@ export const ShippingInstructionsPage: React.FC = () => {
     setNewRawText('');
     setNewShipmentId('');
     setTypedSi(blankTypedSi());
+    setNewAttachedFile(null);
+    setUploadNote(null);
+    setPendingSiId('');
     setSelectedSi(newSi);
   };
 
@@ -327,7 +400,7 @@ export const ShippingInstructionsPage: React.FC = () => {
 
         <div className="flex items-center gap-2">
           <button
-            onClick={() => setShowNewSiModal(true)}
+            onClick={openNewSi}
             className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-colors shadow-sm"
           >
             <Plus className="w-4 h-4" />
@@ -420,7 +493,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                     {selectedSi.channel}
                   </span>
                   <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-[#0A1628] text-amber-300 border border-[#26395A]">
-                    {selectedSi.status}
+                    {siStatusLabel(selectedSi.status)}
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
@@ -430,6 +503,24 @@ export const ShippingInstructionsPage: React.FC = () => {
             </div>
 
             <div className="flex items-center gap-2">
+              <button
+                type="button"
+                data-si-reject
+                onClick={() => {
+                  const reason = window.prompt('Reason for rejecting this SI (shown in the audit log):', '');
+                  if (reason === null) return;
+                  if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the SI is rejected.'); return; }
+                  const next = { ...selectedSi, status: 'Rejected' as const };
+                  updateShippingInstruction(selectedSi.id, { status: 'Rejected' });
+                  addAuditLog('Rejected SI', 'Shipping Instructions', selectedSi.siNumber, reason.trim(), siStatusLabel(selectedSi.status), 'Rejected');
+                  setSelectedSi(next);
+                }}
+                disabled={selectedSi.status === 'Converted to HBL Draft' || selectedSi.status === 'Rejected'}
+                title={selectedSi.status === 'Converted to HBL Draft' ? 'Already converted to an HBL draft' : selectedSi.status === 'Rejected' ? 'Already rejected' : 'Reject this SI'}
+                className="px-3 py-2 rounded-xl border border-rose-800 text-rose-300 hover:bg-rose-950/60 disabled:opacity-40 disabled:cursor-not-allowed font-bold text-xs"
+              >
+                Reject SI
+              </button>
               <button
                 onClick={() => handleCreateDraft(selectedSi)}
                 disabled={selectedSi.status === 'Converted to HBL Draft'}
@@ -457,6 +548,11 @@ export const ShippingInstructionsPage: React.FC = () => {
                     </span>
                   )}
                 </div>
+                {selectedSi.attachedFile && (
+                  <div className="mb-3" data-si-attached-file>
+                    <FilePreview file={selectedSi.attachedFile} height={320} />
+                  </div>
+                )}
                 <div className="bg-[#0A1628] p-3 rounded-lg border border-[#1C2D4A] font-mono text-xs text-zinc-300 whitespace-pre-wrap leading-relaxed max-h-[400px] overflow-y-auto">
                   {selectedSi.rawContent}
                 </div>
@@ -500,7 +596,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                     <span>Extracted Structured Fields</span>
                   </h3>
                   <span className="text-[10px] font-bold text-emerald-300 bg-emerald-950 px-2 py-0.5 rounded border border-emerald-800">
-                    Confidence: {selectedSi.parsingConfidence}%
+                    Fields found: {siFieldsFound(selectedSi.parsedData)}
                   </span>
                 </div>
 
@@ -607,6 +703,12 @@ export const ShippingInstructionsPage: React.FC = () => {
                       />
                     </div>
                   </div>
+
+                  <SiMoreFields
+                    parsed={selectedSi.parsedData}
+                    onChange={(field, value) => handleUpdateSelectedSiField(field, value)}
+                    disabled={selectedSi.status === 'Converted to HBL Draft'}
+                  />
 
                   {selectedSi.parsedData.equipmentSummary && (
                     <div className="bg-[#16263F] p-2.5 rounded-lg border border-[#26395A]">
@@ -738,7 +840,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                     <th className="p-3.5">Sender &amp; Contact</th>
                     <th className="p-3.5">Received Time</th>
                     <th className="p-3.5">Status</th>
-                    <th className="p-3.5">AI Confidence</th>
+                    <th className="p-3.5">Fields found</th>
                     <th className="p-3.5 text-right">Actions</th>
                   </tr>
                 </thead>
@@ -779,12 +881,12 @@ export const ShippingInstructionsPage: React.FC = () => {
                             ? 'bg-emerald-950 text-emerald-300 border border-emerald-800'
                             : 'bg-amber-950 text-amber-300 border border-amber-800'
                         }`}>
-                          {si.status}
+                          {siStatusLabel(si.status)}
                         </span>
                       </td>
 
                       <td className="p-3.5 font-mono">
-                        <span className="text-emerald-400 font-bold">{si.parsingConfidence}%</span>
+                        <span className="text-emerald-400 font-bold">{siFieldsFound(si.parsedData)}</span>
                       </td>
 
                       <td className="p-3.5 text-right">
@@ -872,6 +974,21 @@ export const ShippingInstructionsPage: React.FC = () => {
                 </select>
               </div>
 
+              <div className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1.5" data-si-upload>
+                <FileUploadField
+                  module="si"
+                  recordId={pendingSiId || 'si-new'}
+                  label="Upload SI file"
+                  allowed={['pdf', 'xlsx', 'xls', 'csv', 'txt', 'eml']}
+                  onUploaded={(ref, file) => { void handleSiFileUploaded(ref, file); }}
+                />
+                <p className="text-[10px] text-[#A8A299]">PDF, Excel, CSV, TXT or e-mail (.eml). The text is read in your browser and filled into the box below; the file stays attached to the SI.</p>
+                {newAttachedFile && <p className="text-[10px] text-sky-300">Attached: {newAttachedFile.fileName}</p>}
+                {uploadNote && (
+                  <p className={`text-[11px] ${uploadNote.tone === 'ok' ? 'text-emerald-300' : 'text-amber-300'}`} data-si-upload-note>{uploadNote.text}</p>
+                )}
+              </div>
+
               <div className="flex gap-2" role="tablist" aria-label="How to enter the SI">
                 <button type="button" onClick={() => setNewMode('paste')} className={`px-3 py-1.5 rounded-lg font-semibold border ${newMode === 'paste' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'}`}>Paste text</button>
                 <button type="button" onClick={() => setNewMode('typed')} className={`px-3 py-1.5 rounded-lg font-semibold border ${newMode === 'typed' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'}`}>Type the SI</button>
@@ -949,6 +1066,14 @@ export const ShippingInstructionsPage: React.FC = () => {
       >
         {draftReviewModal && (
           <form onSubmit={handleSaveReviewedHblDraft} className="space-y-3 text-xs">
+            {reviewErrors.length > 0 && (
+              <div className="rounded-lg border border-rose-700 bg-rose-950/60 p-3 text-rose-200 space-y-1" role="alert" data-si-review-errors>
+                <p className="font-bold">Fix these before the draft can be saved:</p>
+                <ul className="list-disc pl-5 space-y-0.5">
+                  {reviewErrors.map((e, i) => <li key={i}>{e}</li>)}
+                </ul>
+              </div>
+            )}
             <div className="bg-[#16263F] border border-[#26395A] rounded-lg p-3">
               <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">
                 Link to Existing Booking / Shipment (Auto-fills Vessel, MBL, Ports)
@@ -1043,6 +1168,57 @@ export const ShippingInstructionsPage: React.FC = () => {
                   type="text"
                   value={draftReviewModal.voyageNo}
                   onChange={e => setDraftReviewModal({ ...draftReviewModal, voyageNo: e.target.value })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3" data-si-review-more>
+              {([
+                ['placeOfReceipt', 'Place of receipt'],
+                ['placeOfDelivery', 'Place of delivery'],
+                ['marksAndNumbers', 'Marks and numbers'],
+              ] as const).map(([k, label]) => (
+                <div key={k}>
+                  <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">{label}</label>
+                  <input
+                    type="text"
+                    value={draftReviewModal[k]}
+                    onChange={e => setDraftReviewModal({ ...draftReviewModal, [k]: e.target.value })}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                  />
+                </div>
+              ))}
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Freight terms</label>
+                <select
+                  value={draftReviewModal.freightTerm}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, freightTerm: e.target.value as any })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                >
+                  <option value="">Not set</option>
+                  <option value="Prepaid">Prepaid</option>
+                  <option value="Collect">Collect</option>
+                </select>
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">No. of original B/Ls</label>
+                <input
+                  type="number"
+                  min={0}
+                  value={draftReviewModal.originalBls || ''}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, originalBls: Number(e.target.value) || 0 })}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label className="text-[10px] text-[#A8A299] uppercase font-bold block mb-1">Volume (CBM)</label>
+                <input
+                  type="number"
+                  min={0}
+                  step="0.001"
+                  value={draftReviewModal.volumeCbm || ''}
+                  onChange={e => setDraftReviewModal({ ...draftReviewModal, volumeCbm: Number(e.target.value) || 0 })}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1.5 text-[#F4EFE6]"
                 />
               </div>

@@ -1,4 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { quickAddRate } from '../../lib/invoiceQuickAdd';
+import { creditDaysFor, creditTermsText, dueDateFor } from '../../lib/invoiceDue';
+import { chargeMasterSac, linesMissingSac, resolveLineSac, SAC_MISSING } from '../../lib/sacCode';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
@@ -10,11 +13,15 @@ import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSyste
 import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
+import type { DdInvoiceDraft } from '../../lib/ddInvoice';
+import { invoiceLineFromCharge } from '../../lib/chargeBasis';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Fix 9 C15: a D&D invoice drafted from the D&D clock (job, bill-to and day x rate lines prefilled; all editable) */
+  ddDraft?: DdInvoiceDraft | null;
 }
 
 const DEFAULT_TERMS = [
@@ -52,7 +59,8 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
   const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
   return {
     id: partial?.id || `li-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-    hsnSacCode: partial?.hsnSacCode || '996719',
+    // Fix 9 D11: no made-up SAC; a blank line stays blank until the Charge Master or the user gives one
+    hsnSacCode: partial?.hsnSacCode ?? '',
     description: partial?.description || '',
     subDescription: partial?.subDescription || '',
     quantity: qty,
@@ -66,7 +74,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
   };
 };
 
-export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
+export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
   const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, ensureNumberingPrefix, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser } = useApp();
 
   const today = getSystemDate();
@@ -85,7 +93,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
   const [gstOverrideError, setGstOverrideError] = useState<string | null>(null);
   const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
-  const [dueDate, setDueDate] = useState(dueDisplay);
+  // Fix 9 D19: due date = invoice date + credit days (party, else company default, else 0) until the user types one
+  const [creditDays, setCreditDays] = useState<number>(() => creditDaysFor(null, firmDetails as any));
+  const [dueTouched, setDueTouched] = useState(false);
+  const [dueDate, setDueDate] = useState(() => dueDateFor(todayDisplay, creditDaysFor(null, firmDetails as any)) || dueDisplay);
   const [placeOfSupply, setPlaceOfSupply] = useState(formatPlaceOfSupply(firmStateCode, firmDetails?.state || 'Gujarat'));
   const [isReverseCharge, setIsReverseCharge] = useState(false);
   const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('INTRA');
@@ -93,7 +104,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_SYSTEM_ROE);
   const [exchangeRateRefDate, setExchangeRateRefDate] = useState(todayDisplay);
   const [autoRoundOff, setAutoRoundOff] = useState(true);
-  const [paymentTermsLabel, setPaymentTermsLabel] = useState('14 Days Credit');
+  const [paymentTermsLabel, setPaymentTermsLabel] = useState(() => creditTermsText(creditDaysFor(null, firmDetails as any)));
+  useEffect(() => {
+    setPaymentTermsLabel(creditTermsText(creditDays));
+    if (dueTouched) return;
+    const next = dueDateFor(invoiceDate, creditDays);
+    if (next) setDueDate(next);
+  }, [invoiceDate, creditDays, dueTouched]);
   const [lutArn, setLutArn] = useState(firmDetails?.lutNumber || '');
 
   // 2. Bill To (Clean Empty Default — Select Party or Shipment Job)
@@ -138,11 +155,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [referenceNo, setReferenceNo] = useState('');
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [overBillingReason, setOverBillingReason] = useState('');
+  // Fix 9 D11: the first Issue with a line that has no SAC only warns; the second click issues
+  const [sacWarned, setSacWarned] = useState(false);
 
   // 5. Line Items (100% Editable — Start with one clean row)
   const [lineItems, setLineItems] = useState<InvoiceLineItem[]>([
     buildInitialLine({
-      hsnSacCode: '996719',
+      hsnSacCode: '',
       description: '',
       subDescription: '',
       quantity: 1,
@@ -202,6 +221,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setBillToPan(profile.indian ? (found.pan || (found.gstin ? found.gstin.slice(2, 12) : '')) : '');
     setPlaceOfSupply(profile.placeOfSupply);
     setTaxRegime(profile.regime);
+    setCreditDays(creditDaysFor(found, firmDetails as any));
   };
 
   const applyShipToParty = (partyId: string, fromJob = false) => {
@@ -274,17 +294,17 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
         const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
         const ccy: 'USD' | 'INR' = (ch.sellCurrency ?? ch.currency) === 'USD' ? 'USD' : 'INR';
-        const chUnit = ch.unit || 'Job';
-        const chAmt = Number(ch.sellRate ?? ch.amount ?? 0);
-        const qty = chUnit.toUpperCase().includes('CNTR') || chUnit.toUpperCase().includes('CONTAINER')
-          ? Math.max(1, found.containerCount || found.containers?.length || 1)
-          : 1;
-        const unitRate = qty > 1 ? Number((chAmt / qty).toFixed(2)) : chAmt;
+        // Fix 9 C17: a line with a basis brings its own quantity and rate ("3 x 40' @ 1,200" -> qty 3, rate 1,200); old lines keep today's rule
+        const fromCharge = invoiceLineFromCharge(ch, found.containerCount || found.containers?.length || 1);
+        const chUnit = fromCharge.unit;
+        const qty = fromCharge.quantity;
+        const unitRate = fromCharge.rate;
         // P1: the route is printed once (in the voyage strip), so the line carries only the charge name
         const builtDesc = (ch.chargeName || ch.chargeCode || 'Freight Charge').trim();
         return buildInitialLine({
           id: `shp-li-${idx}-${Date.now()}`,
-          hsnSacCode: resolved.sacCode,
+          // Fix 9 D11: the job charge's own SAC, else the Charge Master SAC, else blank ("SAC missing")
+          hsnSacCode: resolveLineSac({ sacCode: (ch as any).sacCode, chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
           description: builtDesc,
           subDescription: `Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
           quantity: qty,
@@ -297,6 +317,25 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       setLineItems(pulledLines);
     }
   };
+
+  // Fix 9 C15: a D&D draft fills the job, the bill-to (consignee on an import, shipper on an export) and one line per tariff band.
+  // The tax regime follows the billed party (D&D is a domestic service even on an export job). Everything stays editable.
+  const ddApplied = React.useRef(false);
+  useEffect(() => {
+    if (!isOpen || !ddDraft || ddApplied.current) return;
+    ddApplied.current = true;
+    applyShipmentDetails(ddDraft.shipmentId);
+    if (ddDraft.billToPartyId && parties.some(p => p.id === ddDraft.billToPartyId)) applyCustomerParty(ddDraft.billToPartyId, true);
+    else if (ddDraft.billToName) setBillToPartyName(ddDraft.billToName);
+    setContainerInfo(ddDraft.containerNumber);
+    setLineItems(ddDraft.lines.map((l, idx) => {
+      const built = buildInitialLine({ ...l, id: `dd-li-${idx}-${Date.now()}` });
+      // buildInitialLine fills a blank SAC with a default code: a D&D line with no SAC in Charge Master stays blank ("SAC missing")
+      return { ...built, hsnSacCode: l.hsnSacCode };
+    }));
+    setConfirmDuplicate(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, ddDraft]);
 
   const updateLineItem = (idx: number, field: keyof InvoiceLineItem, value: any) => {
     setLineItems(prev => {
@@ -324,6 +363,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   const addNewLineItem = (preset?: (typeof QUICK_CHARGE_PRESETS)[number]) => {
     const dynamicDesc = preset?.description || '';
+    // Fix 9 E16: the rate comes from the job's charge, else the Charge Master, else it is left empty
+    const quick = preset ? quickAddRate(dynamicDesc, shipments.find(s => s.id === shipmentJobNo.trim()), chargeMaster as any[]) : null;
     setLineItems(prev => [
       ...prev,
       buildInitialLine(
@@ -332,13 +373,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               hsnSacCode: preset.hsnSacCode,
               description: dynamicDesc,
               subDescription: preset.subDescription,
-              currency: preset.currency,
-              rate: preset.rate,
+              currency: quick?.currency || preset.currency,
+              rate: quick && quick.rate > 0 ? quick.rate : 0,
               gstRate: resolveChargeGstRate(dynamicDesc, chargeMaster, taxRegime === 'EXPORT_LUT').gstRate,
               unit: preset.unit
             }
           : {
-              hsnSacCode: '996719',
+              hsnSacCode: '',
               description: '',
               subDescription: '',
               currency: 'INR',
@@ -484,6 +525,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     } else {
       setGstOverrideError(null);
     }
+    const noSac = linesMissingSac(lineItems, chargeMaster);
+    if (noSac.length > 0 && !sacWarned) {
+      setSacWarned(true);
+      showToast('warning', 'SAC missing', `${noSac.join(', ')}: no SAC code on the line or in the Charge Master. Add it, or click again to issue with "SAC missing".`);
+      return;
+    }
     if (existingActiveInvoicesForJob.length > 0 && !confirmDuplicate) {
       showToast(
         'warning',
@@ -583,8 +630,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       amountPaid: 0,
       balanceDue: totals.grandTotal,
       status: 'Issued',
-      paymentTerms: paymentTermsLabel.trim() || '14 Days Credit',
+      paymentTerms: paymentTermsLabel.trim() || creditTermsText(creditDays),
       ...(overBillingReason.trim() ? { overBillingReason: overBillingReason.trim() } : {}),
+      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso } : {}),
     } as Invoice & { overBillingReason?: string };
 
     addInvoice(newInvoice);
@@ -603,6 +651,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       maxWidth="6xl"
     >
       <div className="space-y-5 text-xs">
+        {ddDraft && (
+          <div className="p-3 rounded-xl border border-amber-700 bg-amber-950/30 text-amber-200 space-y-1" data-dd-draft-banner>
+            <p className="font-bold">D&amp;D invoice for {ddDraft.containerNumber}: days {formatDateStandard(ddDraft.fromIso)} to {formatDateStandard(ddDraft.toIso)} (from the D&amp;D clock in Container Control).</p>
+            <p>Check the bill-to party, the days and the rates before saving. These days count as billed once saved; cancelling the invoice frees them again.</p>
+            {ddDraft.sacMissing && <p className="text-rose-300 font-semibold" data-dd-sac-missing>SAC missing: no Detention / Demurrage charge with a SAC in Charge Master. Type the SAC on each line or add it in Charge Master.</p>}
+          </div>
+        )}
         {/* SECTION 1: Invoice Meta & Tax Controls */}
         <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C2D4A] pb-2">
@@ -660,9 +715,23 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <input
                 type="text"
                 value={dueDate}
-                onChange={e => setDueDate(e.target.value)}
+                onChange={e => { setDueTouched(true); setDueDate(e.target.value); }}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                data-invoice-due
               />
+              <div className="flex items-center gap-1.5 mt-1 text-[10px] text-[#A8A299]">
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={creditDays}
+                  onChange={e => { setDueTouched(false); setCreditDays(Math.min(365, Math.max(0, Math.floor(Number(e.target.value) || 0)))); }}
+                  className="w-14 bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 font-mono text-[#F4EFE6]"
+                  data-invoice-credit-days
+                  aria-label="Credit days"
+                />
+                <span>{creditTermsText(creditDays)}{dueTouched ? ' · due date typed' : ''}</span>
+              </div>
             </div>
 
             <div>
@@ -1096,8 +1165,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       type="text"
                       value={item.hsnSacCode}
                       onChange={e => updateLineItem(idx, 'hsnSacCode', e.target.value)}
+                      placeholder={chargeMasterSac(item.description, chargeMaster) || SAC_MISSING}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-[#E88B2A]"
                     />
+                    {!resolveLineSac(item, chargeMaster) && (
+                      <span className="block text-[9px] text-amber-300 font-semibold mt-0.5" data-sac-missing>{SAC_MISSING}</span>
+                    )}
                   </div>
 
                   <div>
@@ -1130,7 +1203,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       type="number"
                       min="0"
                       step="0.01"
-                      value={item.rate}
+                      value={item.rate || ''}
+                      placeholder="Rate"
                       onChange={e => updateLineItem(idx, 'rate', e.target.value)}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-right text-[#F4EFE6]"
                     />

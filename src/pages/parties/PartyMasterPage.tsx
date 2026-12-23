@@ -1,3 +1,4 @@
+import { usePermission } from '../../utils/usePermission';
 import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
@@ -8,15 +9,17 @@ import { formatINR } from '../../utils/formatters';
 import { getSystemDate, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { validateGSTIN, validatePAN, validateIEC, findPartyGstinIssues } from '../../utils/validators';
 import { Modal } from '../../components/common/Modal';
+import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 
 export const PartyMasterPage: React.FC = () => {
   const { parties, addParty, updateParty, mergeParties, getLinkedShipmentsForParty, softDeleteParty, restoreParty, showToast, viewParam, setViewParam, setActiveView, invoices, vendorBills, setActivePrintDoc, chaJobs, truckingTrips, agentTransactions } = useApp();
+  const perm = usePermission();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [typeFilter, setTypeFilter] = useState('all');
   const [archiveFilter, setArchiveFilter] = useState<'active' | 'archived'>('active');
   const [selectedParty, setSelectedParty] = useState<Party | null>(null);
-  const [detailTab, setDetailTab] = useState<'profile' | 'credit_terms' | 'current' | '0_30' | '31_60' | '61_90' | '90_plus'>('profile');
+  const [detailTab, setDetailTab] = useState<'profile' | 'credit_terms' | 'current' | '0_30' | '31_60' | '61_90' | '90_plus' | 'statement'>('profile');
   const [partyToDelete, setPartyToDelete] = useState<Party | null>(null);
   const [editingParty, setEditingParty] = useState<Party | null>(null);
   const [editForm, setEditForm] = useState<Partial<Party>>({});
@@ -217,7 +220,7 @@ export const PartyMasterPage: React.FC = () => {
             inv.billToPartyId === detailParty.id ||
             inv.billToPartyName.toLowerCase() === detailParty.name.toLowerCase()
         );
-        const detailBlockReason = partyArchiveBlockReason(partyLinkCounts(detailParty, linkedShipments, invoices, vendorBills));
+        const detailBlockReason = perm.why('party.archive') || partyArchiveBlockReason(partyLinkCounts(detailParty, linkedShipments, invoices, vendorBills));
         const totalBilledINR = linkedInvoices.reduce((s, inv) => s + (inv.grandTotal || 0), 0);
         const outstandingINR = linkedInvoices.reduce((s, inv) => s + (inv.balanceDue || 0), 0);
 
@@ -262,6 +265,8 @@ export const PartyMasterPage: React.FC = () => {
           { id: '31_60', label: '31-60 Days', count: agingBuckets['31_60'].length },
           { id: '61_90', label: '61-90 Days', count: agingBuckets['61_90'].length },
           { id: '90_plus', label: '90+ Days', count: agingBuckets['90_plus'].length },
+          // Fix 9 C12
+          { id: 'statement', label: 'Statement' },
         ];
 
         const activeBucketInvoices =
@@ -500,6 +505,10 @@ export const PartyMasterPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+            )}
+
+            {detailTab === 'statement' && (
+              <PartyStatementPanel party={{ id: detailParty.id, name: detailParty.name }} />
             )}
 
             {(detailTab === 'current' || detailTab === '0_30' || detailTab === '31_60' || detailTab === '61_90' || detailTab === '90_plus') && (
@@ -786,7 +795,7 @@ export const PartyMasterPage: React.FC = () => {
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
           {filteredParties.map(party => {
             const linkedShipments = getLinkedShipmentsForParty(party);
-            const cardBlockReason = partyArchiveBlockReason(partyLinkCounts(party, linkedShipments, invoices, vendorBills));
+            const cardBlockReason = perm.why('party.archive') || partyArchiveBlockReason(partyLinkCounts(party, linkedShipments, invoices, vendorBills));
             return (
               <div
                 key={party.id}

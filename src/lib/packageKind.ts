@@ -50,3 +50,20 @@ export function kindSelectState(stored?: string | null): { select: string; other
   if (!k) return { select: '', other: '' };
   return (PACKAGE_KINDS as readonly string[]).includes(k) ? { select: k, other: '' } : { select: PACKAGE_KIND_OTHER, other: k };
 }
+
+/**
+ * Fix 9 D9: the packages text for a Cargo Manifest line. The kind comes from the container line, then the B/L text, then
+ * the job; with a count but no kind it prints "<count> Packages" and `kindMissing` is true so the screen can warn.
+ */
+export function manifestPackages(
+  count: number | string | undefined | null,
+  kind?: string | null,
+  fallbackText?: string | null,
+  jobKind?: string | null
+): { text: string; kindMissing: boolean } {
+  const fb = splitPackagesText(cleanPackagesText(fallbackText));
+  const n = String(count ?? '').trim() || fb.count;
+  if (!n || n === '0') return { text: '', kindMissing: false };
+  const k = canonicalPackageKind(kind) || fb.kind || canonicalPackageKind(jobKind);
+  return { text: `${n} ${k || 'Packages'}`, kindMissing: !k };
+}

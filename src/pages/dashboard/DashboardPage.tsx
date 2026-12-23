@@ -1,4 +1,7 @@
 import { priorityStripText } from '../../lib/portNames';
+import { personDisplayName } from '../../lib/userAdmin';
+import { statusPillLabel } from '../../lib/trackingMilestones';
+import { isActiveShipment } from '../../lib/jobPnl';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
@@ -41,7 +44,7 @@ import { getFullPortLabel } from '../../utils/portUtils';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName } from '../../lib/trackingMilestones';
 import { jobAttentionReasons } from '../../lib/jobAttention';
-import { activeSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
+import { activeSailingCount, hubActiveSailingCount, buildLast24h, buildTodaysPriority, buildVesselTracker, docCompleteness, formatDashDate, formatDashDateTime, isRealLane, jobsWithCutoffs, type PriorityItem } from '../../lib/dashboardView';
 import { marginNeedsCheck } from '../../lib/jobMarginView';
 import {
   getTimeOfDayGreeting,
@@ -84,7 +87,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     setActiveView,
     setViewParam,
     togglePinShipment,
-    showToast
+    showToast,
+    ddTariffs
   } = useApp();
 
   const canViewFinance = canViewFinancialMetrics(currentUser.role);
@@ -121,10 +125,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
-  const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, undefined, mbls, hbls, sailings as any[]);
-  const containerRisk = countContainerRisk(dashboardFleet, shipments, undefined, { sailings: sailings as any[] });
-  const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, undefined, { sailings: sailings as any[] });
-  const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
+  // Fix 9 D2: with the company's own D&D rates, exactly as Container Control; At-Risk = Container Control overdue + critical
+  const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
+  const containerRisk = countContainerRisk(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
+  const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
+  const atRiskCount = containerRisk.overdue + containerRisk.urgent;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
   const receivables = summarizeReceivables(invoices);
   const pendingInvoices = receivables.openInvoices;
@@ -133,8 +138,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
 
   // Filtered live feed. Statuses come from the job's recorded events (same rule as every other screen).
+  // Fix 9 D10: the live stream lists active jobs only (isActiveShipment), as the register shows them
   const filteredFeed = shipments.filter(s => {
     const view = trackingOf(s);
+    if (!isActiveShipment(s) || view.status === 'delivered') return false;
     if (feedFilter === 'port') return view.status === 'at_port' || view.status === 'at_cfs' || view.status === 'customs_cleared';
     // A3: every job whose vessel has sailed and not yet arrived
     if (feedFilter === 'transit') return !s.deleted_at && view.inTransit;
@@ -163,7 +170,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       active: i === months.length - 1
     }));
   })();
-  const statusMix = shipmentStatusMix(shipments);
+  const statusMix = shipmentStatusMix(shipments, s => trackingOf(s).status);
   const topShippers = topShippersByRevenue(shipments, invoices, vendorBills);
   const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
   // G5: jobs created in the last 7 days, same window as the growth figure
@@ -394,7 +401,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       canViewFinance,
       activeShipments: activeShipmentsCount,
       activeBoxes: activeBoxesCount,
-      activeSailings: activeSailingCount(activeShipmentsList),
+      // Fix 9 E8: with saved sailings, counted like the Sailing Hub; else the vessel voyages of the active jobs
+      activeSailings: (sailings || []).some(s => !(s as any).deleted_at) ? hubActiveSailingCount(sailings as any[]) : activeSailingCount(activeShipmentsList),
       openInvoices: pendingInvoices.length,
       openInvoicesTotalText: formatINR(pendingInvoicesTotal),
       revenueText: formatINR(totalRevenue),
@@ -498,7 +506,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </h1>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5 break-words">
-            {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]">{currentUser.name}</strong> • {formatFullDate(liveNow)} • <span className="font-mono text-[#F4EFE6]">{formatSystemTime(liveNow, true)}</span>
+            {getTimeOfDayGreeting()}, <strong className="text-[#F4EFE6]" data-greeting-name>{personDisplayName(currentUser.name, currentUser.email)}</strong> • {formatFullDate(liveNow)} • <span className="font-mono text-[#F4EFE6]">{formatSystemTime(liveNow, true)}</span>
           </p>
         </div>
 
@@ -627,7 +635,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <span className="text-[10px] font-mono font-bold text-rose-400">
               {canViewFinance
                 ? (exposureINR > 0 ? `₹${exposureINR.toLocaleString('en-IN')} at risk` : '— nothing at risk')
-                : (atRiskCount > 0 ? `${atRiskCount} ${atRiskCount === 1 ? 'job needs' : 'jobs need'} attention` : '— nothing at risk')}
+                : (atRiskCount > 0 ? `${atRiskCount} ${atRiskCount === 1 ? 'box needs' : 'boxes need'} attention` : '— nothing at risk')}
             </span>
           </div>
           <p className="text-[9.5px] text-rose-300/70 mt-0.5">Click for Critical risk</p>
@@ -773,7 +781,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           <span className="font-mono font-bold text-sm text-[#E88B2A] group-hover:underline">
                             {shipment.id}
                           </span>
-                          <StatusPill status={trackingOf(shipment).status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+                          <StatusPill status={trackingOf(shipment).status} label={statusPillLabel(trackingOf(shipment))} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
                           {carrierBadge}
                         </div>
 
@@ -853,7 +861,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                       </div>
 
                       <div className="p-2 rounded-lg bg-[#0F1D33] border border-[#26395A] flex flex-col justify-between gap-0.5 min-w-0">
-                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Vault Docs</span>
+                        <span className="text-[9px] uppercase tracking-wider text-[#A8A299] font-semibold">Records ready</span>
                         <span className="font-mono text-sky-400 font-bold break-words">
                           {docComp.count}/{docComp.total} ({docComp.pct}%)
                         </span>

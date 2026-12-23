@@ -28,3 +28,20 @@ export function isVgmAcknowledged(v: { status?: string; terminalAcceptedAt?: str
 export function isVgmCertified(v: { status?: string; terminalAcceptedAt?: string } | null | undefined): boolean {
   return Boolean(v) && (isVgmAcknowledged(v) || v!.status === 'Verified' || v!.status === 'Submitted to Line');
 }
+
+/**
+ * Fix 9 (A8): the carrier acknowledgement is TYPED by the user when the line confirms (reference + date). Without a typed
+ * reference and a date nothing is changed (returns null). No acknowledgement is ever made up by the app.
+ */
+export function vgmCarrierAckPatch(typedRef: string, ackDateIso: string, by: string, prev: { submittedToLineAt?: string } = {}) {
+  const ref = String(typedRef || '').trim();
+  const date = String(ackDateIso || '').trim();
+  if (!ref || !/^\d{4}-\d{2}-\d{2}/.test(date)) return null;
+  return {
+    status: 'Acknowledged' as const,
+    lineAckRef: ref,
+    lineAckAt: date,
+    submittedToLineAt: prev.submittedToLineAt || date,
+    carrierAckMarkedBy: by,
+  };
+}

@@ -41,6 +41,8 @@ export const FIRM_DETAILS = {
   website: '',
   trackingBaseUrl: '',
   quoteValidityDays: 14,
+  // Fix 9 D19: company default credit days for invoices when the party has none (0 = due on receipt)
+  defaultCreditDays: 0,
   imdgAmendment: '42-24',
   lawJurisdiction:
     'The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts in Gujarat, India.',

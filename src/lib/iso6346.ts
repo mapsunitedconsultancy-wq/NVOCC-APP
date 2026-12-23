@@ -189,6 +189,7 @@ export function findActiveContainerConflicts(
         m.id !== excludeEntityId &&
         m.mblNumber !== excludeEntityId &&
         m.status !== 'Surrendered' &&
+        m.status !== 'Cancelled' && // fix 9 C4: a cancelled MBL frees its containers
         (m.containerNumbers || []).some(cn => (cn || '').trim().toUpperCase() === clean)
     )
     .map(m => m.mblNumber || m.id);

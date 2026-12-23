@@ -1,4 +1,5 @@
 import { PortsSettings } from './PortsSettings';
+import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
@@ -15,8 +16,9 @@ import { PasswordRevealModal } from '../../components/common/PasswordRevealModal
 import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, canDeleteUserBy, canDeactivateUserBy, roleDisplayName, personDisplayName } from '../../lib/userAdmin';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
+import { BranchForm } from './BranchForm';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
-import { stripDoSuffix, validateCompanyPrefix } from '../../lib/invoiceNumbering';
+import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesPrefix, type ExtraSeriesKind } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { buildIntegrationRows } from '../../lib/integrationStatus';
 import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
@@ -33,15 +35,16 @@ import {
 // Sample branch offices belong to the demo company only. Any other company lists only the branches saved on its own profile.
 const DEMO_BRANCHES = (firm: { registeredAddress?: string; gstin?: string }) => [
   { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Financial HQ', address: firm.registeredAddress || 'Plot 45-48, Sector 9, Gandhidham, Gujarat - 370201', ops: 'Head Office', gstin: firm.gstin || '—' },
-  { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: firm.gstin || '—' },
-  { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: firm.gstin || '—' },
-  { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: firm.gstin || '—' }
+  { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: '—' },
+  { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: '—' },
+  { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '—' }
 ];
 
 export const SettingsPage: React.FC = () => {
   const {
     firmDetails,
     updateFirmDetails,
+    branchOffices,
     auditLogs,
     showToast,
     currentUser,
@@ -67,6 +70,7 @@ export const SettingsPage: React.FC = () => {
     changeUserBranch,
     setUserActive,
     customRoles,
+    loadFullAuditLog,
     deleteUser,
     requestNewUser,
     approveUserRequest,
@@ -76,6 +80,8 @@ export const SettingsPage: React.FC = () => {
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
+  // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
+  useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
   useEffect(() => {
     if (activeTab === 'users') refreshRoster().catch(() => {});
@@ -311,6 +317,7 @@ export const SettingsPage: React.FC = () => {
   const [website, setWebsite] = useState(firmDetails.website || '');
   const [trackingBaseUrl, setTrackingBaseUrl] = useState((firmDetails as any).trackingBaseUrl || '');
   const [quoteValidityDays, setQuoteValidityDays] = useState<number>(Number((firmDetails as any).quoteValidityDays) || 14);
+  const [defaultCreditDays, setDefaultCreditDays] = useState<number>(Number((firmDetails as any).defaultCreditDays) || 0);
   const [imdgAmendment, setImdgAmendment] = useState<string>((firmDetails as any).imdgAmendment || '42-24');
   const [lawJurisdiction, setLawJurisdiction] = useState<string>(
     (firmDetails as any).lawJurisdiction ||
@@ -335,13 +342,17 @@ export const SettingsPage: React.FC = () => {
     setWebsite(firmDetails.website || '');
     setTrackingBaseUrl((firmDetails as any).trackingBaseUrl || '');
     setQuoteValidityDays(Number((firmDetails as any).quoteValidityDays) || 14);
+    setDefaultCreditDays(Number((firmDetails as any).defaultCreditDays) || 0);
     setImdgAmendment((firmDetails as any).imdgAmendment || '42-24');
     if ((firmDetails as any).lawJurisdiction) setLawJurisdiction((firmDetails as any).lawJurisdiction);
   }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
 
-  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string }> = isNewTenantWorkspace()
-    ? (((firmDetails as any).branches as any[]) || [])
-    : DEMO_BRANCHES(firmDetails);
+  // Fix 9 (A9): the company's saved branches (synced); the sample branches are shown to the demo company only
+  const savedBranches = (branchOffices || []).map(b => ({ code: b.code || b.id, name: b.name, address: b.address, ops: b.stateName || b.stateCode, gstin: b.gstin || '—', saved: true }));
+  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string; saved?: boolean }> = isNewTenantWorkspace()
+    ? [...((((firmDetails as any).branches as any[]) || [])), ...savedBranches]
+    : [...DEMO_BRANCHES(firmDetails), ...savedBranches];
+  const [showBranchForm, setShowBranchForm] = useState(false);
 
   const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
@@ -451,6 +462,7 @@ export const SettingsPage: React.FC = () => {
               website: (website || '').trim(),
               trackingBaseUrl: (trackingBaseUrl || '').trim(),
               quoteValidityDays: Math.max(1, Number(quoteValidityDays) || 14),
+              defaultCreditDays: Math.min(365, Math.max(0, Math.floor(Number(defaultCreditDays) || 0))),
               imdgAmendment: (imdgAmendment || '42-24').trim(),
               lawJurisdiction: lawJurisdiction.trim(),
               firmUpdatedAt: new Date().toISOString(),
@@ -668,6 +680,19 @@ export const SettingsPage: React.FC = () => {
                   onChange={e => setQuoteValidityDays(Math.max(1, Number(e.target.value) || 14))}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Default Invoice Credit Days</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={defaultCreditDays}
+                  onChange={e => setDefaultCreditDays(Math.min(365, Math.max(0, Number(e.target.value) || 0)))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                  data-default-credit-days
+                />
+                <p className="text-[10px] text-[#6E6A64] mt-0.5">Used when the party has no credit days in Party Master (0 = due on receipt).</p>
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-semibold">IMDG Code Amendment</label>
@@ -1525,6 +1550,7 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5 text-right">Default Rate</th>
                   <th className="p-2.5 text-right">Domestic GST</th>
                   <th className="p-2.5 text-right">Export LUT GST</th>
+                  <th className="p-2.5">Default basis</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
@@ -1555,6 +1581,18 @@ export const SettingsPage: React.FC = () => {
                       >
                         <option value={0}>0% (LUT Exempt)</option>
                         <option value={18}>{cm.gstRate}% (Taxable)</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 9 C17: optional; a new charge line with this code starts on this basis */}
+                      <select
+                        value={cm.defaultBasis || ''}
+                        data-cm-default-basis={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { defaultBasis: (e.target.value || undefined) as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="">Not set</option>
+                        {CHARGE_BASES.map(b => <option key={b} value={b}>{b}</option>)}
                       </select>
                     </td>
                   </tr>
@@ -1632,7 +1670,7 @@ export const SettingsPage: React.FC = () => {
                     <div>
                       <span className="font-bold text-[#F4EFE6]">{req.requestedUser?.name}</span>
                       <span className="font-mono text-[#A8A299] ml-2">{req.requestedUser?.email}</span>
-                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono text-[#E88B2A] bg-[#0A1628] border border-[#26395A]">{req.requestedUser?.role}</span>
+                      <span className="ml-2 px-1.5 py-0.5 rounded text-[10px] font-mono text-[#E88B2A] bg-[#0A1628] border border-[#26395A]">{roleDisplayName(req.requestedUser?.role, customRoles)}</span>
                       <span className="ml-1 text-[10px] text-[#A8A299]">{req.requestedUser?.branch || 'Head Office'}</span>
                     </div>
                     <span className="text-[10px] text-[#A8A299]">by {req.requestedBy}</span>
@@ -2007,6 +2045,33 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Fix 9 (B4): more company series, each with the document prefix, restarting every financial year */}
+          <div className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2.5 font-mono" data-doc="extra-series-card">
+            <span className="font-sans text-[11px] text-[#E88B2A] uppercase font-bold block">Other series (SI · LR · Trip · Payment receipt)</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {(Object.keys(EXTRA_SERIES_FIELDS) as ExtraSeriesKind[]).map(k => {
+                const f = EXTRA_SERIES_FIELDS[k];
+                const fy = getCurrentFinancialYear();
+                const sameFy = !(numForm as any)[f.fy] || (numForm as any)[f.fy] === fy;
+                const next = sameFy ? Math.max(1, Number((numForm as any)[f.next]) || 1) : 1;
+                return (
+                  <div key={k}>
+                    <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next {f.label} #</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={next}
+                      onChange={e => setNumForm(prev => ({ ...prev, [f.next]: Math.max(1, Number(e.target.value)), [f.fy]: fy }))}
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                    />
+                    <span className="block text-[10px] text-emerald-400 mt-1">{extraSeriesPrefix(numForm as any, !isNewTenantWorkspace()) || 'PREFIX'}/{k}/{fy}/{String(next).padStart(4, '0')}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="font-sans text-[10px] text-[#A8A299]">Uses the document prefix below. Each series starts again at 0001 in a new financial year. Numbers already given stay as saved.</p>
+          </div>
+
           {/* Round 11 fix 1 (B11): the company's own prefix for VGM, EGM, IGM and its other documents */}
           <div className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2.5 font-mono" data-doc="doc-prefix-card">
             <span className="font-sans text-[11px] text-[#E88B2A] uppercase font-bold block">Document Prefix (VGM · EGM · IGM · other documents)</span>
@@ -2212,12 +2277,13 @@ export const SettingsPage: React.FC = () => {
               <p className="text-[11px] text-[#A8A299]">{branches.length} active branch{branches.length === 1 ? '' : 'es'}</p>
             </div>
             <button
-              onClick={() => showToast('success', 'Branch Added', 'New branch location created.')}
+              onClick={() => setShowBranchForm(v => !v)}
               className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
             >
               + Add Branch Office
             </button>
           </div>
+          {showBranchForm && <BranchForm onDone={() => setShowBranchForm(false)} />}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {branches.length === 0 && (
@@ -2234,7 +2300,7 @@ export const SettingsPage: React.FC = () => {
                 <h4 className="font-bold text-sm text-[#F4EFE6]">{b.name}</h4>
                 <p className="text-[11px] text-zinc-300">{b.address}</p>
                 <div className="pt-2 border-t border-[#1C2D4A] flex justify-between text-[10px] text-[#A8A299]">
-                  <span>Lead: <strong className="text-[#F4EFE6]">{b.ops}</strong></span>
+                  <span>{b.saved ? 'State' : 'Lead'}: <strong className="text-[#F4EFE6]">{b.ops || '—'}</strong></span>
                   <span className="font-mono">GSTIN: {b.gstin}</span>
                 </div>
               </div>

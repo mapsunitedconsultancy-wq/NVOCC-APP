@@ -1,4 +1,9 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { FilePreview } from '../../components/common/FilePreview';
+import { chaDateProblems, chaRelatedCosts, chaStatusHistory, duplicateSbOf, sbNumberWarning } from '../../lib/shippingBill';
+import { tdrVoyagesWithContainers } from '../../lib/tdrView';
+import { getToday } from '../../lib/time';
 import { useApp } from '../../context/AppContext';
 import { ChaJob } from '../../types/v4Types';
 import { formatDateDMY, formatSystemTimestamp } from '../../utils/systemClock';
@@ -8,6 +13,11 @@ import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 const showDate = (raw?: string | null): string => {
   const d = parseManifestDate(raw);
   return d ? formatDocDate(d) : String(raw ?? '').trim();
+};
+// Fix 9 C6: any stored date form -> YYYY-MM-DD for the checks ('' when it is not a date)
+const isoOf = (raw?: string | null): string => {
+  const d = parseManifestDate(raw);
+  return d ? `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}` : '';
 };
 import {
   FileCheck,
@@ -27,7 +37,10 @@ import {
 } from 'lucide-react';
 
 export const ChaTrackerPage: React.FC = () => {
-  const { chaJobs, addChaJob, updateChaJob, showToast, viewParam, setViewParam, setActiveView } = useApp();
+  const { chaJobs, addChaJob, updateChaJob, showToast, viewParam, setViewParam, setActiveView, shipments, hbls, auditLogs, vendorBills, sailings, mbls, setSelectedSailingId } = useApp();
+  // Fix 9 C6: dates are checked against today (company clock), never filled with it
+  const todayIso = (() => { const t = getToday(); return `${t.getFullYear()}-${String(t.getMonth() + 1).padStart(2, '0')}-${String(t.getDate()).padStart(2, '0')}`; })();
+  const [leoDateInput, setLeoDateInput] = useState('');
 
   const [selectedJob, setSelectedJob] = useState<ChaJob | null>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -45,7 +58,10 @@ export const ChaTrackerPage: React.FC = () => {
   const [chaName, setChaName] = useState('');
   const [chaContact, setChaContact] = useState('');
   const [shippingBillNumber, setShippingBillNumber] = useState('');
-  const [shippingBillDate, setShippingBillDate] = useState(() => showDate(formatDateDMY()));
+  // Fix 9 C6: no default date (the SB date is the one on the Shipping Bill); LEO date typed when Customs grants it
+  const [shippingBillDate, setShippingBillDate] = useState('');
+  const [newLeoDate, setNewLeoDate] = useState('');
+  const [formProblems, setFormProblems] = useState<string[]>([]);
   const [scheme, setScheme] = useState<ChaJob['scheme']>('RoDTEP');
   const [schemeReference, setSchemeReference] = useState('');
   const [boeType, setBoeType] = useState<string>('RoDTEP Shipping Bill');
@@ -81,17 +97,27 @@ export const ChaTrackerPage: React.FC = () => {
       return;
     }
     const timeStr = formatSystemTimestamp();
-    const todayIso = new Date().toISOString().slice(0, 10);
+    // Fix 9 C6: the LEO date is typed (it used to be today's date when the stage changed)
+    const leoTyped = leoDateInput.trim();
+    if ((manualStage === 'LEO' || manualStage === 'Loaded') && !job.leoDate && !leoTyped) {
+      showToast('error', 'LEO date needed', 'Pick the LEO date from the Customs LEO before logging this stage.');
+      return;
+    }
+    if (leoTyped) {
+      const probs = chaDateProblems(/^\d{4}-\d{2}-\d{2}$/.test(job.shippingBillDate) ? job.shippingBillDate : isoOf(job.shippingBillDate), leoTyped, todayIso).filter(p => p.startsWith('LEO'));
+      if (probs.length) { showToast('error', 'LEO date not saved', probs.join(' ')); return; }
+    }
     const nextStatus = manualIcegateNote.trim() || (manualStage === 'LEO' ? 'LEO Granted (Operator Logged from ICEGATE Receipt)' : manualStage === 'Loaded' ? 'Sailed / EGM Filed (Operator Logged)' : `${manualStage} (Operator Logged)`);
     updateChaJob(job.id, {
       icegateStatus: nextStatus,
       currentStage: manualStage,
-      ...(manualStage === 'LEO' && !job.leoDate ? { leoDate: todayIso } : {}),
+      ...(leoTyped ? { leoDate: leoTyped } : {}),
       lastCheckedIcegateAt: timeStr
     });
     if (selectedJob && selectedJob.id === job.id) {
-      setSelectedJob(prev => prev ? { ...prev, currentStage: manualStage, ...(manualStage === 'LEO' && !prev.leoDate ? { leoDate: todayIso } : {}), lastCheckedIcegateAt: timeStr, icegateStatus: nextStatus } : null);
+      setSelectedJob(prev => prev ? { ...prev, currentStage: manualStage, ...(leoTyped ? { leoDate: leoTyped } : {}), lastCheckedIcegateAt: timeStr, icegateStatus: nextStatus } : null);
     }
+    setLeoDateInput('');
     setManualIcegateNote('');
     setManualStage('');
     showToast('success', 'CHA Milestone Logged', `SB ${job.shippingBillNumber} updated to ${manualStage} manually at ${timeStr}.`);
@@ -99,10 +125,15 @@ export const ChaTrackerPage: React.FC = () => {
 
   const handleCreateJob = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!shippingBillNumber.trim() || !chaName.trim() || !hblNumber.trim()) {
-      showToast('error', 'Missing CHA Fields', 'Shipping Bill / BOE No, CHA Agency, and HBL Number are required.');
-      return;
-    }
+    // Fix 9 C6: every problem is listed in the form, one line per field
+    const problems: string[] = [];
+    if (!shipmentId) problems.push('Job: pick the job from the list.');
+    if (!hblNumber.trim()) problems.push('House B/L: pick the HBL of the job.');
+    if (!chaName.trim()) problems.push('CHA agency name is required.');
+    if (!shippingBillNumber.trim()) problems.push(direction === 'Import' ? 'Bill of Entry number is required.' : 'Shipping Bill number is required.');
+    problems.push(...chaDateProblems(shippingBillDate, newLeoDate, todayIso));
+    setFormProblems(problems);
+    if (problems.length > 0) return;
     const newJob: ChaJob = {
       id: 'chajob-' + Date.now(),
       direction,
@@ -113,9 +144,10 @@ export const ChaTrackerPage: React.FC = () => {
       chaContact: chaContact.trim(),
       shippingBillNumber: shippingBillNumber.trim().toUpperCase(),
       shippingBillDate,
+      ...(newLeoDate ? { leoDate: newLeoDate } : {}),
       dutyStatus: 'Exempted',
       dutyPaidAmountINR: 0,
-      currentStage: 'SB Filed',
+      currentStage: newLeoDate ? 'LEO' : 'SB Filed',
       scheme: direction === 'Import' ? 'None' : scheme,
       schemeReference: schemeReference.trim(),
       boeType,
@@ -132,9 +164,32 @@ export const ChaTrackerPage: React.FC = () => {
     setChaName('');
     setChaContact('');
     setShippingBillNumber('');
+    setShippingBillDate('');
+    setNewLeoDate('');
+    setFormProblems([]);
     setSchemeReference('');
     setBoeNumber('');
     setBondNumber('');
+  };
+
+  // Fix 9 C6: the job and HBL pickers (export jobs for a Shipping Bill, import jobs for a Bill of Entry)
+  const jobChoices = useMemo(() => (shipments as any[]).filter(j => !j.deleted_at && (direction === 'Import' ? j.jobType === 'Import' : j.jobType !== 'Import')), [shipments, direction]);
+  const hblChoices = useMemo(() => {
+    const job = (shipments as any[]).find(j => j.id === shipmentId);
+    const list = (hbls as any[]).filter(h => h.shipmentId === shipmentId && h.status !== 'Cancelled').map(h => String(h.hblNumber));
+    if (job?.hblNo && !list.includes(job.hblNo)) list.push(String(job.hblNo));
+    return list;
+  }, [hbls, shipments, shipmentId]);
+  const sbWarn = sbNumberWarning(shippingBillNumber);
+  const sbDup = duplicateSbOf(shippingBillNumber, chaJobs);
+
+  /** The sailing of a CHA record's job, for "Open Cargo Manifest" / "Open EGM". */
+  const sailingOf = (job: ChaJob) => {
+    const sh = (shipments as any[]).find(x => x.id === job.shipmentId);
+    if (!sh) return null;
+    const n = (v?: string) => String(v || '').trim().toUpperCase();
+    const voyages = tdrVoyagesWithContainers(sailings as any, shipments as any, hbls as any, mbls as any);
+    return voyages.find(v => n(v.vesselName) === n(sh.vesselName) && n(v.voyageNo) === n(sh.voyageNumber)) || null;
   };
 
   return (
@@ -283,6 +338,18 @@ export const ChaTrackerPage: React.FC = () => {
                 <option value="LEO">LEO Granted</option>
                 <option value="Loaded">Loaded on Vessel</option>
               </select>
+              {(manualStage === 'LEO' || manualStage === 'Loaded') && !activeDetailJob.leoDate && (
+                <input
+                  type="date"
+                  value={leoDateInput}
+                  max={todayIso}
+                  onChange={e => setLeoDateInput(e.target.value)}
+                  aria-label="LEO date"
+                  title="LEO date"
+                  className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1 text-xs text-[#F4EFE6]"
+                  data-cha-detail-leo
+                />
+              )}
               <button
                 type="button"
                 onClick={() => handleManualCustomsUpdate(activeDetailJob)}
@@ -311,6 +378,86 @@ export const ChaTrackerPage: React.FC = () => {
               <span className="text-[10px] text-[#A8A299] block">Checked: {activeDetailJob.lastCheckedIcegateAt || 'Recently'}</span>
             </div>
           </div>
+
+          {/* Fix 9 C6: details — LEO, documents, status history, related costs, manifest and EGM */}
+          {(() => {
+            const job = activeDetailJob;
+            const sailing = sailingOf(job);
+            const history = chaStatusHistory(auditLogs as any, job);
+            const costs = chaRelatedCosts(vendorBills as any[], job);
+            const noSailing = job.direction === 'Import' ? 'Import job: the export manifest and EGM do not apply' : !sailing ? "No sailing found for this job's vessel / voyage" : '';
+            return (
+              <div className="grid grid-cols-1 lg:grid-cols-2 gap-3" data-cha-details>
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-2">
+                  <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Customs dates</span>
+                  <p className="text-xs text-[#F4EFE6]">SB date: <strong>{showDate(job.shippingBillDate) || 'Not set'}</strong> · LEO date: <strong>{showDate(job.leoDate) || 'Not set'}</strong></p>
+                  <div className="flex flex-wrap gap-2 pt-1">
+                    <button type="button" disabled={Boolean(noSailing)} title={noSailing || 'Open the Cargo Manifest for this voyage'}
+                      onClick={() => { if (sailing) { setSelectedSailingId(sailing.id); setActiveView('cargo_manifest'); } }}
+                      className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed" data-cha-open-manifest>
+                      Open Cargo Manifest
+                    </button>
+                    <button type="button" disabled={Boolean(noSailing)} title={noSailing || 'Open the EGM for this voyage'}
+                      onClick={() => { if (sailing) { setViewParam(`voyage:${sailing.id}`); setActiveView('export_manifest'); } }}
+                      className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] text-xs font-semibold disabled:opacity-40 disabled:cursor-not-allowed" data-cha-open-egm>
+                      Open EGM
+                    </button>
+                  </div>
+                  {noSailing && <p className="text-[10px] text-[#6E6A64]">{noSailing}.</p>}
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-2" data-cha-documents>
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-[10px] text-[#A8A299] uppercase font-bold">Documents</span>
+                    <FileUploadField
+                      module="cha"
+                      recordId={job.id}
+                      label="Upload document"
+                      allowed={['pdf', 'png', 'jpg', 'jpeg', 'webp', 'xlsx', 'xls', 'csv', 'docx']}
+                      onUploaded={ref => updateChaJob(job.id, { documents: [...(job.documents || []), { name: ref.fileName, type: /leo/i.test(ref.fileName) ? 'LEO' : /\bsb\b|shipping/i.test(ref.fileName) ? 'SB' : 'Other', uploadedAt: ref.uploadedAt, file: ref, shipmentId: job.shipmentId }] })}
+                    />
+                  </div>
+                  {(job.documents || []).length === 0 ? (
+                    <p className="text-[11px] text-[#6E6A64]">No documents yet. Upload the Shipping Bill, LEO copy or other customs papers.</p>
+                  ) : (
+                    <ul className="space-y-2">
+                      {(job.documents || []).map((d, i) => (
+                        <li key={i} className="text-[11px] text-[#F4EFE6]">
+                          <span className="font-semibold">{d.type}</span> · {d.name} · {showDate(d.uploadedAt) || '—'}
+                          {d.file ? <div className="mt-1"><FilePreview file={d.file} height={220} compact /></div> : <span className="text-[#6E6A64]"> (name only; the file itself was not saved)</span>}
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-2" data-cha-history>
+                  <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Status history</span>
+                  {history.length === 0 ? <p className="text-[11px] text-[#6E6A64]">No status changes recorded yet.</p> : (
+                    <ul className="space-y-1 text-[11px]">
+                      {history.map((h, i) => (
+                        <li key={i} className="text-[#F4EFE6]"><span className="font-mono text-[#A8A299]">{h.at}</span> · {h.by} · {h.action}{h.to ? `: ${h.from || '—'} → ${h.to}` : ''}</li>
+                      ))}
+                    </ul>
+                  )}
+                </div>
+
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-2" data-cha-costs>
+                  <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Related costs (vendor bills of this CHA on the job, read-only)</span>
+                  {costs.length === 0 ? <p className="text-[11px] text-[#6E6A64]">No vendor bill from {job.chaName || 'this CHA'} on this job.</p> : (
+                    <table className="w-full text-[11px]">
+                      <thead className="text-[#A8A299]"><tr><th className="text-left">Bill</th><th className="text-left">Date</th><th className="text-right">Amount (INR)</th><th className="text-right">Status</th></tr></thead>
+                      <tbody className="text-[#F4EFE6]">
+                        {costs.map((b: any) => (
+                          <tr key={b.id}><td className="font-mono">{b.billNumber || b.vendorInvoiceNo || b.id}</td><td>{showDate(b.billDate) || '—'}</td><td className="text-right font-mono">{Number(b.totalAmountINR || 0).toLocaleString('en-IN')}</td><td className="text-right">{b.status}</td></tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  )}
+                </div>
+              </div>
+            );
+          })()}
         </div>
       ) : (
         <div className="space-y-4">
@@ -484,23 +631,34 @@ export const ChaTrackerPage: React.FC = () => {
               <div className="grid grid-cols-2 gap-3">
                 <div>
                   <label className="text-[#A8A299] block mb-1">Shipment Reference:</label>
-                  <input
-                    type="text"
-                    required
+                  <select
                     value={shipmentId}
-                    onChange={e => setShipmentId(e.target.value)}
+                    onChange={e => {
+                      const id = e.target.value;
+                      setShipmentId(id);
+                      const first = (hbls as any[]).find(h => h.shipmentId === id && h.status !== 'Cancelled')?.hblNumber || (shipments as any[]).find(j => j.id === id)?.hblNo || '';
+                      setHblNumber(first);
+                    }}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                  />
+                    data-cha-job-picker
+                  >
+                    <option value="">Pick a {direction === 'Import' ? 'import' : 'export'} job…</option>
+                    {jobChoices.map((j: any) => <option key={j.id} value={j.id}>{j.referenceNo || j.id}{j.shipperName ? ` · ${j.shipperName}` : ''}</option>)}
+                  </select>
+                  {jobChoices.length === 0 && <p className="text-[10px] text-amber-300 mt-1">No {direction === 'Import' ? 'import' : 'export'} jobs yet.</p>}
                 </div>
                 <div>
                   <label className="text-[#A8A299] block mb-1">House B/L Number:</label>
-                  <input
-                    type="text"
-                    required
+                  <select
                     value={hblNumber}
                     onChange={e => setHblNumber(e.target.value)}
-                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
-                  />
+                    disabled={!shipmentId}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono disabled:opacity-50"
+                    data-cha-hbl-picker
+                  >
+                    <option value="">{shipmentId ? (hblChoices.length ? 'Pick the HBL…' : 'This job has no HBL yet') : 'Pick the job first'}</option>
+                    {hblChoices.map(h => <option key={h} value={h}>{h}</option>)}
+                  </select>
                 </div>
               </div>
 
@@ -536,17 +694,42 @@ export const ChaTrackerPage: React.FC = () => {
                     onChange={e => setShippingBillNumber(e.target.value)}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                   />
+                  {direction === 'Export' && sbWarn && <p className="text-[10px] text-amber-300 mt-1" data-cha-sb-warning>{sbWarn}</p>}
+                  {sbDup && <p className="text-[10px] text-amber-300 mt-1" data-cha-sb-duplicate>The same number is already on job {sbDup.shipmentId || '—'} (HBL {sbDup.hblNumber || '—'}). Check it.</p>}
                 </div>
                 <div>
                   <label className="text-[#A8A299] block mb-1">Shipping Bill Date:</label>
                   <input
-                    type="text"
+                    type="date"
                     value={shippingBillDate}
+                    max={todayIso}
                     onChange={e => setShippingBillDate(e.target.value)}
                     className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                    data-cha-sb-date
                   />
                 </div>
               </div>
+
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="text-[#A8A299] block mb-1">LEO Date (when Customs grants it):</label>
+                  <input
+                    type="date"
+                    value={newLeoDate}
+                    min={shippingBillDate || undefined}
+                    max={todayIso}
+                    onChange={e => setNewLeoDate(e.target.value)}
+                    className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                    data-cha-leo-date
+                  />
+                </div>
+              </div>
+
+              {formProblems.length > 0 && (
+                <ul className="p-2.5 rounded-lg border border-rose-800 bg-rose-950/40 text-rose-200 text-[11px] list-disc pl-5 space-y-0.5" data-cha-form-problems>
+                  {formProblems.map(p => <li key={p}>{p}</li>)}
+                </ul>
+              )}
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>

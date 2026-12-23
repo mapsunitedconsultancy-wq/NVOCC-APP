@@ -134,15 +134,15 @@ export function deriveBoxStage(box: Rec, job: Rec | undefined, today: Date): Der
       push('DISCHARGED', notFuture(parseDayOf(job!.dischargeDate)), "Shown from the job's discharge date");
     }
     push('GATED OUT', jobGateOut, "Shown from the job's gate-out date");
-    push('GATED OUT', eirOut, `Shown from EIR${eirNo('OUT')} (out)`);
+    push('GATED OUT', eirOut, `Shown from EIR Out${eirNo('OUT')}`);
     const gateOutDay = jobGateOut || eirOut || (stageIndex('Import', 'GATED OUT') <= curIdx ? parseDayOf((box?.stageHistory || []).find((h: Rec) => String(h?.stage).toUpperCase() === 'GATED OUT')?.timestamp) || lastStage : null);
     if (gateOutDay) {
       push('EMPTY RETURNED', jobFirst ? notFuture(parseDayOf(job!.emptyReturnDate)) : null, "Shown from the job's empty-return date");
-      push('EMPTY RETURNED', notFuture(eirEventDate(box, 'IN', gateOutDay)), `Shown from EIR${eirNo('IN')} (in)`);
+      push('EMPTY RETURNED', notFuture(eirEventDate(box, 'IN', gateOutDay)), `Shown from EIR In${eirNo('IN')}`);
     }
   } else {
     if (jobFirst) push('EMPTY PICKED UP', notFuture(parseDayOf(job!.emptyPickupDate)), "Shown from the job's empty pick-up date");
-    push('EMPTY PICKED UP', notFuture(eirEventDate(box, 'OUT', lastStage)), `Shown from EIR${eirNo('OUT')} (out)`);
+    push('EMPTY PICKED UP', notFuture(eirEventDate(box, 'OUT', lastStage)), `Shown from EIR Out${eirNo('OUT')}`);
   }
 
   let best: Cand | null = null;

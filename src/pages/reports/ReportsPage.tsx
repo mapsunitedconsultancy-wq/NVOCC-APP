@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { carrierMasterName } from '../../lib/carrierOptions';
 import { cfsDwellStats } from '../../lib/containerFleet';
 import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
@@ -17,7 +18,7 @@ import { normalizeCreditNotes } from '../../lib/creditNotes';
 import { formatSystemTimestamp, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
 import { useJobTracking } from '../../lib/useJobTracking';
-import { jobCarrierName } from '../../lib/trackingMilestones';
+import { jobCarrierName, jobCarrierScac } from '../../lib/trackingMilestones';
 import { buildCsv } from '../../lib/csvCell';
 import { validateGSTIN } from '../../utils/validators';
 
@@ -261,7 +262,7 @@ export const ReportsPage: React.FC = () => {
         s.id,
         s.shipperName,
         getPortDisplayName(s.podName, s.podCode),
-        jobCarrierName(s, mbls, hbls, sailings),
+        carrierMasterName(jobCarrierName(s, mbls, hbls, sailings), jobCarrierScac(s, mbls, hbls, sailings), parties as any[]),
         s.vesselName,
         s.voyageNumber,
         s.containers[0]?.containerNumber || '',
@@ -420,7 +421,7 @@ export const ReportsPage: React.FC = () => {
                       <td className="p-2.5 font-bold text-[#E88B2A]">{s.id}</td>
                       <td className="p-2.5 font-sans font-medium text-[#F4EFE6]">{s.shipperName}</td>
                       <td className="p-2.5 font-sans text-sky-400 font-semibold">{getPortDisplayName(s.podName, s.podCode)}</td>
-                      <td className="p-2.5 font-sans text-zinc-300">{carrierOf(s) || jobCarrierName(s, mbls, hbls, sailings)}</td>
+                      <td className="p-2.5 font-sans text-zinc-300">{carrierMasterName(carrierOf(s) || jobCarrierName(s, mbls, hbls, sailings), jobCarrierScac(s, mbls, hbls, sailings), parties as any[]) || '—'}</td>
                       <td className="p-2.5 font-sans text-zinc-300">{s.vesselName} ({s.voyageNumber})</td>
                       <td className="p-2.5 text-[#F4EFE6]">{s.containers[0]?.containerNumber || '—'}</td>
                       <td className="p-2.5 font-sans text-emerald-400">{trackingOf(s).statusLabel}</td>

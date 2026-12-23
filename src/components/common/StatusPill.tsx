@@ -6,9 +6,11 @@ interface StatusPillProps {
   status: ShipmentStatus | string;
   size?: 'xs' | 'sm' | 'md';
   pulse?: boolean;
+  /** Fix 9 D3: wording that the status key does not carry ("Gated out"); the colour still follows the status */
+  label?: string;
 }
 
-export const StatusPill: React.FC<StatusPillProps> = ({ status, size = 'sm', pulse = false }) => {
+export const StatusPill: React.FC<StatusPillProps> = ({ status, size = 'sm', pulse = false, label }) => {
   const badge = getShipmentStatusBadge(status as ShipmentStatus);
 
   const sizeClasses = {
@@ -27,7 +29,7 @@ export const StatusPill: React.FC<StatusPillProps> = ({ status, size = 'sm', pul
           <span className="relative inline-flex rounded-full h-1.5 w-1.5 bg-current"></span>
         </span>
       )}
-      {badge.label}
+      {label || badge.label}
     </span>
   );
 };

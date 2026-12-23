@@ -125,6 +125,8 @@ export interface VgmDeclaration {
   signedAt?: string;
   submittedToLineAt?: string;
   lineAckRef?: string;
+  /** Fix 9 (A8): the date the shipping line confirmed the VGM (typed, ISO yyyy-mm-dd) */
+  lineAckAt?: string;
   /** Marked by hand as acknowledged by the carrier (R4), with who did it. */
   carrierAckMarkedBy?: string;
   /** Marked by hand as accepted by the terminal (P8). */
@@ -210,6 +212,17 @@ export interface DocumentNumberingConfig {
   vgmNextSeq?: number;
   egmNextSeq?: number;
   igmNextSeq?: number;
+  // Fix 9 (B4): more company series, each restarting every financial year: <prefix>/SI/26-27/0001 ...
+  siNextSeq?: number;
+  siSeqFy?: string;
+  lrNextSeq?: number;
+  lrSeqFy?: string;
+  tripNextSeq?: number;
+  tripSeqFy?: string;
+  receiptNextSeq?: number;
+  receiptSeqFy?: string;
+  /** Fix 9 C5: the IGM series restarts every financial year like the others. */
+  igmSeqFy?: string;
   resetYearly: boolean;
 }
 
@@ -261,6 +274,10 @@ export interface ChargeItem {
   sellRate?: number;
   sellCurrency?: 'INR' | 'USD' | 'EUR' | 'AED';
   unit?: string;
+  // Fix 9 C17: quantity x rate on a basis. `amount` stays the line total; old lines have none of these ("Per shipment, qty 1").
+  basis?: import('../lib/chargeBasis').ChargeBasis;
+  quantity?: number;
+  unitRate?: number;
 }
 
 export interface Shipment {
@@ -504,6 +521,11 @@ export interface HBL {
   coloadFromPartyName?: string;
   coloadToPartyId?: string;
   coloadToPartyName?: string;
+  // Fix 9 C14: amendments (Rev 2, 3 ...) and cancellation, all optional so old HBLs load
+  revisions?: import('../lib/hblAmend').HblRevision[];
+  cancelReason?: string;
+  cancelledAt?: string;
+  cancelledBy?: string;
 }
 
 export interface MBL {
@@ -519,7 +541,7 @@ export interface MBL {
   pod: string;
   etd: string;
   eta: string;
-  status: 'Carrier Draft' | 'Issued' | 'Originals Received' | 'Surrendered' | 'Telex Released';
+  status: 'Carrier Draft' | 'Issued' | 'Originals Received' | 'Surrendered' | 'Telex Released' | 'Cancelled';
   containerNumbers: string[];
   totalContainers: number;
   totalTeu: number;
@@ -538,6 +560,24 @@ export interface MBL {
   packageCount?: string;
   uploadedCopyName?: string;
   uploadedCopyUrl?: string;
+  /** Fix 9 C4: the carrier MBL file in Storage (B1). Old copies keep uploadedCopyUrl (base64, display only). */
+  uploadedCopy?: import('../lib/fileStore').FileRef;
+  /** Fix 9 C4: printed on the MBL. */
+  consigneeAddress?: string;
+  notifyAddress?: string;
+  /** Fix 9 C4: edits after Issued (with reason) and the cancellation, oldest first. */
+  history?: MblHistoryEntry[];
+  cancelledAt?: string;
+  cancelledBy?: string;
+  cancelReason?: string;
+}
+
+export interface MblHistoryEntry {
+  at: string;
+  by: string;
+  action: 'Edited' | 'Cancelled';
+  reason: string;
+  changes: Array<{ field: string; from: string; to: string }>;
 }
 
 export interface ChargeMasterItem {
@@ -550,6 +590,8 @@ export interface ChargeMasterItem {
   defaultCurrency: 'USD' | 'INR';
   defaultRate: number;
   exportZeroRatedUnderLut: boolean;
+  /** Fix 9 C17: optional default basis for this charge (a new line with this code starts on it) */
+  defaultBasis?: import('../lib/chargeBasis').ChargeBasis;
 }
 
 export interface InvoiceLineItem {
@@ -648,6 +690,10 @@ export interface Invoice {
   cancellationReason?: string;
   cancelledAt?: string;
   creditNoteForInvoiceId?: string;
+  // Fix 9 C15: a D&D invoice drafted from the clock: the box and the days it bills (ISO dates). Cancelling frees the days.
+  ddContainerNumber?: string;
+  ddFrom?: string;
+  ddTo?: string;
   receiptDate?: string;
   receiptUtr?: string;
   receiptBank?: string;
@@ -784,6 +830,12 @@ export interface DocumentItem {
   ocrError?: string;
   expiryDate?: string;
   status: 'Verified' | 'Pending' | 'Expiring Soon' | 'OCR Failed';
+  /** Fix 9 C9: the file in Storage (new uploads); old records keep fileDataUrl (display only). */
+  file?: import('../lib/fileStore').FileRef;
+  /** 'customer_portal' when a customer uploaded it from the portal. */
+  source?: string;
+  /** Removed from the vault (the record stays, hidden; the file is removed from Storage). */
+  deleted?: { at: string; by: string };
 }
 
 export interface AuditLogItem {

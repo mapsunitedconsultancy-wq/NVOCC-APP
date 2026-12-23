@@ -320,7 +320,9 @@ export function resolveDdTariff(params: {
   if (own) {
     return { hasRate: true, source: 'company', id: own.id, line: own.line, port: own.port, size: own.size, freeDays: own.freeDays, currency: own.currency, slabs: own.slabs };
   }
-  return builtInTariffAsResolved(lookupDdTariff(params.lineOrScac, params.portCode, params.equipmentType));
+  // Fix 9 E10: the built-in rows (MAEU / MEDU Hamburg, CMDU Jebel Ali) are examples only and never make a charge:
+  // without a company rate for the line + port + size the box shows "No D&D rate set".
+  return { hasRate: false, source: 'none', id: 'dd-none', line: scac || 'NONE', port: port || 'NONE', size, freeDays: 0, currency: 'INR', slabs: [] };
 }
 
 /**
@@ -448,7 +450,12 @@ export function eirEventDate(cntr: AnyRec | undefined, direction: 'IN' | 'OUT', 
 export interface DdClockPeriod {
   start: Date | null;
   end: Date | null;
+  /** Fix 9 D17: why the clock stopped where it did, when it was not the usual end event */
+  endNote?: string;
 }
+
+/** Fix 9 D17: the words shown when an export detention clock stops at sailing because no port gate-in date was entered */
+export const STOPPED_AT_SAILING_NOTE = 'Stopped at sailing (port gate-in date not entered)';
 
 /**
  * Resolves saved stage/EIR dates (no ETA forecast) for both demurrage and detention periods:
@@ -468,8 +475,11 @@ export function resolveDdPeriods(
   const notFuture = (d: Date | null) => (d && d.getTime() <= t ? d : null);
   // Fix 7 (C3): the job's own dates are job-wide, so on a single-box job the job date comes first (editing it on the job moves the
   // clock at once); on a job with several boxes each box's own stage / EIR date comes first and the job date is the fallback.
+  // Fix 9 (A1): on a job with several boxes ONLY the box's own stage / EIR dates count. A job-level date (emptyPickupDate,
+  // gateOutDate, emptyReturnDate ...) is written by whichever box's EIR came first, so another box must never borrow it.
   const singleBox = (job?.containers || []).length <= 1;
-  const pick = (jobDate: Date | null, boxDate: Date | null) => (singleBox ? (jobDate || boxDate) : (boxDate || jobDate));
+  const pick = (jobDate: Date | null, boxDate: Date | null) => (singleBox ? (jobDate || boxDate) : boxDate);
+  const jobOnly = (d: Date | null) => (singleBox ? d : null);
   if (isImport) {
     const gateOut = notFuture(
       pick(parseDay(job?.gateOutDate), stageEventDate(cntr, ['GATED OUT']) || eirEventDate(cntr, 'OUT'))
@@ -488,15 +498,30 @@ export function resolveDdPeriods(
   }
   const emptyStart = notFuture(
     pick(parseDay(job?.emptyPickupDate), stageEventDate(cntr, ['EMPTY PICKED UP']) || eirEventDate(cntr, 'OUT')) ||
-    parseDay(job?.gateOutDate)
+    jobOnly(parseDay(job?.gateOutDate))
   );
   const expReturn = emptyStart
     ? notFuture(
         pick(parseDay(job?.emptyReturnDate), stageEventDate(cntr, ['EMPTY RETURNED', 'GATE-IN'])) ||
-        parseDay(job?.cfsGateInDate) ||
+        jobOnly(parseDay(job?.cfsGateInDate)) ||
         eirEventDate(cntr, 'IN', emptyStart)
       )
     : null;
+  // Fix 9 D17: no port gate-in / EIR In / empty return, but the box is loaded or has sailed: the clock stops at that real date
+  // (box LEO / loaded stage, else the job's or sailing's actual departure, else the first after-sailing stage on the box).
+  if (emptyStart && !expReturn) {
+    const onOrAfter = (d: Date | null) => (d && d.getTime() >= emptyStart.getTime() ? notFuture(d) : null);
+    const sailedAt =
+      onOrAfter(stageEventDate(cntr, ['LEO/LOADED', 'LOADED', 'SAILED'])) ||
+      onOrAfter(parseDay(job?.atd) || parseDay(job?.actualDeparture) || parseDay(sailing?.atd)) ||
+      onOrAfter(stageEventDate(cntr, ['ARRIVED', 'DISCHARGED', 'BILLED']));
+    if (sailedAt) {
+      return {
+        demurrage: { start: null, end: null },
+        detention: { start: emptyStart, end: sailedAt, endNote: STOPPED_AT_SAILING_NOTE },
+      };
+    }
+  }
   return {
     demurrage: { start: null, end: null },
     detention: { start: emptyStart, end: expReturn },
@@ -508,13 +533,13 @@ export function resolveDdPeriods(
  * Import: demurrage from arrival/discharge/EIR In/post-arrival stage; switches to detention at GATED OUT / EIR Out (and stops at empty return).
  * Export: detention from EMPTY PICKED UP / EIR Out (stops at gate-in / empty return).
  */
-export function resolveDdClockStart(job: AnyRec | undefined, cntr: AnyRec | undefined, isImport: boolean, today: Date, sailing?: AnyRec): DdClockStart & { end?: Date | null } {
+export function resolveDdClockStart(job: AnyRec | undefined, cntr: AnyRec | undefined, isImport: boolean, today: Date, sailing?: AnyRec): DdClockStart & { end?: Date | null; endNote?: string } {
   const { demurrage, detention } = resolveDdPeriods(job, cntr, isImport, today, sailing);
   if (isImport) {
     if (detention.start) return { start: detention.start, end: detention.end, kind: 'Detention', event: 'gate-out of the full box' };
     return { start: demurrage.start, end: demurrage.end, kind: 'Demurrage', event: 'arrival date' };
   }
-  return { start: detention.start, end: detention.end, kind: 'Detention', event: 'empty pick-up / EIR Out' };
+  return { start: detention.start, end: detention.end, endNote: detention.endNote, kind: 'Detention', event: 'empty pick-up / EIR Out' };
 }
 
 /** B3: days the box has been in a yard. 0 when it has no yard gate-in date; "1 day" / "2 days" for the wording. */
@@ -565,6 +590,8 @@ export interface UnifiedDnDResult extends DdStatusSummary {
   /** USD -> INR rate used when the tariff is in USD (null for an INR tariff) */
   fxRateUsed: number | null;
   fxRateDate: string;
+  /** Fix 9 D17: why the clock stopped where it did ("Stopped at sailing (port gate-in date not entered)"), else '' */
+  clockEndNote?: string;
 }
 
 // ─── Fix 7 (B2): free days come from ONE clear source ────────────────────────────────────────────
@@ -748,6 +775,7 @@ export function computeDnD(
     freeDaysText: tariff.hasRate || freeResolved.source !== 'none' ? `Free days: ${freeDays} (${freeResolved.label})` : 'Free days: — (no D&D rate set)',
     tariffCurrency: tariff.currency, fxRateUsed: tariff.currency === 'USD' ? fx : null, fxRateDate: tariff.currency === 'USD' ? ddFxRegistry.date : '',
     clockKind: clock.kind, clockEvent: clock.event,
+    clockEndNote: clock.end ? ((clock as any).endNote || '') : '',
   };
 
   if (!clockStarted) {
@@ -808,7 +836,9 @@ export function computeDnD(
 
   const overdueDays = chargeableDays;
   // Fix 7 (B3): a stopped clock says when it stopped; its days and charge are final and do not grow the next day
-  const stoppedText = hasEndEvent && clock.end ? `Clock stopped on ${formatDateStandard(clock.end)}` : '';
+  const stoppedText = hasEndEvent && clock.end
+    ? `Clock stopped on ${formatDateStandard(clock.end)}${(clock as any).endNote ? ` · ${(clock as any).endNote}` : ''}`
+    : '';
   const statusText = !tariff.hasRate
     ? NO_DD_RATE_MESSAGE
     : isClosed

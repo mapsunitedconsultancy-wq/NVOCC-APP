@@ -110,19 +110,21 @@ export const IgmPrint: React.FC<{
             <tr>
               <th className="p-1.5 text-left">SR</th>
               <th className="p-1.5 text-left">Line IGM</th>
+              <th className="p-1.5 text-left">Item / Sub</th>
               <th className="p-1.5 text-left">MBL / HBL</th>
               <th className="p-1.5 text-left">Shipper · Consignee + IEC</th>
               <th className="p-1.5 text-left">Container · Seal</th>
               <th className="p-1.5 text-right">Gross (KG)</th>
               <th className="p-1.5 text-left">Cargo · HS</th>
               <th className="p-1.5 text-left">Pkg</th>
+              <th className="p-1.5 text-left">Mvmt · Nature · Type</th>
               <th className="p-1.5 text-center">IEC</th>
             </tr>
           </thead>
           <tbody className="divide-y divide-zinc-200">
             {m.lines.length === 0 ? (
               <tr>
-                <td colSpan={9} className="p-3 text-center text-zinc-500">
+                <td colSpan={11} className="p-3 text-center text-zinc-500">
                   No import lines yet — add HBLs from the company's own real import jobs on this sailing.
                 </td>
               </tr>
@@ -130,6 +132,7 @@ export const IgmPrint: React.FC<{
               <tr key={l.hblNumber || i}>
                 <td className={`${cell} font-mono`}>{i + 1}</td>
                 <td className={`${cell} font-mono`}>{l.lineIgmNumber || '—'}</td>
+                <td className={`${cell} font-mono`} data-doc="igm-item">{l.item} / {l.subLine}</td>
                 <td className={`${cell} font-mono`}>
                   <div className="text-[8.5px]">M: {l.mblNumber || '—'}</div>
                   <div className="text-[9px] font-bold">H: {l.hblNumber || '—'}</div>
@@ -147,8 +150,14 @@ export const IgmPrint: React.FC<{
                 <td className={cell}>
                   <div>{l.cargoDescription || '—'}</div>
                   <div className="text-[8px] font-mono text-zinc-500">{l.hsCode || '—'}</div>
+                  {l.marks && <div className="text-[8px] text-zinc-500">Marks: {l.marks}</div>}
+                  {(l.finalDestination || l.cfsCode) && <div className="text-[8px] text-zinc-500">Final dest: {l.finalDestination || '—'} · CFS/ICD: {l.cfsCode || '—'}</div>}
                 </td>
-                <td className={cell}>{cleanPackagesText(l.packageCount) || '—'}</td>
+                <td className={cell}>{l.packagesNumber ? `${l.packagesNumber} ${l.packageKind || ''}`.trim() : (cleanPackagesText(l.packageCount) || '—')}</td>
+                <td className={cell} data-doc="igm-movement">
+                  <div className="font-mono font-bold">{l.cargoMovement || '—'}</div>
+                  <div className="text-[8px] text-zinc-500">{l.natureOfCargo || '—'}{l.itemType ? ` · ${l.itemType}` : ''}</div>
+                </td>
                 <td className={`${cell} text-center`} data-doc="iec-badge">
                   {!l.iec.flagged
                     ? <span className="px-1 py-0.5 rounded bg-emerald-100 text-emerald-700 text-[8px] font-bold">OK</span>
@@ -160,15 +169,16 @@ export const IgmPrint: React.FC<{
           {m.lines.length > 0 && (
             <tfoot className="doc-navy text-[9px]">
               <tr>
-                <td colSpan={5} className="p-1.5 font-bold uppercase font-serif">TOTAL · {m.totals.lines} HBLs · {m.totals.containers} containers</td>
+                <td colSpan={6} className="p-1.5 font-bold uppercase font-serif">TOTAL · {m.totals.lines} HBLs · {m.totals.containers} containers</td>
                 <td className="p-1.5 text-right font-mono font-black doc-amber">{fmtKg(m.totals.grossKg)}</td>
-                <td colSpan={3} className="p-1.5 text-right">
+                <td colSpan={4} className="p-1.5 text-right">
                   {m.totals.iecFlagged > 0 ? `${m.totals.iecFlagged} IEC FLAGGED` : 'ALL IEC OK'} · {m.totals.matchedPct}% LINE MATCH
                 </td>
               </tr>
             </tfoot>
           )}
         </table>
+        <p className="px-2 py-1 text-[7.5px] text-zinc-500 border-t border-zinc-200" data-doc="igm-codes-note">Cargo movement LC = Local cargo, TI = Transhipment, TC = Through cargo. Codes: check with your customs broker.</p>
       </div>
 
       {/* BOX 9 & 10 */}

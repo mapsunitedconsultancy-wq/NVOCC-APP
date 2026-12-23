@@ -1,3 +1,4 @@
+import { can } from '../utils/rbac';
 /**
  * Round 11c fix 4 (A3): who may cancel an invoice and when.
  *
@@ -6,7 +7,8 @@
  *  - A cancelled invoice keeps its number, shows CANCELLED, and is left out of GSTR-1 sales tables, outstanding and margin totals.
  */
 export function canCancelInvoiceRole(role?: string | null): boolean {
-  return role === 'super_admin' || role === 'finance';
+  // Fix 9 (A7): the one permission helper decides (same people as before: Super Admin and Finance)
+  return can(role, 'invoice.cancel');
 }
 
 export function cancelBlockReason(

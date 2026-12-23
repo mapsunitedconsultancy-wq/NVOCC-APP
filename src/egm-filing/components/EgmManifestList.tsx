@@ -178,7 +178,7 @@ export const EgmManifestList: React.FC<EgmManifestListProps> = ({
                   </td>
 
                   <td className="p-3.5 font-mono">
-                    <span className="font-bold text-[#E88B2A]">{filing.hblCount}</span> HBLs /{' '}
+                    <span className="font-bold text-[#E88B2A]">{(filing.hblList || []).length}</span> HBLs /{' '}
                     <span className="text-zinc-300">{containerCountFor?.(filing) ?? filing.containerCount}</span> Ctrs
                   </td>
 

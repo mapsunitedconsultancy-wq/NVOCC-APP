@@ -184,10 +184,10 @@ test('B4 / Item 5: company rate beats default; DEHAM keeps default; INIXY/INMUN 
   assert.equal(t.freeDays, 5);
   assert.equal(dd.chargeForDays(t.slabs, 7), 5 * 100 + 2 * 300);
 
-  // DEHAM default kept
+  // Fix 9 E10: the DEHAM built-in row is an example only and never makes a charge
   const dehamDflt = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'DEHAM', equipmentType: "20'GP", direction: 'Import Demurrage', companyTariffs: [] });
-  assert.equal(dehamDflt.hasRate, true);
-  assert.equal(dehamDflt.source, 'default');
+  assert.equal(dehamDflt.hasRate, false);
+  assert.equal(dehamDflt.source, 'none');
 
   // INIXY / INMUN with no company tariff has no general ₹3,500 fallback
   const noRate = dd.resolveDdTariff({ lineOrScac: 'MAEU', portCode: 'INIXY', equipmentType: "20'GP", direction: 'Import Demurrage', companyTariffs: [] });
@@ -518,7 +518,9 @@ test('F4: the Document Vault no longer shows the dead scanned-invoice button', (
 
 test('F5: a received wire is a credit; the statement prints only ledger rows', () => {
   const acc = read('../pages/accounting/AgentAccountingPage.tsx');
-  assert.ok(acc.includes("type: 'Credit',\n      description: `SWIFT Wire Settlement"));
+  // Fix 9 D23: the direction is chosen; a received wire is still booked on the credit side
+  assert.ok(acc.includes('type: wireType(wireDirection),'));
+  assert.ok(read('./agentLedger.ts').includes("return direction === 'paid' ? 'Debit' : 'Credit';"));
   const pm = read('../components/common/PrintModal.tsx');
   assert.ok(!pm.includes('HBL-240342-01') && !pm.includes('Profit Share Split Mundra-Hamburg'));
   assert.ok(pm.includes('No ledger entries for this agent yet.'));
@@ -743,7 +745,8 @@ test('Item 6, 7, 8 & 9: Job ahead label, clean client view, arrival notice free 
     }
   );
   assert.equal(enriched.grantedFreeDays, 14);
-  assert.equal(enriched.freeDaysExpiryDate, '02-Jan-2027');
+  // Fix 9 D6: no real arrival date yet, so no expiry (the notice says "from arrival date")
+  assert.equal(enriched.freeDaysExpiryDate, '');
   assert.equal(enriched.vesselName, 'MAERSK MC-KINNEY MOLLER');
   assert.equal(enriched.voyageNo, '650W');
 

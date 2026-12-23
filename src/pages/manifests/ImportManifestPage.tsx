@@ -1,18 +1,26 @@
 import { resolveHblHsCodes } from '../../lib/voyageReadiness';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getIssueDoBlockReason, isArrivalNoticeSentForHbl } from '../../lib/arrivalNoticeRules';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { FilePreview } from '../../components/common/FilePreview';
+import type { FileRef } from '../../lib/fileStore';
+import { parseCsvRows } from '../../lib/fileText';
+import { groupIgmFileLines, igmLinesFromRows, type IgmFileLine } from '../../lib/igmFile';
+import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
+import { buildIgmPrintModel, igmCsvRows } from '../../lib/manifestPrintModels';
+import { realArrivalDate } from '../../lib/trackingMilestones';
 import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
-import { parseStandardDate } from '../../utils/systemClock';
+import { getCurrentFinancialYear, getSystemDate, parseStandardDate } from '../../utils/systemClock';
 import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { cleanIgmAgent, cleanIgmRecordText, resolveIgmHeader } from '../../lib/igmHeader';
 import { companyHomePort, getAllPorts } from '../../lib/portList';
 import { PortSelect } from '../../components/common/PortSelect';
 import { blankIgmLine, buildIgmRecordFromLine, igmLineFromJob, igmLineProblems, listIgmPickupJobs, lineToConsignment, sizeTypeFromText, type IgmLineInput } from '../../lib/igmLine';
-import { arrivesWithinDays, checkIec, formatDocDate, igmEtaIso, isRealLodgmentRef, parseManifestDate, parseVesselLine } from '../../lib/manifestDocs';
+import { arrivesWithinDays, checkIec, formatDocDate, igmEtaIso, isRealLodgmentRef, parseManifestDate, parseVesselLine, resolveDocPrefix } from '../../lib/manifestDocs';
 import {
   Anchor,
   Upload,
@@ -37,7 +45,13 @@ import {
 const lineIgmShown = (n?: string) => (/^PENDING-IGM-NO$/i.test((n || '').trim()) ? '' : (n || '').trim());
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts } = useApp();
+  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig } = useApp();
+  // Fix 9 C5: the carrier's IGM file (Storage) and the lines read from a CSV / Excel file
+  const [pendingIgmId, setPendingIgmId] = useState(() => `igm-${Date.now()}`);
+  const [pendingIgmFile, setPendingIgmFile] = useState<FileRef | null>(null);
+  const [fileLines, setFileLines] = useState<IgmFileLine[]>([]);
+  const [fileNote, setFileNote] = useState('');
+  const [openLineId, setOpenLineId] = useState<string | null>(null);
   const homePortName = companyHomePort(firmDetails as any, getAllPorts(customPorts))?.name || '';
 
   const [selectedIgm, setSelectedIgm] = useState<IgmRecord | null>(null);
@@ -52,6 +66,13 @@ export const ImportManifestPage: React.FC = () => {
   // Round 11c (C6): the typed line form, the saved import job it can be filled from, and the origin port of a pasted manifest.
   const [manualLine, setManualLine] = useState<IgmLineInput>(blankIgmLine());
   const [pastedOrigin, setPastedOrigin] = useState<{ code: string; name: string }>({ code: '', name: '' });
+  // Fix 9 C5: the open IGM follows the saved record (line edits, the IGM number, the attached file)
+  useEffect(() => {
+    if (!selectedIgm) return;
+    const fresh = igmRecords.find(r => r.id === selectedIgm.id);
+    if (fresh && fresh !== selectedIgm) setSelectedIgm(fresh);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [igmRecords]);
   const importJobs = listIgmPickupJobs(shipments as any[]) as any[];
 
   const computeRecordMetrics = (r: IgmRecord) => {
@@ -92,8 +113,17 @@ export const ImportManifestPage: React.FC = () => {
     return d ? formatDocDate(d) : '';
   };
   const isWithinNext30Days = (r: IgmRecord) => arrivesWithinDays(etaIsoOf(r), getToday(), 30);
+  // Fix 9 C5: a vessel whose ETA has passed and whose jobs have no real arrival date stays in the 30-day list, labelled
+  const hasArrived = (r: IgmRecord): boolean => {
+    const hblSet = new Set(r.consignments.map(c => (c.hblNumber || '').trim().toUpperCase()).filter(Boolean));
+    const mblSet = new Set(r.consignments.map(c => (c.mblNumber || '').trim().toUpperCase()).filter(Boolean));
+    const jobs = (shipments as any[]).filter(j => !j.deleted_at && (j.id === r.sourceJobId || hblSet.has(String(j.hblNo || '').toUpperCase()) || mblSet.has(String(j.mblNo || '').toUpperCase())));
+    return jobs.some(j => Boolean(realArrivalDate(j, j.containers || [])));
+  };
+  const inboundStateOf = (r: IgmRecord) => igmInboundState(etaIsoOf(r), getToday(), hasArrived(r), 30);
 
   const next30DaysCount = enrichedRecords.filter(isWithinNext30Days).length;
+  const etaPassedCount = enrichedRecords.filter(r => inboundStateOf(r) === 'eta-passed').length;
 
   const filteredRecords = enrichedRecords.filter(r => {
     const matchesSearch =
@@ -102,7 +132,7 @@ export const ImportManifestPage: React.FC = () => {
       r.lineIgmNumber.toLowerCase().includes(searchQuery.toLowerCase());
     if (!matchesSearch) return false;
     if (!onlyNext30Days) return true;
-    return isWithinNext30Days(r);
+    return inboundStateOf(r) !== 'hidden';
   });
 
   // Dynamic KPIs derived directly from consignments vs MBL/HBL/AN master
@@ -235,8 +265,10 @@ export const ImportManifestPage: React.FC = () => {
     parsedDraft.containers.slice(1).forEach((c, i) => {
       newIgm.consignments.push(lineToConsignment({ ...draftLine, containerNumber: c.containerNumber }, `${Date.now()}-${i + 2}`, lineMatched));
     });
+    if (pendingIgmFile) newIgm.attachedFile = pendingIgmFile;
     addIgmRecord(newIgm);
     setSelectedIgm(newIgm);
+    resetPendingFile();
     setParsedDraft(null);
     setActiveTab('vessels');
     setUploadText('');
@@ -302,8 +334,9 @@ export const ImportManifestPage: React.FC = () => {
       mbls,
       hbls
     );
-    const rec = buildIgmRecordFromLine(line, { id: 'igm-' + Date.now(), lineMatched: lineCheck.matched });
+    const rec: IgmRecord = { ...buildIgmRecordFromLine(line, { id: 'igm-' + Date.now(), lineMatched: lineCheck.matched }), ...(pendingIgmFile ? { attachedFile: pendingIgmFile } : {}) };
     addIgmRecord(rec);
+    resetPendingFile();
     setSelectedIgm(rec);
     setManualLine(blankIgmLine());
     setManualIgmNumber('');
@@ -314,6 +347,121 @@ export const ImportManifestPage: React.FC = () => {
       'Inward IGM line saved',
       lineCheck.matched ? 'Matched against the recorded MBL / HBL.' : `Saved for review: ${lineCheck.reason}.`
     );
+  };
+
+  const resetPendingFile = () => { setPendingIgmFile(null); setFileLines([]); setFileNote(''); setPendingIgmId(`igm-${Date.now()}`); };
+
+  // Fix 9 C5: a CSV / Excel IGM file is read into lines by the same reader as the paste box; a PDF is attached only.
+  const handleIgmFile = async (ref: FileRef, file: File) => {
+    setPendingIgmFile(ref);
+    const ext = (file.name.split('.').pop() || '').toLowerCase();
+    try {
+      let rows: string[][] = [];
+      if (ext === 'csv' || ext === 'txt') rows = parseCsvRows(await file.text());
+      else if (ext === 'xlsx') {
+        const { readSheet } = await import('read-excel-file/browser');
+        rows = ((await readSheet(file)) as unknown as unknown[][]).map(r => r.map(c => (c === null || c === undefined ? '' : String(c))));
+      } else {
+        setFileLines([]);
+        setFileNote(ext === 'xls' ? 'Old Excel (.xls) is attached but cannot be read here. Save it as .xlsx, or type / paste the lines.' : 'File attached. It opens in the preview; type or paste the lines.');
+        return;
+      }
+      const lines = igmLinesFromRows(rows);
+      setFileLines(lines);
+      setFileNote(lines.length ? `${lines.length} line(s) read from ${file.name}. Check them, then save.` : `No table with HBL / MBL / container columns was found in ${file.name}. The file is attached; type or paste the lines.`);
+    } catch (e: any) {
+      setFileLines([]);
+      setFileNote(`Could not read ${file.name} (${e?.message || 'unknown error'}). The file is attached; type or paste the lines.`);
+    }
+  };
+
+  const saveFileLines = () => {
+    const usable = fileLines.filter(l => l.problems.length === 0);
+    if (usable.length === 0) { showToast('error', 'No line can be saved', 'Every line read from the file is missing the vessel, HBL / MBL or consignee.'); return; }
+    let first: IgmRecord | null = null;
+    groupIgmFileLines(usable).forEach((group, gi) => {
+      const seed = `${Date.now()}-${gi}`;
+      const matchOf = (l: IgmFileLine) => evaluateIgmConsignmentMatch({ mblNumber: l.line.mblNumber, hblNumber: l.line.hblNumber, containerNumber: l.line.containerNumber }, mbls, hbls).matched;
+      const head = { ...group[0].line, lineIgmNumber: manualIgmNumber.trim(), lineIgmDate: manualIgmDate.trim(), originPortCode: pastedOrigin.code, originPortName: pastedOrigin.name };
+      const rec = buildIgmRecordFromLine(head, { id: `igm-${seed}`, lineMatched: matchOf(group[0]) });
+      rec.consignments = group.map((l, i) => ({ ...lineToConsignment(l.line, `${seed}-${i + 1}`, matchOf(l)), ...l.extra }));
+      rec.hblCount = new Set(group.map(l => l.line.hblNumber || l.line.mblNumber)).size;
+      if (gi === 0 && pendingIgmFile) rec.attachedFile = pendingIgmFile;
+      addIgmRecord(rec);
+      if (!first) first = rec;
+    });
+    const skipped = fileLines.length - usable.length;
+    if (skipped > 0) showToast('warning', `${skipped} line(s) not saved`, 'They are missing the vessel, HBL / MBL or consignee. Add them by hand.');
+    if (first) setSelectedIgm(first);
+    resetPendingFile();
+    setActiveTab('vessels');
+  };
+
+  const downloadIgmCsv = (data: any) => {
+    // the same print context as the IGM print (prefix, financial year, series)
+    const m = buildIgmPrintModel(data, {
+      firm: firmDetails as any, logoUrl: '', docPrefix: resolveDocPrefix(numberingConfig as any, !isNewTenantWorkspace()),
+      fy: getCurrentFinancialYear(), seqs: { IGM: (numberingConfig as any)?.igmNextSeq }, now: getSystemDate(),
+    });
+    const esc = (v: string) => (/[",\n]/.test(v) ? `"${v.replace(/"/g, '""')}"` : v);
+    const csv = igmCsvRows(m).map(r => r.map(c => esc(String(c ?? ''))).join(',')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8' }));
+    a.download = `IGM_${(m.igmNumber || m.vesselName || 'lines').replace(/[^A-Za-z0-9-]+/g, '_')}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 1000);
+  };
+
+  // The IGM print and the IGM CSV are built from the same data (fix 9 C5)
+  const igmPrintData = (selectedIgm: IgmRecord) => {
+    // Round 11 fix 1 (B6/B7/B8): header from the import job / MBL, vessel name = vessel only,
+    // "filed" only with a real lodgment reference, IEC judged on what is actually on the line.
+    const header = resolveIgmHeader(selectedIgm, { mbls: mbls as any, shipments: shipments as any });
+    const lines = selectedIgm.consignments.map(c => ({
+      lineIgmNumber: selectedIgm.lineIgmNumber || '',
+      mblNumber: c.mblNumber,
+      hblNumber: c.hblNumber,
+      shipperName: c.shipper,
+      consigneeName: c.consignee,
+      consigneeIec: c.consigneeIec || '',
+      containerNumber: c.containerNumber,
+      sealNumber: c.sealNumber,
+      sizeType: c.sizeType,
+      grossWeightKg: c.grossWeightKg,
+      packageCount: c.packageCount,
+      // P6: cargo description and HS code come from the HBL when the line has none of its own
+      cargoDescription: c.cargoDescription || (hbls.find(h => h.hblNumber === c.hblNumber)?.cargoDescription || ''),
+      hsCode: resolveHblHsCodes(hbls.find(h => h.hblNumber === c.hblNumber), shipments.find(sh => sh.hblNo === c.hblNumber || sh.id === hbls.find(h => h.hblNumber === c.hblNumber)?.shipmentId)).join(', '),
+      lineMatched: evaluateIgmConsignmentMatch(c, mbls, hbls).matched,
+      // Fix 9 C5: line particulars
+      cargoMovement: c.cargoMovement || '',
+      natureOfCargo: c.natureOfCargo || '',
+      itemType: c.itemType || '',
+      finalDestination: c.finalDestination || '',
+      cfsCode: c.cfsCode || '',
+      packagesNumber: c.packagesNumber,
+      packageKind: c.packageKind || '',
+      marks: c.marks || '',
+    }));
+    const realRef = isRealLodgmentRef(selectedIgm.lineIgmNumber);
+    return {
+      serial: 1,
+      igmNumber: selectedIgm.igmNumber || '',
+      carrierName: header.carrierName,
+      vesselName: header.vesselName,
+      voyageNumber: header.voyageNumber,
+      eta: header.eta,
+      polCode: header.polCode,
+      polName: header.polName,
+      originMissing: header.polMissing,
+      podCode: header.podCode,
+      podName: header.podName,
+      overseasAgentName: header.overseasAgentName,
+      lodgmentRef: realRef ? selectedIgm.lineIgmNumber : '',
+      filedAt: realRef ? selectedIgm.lineIgmDate : '',
+      arrivalNoticesSent: selectedIgm.consignments.filter(c => c.arrivalNoticeSent).length,
+      lines,
+    };
   };
 
   const handleSendNotices = (igm: IgmRecord) => {
@@ -378,10 +526,10 @@ export const ImportManifestPage: React.FC = () => {
             </span>
           </div>
           <span className="text-2xl font-black text-[#F4EFE6] font-mono">
-            {onlyNext30Days ? filteredRecords.length : next30DaysCount}
+            {next30DaysCount}
           </span>
           <span className="text-[11px] text-[#A8A299] block mt-1">
-            {onlyNext30Days ? 'Matches 30-day list below' : `Next 30d (${enrichedRecords.length} total)`}
+            {etaPassedCount > 0 ? `+ ${etaPassedCount} with ETA passed (arrival not updated)` : onlyNext30Days ? 'Matches 30-day list below' : `Next 30d (${enrichedRecords.length} total)`}
           </span>
         </div>
 
@@ -570,6 +718,57 @@ export const ImportManifestPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs font-mono text-[#F4EFE6]"
                 />
               </div>
+            </div>
+            {/* Fix 9 C5: upload the carrier / agent IGM file. CSV and Excel are read into lines; a PDF is attached and previewed. */}
+            <div className="bg-[#0A1628] border border-[#26395A] rounded-xl p-3 space-y-2" data-igm-upload>
+              <div className="flex items-center justify-between gap-3">
+                <div>
+                  <span className="text-xs font-semibold text-[#F4EFE6] block">Upload IGM file (CSV, Excel or PDF)</span>
+                  <span className="text-[10px] text-[#A8A299]">CSV / Excel rows are read by the same reader as the paste box below. A PDF is attached to the IGM and opens in the preview.</span>
+                </div>
+                <FileUploadField
+                  module="igm"
+                  recordId={pendingIgmId}
+                  label={pendingIgmFile ? 'Change file' : 'Upload file'}
+                  allowed={['pdf', 'xlsx', 'xls', 'csv', 'txt']}
+                  onUploaded={(ref, file) => { void handleIgmFile(ref, file); }}
+                />
+              </div>
+              {fileNote && <p className="text-[11px] text-sky-300" data-igm-file-note>{fileNote}</p>}
+              {pendingIgmFile && !fileLines.length && <FilePreview file={pendingIgmFile} height={260} compact />}
+              {fileLines.length > 0 && (
+                <div className="space-y-2">
+                  <div className="overflow-x-auto max-h-64 border border-[#1C2D4A] rounded-lg">
+                    <table className="w-full text-[11px]" data-igm-file-lines>
+                      <thead className="text-[#A8A299] bg-[#0F1D33]">
+                        <tr><th className="p-1.5 text-left">Item / Sub</th><th className="p-1.5 text-left">Vessel</th><th className="p-1.5 text-left">MBL / HBL</th><th className="p-1.5 text-left">Consignee</th><th className="p-1.5 text-left">Container</th><th className="p-1.5 text-left">Packages · Weight</th><th className="p-1.5 text-left">Problems</th></tr>
+                      </thead>
+                      <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
+                        {fileLines.map((l, i) => {
+                          const no = igmLineNumbers(fileLines.map(x => x.line))[i];
+                          return (
+                            <tr key={i}>
+                              <td className="p-1.5 font-mono">{no.item} / {no.subLine}</td>
+                              <td className="p-1.5">{[l.line.vesselName, l.line.voyageNumber].filter(Boolean).join(' / ') || '—'}</td>
+                              <td className="p-1.5 font-mono">{l.line.mblNumber || '—'}<br />{l.line.hblNumber || '—'}</td>
+                              <td className="p-1.5">{l.line.consignee || '—'}</td>
+                              <td className="p-1.5 font-mono">{l.line.containerNumber || '—'} {l.line.sizeType}</td>
+                              <td className="p-1.5">{l.line.packageCount || '—'} · {l.line.grossWeightKg ? `${l.line.grossWeightKg.toLocaleString('en-IN')} kg` : '—'}</td>
+                              <td className="p-1.5 text-amber-300">{l.problems.join('; ') || '—'}</td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button type="button" onClick={resetPendingFile} className="px-3 py-1.5 rounded-lg text-xs text-[#A8A299] hover:text-[#F4EFE6]">Discard</button>
+                    <button type="button" onClick={saveFileLines} data-igm-file-save className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-xs">
+                      Save IGM from file ({fileLines.filter(l => l.problems.length === 0).length} line{fileLines.filter(l => l.problems.length === 0).length === 1 ? '' : 's'})
+                    </button>
+                  </div>
+                </div>
+              )}
             </div>
             <label className="text-xs font-semibold text-[#A8A299] block">
               Paste Agent Manifest Content or CSV Rows:
@@ -786,52 +985,19 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
 
             <div className="flex items-center gap-2">
               <button
-                onClick={() => {
-                  // Round 11 fix 1 (B6/B7/B8): header from the import job / MBL, vessel name = vessel only,
-                  // "filed" only with a real lodgment reference, IEC judged on what is actually on the line.
-                  const header = resolveIgmHeader(selectedIgm, { mbls: mbls as any, shipments: shipments as any });
-                  const lines = selectedIgm.consignments.map(c => ({
-                    lineIgmNumber: selectedIgm.lineIgmNumber || '',
-                    mblNumber: c.mblNumber,
-                    hblNumber: c.hblNumber,
-                    shipperName: c.shipper,
-                    consigneeName: c.consignee,
-                    consigneeIec: c.consigneeIec || '',
-                    containerNumber: c.containerNumber,
-                    sealNumber: c.sealNumber,
-                    sizeType: c.sizeType,
-                    grossWeightKg: c.grossWeightKg,
-                    packageCount: c.packageCount,
-                    // P6: cargo description and HS code come from the HBL when the line has none of its own
-                    cargoDescription: c.cargoDescription || (hbls.find(h => h.hblNumber === c.hblNumber)?.cargoDescription || ''),
-                    hsCode: resolveHblHsCodes(hbls.find(h => h.hblNumber === c.hblNumber), shipments.find(sh => sh.hblNo === c.hblNumber || sh.id === hbls.find(h => h.hblNumber === c.hblNumber)?.shipmentId)).join(', '),
-                    lineMatched: evaluateIgmConsignmentMatch(c, mbls, hbls).matched,
-                  }));
-                  const realRef = isRealLodgmentRef(selectedIgm.lineIgmNumber);
-                  setActivePrintDoc({
-                    type: 'IGM',
-                    data: {
-                      serial: 1,
-                      carrierName: header.carrierName,
-                      vesselName: header.vesselName,
-                      voyageNumber: header.voyageNumber,
-                      eta: header.eta,
-                      polCode: header.polCode,
-                      polName: header.polName,
-                      originMissing: header.polMissing,
-                      podCode: header.podCode,
-                      podName: header.podName,
-                      overseasAgentName: header.overseasAgentName,
-                      lodgmentRef: realRef ? selectedIgm.lineIgmNumber : '',
-                      filedAt: realRef ? selectedIgm.lineIgmDate : '',
-                      arrivalNoticesSent: selectedIgm.consignments.filter(c => c.arrivalNoticeSent).length,
-                      lines,
-                    },
-                  });
-                }}
+                onClick={() => setActivePrintDoc({ type: 'IGM', data: igmPrintData(selectedIgm) })}
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-sm"
               >
                 <span>Print IGM</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => downloadIgmCsv(igmPrintData(selectedIgm))}
+                data-igm-csv
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-bold text-xs"
+              >
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>Download IGM CSV</span>
               </button>
               <button
                 onClick={() => handleSendNotices(selectedIgm)}
@@ -841,6 +1007,24 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                 <span>Bulk Send Arrival Notices (WhatsApp + Email)</span>
               </button>
             </div>
+          </div>
+
+          {/* Fix 9 C5: the carrier's IGM file, kept in Storage and opened in the preview */}
+          <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-igm-file>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <span className="text-xs font-bold text-[#F4EFE6] block">Carrier IGM file{selectedIgm.igmNumber ? ` · IGM ${selectedIgm.igmNumber}` : ''}</span>
+                <span className="text-[10px] text-[#A8A299]">{selectedIgm.attachedFile ? selectedIgm.attachedFile.fileName : 'No file attached yet (PDF, Excel or CSV).'}</span>
+              </div>
+              <FileUploadField
+                module="igm"
+                recordId={selectedIgm.id}
+                label={selectedIgm.attachedFile ? 'Replace file' : 'Attach file'}
+                allowed={['pdf', 'xlsx', 'xls', 'csv', 'png', 'jpg', 'jpeg']}
+                onUploaded={ref => setIgmFile(selectedIgm.id, ref)}
+              />
+            </div>
+            {selectedIgm.attachedFile && <FilePreview file={selectedIgm.attachedFile} height={320} compact />}
           </div>
 
           {/* Mismatch list: every line that does not agree with the MBL, HBL and container records */}
@@ -881,6 +1065,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
               <table className="w-full text-left text-xs">
                 <thead className="bg-[#0A1628] text-[#A8A299] border-b border-[#1C2D4A] font-semibold text-[11px]">
                   <tr>
+                    <th className="p-3">Item / Sub-line</th>
                     <th className="p-3">HBL Number</th>
                     <th className="p-3">Consignee &amp; IEC Status</th>
                     <th className="p-3">Container &amp; Seal</th>
@@ -891,8 +1076,23 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] text-[#F4EFE6]">
-                  {selectedIgm.consignments.map(c => (
-                    <tr key={c.id} className="hover:bg-[#16263F]/50 transition-colors">
+                  {selectedIgm.consignments.map((c, lineIdx) => {
+                    const no = igmLineNumbers(selectedIgm.consignments)[lineIdx];
+                    const pk = igmPackages(c);
+                    return (
+                    <React.Fragment key={c.id}>
+                    <tr className="hover:bg-[#16263F]/50 transition-colors">
+                      <td className="p-3 font-mono" data-igm-line-no>
+                        <span className="font-bold text-[#F4EFE6]">{no.item} / {no.subLine}</span>
+                        <button
+                          type="button"
+                          onClick={() => setOpenLineId(openLineId === c.id ? null : c.id)}
+                          className="block mt-1 text-[10px] text-sky-300 hover:underline font-sans"
+                          data-igm-line-edit
+                        >
+                          {openLineId === c.id ? 'Close particulars' : 'Line particulars'}
+                        </button>
+                      </td>
                       <td className="p-3 font-mono font-bold text-[#E88B2A]">
                         {c.hblNumber}
                         <span className="text-[10px] text-[#A8A299] block font-normal">MBL: {c.mblNumber}</span>
@@ -996,7 +1196,68 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                         })()}
                       </td>
                     </tr>
-                  ))}
+                    {openLineId === c.id && (
+                      <tr className="bg-[#0A1628]" data-igm-particulars>
+                        <td colSpan={8} className="p-3">
+                          <div className="grid grid-cols-2 md:grid-cols-4 gap-2 text-[11px]">
+                            <label className="block">
+                              <span className="text-[#A8A299] block mb-0.5">Cargo movement</span>
+                              <select value={c.cargoMovement || ''} onChange={e => updateIgmConsignment(selectedIgm.id, c.id, { cargoMovement: e.target.value as any })} className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                                <option value="">Not set</option>
+                                {IGM_CARGO_MOVEMENT.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                              </select>
+                              <span className="text-[9px] text-amber-300/80">{IGM_CODES_NOTE}</span>
+                            </label>
+                            <label className="block">
+                              <span className="text-[#A8A299] block mb-0.5">Nature of cargo</span>
+                              <select value={c.natureOfCargo || ''} onChange={e => updateIgmConsignment(selectedIgm.id, c.id, { natureOfCargo: e.target.value })} className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]">
+                                <option value="">Not set</option>
+                                {IGM_NATURE_OF_CARGO.map(o => <option key={o} value={o}>{o}</option>)}
+                              </select>
+                            </label>
+                            {([
+                              ['itemType', 'Item type', c.itemType],
+                              ['finalDestination', 'Port of final destination', c.finalDestination],
+                              ['cfsCode', 'CFS / ICD code', c.cfsCode],
+                              ['packageKind', 'Kind of packages', pk.kind],
+                            ] as const).map(([field, label, val]) => (
+                              <label key={field} className="block">
+                                <span className="text-[#A8A299] block mb-0.5">{label}</span>
+                                <input
+                                  type="text"
+                                  defaultValue={val || ''}
+                                  onBlur={e => { if (e.target.value.trim() !== String(val || '')) updateIgmConsignment(selectedIgm.id, c.id, { [field]: e.target.value.trim() } as any); }}
+                                  className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]"
+                                />
+                              </label>
+                            ))}
+                            <label className="block">
+                              <span className="text-[#A8A299] block mb-0.5">Number of packages</span>
+                              <input
+                                type="number"
+                                min={0}
+                                defaultValue={pk.number || ''}
+                                onBlur={e => { const n = Number(e.target.value) || 0; if (n !== pk.number) updateIgmConsignment(selectedIgm.id, c.id, { packagesNumber: n || undefined }); }}
+                                className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]"
+                              />
+                            </label>
+                            <label className="block col-span-2 md:col-span-1">
+                              <span className="text-[#A8A299] block mb-0.5">Marks and numbers</span>
+                              <textarea
+                                rows={2}
+                                defaultValue={c.marks || ''}
+                                onBlur={e => { if (e.target.value.trim() !== (c.marks || '')) updateIgmConsignment(selectedIgm.id, c.id, { marks: e.target.value.trim() }); }}
+                                className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]"
+                              />
+                            </label>
+                          </div>
+                          <p className="text-[10px] text-[#6E6A64] mt-2">Saved as you leave each box. Printed on the IGM (DRAFT) and in the IGM CSV.</p>
+                        </td>
+                      </tr>
+                    )}
+                    </React.Fragment>
+                    );
+                  })}
                 </tbody>
               </table>
             </div>
@@ -1077,6 +1338,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
 
                       <td className="p-3.5 font-mono">
                         <span className="font-bold text-sky-400">{etaTextOf(record) || 'Not known yet'}</span>
+                        {inboundStateOf(record) === 'eta-passed' && <span className="text-[10px] text-amber-300 block font-sans" data-igm-eta-passed>{ETA_PASSED_LABEL}</span>}
                       </td>
 
                       <td className="p-3.5 font-mono">
@@ -1085,7 +1347,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
 
                       <td className="p-3.5 font-mono">
                         <span className="text-[#F4EFE6] font-semibold">{lineIgmShown(record.lineIgmNumber) || 'Not received'}</span>
-                        <span className="text-[10px] text-[#A8A299] block">Item: {record.itemNumber}</span>
+                        <span className="text-[10px] text-[#A8A299] block">{record.igmNumber ? `IGM ${record.igmNumber}` : `Item: ${record.itemNumber}`}</span>
                       </td>
 
                       <td className="p-3.5 text-center">

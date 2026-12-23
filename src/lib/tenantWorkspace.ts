@@ -75,6 +75,11 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_shipping_instructions', 'maps_srrs', 'maps_trucking_trips', 'maps_users_v1', 'maps_vendor_bills',
   'maps_vgm_declarations', 'maps_wa_optouts', 'maps_company_seal', 'maps_firm_logo', 'maps_firm_letterhead',
   'maps_firm_signature', 'maps_firm_details', 'maps_firm_identity',
+  // Fix 9: new synced collections
+  'maps_branch_offices_v1',
+  'maps_wa_templates_v1', 'maps_wa_rules_v1',
+  // Fix 9 D9: Cargo Manifest overrides per voyage
+  'maps_cargo_manifests_v1',
 ];
 
 /** Stamp saved next to the workspace data: which company this browser data belongs to. */

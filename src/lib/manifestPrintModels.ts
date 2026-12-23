@@ -8,6 +8,7 @@
  * Nothing is defaulted to a MAPS / demo value.
  */
 import { buildManifestNumber } from './manifestNumbering';
+import { igmLineNumbers, igmPackages } from './igmLine';
 import {
   bucketSailings,
   daysSinceSailed,
@@ -287,6 +288,8 @@ export interface EgmPrintModel {
   totals: { hbls: number; containers: number; teu: number; grossKg: number };
   missingLeo: number;
   allLeoCleared: boolean;
+  /** Fix 9 D8: every export job of the voyage is on the EGM and every line is complete */
+  fileReady: boolean;
   /** Box 11 / "SOLAS VGM Certified" may only be shown when this is true. */
   vgmAllAccepted: boolean;
   vgmMissing: string[];
@@ -359,6 +362,7 @@ export function buildEgmPrintModel(data: any, ctx: PrintCtx): EgmPrintModel {
     totals: { hbls: lines.length, containers: seen.size, teu, grossKg },
     missingLeo,
     allLeoCleared: lines.length > 0 && missingLeo === 0,
+    fileReady: d.fileReady === true,
     vgmAllAccepted: allVgm,
     vgmMissing: Array.isArray(d.vgmMissing) ? d.vgmMissing : [],
     isFiled,
@@ -400,6 +404,17 @@ export interface IgmPrintLine {
   cargoDescription: string;
   hsCode: string;
   matched: boolean;
+  /** Fix 9 C5: item 1, 2, 3 ... per MBL line; sub-line 1, 2 ... per HBL under it. */
+  item: number;
+  subLine: number;
+  cargoMovement: string;
+  natureOfCargo: string;
+  itemType: string;
+  finalDestination: string;
+  cfsCode: string;
+  packagesNumber: number;
+  packageKind: string;
+  marks: string;
 }
 
 export interface IgmPrintModel {
@@ -441,9 +456,21 @@ export function buildIgmPrintModel(data: any, ctx: PrintCtx): IgmPrintModel {
   const voyageNumber = parsed.voyage || (/^[A-Z0-9][A-Z0-9-]{0,11}$/i.test(rawVoyage) ? rawVoyage.toUpperCase() : '');
   const eta = str(d.eta) && str(d.eta).toUpperCase() !== 'TBD' ? normaliseEta(str(d.eta)) : parsed.eta;
   const rawLines: Array<any> = Array.isArray(d.lines) ? d.lines : [];
-  const lines: IgmPrintLine[] = rawLines.map(l => {
+  const numbers = igmLineNumbers(rawLines.map(l => ({ mblNumber: str(l.mblNumber), hblNumber: str(l.hblNumber) })));
+  const lines: IgmPrintLine[] = rawLines.map((l, idx) => {
     const iec = checkIec(l.consigneeIec);
+    const pk = igmPackages({ packageCount: str(l.packageCount), packagesNumber: l.packagesNumber, packageKind: l.packageKind });
     return {
+      item: numbers[idx].item,
+      subLine: numbers[idx].subLine,
+      cargoMovement: str(l.cargoMovement),
+      natureOfCargo: str(l.natureOfCargo),
+      itemType: str(l.itemType),
+      finalDestination: str(l.finalDestination),
+      cfsCode: str(l.cfsCode),
+      packagesNumber: pk.number,
+      packageKind: pk.kind,
+      marks: str(l.marks),
       lineIgmNumber: str(l.lineIgmNumber),
       mblNumber: str(l.mblNumber),
       hblNumber: str(l.hblNumber),
@@ -503,6 +530,18 @@ export function buildIgmPrintModel(data: any, ctx: PrintCtx): IgmPrintModel {
     filedAt: filing.state === 'line-igm-received' ? str(d.filedAt) : '',
     showDraft: !ctx.firm.manifestFormatsApproved || filing.state === 'draft',
   };
+}
+
+/** Fix 9 C5: the IGM lines as CSV rows (header first). Blank stays blank; a DRAFT IGM says so in the first row. */
+export function igmCsvRows(m: IgmPrintModel): string[][] {
+  const head = ['IGM no.', 'Vessel', 'Voyage', 'ETA', 'Item no.', 'Sub-line no.', 'Line IGM no.', 'MBL no.', 'HBL no.', 'Shipper', 'Consignee', 'Consignee IEC',
+    'Container no.', 'Seal no.', 'Size / type', 'No. of packages', 'Kind of packages', 'Gross weight (kg)', 'Cargo description', 'HS code',
+    'Cargo movement', 'Nature of cargo', 'Item type', 'Port of final destination', 'CFS / ICD code', 'Marks and numbers'];
+  const rows = m.lines.map(l => [m.igmNumber, m.vesselName, m.voyageNumber, m.eta, String(l.item), String(l.subLine), l.lineIgmNumber, l.mblNumber, l.hblNumber,
+    l.shipperName, l.consigneeName, l.consigneeIec, l.containerNumber, l.sealNumber, l.sizeType, l.packagesNumber ? String(l.packagesNumber) : '', l.packageKind,
+    l.grossWeightKg ? String(l.grossWeightKg) : '', l.cargoDescription, l.hsCode, l.cargoMovement, l.natureOfCargo, l.itemType, l.finalDestination, l.cfsCode, l.marks]);
+  const note = m.showDraft ? [['DRAFT - check with your customs broker before filing. Cargo movement codes: check with your customs broker.']] : [['Cargo movement codes: check with your customs broker.']];
+  return [...note, head, ...rows];
 }
 
 /** "19-DEC-2026" / "19/12/2026" -> "19-Dec-2026"; anything unparseable is returned as given. */

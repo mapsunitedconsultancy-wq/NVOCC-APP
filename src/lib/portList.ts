@@ -107,7 +107,8 @@ export function searchPorts(query: string, ports: PortEntry[] = getAllPorts(), o
     else if (name.includes(q)) score = 60;
     else if (aka && (aka.split(' ').some(w => w.startsWith(q)) || aka.includes(q))) score = 55;
     else if (norm(p.country).startsWith(q) || norm(p.region).includes(q)) score = 30;
-    if (score >= 0) scored.push({ p, score });
+    // Fix 9 C2: the company's own ports (Settings > Ports) come first among equal matches.
+    if (score >= 0) scored.push({ p, score: p.custom ? score + 15 : score });
   }
   return scored
     .sort((a, b) => b.score - a.score || (a.p.countryCode === 'IN' ? 0 : 1) - (b.p.countryCode === 'IN' ? 0 : 1) || a.p.name.localeCompare(b.p.name))

@@ -1,6 +1,13 @@
+import { amendedPrintMark } from '../../lib/hblAmend';
+import { SAC_MISSING } from '../../lib/sacCode';
+import { basisText } from '../../lib/chargeBasis';
+import { ReceiptPrint } from './prints/ReceiptPrint';
+import { buildReceiptPrintModel } from '../../lib/invoicePayments';
+import { LrPrint } from './prints/LrPrint';
+import { buildLrPrintModel } from '../../lib/truckingTrips';
 import { DocWatermark } from './prints/ManifestParts';
 import { cleanPackagesText } from '../../lib/packageKind';
-import { buildDoPrintView, containerSummary } from '../../lib/doForm';
+import { doMblNumber, buildDoPrintView, containerSummary } from '../../lib/doForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import { isImportJob } from '../../lib/importRoute';
@@ -26,12 +33,12 @@ import { formatPortLabel } from '../../lib/manifestPorts';
 import { VgmPrint } from './prints/VgmPrint';
 import { EgmPrint } from './prints/EgmPrint';
 import { IgmPrint } from './prints/IgmPrint';
-import { buildEgmPrintModel, buildIgmPrintModel, buildVgmPrintModel, companyDisplayName, type PrintCtx } from '../../lib/manifestPrintModels';
+import { buildEgmPrintModel, buildIgmPrintModel, buildVgmPrintModel, companyDisplayName, headerBand, type PrintCtx } from '../../lib/manifestPrintModels';
 import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../lib/manifestDocs';
 import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine } from '../../lib/invoicePrintView';
+import { invoiceDocHeading, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine } from '../../lib/invoicePrintView';
 import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { quoteSigner } from '../../lib/quoteSigner';
 import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
@@ -45,7 +52,7 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers, invoices: allInvoices } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -640,6 +647,7 @@ export const PrintModal: React.FC = () => {
     }
 
     const timer = setTimeout(async () => {
+      if (isCancelled) return;
       const targetEl = (
         type === 'DO' ? document.getElementById('delivery-order-doc') :
         type === 'ARRIVAL_NOTICE' ? document.getElementById('arrival-notice-doc') :
@@ -659,8 +667,10 @@ export const PrintModal: React.FC = () => {
           if (showsPageImages) setPdfPages([...manifestPagesRef.current]);
         }
       } catch (err) {
+        // Fix 9 E11: a build stopped because the preview was closed (or the page changed) is not an error
+        if (isCancelled || !targetEl.isConnected) return;
         console.error('Auto preview PDF generation failed:', err);
-        if (!isCancelled) setPreviewFailed(true);
+        setPreviewFailed(true);
       } finally {
         if (!isCancelled) {
           setIsGeneratingPreview(false);
@@ -778,6 +788,9 @@ export const PrintModal: React.FC = () => {
       type === 'COVER_NOTE' ? (data.policyNumber || data.id || 'COVER_NOTE') :
       type === 'CREDIT_NOTE' ? (data.creditNoteNumber || 'CREDIT_NOTE') :
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
+      type === 'LR' ? (data.lrNumber || data.tripNumber || 'LR') :
+      type === 'RECEIPT' ? (data.payment?.receiptNo || 'Receipt') :
+      type === 'STATEMENT' && data?.kind === 'customer' ? `Statement-${data.statement?.party?.name || 'Customer'}` :
       'Document'
     ).replace(/[^a-zA-Z0-9_-]/g, '_');
 
@@ -830,6 +843,7 @@ export const PrintModal: React.FC = () => {
 
   const getWatermarkText = () => {
     if (type === 'HBL') {
+      if (data.status === 'Cancelled') return 'CANCELLED';
       if (data.status === 'Draft' || !data.status) return 'DRAFT - NOT NEGOTIABLE';
       if (selectedCopy === 'COPY NON-NEGOTIABLE') return 'NON-NEGOTIABLE COPY';
       if (selectedCopy === 'TELEX RELEASED') return 'SURRENDERED / TELEX RELEASE';
@@ -855,6 +869,8 @@ export const PrintModal: React.FC = () => {
     if (type === 'COVER_NOTE') return 'MARINE INSURANCE COVER NOTE';
     if (type === 'CREDIT_NOTE') return 'GST CREDIT NOTE';
     if (type === 'DEBIT_NOTE') return 'GST DEBIT NOTE';
+    if (type === 'LR') return 'LORRY RECEIPT';
+    if (type === 'RECEIPT') return 'PAYMENT RECEIPT';
     return 'ORIGINAL';
   };
 
@@ -933,6 +949,8 @@ export const PrintModal: React.FC = () => {
                type === 'COVER_NOTE' ? 'MARINE INSURANCE' :
                type === 'CREDIT_NOTE' ? 'CREDIT NOTE' :
                type === 'DEBIT_NOTE' ? 'DEBIT NOTE' :
+               type === 'LR' ? 'LORRY RECEIPT' :
+               type === 'RECEIPT' ? 'PAYMENT RECEIPT' :
                type} Document Suite
             </span>
             <div>
@@ -950,6 +968,9 @@ export const PrintModal: React.FC = () => {
                  type === 'COVER_NOTE' ? `Marine Policy ${data.policyNumber || fallbackDocNo('MCI')}` :
                  type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || fallbackDocNo('CN')}` :
                  type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || fallbackDocNo('DN')}` :
+                 type === 'LR' ? `LR ${data.lrNumber || '—'} · ${data.containerNumber || ''}` :
+                 type === 'RECEIPT' ? `Receipt ${data.payment?.receiptNo || '—'} · ${data.invoice?.invoiceNumber || ''}` :
+                 type === 'STATEMENT' && data?.kind === 'customer' ? `Statement · ${data.statement?.party?.name || ''}` :
                  'Document'}
               </span>
               <span className="text-[10px] text-[#A8A299]">
@@ -1009,6 +1030,8 @@ export const PrintModal: React.FC = () => {
                      type === 'COVER_NOTE' ? 'Download Cover Note (PDF)' :
                      type === 'CREDIT_NOTE' ? 'Download Credit Note (PDF)' :
                      type === 'DEBIT_NOTE' ? 'Download Debit Note (PDF)' :
+                     type === 'LR' ? 'Download LR (PDF)' :
+                     type === 'RECEIPT' ? 'Download Receipt (PDF)' :
                      'Download PDF'}
                   </span>
                 </>
@@ -1499,6 +1522,17 @@ export const PrintModal: React.FC = () => {
                       id="hbl-page-1"
                       className="relative z-10 bg-white text-black font-sans text-[8px] leading-tight select-text w-full p-2"
                     >
+                      {/* Fix 9 C14: a cancelled HBL prints CANCELLED; an amended one prints AMENDED - Rev n with the date */}
+                      {data.status === 'Cancelled' && (
+                        <div className="mb-1.5 p-1.5 border-4 border-rose-600 text-rose-700 text-center font-black tracking-[0.3em] text-base" data-hbl-print-cancelled>
+                          CANCELLED{data.cancelReason ? <span className="block text-[9px] tracking-normal font-bold">Reason: {data.cancelReason}{data.cancelledAt ? ` · ${formatDateStandard(data.cancelledAt)}` : ''}</span> : null}
+                        </div>
+                      )}
+                      {amendedPrintMark(data, (iso: string) => formatDateStandard(iso)) && (
+                        <div className="mb-1.5 p-1 border-2 border-amber-600 text-amber-800 text-center font-black tracking-widest text-[10px]" data-hbl-print-amended>
+                          {amendedPrintMark(data, (iso: string) => formatDateStandard(iso))}
+                        </div>
+                      )}
                       {/* Document Title Header with Dynamic Firm Letterhead / Logo */}
                       {effectiveLetterheadUrl && (
                         <div className="mb-1.5 border-b border-black pb-1 flex justify-center bg-white">
@@ -2147,6 +2181,10 @@ export const PrintModal: React.FC = () => {
                           <span className="w-[145px] shrink-0 text-black">BL Number:</span>
                           <span className="font-bold text-black uppercase">{data.blNumber}</span>
                         </div>
+                        <div className="flex items-baseline" data-do-mbl>
+                          <span className="w-[145px] shrink-0 text-black">MBL No.:</span>
+                          <span className="font-bold text-black uppercase">{doMblNumber(data, shipments as any[], mbls as any[])}</span>
+                        </div>
                         <div className="flex items-baseline">
                           <span className="w-[145px] shrink-0 text-black">Cargo Description:</span>
                           <span className="font-bold text-black uppercase">{data.cargoDescription}</span>
@@ -2366,8 +2404,17 @@ export const PrintModal: React.FC = () => {
               const mblPod = (mblRoute.isImport ? mblRoute.podName : data.pod) || '—';
               const mblTotalKg = Number(data.totalWeightKg) > 0 ? Number(data.totalWeightKg) : 0;
               const mblParty = mblParties(data, mblJob, firmDetails, parties as any[]);
+              // Fix 9 C4: typed consignee address and notify party print; a cancelled MBL carries a CANCELLED mark
+              const mblConsigneeAddress = String(data.consigneeAddress || '').trim() || mblParty.consignee.address;
+              const mblNotifyName = String(data.notifyParty || '').trim();
+              const mblNotifyAddress = String(data.notifyAddress || '').trim();
               return (
               <div className="relative z-10">
+                {data.status === 'Cancelled' && (
+                  <div className="mb-2 p-2 border-4 border-rose-600 text-rose-700 text-center font-black tracking-[0.3em] text-lg" data-mbl-print-cancelled>
+                    CANCELLED{data.cancelReason ? <span className="block text-[10px] tracking-normal font-bold">Reason: {data.cancelReason}{data.cancelledAt ? ` · ${formatDateStandard(data.cancelledAt)}` : ''}</span> : null}
+                  </div>
+                )}
                 {/* Internal Carrier MBL Record Summary Header (MBL3: Not carrier-issued B/L) */}
                 <div className="border-2 border-zinc-900 pb-3 mb-0 bg-zinc-900 text-white p-4 rounded-t-sm flex justify-between items-center">
                   <div>
@@ -2416,11 +2463,17 @@ export const PrintModal: React.FC = () => {
                       {mblParty.consignee.name || '—'}
                     </p>
                     <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">
-                      {mblParty.consignee.address}
+                      {mblConsigneeAddress}
                       {mblParty.consignee.gstin ? <><br />GSTIN: {mblParty.consignee.gstin}</> : null}
                       {data.uploadedCopyName ? <><br />Attached Carrier PDF: {data.uploadedCopyName}</> : null}
                     </p>
                   </div>
+                </div>
+
+                <div className="border-x-2 border-b-2 border-zinc-900 p-3 text-xs" data-mbl-print-notify>
+                  <span className="text-[8.5px] font-bold text-zinc-500 uppercase tracking-wider block mb-1">Notify Party:</span>
+                  <p className="font-bold text-zinc-950 text-[11px] uppercase">{mblNotifyName || '—'}</p>
+                  {mblNotifyAddress && <p className="text-zinc-600 text-[10px] whitespace-pre-line mt-0.5">{mblNotifyAddress}</p>}
                 </div>
 
                 {/* Routing & Vessel Row */}
@@ -2577,6 +2630,8 @@ export const PrintModal: React.FC = () => {
               const items: any[] = Array.isArray(data.lineItems) ? data.lineItems : [];
               const fxRate = Number(data.exchangeRate || DEFAULT_SYSTEM_ROE);
               const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
+              // Fix 9 (A6): Credit Note / Debit Note print their own title and the invoice they are against
+              const docHead = invoiceDocHeading(data, (allInvoices || []) as any[], d => formatDateStandard(d));
               const dueDateLabel = data.dueDate ? formatDateStandard(data.dueDate) : '—';
               const fxRefDateLabel = data.exchangeRateRefDate ? formatDateStandard(data.exchangeRateRefDate) : invDateLabel;
 
@@ -2727,7 +2782,7 @@ export const PrintModal: React.FC = () => {
 
                     <div className="text-right min-w-[235px]">
                       <h2 className="text-[27px] font-serif font-normal text-[#111111] leading-none tracking-tight">
-                        Tax Invoice
+                        {docHead.title}
                       </h2>
                       <p className="text-[9px] font-bold tracking-[0.24em] text-[#C2640A] uppercase mt-1.5">
                         {copyTitle}
@@ -2735,13 +2790,19 @@ export const PrintModal: React.FC = () => {
 
                       <div className="mt-3.5 text-[9.5px] space-y-1">
                         <div className="flex justify-between gap-5">
-                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">INVOICE NO</span>
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">{docHead.numberLabel}</span>
                           <span className="font-mono font-bold text-[#C2640A]">{data.invoiceNumber}</span>
                         </div>
                         <div className="flex justify-between gap-5">
-                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">INVOICE DATE</span>
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">{docHead.dateLabel}</span>
                           <span className="font-mono font-semibold text-[#111111]">{invDateLabel}</span>
                         </div>
+                        {docHead.againstLine && (
+                          <div className="text-[9px] font-semibold text-[#111111] text-right" data-doc-against>{docHead.againstLine}</div>
+                        )}
+                        {docHead.reason && (
+                          <div className="text-[9px] text-[#52525B] text-right">Reason: {docHead.reason}</div>
+                        )}
                         <div className="flex justify-between gap-5">
                           <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">DUE DATE</span>
                           <span className="font-mono font-semibold text-[#111111]">{dueDateLabel}</span>
@@ -2916,7 +2977,7 @@ export const PrintModal: React.FC = () => {
                                 )}
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
-                                {item.hsnSacCode || '—'}
+                                {String(item.hsnSacCode || '').trim() || SAC_MISSING}
                                 <div className="text-[7.5px] font-normal text-[#71717A]" data-line-gst>GST {lineGstPercent(item)}%</div>
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
@@ -3230,7 +3291,7 @@ export const PrintModal: React.FC = () => {
                   </div>
                   {data.isHazardous && (
                     <div className="w-full pt-1 border-t border-rose-200 text-rose-800 font-semibold text-[10px]">
-                      HAZMAT / IMDG CARGO: {data.unNumber || 'UN'} &bull; {data.dgClass || 'Class'} &bull; PG {data.packingGroup || 'II'} &bull; Flash Point: {data.flashPoint || 'N/A'} {data.properShippingName ? `· PSN: ${data.properShippingName}` : ''}
+                      HAZMAT / IMDG CARGO: {data.unNumber || 'UN'} &bull; {data.dgClass || 'Class'} {data.packingGroup ? <> &bull; PG {data.packingGroup}</> : null} &bull; Flash Point: {data.flashPoint || 'N/A'} {data.properShippingName ? `· PSN: ${data.properShippingName}` : ''}
                     </div>
                   )}
                 </div>
@@ -3256,7 +3317,7 @@ export const PrintModal: React.FC = () => {
                           <tr key={line.id || idx} className="bg-white">
                             <td className="p-1.5 font-bold text-zinc-900">{line.code}</td>
                             <td className="p-1.5 font-sans text-zinc-800">{line.description}</td>
-                            <td className="p-1.5 font-sans text-zinc-600">{line.basis}</td>
+                            <td className="p-1.5 font-sans text-zinc-600" data-quote-basis>{basisText(line.basis, line.qty, line.currency, line.rate)}</td>
                             <td className="p-1.5 text-right">{line.qty}</td>
                             <td className="p-1.5 text-center font-bold">{line.currency}</td>
                             <td className="p-1.5 text-right">{Number(line.rate || 0).toLocaleString('en-IN')}</td>
@@ -3433,7 +3494,82 @@ export const PrintModal: React.FC = () => {
             {/* ══════════════════════════════════════════════════════════════════════════
                6. AGENT STATEMENT
                ══════════════════════════════════════════════════════════════════════════ */}
-            {type === 'STATEMENT' && (
+            {/* Fix 9 C12: customer statement of account, same STATEMENT OF ACCOUNT layout */}
+            {type === 'STATEMENT' && data?.kind === 'customer' && data.statement && ((st: any) => (
+              <div data-doc="customer-statement">
+                <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
+                  <div>
+                    <h1 className="font-bold text-base uppercase text-zinc-900">{firmDetails.legalName || firmDetails.tradeName}</h1>
+                    <p className="text-zinc-600 text-[10px]">{[firmDetails.registeredAddress, firmDetails.gstin ? `GSTIN ${firmDetails.gstin}` : ''].filter(Boolean).join(' · ')}</p>
+                  </div>
+                  <div className="text-right">
+                    <h2 className="text-lg font-serif font-black uppercase text-zinc-950">STATEMENT OF ACCOUNT</h2>
+                    <p className="text-[10px] font-mono text-zinc-600">Statement Date: {formatDateStandard(getSystemDate())}</p>
+                    <p className="text-[10px] font-mono text-zinc-600">Period: {data.periodLabel || '—'}</p>
+                  </div>
+                </div>
+                <div className="bg-zinc-100 p-3 rounded mb-3 text-[11px]">
+                  <strong>Customer:</strong> {st.party?.name || '—'}<br />
+                  <span className="text-zinc-600">Opening balance: ₹{Number(st.opening || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Closing balance: ₹{Number(st.closing || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </div>
+                <table className="w-full border border-zinc-300 text-[10px] text-left">
+                  <thead className="bg-zinc-200 font-bold border-b border-zinc-300">
+                    <tr>
+                      <th className="p-1.5">Date</th>
+                      <th className="p-1.5">Type</th>
+                      <th className="p-1.5">Ref</th>
+                      <th className="p-1.5">Details</th>
+                      <th className="p-1.5 text-right">Debit (INR)</th>
+                      <th className="p-1.5 text-right">Credit (INR)</th>
+                      <th className="p-1.5 text-right">Balance (INR)</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-zinc-200 font-mono">
+                    <tr><td className="p-1.5 font-sans" colSpan={6}>Opening balance</td><td className="p-1.5 text-right font-bold">{Number(st.opening || 0).toFixed(2)}</td></tr>
+                    {(st.rows || []).map((r: any, i: number) => (
+                      <tr key={i}>
+                        <td className="p-1.5 font-sans">{r.date}</td>
+                        <td className="p-1.5 font-sans">{r.kind}</td>
+                        <td className="p-1.5">{r.ref}</td>
+                        <td className="p-1.5 font-sans">{r.detail || '—'}</td>
+                        <td className="p-1.5 text-right text-rose-700">{r.debit ? Number(r.debit).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-right text-emerald-700">{r.credit ? Number(r.credit).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-right font-bold">{Number(r.balance).toFixed(2)}</td>
+                      </tr>
+                    ))}
+                    {(st.rows || []).length === 0 && (
+                      <tr><td colSpan={7} className="p-3 text-center font-sans text-zinc-500">No invoice, credit note or receipt in this period.</td></tr>
+                    )}
+                    <tr className="bg-zinc-100 font-bold">
+                      <td className="p-1.5 font-sans" colSpan={4}>Closing balance</td>
+                      <td className="p-1.5 text-right">{Number(st.totalDebit || 0).toFixed(2)}</td>
+                      <td className="p-1.5 text-right">{Number(st.totalCredit || 0).toFixed(2)}</td>
+                      <td className="p-1.5 text-right">{Number(st.closing || 0).toFixed(2)}</td>
+                    </tr>
+                  </tbody>
+                </table>
+                <table className="w-full border border-zinc-300 text-[10px] text-left mt-3">
+                  <thead className="bg-zinc-200 font-bold"><tr><th className="p-1.5">Ageing (open today)</th><th className="p-1.5 text-right">0-30 days</th><th className="p-1.5 text-right">31-60 days</th><th className="p-1.5 text-right">61-90 days</th><th className="p-1.5 text-right">90+ days</th><th className="p-1.5 text-right">Total open</th></tr></thead>
+                  <tbody className="font-mono"><tr>
+                    <td className="p-1.5 font-sans">Days past due date</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b0_30 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b31_60 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b61_90 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{Number(st.ageing?.b90 || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right font-bold">{Number(st.ageing?.total || 0).toFixed(2)}</td>
+                  </tr></tbody>
+                </table>
+                <div className="mt-3 p-2 border border-zinc-300 rounded text-[10px]" data-statement-bank>
+                  <strong>Pay to:</strong>{' '}
+                  {data.bank && (data.bank.accountNumber || data.bank.upiId)
+                    ? [data.bank.bankName, data.bank.accountName ? `A/c ${data.bank.accountName}` : '', data.bank.accountNumber ? `No. ${data.bank.accountNumber}` : '', data.bank.ifsc ? `IFSC ${data.bank.ifsc}` : '', data.bank.upiId ? `UPI ${data.bank.upiId}` : ''].filter(Boolean).join(' · ')
+                    : 'Bank details not set (Settings > Bank Accounts)'}
+                </div>
+                <p className="text-[9px] text-zinc-500 mt-2">Receipts include TDS deducted by you.</p>
+              </div>
+            ))(data.statement)}
+
+            {type === 'STATEMENT' && data?.kind !== 'customer' && (
               <div>
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
                   <div>
@@ -3455,24 +3591,26 @@ export const PrintModal: React.FC = () => {
                       <th className="p-1.5">Date</th>
                       <th className="p-1.5">Description</th>
                       <th className="p-1.5">HBL / Ref</th>
-                      <th className="p-1.5 text-right">Debit ({data.currency})</th>
-                      <th className="p-1.5 text-right">Credit ({data.currency})</th>
+                      <th className="p-1.5 text-right">Debit (owed) ({data.currency})</th>
+                      <th className="p-1.5 text-right">Credit (received) ({data.currency})</th>
+                      <th className="p-1.5 text-right">Balance</th>
                       <th className="p-1.5 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 font-mono">
-                    {(Array.isArray(data.transactions) ? data.transactions : []).map((tx: any) => (
+                    {(Array.isArray(data.transactions) ? data.transactions : []).map((tx: any, txI: number) => (
                       <tr key={tx.id}>
                         <td className="p-1.5 font-sans">{tx.date || '—'}</td>
                         <td className="p-1.5 font-sans">{tx.description || '—'}</td>
                         <td className="p-1.5">{tx.hblNo || '—'}</td>
                         <td className="p-1.5 text-right font-bold text-rose-700">{tx.type === 'Debit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
                         <td className="p-1.5 text-right font-bold text-emerald-700">{tx.type === 'Credit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-right">{Array.isArray(data.runningBalances) && Number.isFinite(data.runningBalances[txI]) ? Number(data.runningBalances[txI]).toFixed(2) : '—'}</td>
                         <td className="p-1.5 text-center font-sans font-bold">{tx.status || '—'}</td>
                       </tr>
                     ))}
                     {(!Array.isArray(data.transactions) || data.transactions.length === 0) && (
-                      <tr><td colSpan={6} className="p-3 text-center font-sans text-zinc-500">No ledger entries for this agent yet.</td></tr>
+                      <tr><td colSpan={7} className="p-3 text-center font-sans text-zinc-500">No ledger entries for this agent yet.</td></tr>
                     )}
                   </tbody>
                 </table>
@@ -3850,7 +3988,7 @@ export const PrintModal: React.FC = () => {
                   })()}
                   <div className="border-b border-black px-4 py-2 bg-white uppercase text-[9px]">
                     FREE DAYS: <strong>{Number(data.grantedFreeDays) > 0 ? `${data.grantedFreeDays} DAYS` : '—'}</strong>
-                    {data.freeDaysExpiryDate && !/on\s+arrival/i.test(String(data.freeDaysExpiryDate)) ? <> &nbsp;·&nbsp; FREE TIME ENDS: <strong>{noticeDate(data.freeDaysExpiryDate)}</strong></> : null}
+                    {data.freeDaysExpiryDate && !/on\s+arrival/i.test(String(data.freeDaysExpiryDate)) ? <> &nbsp;·&nbsp; FREE TIME ENDS: <strong>{noticeDate(data.freeDaysExpiryDate)}</strong></> : Number(data.grantedFreeDays) > 0 ? <> &nbsp;·&nbsp; FREE TIME: <strong>FROM ARRIVAL DATE</strong></> : null}
                   </div>
                   {noticeBank && (noticeBank.accountNumber || noticeBank.upiId) && (
                     <div className="border-b border-black px-4 py-2 bg-white text-[9px] leading-[1.5]">
@@ -3920,6 +4058,22 @@ export const PrintModal: React.FC = () => {
                (exact VGM sum, ISO limits, filed/not-filed wording, own prefix, own logo)
                is testable and the same everywhere.
                ══════════════════════════════════════════════════════════════════════════ */}
+            {type === 'LR' && (
+              <LrPrint
+                m={buildLrPrintModel(data, data.job)}
+                header={headerBand(printCtx, 'TRANSPORT · LOGISTICS')}
+                firm={{ registeredAddress: firmDetails?.registeredAddress, gstin: firmDetails?.gstin }}
+              />
+            )}
+
+            {type === 'RECEIPT' && data?.invoice && data?.payment && (
+              <ReceiptPrint
+                m={buildReceiptPrintModel(data.invoice, data.payment, data.all || [])}
+                header={headerBand(printCtx, 'ACCOUNTS')}
+                firm={{ registeredAddress: firmDetails?.registeredAddress, gstin: firmDetails?.gstin }}
+              />
+            )}
+
             {type === 'VGM' && (
               <VgmPrint
                 m={buildVgmPrintModel(data, printCtx)}

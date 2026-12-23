@@ -1,4 +1,9 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { FilePreview } from '../../components/common/FilePreview';
+import { legacyFileRef, type FileRef } from '../../lib/fileStore';
+import { mblEditRule, mblHblCandidates } from '../../lib/mblActions';
+import { usePermission } from '../../utils/usePermission';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
@@ -16,10 +21,13 @@ import { findActiveContainerConflicts, checkCarrierVesselMatch, reconcileMblReco
 interface RecordMblModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Fix 9 C4: a saved MBL to edit (the same form, filled with its data). */
+  editMbl?: MBL | null;
 }
 
-export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose }) => {
-  const { addMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser, customPorts } = useApp();
+export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose, editMbl }) => {
+  const { addMBL, editMBL, mbls, hbls, shipments, firmDetails, showToast, currentUser, customPorts, parties } = useApp();
+  const perm = usePermission();
 
   const carriers = [
     { name: 'Mediterranean Shipping Company (MSC)', scac: 'MSCU', prefix: 'MEDU' },
@@ -69,6 +77,63 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
   const [selectedHbls, setSelectedHbls] = useState<string[]>([]);
   const [uploadedCopyName, setUploadedCopyName] = useState('');
   const [uploadedCopyUrl, setUploadedCopyUrl] = useState('');
+  // Fix 9 C4: new carrier MBL files go to Storage; consignee / notify with address; edit reason; HBL picker filter.
+  const [uploadedCopy, setUploadedCopy] = useState<FileRef | null>(null);
+  const [consigneeAddress, setConsigneeAddress] = useState('');
+  const [notifyName, setNotifyName] = useState('');
+  const [notifyAddress, setNotifyAddress] = useState('');
+  const [editReason, setEditReason] = useState('');
+  const [showAllHbls, setShowAllHbls] = useState(false);
+  const [draftId, setDraftId] = useState(() => `mbl-${Date.now()}`);
+  const isEdit = Boolean(editMbl);
+  const editRule = editMbl ? mblEditRule(editMbl) : null;
+
+  useEffect(() => {
+    if (!isOpen) return;
+    if (!editMbl) { setDraftId(`mbl-${Date.now()}`); return; }
+    const c = carriers.find(x => x.name === editMbl.carrierName || x.scac === editMbl.carrierScac);
+    if (c) setSelectedCarrier(c);
+    setMblNumber(editMbl.mblNumber || '');
+    setBookingRef(editMbl.carrierBookingRef || '');
+    setMblShipper(editMbl.shipperName || '');
+    setMblConsignee(editMbl.consigneeName || '');
+    setConsigneeAddress(editMbl.consigneeAddress || '');
+    setNotifyName(editMbl.notifyParty || '');
+    setNotifyAddress(editMbl.notifyAddress || '');
+    setLinkedShipmentId(editMbl.shipmentId || '');
+    setVesselVoyage(editMbl.vesselVoyage || '');
+    setPol(editMbl.pol || '');
+    setPod(editMbl.pod || '');
+    setEtd(editMbl.etd || '');
+    setEta(editMbl.eta || '');
+    setContainerInput((editMbl.containerNumbers || []).join(', '));
+    setTotalTeu(editMbl.totalTeu || 0); setTeuTouched(true);
+    setTotalWeightKg(editMbl.totalWeightKg || 0); setWeightTouched(true);
+    setFreightAmountUSD(editMbl.freightAmountUSD || 0);
+    setPaymentStatus(editMbl.paymentStatus || 'Paid');
+    setStatus(editMbl.status);
+    setSelectedHbls(editMbl.linkedHbls || []);
+    setUploadedCopyName(editMbl.uploadedCopyName || '');
+    setUploadedCopyUrl(editMbl.uploadedCopyUrl || '');
+    setUploadedCopy(editMbl.uploadedCopy || null);
+    setEditReason('');
+    setDraftId(editMbl.id);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, editMbl?.id]);
+
+  const hblChoices = useMemo(() => mblHblCandidates(hbls, mbls, {
+    vesselVoyage, pol, pod,
+    currentMblNumber: editMbl?.mblNumber || mblNumber,
+    direction: linkedShipmentId ? (isImportMblFor(linkedShipmentId) ? 'Import' : 'Export') : '',
+    jobDirection: h => {
+      const job = shipments.find(sh => sh.id === h.shipmentId);
+      return job ? (job.jobType === 'Import' || (job as any).direction === 'IMPORT' ? 'Import' : 'Export') : '';
+    },
+  }), [hbls, mbls, vesselVoyage, pol, pod, editMbl?.mblNumber, mblNumber, linkedShipmentId, shipments]);
+  function isImportMblFor(jobId: string) {
+    const j = shipments.find(sh => sh.id === jobId);
+    return Boolean(j && (j.jobType === 'Import' || (j as any).direction === 'IMPORT'));
+  }
 
   const linkedJob = shipments.find(sh => sh.id === linkedShipmentId);
   const isImportMbl = Boolean(linkedJob && (linkedJob.jobType === 'Import' || (linkedJob as any).direction === 'IMPORT'));
@@ -148,15 +213,11 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     }
   };
 
-  const handleUploadCarrierPdf = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    setUploadedCopyName(file.name);
-    const reader = new FileReader();
-    reader.onload = () => {
-      if (typeof reader.result === 'string') setUploadedCopyUrl(reader.result);
-    };
-    reader.readAsDataURL(file);
+  // Fix 9 C4: the carrier MBL file is stored in Storage (B1), never as base64 in the snapshot.
+  const handleCarrierFileUploaded = (ref: FileRef) => {
+    setUploadedCopy(ref);
+    setUploadedCopyName(ref.fileName);
+    setUploadedCopyUrl('');
   };
 
   const handleSubmit = (e: React.FormEvent) => {
@@ -174,7 +235,15 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
       return;
     }
-    const dupMbl = findDuplicateMbl(mbls, mblNumber);
+    if (isEdit && editRule && !editRule.allowed) {
+      showToast('error', 'MBL not edited', editRule.blockReason);
+      return;
+    }
+    if (isEdit && editRule?.needsReason && !editReason.trim()) {
+      showToast('error', 'Reason needed', `This MBL is ${editMbl!.status}: type why it is changed (shown in its history).`);
+      return;
+    }
+    const dupMbl = findDuplicateMbl(mbls, mblNumber, editMbl?.id);
     if (dupMbl) {
       showToast('error', `Duplicate MBL ${mblNumber.trim().toUpperCase()}`, duplicateMblMessage(mblNumber, dupMbl));
       return;
@@ -200,7 +269,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     // MBL2: Block duplicate containers across active open MBLs & open jobs
     const duplicateMsgs: string[] = [];
     for (const c of containers) {
-      const conflicts = findActiveContainerConflicts(c, mblNumber.trim().toUpperCase(), [], mbls);
+      const conflicts = findActiveContainerConflicts(c, (editMbl?.mblNumber || mblNumber).trim().toUpperCase(), [], mbls.filter(m => m.status !== 'Cancelled'));
       if (conflicts.mblConflicts.length > 0) {
         duplicateMsgs.push(conflicts.message);
       }
@@ -266,7 +335,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
     }
 
     const tempMbl: MBL = {
-      id: `mbl-${Date.now()}`,
+      id: editMbl?.id || draftId,
       mblNumber: mblNumber.trim().toUpperCase(),
       carrierName: selectedCarrier.name,
       carrierScac: selectedCarrier.scac,
@@ -288,11 +357,21 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
       reconciled: false,
       uploadedCopyName: uploadedCopyName || undefined,
       uploadedCopyUrl: uploadedCopyUrl || undefined,
+      uploadedCopy: uploadedCopy || undefined,
+      consigneeAddress: consigneeAddress.trim() || undefined,
+      notifyParty: notifyName.trim().toUpperCase() || undefined,
+      notifyAddress: notifyAddress.trim() || undefined,
       shipperName: (mblShipper.trim() || (isImportMbl ? '' : (firmDetails?.legalName || firmDetails?.tradeName || ''))).toUpperCase(),
       consigneeName: (mblConsignee.trim() || (isImportMbl ? (firmDetails?.legalName || firmDetails?.tradeName || '') : '')).toUpperCase(),
-      dateOfIssue: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
-      placeOfIssue: firmDetails?.city || pol.trim()
+      dateOfIssue: editMbl?.dateOfIssue || formatDateStandard(getSystemDate()).replace(/-/g, ' '),
+      placeOfIssue: editMbl?.placeOfIssue || firmDetails?.city || pol.trim()
     };
+    if (isEdit && editMbl) {
+      // Fix 9 C4: an edit goes through editMBL (role check, reason after Issued, history old -> new).
+      const { id: _id, reconciled: _r, ...updates } = tempMbl;
+      if (editMBL(editMbl.id, updates, editReason)) onClose();
+      return;
+    }
     const reconCheck = reconcileMblRecord(tempMbl, hbls, mbls);
     const newMbl: MBL = { ...tempMbl, reconciled: reconCheck.isReconciled };
 
@@ -320,7 +399,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
             </div>
             <div>
               <h2 className="text-base font-bold text-[#F4EFE6]">
-                Record Carrier Master Bill of Lading (MBL)
+                {isEdit ? `Edit MBL ${editMbl?.mblNumber}` : 'Record Carrier Master Bill of Lading (MBL)'}
               </h2>
               <p className="text-[11px] text-[#A8A299]">
                 Ingest carrier contract bill of lading, booking reference, and container manifest
@@ -420,6 +499,43 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
               <label className="block text-[#A8A299] mb-1 font-semibold">{isImportMbl ? 'Consignee (your company)' : 'Consignee (destination agent)'}</label>
               <input type="text" value={mblConsignee || (isImportMbl ? (firmDetails?.legalName || '') : '')} onChange={e => setMblConsignee(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6] uppercase" />
               {!isImportMbl && !mblConsignee.trim() && <p className="text-amber-300 text-[10px] mt-1">{linkedShipmentId ? 'This job has no destination agent. The consignee stays blank until you enter one.' : 'Enter the destination agent, or link a booking that has one.'}</p>}
+              <textarea rows={2} value={consigneeAddress} onChange={e => setConsigneeAddress(e.target.value)} placeholder="Consignee address" className="mt-1.5 w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" data-mbl-consignee-address />
+              <select
+                value=""
+                onChange={e => {
+                  const p = parties.find(x => x.id === e.target.value);
+                  if (p) { setMblConsignee(p.name.toUpperCase()); setConsigneeAddress([p.address, p.city, p.country].filter(Boolean).join(', ')); }
+                }}
+                className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-1.5 text-[11px] text-[#A8A299]"
+                aria-label="Pick consignee from Party Master"
+              >
+                <option value="">Pick from Party Master…</option>
+                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => <option key={p.id} value={p.id}>{p.name} ({p.type})</option>)}
+              </select>
+            </div>
+          </div>
+
+          {/* Fix 9 C4: notify party (name + address), printed on the MBL */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3" data-mbl-notify>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Notify party</label>
+              <input type="text" value={notifyName} onChange={e => setNotifyName(e.target.value)} placeholder="e.g. SAME AS CONSIGNEE" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6] uppercase" />
+              <select
+                value=""
+                onChange={e => {
+                  const p = parties.find(x => x.id === e.target.value);
+                  if (p) { setNotifyName(p.name.toUpperCase()); setNotifyAddress([p.address, p.city, p.country].filter(Boolean).join(', ')); }
+                }}
+                className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-1.5 text-[11px] text-[#A8A299]"
+                aria-label="Pick notify party from Party Master"
+              >
+                <option value="">Pick from Party Master…</option>
+                {parties.filter(p => !p.deleted_at && !p.isSelf).map(p => <option key={p.id} value={p.id}>{p.name} ({p.type})</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Notify party address</label>
+              <textarea rows={3} value={notifyAddress} onChange={e => setNotifyAddress(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
             </div>
           </div>
 
@@ -557,8 +673,18 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
             <label className="block text-[#A8A299] mb-1.5 font-semibold">
               Select Linked House Bills of Lading (HBLs) to Consolidate:
             </label>
-            <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-[#16263F] rounded-lg border border-[#26395A]">
-              {hbls.map((h, idx) => {
+            <div className="flex items-center justify-between mb-1 text-[10px] text-[#A8A299]">
+              <span>Showing HBLs of the same vessel / voyage, POL, POD and direction, not on another MBL.</span>
+              <label className="flex items-center gap-1 cursor-pointer">
+                <input type="checkbox" checked={showAllHbls} onChange={e => setShowAllHbls(e.target.checked)} data-mbl-show-all />
+                Show all
+              </label>
+            </div>
+            <div className="grid grid-cols-2 gap-2 max-h-36 overflow-y-auto p-2 bg-[#16263F] rounded-lg border border-[#26395A]" data-mbl-hbl-picker>
+              {hblChoices.filter(c => c.fits || showAllHbls || selectedHbls.includes(c.hbl.hblNumber)).length === 0 && (
+                <p className="col-span-2 text-[11px] text-[#6E6A64]">No HBL fits this MBL yet. Tick "Show all" to see the others and why they don't fit.</p>
+              )}
+              {hblChoices.filter(c => c.fits || showAllHbls || selectedHbls.includes(c.hbl.hblNumber)).map(({ hbl: h, fits, reasons }, idx) => {
                 const isSelected = selectedHbls.includes(h.hblNumber);
                 return (
                   <div
@@ -573,6 +699,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
                     <div>
                       <span className="font-mono font-bold block">{h.hblNumber}</span>
                       <span className="text-[10px] text-[#A8A299] block line-clamp-1">{h.shipperName}</span>
+                      {!fits && <span className="text-[10px] text-amber-300 block line-clamp-2" data-hbl-misfit>Doesn't fit: {reasons.join(', ')}</span>}
                     </div>
                     {isSelected && <Check className="w-4 h-4 text-[#E88B2A]" />}
                   </div>
@@ -581,20 +708,35 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
             </div>
           </div>
 
-          {/* Upload Carrier MBL Copy (MBL3) */}
-          <div className="bg-[#16263F] p-3 rounded-xl border border-[#26395A] flex items-center justify-between gap-3">
-            <div>
-              <span className="block text-[#F4EFE6] font-semibold">Attach Official Carrier MBL PDF / Scan (Optional)</span>
-              <span className="text-[10px] text-[#A8A299]">
-                {uploadedCopyName ? `Attached: ${uploadedCopyName}` : 'Attach original shipping line PDF for reconciliation'}
-              </span>
+          {/* Upload Carrier MBL Copy (MBL3) — Fix 9 C4: stored in Storage, opens in the preview */}
+          <div className="bg-[#16263F] p-3 rounded-xl border border-[#26395A] space-y-2" data-mbl-upload>
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <span className="block text-[#F4EFE6] font-semibold">Attach Official Carrier MBL PDF / Scan (Optional)</span>
+                <span className="text-[10px] text-[#A8A299]">
+                  {uploadedCopyName ? `Attached: ${uploadedCopyName}` : 'Attach original shipping line PDF for reconciliation'}
+                </span>
+              </div>
+              <FileUploadField
+                module="mbl"
+                recordId={editMbl?.id || draftId}
+                label={uploadedCopyName ? 'Change File' : 'Upload Copy'}
+                allowed={['pdf', 'png', 'jpg', 'jpeg', 'webp']}
+                onUploaded={ref => handleCarrierFileUploaded(ref)}
+              />
             </div>
-            <label className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#0F1D33] border border-[#26395A] hover:border-[#E88B2A] text-[#E88B2A] font-semibold cursor-pointer">
-              <Upload className="w-3.5 h-3.5" />
-              <span>{uploadedCopyName ? 'Change File' : 'Upload Copy'}</span>
-              <input type="file" accept=".pdf,image/*" onChange={handleUploadCarrierPdf} className="hidden" />
-            </label>
+            {(uploadedCopy || uploadedCopyUrl) && (
+              <FilePreview file={uploadedCopy || legacyFileRef(uploadedCopyUrl, uploadedCopyName || 'Carrier MBL')} height={240} compact />
+            )}
           </div>
+
+          {isEdit && editRule?.needsReason && (
+            <div className="p-3 rounded-xl border border-amber-700/60 bg-amber-950/40" data-mbl-edit-reason>
+              <label className="block text-amber-200 mb-1 font-semibold">Reason for the change * (this MBL is {editMbl?.status})</label>
+              <input type="text" value={editReason} onChange={e => setEditReason(e.target.value)} placeholder="e.g. Carrier corrected the weight on the final MBL" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2.5 text-[#F4EFE6]" />
+              <p className="text-[10px] text-[#A8A299] mt-1">Every changed field is listed in the MBL's history (old → new).</p>
+            </div>
+          )}
 
           {/* Footer Actions */}
           <div className="pt-4 border-t border-[#1C2D4A] flex items-center justify-end gap-2">
@@ -610,7 +752,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose 
               className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs transition-all shadow-md shadow-[#E88B2A]/20"
             >
               <Plus className="w-4 h-4 stroke-[3]" />
-              Save & Link Master B/L
+              {isEdit ? 'Save changes' : 'Save & Link Master B/L'}
             </button>
           </div>
         </form>

@@ -20,6 +20,8 @@ export function commStatusLabel(status?: string | null, connected: boolean = COM
 export function cleanCommBody(body?: string | null): string {
   return String(body ?? '')
     .replace(/\s*[(\[]?\s*Ref:?\s*[A-Z0-9]*-?TEST[-A-Z0-9_]*\s*[)\]]?/gi, '')
+    // Fix 9 E9: an old message saved with an empty reference "(Ref: )" shows without it
+    .replace(/\s*[(\[]\s*Ref:?\s*[)\]]/gi, '')
     .replace(/\s{2,}/g, ' ')
     .trim();
 }

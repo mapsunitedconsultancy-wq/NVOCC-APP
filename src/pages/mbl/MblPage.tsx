@@ -30,6 +30,10 @@ import {
 import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { buildTrackingUrl } from '../../lib/tenantPrintGate';
+import { isLiveMbl, mblCancelBlock, mblEditRule } from '../../lib/mblActions';
+import { usePermission } from '../../utils/usePermission';
+import { FilePreview } from '../../components/common/FilePreview';
+import { legacyFileRef } from '../../lib/fileStore';
 import { RecordMblModal } from './RecordMblModal';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { formatSystemTimestamp, formatDateStandard, getSystemDate } from '../../utils/systemClock';
@@ -40,7 +44,16 @@ import { reconciledBadgeText, summariseMblReconciliation } from '../../lib/mblRe
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 
 export const MblPage: React.FC = () => {
-  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView, addAuditLog } = useApp();
+  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView, addAuditLog, cancelMBL, deliveryOrders } = useApp();
+  const perm = usePermission();
+  // Fix 9 C4: edit and cancel a saved MBL
+  const [editingMbl, setEditingMbl] = useState<MBL | null>(null);
+  const [cancelAsk, setCancelAsk] = useState<MBL | null>(null);
+  const [cancelReason, setCancelReason] = useState('');
+  const editWhy = (m: MBL) => perm.why('mbl.edit') || mblEditRule(m).blockReason;
+  const cancelWhy = (m: MBL) => perm.why('mbl.cancel') || (m.status === 'Cancelled' ? 'Already cancelled' : mblCancelBlock(m, deliveryOrders));
+  // A cancelled MBL keeps its record but drops out of open counts and reconciliation.
+  const liveMbls = mbls.filter(isLiveMbl);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -60,12 +73,13 @@ export const MblPage: React.FC = () => {
   const mblReconMap = React.useMemo(() => {
     const map = new Map<string, ReturnType<typeof reconcileMblRecord>>();
     mbls.forEach(item => {
-      map.set(item.id, reconcileMblRecord(item, hbls, mbls));
+      // Fix 9 C14: a cancelled HBL is out of MBL reconciliation
+      map.set(item.id, reconcileMblRecord(item, hbls.filter(h => h.status !== 'Cancelled'), mbls));
     });
     return map;
   }, [mbls, hbls]);
 
-  const reconciledMblsCount = mbls.filter(m => mblReconMap.get(m.id)?.isReconciled).length;
+  const reconciledMblsCount = liveMbls.filter(m => mblReconMap.get(m.id)?.isReconciled).length;
 
   // Filtered MBL list
   const filteredMbls = mbls.filter(m => {
@@ -90,9 +104,9 @@ export const MblPage: React.FC = () => {
   });
 
   // KPI Metrics
-  const totalTeuCount = mbls.reduce((sum, m) => sum + (m.totalTeu || 0), 0);
-  const totalFreightCommitted = mbls.reduce((sum, m) => sum + (m.freightAmountUSD || 0), 0);
-  const originalsReceivedCount = mbls.filter(m => m.status === 'Originals Received' || m.status === 'Telex Released').length;
+  const totalTeuCount = liveMbls.reduce((sum, m) => sum + (m.totalTeu || 0), 0);
+  const totalFreightCommitted = liveMbls.reduce((sum, m) => sum + (m.freightAmountUSD || 0), 0);
+  const originalsReceivedCount = liveMbls.filter(m => m.status === 'Originals Received' || m.status === 'Telex Released').length;
 
   const getCarrierBadge = (carrierName: string) => {
     const c = carrierName.toLowerCase();
@@ -148,6 +162,8 @@ export const MblPage: React.FC = () => {
         return 'bg-blue-950 text-blue-300 border-blue-800';
       case 'Surrendered':
         return 'bg-amber-950 text-amber-300 border-amber-800';
+      case 'Cancelled':
+        return 'bg-rose-950 text-rose-300 border-rose-800';
       case 'Carrier Draft':
       default:
         return 'bg-zinc-800 text-zinc-300 border-zinc-700';
@@ -205,10 +221,36 @@ export const MblPage: React.FC = () => {
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusBadge(detailMbl.status)}`}>
                       {detailMbl.status}
                     </span>
+                    {detailMbl.status === 'Cancelled' && (
+                      <span className="px-2 py-0.5 rounded text-[11px] font-black tracking-widest border-2 border-rose-500 text-rose-400" data-mbl-cancelled-mark>CANCELLED</span>
+                    )}
                   </div>
+                  {detailMbl.status === 'Cancelled' && (
+                    <p className="text-[11px] text-rose-300 mt-1">Cancelled{detailMbl.cancelledAt ? ` on ${formatDateStandard(detailMbl.cancelledAt)}` : ''}{detailMbl.cancelledBy ? ` by ${detailMbl.cancelledBy}` : ''}. Reason: {detailMbl.cancelReason || '—'}</p>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setEditingMbl(detailMbl)}
+                    disabled={Boolean(editWhy(detailMbl))}
+                    title={editWhy(detailMbl) || 'Edit this MBL'}
+                    data-mbl-edit
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Edit
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => { setCancelReason(''); setCancelAsk(detailMbl); }}
+                    disabled={Boolean(cancelWhy(detailMbl))}
+                    title={cancelWhy(detailMbl) || 'Cancel this MBL (reason required)'}
+                    data-mbl-cancel
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-rose-950/50 hover:bg-rose-900/60 text-rose-300 border border-rose-800 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Cancel MBL
+                  </button>
                   <button
                     onClick={() => setReconcileMbl(detailMbl)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-[#F4EFE6] border border-[#26395A] font-semibold"
@@ -289,6 +331,32 @@ export const MblPage: React.FC = () => {
                   ))}
                 </div>
               </div>
+
+              {(detailMbl.uploadedCopy || detailMbl.uploadedCopyUrl) && (
+                <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-mbl-file>
+                  <span className="font-bold text-sm text-[#F4EFE6] block">Carrier MBL file</span>
+                  <FilePreview file={detailMbl.uploadedCopy || legacyFileRef(detailMbl.uploadedCopyUrl, detailMbl.uploadedCopyName || 'Carrier MBL')} height={360} />
+                </div>
+              )}
+
+              <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-mbl-history>
+                <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">History</span>
+                {(detailMbl.history || []).length === 0 ? (
+                  <p className="text-[11px] text-[#6E6A64]">No edits or cancellation recorded.</p>
+                ) : (
+                  <ul className="space-y-2 text-[11px]">
+                    {[...(detailMbl.history || [])].reverse().map((hEntry, i) => (
+                      <li key={i} className="p-2 rounded bg-[#16263F] border border-[#26395A]">
+                        <p className="text-[#F4EFE6] font-semibold">{hEntry.action} · {formatSystemTimestamp(hEntry.at)} · {hEntry.by}</p>
+                        <p className="text-[#A8A299]">Reason: {hEntry.reason || '—'}</p>
+                        <ul className="mt-1 space-y-0.5 font-mono text-[10px] text-zinc-300">
+                          {hEntry.changes.map((c, j) => <li key={j}>{c.field}: {c.from} → {c.to}</li>)}
+                        </ul>
+                      </li>
+                    ))}
+                  </ul>
+                )}
+              </div>
             </div>
           );
         })()
@@ -303,11 +371,11 @@ export const MblPage: React.FC = () => {
               Master Bill of Lading (MBL) Carrier Operations
             </h1>
             <span className={`px-2 py-0.5 rounded-full font-mono text-[10px] font-bold border hidden sm:inline-block ${
-              mbls.length > 0 && reconciledMblsCount === mbls.length
+              liveMbls.length > 0 && reconciledMblsCount === liveMbls.length
                 ? 'bg-emerald-950 text-emerald-400 border-emerald-800'
                 : 'bg-amber-950 text-amber-300 border-amber-700'
             }`}>
-              {reconciledBadgeText(reconciledMblsCount, mbls.length)}
+              {reconciledBadgeText(reconciledMblsCount, liveMbls.length)}
             </span>
           </div>
           <p className="text-xs text-[#A8A299] mt-0.5">
@@ -340,7 +408,7 @@ export const MblPage: React.FC = () => {
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 shadow-sm flex items-center justify-between">
           <div>
             <span className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block">Carrier MBLs</span>
-            <span className="text-xl font-bold font-mono text-[#F4EFE6]">{mbls.length} Contracts</span>
+            <span className="text-xl font-bold font-mono text-[#F4EFE6]">{liveMbls.length} Contracts</span>
           </div>
           <Ship className="w-5 h-5 text-[#E88B2A]" />
         </div>
@@ -410,6 +478,7 @@ export const MblPage: React.FC = () => {
             <option value="Originals Received">Originals Received</option>
             <option value="Surrendered">Surrendered</option>
             <option value="Telex Released">Telex Released</option>
+            <option value="Cancelled">Cancelled</option>
           </select>
 
           {/* View Toggle */}
@@ -920,6 +989,34 @@ export const MblPage: React.FC = () => {
           isOpen={isRecordModalOpen}
           onClose={() => setIsRecordModalOpen(false)}
         />
+      )}
+      {editingMbl && (
+        <RecordMblModal
+          isOpen={Boolean(editingMbl)}
+          editMbl={editingMbl}
+          onClose={() => setEditingMbl(null)}
+        />
+      )}
+      {cancelAsk && (
+        <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-4" data-mbl-cancel-dialog>
+          <div className="w-full max-w-md bg-[#0F1D33] border border-rose-800 rounded-xl p-5 space-y-3 text-xs">
+            <h3 className="text-sm font-bold text-rose-300">Cancel MBL {cancelAsk.mblNumber}?</h3>
+            <p className="text-[#A8A299]">The record is kept with a CANCELLED mark and leaves the open counts and reconciliation. This cannot be undone here.</p>
+            <label className="block text-[#A8A299] font-semibold">Reason *</label>
+            <input type="text" value={cancelReason} onChange={e => setCancelReason(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" autoFocus />
+            <div className="flex justify-end gap-2">
+              <button type="button" onClick={() => setCancelAsk(null)} className="px-3 py-1.5 rounded-lg text-[#A8A299] hover:text-[#F4EFE6]">Keep MBL</button>
+              <button
+                type="button"
+                disabled={!cancelReason.trim()}
+                onClick={() => { if (cancelMBL(cancelAsk.id, cancelReason)) setCancelAsk(null); }}
+                className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-500 text-white font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                Cancel MBL
+              </button>
+            </div>
+          </div>
+        </div>
       )}
 
       {/* C11: Director override as an in-app form (role checked, reason logged) */}

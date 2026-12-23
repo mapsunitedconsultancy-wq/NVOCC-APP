@@ -1,4 +1,7 @@
 import React, { useState } from 'react';
+import { hblBoxesText, hblJob, sailingDepartureDate, sailingHblCandidates } from '../../lib/sailingHub';
+import { DateTimeField } from '../../components/common/DateTimeField';
+import { validateCutoffsBeforeEtd } from '../../lib/time';
 import { useApp } from '../../context/AppContext';
 import { Sailing } from '../../types';
 import { Modal } from '../../components/common/Modal';
@@ -70,6 +73,14 @@ export const SailingHubPage: React.FC = () => {
   const [polCode, setPolCode] = useState('');
   const [podCode, setPodCode] = useState('');
   const [selectedHblIds, setSelectedHblIds] = useState<string[]>([]);
+  // Fix 9 D16: dates typed on the new sailing (blank when not typed: nothing is made up)
+  const [newEtd, setNewEtd] = useState('');
+  const [newEta, setNewEta] = useState('');
+  const [newDocCutoff, setNewDocCutoff] = useState('');
+  const [newVgmCutoff, setNewVgmCutoff] = useState('');
+  const [newCyCutoff, setNewCyCutoff] = useState('');
+  const [newCustomsCutoff, setNewCustomsCutoff] = useState('');
+  const [showAllHbls, setShowAllHbls] = useState(false);
 
   const slotOperators = parties.filter(p => (p.type === 'Slot Operator' || p.type === 'Carrier') && !p.deleted_at && !p.isSelf);
   const carrierList = Array.from(new Set(sailings.map(s => s.slotOperatorName || s.carrierName).filter(Boolean)));
@@ -145,6 +156,7 @@ export const SailingHubPage: React.FC = () => {
       shipments,
       mbls,
       salesQuotations,
+      chaJobs,
     });
     const fname = `SAILING_PACK_${sailing.vesselName.replace(/\s+/g, '_')}_${sailing.voyageNo}.zip`;
     triggerFileDownload(zipBlob, fname);
@@ -154,13 +166,21 @@ export const SailingHubPage: React.FC = () => {
     showToast('success', 'Sailing Pack Downloaded (.zip)', `Generated CHA EGM Handoff + TDR + Cargo Manifest + Pre-Alert Pack for ${sailing.vesselName} / ${sailing.voyageNo}`);
   };
 
+  // Fix 9 D16: an HBL row opens its job; the new-sailing HBL picker is filtered
+  const openJob = (id: string) => { setActiveView('shipments'); setViewParam(id); };
+  const hblPick = sailingHblCandidates({ vesselName, voyageNo, polCode }, hbls, shipments, allSailings);
+
   const handleCreateSailing = (e: React.FormEvent) => {
     e.preventDefault();
     if (isSameLegSailing({ polCode, podCode })) {
       showToast('error', 'Same Port of Loading and Discharge', samePortMessage(polCode));
       return;
     }
-    const sysDate = getSystemDate();
+    const cutoffErrors = validateCutoffsBeforeEtd(newEtd, { cyCutoff: newCyCutoff, vgmCutoff: newVgmCutoff, docCutoff: newDocCutoff });
+    if (cutoffErrors.length > 0) {
+      showToast('error', 'Cut-off after ETD', cutoffErrors.join(' · '));
+      return;
+    }
     const newSailing: Sailing = {
       id: `SAIL-${vesselName.slice(0, 3).toUpperCase()}-${voyageNo.toUpperCase()}`,
       vesselName: vesselName.toUpperCase(),
@@ -174,12 +194,13 @@ export const SailingHubPage: React.FC = () => {
       polName: (() => { const p = findPort(polCode); return p ? (p.country ? `${p.name}, ${p.country}` : p.name) : polCode; })(),
       podCode: podCode.toUpperCase(),
       podName: (() => { const p = findPort(podCode); return p ? (p.country ? `${p.name}, ${p.country}` : p.name) : podCode; })(),
-      etd: addDaysFormatted(sysDate, 2),
-      eta: addDaysFormatted(sysDate, 10),
-      docCutoff: addDaysFormatted(sysDate, 0),
-      vgmCutoff: addDaysFormatted(sysDate, 1),
-      cyCutoff: addDaysFormatted(sysDate, 1),
-      customsCutoff: addDaysFormatted(sysDate, 1),
+      // Fix 9 D16: only what was typed; blank stays blank ("Not set")
+      etd: newEtd,
+      eta: newEta,
+      docCutoff: newDocCutoff,
+      vgmCutoff: newVgmCutoff,
+      cyCutoff: newCyCutoff,
+      customsCutoff: newCustomsCutoff,
       status: 'OPEN',
       hblIds: selectedHblIds
     };
@@ -274,7 +295,7 @@ export const SailingHubPage: React.FC = () => {
                       {s.status}
                     </span>
                     {(() => {
-                      const depDate = s.atd || s.etd;
+                      const depDate = sailingDepartureDate(s, shipments);
                       const depPassed = Boolean(depDate && !isNaN(parseStandardDate(depDate).getTime()) && daysBetween(getToday(), depDate) <= 0);
                       const isPreSail = s.status !== 'SAILED' && s.status !== 'CLOSED';
                       return depPassed && isPreSail ? (
@@ -319,7 +340,7 @@ export const SailingHubPage: React.FC = () => {
                 <div><span className="text-[#A8A299] font-sans block">DOC Cutoff</span><strong className="text-[#F4EFE6]">{formatDateStandard(s.docCutoff)}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">VGM Cutoff</span><strong className="text-[#F4EFE6]">{formatDateStandard(s.vgmCutoff)}</strong></div>
                 <div><span className="text-[#A8A299] font-sans block">CY Gate-In</span><strong className="text-[#F4EFE6]">{formatDateStandard(s.cyCutoff)}</strong></div>
-                <div><span className="text-[#A8A299] font-sans block">ETD / ATD</span><strong className="text-emerald-400">{formatDateStandard(s.atd || s.etd)}</strong></div>
+                <div><span className="text-[#A8A299] font-sans block">ETD / ATD</span><strong className="text-emerald-400">{sailingDepartureDate(s, shipments) ? formatDateStandard(sailingDepartureDate(s, shipments)) : 'Not set'}</strong></div>
                 <div className="flex items-center justify-between gap-1">
                   <div>
                     <span className="text-[#A8A299] font-sans block">POD ETA</span>
@@ -417,10 +438,16 @@ export const SailingHubPage: React.FC = () => {
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 {getLinkedHbls(activeSailing).map(h => (
                   <tr key={h.id} className="hover:bg-[#16263F]/40">
-                    <td className="p-2.5 font-bold text-[#E88B2A]">{h.hblNumber}</td>
+                    <td className="p-2.5 font-bold text-[#E88B2A]">
+                      {hblJob(h, shipments) ? (
+                        <button type="button" className="hover:underline" data-sailing-hbl-job={hblJob(h, shipments)!.id} title={`Open job ${hblJob(h, shipments)!.id}`} onClick={() => openJob(hblJob(h, shipments)!.id)}>
+                          {h.hblNumber}
+                        </button>
+                      ) : h.hblNumber}
+                    </td>
                     <td className="p-2.5 font-sans text-[#F4EFE6]">{h.shipperName}</td>
                     <td className="p-2.5 text-sky-400">
-                      {h.containers?.map(c => c.containerNumber).join(', ') || '1 Container'}
+                      {hblBoxesText(h, shipments)}
                     </td>
                     <td className="p-2.5 font-sans text-[#A8A299]">
                       {h.portOfLoading} &rarr; {h.portOfDischarge} &rarr; <strong className="text-emerald-400">{h.fpodName || h.placeOfDelivery}</strong>
@@ -531,11 +558,43 @@ export const SailingHubPage: React.FC = () => {
               <PortSelect value={podCode} onChange={p => setPodCode(p.code)} placeholder="Type a port name or code…" />
             </div>
           </div>
+          <div className="grid grid-cols-3 gap-3">
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">ETD</label>
+              <DateTimeField value={newEtd} onChange={setNewEtd} ariaLabel="New sailing ETD" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">ETA</label>
+              <DateTimeField value={newEta} onChange={setNewEta} ariaLabel="New sailing ETA" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Doc cut-off</label>
+              <DateTimeField withTime value={newDocCutoff} onChange={setNewDocCutoff} ariaLabel="New sailing doc cut-off" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">VGM cut-off</label>
+              <DateTimeField withTime value={newVgmCutoff} onChange={setNewVgmCutoff} ariaLabel="New sailing VGM cut-off" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">CY cut-off</label>
+              <DateTimeField withTime value={newCyCutoff} onChange={setNewCyCutoff} ariaLabel="New sailing CY cut-off" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Customs cut-off</label>
+              <DateTimeField withTime value={newCustomsCutoff} onChange={setNewCustomsCutoff} ariaLabel="New sailing customs cut-off" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            </div>
+          </div>
           <div>
             <label className="block text-[#A8A299] font-semibold mb-1">Link HBLs to Sailing</label>
             <div className="max-h-40 overflow-y-auto p-2 bg-[#16263F] border border-[#26395A] rounded-lg space-y-1">
-              {hbls.slice(0, 12).map(h => (
-                <label key={h.id} className="flex items-center gap-2 cursor-pointer text-[#F4EFE6]">
+              {/* Fix 9 D16: only HBLs of this vessel / voyage, POL and direction that are not on another sailing */}
+              {hblPick.fit.length === 0 && (
+                <p className="text-[#A8A299]" data-sailing-hbl-empty>
+                  {vesselName.trim() && voyageNo.trim() ? 'No HBLs of this vessel / voyage and POL that are not on another sailing.' : 'Type the vessel and voyage to list their HBLs.'}
+                </p>
+              )}
+              {hblPick.fit.map(h => (
+                <label key={h.id} className="flex items-center gap-2 cursor-pointer text-[#F4EFE6]" data-sailing-hbl-option={h.hblNumber}>
                   <input
                     type="checkbox"
                     checked={selectedHblIds.includes(h.id)}
@@ -545,7 +604,18 @@ export const SailingHubPage: React.FC = () => {
                   <span className="text-[#A8A299] truncate">— {h.shipperName}</span>
                 </label>
               ))}
+              {showAllHbls && hblPick.other.map(({ hbl: h, reason }) => (
+                <div key={h.id} className="flex items-center gap-2 text-[#6E6A64]" data-sailing-hbl-other={h.hblNumber}>
+                  <span className="font-mono">{h.hblNumber}</span>
+                  <span className="truncate">— {h.shipperName} · does not fit: {reason}</span>
+                </div>
+              ))}
             </div>
+            {hblPick.other.length > 0 && (
+              <button type="button" onClick={() => setShowAllHbls(v => !v)} className="mt-1 text-[10px] text-sky-400 hover:underline">
+                {showAllHbls ? 'Hide the other HBLs' : `Show all (${hblPick.other.length} other HBLs that do not fit)`}
+              </button>
+            )}
           </div>
           <div className="flex justify-end">
             <button type="submit" className="px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold">Create Sailing</button>

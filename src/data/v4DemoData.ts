@@ -716,7 +716,10 @@ export const UN_DATABASE_LOOKUP: UnReferenceItem[] = [
     unNumber: 'UN1263',
     properShippingName: 'PAINT or PAINT RELATED MATERIAL',
     imdgClass: '3',
-    packingGroup: 'II',
+    // Fix 9 C7: paint can be PG I, II or III (by flash point and viscosity); the user picks it
+    packingGroup: '',
+    packingGroupOptions: ['I', 'II', 'III'],
+    packingGroupNote: 'PG I, II or III by flash point and viscosity',
     marinePollutant: false,
     segregationGroup: 'None',
     ems: 'F-E, S-E'
@@ -725,7 +728,8 @@ export const UN_DATABASE_LOOKUP: UnReferenceItem[] = [
     unNumber: 'UN1950',
     properShippingName: 'AEROSOLS, flammable',
     imdgClass: '2.1',
-    packingGroup: 'II',
+    // Fix 9 C7: aerosols (UN1950) have no packing group
+    packingGroup: '',
     marinePollutant: false,
     segregationGroup: 'None',
     ems: 'F-D, S-U'
@@ -745,7 +749,7 @@ export const UN_DATABASE_LOOKUP: UnReferenceItem[] = [
     imdgClass: '8',
     packingGroup: 'II',
     marinePollutant: false,
-    segregationGroup: '2 - Alkalis (Incompatible with Acids)',
+    segregationGroup: '18 - Alkalis (Incompatible with Acids)',
     ems: 'F-A, S-B'
   },
   {

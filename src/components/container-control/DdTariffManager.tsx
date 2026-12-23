@@ -122,8 +122,8 @@ export const DdTariffManager: React.FC = () => {
 
       <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
         <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F]">
-          <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider">Built-in Default Tariffs (read-only)</h3>
-          <p className="text-[10px] text-[#A8A299] mt-0.5">Starting values only. Used when you have no tariff of your own for that line and port. Add your own above to replace them.</p>
+          <h3 className="font-bold text-xs text-[#F4EFE6] uppercase tracking-wider" data-dd-examples>Examples (not used)</h3>
+          <p className="text-[10px] text-[#A8A299] mt-0.5">Sample rows to show how a tariff looks. They are never used for a charge: a box is charged only from a tariff you add above.</p>
         </div>
         <div className="overflow-x-auto">
           <table className="w-full text-left text-[11px]">

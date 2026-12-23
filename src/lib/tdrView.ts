@@ -85,6 +85,15 @@ export function voyageHasContainers(sailing: Sailing, state: { hbls?: Rec[]; mbl
   return false;
 }
 
+/** Fix 9 D9: the Cargo Manifest lists export voyages only: a voyage whose jobs are all import jobs is left out. */
+export function cargoManifestVoyages(voyages: Sailing[], shipments: Rec[]): Sailing[] {
+  return voyages.filter(v => {
+    const key = voyageKey(v.vesselName, v.voyageNo);
+    const jobs = (shipments || []).filter(j => !j.deleted_at && j.status !== 'cancelled' && voyageKey(j.vesselName, j.voyageNumber) === key);
+    return jobs.length === 0 || jobs.some(j => !isImportJob(j));
+  });
+}
+
 export function tdrVoyagesWithContainers(sailings: Sailing[], shipments: Rec[], hbls: Rec[], mbls: Rec[] = []): Sailing[] {
   return tdrVoyages(sailings, shipments, hbls).filter(v => voyageHasContainers(v, { hbls, mbls, shipments }));
 }

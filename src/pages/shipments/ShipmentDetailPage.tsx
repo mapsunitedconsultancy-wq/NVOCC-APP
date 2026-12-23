@@ -1,3 +1,8 @@
+import { FileUploadField } from '../../components/common/FileUploadField';
+import { isLossMargin } from '../../lib/vendorBillChecks';
+import { FilePreview } from '../../components/common/FilePreview';
+import type { FileRef } from '../../lib/fileStore';
+import { appDocumentsForJob, liveDocs, vaultFileOf } from '../../lib/vaultDocs';
 import { voyageLeoComplete } from '../../lib/egmVoyages';
 import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
 import { formatPackages } from '../../lib/packageKind';
@@ -20,8 +25,12 @@ import {
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
 import { printable } from '../../lib/printFacts';
-import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
+import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
+import { ddClockLabel, jobBoxClocks } from '../../lib/containerFleet';
+import { jobBoxView } from '../../lib/jobContainerView';
+import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
+import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
@@ -81,6 +90,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     documents,
     managedContainers,
     addDocument,
+    mbls,
+    arrivalNotices,
+    dgShipments,
+    truckingTrips,
     communications,
     setActivePrintDoc,
     setActiveView,
@@ -90,7 +103,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     showToast,
     currentUser,
     auditLogs,
-    sailings
+    sailings,
+    ddTariffs
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -136,12 +150,15 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newChargeDesc, setNewChargeDesc] = useState('');
   const [newChargeAmount, setNewChargeAmount] = useState<number>(0);
   const [newChargeCurrency, setNewChargeCurrency] = useState<'INR' | 'USD'>('USD');
+  // Fix 9 C17: basis and quantity of the new charge line
+  const [newChargeBasis, setNewChargeBasis] = useState<ChargeBasis>('Per shipment');
+  const [newChargeQty, setNewChargeQty] = useState<number>(1);
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
   const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment));
   const [manualSbNo, setManualSbNo] = useState('');
   const [manualLeoDate, setManualLeoDate] = useState(() => getSystemDate().toISOString().slice(0, 10));
   const [docCategoryUpload, setDocCategoryUpload] = useState<'Commercial Invoice' | 'Packing List' | 'Shipping Bill' | 'VGM Certificate' | 'HBL' | 'Customs LEO'>('Commercial Invoice');
-  const [previewDocModal, setPreviewDocModal] = useState<{ title: string; fileName: string; fileDataUrl?: string; notes?: string } | null>(null);
+  const [previewDocModal, setPreviewDocModal] = useState<{ title: string; fileName: string; fileDataUrl?: string; notes?: string; file?: FileRef } | null>(null);
 
   // WhatsApp quick trigger
   const [showWhatsAppBox, setShowWhatsAppBox] = useState(false);
@@ -185,7 +202,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     : shortPortLabel(shipment.polName, shipment.polCode);
   const podLabel = shortPortLabel(shipment.podName, shipment.podCode);
 
-  const shipmentDocuments = documents.filter(d => d.shipmentId === shipment.id);
+  const shipmentDocuments = liveDocs(documents).filter(d => d.shipmentId === shipment.id);
+  const jobAppDocs = appDocumentsForJob(shipment, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });
   const shipmentComms = communications.filter(c => c.shipmentId === shipment.id || (shipment.hblNo && c.shipmentId === shipment.hblNo));
   const unifiedPnl = computeJobPnl(shipment, invoices, vendorBills);
   // Round 11c (C3, E6): the margin says Estimate only when no real invoice / bill is behind it, and flags odd margins
@@ -325,27 +343,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     showToast('success', 'LEO Recorded', `Let Export Order (${formatDateStandard(leoDateVal) || leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
   };
 
-  const handleJobFileUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      addDocument({
-        id: `doc-job-${Date.now()}`,
-        shipmentId: shipment.id,
-        title: `${docCategoryUpload} (${shipment.id})`,
-        category: docCategoryUpload,
-        fileName: file.name,
-        fileSize: `${Math.max(1, Math.round(file.size / 1024))} KB`,
-        fileDataUrl: typeof reader.result === 'string' ? reader.result : undefined,
-        mimeType: file.type,
-        uploadedAt: formatSystemTimestamp(),
-        uploadedBy: currentUser.name,
-        status: 'Pending',
-      });
-    };
-    reader.readAsDataURL(file);
-    e.target.value = '';
+  // Fix 9 C9: the job's files go to Storage (B1), never as base64 in the snapshot
+  const handleJobFileUploaded = (ref: FileRef) => {
+    addDocument({
+      id: `doc-job-${Date.now()}`,
+      shipmentId: shipment.id,
+      title: `${docCategoryUpload} (${shipment.id})`,
+      category: docCategoryUpload,
+      fileName: ref.fileName,
+      fileSize: `${Math.max(1, Math.round(ref.sizeBytes / 1024))} KB`,
+      mimeType: ref.mimeType,
+      file: ref,
+      uploadedAt: formatSystemTimestamp(),
+      uploadedBy: currentUser.name,
+      status: 'Pending',
+    });
   };
 
   const handleGenerateEgmManifest = () => {
@@ -405,25 +417,30 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   };
 
   const handleAddCharge = () => {
-    if (!newChargeDesc.trim() || !newChargeAmount || newChargeAmount <= 0) {
-      showToast('error', 'Missing Charge Details', 'Enter charge description and a positive amount before adding.');
+    // Fix 9 C17: the typed figure is the rate per unit of the basis; amount = quantity x rate
+    const lineTotal = lineAmount(newChargeQty, newChargeAmount);
+    if (!newChargeDesc.trim() || !newChargeAmount || newChargeAmount <= 0 || lineTotal <= 0) {
+      showToast('error', 'Missing Charge Details', 'Enter charge description, a quantity and a positive rate before adding.');
       return;
     }
     const isUSD = newChargeCurrency === 'USD';
     const roe = isUSD ? (jobRoe || DEFAULT_SYSTEM_ROE) : 1;
-    const amountInINR = Math.round(newChargeAmount * roe);
+    const amountInINR = Math.round(lineTotal * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
       chargeCode: 'GEN',
       chargeName: newChargeDesc.trim(),
       category: newChargeCategory,
       currency: newChargeCurrency,
-      amount: newChargeAmount,
+      amount: lineTotal,
       rate: roe,
       amountInINR,
       billedTo: 'shipper',
       paymentTerm: 'Prepaid',
-      status: 'pending'
+      status: 'pending',
+      basis: newChargeBasis,
+      quantity: newChargeQty,
+      unitRate: newChargeAmount,
     };
     const nextRev = shipment.totalRevenueINR + amountInINR;
     updateShipment(shipment.id, {
@@ -433,7 +450,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     });
     setNewChargeDesc('');
     setNewChargeAmount(0);
-    showToast('success', 'Charge Added', `${newChargeDesc} - ${newChargeCurrency} ${newChargeAmount} (@ ROE ${roe})`);
+    setNewChargeBasis('Per shipment');
+    setNewChargeQty(1);
+    showToast('success', 'Charge Added', `${newChargeDesc} - ${basisText(newChargeBasis, newChargeQty, newChargeCurrency, newChargeAmount)} = ${newChargeCurrency} ${lineTotal} (@ ROE ${roe})`);
   };
 
   const handleSendWhatsApp = () => {
@@ -753,7 +772,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <div className="flex flex-wrap items-center gap-2">
             {leoAlert.includes('VGM') && (
               <button
-                onClick={() => setActiveView('vgm')}
+                onClick={() => { setActiveView('vgm'); setViewParam(shipment.id); }}
                 className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
               >
                 Open SOLAS VGM Module
@@ -1021,7 +1040,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <span className="text-[#A8A299] font-sans">Gross Margin:</span>
                 {unifiedPnl.awaitingRebill
                   ? <span className="text-amber-300 font-bold">Invoice credited — re-bill needed</span>
-                  : <span className="text-emerald-400 font-bold">{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)</span>}
+                  : <span className={`${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-bold`}>{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%){isLossMargin(unifiedPnl.marginINR) ? ' · Loss' : ''}</span>}
               </div>
             </div>
           </div>
@@ -1036,13 +1055,19 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {/* Widget 1: Live D&D Meter (Single Canonical Source computeDnD -> dd_tariffs) */}
             {(() => {
-              // B2: free days come from the one resolver (typed on the booking or box, then the company rate, then the default)
-              const dd = computeDnD(shipment.id, {
+              // Fix 9 D1: each box has its own clock (the same rows and function as Container Control); the card leads with the box
+              // that needs attention first and the total is the sum of the boxes. A job with no box keeps the old job-level clock.
+              const jc = jobBoxClocks(shipment, managedContainers, ddTariffs, mbls as any[], hbls as any[], sailings as any[]);
+              const GROUP_ORDER = ['Overdue', 'Critical', 'Watch', 'Safe', 'No rate', 'Not started', 'Closed'];
+              const lead = [...jc.boxes].sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group))[0];
+              const dd = lead ? lead.dd : computeDnD(shipment.id, {
                 shipments,
                 managedContainers,
                 lineOrScac: carrierScacOf(shipment) || carrierOf(shipment) || undefined,
                 sailings: sailings as any[],
+                companyTariffs: ddTariffs,
               });
+              const jobTotalINR = lead ? jc.totalINR : dd.accruedChargesINR;
               return (
                 <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-4 bg-gradient-to-br from-[#0F1D33] to-amber-950/20 shadow-sm">
                   <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
@@ -1070,9 +1095,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       <p className="text-[11px] text-[#A8A299] mt-0.5">
                         Start: <strong className="text-[#F4EFE6]">{dd.startDateFormatted}</strong> • Expiry: <strong className="text-[#F4EFE6]">{dd.expiryDateFormatted}</strong>
                       </p>
-                      {dd.accruedChargesINR > 0 && (
-                        <p className="text-[11px] font-mono text-rose-400 font-bold mt-0.5">
-                          Accrued D&amp;D: {formatINR(dd.accruedChargesINR)} ({dd.expiredDays}d overdue)
+                      {jobTotalINR > 0 && (
+                        <p className="text-[11px] font-mono text-rose-400 font-bold mt-0.5" data-job-dd-total>
+                          Accrued D&amp;D (all boxes): {formatINR(jobTotalINR)}
                         </p>
                       )}
                     </div>
@@ -1097,6 +1122,27 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       </div>
                     ))}
                   </div>
+                  {/* Fix 9 D1: every box's own clock, then the job total = sum of the boxes */}
+                  {jc.boxes.length > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-[#1C2D4A] space-y-1 text-[10.5px] font-mono" data-job-dd-boxes>
+                      {jc.boxes.map(b => (
+                        <div key={b.row.id} className="flex flex-wrap justify-between gap-2" data-job-dd-box={b.row.containerNumber || b.row.id}>
+                          <span className="text-[#F4EFE6] font-bold">{b.row.containerNumber || 'Box not numbered'}</span>
+                          <span className="text-[#A8A299]">
+                            {ddClockLabel(b.dd, b.row.direction)} · {b.dd.clockStarted ? `${b.dd.startDateFormatted} · ${b.dd.daysUsed}d used of ${b.dd.freeDays}d free` : b.dd.statusText}
+                            {b.group === 'Closed' ? ' · Closed' : b.group === 'No rate' ? ' · No rate' : ''}
+                          </span>
+                          <span className={b.dd.accruedChargesINR > 0 ? 'text-rose-400 font-bold' : 'text-[#A8A299]'}>{formatINR(b.dd.accruedChargesINR)}</span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between pt-1 border-t border-[#1C2D4A] font-bold">
+                        <span className="text-[#A8A299] font-sans">Job total ({jc.boxes.length} box{jc.boxes.length === 1 ? '' : 'es'})</span>
+                        <span className="text-[#F4EFE6]">{formatINR(jc.totalINR)}</span>
+                      </div>
+                    </div>
+                  )}
+                  {/* Fix 9 C15: per box, D&D left to bill and "Create D&D invoice" */}
+                  <JobDdBilling jobId={shipment.id} />
                 </div>
               );
             })()}
@@ -1251,20 +1297,28 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     <th className="p-3">Seal No</th>
                     <th className="p-3">VGM Weight</th>
                     <th className="p-3">Current Location</th>
+                    <th className="p-3">Stage / EIR</th>
                     <th className="p-3">Free Time Expiry</th>
                     <th className="p-3 text-right">Demurrage / Day</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A]">
-                  {shipment.containers.map(c => {
+                  {(() => {
+                    // Fix 9 D3 / D15: stage, location, EIR and D&D from the container record (the Container Control row); VGM from the declaration
+                    const jcTab = jobBoxClocks(shipment, managedContainers, ddTariffs, mbls as any[], hbls as any[], sailings as any[]);
+                    const rowOf = (no: string) => jcTab.boxes.find(b => no && String(b.row.containerNumber || '').replace(/\s+/g, '').toUpperCase() === no.replace(/\s+/g, '').toUpperCase());
+                    return shipment.containers.map(c => {
                     const check = validateISO6346(c.containerNumber);
-                    const rowDd = computeDnD(shipment.id, {
+                    const fleetBox = rowOf(c.containerNumber);
+                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id);
+                    const rowDd = fleetBox ? fleetBox.dd : computeDnD(shipment.id, {
                       shipments,
                       managedContainers,
                       equipmentType: c.equipmentType,
                       containerNumber: c.containerNumber,
                       lineOrScac: carrierScacOf(shipment) || carrierOf(shipment) || undefined,
                       sailings: sailings as any[],
+                      companyTariffs: ddTariffs,
                     });
                     return (
                       <tr key={c.id} className="hover:bg-[#16263F]/40 font-mono">
@@ -1280,13 +1334,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                         </td>
                         <td className="p-3 font-sans font-medium text-[#F4EFE6]">{c.equipmentType}</td>
                         <td className="p-3 text-slate-300">{c.sealNumber}</td>
-                        <td className="p-3 text-emerald-400 font-bold">{c.vgmWeight ? `${c.vgmWeight.toLocaleString('en-IN')} KG` : 'Pending'}</td>
-                        <td className="p-3 font-sans text-slate-300">{c.currentLocation}</td>
+                        <td className="p-3 text-emerald-400 font-bold" data-job-box-vgm={c.containerNumber}>
+                          {view.vgmKg !== null ? `${view.vgmKg.toLocaleString('en-IN')} KG` : 'Pending'}
+                          <span className="block text-[9px] text-[#A8A299] font-sans font-normal">{view.vgmMethod}</span>
+                        </td>
+                        <td className="p-3 font-sans text-slate-300">{view.location}</td>
+                        <td className="p-3 font-sans text-slate-300" data-job-box-stage={c.containerNumber}>
+                          {view.stage}
+                          <span className="block text-[9px] text-[#A8A299] font-mono">{view.eirText}</span>
+                        </td>
                         <td className="p-3 font-sans text-rose-300">{rowDd.expiryDateFormatted} ({rowDd.freeDays}d)</td>
                         <td className="p-3 text-right font-bold text-slate-200">{formatINR(rowDd.currentDailyRateINR)}</td>
                       </tr>
                     );
-                  })}
+                  });
+                  })()}
                 </tbody>
               </table>
             </div>
@@ -1314,10 +1376,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <option value="HBL">HBL</option>
                 <option value="Customs LEO">Customs LEO</option>
               </select>
-              <label className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold cursor-pointer">
-                + Upload File
-                <input type="file" onChange={handleJobFileUpload} className="hidden" />
-              </label>
+              <FileUploadField module="vault" recordId={shipment.id} label="+ Upload File" onUploaded={ref => handleJobFileUploaded(ref)} />
             </div>
           </div>
 
@@ -1340,7 +1399,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     <div className="flex items-center gap-1">
                       <button
                         type="button"
-                        onClick={() => setPreviewDocModal({ title: doc.title, fileName: doc.fileName, fileDataUrl: doc.fileDataUrl })}
+                        onClick={() => setPreviewDocModal({ title: doc.title, fileName: doc.fileName, fileDataUrl: doc.fileDataUrl, file: vaultFileOf(doc) || undefined })}
                         className="p-1.5 rounded bg-[#0F1D33] text-[#A8A299] hover:text-[#F4EFE6]"
                         title="Preview Document"
                       >
@@ -1363,13 +1422,31 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             </div>
           )}
 
+          {/* Fix 9 C9: documents the app can print for this job (rendered on demand, nothing extra stored) */}
+          <div className="pt-3 border-t border-[#1C2D4A] space-y-2" data-job-app-docs>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">App documents</span>
+            {jobAppDocs.length === 0 ? (
+              <p className="text-[11px] text-[#6E6A64]">No printable document for this job yet.</p>
+            ) : (
+              <div className="flex flex-wrap gap-2">
+                {jobAppDocs.map((a, i) => (
+                  <button key={i} type="button" onClick={() => setActivePrintDoc(a.print as any)} className="px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] text-[11px]" data-job-app-doc={a.kind}>
+                    Open {a.label} <span className="font-mono text-[#E88B2A]">{a.number}</span>
+                  </button>
+                ))}
+              </div>
+            )}
+          </div>
+
           {previewDocModal && (
             <div className="p-4 rounded-xl bg-[#0A1628] border border-[#26395A] space-y-2">
               <div className="flex justify-between items-center">
                 <strong className="text-[#E88B2A]">{previewDocModal.title} ({previewDocModal.fileName})</strong>
                 <button type="button" onClick={() => setPreviewDocModal(null)} className="text-xs text-[#A8A299] underline">Close</button>
               </div>
-              {previewDocModal.fileDataUrl ? (
+              {previewDocModal.file ? (
+                <FilePreview file={previewDocModal.file} height={288} />
+              ) : previewDocModal.fileDataUrl ? (
                 <iframe src={previewDocModal.fileDataUrl} title={previewDocModal.fileName} className="w-full h-72 rounded bg-white" />
               ) : (
                 <p className="text-[#A8A299] text-[11px]">Metadata record stored; upload the PDF/image file using "+ Upload File" to preview binary contents inline.</p>
@@ -1495,6 +1572,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     {unifiedPnl.awaitingRebill ? 'True Margin: Invoice credited — re-bill needed' : `True Margin: ${formatINR(unifiedPnl.marginINR)} (${unifiedPnl.marginPercent}%)`}
                     {marginBasisNow !== 'Actual' && <span className="ml-1.5 text-[10px] font-sans font-semibold text-[#A8A299]">{marginBasisNow === 'Estimate' ? 'Estimate' : 'Part estimate'}</span>}
                     {marginCheck && <span className="ml-1.5 text-[10px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
+                    {isLossMargin(unifiedPnl.marginINR, unifiedPnl.awaitingRebill) && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-950 border border-rose-800 text-[10px] font-sans font-bold text-rose-300" data-loss-badge>Loss</span>}
                   </span>
                   <button
                     type="button"
@@ -1612,13 +1690,34 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <option value="Customs">Customs Clearance</option>
               <option value="CFS">CFS Handling</option>
             </select>
+            <select
+              value={newChargeBasis}
+              data-job-charge-basis
+              onChange={e => { const b = e.target.value as ChargeBasis; setNewChargeBasis(b); setNewChargeQty(quantityForBasis(b, jobChargeFacts(shipment, hbls.filter(h => h.shipmentId === shipment.id && h.status !== 'Cancelled').length))); }}
+              className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6]"
+            >
+              {CHARGE_BASES.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
+            <input
+              type="number"
+              min={0}
+              step="any"
+              value={newChargeQty}
+              data-job-charge-qty
+              onChange={e => setNewChargeQty(Math.max(0, Number(e.target.value)))}
+              title="Quantity (filled from the job; change it if needed)"
+              className="w-20 bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6] font-mono text-right"
+            />
             <input
               type="number"
               value={newChargeAmount || ''}
               onChange={e => setNewChargeAmount(Number(e.target.value))}
-              placeholder="Amount"
+              placeholder="Rate"
+              data-job-charge-rate
+              title="Rate per unit of the basis; amount = quantity x rate"
               className="w-24 bg-[#0F1D33] border border-[#26395A] rounded-lg px-3 py-1.5 text-[#F4EFE6] font-mono"
             />
+            <span className="font-mono text-[11px] text-[#A8A299]" data-job-charge-amount>= {newChargeCurrency} {lineAmount(newChargeQty, newChargeAmount).toLocaleString('en-IN')}</span>
             <select
               value={newChargeCurrency}
               onChange={e => setNewChargeCurrency(e.target.value as any)}
@@ -1641,6 +1740,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <tr>
                 <th className="p-3">Description</th>
                 <th className="p-3">Category</th>
+                <th className="p-3">Basis</th>
                 <th className="p-3">Currency</th>
                 <th className="p-3 text-right">Amount</th>
                 <th className="p-3 text-right">ROE</th>
@@ -1662,6 +1762,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       : chg.chargeName}
                   </td>
                   <td className="p-3 font-sans text-zinc-400">{chg.category}</td>
+                  <td className="p-3 font-sans text-[#A8A299]" data-job-charge-basis-cell>{(() => { const lb = lineBasisOf(chg); return lb.legacy ? 'Per shipment, qty 1' : basisText(lb.basis, lb.quantity, chg.currency, lb.unitRate); })()}</td>
                   <td className="p-3">{chg.currency}</td>
                   <td className="p-3 text-right font-bold text-[#F4EFE6]">{chg.amount.toLocaleString()}</td>
                   <td className="p-3 text-right text-[#A8A299]">{isUsd ? effRoe.toFixed(2) : '1.00'}</td>
@@ -1738,7 +1839,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     <span className={`font-bold ${msg.channel === 'WhatsApp' ? 'text-emerald-400' : 'text-sky-400'}`}>
                       [{msg.channel}] {msg.direction} → {msg.recipient}
                     </span>
-                    <span className="text-[10px] font-mono text-[#A8A299]">{msg.timestamp}</span>
+                    <span className="text-[10px] font-mono text-[#A8A299]">{auditTimeText(msg.timestamp)}</span>
                   </div>
                   <p className="text-zinc-200">{cleanCommBody(msg.body)}</p>
                   <p className="text-[10px] font-bold uppercase text-amber-300">{commStatusLabel(msg.status)}</p>
@@ -1792,7 +1893,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           })),
           {
             id: 'base-aud-1',
-            timestamp: shipment.createdDate || formatSystemTimestamp(),
+            timestamp: shipment.createdDate || '',
             user: shipment.assignedTo || 'Operations Head',
             actionType: 'BOOKING',
             details: `Created shipment ${shipment.id} (${shipment.polCode} → ${shipment.podCode})`,
@@ -1813,7 +1914,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         const handleExportAuditCsv = () => {
           const headers = 'Timestamp,User,Action Type,Details\n';
           const rows = filteredAudit
-            .map(e => `"${e.timestamp}","${e.user.replace(/"/g, '""')}","${e.actionType}","${e.details.replace(/"/g, '""')}"`)
+            .map(e => `"${auditTimeText(e.timestamp)}","${e.user.replace(/"/g, '""')}","${e.actionType}","${e.details.replace(/"/g, '""')}"`)
             .join('\n');
           const blob = new Blob([headers + rows], { type: 'text/csv;charset=utf-8;' });
           const url = URL.createObjectURL(blob);
@@ -1843,7 +1944,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             }
             doc.setFont('helvetica', 'bold');
             doc.setFontSize(9);
-            doc.text(`${idx + 1}. [${entry.actionType}] ${entry.timestamp} — ${entry.user}`, 14, y);
+            doc.text(`${idx + 1}. [${entry.actionType}] ${auditTimeText(entry.timestamp)} — ${entry.user}`, 14, y);
             y += 4.5;
             doc.setFont('helvetica', 'normal');
             const wrapped = doc.splitTextToSize(entry.details, 180);
@@ -1921,7 +2022,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     </div>
                     <p className="text-[10px] text-[#A8A299] mt-0.5">Recorded by {aud.user}</p>
                   </div>
-                  <span className="font-mono text-[10px] text-[#6E6A64] shrink-0">{aud.timestamp}</span>
+                  <span className="font-mono text-[10px] text-[#6E6A64] shrink-0" data-audit-time>{auditTimeText(aud.timestamp)}</span>
                 </div>
               ))}
             </div>

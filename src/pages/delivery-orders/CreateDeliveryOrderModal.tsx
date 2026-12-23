@@ -1,3 +1,4 @@
+import { usePermission } from '../../utils/usePermission';
 import { formatPackages } from '../../lib/packageKind';
 import React, { useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -89,6 +90,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   preSelectedShipmentId
 }) => {
   const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
+  const perm = usePermission();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
   const importJobs = listImportJobs(shipments);
@@ -1057,11 +1059,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               <button
                 type="button"
                 onClick={handleIssueDO}
-                disabled={!issueReadiness.canIssue}
-                aria-disabled={!issueReadiness.canIssue}
-                title={issueReadiness.canIssue ? 'Issue the Delivery Order and open the PDF' : `Not ready: ${issueReadiness.missing.join('; ')}`}
+                disabled={!issueReadiness.canIssue || !perm.can('do.release')}
+                aria-disabled={!issueReadiness.canIssue || !perm.can('do.release')}
+                title={perm.why('do.release') || (issueReadiness.canIssue ? 'Issue the Delivery Order and open the PDF' : `Not ready: ${issueReadiness.missing.join('; ')}`)}
                 className={`flex items-center gap-1.5 px-5 py-2 rounded-lg text-xs font-bold transition-colors ${
-                  issueReadiness.canIssue
+                  issueReadiness.canIssue && perm.can('do.release')
                     ? 'bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] shadow-md shadow-[#E88B2A]/20'
                     : 'bg-[#26395A] text-[#7A8599] cursor-not-allowed opacity-70'
                 }`}

@@ -112,6 +112,8 @@ export interface CustomRoleDef {
   view: string[];
   /** Modules the role can change. Always a subset of `view`. */
   edit: string[];
+  /** Fix 9 (A7): the risky actions this role may do (ticks in Settings > Roles > Actions). Old roles have none. */
+  actions?: string[];
 }
 
 export const CUSTOM_ROLE_ID_PATTERN = /^custom_[a-z0-9_]{1,40}$/;
@@ -169,4 +171,127 @@ export function getDefaultViewForRole(role: UserRole | string | undefined): stri
 
 export function canViewFinancialMetrics(role?: UserRole | string): boolean {
   return role === 'super_admin' || role === 'finance';
+}
+
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+// Fix 9 (A7): ONE permission helper for risky actions: can(user, action).
+// These limits are enforced in the app (buttons and the AppContext functions). The database enforces company isolation only.
+// ═══════════════════════════════════════════════════════════════════════════════════════════════
+
+export const PERMISSION_ACTIONS = [
+  'hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'do.waiveGate',
+  'invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create',
+  'vendorBill.pay', 'vendorBill.delete', 'party.archive', 'agent.settle', 'approval.decide', 'dd.createInvoice',
+  'doc.delete', 'templates.edit', 'settings.edit', 'users.manage', 'data.wipe',
+] as const;
+export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
+
+/** Plain words for each action (Settings > Roles > Actions, and the "why not" text). */
+export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
+  'hbl.issueFinal': 'Issue HBL final',
+  'hbl.amend': 'Amend an issued HBL',
+  'hbl.cancel': 'Cancel an HBL',
+  'mbl.edit': 'Edit an MBL',
+  'mbl.cancel': 'Cancel an MBL',
+  'do.release': 'Release a Delivery Order',
+  'do.waiveGate': 'Waive a DO release check',
+  'invoice.issue': 'Issue an invoice',
+  'invoice.cancel': 'Cancel an invoice',
+  'invoice.recordPayment': 'Record a payment receipt',
+  'invoice.reversePayment': 'Reverse a payment receipt',
+  'creditNote.create': 'Create a credit note',
+  'vendorBill.pay': 'Pay a vendor bill',
+  'vendorBill.delete': 'Delete a vendor bill',
+  'party.archive': 'Archive a party',
+  'agent.settle': 'Settle an agent wire',
+  'approval.decide': 'Approve / reject requests',
+  'dd.createInvoice': 'Create a D&D invoice',
+  'doc.delete': 'Delete a document',
+  'templates.edit': 'Edit message templates',
+  'settings.edit': 'Change company settings',
+  'users.manage': 'Manage users and roles',
+  'data.wipe': 'Wipe sample data',
+};
+
+type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
+
+/** Default actions per fixed role (approval.decide is decided per request, see can()). */
+export const FIXED_ROLE_ACTIONS: Record<FixedRole, readonly PermissionAction[]> = {
+  super_admin: PERMISSION_ACTIONS,
+  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide'],
+  operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide'],
+  sales: [],
+  customer: [],
+};
+
+const ROLE_WORDS: Record<string, string> = { super_admin: 'Super Admin', operations: 'Operations', finance: 'Finance', sales: 'Sales', customer: 'Customer' };
+
+export interface CanContext {
+  /** for approval.decide: the role the request needs ("finance", "operations", "super_admin") */
+  approverRole?: string | null;
+}
+
+type UserLike = { role?: string | null } | string | null | undefined;
+const roleOf = (u: UserLike): string => (typeof u === 'string' ? u : String(u?.role || ''));
+const isFixedRole = (r: string): r is FixedRole => r === 'super_admin' || r === 'operations' || r === 'finance' || r === 'sales' || r === 'customer';
+
+function roleHasAction(role: string, action: PermissionAction): boolean {
+  if (isFixedRole(role)) return FIXED_ROLE_ACTIONS[role].includes(action);
+  if (isCustomRoleId(role)) return Boolean(getCustomRole(role)?.actions?.includes(action));
+  return false;
+}
+
+/**
+ * May this user do this action? Super Admin may do everything, except decide a request whose approver is Finance (Finance only).
+ * Finance / Operations decide only requests for their own role. A custom role may do only the actions ticked on it.
+ */
+export function can(user: UserLike, action: PermissionAction, ctx: CanContext = {}): boolean {
+  const role = roleOf(user);
+  if (!role) return false;
+  if (action === 'approval.decide') {
+    const need = String(ctx.approverRole || 'super_admin').toLowerCase();
+    if (need === 'finance') return role === 'finance' || (isCustomRoleId(role) && roleHasAction(role, action));
+    if (need === 'operations') return role === 'operations' || role === 'super_admin' || (isCustomRoleId(role) && roleHasAction(role, action));
+    return role === 'super_admin';
+  }
+  return roleHasAction(role, action);
+}
+
+/** The roles that may do an action, in words: "Finance or Super Admin". */
+export function rolesAllowedText(action: PermissionAction, ctx: CanContext = {}): string {
+  if (action === 'approval.decide') {
+    const need = String(ctx.approverRole || 'super_admin').toLowerCase();
+    if (need === 'finance') return 'Finance';
+    if (need === 'operations') return 'Operations or Super Admin';
+    return 'Super Admin';
+  }
+  const roles = (['finance', 'operations', 'super_admin'] as FixedRole[]).filter(r => FIXED_ROLE_ACTIONS[r].includes(action)).map(r => ROLE_WORDS[r]);
+  return roles.length > 1 ? `${roles.slice(0, -1).join(', ')} or ${roles[roles.length - 1]}` : roles[0] || 'Super Admin';
+}
+
+/** '' when allowed; otherwise the reason shown on the disabled button ("Needs Finance or Super Admin"). */
+export function cannotReason(user: UserLike, action: PermissionAction, ctx: CanContext = {}): string {
+  if (can(user, action, ctx)) return '';
+  if (action === 'approval.decide' && String(ctx.approverRole || '').toLowerCase() === 'finance') return 'Finance approval needed';
+  return `Needs ${rolesAllowedText(action, ctx)}`;
+}
+
+/** Props for a button that runs an action: shown disabled with the reason when not allowed (never hidden). */
+export function permissionButtonProps(user: UserLike, action: PermissionAction, ctx: CanContext = {}): { disabled: boolean; title?: string; 'data-perm'?: string } {
+  const why = cannotReason(user, action, ctx);
+  return why ? { disabled: true, title: why, 'data-perm': action } : { disabled: false, 'data-perm': action };
+}
+
+/** A Customer login writes nothing except its own portal uploads / SI (Fix 9 A7). */
+export const CUSTOMER_WRITABLE_COLLECTIONS = ['documents', 'shippingInstructions'] as const;
+export function customerSaveAllowed(role: string | null | undefined, changedCollections: string[]): boolean {
+  if (role !== 'customer') return true;
+  return changedCollections.every(k => (CUSTOMER_WRITABLE_COLLECTIONS as readonly string[]).includes(k));
+}
+export const CUSTOMER_SAVE_BLOCKED_MESSAGE = 'A customer login can only upload documents and shipping instructions from the portal. Other changes are not saved.';
+
+/** Only known action ids are kept on a custom role, in the fixed order. */
+export function cleanRoleActions(actions: unknown): PermissionAction[] {
+  const set = new Set(Array.isArray(actions) ? actions.map(String) : []);
+  return PERMISSION_ACTIONS.filter(a => set.has(a));
 }

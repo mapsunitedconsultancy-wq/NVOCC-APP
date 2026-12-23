@@ -74,6 +74,8 @@ export interface ManagedContainer {
   currentStage: LifecycleStage;
   stageHistory: StageHistoryItem[];
   daysAtStage: number;
+  /** Fix 9 D4: date (YYYY-MM-DD) of the stage shown, '' when that stage has no date (then "Days at this stage" shows —) */
+  stageSince?: string;
   freeTimeDays: number;
   /** True when the free days were chosen by the user for this box; they then win over the carrier tariff */
   freeTimeDaysManual?: boolean;
@@ -100,6 +102,14 @@ export interface ManagedContainer {
   vgmWeightKg: number;
   /** C4: Equipment Interchange Receipts entered for this box */
   eirLog?: Array<{ eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string; recordedBy: string }>;
+  /** Fix 9 C15: last day of D&D already invoiced (ISO) and the D&D invoices on this box; kept in step with the invoices */
+  ddBilledUpTo?: string;
+  ddInvoiceIds?: string[];
+  /** Fix 9 C16: empty stock details, all optional (shown "—" / "Depot not set" when not entered) */
+  ownership?: 'SOC' | 'COC' | 'Leased';
+  depotName?: string;
+  depotPartyId?: string;
+  condition?: 'Sound' | 'Damaged';
 }
 
 export interface CFSTariff {

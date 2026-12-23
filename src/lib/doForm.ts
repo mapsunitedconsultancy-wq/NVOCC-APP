@@ -9,6 +9,8 @@
  *   - CFS and empty-return depots come from the company's own list (Party Master, type CFS Operator)
  */
 
+import { realArrivalDate } from './trackingMilestones';
+
 export interface DoContainerRow {
   containerNumber: string;
   sealNumber: string;
@@ -212,4 +214,35 @@ export function buildDoPrintView(data: any): DoPrintView {
     },
     depositText: deposit > 0 ? inr(deposit) : '',
   };
+}
+
+/**
+ * Fix 9 E5: the MBL number printed on the DO: the DO's own MBL, else the MBL that carries its HBL, else the job's MBL;
+ * '—' when none was entered.
+ */
+export function doMblNumber(
+  data: { mblNumber?: string; blNumber?: string; shipmentId?: string },
+  shipments: Array<{ id: string; mblNo?: string }> = [],
+  mbls: Array<{ mblNumber?: string; linkedHbls?: string[]; status?: string }> = []
+): string {
+  const own = String(data?.mblNumber || '').trim();
+  if (own) return own;
+  const hbl = String(data?.blNumber || '').trim().toUpperCase();
+  const viaMbl = hbl ? mbls.find(m => m.status !== 'Cancelled' && (m.linkedHbls || []).some(h => String(h || '').trim().toUpperCase() === hbl)) : undefined;
+  if (viaMbl?.mblNumber) return String(viaMbl.mblNumber).trim();
+  const job = shipments.find(s => s.id === data?.shipmentId);
+  return String(job?.mblNo || '').trim() || '—';
+}
+
+/** Fix 9 E7: true when a DO is marked Delivered while its job has no real arrival / discharge date (warning only). */
+export function doDeliveredBeforeArrival(
+  doRec: { shipmentId?: string } | undefined,
+  shipments: Array<Record<string, any>>,
+  managedContainers: Array<Record<string, any>> = []
+): boolean {
+  if (!doRec?.shipmentId) return false;
+  const job = shipments.find(s => s.id === doRec.shipmentId);
+  if (!job) return false;
+  const boxes = managedContainers.filter(c => c.shipmentId === job.id);
+  return !realArrivalDate(job, boxes, { boxFirst: (job.containers || []).length > 1 });
 }

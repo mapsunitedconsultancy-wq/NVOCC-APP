@@ -58,6 +58,15 @@ export interface IgmConsignment {
   doStatus: 'Not Requested' | 'Requested' | 'Issued';
   cfsName: string;
   chargesEstimateINR: number;
+  /** Fix 9 C5: IGM line particulars (all optional; old lines load as blank). Codes: check with your customs broker. */
+  cargoMovement?: '' | 'LC' | 'TI' | 'TC';
+  natureOfCargo?: string;
+  itemType?: string;
+  finalDestination?: string;
+  cfsCode?: string;
+  packagesNumber?: number;
+  packageKind?: string;
+  marks?: string;
 }
 
 export interface IgmRecord {
@@ -82,6 +91,10 @@ export interface IgmRecord {
   discrepanciesCount: number;
   /** Set when the line was listed automatically from a saved import job. */
   sourceJobId?: string;
+  /** Fix 9 C5: the company IGM series number (<prefix>/IGM/26-27/0001). Old records have none. */
+  igmNumber?: string;
+  /** Fix 9 C5: the carrier's IGM file (Storage). */
+  attachedFile?: import('../lib/fileStore').FileRef;
 }
 
 // A3. Shipping Instructions (SI)
@@ -120,9 +133,34 @@ export interface ShippingInstruction {
       sizeType: string;
     }>;
     specialInstructions?: string;
+    /** Fix 9 C3: one line per container (all optional; old SIs have none). */
+    containerLines?: SiContainerLine[];
+    marksAndNumbers?: string;
+    freightTerms?: 'Prepaid' | 'Collect' | '';
+    bookingNo?: string;
+    placeOfReceipt?: string;
+    placeOfDelivery?: string;
+    /** Number of original B/Ls asked for. */
+    originalBls?: number;
+    packageKind?: string;
   };
   parsingConfidence: number;
   attachedDocName?: string;
+  /** Fix 9 C3: the SI file uploaded to Storage (B1). Old SIs keep attachedDocName only. */
+  attachedFile?: import('../lib/fileStore').FileRef;
+}
+
+/** Fix 9 C3: one container line of a Shipping Instruction. */
+export interface SiContainerLine {
+  /** Number of containers on this line (1 for a numbered box; "2 x 40HC" lines without numbers keep 2). */
+  count: number;
+  sizeType: string;
+  containerNumber: string;
+  sealNumber: string;
+  packages: number;
+  packageKind: string;
+  grossKg: number;
+  cbm: number;
 }
 
 // A4. Quotation Pipeline (Sales CRM)
@@ -137,7 +175,8 @@ export interface CarrierOption {
 }
 
 export type QuotationCurrency = 'INR' | 'USD' | 'EUR' | 'AED';
-export type QuotationChargeBasis = 'Per Container' | 'Per BL' | 'Per CBM' | 'Per Lot';
+// Fix 9 C17: the old four words stay valid on saved quotes; new lines use the shared basis list
+export type QuotationChargeBasis = 'Per Container' | 'Per BL' | 'Per CBM' | 'Per Lot' | import('../lib/chargeBasis').ChargeBasis;
 export type QuotationServiceType = 'FCL' | 'LCL' | 'Air' | 'Multimodal';
 export type QuotationServiceScope = 'Door-to-CY' | 'Door-to-Door' | 'CY-to-CY' | 'CFS-to-CFS';
 
@@ -263,8 +302,11 @@ export interface ChaJob {
   lastCheckedIcegateAt?: string;
   documents: Array<{
     name: string;
-    type: 'SB' | 'LEO' | 'EP';
+    type: 'SB' | 'LEO' | 'EP' | 'Other';
     uploadedAt: string;
+    /** Fix 9 C6: the file in Storage (B1), linked to this CHA record and its job. */
+    file?: import('../lib/fileStore').FileRef;
+    shipmentId?: string;
   }>;
 }
 
@@ -286,7 +328,7 @@ export interface TruckingTrip {
   scheduledPickup: string;
   actualPickup?: string;
   deliveredTime?: string;
-  status: 'Assigned' | 'En Route' | 'At Terminal/CFS' | 'Completed' | 'Delayed';
+  status: 'Assigned' | 'En Route' | 'At Terminal/CFS' | 'Gate Out' | 'Completed' | 'Delayed';
   agreedRateINR: number;
   fuelSurchargeINR: number;
   detentionChargeINR: number;
@@ -294,6 +336,20 @@ export interface TruckingTrip {
   podPhotoUrl?: string;
   lrCopyUrl?: string;
   notes?: string;
+  /** Fix 9 C8: step times (ISO, typed), receiver, POD file in Storage, delay reason, LR details. */
+  gateInTime?: string;
+  gateOutTime?: string;
+  receiverName?: string;
+  podFile?: import('../lib/fileStore').FileRef;
+  delayReason?: string;
+  delayedAt?: string;
+  statusBeforeDelay?: 'Assigned' | 'En Route' | 'At Terminal/CFS' | 'Gate Out';
+  lrDate?: string;
+  sealNumber?: string;
+  consignor?: string;
+  consignee?: string;
+  /** Finance chose to print the freight amount on the LR (else "As agreed"). */
+  printFreightAmount?: boolean;
 }
 
 export interface TransporterRateMatrix {
@@ -349,6 +405,9 @@ export interface DangerousGoodsItem {
   declarantPlaceDate?: string;
   packerName?: string;
   packerPlaceDate?: string;
+  /** Fix 9 C7: control and emergency temperatures (division 4.1 self-reactive and 5.2 only), as typed. */
+  controlTemperature?: string;
+  emergencyTemperature?: string;
 }
 
 export interface UnReferenceItem {
@@ -356,7 +415,11 @@ export interface UnReferenceItem {
   properShippingName: string;
   imdgClass: string;
   subsidiaryRisk?: string;
-  packingGroup: 'I' | 'II' | 'III';
+  /** Fix 9 C7: '' when the entry has no packing group (e.g. UN1950 aerosols). */
+  packingGroup: 'I' | 'II' | 'III' | '';
+  /** Fix 9 C7: entries that can be more than one packing group (e.g. UN1263 paint: I, II or III). */
+  packingGroupOptions?: Array<'I' | 'II' | 'III'>;
+  packingGroupNote?: string;
   marinePollutant: boolean;
   segregationGroup: string;
   ems: string;

@@ -478,3 +478,15 @@ export function calculateInvoiceAging(dueDateInput: string | Date, isPaid: boole
     computedStatus: 'Overdue'
   };
 }
+
+/**
+ * Fix 9 E13: an audit / event time shown in one way ("23 Dec 2026 14:05 IST"). A value that cannot be read is shown as it
+ * was saved, and a missing one as '—' (never replaced by the current time).
+ */
+export function auditTimeText(value?: string | Date | null): string {
+  if (value === null || value === undefined || String(value).trim() === '') return '—';
+  if (typeof value === 'string' && /\bIST$/.test(value.trim())) return value.trim();
+  const d = parseStandardDate(value as any);
+  if (isNaN(d.getTime())) return String(value);
+  return formatSystemTimestamp(d);
+}
