@@ -1,7 +1,7 @@
 import { quoteHasBooking } from '../../lib/quoteBooking';
 import { quoteDeskOptions } from '../../lib/quoteDesks';
 import { dgStubFromQuote, dgStubToastText } from '../../lib/dgForm';
-import React, { useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
   QuotationEquipmentRow,
@@ -10,7 +10,9 @@ import {
   SalesQuotation,
 } from '../../types/v4Types';
 import { Party } from '../../types';
-import { MOCK_HS_CODES } from '../../data/mockData';
+import { HsCodeInput } from '../../components/common/HsCodeInput';
+import { getLoadedHs, loadHsList, onHsLoaded, searchHs } from '../../lib/fullLists';
+import { IMDG_CLASS_OPTIONS, imdgClassNumber } from '../../lib/dgMaster';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { PortSelect } from '../../components/common/PortSelect';
 import { findPort, getAllPorts, portLabel } from '../../lib/portList';
@@ -382,13 +384,15 @@ export const QuotationPipelinePage: React.FC = () => {
     );
   }, [shipperParties, shipperSearch]);
 
+  // Fix 9 C2: the search box reads the full HS 2022 list (loaded on first use).
+  const [hsListTick, setHsListTick] = useState(0);
+  useEffect(() => onHsLoaded(() => setHsListTick(t => t + 1)), []);
   const filteredHsCodes = useMemo(() => {
-    const q = hsSearch.trim().toLowerCase();
-    if (!q) return MOCK_HS_CODES;
-    return MOCK_HS_CODES.filter(
-      h => h.code.includes(q) || h.desc.toLowerCase().includes(q)
-    );
-  }, [hsSearch]);
+    const q = hsSearch.trim();
+    if (!q) return [];
+    return searchHs(q, getLoadedHs(), [], 8);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [hsSearch, hsListTick]);
 
   const handleSelectShipperParty = (party: Party) => {
     setSelectedShipperId(party.id);
@@ -1813,28 +1817,32 @@ export const QuotationPipelinePage: React.FC = () => {
                         <input
                           type="text"
                           value={hsSearch}
+                          onFocus={() => { void loadHsList(); }}
                           onChange={e => setHsSearch(e.target.value)}
                           placeholder="Filter 8-digit code or desc..."
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                         />
+                        {filteredHsCodes.length > 0 && (
+                          <ul className="mt-1 max-h-40 overflow-auto rounded-lg border border-[#26395A] bg-[#0F1D33] text-[11px]">
+                            {filteredHsCodes.map(h => (
+                              <li key={h.code}>
+                                <button type="button" onClick={() => { setHsCode(h.code); setHsSearch(''); }} className="w-full text-left px-2 py-1 hover:bg-[#1e3252] text-[#D9D4C9] flex gap-2">
+                                  <span className="font-mono text-[#E88B2A] shrink-0">{h.code}</span>
+                                  <span className="truncate">{h.desc}</span>
+                                </button>
+                              </li>
+                            ))}
+                          </ul>
+                        )}
                       </div>
                       <div>
                         <label className="text-[#A8A299] block mb-1">HS / ITC-HS Code (8-digit)</label>
-                        <input
-                          type="text"
-                          inputMode="numeric"
-                          maxLength={8}
-                          list="quote-hs-codes"
+                        <HsCodeInput
                           value={hsCode}
-                          onChange={e => setHsCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                          placeholder="Type any 8-digit HS code"
+                          onChange={code => setHsCode(code)}
+                          placeholder="Type any 8-digit HS code or words"
                           className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                         />
-                        <datalist id="quote-hs-codes">
-                          {filteredHsCodes.map(h => (
-                            <option key={h.code} value={h.code}>{h.desc.slice(0, 40)}</option>
-                          ))}
-                        </datalist>
                       </div>
                     </div>
 
@@ -1900,13 +1908,20 @@ export const QuotationPipelinePage: React.FC = () => {
                             placeholder="UN Number (e.g. UN1993)"
                             className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6] font-mono"
                           />
-                          <input
-                            type="text"
+                          <select
                             value={rfqDgClass}
                             onChange={e => setRfqDgClass(e.target.value)}
-                            placeholder="IMDG Class (Class 8)"
+                            aria-label="IMDG Class"
                             className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6]"
-                          />
+                          >
+                            <option value="">IMDG class / division…</option>
+                            {rfqDgClass && !IMDG_CLASS_OPTIONS.some(o => imdgClassNumber(o.value) === rfqDgClass) && (
+                              <option value={rfqDgClass}>{rfqDgClass}</option>
+                            )}
+                            {IMDG_CLASS_OPTIONS.map(o => (
+                              <option key={o.value} value={imdgClassNumber(o.value)}>{o.label}</option>
+                            ))}
+                          </select>
                           <select
                             value={rfqPackingGroup}
                             onChange={e => setRfqPackingGroup(e.target.value as 'I' | 'II' | 'III')}

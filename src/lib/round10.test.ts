@@ -85,7 +85,7 @@ test('item 2: UN list is more than the 8 sample numbers and any UN number can be
 test('item 2: quote HS code is typed (nothing preselected) and desks are the company\'s own', () => {
   const quote = read('../pages/rates-quotes/QuotationPipelinePage.tsx');
   assert.ok(!/<select\s+value=\{hsCode\}/.test(quote), 'HS code is no longer a select that looks preselected');
-  assert.match(quote, /list="quote-hs-codes"/);
+  assert.match(quote, /<HsCodeInput\s+value=\{hsCode\}/); // fix 9 C2: typed box with the full HS list (was a datalist)
   assert.ok(!/h\.code === '69089090'/.test(quote), 'no hard-coded ceramic tile suggestion');
   assert.ok(!/<option value="Mundra Export Desk">/.test(quote));
   assert.ok(!/<option value="Kandla Trade Desk">/.test(quote));

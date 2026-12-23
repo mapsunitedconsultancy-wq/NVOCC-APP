@@ -11,6 +11,9 @@ import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
 import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { PortSelect } from '../../components/common/PortSelect';
+import { DateTimeField } from '../../components/common/DateTimeField';
+import { HsCodeInput } from '../../components/common/HsCodeInput';
+import { isNotifyCandidate } from '../../lib/partyPickers';
 import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
 import { bookingContainerCheck, isBlankContainer } from '../../lib/containerRequired';
@@ -1132,7 +1135,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 >
                   <option value="SAME_AS_CONSIGNEE">Same as Consignee</option>
-                  {parties.filter(p => !p.deleted_at && !isSelfFirmParty(p)).map(p => (
+                  {parties.filter(p => !p.deleted_at && !isSelfFirmParty(p) && isNotifyCandidate(p)).map(p => (
                     <option key={p.id} value={p.id}>{p.name} ({p.type})</option>
                   ))}
                   <option value={NEW_PARTY_VALUE}>+ New party…</option>
@@ -1283,7 +1286,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">
-                  {jobType === 'Import' ? 'Port of Discharge (India)' : 'Port of Discharge (POD — Transhipment)'}
+                  {jobType === 'Import' ? 'Port of Discharge (India)' : 'Port of Discharge (POD)'}
                 </label>
                 <PortSelect
                   value={podCode}
@@ -1349,21 +1352,12 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">HS Code (8-digit, ITC-HS)</label>
-                <input
-                  type="text"
-                  inputMode="numeric"
-                  maxLength={8}
-                  list="booking-hs-codes"
+                <HsCodeInput
                   value={hsCode}
-                  onChange={e => setHsCode(e.target.value.replace(/\D/g, '').slice(0, 8))}
-                  placeholder="Type the 8-digit HS code"
+                  onChange={code => setHsCode(code)}
+                  placeholder="Type the 8-digit HS code or words"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono focus:border-[#E88B2A]"
                 />
-                <datalist id="booking-hs-codes">
-                  {MOCK_HS_CODES.map(h => (
-                    <option key={h.code} value={h.code}>{h.desc.slice(0, 40)}</option>
-                  ))}
-                </datalist>
               </div>
             </div>
 
@@ -1731,19 +1725,19 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">ETD at {polCode || 'POL'}</label>
-                <input
-                  type="text"
+                <DateTimeField
                   value={etd}
-                  onChange={e => setEtd(e.target.value)}
+                  onChange={v => setEtd(v)}
+                  ariaLabel="ETD"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-medium">ETA at {podCode || 'POD'}</label>
-                <input
-                  type="text"
+                <DateTimeField
                   value={eta}
-                  onChange={e => setEta(e.target.value)}
+                  onChange={v => setEta(v)}
+                  ariaLabel="ETA"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
@@ -1766,42 +1760,42 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <span className="text-[11px] font-bold uppercase tracking-wider text-[#E88B2A]">
                   Mandatory Liner &amp; Terminal Cutoffs
                 </span>
-                <span className="text-[10px] text-[#A8A299]">Format: DD MMM YYYY HH:MM</span>
+                <span className="text-[10px] text-[#A8A299]">Pick date and time</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">CY Gate-In Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={cyCutoff}
-                    onChange={e => setCyCutoff(e.target.value)}
+                    onChange={v => setCyCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">SI Filing Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={siCutoff}
-                    onChange={e => setSiCutoff(e.target.value)}
+                    onChange={v => setSiCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">SOLAS VGM Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={vgmCutoff}
-                    onChange={e => setVgmCutoff(e.target.value)}
+                    onChange={v => setVgmCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>
                 <div>
                   <label className="block text-[#A8A299] mb-1 text-[11px] font-medium">Documentation Cutoff</label>
-                  <input
-                    type="text"
+                  <DateTimeField
+                    withTime
                     value={docCutoff}
-                    onChange={e => setDocCutoff(e.target.value)}
+                    onChange={v => setDocCutoff(v)}
                     className="w-full bg-[#0F1D33] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono text-xs"
                   />
                 </div>

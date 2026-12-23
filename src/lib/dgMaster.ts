@@ -366,6 +366,12 @@ export const IMDG_CLASS_OPTIONS: Array<{ value: string; label: string }> = [
   { value: 'Class 9 — Misc Dangerous', label: 'Class 9 — Misc Dangerous' },
 ];
 
+/** Fix 9 C2: "Class 2.1 — Flammable Gas" -> "2.1" (the class / division number only). */
+export function imdgClassNumber(label: string): string {
+  const m = /(?:Class\s*)?(\d(?:\.\d)?)/i.exec(String(label || ''));
+  return m ? m[1] : String(label || '').trim();
+}
+
 /**
  * HS headings that are usually Dangerous Goods. Only a SUGGESTION: the booking is never ticked for the person.
  * Returns a short reason, or '' when the code is not on the list.

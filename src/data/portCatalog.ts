@@ -24,6 +24,9 @@ export interface PortEntry {
   aka?: string;
   /** true for a port a company added itself (Settings > Ports). */
   custom?: boolean;
+  /** Fix 9 C1/C2: latitude / longitude from UN/LOCODE, only when the list has them (never guessed). */
+  lat?: number;
+  lon?: number;
 }
 
 export const COUNTRY_NAMES: Record<string, string> = {
