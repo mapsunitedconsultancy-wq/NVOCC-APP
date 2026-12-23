@@ -1,4 +1,5 @@
-import { cleanPackagesText } from '../lib/packageKind';
+import { cleanPackagesText, manifestPackages } from '../lib/packageKind';
+import { manifestSlotOperator } from '../lib/cargoManifestRecord';
 import { shippingBillOf } from '../lib/shippingBill';
 import { getPortDisplayName } from './portUtils';
 import { parseManifestDate, formatDocDate } from '../lib/manifestDocs';
@@ -432,6 +433,8 @@ export interface CargoManifestRow {
   containerSize: string;
   sealNumber: string;
   packageCountAndType: string;
+  /** Fix 9 D9: a count is known but no package kind was entered */
+  packageKindMissing?: boolean;
   grossWeightKg: number;
   hsCode: string;
   cargoDescriptionBlock: string;
@@ -499,7 +502,9 @@ export function buildCargoManifestRows(
         containerNo: c.containerNumber,
         containerSize: spec.tradeShorthand,
         sealNumber: c.sealNumber || '',
-        packageCountAndType: c.packageCount ? `${c.packageCount} ${cleanPackagesText(c.packageDescription) || 'PACKAGES'}` : cleanPackagesText(hbl.packageCountAndType || ''),
+        // Fix 9 D9: the package kind is printed; with none entered it reads "<n> Packages" and the row warns
+        packageCountAndType: manifestPackages(c.packageCount, c.packageDescription, hbl.packageCountAndType, hblJob?.packageType).text,
+        packageKindMissing: manifestPackages(c.packageCount, c.packageDescription, hbl.packageCountAndType, hblJob?.packageType).kindMissing,
         grossWeightKg: Number(c.grossWeightKg || hbl.grossWeightKg || 0),
         hsCode: hsText,
         cargoDescriptionBlock: baseDesc + (overrides[overrideKey] ? '' : dgTag),
@@ -535,6 +540,7 @@ export function buildCargoManifestRows(
       containerSize: spec.tradeShorthand,
       sealNumber: '',
       packageCountAndType: dg.packageType || '',
+      packageKindMissing: false,
       grossWeightKg: Number(dg.grossWeightKg || 0),
       hsCode: '',
       cargoDescriptionBlock: `[HAZMAT: IMDG Class ${dg.imdgClass} · ${dg.unNumber}${dg.packingGroup ? ` · PG ${dg.packingGroup}` : ''}]\n${dg.properShippingName}`,
@@ -572,6 +578,7 @@ export function buildCargoManifestRows(
         containerSize: '',
         sealNumber: '',
         packageCountAndType: '',
+        packageKindMissing: false,
         grossWeightKg: 0,
         hsCode: '',
         cargoDescriptionBlock: 'ON MBL - NO HBL LINE YET',
@@ -591,6 +598,13 @@ export function buildCargoManifestRows(
   }
 
   return rows;
+}
+
+/** Fix 9 D12: HBLs that go into the EGM CSV of the sailing pack with no port of loading (no INMUN is filled in). */
+export function sailingPackPolWarnings(sailing: Pick<Sailing, 'polCode'>, hbls: Array<Pick<HBL, 'hblNumber' | 'polCode'>>): string[] {
+  if (String(sailing.polCode || '').trim()) return [];
+  const missing = hbls.filter(h => !String(h.polCode || '').trim()).map(h => h.hblNumber);
+  return missing.length > 0 ? [`POL not set for ${missing.join(', ')} (left blank in the EGM file)`] : [];
 }
 
 export function validateCargoManifestExport(
@@ -625,6 +639,7 @@ export function validateCargoManifestExport(
     if (!r.usesOfProduct && r.blNumber && hbls.some(h => h.hblNumber === r.blNumber)) {
       warnings.push(`B/L ${r.blNumber} / ${r.containerNo}: Missing Uses of Product.`);
     }
+    if (r.packageKindMissing) warnings.push(`B/L ${r.blNumber} / ${r.containerNo}: Package kind not set (printed as "Packages").`);
   }
   return { isValid: errors.length === 0, errors, warnings };
 }
@@ -650,7 +665,7 @@ export function buildCargoManifestXlsxSpec(
     { row: 4, col: 8, value: sailing.atd ? 'Sailed' : 'ETD', style: 'bold' },
     { row: 4, col: 9, value: formatDateStandard(sailing.atd || sailing.etd), style: 'bold' },
     { row: 5, col: 2, value: 'Slot Operator', style: 'bold' },
-    { row: 5, col: 3, value: (sailing.slotOperatorName || 'DIRECT CARRIER').toUpperCase(), style: 'bold' }
+    { row: 5, col: 3, value: manifestSlotOperator(sailing).toUpperCase(), style: 'bold' }
   ];
 
   const headers = [
@@ -777,7 +792,8 @@ export function buildSailingPackZip(
       const sbF = shippingBillOf((options?.shipments || []).find(s => s.id === h.shipmentId), options?.chaJobs || [], h);
       const sb = { sbNo: sbF.sbNo, sbDate: sbF.sbDate, leoDate: manifestLeoText(sbF.leoDate) };
       const cntrs = getHblContainersNormalized(h).map(c => c.containerNumber).join(';');
-      return `"${h.hblNumber}","${h.mblNumber}","${h.polCode || 'INMUN'}","${h.podCode || ''}","${h.fpodCode || ''}","${sb?.sbNo || ''}","${sb?.sbDate || ''}","${sb?.leoDate || ''}",${h.grossWeightKg},"${cntrs}"`;
+      // Fix 9 D12: the HBL's POL, else the sailing's; blank (and listed in the pre-alert warnings) when neither has one
+      return `"${h.hblNumber}","${h.mblNumber}","${h.polCode || sailing.polCode || ''}","${h.podCode || ''}","${h.fpodCode || ''}","${sb?.sbNo || ''}","${sb?.sbDate || ''}","${sb?.leoDate || ''}",${h.grossWeightKg},"${cntrs}"`;
     })
   ].join('\n');
 
@@ -788,6 +804,7 @@ export function buildSailingPackZip(
     `POL -> POD      : ${sailing.polName} (${sailing.polCode}) -> ${sailing.podName} (${sailing.podCode})`,
     `ETD / ATD / ETA : ${sailing.etd} / ${sailing.atd || sailing.etd} / ${sailing.eta}`,
     `HBLs Included   : ${hbls.length}`,
+    ...sailingPackPolWarnings(sailing, hbls).map(w => `WARNING         : ${w}`),
     '',
     ...hbls.map((h, i) => `${i + 1}. ${h.hblNumber} | ${h.shipperName} | ${h.containers?.length || 1} Box | ${h.grossWeightKg} KG | ${resolveHblFreeDaysClause(h) || 'FREE DAYS PENDING'}`)
   ].join('\n');

@@ -1083,10 +1083,12 @@ test('C13: quote, IGM upload, SI ingest and EGM draft actions are written to the
 });
 
 test('F11: cargo manifest overrides log the user and a reason in the audit log (already fixed)', () => {
-  const page = read('../pages/manifests/CargoManifestPage.tsx');
+  // Fix 9 D9: the override (and its audit row) is saved by AppContext.saveManifestOverride on the voyage's manifest record
+  const page = read('../context/AppContext.tsx');
   assert.match(page, /'MANIFEST_OVERRIDE'/);
-  assert.match(page, /Reason: \$\{editingRow\.reason\.trim\(\)\}/);
-  assert.match(page, /currentUser\.name/);
+  assert.match(page, /Reason: \$\{reason\.trim\(\)\}/);
+  assert.match(page, /currentUser\?\.name/);
+  assert.match(read('../pages/manifests/CargoManifestPage.tsx'), /saveManifestOverride\(activeSailing\.vesselName, activeSailing\.voyageNo, editingRow\.key, editingRow\.draft, editingRow\.reason/);
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════

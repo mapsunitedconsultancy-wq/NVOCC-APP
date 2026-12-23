@@ -39,6 +39,22 @@ function leoCsvDate(v?: string): string {
   return d && /\d/.test(t) ? formatDateStandard(d) : '';
 }
 
+/** Fix 9 D12: the 5-letter UN/LOCODE in "Mundra (INMUN)" or a bare "INMUN"; '' when there is none. */
+export function egmPortCode(text?: string | null): string {
+  const t = String(text || '').trim().toUpperCase();
+  const m = t.match(/\(([A-Z]{2}[A-Z0-9]{3})\)/);
+  if (m) return m[1];
+  return /^[A-Z]{2}[A-Z0-9]{3}$/.test(t) ? t : '';
+}
+
+/** Fix 9 D12: what is blank in the file because it was not entered (shown as a warning when the file is made). */
+export function icegatePortWarnings(filing: Pick<EgmFiling, 'pol' | 'pod'>): string[] {
+  const out: string[] = [];
+  if (!egmPortCode(filing.pol)) out.push('Port of loading (POL) code not set on this EGM / sailing: the POL column is blank.');
+  if (!egmPortCode(filing.pod)) out.push('Port of discharge (POD) code not set on this EGM / sailing: the POD column is blank.');
+  return out;
+}
+
 /**
  * Generates the official ICEGATE flat file CSV content from an EgmFiling
  */
@@ -64,8 +80,9 @@ export function generateIcegateCsvContent(
     const pkgCount = line ? line.packageCountAndType : (consignment?.packageCountAndType || '1 LOT');
     const grossWt = line ? line.grossWeightKg : (consignment?.grossWeightKg || Math.round(filing.totalGrossWtKg / Math.max(1, filing.hblList.length)));
     const commodity = (line ? line.cargoDescription : (consignment?.cargoDescription || 'GENERAL MERCHANDISE EXPORT')).replace(/"/g, '""').slice(0, 40);
-    const polCode = filing.pol.split('(')[1]?.replace(')', '') || 'INMUN';
-    const podCode = filing.pod.split('(')[1]?.replace(')', '') || 'AEJEA';
+    // Fix 9 D12: the port codes are the EGM's own (from its sailing / jobs); blank when not entered, never INMUN / AEJEA
+    const polCode = egmPortCode(filing.pol);
+    const podCode = egmPortCode(filing.pod);
 
     return [
       'FGM',

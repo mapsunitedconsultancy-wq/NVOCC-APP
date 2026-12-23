@@ -78,6 +78,8 @@ export const WORKSPACE_DATA_KEYS = [
   // Fix 9: new synced collections
   'maps_branch_offices_v1',
   'maps_wa_templates_v1', 'maps_wa_rules_v1',
+  // Fix 9 D9: Cargo Manifest overrides per voyage
+  'maps_cargo_manifests_v1',
 ];
 
 /** Stamp saved next to the workspace data: which company this browser data belongs to. */

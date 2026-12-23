@@ -34,6 +34,8 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'truckingTrips', 'branchOffices',
   // Fix 9 C10: message templates (company copy) and rule on/off
   'waTemplates', 'waRules',
+  // Fix 9 D9: Cargo Manifest overrides per voyage
+  'cargoManifests',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -62,6 +64,7 @@ export const LIST_DROP_GUARD_KEYS = [
   'waTemplates',
   'managedContainers',
   'chargeMaster',
+  'cargoManifests',
 ] as const;
 
 export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];
@@ -118,6 +121,7 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     branchOffices: 'branch offices',
     documents: 'vault documents',
     waTemplates: 'message templates',
+    cargoManifests: 'cargo manifest overrides',
     managedContainers: 'container records',
     chargeMaster: 'charge master entries',
   };

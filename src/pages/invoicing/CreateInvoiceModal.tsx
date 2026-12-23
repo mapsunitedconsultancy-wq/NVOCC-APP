@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { chargeMasterSac, linesMissingSac, resolveLineSac, SAC_MISSING } from '../../lib/sacCode';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
@@ -56,7 +57,8 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
   const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
   return {
     id: partial?.id || `li-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
-    hsnSacCode: partial?.hsnSacCode || '996719',
+    // Fix 9 D11: no made-up SAC; a blank line stays blank until the Charge Master or the user gives one
+    hsnSacCode: partial?.hsnSacCode ?? '',
     description: partial?.description || '',
     subDescription: partial?.subDescription || '',
     quantity: qty,
@@ -142,11 +144,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [referenceNo, setReferenceNo] = useState('');
   const [confirmDuplicate, setConfirmDuplicate] = useState(false);
   const [overBillingReason, setOverBillingReason] = useState('');
+  // Fix 9 D11: the first Issue with a line that has no SAC only warns; the second click issues
+  const [sacWarned, setSacWarned] = useState(false);
 
   // 5. Line Items (100% Editable — Start with one clean row)
   const [lineItems, setLineItems] = useState<InvoiceLineItem[]>([
     buildInitialLine({
-      hsnSacCode: '996719',
+      hsnSacCode: '',
       description: '',
       subDescription: '',
       quantity: 1,
@@ -287,7 +291,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
         const builtDesc = (ch.chargeName || ch.chargeCode || 'Freight Charge').trim();
         return buildInitialLine({
           id: `shp-li-${idx}-${Date.now()}`,
-          hsnSacCode: resolved.sacCode,
+          // Fix 9 D11: the job charge's own SAC, else the Charge Master SAC, else blank ("SAC missing")
+          hsnSacCode: resolveLineSac({ sacCode: (ch as any).sacCode, chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
           description: builtDesc,
           subDescription: `Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
           quantity: qty,
@@ -360,7 +365,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               unit: preset.unit
             }
           : {
-              hsnSacCode: '996719',
+              hsnSacCode: '',
               description: '',
               subDescription: '',
               currency: 'INR',
@@ -505,6 +510,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       setGstOverrideError(null);
     } else {
       setGstOverrideError(null);
+    }
+    const noSac = linesMissingSac(lineItems, chargeMaster);
+    if (noSac.length > 0 && !sacWarned) {
+      setSacWarned(true);
+      showToast('warning', 'SAC missing', `${noSac.join(', ')}: no SAC code on the line or in the Charge Master. Add it, or click again to issue with "SAC missing".`);
+      return;
     }
     if (existingActiveInvoicesForJob.length > 0 && !confirmDuplicate) {
       showToast(
@@ -1126,8 +1137,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                       type="text"
                       value={item.hsnSacCode}
                       onChange={e => updateLineItem(idx, 'hsnSacCode', e.target.value)}
+                      placeholder={chargeMasterSac(item.description, chargeMaster) || SAC_MISSING}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 font-mono text-[#E88B2A]"
                     />
+                    {!resolveLineSac(item, chargeMaster) && (
+                      <span className="block text-[9px] text-amber-300 font-semibold mt-0.5" data-sac-missing>{SAC_MISSING}</span>
+                    )}
                   </div>
 
                   <div>

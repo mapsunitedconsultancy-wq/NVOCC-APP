@@ -1454,13 +1454,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                         <div className="sm:col-span-5">
                           <div className="flex items-center justify-between mb-1">
                             <label className="text-[#A8A299] text-[10px] font-medium">Container # (ISO 6346)</label>
-                            <button
-                              type="button"
-                              onClick={() => { setActiveScannerIdx(idx); setShowBarcodeScanner(true); }}
-                              className="text-[10px] text-[#E88B2A] hover:underline flex items-center gap-1 font-semibold"
-                            >
-                              <Scan className="w-3 h-3" /> Scan EIR
-                            </button>
+                            {/* Fix 9 D13: no scan button (there is no real scanner); the container number is typed */}
                           </div>
                           <input
                             type="text"

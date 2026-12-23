@@ -213,6 +213,7 @@ import { hblAmendRule, hblCancelBlockers, hblChanges, nextRevision } from '../li
 import { ddBilledUpTo, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoice';
 import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
+import { withManifestOverride, type CargoManifestRecord } from '../lib/cargoManifestRecord';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
@@ -509,6 +510,9 @@ interface AppContextType {
   branchOffices: BranchOffice[];
   waTemplates: WaTemplate[];
   waRules: Record<string, boolean>;
+  /** Fix 9 D9: Cargo Manifest overrides per voyage (synced) */
+  cargoManifests: CargoManifestRecord[];
+  saveManifestOverride: (vessel: string, voyage: string, rowKey: string, text: string | null, reason: string, oldText?: string) => boolean;
   saveWaTemplate: (t: WaTemplate) => boolean;
   resetWaTemplate: (id: string) => boolean;
   setWaRule: (id: string, on: boolean) => boolean;
@@ -4390,6 +4394,35 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try { const raw = localStorage.getItem('maps_wa_rules_v1'); const p = raw ? JSON.parse(raw) : {}; return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; } catch { return {}; }
   });
   useEffect(() => { try { localStorage.setItem('maps_wa_rules_v1', JSON.stringify(waRules)); } catch {} }, [waRules]);
+  // Fix 9 D9: Cargo Manifest overrides are saved on a manifest record per voyage (synced), not in page state
+  const [cargoManifests, setCargoManifests] = useState<CargoManifestRecord[]>(() => {
+    try { const raw = localStorage.getItem('maps_cargo_manifests_v1'); const p = raw ? JSON.parse(raw) : []; return Array.isArray(p) ? p : []; } catch { return []; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_cargo_manifests_v1', JSON.stringify(cargoManifests)); } catch {} }, [cargoManifests]);
+  const saveManifestOverride = (vessel: string, voyage: string, rowKey: string, text: string | null, reason: string, oldText = ''): boolean => {
+    // Existing limit kept: only a Super Admin changes the manifested cargo text, always with a reason
+    if (currentUser?.role !== 'super_admin') {
+      showToast('error', 'Not allowed', 'Only a Super Admin can change the Cargo Manifest cargo text.');
+      return false;
+    }
+    if (text !== null && !reason.trim()) {
+      showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before saving a manifest override.');
+      return false;
+    }
+    const at = new Date().toISOString();
+    setCargoManifests(prev => withManifestOverride(prev, vessel, voyage, rowKey, text, { reason: reason.trim(), by: currentUser?.name || 'User', at }));
+    addAuditLog(
+      text === null ? 'RESET_MANIFEST_OVERRIDE' : 'MANIFEST_OVERRIDE',
+      'Cargo Manifest',
+      rowKey,
+      text === null
+        ? `Reset custom manifest override to automated HBL block by ${currentUser?.name || 'User'} (${vessel} ${voyage})`
+        : `Super Admin ${currentUser?.name || 'User'} overrode cargo block on ${vessel} ${voyage} (Reason: ${reason.trim()})`,
+      oldText.slice(0, 300),
+      (text ?? '').slice(0, 300)
+    );
+    return true;
+  };
   const saveWaTemplate = (t: WaTemplate): boolean => {
     if (!requirePermission('templates.edit', t.title)) return false;
     const before = effectiveTemplates(waTemplates).find(x => x.id === t.id);
@@ -5741,7 +5774,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
     sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles, ddTariffs,
-    truckingTrips, branchOffices, waTemplates, waRules,
+    truckingTrips, branchOffices, waTemplates, waRules, cargoManifests,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5774,6 +5807,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.branchOffices)) setBranchOffices(snap.branchOffices!);
     if (take(snap.waTemplates)) setWaTemplates(snap.waTemplates!);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
+    if (take(snap.cargoManifests)) setCargoManifests(snap.cargoManifests!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -6029,6 +6063,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     branchOffices,
     waTemplates,
     waRules,
+    cargoManifests,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6209,6 +6244,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         branchOffices,
         waTemplates,
         waRules,
+        cargoManifests,
+        saveManifestOverride,
         saveWaTemplate,
         resetWaTemplate,
         setWaRule,

@@ -123,9 +123,6 @@ export const BarcodeScannerModal: React.FC<BarcodeScannerModalProps> = ({
               )}
             </div>
 
-            <div className="absolute bottom-2 left-2 right-2 text-center text-[10px] text-[#6E6A64] bg-black/60 backdrop-blur-sm py-0.5 rounded">
-              Gandhidham CFS Optical Scanner v2.5
-            </div>
           </div>
 
           {/* Quick Test / Sample Presets */}

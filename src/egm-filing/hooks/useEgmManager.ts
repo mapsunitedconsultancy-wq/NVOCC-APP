@@ -3,7 +3,7 @@ import { EgmFiling, EgmAmendment, EgmConsignmentDetail, NewManifestPayload } fro
 import { Sailing } from '../../types';
 import { formatDateDMY } from '../../utils/systemClock';
 import { INITIAL_EGM_FILINGS, MOCK_EGM_CONSIGNMENTS } from '../data/mockEgmData';
-import { downloadIcegateCsv, calculateDeadlineInfo } from '../utils/icegateExport';
+import { downloadIcegateCsv, calculateDeadlineInfo, icegatePortWarnings } from '../utils/icegateExport';
 import { sailedDateProblem } from '../../lib/manifestDocs';
 import { EgmLine } from '../utils/egmLines';
 
@@ -228,7 +228,9 @@ export function useEgmManager(options: UseEgmManagerOptions = {}) {
   const exportCsv = (filing: EgmFiling, lines?: EgmLine[]) => {
     try {
       const filename = downloadIcegateCsv(filing, consignments, lines);
-      onToast?.('success', 'ICEGATE CSV Exported', `Generated compliant flat file: ${filename}`);
+      const warn = icegatePortWarnings(filing);
+      if (warn.length > 0) onToast?.('warning', 'ICEGATE CSV Exported with blanks', `${filename}: ${warn.join(' ')}`);
+      else onToast?.('success', 'ICEGATE CSV Exported', `Generated compliant flat file: ${filename}`);
     } catch (err: any) {
       onToast?.('error', 'Export Failed', err?.message || 'Could not generate CSV flat file');
     }

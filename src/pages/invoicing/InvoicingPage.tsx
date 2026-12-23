@@ -1,4 +1,5 @@
 import { usePermission } from '../../utils/usePermission';
+import { sacText } from '../../lib/sacCode';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Invoice } from '../../types';
@@ -25,7 +26,7 @@ interface InvoicingPageProps {
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties } = useApp();
+  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster } = useApp();
   const bankAccounts = firmDetails?.bankAccounts || [];
   const perm = usePermission();
 
@@ -424,7 +425,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     return (
                       <tr key={li.id || idx} className="hover:bg-[#16263F]/40">
                         <td className="p-2.5 font-sans text-[#F4EFE6]">{li.description}</td>
-                        <td className="p-2.5 text-[#A8A299]">{li.sacCode || li.hsnSacCode || '996521'}</td>
+                        <td className="p-2.5 text-[#A8A299]">{sacText(li as any, chargeMaster)}</td>
                         <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(Math.round(Number(derivedInrBase) || 0))}</td>
                         <td className="p-2.5 text-right text-amber-300">{gstPct}%</td>
                         <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(Math.round(Number(derivedTotal) || 0))}</td>

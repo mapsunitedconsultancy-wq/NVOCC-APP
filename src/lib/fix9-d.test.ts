@@ -247,3 +247,153 @@ test('D14 / D10: global search badge and the Dashboard stream / donut use the re
   const dash = read('../pages/dashboard/DashboardPage.tsx');
   assert.match(dash, /if \(!isActiveShipment\(s\) \|\| view\.status === 'delivered'\) return false;/);
 });
+
+// ───────────────────────────── D8 ─────────────────────────────
+test('D8: EGM completeness counts every export job on the voyage, names the missing ones, and is "ready" only when nothing is missing', async () => {
+  const egm = await import('../egm-filing/utils/egmLines.ts');
+  const ship = (id: string, hbl: string, extra: any = {}) => ({ id, jobType: 'Export', status: 'sailed', vesselName: 'MAERSK KUTCH', voyageNumber: '652W', hblNo: hbl, containers: [box('MRKU0000001')], ...extra });
+  const src: any = { hbls: [], shipments: [ship('MT-264840', 'H-1'), ship('MT-264846', 'H-2'), ship('MT-IMP', 'H-9', { jobType: 'Import' })] };
+  const filing: any = { vesselName: 'MAERSK KUTCH', voyageNumber: '652W', hblList: ['H-1'], sailedDate: '22-12-2026' };
+  const okLine: any = { hblNumber: 'H-1', validated: true };
+  const c = egm.egmCompleteness(filing, [okLine], src, TODAY);
+  assert.equal(c.total, 2, 'the import job is not counted');
+  assert.equal(c.percent, 50);
+  assert.deepEqual(c.missingJobs, ['MT-264846']);
+  assert.equal(c.ready, false);
+  assert.equal(c.sailed, false, 'sailing on 22-Dec is after 21-Dec');
+  const all = egm.egmCompleteness({ ...filing, hblList: ['H-1', 'H-2'] }, [okLine, { hblNumber: 'H-2', validated: true }], src, TODAY);
+  assert.equal(all.percent, 100);
+  assert.equal(all.ready, true);
+  const oneBad = egm.egmCompleteness({ ...filing, hblList: ['H-1', 'H-2'] }, [okLine, { hblNumber: 'H-2', validated: false }], src, TODAY);
+  assert.equal(oneBad.ready, false);
+  const view = read('../egm-filing/components/EgmDetailView.tsx');
+  assert.match(view, /Deadline starts at sailing/);
+  assert.match(view, /comp\.sailed \? 'Total Sailed HBLs' : 'HBLs'/);
+  assert.match(view, /comp\.ready \? 'CHA handoff file ready/);
+  assert.match(read('../egm-filing/components/EgmManifestList.tsx'), /\(filing\.hblList \|\| \[\]\)\.length/);
+  const print = await import('./manifestPrintModels.ts');
+  const ctx: any = { firm: { legalName: 'X', manifestFormatsApproved: false }, numbering: {}, now: TODAY, seqs: {} };
+  assert.equal(print.buildEgmPrintModel({ lines: [{ leoDate: '10-Dec-2026' }] }, ctx).fileReady, false);
+  assert.equal(print.buildEgmPrintModel({ lines: [{ leoDate: '10-Dec-2026' }], fileReady: true }, ctx).fileReady, true);
+});
+
+// ───────────────────────────── D9 ─────────────────────────────
+test('D9: manifest packages print the kind ("Packages" + warning when none); slot operator from the sailing; overrides saved per voyage (synced)', async () => {
+  const pk = await import('./packageKind.ts');
+  assert.deepEqual(pk.manifestPackages(80, 'Drums'), { text: '80 Drums', kindMissing: false });
+  assert.deepEqual(pk.manifestPackages(80, ''), { text: '80 Packages', kindMissing: true });
+  assert.deepEqual(pk.manifestPackages(undefined, '', '1200 Bags'), { text: '1200 Bags', kindMissing: false });
+  assert.deepEqual(pk.manifestPackages(undefined, '', '1200'), { text: '1200 Packages', kindMissing: true });
+  assert.deepEqual(pk.manifestPackages(40, '', '', 'Cartons'), { text: '40 Cartons', kindMissing: false }, 'the job kind');
+  assert.deepEqual(pk.manifestPackages(undefined, '', ''), { text: '', kindMissing: false });
+  const rec = await import('./cargoManifestRecord.ts');
+  assert.equal(rec.manifestSlotOperator({ slotOperatorName: 'Unifeeder' }), 'Unifeeder');
+  assert.equal(rec.manifestSlotOperator({ slotOperatorName: '' }), 'Not set');
+  let list = rec.withManifestOverride([], 'X-PRESS ANNAPURNA', '653W', 'H1::C1', 'NEW TEXT', { reason: 'Customs asked', by: 'Aman', at: '2026-12-23T10:00:00Z' });
+  list = rec.withManifestOverride(list, 'MAERSK KUTCH', '652W', 'H9::C9', 'OTHER', { reason: 'r', by: 'Aman', at: '2026-12-23T10:00:00Z' });
+  assert.deepEqual(rec.overridesFor(list, 'x-press annapurna', '653w'), { 'H1::C1': 'NEW TEXT' });
+  assert.equal(list[0].overrides['H1::C1'].reason, 'Customs asked');
+  list = rec.withManifestOverride(list, 'X-PRESS ANNAPURNA', '653W', 'H1::C1', null, { reason: '', by: 'Aman', at: '2026-12-23T11:00:00Z' });
+  assert.deepEqual(rec.overridesFor(list, 'X-PRESS ANNAPURNA', '653W'), {});
+  assert.deepEqual(rec.overridesFor(list, 'MAERSK KUTCH', '652W'), { 'H9::C9': 'OTHER' }, 'the other voyage is kept');
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_cargo_manifests_v1', snapshotKey: 'cargoManifests', stateVar: 'cargoManifests', list: true }), []);
+  const page = read('../pages/manifests/CargoManifestPage.tsx');
+  assert.doesNotMatch(page, /useState<Record<string, string>>\(\{\}\)/, 'overrides are not page state');
+  assert.doesNotMatch(page + read('../utils/sailingGenerators.ts'), /DIRECT CARRIER/);
+  assert.match(page, /data-package-kind-missing/);
+  const tdr = await import('./tdrView.ts');
+  const voyages: any[] = [{ vesselName: 'A', voyageNo: '1' }, { vesselName: 'B', voyageNo: '2' }, { vesselName: 'C', voyageNo: '3' }];
+  const jobs: any[] = [{ vesselName: 'A', voyageNumber: '1', jobType: 'Export' }, { vesselName: 'B', voyageNumber: '2', jobType: 'Import' }];
+  assert.deepEqual(tdr.cargoManifestVoyages(voyages as any, jobs).map(v => v.vesselName), ['A', 'C']);
+});
+
+// ───────────────────────────── D11 ─────────────────────────────
+test('D11: SAC = line SAC, else Charge Master SAC, else "SAC missing" (screen, PDF, GSTR-1); warning before Issue', async () => {
+  const sac = await import('./sacCode.ts');
+  const cm: any[] = [{ code: 'THC-O', name: 'Origin Terminal Handling Charges (THC)', sacCode: '996719' }, { code: 'DOC', name: 'Documentation Fee', sacCode: '' }];
+  assert.equal(sac.resolveLineSac({ hsnSacCode: '996511', description: 'THC-O' }, cm), '996511', 'the line wins');
+  assert.equal(sac.resolveLineSac({ hsnSacCode: '', chargeCode: 'thc-o' }, cm), '996719');
+  assert.equal(sac.resolveLineSac({ hsnSacCode: '', description: 'Origin Terminal Handling Charges (THC)' }, cm), '996719');
+  assert.equal(sac.sacText({ hsnSacCode: '', description: 'Documentation Fee' }, cm), 'SAC missing');
+  assert.equal(sac.sacText({ hsnSacCode: '', description: 'Something new' }, cm), 'SAC missing');
+  assert.deepEqual(sac.linesMissingSac([{ hsnSacCode: '996511', description: 'Ocean' }, { hsnSacCode: '', description: 'Misc' }], cm), ['Misc']);
+  const gst = await import('./gstCompliance.ts');
+  const inv: any = { invoiceType: 'Tax Invoice', exchangeRate: 1, igstAmount: 0, lineItems: [{ hsnSacCode: '', description: 'Misc', amount: 100, gstRate: 18, currency: 'INR' }], billToGstin: '' };
+  const rows = gst.computeGstr1HsnSummary([inv], '24');
+  assert.equal(rows[0].sacCode, 'SAC missing');
+  const modal = read('../pages/invoicing/CreateInvoiceModal.tsx');
+  assert.doesNotMatch(modal, /hsnSacCode: partial\?\.hsnSacCode \|\| '996719'/);
+  assert.match(modal, /linesMissingSac\(lineItems, chargeMaster\)/);
+  assert.match(read('../components/common/PrintModal.tsx'), /String\(item\.hsnSacCode \|\| ''\)\.trim\(\) \|\| SAC_MISSING/);
+  assert.doesNotMatch(read('../pages/invoicing/InvoicingPage.tsx'), /'996521'/);
+});
+
+// ───────────────────────────── D12 ─────────────────────────────
+test('D12: ICEGATE EGM file and sailing pack use the EGM / sailing / HBL POL; blank + warning when missing (no INMUN)', async () => {
+  const ice = await import('../egm-filing/utils/icegateExport.ts');
+  assert.equal(ice.egmPortCode('Kandla (INIXY)'), 'INIXY');
+  assert.equal(ice.egmPortCode('INIXY'), 'INIXY');
+  assert.equal(ice.egmPortCode('Kandla'), '');
+  const filing: any = { pol: 'Kandla', pod: 'Jebel Ali (AEJEA)', hblList: ['H1'], vesselName: 'V', voyageNumber: '1', sailedDate: '', iemNumber: '', amendments: [] };
+  const csv = ice.generateIcegateCsvContent(filing, {}, [{ hblNumber: 'H1', containerNumber: 'C1', sealNumber: 'S', packageCountAndType: '1 Drums', grossWeightKg: 1, cargoDescription: 'X', sbNumber: '', leoDate: '' } as any]);
+  const row = csv.split('\n')[1].split(',');
+  assert.ok(!csv.includes('INMUN'), csv);
+  assert.equal(row[row.length - 5], '', 'POL column blank');
+  assert.equal(row[row.length - 4], 'AEJEA');
+  assert.equal(ice.icegatePortWarnings(filing).length, 1);
+  const sg = await import('../utils/sailingGenerators.ts');
+  assert.deepEqual(sg.sailingPackPolWarnings({ polCode: '' }, [{ hblNumber: 'H1', polCode: '' }, { hblNumber: 'H2', polCode: 'INIXY' }]), ['POL not set for H1 (left blank in the EGM file)']);
+  assert.deepEqual(sg.sailingPackPolWarnings({ polCode: 'INIXY' }, [{ hblNumber: 'H1', polCode: '' }]), []);
+  assert.doesNotMatch(read('../utils/sailingGenerators.ts'), /h\.polCode \|\| 'INMUN'/);
+});
+
+// ───────────────────────────── D13 ─────────────────────────────
+test('D13: no scan button in the booking wizard; no "Optical Scanner" text; the component file stays', () => {
+  const wiz = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.doesNotMatch(wiz, /Scan EIR/);
+  assert.doesNotMatch(wiz, /setShowBarcodeScanner\(true\)/);
+  const comp = read('../components/common/BarcodeScannerModal.tsx');
+  assert.doesNotMatch(comp, /Optical Scanner/);
+});
+
+// ───────────────────────────── D16 ─────────────────────────────
+test('D16: Sailing Hub rows read the job, departure falls back to the job, HBL picker filtered, no invented dates', async () => {
+  const sh = await import('./sailingHub.ts');
+  const jobs: any[] = [
+    { id: 'J1', jobType: 'Export', vesselName: 'X-PRESS ANNAPURNA', voyageNumber: '653W', polCode: 'INMUN', etd: '26-Dec-2026', hblNo: 'H1', containers: [box('TGHU1111111'), box('TGHU2222222')] },
+    { id: 'J2', jobType: 'Import', vesselName: 'X-PRESS ANNAPURNA', voyageNumber: '653W', polCode: 'AEJEA', hblNo: 'H2', containers: [] },
+  ];
+  const hbls: any[] = [
+    { id: 'h1', hblNumber: 'H1', shipmentId: 'J1', containers: [], oceanVessel: 'X-PRESS ANNAPURNA', voyageNo: '653W', polCode: 'INMUN' },
+    { id: 'h2', hblNumber: 'H2', shipmentId: 'J2', containers: [], oceanVessel: 'X-PRESS ANNAPURNA', voyageNo: '653W', polCode: 'AEJEA' },
+    { id: 'h3', hblNumber: 'H3', shipmentId: '', containers: [], oceanVessel: 'MAERSK KUTCH', voyageNo: '652W', polCode: 'INMUN' },
+    { id: 'h4', hblNumber: 'H4', shipmentId: '', containers: [{ containerNumber: 'MSCU1' }], oceanVessel: 'X-PRESS ANNAPURNA', voyageNo: '653W', polCode: 'INMUN' },
+  ];
+  assert.equal(sh.hblBoxesText(hbls[0], jobs), 'TGHU1111111, TGHU2222222');
+  assert.equal(sh.hblBoxesText(hbls[2], jobs), '—');
+  assert.equal(sh.sailingDepartureDate({ vesselName: 'X-PRESS ANNAPURNA', voyageNo: '653W', etd: '', atd: '' } as any, jobs), '26-Dec-2026');
+  assert.equal(sh.sailingDepartureDate({ vesselName: 'NONE', voyageNo: '1', etd: '' } as any, jobs), '');
+  const sailings: any[] = [{ id: 's1', vesselName: 'OTHER', voyageNo: '1', hblIds: ['h4'], status: 'OPEN' }];
+  const pick = sh.sailingHblCandidates({ vesselName: 'x-press annapurna', voyageNo: '653W', polCode: 'INMUN' }, hbls, jobs, sailings);
+  assert.deepEqual(pick.fit.map(h => h.hblNumber), ['H1']);
+  const why = Object.fromEntries(pick.other.map(o => [o.hbl.hblNumber, o.reason]));
+  assert.match(why.H2, /POL AEJEA/);
+  assert.match(why.H2, /import job/);
+  assert.match(why.H3, /other vessel/);
+  assert.match(why.H4, /already on sailing OTHER 1/);
+  assert.equal(sh.sailingHblCandidates({ vesselName: '', voyageNo: '', polCode: '' }, hbls, jobs, []).fit.length, 0);
+  const page = read('../pages/sailing-hub/SailingHubPage.tsx');
+  assert.doesNotMatch(page, /'1 Container'/);
+  assert.doesNotMatch(page, /hbls\.slice\(0, 12\)/);
+  assert.doesNotMatch(page, /etd: addDaysFormatted|eta: addDaysFormatted|Cutoff: addDaysFormatted/);
+  assert.match(page, /etd: newEtd,/);
+});
+
+// ───────────────────────────── D18 ─────────────────────────────
+test('D18: the quote PDF prints the carrier only when one was chosen (never the first option)', () => {
+  const pipe = read('../pages/rates-quotes/QuotationPipelinePage.tsx');
+  assert.match(pipe, /carrierName: chosenCarrier,/);
+  assert.doesNotMatch(pipe, /preferredCarrier = quote\.carrierOptions\?\.\[0\]/);
+  assert.doesNotMatch(read('../pages/rates-quotes/QuoteRateBuilder.tsx'), /carrierOptions\?\.\[0\]\?\.carrier \|\| ''/);
+});

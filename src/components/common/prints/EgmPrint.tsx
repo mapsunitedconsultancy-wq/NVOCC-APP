@@ -178,6 +178,8 @@ export const EgmPrint: React.FC<{ m: EgmPrintModel; firm: { registeredAddress?: 
                 <td colSpan={4} className="p-1.5 text-right" data-doc="egm-total-note">
                   {m.missingLeo > 0 ? (
                     <span className="font-bold">{m.missingLeo} LEO pending</span>
+                  ) : !m.fileReady ? (
+                    <span className="font-bold">Not complete: check the EGM builder</span>
                   ) : (
                     <>
                       {m.allLeoCleared && 'All LEO Cleared · '}

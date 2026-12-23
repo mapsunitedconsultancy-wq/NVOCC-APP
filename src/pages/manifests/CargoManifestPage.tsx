@@ -1,4 +1,6 @@
 import { VoyageBlockers } from '../../components/common/VoyageBlockers';
+import { manifestSlotOperator, overridesFor } from '../../lib/cargoManifestRecord';
+import { cargoManifestVoyages } from '../../lib/tdrView';
 import React, { useState, useMemo } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildCargoManifestRows, cargoBlockSectionStatus, manifestLeoText, validateCargoManifestExport } from '../../utils/sailingGenerators';
@@ -36,16 +38,23 @@ export const CargoManifestPage: React.FC = () => {
     firmDetails,
     currentUser,
     addAuditLog,
-    showToast
+    showToast,
+    cargoManifests,
+    saveManifestOverride
   } = useApp();
 
   // Round 11c fix 2 (Part 1.8): the Cargo Manifest's voyage picker uses the same list as TDR — Sailing Hub sailings
   // plus every (vessel, voyage) pair that only appears on a job or HBL. This way an older job's voyage is not missed.
-  const voyages = useMemo(() => tdrVoyagesWithContainers(sailings, shipments as any, hbls as any, mbls as any), [sailings, shipments, hbls, mbls]);
+  // Fix 9 D9: export voyages only (a voyage whose jobs are all import jobs is left out)
+  const voyages = useMemo(() => cargoManifestVoyages(tdrVoyagesWithContainers(sailings, shipments as any, hbls as any, mbls as any), shipments as any), [sailings, shipments, hbls, mbls]);
   const activeSailing = voyages.find(s => s.id === selectedSailingId) || voyages[0];
 
   // Manual Cargo Description overrides keyed by `${hblNumber}::${containerNumber}`
-  const [overrides, setOverrides] = useState<Record<string, string>>({});
+  // Fix 9 D9: saved on the voyage's manifest record (synced), with the reason, instead of page state
+  const overrides = useMemo(
+    () => (activeSailing ? overridesFor(cargoManifests, activeSailing.vesselName, activeSailing.voyageNo) : {}),
+    [cargoManifests, activeSailing]
+  );
   const [editingRow, setEditingRow] = useState<{
     key: string;
     containerNo: string;
@@ -139,7 +148,7 @@ export const CargoManifestPage: React.FC = () => {
     ];
     const esc = (val: string) => `"${String(val || '').replace(/"/g, '""')}"`;
     const lines = [
-      `Slot Operator,${esc(activeSailing.slotOperatorName || 'DIRECT CARRIER')}`,
+      `Slot Operator,${esc(manifestSlotOperator(activeSailing))}`,
       headers.map(esc).join(','),
       ...rows.map(r =>
         [
@@ -187,7 +196,7 @@ export const CargoManifestPage: React.FC = () => {
     doc.setFontSize(8.5);
     doc.setFont('helvetica', 'normal');
     doc.text(`Issuer: ${firmDetails.legalName}`, 12, 18);
-    doc.text(`Slot Operator: ${(activeSailing.slotOperatorName || 'DIRECT CARRIER').toUpperCase()}  |  Vessel/Voyage: ${activeSailing.vesselName} - ${activeSailing.voyageNo}`, 12, 23);
+    doc.text(`Slot Operator: ${manifestSlotOperator(activeSailing).toUpperCase()}  |  Vessel/Voyage: ${activeSailing.vesselName} - ${activeSailing.voyageNo}`, 12, 23);
 
     let y = 30;
     rows.forEach((r, idx) => {
@@ -294,7 +303,7 @@ export const CargoManifestPage: React.FC = () => {
             <CheckCircle2 className="w-4 h-4" />
             <span>
               Validation passed: {rows.length} container manifest row(s) ready &bull; Slot Operator:{' '}
-              <strong className="font-mono text-emerald-200">{(activeSailing?.slotOperatorName || 'DIRECT CARRIER').toUpperCase()}</strong>
+              <strong className="font-mono text-emerald-200">{manifestSlotOperator(activeSailing).toUpperCase()}</strong>
             </span>
           </div>
           <span className="text-[11px] font-mono text-emerald-200">
@@ -312,7 +321,7 @@ export const CargoManifestPage: React.FC = () => {
           </div>
           <div className="bg-[#0A1628] border border-[#26395A] rounded-lg px-3 py-1.5 font-mono text-[11px]">
             <span className="text-[#A8A299]">B5 Slot Operator:</span>{' '}
-            <strong className="text-[#E88B2A]">{(activeSailing?.slotOperatorName || 'DIRECT CARRIER').toUpperCase()}</strong>
+            <strong className="text-[#E88B2A]">{manifestSlotOperator(activeSailing).toUpperCase()}</strong>
           </div>
         </div>
 
@@ -361,7 +370,12 @@ export const CargoManifestPage: React.FC = () => {
                     <td className="p-2.5 font-mono font-bold text-[#E88B2A] whitespace-nowrap">{r.containerNo}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.containerSize}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.sealNumber}</td>
-                    <td className="p-2.5 font-sans whitespace-nowrap">{r.packageCountAndType}</td>
+                    <td className="p-2.5 font-sans whitespace-nowrap">
+                      {r.packageCountAndType || '—'}
+                      {r.packageKindMissing && (
+                        <span className="block text-[10px] text-amber-300 font-semibold" data-package-kind-missing>Package kind not set</span>
+                      )}
+                    </td>
                     <td className="p-2.5 font-mono text-right whitespace-nowrap">{r.grossWeightKg}</td>
                     <td className="p-2.5 font-mono whitespace-nowrap">{r.hsCode}</td>
                     <td className="p-2.5">
@@ -481,15 +495,8 @@ export const CargoManifestPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (!editingRow) return;
-                  const next = { ...overrides };
-                  delete next[editingRow.key];
-                  setOverrides(next);
-                  addAuditLog(
-                    'RESET_MANIFEST_OVERRIDE',
-                    'Cargo Manifest',
-                    editingRow.key,
-                    `Reset custom manifest override to automated HBL block by ${currentUser.name}`
-                  );
+                  if (!activeSailing) return;
+                  if (!saveManifestOverride(activeSailing.vesselName, activeSailing.voyageNo, editingRow.key, null, editingRow.reason, overrides[editingRow.key] || '')) return;
                   setEditingRow(null);
                   showToast('info', 'Reset to Automated Block', `Restored auto-generated cargo description for ${editingRow.containerNo}.`);
                 }}
@@ -515,19 +522,8 @@ export const CargoManifestPage: React.FC = () => {
                 type="button"
                 onClick={() => {
                   if (!editingRow || !isSuperAdmin) return;
-                  if (!editingRow.reason.trim()) {
-                    showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before saving a manifest override.');
-                    return;
-                  }
-                  const oldVal = editingRow.autoBlock;
-                  const newVal = editingRow.draft;
-                  setOverrides(prev => ({ ...prev, [editingRow.key]: newVal }));
-                  addAuditLog(
-                    'MANIFEST_OVERRIDE',
-                    'Cargo Manifest',
-                    editingRow.key,
-                    `Super Admin ${currentUser.name} overrode cargo block [${oldVal.slice(0, 80)} -> ${newVal.slice(0, 80)}] (Reason: ${editingRow.reason.trim()})`
-                  );
+                  if (!activeSailing) return;
+                  if (!saveManifestOverride(activeSailing.vesselName, activeSailing.voyageNo, editingRow.key, editingRow.draft, editingRow.reason, editingRow.autoBlock)) return;
                   setEditingRow(null);
                   showToast('success', 'Cargo Block Overridden', `Saved manifest text override for ${editingRow.containerNo}.`);
                 }}

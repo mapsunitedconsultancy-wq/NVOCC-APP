@@ -31,6 +31,7 @@ export interface WorkspaceSnapshot {
   truckingTrips?: any[];
   branchOffices?: any[];
   waTemplates?: any[];
+  cargoManifests?: any[];
   waRules?: Record<string, boolean>;
   updatedAt?: string;
 }

@@ -14,7 +14,7 @@ import {
 import { EgmFiling, EgmConsignmentDetail } from '../types';
 import { getSailedDaysAgoLabel } from '../utils/icegateExport';
 import { noticeDate } from '../../lib/arrivalNoticeView';
-import { EgmLineSource, egmTotals, resolveEgmLines } from '../utils/egmLines';
+import { EgmLineSource, egmCompleteness, egmTotals, resolveEgmLines } from '../utils/egmLines';
 
 interface EgmDetailViewProps {
   filing: EgmFiling;
@@ -43,6 +43,8 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
   const totals = egmTotals(lines);
   const hasLiveTotals = lines.length > 0;
   const incomplete = lines.filter(l => !l.validated);
+  // Fix 9 D8: complete only against EVERY export job on this voyage; before sailing there is no deadline yet
+  const comp = egmCompleteness(filing, lines, lineSource || { hbls: [], shipments: [] });
   return (
     <div className="space-y-4 animate-in fade-in duration-150">
       {/* Top Header Card */}
@@ -84,8 +86,17 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
             </div>
             <p className="text-xs text-[#A8A299] mt-0.5">
               POL: <strong className="text-[#F4EFE6]">{filing.pol}</strong> &bull; POD:{' '}
-              <strong className="text-[#F4EFE6]">{filing.pod}</strong> &bull; Sailed: {noticeDate(filing.sailedDate)} ({getSailedDaysAgoLabel(filing.sailedDate).label}) &bull; Deadline:{' '}
-              <span className="text-rose-400 font-bold">{noticeDate(filing.filingDeadline)}</span>
+              <strong className="text-[#F4EFE6]">{filing.pod}</strong> &bull;{' '}
+              {comp.sailed ? (
+                <>
+                  Sailed: {noticeDate(filing.sailedDate)} ({getSailedDaysAgoLabel(filing.sailedDate).label}) &bull; Deadline:{' '}
+                  <span className="text-rose-400 font-bold">{noticeDate(filing.filingDeadline)}</span>
+                </>
+              ) : (
+                <span data-egm-before-sailing>
+                  {filing.sailedDate ? `Sailing ${noticeDate(filing.sailedDate)}` : 'Sailing date not set'} &bull; Deadline starts at sailing
+                </span>
+              )}
             </p>
           </div>
         </div>
@@ -138,15 +149,20 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
       <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 flex items-center justify-between">
           <div>
-            <span className="text-xs text-[#A8A299] block font-medium">Total Sailed HBLs</span>
+            <span className="text-xs text-[#A8A299] block font-medium">{comp.sailed ? 'Total Sailed HBLs' : 'HBLs'}</span>
             <span className="text-xl font-bold text-[#F4EFE6] font-mono mt-0.5 block">
               {filing.hblList.length} Consignments
             </span>
-            <span className="text-[11px] text-emerald-400 block mt-0.5">
-              {incomplete.length === 0 && lines.length > 0
+            <span className={`text-[11px] block mt-0.5 ${comp.ready ? 'text-emerald-400' : 'text-amber-300'}`} data-egm-complete={comp.percent}>
+              {comp.ready
                 ? `100% Manifest Complete (${hasLiveTotals ? totals.containers : filing.containerCount} Containers)`
-                : `${incomplete.length} of ${lines.length} line${lines.length === 1 ? '' : 's'} incomplete (${hasLiveTotals ? totals.containers : filing.containerCount} Containers)`}
+                : `${comp.percent}% complete · ${comp.validated} of ${comp.total} job${comp.total === 1 ? '' : 's'} ready (${hasLiveTotals ? totals.containers : filing.containerCount} Containers)`}
             </span>
+            {comp.missingJobs.length > 0 && (
+              <span className="text-[11px] text-rose-300 block mt-0.5" data-egm-missing-jobs>
+                Not on this EGM: {comp.missingJobs.join(', ')}
+              </span>
+            )}
           </div>
           <div className="p-2.5 rounded-xl bg-[#16263F] text-[#E88B2A] border border-[#26395A]">
             <Container className="w-5 h-5" />
@@ -175,7 +191,7 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
               {filing.iemNumber || 'Pending Lodgment'}
             </span>
             <span className="text-[11px] text-[#A8A299] block mt-0.5">
-              {filing.filedAt ? `Lodged on ${filing.filedAt}` : '7-day statutory deadline active'}
+              {filing.filedAt ? `Lodged on ${filing.filedAt}` : comp.sailed ? '7-day statutory deadline active' : 'Deadline starts at sailing'}
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-[#16263F] text-emerald-400 border border-[#26395A]">
@@ -190,8 +206,8 @@ export const EgmDetailView: React.FC<EgmDetailViewProps> = ({
           <h3 className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider">
             Consignments Included in Manifest ({filing.hblList.length} Items)
           </h3>
-          <span className="text-[11px] text-[#A8A299] font-mono">
-            ICEGATE Flat File Ready (Format FGM)
+          <span className={`text-[11px] font-mono ${comp.ready ? 'text-emerald-400' : 'text-amber-300'}`} data-egm-file-ready={comp.ready ? 'yes' : 'no'}>
+            {comp.ready ? 'CHA handoff file ready (ICEGATE flat file, format FGM)' : `File not ready: ${comp.missingJobs.length > 0 ? `${comp.missingJobs.length} job(s) not on the EGM` : ''}${comp.missingJobs.length > 0 && comp.incompleteLines > 0 ? ', ' : ''}${comp.incompleteLines > 0 ? `${comp.incompleteLines} line(s) incomplete` : ''}${comp.total === 0 ? 'no HBLs yet' : ''}`}
           </span>
         </div>
 

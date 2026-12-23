@@ -3,7 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { EgmFilingModule } from '../../egm-filing';
 import { EgmFiling, EgmConsignmentDetail } from '../../egm-filing/types';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { egmTotals, egmVgmCoverage, resolveEgmLines } from '../../egm-filing/utils/egmLines';
+import { egmTotals, egmVgmCoverage, egmCompleteness, resolveEgmLines } from '../../egm-filing/utils/egmLines';
 import { egmAuditEntries } from '../../lib/egmAudit';
 
 /**
@@ -67,6 +67,8 @@ export const ExportManifestPage: React.FC = () => {
         chaLicense: (firmDetails as any)?.customsBrokerLicence || '',
         lines,
         totals,
+        // Fix 9 D8: "ICEGATE Flat File Ready" only when every export job of the voyage is on the EGM and every line is complete
+        fileReady: egmCompleteness(filing, lines, lineSource).ready,
         allVgmAccepted: coverage.allAccepted,
         vgmMissing: coverage.missing,
         iemNumber: filing.iemNumber,

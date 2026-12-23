@@ -288,6 +288,8 @@ export interface EgmPrintModel {
   totals: { hbls: number; containers: number; teu: number; grossKg: number };
   missingLeo: number;
   allLeoCleared: boolean;
+  /** Fix 9 D8: every export job of the voyage is on the EGM and every line is complete */
+  fileReady: boolean;
   /** Box 11 / "SOLAS VGM Certified" may only be shown when this is true. */
   vgmAllAccepted: boolean;
   vgmMissing: string[];
@@ -360,6 +362,7 @@ export function buildEgmPrintModel(data: any, ctx: PrintCtx): EgmPrintModel {
     totals: { hbls: lines.length, containers: seen.size, teu, grossKg },
     missingLeo,
     allLeoCleared: lines.length > 0 && missingLeo === 0,
+    fileReady: d.fileReady === true,
     vgmAllAccepted: allVgm,
     vgmMissing: Array.isArray(d.vgmMissing) ? d.vgmMissing : [],
     isFiled,

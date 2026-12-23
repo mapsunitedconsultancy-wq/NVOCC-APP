@@ -166,7 +166,9 @@ export const QuotationPipelinePage: React.FC = () => {
     );
     const { chargeLines: hydratedLines, financials: fin, totalUsdDisplay, totalSellINR } = getCanonicalQuoteTotals(quote);
     const fx = quote.fxRates || DEFAULT_FX_RATES;
-    const preferredCarrier = quote.carrierOptions?.[0];
+    // Fix 9 D18: the carrier is printed only when one was chosen on the quote (never the first option by default)
+    const chosenCarrier = String(quote.selectedCarrier || '').trim();
+    const preferredCarrier = chosenCarrier ? quote.carrierOptions?.find(o => String(o.carrier || '').trim().toUpperCase() === chosenCarrier.toUpperCase()) : undefined;
 
     setActivePrintDoc({
       type: 'QUOTE',
@@ -208,7 +210,7 @@ export const QuotationPipelinePage: React.FC = () => {
         packingGroup: quote.packingGroup,
         flashPoint: quote.flashPoint,
         properShippingName: quote.properShippingName,
-        carrierName: quote.selectedCarrier || preferredCarrier?.carrier || '',
+        carrierName: chosenCarrier,
         vesselName: quote.vesselName || '',
         voyageNo: quote.voyageNo || '',
         etd: quote.etd || '',

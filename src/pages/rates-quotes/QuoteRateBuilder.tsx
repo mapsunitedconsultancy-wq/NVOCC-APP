@@ -89,7 +89,8 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     sailings[0];
 
   const [selectedCarrier, setSelectedCarrier] = useState(
-    quote.selectedCarrier || resolvedInitialSailing?.carrierName || quote.carrierOptions?.[0]?.carrier || ''
+    // Fix 9 D18: no carrier is picked for the user (not the first option)
+    quote.selectedCarrier || resolvedInitialSailing?.carrierName || ''
   );
   const [vesselName, setVesselName] = useState(quote.vesselName || resolvedInitialSailing?.vesselName || '');
   const [voyageNo, setVoyageNo] = useState(quote.voyageNo || resolvedInitialSailing?.voyageNo || '');
@@ -134,7 +135,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     const extractLoc = (val?: string) => (val || '').match(/\(([A-Z]{5})\)/)?.[1]?.toUpperCase() || '';
     const qPol = quote.polCode || extractLoc(quote.pol);
     const qPod = quote.podCode || extractLoc(quote.pod);
-    const qPrefCarrier = (quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || '').trim();
+    const qPrefCarrier = (quote.selectedCarrier || '').trim();
     const matched =
       findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
       sailings.find(s =>
@@ -145,7 +146,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       ) ||
       sailings.find(s => (!qPol || s.polCode === qPol) && (!qPod || s.podCode === qPod));
 
-    const carrier = quote.selectedCarrier || quote.carrierOptions?.[0]?.carrier || matched?.carrierName || '';
+    const carrier = quote.selectedCarrier || matched?.carrierName || '';
     setSelectedCarrier(carrier);
     setVesselName(quote.vesselName || matched?.vesselName || '');
     setVoyageNo(quote.voyageNo || matched?.voyageNo || '');

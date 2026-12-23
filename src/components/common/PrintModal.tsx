@@ -1,4 +1,5 @@
 import { amendedPrintMark } from '../../lib/hblAmend';
+import { SAC_MISSING } from '../../lib/sacCode';
 import { basisText } from '../../lib/chargeBasis';
 import { ReceiptPrint } from './prints/ReceiptPrint';
 import { buildReceiptPrintModel } from '../../lib/invoicePayments';
@@ -2969,7 +2970,7 @@ export const PrintModal: React.FC = () => {
                                 )}
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
-                                {item.hsnSacCode || '—'}
+                                {String(item.hsnSacCode || '').trim() || SAC_MISSING}
                                 <div className="text-[7.5px] font-normal text-[#71717A]" data-line-gst>GST {lineGstPercent(item)}%</div>
                               </td>
                               <td className="py-2.5 px-2 text-center font-mono text-[#52525B]">
