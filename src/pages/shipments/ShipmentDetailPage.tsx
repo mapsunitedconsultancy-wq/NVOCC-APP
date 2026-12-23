@@ -27,6 +27,7 @@ import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
 import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
+import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
@@ -145,6 +146,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newChargeDesc, setNewChargeDesc] = useState('');
   const [newChargeAmount, setNewChargeAmount] = useState<number>(0);
   const [newChargeCurrency, setNewChargeCurrency] = useState<'INR' | 'USD'>('USD');
+  // Fix 9 C17: basis and quantity of the new charge line
+  const [newChargeBasis, setNewChargeBasis] = useState<ChargeBasis>('Per shipment');
+  const [newChargeQty, setNewChargeQty] = useState<number>(1);
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
   const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment));
   const [manualSbNo, setManualSbNo] = useState('');
@@ -409,25 +413,30 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   };
 
   const handleAddCharge = () => {
-    if (!newChargeDesc.trim() || !newChargeAmount || newChargeAmount <= 0) {
-      showToast('error', 'Missing Charge Details', 'Enter charge description and a positive amount before adding.');
+    // Fix 9 C17: the typed figure is the rate per unit of the basis; amount = quantity x rate
+    const lineTotal = lineAmount(newChargeQty, newChargeAmount);
+    if (!newChargeDesc.trim() || !newChargeAmount || newChargeAmount <= 0 || lineTotal <= 0) {
+      showToast('error', 'Missing Charge Details', 'Enter charge description, a quantity and a positive rate before adding.');
       return;
     }
     const isUSD = newChargeCurrency === 'USD';
     const roe = isUSD ? (jobRoe || DEFAULT_SYSTEM_ROE) : 1;
-    const amountInINR = Math.round(newChargeAmount * roe);
+    const amountInINR = Math.round(lineTotal * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
       chargeCode: 'GEN',
       chargeName: newChargeDesc.trim(),
       category: newChargeCategory,
       currency: newChargeCurrency,
-      amount: newChargeAmount,
+      amount: lineTotal,
       rate: roe,
       amountInINR,
       billedTo: 'shipper',
       paymentTerm: 'Prepaid',
-      status: 'pending'
+      status: 'pending',
+      basis: newChargeBasis,
+      quantity: newChargeQty,
+      unitRate: newChargeAmount,
     };
     const nextRev = shipment.totalRevenueINR + amountInINR;
     updateShipment(shipment.id, {
@@ -437,7 +446,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     });
     setNewChargeDesc('');
     setNewChargeAmount(0);
-    showToast('success', 'Charge Added', `${newChargeDesc} - ${newChargeCurrency} ${newChargeAmount} (@ ROE ${roe})`);
+    setNewChargeBasis('Per shipment');
+    setNewChargeQty(1);
+    showToast('success', 'Charge Added', `${newChargeDesc} - ${basisText(newChargeBasis, newChargeQty, newChargeCurrency, newChargeAmount)} = ${newChargeCurrency} ${lineTotal} (@ ROE ${roe})`);
   };
 
   const handleSendWhatsApp = () => {
@@ -1633,13 +1644,34 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <option value="Customs">Customs Clearance</option>
               <option value="CFS">CFS Handling</option>
             </select>
+            <select
+              value={newChargeBasis}
+              data-job-charge-basis
+              onChange={e => { const b = e.target.value as ChargeBasis; setNewChargeBasis(b); setNewChargeQty(quantityForBasis(b, jobChargeFacts(shipment, hbls.filter(h => h.shipmentId === shipment.id && h.status !== 'Cancelled').length))); }}
+              className="bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6]"
+            >
+              {CHARGE_BASES.map(b => <option key={b} value={b}>{b}</option>)}
+            </select>
+            <input
+              type="number"
+              min={0}
+              step="any"
+              value={newChargeQty}
+              data-job-charge-qty
+              onChange={e => setNewChargeQty(Math.max(0, Number(e.target.value)))}
+              title="Quantity (filled from the job; change it if needed)"
+              className="w-20 bg-[#0F1D33] border border-[#26395A] rounded-lg px-2 py-1.5 text-[#F4EFE6] font-mono text-right"
+            />
             <input
               type="number"
               value={newChargeAmount || ''}
               onChange={e => setNewChargeAmount(Number(e.target.value))}
-              placeholder="Amount"
+              placeholder="Rate"
+              data-job-charge-rate
+              title="Rate per unit of the basis; amount = quantity x rate"
               className="w-24 bg-[#0F1D33] border border-[#26395A] rounded-lg px-3 py-1.5 text-[#F4EFE6] font-mono"
             />
+            <span className="font-mono text-[11px] text-[#A8A299]" data-job-charge-amount>= {newChargeCurrency} {lineAmount(newChargeQty, newChargeAmount).toLocaleString('en-IN')}</span>
             <select
               value={newChargeCurrency}
               onChange={e => setNewChargeCurrency(e.target.value as any)}
@@ -1662,6 +1694,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <tr>
                 <th className="p-3">Description</th>
                 <th className="p-3">Category</th>
+                <th className="p-3">Basis</th>
                 <th className="p-3">Currency</th>
                 <th className="p-3 text-right">Amount</th>
                 <th className="p-3 text-right">ROE</th>
@@ -1683,6 +1716,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       : chg.chargeName}
                   </td>
                   <td className="p-3 font-sans text-zinc-400">{chg.category}</td>
+                  <td className="p-3 font-sans text-[#A8A299]" data-job-charge-basis-cell>{(() => { const lb = lineBasisOf(chg); return lb.legacy ? 'Per shipment, qty 1' : basisText(lb.basis, lb.quantity, chg.currency, lb.unitRate); })()}</td>
                   <td className="p-3">{chg.currency}</td>
                   <td className="p-3 text-right font-bold text-[#F4EFE6]">{chg.amount.toLocaleString()}</td>
                   <td className="p-3 text-right text-[#A8A299]">{isUsd ? effRoe.toFixed(2) : '1.00'}</td>

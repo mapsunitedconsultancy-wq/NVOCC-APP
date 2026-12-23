@@ -1,4 +1,5 @@
 import { amendedPrintMark } from '../../lib/hblAmend';
+import { basisText } from '../../lib/chargeBasis';
 import { ReceiptPrint } from './prints/ReceiptPrint';
 import { buildReceiptPrintModel } from '../../lib/invoicePayments';
 import { LrPrint } from './prints/LrPrint';
@@ -3308,7 +3309,7 @@ export const PrintModal: React.FC = () => {
                           <tr key={line.id || idx} className="bg-white">
                             <td className="p-1.5 font-bold text-zinc-900">{line.code}</td>
                             <td className="p-1.5 font-sans text-zinc-800">{line.description}</td>
-                            <td className="p-1.5 font-sans text-zinc-600">{line.basis}</td>
+                            <td className="p-1.5 font-sans text-zinc-600" data-quote-basis>{basisText(line.basis, line.qty, line.currency, line.rate)}</td>
                             <td className="p-1.5 text-right">{line.qty}</td>
                             <td className="p-1.5 text-center font-bold">{line.currency}</td>
                             <td className="p-1.5 text-right">{Number(line.rate || 0).toLocaleString('en-IN')}</td>

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { CHARGE_BASES, quantityForBasis, quoteChargeFacts, type ChargeBasis } from '../../lib/chargeBasis';
 import {
   QuotationChargeBasis,
   QuotationChargeLine,
@@ -255,6 +256,12 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
         };
       })
     );
+  };
+
+  // Fix 9 C17: a basis from the shared list fills the quantity from the quote's equipment (20' / 40' boxes, CBM, weight); editable
+  const setLineBasis = (id: string, basis: QuotationChargeBasis) => {
+    const shared = (CHARGE_BASES as readonly string[]).includes(basis);
+    updateLine(id, shared ? { basis, qty: quantityForBasis(basis as ChargeBasis, quoteChargeFacts(quote)) } : { basis });
   };
 
   const handleTermsTemplateSelect = (tplLabel: string) => {
@@ -564,13 +571,14 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                   <label className="text-[9.5px] text-[#A8A299] block mb-0.5">Basis</label>
                   <select
                     value={line.basis}
-                    onChange={e => updateLine(line.id, { basis: e.target.value as QuotationChargeBasis })}
+                    onChange={e => setLineBasis(line.id, e.target.value as QuotationChargeBasis)}
                     className={inputCls}
                   >
                     <option value="Per Container">Per Ctr</option>
                     <option value="Per BL">Per BL</option>
                     <option value="Per CBM">Per CBM</option>
                     <option value="Per Lot">Per Lot</option>
+                    {CHARGE_BASES.filter(b => b !== 'Per CBM').map(b => <option key={b} value={b}>{b}</option>)}
                   </select>
                 </div>
                 <div>
@@ -666,13 +674,15 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                   <td className="p-1.5">
                     <select
                       value={line.basis}
-                      onChange={e => updateLine(line.id, { basis: e.target.value as QuotationChargeBasis })}
+                      onChange={e => setLineBasis(line.id, e.target.value as QuotationChargeBasis)}
+                      data-quote-line-basis
                       className="bg-[#16263F] border border-[#26395A] rounded-lg px-2 py-1 text-[#F4EFE6] focus:outline-none focus:border-[#E88B2A]"
                     >
                       <option value="Per Container">Per Container</option>
                       <option value="Per BL">Per BL</option>
                       <option value="Per CBM">Per CBM</option>
                       <option value="Per Lot">Per Lot</option>
+                      {CHARGE_BASES.filter(b => b !== 'Per CBM').map(b => <option key={b} value={b}>{b}</option>)}
                     </select>
                   </td>
                   <td className="p-1.5">

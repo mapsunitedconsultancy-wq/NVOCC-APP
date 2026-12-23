@@ -274,6 +274,10 @@ export interface ChargeItem {
   sellRate?: number;
   sellCurrency?: 'INR' | 'USD' | 'EUR' | 'AED';
   unit?: string;
+  // Fix 9 C17: quantity x rate on a basis. `amount` stays the line total; old lines have none of these ("Per shipment, qty 1").
+  basis?: import('../lib/chargeBasis').ChargeBasis;
+  quantity?: number;
+  unitRate?: number;
 }
 
 export interface Shipment {
@@ -586,6 +590,8 @@ export interface ChargeMasterItem {
   defaultCurrency: 'USD' | 'INR';
   defaultRate: number;
   exportZeroRatedUnderLut: boolean;
+  /** Fix 9 C17: optional default basis for this charge (a new line with this code starts on it) */
+  defaultBasis?: import('../lib/chargeBasis').ChargeBasis;
 }
 
 export interface InvoiceLineItem {

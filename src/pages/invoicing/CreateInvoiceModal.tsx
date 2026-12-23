@@ -11,6 +11,7 @@ import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe 
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
 import type { DdInvoiceDraft } from '../../lib/ddInvoice';
+import { invoiceLineFromCharge } from '../../lib/chargeBasis';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
@@ -277,12 +278,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
         const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
         const ccy: 'USD' | 'INR' = (ch.sellCurrency ?? ch.currency) === 'USD' ? 'USD' : 'INR';
-        const chUnit = ch.unit || 'Job';
-        const chAmt = Number(ch.sellRate ?? ch.amount ?? 0);
-        const qty = chUnit.toUpperCase().includes('CNTR') || chUnit.toUpperCase().includes('CONTAINER')
-          ? Math.max(1, found.containerCount || found.containers?.length || 1)
-          : 1;
-        const unitRate = qty > 1 ? Number((chAmt / qty).toFixed(2)) : chAmt;
+        // Fix 9 C17: a line with a basis brings its own quantity and rate ("3 x 40' @ 1,200" -> qty 3, rate 1,200); old lines keep today's rule
+        const fromCharge = invoiceLineFromCharge(ch, found.containerCount || found.containers?.length || 1);
+        const chUnit = fromCharge.unit;
+        const qty = fromCharge.quantity;
+        const unitRate = fromCharge.rate;
         // P1: the route is printed once (in the voyage strip), so the line carries only the charge name
         const builtDesc = (ch.chargeName || ch.chargeCode || 'Freight Charge').trim();
         return buildInitialLine({

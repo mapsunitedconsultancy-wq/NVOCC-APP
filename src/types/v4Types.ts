@@ -175,7 +175,8 @@ export interface CarrierOption {
 }
 
 export type QuotationCurrency = 'INR' | 'USD' | 'EUR' | 'AED';
-export type QuotationChargeBasis = 'Per Container' | 'Per BL' | 'Per CBM' | 'Per Lot';
+// Fix 9 C17: the old four words stay valid on saved quotes; new lines use the shared basis list
+export type QuotationChargeBasis = 'Per Container' | 'Per BL' | 'Per CBM' | 'Per Lot' | import('../lib/chargeBasis').ChargeBasis;
 export type QuotationServiceType = 'FCL' | 'LCL' | 'Air' | 'Multimodal';
 export type QuotationServiceScope = 'Door-to-CY' | 'Door-to-Door' | 'CY-to-CY' | 'CFS-to-CFS';
 

@@ -61,6 +61,7 @@ export const LIST_DROP_GUARD_KEYS = [
   'documents',
   'waTemplates',
   'managedContainers',
+  'chargeMaster',
 ] as const;
 
 export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];
@@ -118,6 +119,7 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     documents: 'vault documents',
     waTemplates: 'message templates',
     managedContainers: 'container records',
+    chargeMaster: 'charge master entries',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;

@@ -1,4 +1,5 @@
 import { PortsSettings } from './PortsSettings';
+import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState, useEffect } from 'react';
@@ -1530,6 +1531,7 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5 text-right">Default Rate</th>
                   <th className="p-2.5 text-right">Domestic GST</th>
                   <th className="p-2.5 text-right">Export LUT GST</th>
+                  <th className="p-2.5">Default basis</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-[#1C2D4A]">
@@ -1560,6 +1562,18 @@ export const SettingsPage: React.FC = () => {
                       >
                         <option value={0}>0% (LUT Exempt)</option>
                         <option value={18}>{cm.gstRate}% (Taxable)</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 9 C17: optional; a new charge line with this code starts on this basis */}
+                      <select
+                        value={cm.defaultBasis || ''}
+                        data-cm-default-basis={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { defaultBasis: (e.target.value || undefined) as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="">Not set</option>
+                        {CHARGE_BASES.map(b => <option key={b} value={b}>{b}</option>)}
                       </select>
                     </td>
                   </tr>

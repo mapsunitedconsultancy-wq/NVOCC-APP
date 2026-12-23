@@ -1063,3 +1063,52 @@ test('C16: empty stock reads the fleet function (buildActiveFleetContainers) ove
   assert.match(fn, /addAuditLog\('Updated Container Details'/);
   assert.match(fn, /role === 'customer'/);
 });
+
+// ───────────────────────────── C17 ─────────────────────────────
+const cb = await import('./chargeBasis.ts');
+
+test("C17: 3 x 40' at USD 1,200 = USD 3,600 and goes to the invoice line as quantity 3, rate 1,200", () => {
+  const facts = cb.jobChargeFacts({ containers: [{ equipmentType: "40'HC" }, { equipmentType: "40'GP" }, { equipmentType: "40'HC" }, { equipmentType: "20'GP" }], volumeCbm: 58.5, grossWeight: 61200, hblNo: 'H1' });
+  assert.equal(cb.quantityForBasis("Per container 40'", facts), 3);
+  assert.equal(cb.quantityForBasis("Per container 20'", facts), 1);
+  assert.equal(cb.quantityForBasis('Per container (any)', facts), 4);
+  assert.equal(cb.quantityForBasis('Per B/L', facts), 1);
+  assert.equal(cb.quantityForBasis('Per CBM', facts), 58.5);
+  assert.equal(cb.quantityForBasis('Per tonne', facts), 61.2);
+  assert.equal(cb.quantityForBasis('Per KG', facts), 61200);
+  assert.equal(cb.quantityForBasis('Per shipment', facts), 1);
+  assert.equal(cb.lineAmount(3, 1200), 3600);
+  const charge: any = { chargeName: 'Ocean Freight', currency: 'USD', basis: "Per container 40'", quantity: 3, unitRate: 1200, amount: 3600 };
+  assert.deepEqual(cb.invoiceLineFromCharge(charge, 4), { quantity: 3, unit: "CNTR 40'", rate: 1200 });
+  assert.equal(cb.basisText("Per container 40'", 2, 'USD', 1200), "2 x 40' @ USD 1,200");
+  assert.equal(cb.basisText('Per Container', 2, 'USD', 1200), '2 x container @ USD 1,200');
+  const modal = read('../pages/invoicing/CreateInvoiceModal.tsx');
+  assert.match(modal, /invoiceLineFromCharge\(ch, found\.containerCount/);
+});
+
+test('C17: an old line (no basis) reads "Per shipment, qty 1" and keeps its saved amount and today\'s invoice rule', () => {
+  const old: any = { chargeName: 'Origin THC', currency: 'INR', amount: 15500, unit: 'CNTR' };
+  assert.deepEqual(cb.lineBasisOf(old), { basis: 'Per shipment', quantity: 1, unitRate: 15500, amount: 15500, legacy: true });
+  assert.deepEqual(cb.invoiceLineFromCharge(old, 2), { quantity: 2, unit: 'CNTR', rate: 7750 });
+  assert.deepEqual(cb.invoiceLineFromCharge({ amount: 4500 }, 3), { quantity: 1, unit: 'Job', rate: 4500 });
+  assert.equal(cb.normalizeBasis('Per BL'), 'Per B/L');
+  assert.equal(cb.normalizeBasis('Per Lot'), 'Per shipment');
+  assert.equal(cb.quantityForBasis("Per container 40'", cb.quoteChargeFacts({ equipmentRows: [{ containerType: "40'HC", qty: 2 }, { containerType: "20'GP", qty: 1 }] })), 2);
+});
+
+test('C17: job P&L equals the sum of line amounts; the wizard saves basis, quantity and rate; Charge Master syncs with its default basis', async () => {
+  const { computeJobPnl } = await import('./jobPnl.ts');
+  const job: any = { id: 'J-C17', jobType: 'Export', status: 'booked', containers: [], roe: 84, charges: [
+    { id: 'a', chargeCode: 'THC', chargeName: 'THC', category: 'THC', currency: 'INR', basis: "Per container 40'", quantity: 2, unitRate: 15000, amount: 30000, amountInINR: 30000, rate: 1, billedTo: 'shipper', paymentTerm: 'Prepaid', status: 'pending' },
+    { id: 'b', chargeCode: 'DOC', chargeName: 'Documentation', category: 'Documentation', currency: 'INR', amount: 4500, amountInINR: 4500, rate: 1, billedTo: 'shipper', paymentTerm: 'Prepaid', status: 'pending' },
+  ] };
+  assert.equal(computeJobPnl(job, [], []).plannedRevenueINR, 34500);
+  const wiz = read('../pages/shipments/CreateShipmentModal.tsx');
+  assert.match(wiz, /basis: line\.basis \|\| 'Per shipment',\s*quantity: line\.quantity \?\? 1,\s*unitRate:/);
+  assert.match(wiz, /sellAmount: lineAmount\(q, rate\)/);
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_charge_master_v1', snapshotKey: 'chargeMaster', list: true }), []);
+  assert.deepEqual(syncProblems({ storageKey: 'maps_shipments', snapshotKey: 'shipments', list: true }), []);
+  assert.match(read('../pages/settings/SettingsPage.tsx'), /data-cm-default-basis/);
+  assert.match(read('../components/common/PrintModal.tsx'), /basisText\(line\.basis, line\.qty, line\.currency, line\.rate\)/);
+});
