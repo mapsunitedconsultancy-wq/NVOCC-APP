@@ -1,4 +1,5 @@
 import React, { useState, useMemo } from 'react';
+import { carrierFilterOptions, matchesCarrier } from '../../lib/carrierOptions';
 import { useApp } from '../../context/AppContext';
 import {
   ManagedContainer,
@@ -91,7 +92,8 @@ export const ContainerControlPage: React.FC = () => {
     deliveryOrders,
     ddTariffs,
     firmDetails,
-    invoices
+    invoices,
+    parties
   } = useApp();
 
   // Active top-level sub-module tab
@@ -283,11 +285,13 @@ export const ContainerControlPage: React.FC = () => {
       const matchStage = stageFilter === 'ALL' || c.currentStage === stageFilter;
       const matchRisk = riskFilter === 'ALL' || effectiveRisk === riskFilter;
       const matchCfs = cfsFilter === 'ALL' || c.cfsName.toLowerCase().includes(cfsFilter.toLowerCase());
-      const matchCarrier = carrierFilter === 'ALL' || c.carrierName.toLowerCase().includes(carrierFilter.toLowerCase());
+      const matchCarrier = matchesCarrier(carrierFilter, c.carrierName);
 
       return matchSearch && matchDirection && matchStage && matchRisk && matchCfs && matchCarrier;
     });
   }, [activeFleetContainers, dndByContainerId, searchTerm, directionFilter, stageFilter, riskFilter, cfsFilter, carrierFilter]);
+
+  const carrierOptions = useMemo(() => carrierFilterOptions(parties || [], activeFleetContainers), [parties, activeFleetContainers]);
 
   // Bulk Selection Helpers
   const handleToggleSelectAll = () => {
@@ -708,12 +712,10 @@ export const ContainerControlPage: React.FC = () => {
                 className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1 text-xs text-[#F4EFE6] font-semibold"
               >
                 <option value="ALL">Shipping Line: All</option>
-                <option value="Maersk">Maersk Line</option>
-                <option value="MSC">MSC</option>
-                <option value="CMA">CMA CGM</option>
-                <option value="Hapag">Hapag-Lloyd</option>
-                <option value="COSCO">COSCO</option>
-                <option value="ONE">ONE</option>
+                {/* Fix 9 C18: the company's carriers (Party Master type Carrier + carriers on its jobs) */}
+                {carrierOptions.map(name => (
+                  <option key={name} value={name}>{name}</option>
+                ))}
               </select>
 
               {(searchTerm || directionFilter !== 'ALL' || riskFilter !== 'ALL' || cfsFilter !== 'ALL' || carrierFilter !== 'ALL') && (

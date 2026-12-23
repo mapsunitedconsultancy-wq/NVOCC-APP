@@ -1112,3 +1112,22 @@ test('C17: job P&L equals the sum of line amounts; the wizard saves basis, quant
   assert.match(read('../pages/settings/SettingsPage.tsx'), /data-cm-default-basis/);
   assert.match(read('../components/common/PrintModal.tsx'), /basisText\(line\.basis, line\.qty, line\.currency, line\.rate\)/);
 });
+
+// ───────────────────────────── C18 ─────────────────────────────
+test("C18: the Shipping Line filter lists the company's carriers (Party Master Carrier + carriers on jobs), no fixed names", async () => {
+  const { carrierFilterOptions, matchesCarrier } = await import('./carrierOptions.ts');
+  const parties: any[] = [
+    { type: 'Carrier', name: 'Mediterranean Shipping Company' },
+    { type: 'Carrier', name: 'Old Line', deleted_at: '2026-12-01T00:00:00Z' },
+    { type: 'Shipper', name: 'Tapi Chem Industries Pvt Ltd' },
+  ];
+  const rows: any[] = [{ carrierName: 'Maersk Line' }, { carrierName: 'maersk  line' }, { carrierName: '' }, { carrierName: 'Mediterranean Shipping Company' }];
+  assert.deepEqual(carrierFilterOptions(parties, rows), ['Maersk Line', 'Mediterranean Shipping Company']);
+  assert.deepEqual(carrierFilterOptions([], []), []);
+  assert.equal(matchesCarrier('Maersk Line', 'MAERSK LINE'), true);
+  assert.equal(matchesCarrier('MSC', 'MSC Mediterranean'), false);
+  assert.equal(matchesCarrier('ALL', 'anything'), true);
+  const page = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.doesNotMatch(page, /<option value="Hapag">Hapag-Lloyd<\/option>/);
+  assert.match(page, /carrierOptions\.map\(name =>/);
+});
