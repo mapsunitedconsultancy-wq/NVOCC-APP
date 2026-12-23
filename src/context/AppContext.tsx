@@ -356,6 +356,7 @@ interface AppContextType {
   /** Fix 9 C15: a D&D invoice draft waiting to open in the Create Invoice form (not saved until the user saves it) */
   ddInvoiceDraft: DdInvoiceDraft | null;
   openDdInvoice: (draft: DdInvoiceDraft) => void;
+  updateContainerDetails: (base: ManagedContainer, patch: Pick<ManagedContainer, 'ownership' | 'depotName' | 'depotPartyId' | 'condition'>) => boolean;
   closeDdInvoice: () => void;
   cancelHBL: (id: string, reason: string) => boolean;
 
@@ -2246,6 +2247,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
    * tracking milestones read), the job records the same real event date, and an audit line is written. A save that cannot be made
    * shows an ERROR and returns false: the success toast only follows a real save.
    */
+  // Fix 9 C16: ownership, depot and condition of a box (empty stock). The row shown may be built from the job only: then
+  // the saved record is created from it. Old records simply have none of these fields.
+  const updateContainerDetails = (base: ManagedContainer, patch: Pick<ManagedContainer, 'ownership' | 'depotName' | 'depotPartyId' | 'condition'>): boolean => {
+    if (currentUser?.role === 'customer') { showToast('error', 'Not allowed', 'A customer login cannot change container records.'); return false; }
+    const clean = {
+      ownership: patch.ownership || undefined,
+      depotName: String(patch.depotName || '').trim() || undefined,
+      depotPartyId: patch.depotPartyId || undefined,
+      condition: patch.condition || undefined,
+    };
+    const existing = managedContainers.find(c => c.id === base.id || c.containerNumber === base.containerNumber);
+    const before = existing || base;
+    const changes = (['ownership', 'depotName', 'condition'] as const)
+      .filter(k => String((before as any)[k] || '') !== String((clean as any)[k] || ''))
+      .map(k => `${k === 'depotName' ? 'Depot' : k === 'ownership' ? 'Ownership' : 'Condition'}: ${(before as any)[k] || '—'} -> ${(clean as any)[k] || '—'}`);
+    if (changes.length === 0) { showToast('info', 'No changes', `${base.containerNumber} is unchanged.`); return true; }
+    const stored = { ...(existing || { ...base, stageHistory: (base.stageHistory || []).filter(h => !h.derived) }), ...clean } as ManagedContainer;
+    setManagedContainers(prev => prev.some(c => c.id === stored.id || c.containerNumber === stored.containerNumber)
+      ? prev.map(c => (c.id === stored.id || c.containerNumber === stored.containerNumber ? { ...c, ...clean } : c))
+      : [stored, ...prev]);
+    addAuditLog('Updated Container Details', 'Container Control', base.containerNumber, changes.join('; '));
+    showToast('success', `${base.containerNumber} saved`, changes.join('; '));
+    return true;
+  };
+
   const updateContainerStage = (
     containerId: string,
     newStage: LifecycleStage,
@@ -6090,6 +6116,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         cancelHBL,
         ddInvoiceDraft,
         openDdInvoice,
+        updateContainerDetails,
         closeDdInvoice,
         mbls,
         addMBL,

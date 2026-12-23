@@ -1001,3 +1001,65 @@ test('C15: can() lets Finance create a D&D invoice and blocks Sales; AppContext 
   assert.equal(d.fromIso, '2026-12-14');
   assert.equal(d.toIso, '2026-12-18');
 });
+
+// ───────────────────────────── C16 ─────────────────────────────
+const es = await import('./emptyStock.ts');
+const esToday = new Date(2026, 11, 21);
+
+test('C16: a returned import box appears with days idle, depot and ownership; a box on a live leg does not; totals by size', () => {
+  const rows: any[] = [
+    { id: 'a', containerNumber: 'TGHU1234567', direction: 'Import', currentStage: 'EMPTY RETURNED', equipmentType: "40'HC", shipmentId: 'J1', ownership: 'COC', depotName: 'Allcargo Depot Mundra', stageHistory: [{ stage: 'GATED OUT', timestamp: '2026-12-05 10:00' }, { stage: 'EMPTY RETURNED', timestamp: '2026-12-10 09:00' }] },
+    { id: 'b', containerNumber: 'MSCU7712359', direction: 'Export', currentStage: 'EMPTY PICKED UP', equipmentType: "20'GP", shipmentId: 'J2', stageHistory: [], eirLog: [{ direction: 'OUT', date: '2026-12-18', eirNumber: 'E1' }] },
+    { id: 'c', containerNumber: 'MSKU1111111', direction: 'Import', currentStage: 'GATED OUT', equipmentType: "40'HC", shipmentId: 'J3', stageHistory: [{ stage: 'GATED OUT', timestamp: '2026-12-19' }] },
+    { id: 'd', containerNumber: 'MSKU2222222', direction: 'Export', currentStage: 'IN TRANSIT', equipmentType: "40'HC", shipmentId: 'J4', stageHistory: [] },
+    { id: 'e', containerNumber: 'TCLU3333333', direction: 'Import', currentStage: 'EMPTY RETURNED', equipmentType: "20'GP", shipmentId: 'J5', stageHistory: [] },
+  ];
+  const stock = es.buildEmptyStock(rows, esToday);
+  assert.deepEqual(stock.map(r => r.containerNumber).sort(), ['MSCU7712359', 'TCLU3333333', 'TGHU1234567']);
+  const a = stock.find(r => r.containerNumber === 'TGHU1234567')!;
+  assert.equal(a.daysIdle, 11);
+  assert.equal(a.sinceIso, '2026-12-10');
+  assert.equal(a.depot, 'Allcargo Depot Mundra');
+  assert.equal(a.ownership, 'COC');
+  assert.equal(a.side, 'Import return');
+  const b = stock.find(r => r.containerNumber === 'MSCU7712359')!;
+  assert.equal(b.side, 'Export pick-up');
+  assert.equal(b.daysIdle, 3);
+  assert.equal(b.depot, 'Depot not set');
+  assert.equal(b.ownership, '—');
+  const e = stock.find(r => r.containerNumber === 'TCLU3333333')!;
+  assert.equal(e.daysIdle, null);
+  assert.equal(e.sinceIso, '');
+  const t = es.emptyStockTotals(stock);
+  assert.deepEqual(t.bySize, [{ key: "20'GP", count: 2 }, { key: "40'HC", count: 1 }]);
+  assert.deepEqual(t.byDepot, [{ key: 'Depot not set', count: 2 }, { key: 'Allcargo Depot Mundra', count: 1 }]);
+  assert.equal(es.filterEmptyStock(stock, { depot: 'Depot not set' }).length, 2);
+  assert.match(es.emptyStockCsv(stock, iso => iso), /^Container,Size \/ type,Side,Ownership,Depot,Since,Days idle,Condition,Last job\n/);
+});
+
+test('C16: the same box returned on an import and later picked up for a live export shows only its latest state', () => {
+  const rows: any[] = [
+    { id: 'old', containerNumber: 'TGHU1234567', direction: 'Import', currentStage: 'EMPTY RETURNED', shipmentId: 'J1', stageHistory: [{ stage: 'EMPTY RETURNED', timestamp: '2026-12-10' }] },
+    { id: 'new', containerNumber: 'TGHU 1234567', direction: 'Export', currentStage: 'STUFFING', shipmentId: 'J9', stageHistory: [{ stage: 'STUFFING', timestamp: '2026-12-15' }] },
+  ];
+  assert.equal(es.buildEmptyStock(rows, esToday).length, 0);
+});
+
+test('C16: empty stock reads the fleet function (buildActiveFleetContainers) over every job; container records sync with new fields', async () => {
+  const { buildActiveFleetContainers } = await import('./containerFleet.ts');
+  const job: any = { id: 'J-ES1', jobType: 'Import', status: 'delivered', polCode: 'CNSHA', podCode: 'INMUN', containers: [{ containerNumber: 'TGHU1234567', equipmentType: "20'GP" }] };
+  const rec: any = { id: 'm1', containerNumber: 'TGHU1234567', shipmentId: 'J-ES1', direction: 'Import', currentStage: 'EMPTY RETURNED', equipmentType: "20'GP", depotName: 'Kandla Empty Yard', stageHistory: [{ stage: 'EMPTY RETURNED', timestamp: '2026-12-12 10:00', location: '', updatedBy: 'x' }], alertsSent: [], cfsName: '', cfsLocation: '' };
+  const fleet = buildActiveFleetContainers([job], [rec], [], [], [], [], { today: esToday });
+  const stock = es.buildEmptyStock(fleet as any[], esToday);
+  assert.equal(stock.length, 1);
+  assert.equal(stock[0].daysIdle, 9);
+  assert.equal(stock[0].depot, 'Kandla Empty Yard');
+  const panel = read('../components/container-control/EmptyStockPanel.tsx');
+  assert.match(panel, /buildActiveFleetContainers\(jobs as any, managedContainers/);
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_managed_containers_v2', snapshotKey: 'managedContainers', list: true }), []);
+  const ctx = read('../context/AppContext.tsx');
+  const fn = ctx.slice(ctx.indexOf('const updateContainerDetails = '), ctx.indexOf('const updateContainerStage = ('));
+  assert.match(fn, /addAuditLog\('Updated Container Details'/);
+  assert.match(fn, /role === 'customer'/);
+});

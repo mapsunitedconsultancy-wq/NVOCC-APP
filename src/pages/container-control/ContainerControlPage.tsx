@@ -65,6 +65,7 @@ import { AddContainerModal } from '../../components/container-control/AddContain
 import { BulkImportContainersModal } from '../../components/container-control/BulkImportContainersModal';
 import { ContainerInvoiceModal } from '../../components/container-control/ContainerInvoiceModal';
 import { CreateDdInvoiceButton, DdBoxesToBill, DdInvoicesList } from '../../components/container-control/DdBillingPanel';
+import { ContainerDetailsEditor, EmptyStockPanel, useEmptyStock } from '../../components/container-control/EmptyStockPanel';
 import { ddBillingClocks, ddBillingText, ddBoxBilling, ddInvoiceList } from '../../lib/ddInvoice';
 import { PublicContainerTrackingView } from '../../components/container-control/PublicContainerTrackingView';
 
@@ -94,7 +95,9 @@ export const ContainerControlPage: React.FC = () => {
   } = useApp();
 
   // Active top-level sub-module tab
-  const [activeTab, setActiveTab] = useState<'fleet' | 'dnd' | 'cfs' | 'alerts' | 'billing' | 'ledger'>('fleet');
+  const [activeTab, setActiveTab] = useState<'fleet' | 'dnd' | 'cfs' | 'alerts' | 'billing' | 'ledger' | 'empty'>('fleet');
+  // Fix 9 C16: empty stock (same fleet rows)
+  const emptyStock = useEmptyStock();
 
   // Sub-Module 1 view mode (Table, Kanban, Risk Grid, CFS View)
   const [fleetViewMode, setFleetViewMode] = useState<'table' | 'kanban' | 'risk_grid' | 'cfs_view'>('table');
@@ -194,8 +197,9 @@ export const ContainerControlPage: React.FC = () => {
   const dndEquipEffective = dndEquip || (activeDndOption?.size === '20' ? "20'GP" : "40'HC");
 
   const selectedContainerForLifecycle: ManagedContainer | null = useMemo(
-    () => (lifecycleId ? activeFleetContainers.find(c => c.id === lifecycleId) || null : null),
-    [lifecycleId, activeFleetContainers]
+    // Fix 9 C16: an empty box on a finished job is opened from Empty stock (same fleet function, all jobs)
+    () => (lifecycleId ? activeFleetContainers.find(c => c.id === lifecycleId) || emptyStock.fleet.find(c => c.id === lifecycleId) || null : null),
+    [lifecycleId, activeFleetContainers, emptyStock.fleet]
   );
 
   // Item 9: Escape closes the container lifecycle modal
@@ -536,7 +540,8 @@ export const ContainerControlPage: React.FC = () => {
           { id: 'cfs', label: '3. CFS Charge Calculator', icon: Sliders, badge: '12 CFS Tariffs' },
           { id: 'alerts', label: '4. WhatsApp Alert Hub', icon: MessageSquare, badge: '4 Templates' },
           { id: 'billing', label: '5. Invoices & Billing', icon: FileText, badge: `${ddInvoiceList(invoices as any[]).length + (isNewTenantWorkspace() ? 0 : containerControlInvoices.length)}` },
-          { id: 'ledger', label: '6. Party Ledger & Aging', icon: Coins, badge: '5 Buckets' }
+          { id: 'ledger', label: '6. Party Ledger & Aging', icon: Coins, badge: '5 Buckets' },
+          { id: 'empty', label: '7. Empty stock', icon: Boxes, badge: `${emptyStock.rows.length}` }
         ].map(tab => {
           const Icon = tab.icon;
           const isActive = activeTab === tab.id;
@@ -1222,6 +1227,7 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE 3: D&D EXPOSURE ENGINE & FLEET CALCULATOR
          ══════════════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'empty' && <EmptyStockPanel onOpenBox={row => setSelectedContainerForLifecycle(row)} />}
       {activeTab === 'dnd' && <DdBoxesToBill />}
       {activeTab === 'dnd' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
@@ -2226,6 +2232,7 @@ export const ContainerControlPage: React.FC = () => {
                     </div>
                   );
                 })()}
+                <div className="mt-2"><ContainerDetailsEditor key={selectedContainerForLifecycle.id} row={selectedContainerForLifecycle} /></div>
               </div>
 
               {/* Fast Advance Dropdown */}

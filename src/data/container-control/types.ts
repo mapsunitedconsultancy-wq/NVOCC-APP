@@ -103,6 +103,11 @@ export interface ManagedContainer {
   /** Fix 9 C15: last day of D&D already invoiced (ISO) and the D&D invoices on this box; kept in step with the invoices */
   ddBilledUpTo?: string;
   ddInvoiceIds?: string[];
+  /** Fix 9 C16: empty stock details, all optional (shown "—" / "Depot not set" when not entered) */
+  ownership?: 'SOC' | 'COC' | 'Leased';
+  depotName?: string;
+  depotPartyId?: string;
+  condition?: 'Sound' | 'Damaged';
 }
 
 export interface CFSTariff {
