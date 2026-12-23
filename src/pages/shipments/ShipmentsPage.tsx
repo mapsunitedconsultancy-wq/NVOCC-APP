@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { statusPillLabel } from '../../lib/trackingMilestones';
 import { shipmentOnLane, tradeLanes } from '../../lib/dashboardMetrics';
 import { findPort } from '../../lib/portList';
 import { formatDateStandard as fmtLaneDate } from '../../utils/systemClock';
@@ -406,7 +407,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         )}
                       </td>
                       <td className="p-3 font-sans">
-                        <StatusPill status={trackingOf(shipment).status} size="xs" pulse={trackingOf(shipment).status === 'on_vessel' || shipment.status === 'delayed'} />
+                        <StatusPill status={trackingOf(shipment).status} label={statusPillLabel(trackingOf(shipment))} size="xs" pulse={trackingOf(shipment).status === 'on_vessel' || shipment.status === 'delayed'} />
                         {(() => {
                           // G1: voyage dates drive these flags (ETD passed => status behind voyage, ETA passed => arrival not updated)
                           const flags = getVoyageDateFlags(shipment, sailings);

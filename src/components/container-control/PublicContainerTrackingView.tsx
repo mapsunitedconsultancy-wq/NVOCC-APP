@@ -1,11 +1,13 @@
 import React, { useState } from 'react';
+import { eirNoteText } from '../../lib/jobContainerView';
+import { stageEventDate } from '../../lib/ddTariffs';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { ManagedContainer } from '../../data/container-control';
 import { formatDateStandard } from '../../utils/systemClock';
 import { addDays, getToday } from '../../lib/time';
 import { yardStayDays, yardStayText } from '../../lib/ddTariffs';
-import { buildActiveFleetContainers, ddClockLabel, ddGroupOf, fleetRowDnD } from '../../lib/containerFleet';
+import { buildActiveFleetContainers, ddClockLabel, ddGroupOf, fleetRowDnD, stageDaysText } from '../../lib/containerFleet';
 import { formatStageTimestampDisplay } from '../../lib/containerStageSync';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName, jobCarrierScac, realArrivalDate, findJobSailing } from '../../lib/trackingMilestones';
@@ -83,7 +85,10 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
   const companyName = (firmDetails?.tradeName || firmDetails?.legalName || '').trim();
   const opsPhone = String((firmDetails as any)?.whatsappNumber || firmDetails?.phone || '').replace(/[^\d]/g, '');
   const jobHbl = hbls.find(h => (h as any).shipmentId === container.shipmentId);
-  const jobInvoice = invoices.find(i => (i as any).shipmentId === container.shipmentId);
+  // Fix 9 D5: the job's real tax invoice (not a cancelled one, not a credit note); its credit notes are listed as Credit Note
+  const jobInvoices = invoices.filter(i => (i as any).shipmentId === container.shipmentId && String((i as any).status || '').toLowerCase() !== 'cancelled');
+  const jobInvoice = jobInvoices.find(i => (i as any).invoiceType !== 'Credit Note');
+  const jobCreditNotes = jobInvoices.filter(i => (i as any).invoiceType === 'Credit Note');
 
   const isImport = container.direction === 'Import';
   const importStages = ['CONFIRMED', 'ARRIVED', 'DISCHARGED', 'AT CFS', 'DO RECEIVED', 'GATED OUT', 'DELIVERED', 'EMPTY IN TRANSIT', 'EMPTY RETURNED', 'BILLED'];
@@ -242,9 +247,14 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                       </div>
                       <span className={`text-[8.5px] font-mono ${isCurrent ? 'text-[#0A1628] font-semibold' : 'opacity-70'}`}>
                         {isCurrent
-                          ? (container.daysAtStage === 0 ? 'Today' : `${container.daysAtStage}d here`)
+                          ? stageDaysText(container, 'here')
                           : isPassed
-                          ? ((stg === 'ARRIVED' || stg === 'DISCHARGED') && isImport && !hasRealArrival ? 'Passed · no date' : 'Complete')
+                          ? (() => {
+                              // Fix 9 D5: a passed stage shows its date, or "Passed - no date" (arrival only from a real arrival date)
+                              if ((stg === 'ARRIVED' || stg === 'DISCHARGED') && isImport && !hasRealArrival) return 'Passed - no date';
+                              const d = stageEventDate(container as any, [stg]);
+                              return d ? formatDateStandard(d) : 'Passed - no date';
+                            })()
                           : 'Pending'}
                       </span>
                     </div>
@@ -265,7 +275,7 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
               <div className="space-y-1.5 text-xs">
                 {container.stageHistory.map((h, i) => (
                   <div key={i} className="flex justify-between gap-2 py-1 border-b border-[#1C2D4A]/50">
-                    <span className="font-bold text-[#F4EFE6] uppercase">{h.stage}{h.notes ? <span className="block text-[10px] font-normal text-[#A8A299] normal-case">{h.notes}</span> : null}</span>
+                    <span className="font-bold text-[#F4EFE6] uppercase">{h.stage}{h.notes ? <span className="block text-[10px] font-normal text-[#A8A299] normal-case">{eirNoteText(h.notes)}</span> : null}</span>
                     <span className="font-mono text-[10px] text-[#A8A299] text-right shrink-0">{formatStageTimestampDisplay(h.timestamp)}</span>
                   </div>
                 ))}
@@ -392,9 +402,12 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
             >
               <div>
                 <span className="text-xs font-bold text-[#F4EFE6] group-hover:text-[#E88B2A] block transition-colors">
-                  Tax Invoice
+                  {(jobInvoice as any)?.invoiceType === 'Debit Note' ? 'Debit Note' : 'Tax Invoice'}
                 </span>
-                <span className="text-[10px] text-[#A8A299]">{jobInvoice ? jobInvoice.invoiceNumber : 'Not raised yet'}</span>
+                <span className="text-[10px] text-[#A8A299]" data-client-invoice-no>{jobInvoice ? jobInvoice.invoiceNumber : 'Not raised yet'}</span>
+                {jobCreditNotes.map(cn => (
+                  <span key={cn.id} className="block text-[10px] text-[#A8A299]" data-client-credit-note>Credit Note {cn.invoiceNumber}</span>
+                ))}
               </div>
               <Download className="w-4 h-4 text-[#A8A299] group-hover:text-[#E88B2A]" />
             </button>

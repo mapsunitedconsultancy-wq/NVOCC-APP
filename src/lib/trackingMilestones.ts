@@ -12,13 +12,25 @@
  */
 import { parseManifestDate, formatDocDate } from './manifestDocs';
 import { resolveJobRoute } from './importRoute';
+import { deriveBoxStage } from './containerStageSync';
+
+/**
+ * Fix 9 D3: a box's stage as Container Control shows it (fix 7 A2: the stage an EIR or a job date means, moved forward, never
+ * back). Display only: a shown stage line is added to the copy used here, the saved record is not changed.
+ */
+function withShownStage(c: Rec, job: Rec, today: Date): Rec {
+  const d = deriveBoxStage(c, job, today);
+  if (!d.changed || !d.date) return c;
+  const iso = `${d.date.getFullYear()}-${String(d.date.getMonth() + 1).padStart(2, '0')}-${String(d.date.getDate()).padStart(2, '0')}`;
+  return { ...c, currentStage: d.stage, stageHistory: [...(c.stageHistory || []), { stage: d.stage, timestamp: iso, derived: true, notes: d.note }] };
+}
 
 type Rec = Record<string, any>;
 
 export type MilestoneState = 'done' | 'current' | 'upcoming';
 
 export interface Milestone {
-  key: 'booked' | 'gate_in' | 'leo' | 'sailed' | 'transhipment' | 'eta' | 'arrived' | 'do_issued' | 'delivered';
+  key: 'booked' | 'gate_in' | 'leo' | 'sailed' | 'transhipment' | 'eta' | 'arrived' | 'do_issued' | 'gated_out' | 'delivered';
   title: string;
   /** DD-MMM-YYYY, or '' when the job has no date for this step */
   date: string;
@@ -152,7 +164,7 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const jobBoxNos = new Set((job.containers || []).map((c: Rec) => up(c.containerNumber)).filter(Boolean));
   const myContainers = (ctx.containers || []).filter(
     c => c.shipmentId === job.id || (c.containerNumber && jobBoxNos.has(up(c.containerNumber)))
-  );
+  ).map(c => withShownStage(c, job, today));
   const myHbls = (ctx.hbls || []).filter(h => h.shipmentId === job.id || (job.hblNo && up(h.hblNumber) === up(job.hblNo)));
   const myVgms = (ctx.vgms || []).filter(v => v.shipmentId === job.id);
   const sailing = findJobSailing(job, ctx.sailings || []);
@@ -201,6 +213,9 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
 
   const delivered = stored === 'delivered' || myDos.some(d => d.status === 'Delivered') ||
     containerAtOrPast(myContainers, ['DELIVERED', 'EMPTY RETURNED']);
+  // Fix 9 D3: an import box that left the port / CFS full (EIR Out, GATED OUT stage, or the job's gate-out date)
+  const gatedOut = isImport && (has(job.gateOutDate) || containerAtOrPast(myContainers, ['GATED OUT', 'DELIVERED', 'EMPTY RETURNED']));
+  const gatedOutDate = isImport ? (stageDate(myContainers, ['GATED OUT']) || fmt(job.gateOutDate)) : '';
   const deliveredDate = stageDate(myContainers, ['DELIVERED', 'EMPTY RETURNED']) || eventDate(job, /deliver/i);
 
   // Booking date: prefer explicit job.bookingDate, then booking event, then createdDate, but NEVER show a system-entry
@@ -242,6 +257,7 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
     list.push({ key: 'arrived', title: `Arrived ${podCity || 'port of discharge'}`, date: arrivedDate, location: podCity, done: true });
   }
   if (isImport && doIssued) list.push({ key: 'do_issued', title: 'Delivery Order Issued', date: doDate, location: podCity, done: true });
+  if (gatedOut) list.push({ key: 'gated_out', title: 'Gated out', date: gatedOutDate, location: podCity, done: true });
   if (delivered) {
     list.push({ key: 'delivered', title: isImport ? 'Delivered / Empty Returned' : 'Delivered', date: deliveredDate, location: '', done: true });
   }
@@ -257,23 +273,34 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   // ---- status shown ------------------------------------------------------------------------------------------
   let derived = 'booked';
   if (delivered) derived = 'delivered';
+  else if (gatedOut) derived = 'destination_cfs';
   else if (doIssued) derived = 'destination_cfs';
   else if (arrived) derived = 'discharged';
   else if (sailed) derived = 'sailed';
   else if (leo) derived = 'customs_cleared';
   else if (gateIn) derived = 'at_cfs';
 
+
   const keepStored = ['cancelled', 'delayed', 'draft'].includes(stored) || (STATUS_RANK[derived] ?? 0) <= storedRank;
   const status = keepStored ? stored : derived;
   const creditHold = up(job.statusLabel) === 'CREDIT HOLD' && (status === 'booked');
-  const statusLabel = keepStored
+  // Fix 9 D3: a gated-out import says "Gated out" until it is delivered (never moves a job backwards)
+  const showGatedOut = gatedOut && !delivered && !['cancelled', 'delayed', 'draft'].includes(stored) && storedRank <= STATUS_RANK.destination_cfs;
+  const statusLabel = showGatedOut
+    ? 'Gated out'
+    : keepStored
     ? (job.statusLabel || STATUS_LABEL[stored] || stored.replace(/_/g, ' '))
     : creditHold ? 'Credit Hold' : STATUS_LABEL[derived];
 
   const inTransit = sailed && !arrived && !delivered && stored !== 'cancelled';
-  const headline = delivered ? 'Delivered' : doIssued ? 'DO issued' : arrived ? 'Arrived' : inTransit ? 'In transit' : leo ? 'Customs cleared' : gateIn ? 'At origin CFS' : 'Booked';
+  const headline = delivered ? 'Delivered' : showGatedOut ? 'Gated out' : doIssued ? 'DO issued' : arrived ? 'Arrived' : inTransit ? 'In transit' : leo ? 'Customs cleared' : gateIn ? 'At origin CFS' : 'Booked';
 
   return { milestones, status, statusLabel, inTransit, headline, sailed, arrived };
+}
+
+/** Fix 9 D3: the extra wording a status pill shows beside its colour ("Gated out"), else undefined (the pill's own label). */
+export function statusPillLabel(view: { statusLabel?: string }): string | undefined {
+  return view?.statusLabel === 'Gated out' ? 'Gated out' : undefined;
 }
 
 /** The status key + wording to show for a job on any screen. */

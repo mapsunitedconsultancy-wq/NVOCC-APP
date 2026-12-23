@@ -3978,7 +3978,7 @@ export const PrintModal: React.FC = () => {
                   })()}
                   <div className="border-b border-black px-4 py-2 bg-white uppercase text-[9px]">
                     FREE DAYS: <strong>{Number(data.grantedFreeDays) > 0 ? `${data.grantedFreeDays} DAYS` : '—'}</strong>
-                    {data.freeDaysExpiryDate && !/on\s+arrival/i.test(String(data.freeDaysExpiryDate)) ? <> &nbsp;·&nbsp; FREE TIME ENDS: <strong>{noticeDate(data.freeDaysExpiryDate)}</strong></> : null}
+                    {data.freeDaysExpiryDate && !/on\s+arrival/i.test(String(data.freeDaysExpiryDate)) ? <> &nbsp;·&nbsp; FREE TIME ENDS: <strong>{noticeDate(data.freeDaysExpiryDate)}</strong></> : Number(data.grantedFreeDays) > 0 ? <> &nbsp;·&nbsp; FREE TIME: <strong>FROM ARRIVAL DATE</strong></> : null}
                   </div>
                   {noticeBank && (noticeBank.accountNumber || noticeBank.upiId) && (
                     <div className="border-b border-black px-4 py-2 bg-white text-[9px] leading-[1.5]">

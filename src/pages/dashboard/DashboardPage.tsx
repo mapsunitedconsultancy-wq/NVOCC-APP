@@ -1,4 +1,6 @@
 import { priorityStripText } from '../../lib/portNames';
+import { statusPillLabel } from '../../lib/trackingMilestones';
+import { isActiveShipment } from '../../lib/jobPnl';
 import React, { useState, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
@@ -135,8 +137,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
 
   // Filtered live feed. Statuses come from the job's recorded events (same rule as every other screen).
+  // Fix 9 D10: the live stream lists active jobs only (isActiveShipment), as the register shows them
   const filteredFeed = shipments.filter(s => {
     const view = trackingOf(s);
+    if (!isActiveShipment(s) || view.status === 'delivered') return false;
     if (feedFilter === 'port') return view.status === 'at_port' || view.status === 'at_cfs' || view.status === 'customs_cleared';
     // A3: every job whose vessel has sailed and not yet arrived
     if (feedFilter === 'transit') return !s.deleted_at && view.inTransit;
@@ -165,7 +169,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       active: i === months.length - 1
     }));
   })();
-  const statusMix = shipmentStatusMix(shipments);
+  const statusMix = shipmentStatusMix(shipments, s => trackingOf(s).status);
   const topShippers = topShippersByRevenue(shipments, invoices, vendorBills);
   const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
   // G5: jobs created in the last 7 days, same window as the growth figure
@@ -775,7 +779,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
                           <span className="font-mono font-bold text-sm text-[#E88B2A] group-hover:underline">
                             {shipment.id}
                           </span>
-                          <StatusPill status={trackingOf(shipment).status} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+                          <StatusPill status={trackingOf(shipment).status} label={statusPillLabel(trackingOf(shipment))} size="xs" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
                           {carrierBadge}
                         </div>
 

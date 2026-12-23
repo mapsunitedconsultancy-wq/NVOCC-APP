@@ -58,7 +58,7 @@ import { DdTariffManager } from '../../components/container-control/DdTariffMana
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildActiveFleetContainers, containerPartyName, ddAccruedText, ddGroupOf, fleetRowDnD, summarizeFleetRisk } from '../../lib/containerFleet';
+import { buildActiveFleetContainers, containerPartyName, ddAccruedText, ddGroupOf, fleetRowDnD, stageDaysText, summarizeFleetRisk } from '../../lib/containerFleet';
 import { jobCarrierScac } from '../../lib/trackingMilestones';
 import { EirEntryModal } from '../../components/container-control/EirEntryModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
@@ -325,7 +325,7 @@ export const ContainerControlPage: React.FC = () => {
         c.shipmentId,
         c.direction,
         c.currentStage,
-        c.daysAtStage,
+        c.stageSince ? c.daysAtStage : '—',
         dd ? dd.riskLevel : c.riskLevel,
         dd ? dd.expiryDateISO : c.freeTimeEnd,
         `"${c.cfsName}"`,
@@ -910,7 +910,7 @@ export const ContainerControlPage: React.FC = () => {
                               ) : null;
                             })()}
                             <span className="text-[9.5px] text-[#A8A299] block mt-0.5 font-mono">
-                              {c.daysAtStage === 0 ? 'Today' : `${c.daysAtStage}d at this stage`}
+                              {stageDaysText(c)}
                             </span>
                           </td>
 

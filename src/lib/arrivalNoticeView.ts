@@ -13,7 +13,8 @@
 import { formatDocDate, parseManifestDate, parseVesselLine } from './manifestDocs';
 import { cleanPackagesText } from './packageKind';
 import { getDefaultFxRate } from './jobPnl';
-import { resolveDdTariff, type CompanyDdTariff } from './ddTariffs';
+import { resolveDdTariff, resolveFreeDays, type CompanyDdTariff } from './ddTariffs';
+import { realArrivalDate } from './trackingMilestones';
 
 type Rec = Record<string, any>;
 
@@ -161,18 +162,30 @@ export interface NoticeBuildInput {
   ddTariffs?: CompanyDdTariff[];
 }
 
-function noticeImportFreeDays(params: { explicit?: number; job?: Rec | null; hbl?: Rec | null; mbl?: Rec | null; sizeType?: string; ddTariffs?: CompanyDdTariff[] }): number {
-  if (Number(params.explicit) > 0) return Number(params.explicit);
-  if (Number(params.job?.freeDaysQty) > 0) return Number(params.job!.freeDaysQty);
-  if (Number(params.hbl?.freeDaysQty) > 0) return Number(params.hbl!.freeDaysQty);
+/**
+ * Fix 9 D6: the notice's free days come from the ONE free-days rule (resolveFreeDays): typed on the notice > typed on the
+ * container > booking (job, then HBL) > company rate > line / port default. 0 when none is set.
+ */
+export function noticeImportFreeDays(params: { explicit?: number; job?: Rec | null; hbl?: Rec | null; mbl?: Rec | null; sizeType?: string; ddTariffs?: CompanyDdTariff[]; managed?: Rec | null }): number {
   const line = params.job?.carrierScac || params.job?.carrierName || params.mbl?.carrierScac || params.mbl?.carrierName || '';
   const port = params.job?.podCode || params.job?.polCode || '';
   const eq = params.sizeType || params.job?.containers?.[0]?.equipmentType || params.hbl?.containers?.[0]?.containerType || "40'HC";
-  if (line && port) {
-    const resolved = resolveDdTariff({ lineOrScac: line, portCode: port, equipmentType: eq, direction: 'Import Demurrage', companyTariffs: params.ddTariffs });
-    if (resolved.hasRate && resolved.freeDays > 0) return resolved.freeDays;
-  }
-  return 0;
+  const tariff = resolveDdTariff({ lineOrScac: line || 'DEFAULT', portCode: port || 'DEFAULT', equipmentType: eq, direction: 'Import Demurrage', companyTariffs: params.ddTariffs });
+  const r = resolveFreeDays({ override: params.explicit, job: params.job || undefined, jobBox: params.job?.containers?.[0], managed: params.managed || undefined, tariff });
+  if (r.source === 'typed' || r.source === 'container' || r.source === 'booking') return r.days;
+  if (Number(params.hbl?.freeDaysQty) > 0) return Number(params.hbl!.freeDaysQty);
+  if (!line || !port) return 0;
+  return tariff.hasRate && r.days > 0 ? r.days : 0;
+}
+
+/** Fix 9 D6: shown in place of the expiry while the job has no real arrival / discharge date */
+export const FREE_TIME_FROM_ARRIVAL = 'from arrival date';
+
+/** Fix 9 D6: free time ends on the REAL arrival / discharge date + free days (never ETA); '' while there is no such date. */
+export function noticeFreeTimeExpiry(job: Rec | null | undefined, freeDays: number, sailing?: Rec): string {
+  if (!job || !(freeDays > 0)) return '';
+  const arrival = realArrivalDate(job as any, [], { sailing });
+  return arrival ? formatDocDate(new Date(arrival.getFullYear(), arrival.getMonth(), arrival.getDate() + freeDays)) : '';
 }
 
 /**
@@ -186,8 +199,7 @@ export function buildArrivalNoticeFromIgmLine(input: NoticeBuildInput): Rec {
   const eta = noticeDate(job?.eta || igm.etaDate || igm.eta);
   const consigneeAddress = consigneeAddressFor({ consigneeName: line.consignee }, parties as any, job as any);
   const freeDays = noticeImportFreeDays({ job, sizeType: line.sizeType, ddTariffs: input.ddTariffs });
-  const etaDate = parseManifestDate(job?.eta || igm.etaDate || igm.eta);
-  const expiry = etaDate && freeDays > 0 ? formatDocDate(new Date(etaDate.getFullYear(), etaDate.getMonth(), etaDate.getDate() + freeDays)) : '';
+  const expiry = noticeFreeTimeExpiry(job, freeDays);
   const overseasAgent = String(job?.overseasAgentName || igm.agentOrigin || '').trim();
   const shipper = String(job?.shipperName || line.shipper || overseasAgent || '').trim();
   const packagesText = packagesWithUnit(line.packageCount);
@@ -341,12 +353,12 @@ export function enrichArrivalNotice(
   const pick = (...vals: unknown[]) => vals.map(v => String(v ?? '').trim()).find(v => v !== '' && !isNoticePlaceholder(v)) || '';
 
   const eta = pick(notice.eta, job?.eta, mbl?.eta);
-  const etaDate = parseManifestDate(eta);
   const firstBoxSize = notice.sizeType || notice.containers?.[0]?.sizeType || hbl?.containers?.[0]?.containerType || job?.containers?.[0]?.equipmentType;
   const freeDays = noticeImportFreeDays({ explicit: Number(notice.grantedFreeDays), job, hbl, mbl, sizeType: firstBoxSize, ddTariffs: ctx.ddTariffs });
   const rawExp = String(notice.freeDaysExpiryDate || '').trim();
   const validExp = rawExp && !/on\s+arrival/i.test(rawExp) && parseManifestDate(rawExp) ? formatDocDate(parseManifestDate(rawExp)!) : '';
-  const expiry = validExp || (etaDate && freeDays > 0 ? formatDocDate(new Date(etaDate.getFullYear(), etaDate.getMonth(), etaDate.getDate() + freeDays)) : '');
+  // Fix 9 D6: a value saved on the notice stays; otherwise real arrival / discharge + free days (blank before arrival)
+  const expiry = validExp || noticeFreeTimeExpiry(job, freeDays);
 
   // containers: the notice's own, else the HBL's, else the job's
   const hblBoxes: Rec[] = (hbl?.containers || []).map((c: Rec) => ({

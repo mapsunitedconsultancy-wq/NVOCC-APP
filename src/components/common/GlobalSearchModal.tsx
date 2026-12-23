@@ -16,6 +16,8 @@ import {
 import { formatINR, getShipmentStatusBadge } from '../../utils/formatters';
 import { isInvoiceOverdue } from '../../lib/invoiceOverdue';
 import { canAccessModule } from '../../utils/rbac';
+import { useJobTracking } from '../../lib/useJobTracking';
+import { statusPillLabel } from '../../lib/trackingMilestones';
 
 interface GlobalSearchModalProps {
   isOpen: boolean;
@@ -46,6 +48,7 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
     setViewParam
   } = useApp();
 
+  const { trackingOf } = useJobTracking();
   const [query, setQuery] = useState('');
   const [selectedCategory, setSelectedCategory] = useState<SearchCategory>('all');
   const [selectedIndex, setSelectedIndex] = useState(0);
@@ -86,7 +89,8 @@ export const GlobalSearchModal: React.FC<GlobalSearchModalProps> = ({ isOpen, on
         title: `${s.id} • ${s.shipperName}`,
         subtitle: `${s.polCode} → ${s.podCode} • ${s.vesselName || 'Vessel not set'} • ${s.containers?.[0]?.containerNumber || 'No container yet'}`,
         category: 'shipment',
-        badge: getShipmentStatusBadge(s.status).label,
+        // Fix 9 D14: the status the register shows (trackingOf), not the stored one
+        badge: (() => { const v = trackingOf(s); return statusPillLabel(v) || getShipmentStatusBadge(v.status as any).label; })(),
         badgeColor: 'bg-[#E88B2A]/20 text-[#E88B2A] border-[#E88B2A]/40',
         route: { view: 'shipments', param: s.id }
       });

@@ -271,7 +271,7 @@ test('B1: the real arrival is the job actual arrival, discharge, an ARRIVED / DI
 
 test('B1: the client view marks ARRIVED / DISCHARGED "Passed · no date" when no real arrival date exists, and the tracker shows no date', () => {
   const view = read('../components/container-control/PublicContainerTrackingView.tsx');
-  assert.match(view, /Passed · no date/);
+  assert.match(view, /Passed - no date/); // Fix 9 D5 wording ("Passed - no date"); same rule
   assert.match(view, /realArrivalDate\(/);
   const trackerPage = read('../pages/tracking/PublicTrackingPage.tsx');
   assert.match(trackerPage, /m\.key === 'arrived' \? '—'/);

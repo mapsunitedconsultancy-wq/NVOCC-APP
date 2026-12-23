@@ -1,7 +1,13 @@
 import { Shipment } from '../types';
 import { ManagedContainer } from '../data/container-control';
 import { LifecycleStage } from '../data/container-control/types';
-import { computeDnD, yardStayDays, type CompanyDdTariff, type UnifiedDnDResult } from './ddTariffs';
+import { computeDnD, stageEventDate, yardStayDays, type CompanyDdTariff, type UnifiedDnDResult } from './ddTariffs';
+
+/** Fix 9 D4: "Today" / "11d at this stage", or "—" when the stage shown has no date */
+export function stageDaysText(row: { stageSince?: string; daysAtStage?: number }, suffix = 'at this stage'): string {
+  if (!row?.stageSince) return '—';
+  return row.daysAtStage === 0 ? 'Today' : `${row.daysAtStage}d ${suffix}`;
+}
 import { resolveJobCarrier } from './trackingMilestones';
 import { deriveBoxStage } from './containerStageSync';
 import { daysBetween, getToday } from './time';
@@ -232,6 +238,13 @@ export function buildActiveFleetContainers(
             { stage: shown.stage, timestamp: shown.date ? `${isoDay(shown.date)} 00:00` : '', location: base.cfsName || '', updatedBy: 'Shown from records', notes: shown.note, derived: true },
           ],
         };
+      }
+
+      // Fix 9 D4: "days at this stage" = whole days from the date of the stage shown (its stage line or the EIR it came from)
+      {
+        const since = stageEventDate(base, [String(base.currentStage || '').toUpperCase()]);
+        const sinceOk = since && since.getTime() <= today.getTime() ? since : null;
+        base = { ...base, daysAtStage: sinceOk ? Math.max(0, daysBetween(sinceOk, today)) : 0, stageSince: sinceOk ? isoDay(sinceOk) : '' };
       }
 
       const dd = computeDnD(shp.id, {

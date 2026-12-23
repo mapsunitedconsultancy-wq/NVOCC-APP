@@ -27,6 +27,7 @@ import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
 import { ddClockLabel, jobBoxClocks } from '../../lib/containerFleet';
+import { jobBoxView } from '../../lib/jobContainerView';
 import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
 import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -1295,14 +1296,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     <th className="p-3">Seal No</th>
                     <th className="p-3">VGM Weight</th>
                     <th className="p-3">Current Location</th>
+                    <th className="p-3">Stage / EIR</th>
                     <th className="p-3">Free Time Expiry</th>
                     <th className="p-3 text-right">Demurrage / Day</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A]">
-                  {shipment.containers.map(c => {
+                  {(() => {
+                    // Fix 9 D3 / D15: stage, location, EIR and D&D from the container record (the Container Control row); VGM from the declaration
+                    const jcTab = jobBoxClocks(shipment, managedContainers, ddTariffs, mbls as any[], hbls as any[], sailings as any[]);
+                    const rowOf = (no: string) => jcTab.boxes.find(b => no && String(b.row.containerNumber || '').replace(/\s+/g, '').toUpperCase() === no.replace(/\s+/g, '').toUpperCase());
+                    return shipment.containers.map(c => {
                     const check = validateISO6346(c.containerNumber);
-                    const rowDd = computeDnD(shipment.id, {
+                    const fleetBox = rowOf(c.containerNumber);
+                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id);
+                    const rowDd = fleetBox ? fleetBox.dd : computeDnD(shipment.id, {
                       shipments,
                       managedContainers,
                       equipmentType: c.equipmentType,
@@ -1325,13 +1333,21 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                         </td>
                         <td className="p-3 font-sans font-medium text-[#F4EFE6]">{c.equipmentType}</td>
                         <td className="p-3 text-slate-300">{c.sealNumber}</td>
-                        <td className="p-3 text-emerald-400 font-bold">{c.vgmWeight ? `${c.vgmWeight.toLocaleString('en-IN')} KG` : 'Pending'}</td>
-                        <td className="p-3 font-sans text-slate-300">{c.currentLocation}</td>
+                        <td className="p-3 text-emerald-400 font-bold" data-job-box-vgm={c.containerNumber}>
+                          {view.vgmKg !== null ? `${view.vgmKg.toLocaleString('en-IN')} KG` : 'Pending'}
+                          <span className="block text-[9px] text-[#A8A299] font-sans font-normal">{view.vgmMethod}</span>
+                        </td>
+                        <td className="p-3 font-sans text-slate-300">{view.location}</td>
+                        <td className="p-3 font-sans text-slate-300" data-job-box-stage={c.containerNumber}>
+                          {view.stage}
+                          <span className="block text-[9px] text-[#A8A299] font-mono">{view.eirText}</span>
+                        </td>
                         <td className="p-3 font-sans text-rose-300">{rowDd.expiryDateFormatted} ({rowDd.freeDays}d)</td>
                         <td className="p-3 text-right font-bold text-slate-200">{formatINR(rowDd.currentDailyRateINR)}</td>
                       </tr>
                     );
-                  })}
+                  });
+                  })()}
                 </tbody>
               </table>
             </div>

@@ -1,4 +1,5 @@
 import { portalCustomerName, portalViewAsParties, recordMatchesParty, samePartyName, portalCargoText } from '../../lib/portalIdentity';
+import { statusPillLabel } from '../../lib/trackingMilestones';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -55,9 +56,10 @@ export const CustomerPortalPage: React.FC = () => {
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
   const customerDocuments = documents.filter(d => !d.deleted && d.shipmentId && customerShipmentIds.has(d.shipmentId));
 
-  const activeCount = customerShipments.filter(s => s.status !== 'delivered').length;
   // CP2: "YTD" = this financial year, by the delivered date the tracking shows
   const { trackingOf: portalTrackingOf } = useJobTracking();
+  // Fix 9 D7: the status the register shows (trackingOf), here too
+  const activeCount = customerShipments.filter(s => s.status !== 'cancelled' && portalTrackingOf(s).status !== 'delivered').length;
   const fyNow = financialYearRange(getNow());
   const deliveredFy = deliveredThisFy(customerShipments.map(s => portalTrackingOf(s)), getNow());
   const deliveredCount = deliveredFy.count;
@@ -232,7 +234,7 @@ export const CustomerPortalPage: React.FC = () => {
           <p className="text-[10px] text-zinc-400 mt-0.5">Jobs delivered in {fyNow.label}{deliveredFy.undated > 0 ? ` (+${deliveredFy.undated} delivered, no date)` : ''}</p>
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
-          <span className="text-[10px] font-bold text-[#A8A299] uppercase">Total TEU Exported</span>
+          <span className="text-[10px] font-bold text-[#A8A299] uppercase">Total TEU</span>
           <p className="text-2xl font-bold font-mono text-[#E88B2A] mt-1">{customerTeu} TEU</p>
           <p className="text-[10px] text-zinc-400 mt-0.5">All your jobs with us</p>
         </div>
@@ -250,7 +252,7 @@ export const CustomerPortalPage: React.FC = () => {
         <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
           <span className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5">
             <Ship className="w-4 h-4 text-[#E88B2A]" />
-            Your Live Export Shipments
+            Your live shipments
           </span>
           <span className="text-[#A8A299] font-mono">{customerShipments.length} Records</span>
         </div>
@@ -268,7 +270,7 @@ export const CustomerPortalPage: React.FC = () => {
                   <div>
                     <div className="flex items-center gap-2">
                       <span className="font-mono font-bold text-sm text-[#E88B2A]">{s.id}</span>
-                      <StatusPill status={s.status} size="xs" pulse={s.status === 'on_vessel'} />
+                      <StatusPill status={portalTrackingOf(s).status} label={statusPillLabel(portalTrackingOf(s))} size="xs" pulse={portalTrackingOf(s).status === 'on_vessel'} />
                       <span className="text-[11px] text-[#A8A299]">Ref: {s.referenceNo}</span>
                     </div>
                     <p className="text-xs font-semibold text-[#F4EFE6] mt-0.5">

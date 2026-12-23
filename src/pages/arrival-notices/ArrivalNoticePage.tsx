@@ -8,7 +8,7 @@ import { formatINR } from '../../utils/formatters';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
-import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, noticeDate, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
+import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, findNoticeJob, FREE_TIME_FROM_ARRIVAL, noticeDate, noticeFreeTimeExpiry, noticeImportFreeDays, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
 import { buildUpiLink } from '../../components/common/UpiQr';
 import {
   Bell,
@@ -189,10 +189,14 @@ export const ArrivalNoticePage: React.FC = () => {
     }
   };
 
+  // Fix 9 D6: free days prefill from the one free-days rule; the expiry is worked out (real arrival + free days), not typed
+  const noticeJobOf = (an: ArrivalNoticeRecord) => findNoticeJob(an as any, shipments as any[], hbls as any[]);
   const openEditModal = (an: ArrivalNoticeRecord) => {
     setEditingNotice(an);
-    setEditFreeDays(an.grantedFreeDays);
-    setEditFreeExpiry(an.freeDaysExpiryDate);
+    const job = noticeJobOf(an);
+    const days = Number(an.grantedFreeDays) > 0 ? Number(an.grantedFreeDays) : noticeImportFreeDays({ job, sizeType: an.containers?.[0]?.sizeType, ddTariffs });
+    setEditFreeDays(days);
+    setEditFreeExpiry(noticeFreeTimeExpiry(job, days) || an.freeDaysExpiryDate || '');
     setEditCfs(an.cfsName);
     setEditNotifyParty(an.notifyPartyName);
     setEditCharges((an.charges || []).map(c => ({
@@ -443,7 +447,7 @@ export const ArrivalNoticePage: React.FC = () => {
                         {an.containers.map(c => c.containerNumber).join(', ')}
                       </span>
                       <span className="text-[10px] text-amber-300 block">
-                        {an.grantedFreeDays > 0 ? `${an.grantedFreeDays} Free Days` : 'Free days not set'}{an.freeDaysExpiryDate ? ` • Exp: ${noticeDate(an.freeDaysExpiryDate)}` : ''}
+                        {an.grantedFreeDays > 0 ? `${an.grantedFreeDays} Free Days` : 'Free days not set'}{an.freeDaysExpiryDate ? ` • Exp: ${noticeDate(an.freeDaysExpiryDate)}` : an.grantedFreeDays > 0 ? ` • ${FREE_TIME_FROM_ARRIVAL}` : ''}
                       </span>
                     </td>
 
@@ -541,7 +545,7 @@ export const ArrivalNoticePage: React.FC = () => {
                 Dispatch Audit Trail &mdash; <span className="font-mono text-[#E88B2A]">{selectedNotice.hblNumber}</span> ({selectedNotice.consigneeName})
               </h3>
               <p className="text-[11px] text-[#A8A299]">
-                CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {noticeDate(selectedNotice.freeDaysExpiryDate) || '—'})
+                CFS: {selectedNotice.cfsName} &bull; Free Time: {selectedNotice.grantedFreeDays} Days (Exp: {noticeDate(selectedNotice.freeDaysExpiryDate) || (selectedNotice.grantedFreeDays > 0 ? FREE_TIME_FROM_ARRIVAL : '—')})
               </p>
             </div>
             <div className="flex items-center gap-2">
@@ -677,21 +681,19 @@ export const ArrivalNoticePage: React.FC = () => {
                 onChange={e => {
                   const days = Math.max(0, Number(e.target.value) || 0);
                   setEditFreeDays(days);
-                  // the expiry date follows the ETA + free days (it can still be typed over)
-                  const eta = parseManifestDate(editingNotice?.eta);
-                  if (eta && days > 0) setEditFreeExpiry(formatDocDate(new Date(eta.getFullYear(), eta.getMonth(), eta.getDate() + days)));
+                  // Fix 9 D6: the expiry follows the real arrival / discharge date + free days (never the ETA)
+                  const computed = editingNotice ? noticeFreeTimeExpiry(noticeJobOf(editingNotice), days) : '';
+                  setEditFreeExpiry(computed || (editingNotice?.freeDaysExpiryDate || ''));
                 }}
                 className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono"
               />
             </div>
             <div>
               <label className="font-bold text-[#A8A299] block mb-1">Free-Day Expiry Date</label>
-              <input
-                type="text"
-                value={editFreeExpiry}
-                onChange={e => setEditFreeExpiry(e.target.value)}
-                className="w-full rounded-lg bg-[#16263F] border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono"
-              />
+              <div className="w-full rounded-lg bg-[#16263F]/60 border border-[#26395A] px-3 py-2 text-[#F4EFE6] font-mono" data-notice-expiry>
+                {editFreeExpiry ? noticeDate(editFreeExpiry) : editFreeDays > 0 ? FREE_TIME_FROM_ARRIVAL : '—'}
+              </div>
+              <span className="text-[10px] text-[#A8A299] block mt-0.5">Arrival / discharge date + free days</span>
             </div>
           </div>
           <div>

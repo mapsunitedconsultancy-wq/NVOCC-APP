@@ -215,8 +215,9 @@ export interface StatusSlice {
 }
 
 /** Live split of the company's own jobs by status (cancelled jobs are left out). Empty list when there are no jobs. */
-export function shipmentStatusMix(shipments: Shipment[]): StatusSlice[] {
-  const live = shipments.filter(s => s.status !== 'cancelled');
+export function shipmentStatusMix(shipments: Shipment[], statusOf: (s: Shipment) => string = s => String(s.status)): StatusSlice[] {
+  // Fix 9 D10: active jobs only (isActiveShipment) with the status the register shows; a delivered job is not in the mix
+  const live = shipments.filter(s => isActiveShipment(s) && statusOf(s) !== 'delivered' && statusOf(s) !== 'cancelled');
   if (live.length === 0) return [];
   const bucketOf = (st: string): StatusSlice['key'] => {
     if (st === 'on_vessel' || st === 'sailed' || st === 'transhipment') return 'on_vessel';
@@ -229,7 +230,7 @@ export function shipmentStatusMix(shipments: Shipment[]): StatusSlice[] {
     on_vessel: 'On Vessel', delivered: 'Delivered', at_port: 'At Port/CFS', delayed: 'Delayed', other: 'Booked / Draft',
   };
   const counts: Record<string, number> = {};
-  for (const s of live) counts[bucketOf(s.status)] = (counts[bucketOf(s.status)] || 0) + 1;
+  for (const s of live) counts[bucketOf(statusOf(s))] = (counts[bucketOf(statusOf(s))] || 0) + 1;
   return (['on_vessel', 'delivered', 'at_port', 'delayed', 'other'] as StatusSlice['key'][])
     .filter(k => counts[k])
     .map(k => ({ key: k, label: labels[k], count: counts[k], pct: Math.round((counts[k] / live.length) * 100) }));

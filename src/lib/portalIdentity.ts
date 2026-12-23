@@ -21,10 +21,14 @@ export function portalCustomerName(params: {
 }
 
 /** F2: the parties a Super Admin can preview the portal as: those with at least one job as the shipper. Names, sorted. */
-export function portalViewAsParties(parties: Array<{ name?: string; deleted_at?: unknown }>, shipments: Array<{ shipperName?: string; deleted_at?: unknown }>): string[] {
-  const shippers = new Set((shipments || []).filter(j => !j.deleted_at).map(j => String(j.shipperName || '').trim().toLowerCase()).filter(Boolean));
-  const names = (parties || []).filter(p => !p.deleted_at && String(p.name || '').trim() && shippers.has(String(p.name).trim().toLowerCase())).map(p => String(p.name).trim());
-  return Array.from(new Set(names)).sort((a, b) => a.localeCompare(b));
+export function portalViewAsParties(parties: Array<{ id?: string; name?: string; deleted_at?: unknown }>, shipments: Array<{ shipperName?: string; consigneeName?: string; shipperId?: string; consigneeId?: string; deleted_at?: unknown }>): string[] {
+  // Fix 9 D7: a party that is the shipper OR the consignee on at least one job (by party id, else the exact normalised name)
+  const live = (shipments || []).filter(j => !j.deleted_at);
+  const names = new Set(live.flatMap(j => [j.shipperName, j.consigneeName]).map(n => normalizePartyName(n)).filter(Boolean));
+  const ids = new Set(live.flatMap(j => [j.shipperId, j.consigneeId]).filter(Boolean) as string[]);
+  const out = (parties || []).filter(p => !p.deleted_at && String(p.name || '').trim() && ((p.id && ids.has(p.id)) || names.has(normalizePartyName(p.name)))).map(p => String(p.name).trim());
+  const unique = out;
+  return Array.from(new Set(unique)).sort((a, b) => a.localeCompare(b));
 }
 
 /** Fix 9 (A4): a party name for matching: trimmed, lower case, every run of spaces collapsed to one. */

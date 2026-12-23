@@ -74,6 +74,8 @@ export interface ManagedContainer {
   currentStage: LifecycleStage;
   stageHistory: StageHistoryItem[];
   daysAtStage: number;
+  /** Fix 9 D4: date (YYYY-MM-DD) of the stage shown, '' when that stage has no date (then "Days at this stage" shows —) */
+  stageSince?: string;
   freeTimeDays: number;
   /** True when the free days were chosen by the user for this box; they then win over the carrier tariff */
   freeTimeDaysManual?: boolean;

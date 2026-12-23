@@ -883,7 +883,13 @@ test('C10: vessel name once, ETA from the job, origin from the real shipper / ag
   assert.equal(notice.polName, 'Colombo');
   assert.equal(notice.shipperName, 'Colombo Metals Ltd');
   assert.equal(notice.grantedFreeDays, 14);
-  assert.equal(notice.freeDaysExpiryDate, '02-Jan-2027');
+  // Fix 9 D6: free time ends on the REAL arrival + free days; with only an ETA the expiry is blank ("from arrival date")
+  assert.equal(notice.freeDaysExpiryDate, '');
+  const arrived: any = an.buildArrivalNoticeFromIgmLine({
+    igm: { vesselName: 'MSC ALPHA', voyageNumber: '650W' }, line: { hblNumber: 'H1', mblNumber: 'M1', consignee: 'Kutch Traders' },
+    job: { eta: '2026-12-17', actualArrival: '2026-12-19', freeDaysQty: 14 }, parties: [], firm: {}, now: '20-Dec-2026', id: 'an-1b',
+  });
+  assert.equal(arrived.freeDaysExpiryDate, '02-Jan-2027');
   assert.equal(notice.cfsName, 'Gateway CFS');
   assert.equal(notice.consigneeAddress, 'Plot 5, GIDC, Gandhidham, 370201, India');
   assert.equal(notice.consigneeEmail, 'imports@kutch.example', 'recipient is the consignee\'s own Party Master email');

@@ -743,7 +743,8 @@ test('Item 6, 7, 8 & 9: Job ahead label, clean client view, arrival notice free 
     }
   );
   assert.equal(enriched.grantedFreeDays, 14);
-  assert.equal(enriched.freeDaysExpiryDate, '02-Jan-2027');
+  // Fix 9 D6: no real arrival date yet, so no expiry (the notice says "from arrival date")
+  assert.equal(enriched.freeDaysExpiryDate, '');
   assert.equal(enriched.vesselName, 'MAERSK MC-KINNEY MOLLER');
   assert.equal(enriched.voyageNo, '650W');
 
