@@ -10,11 +10,14 @@ import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSyste
 import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
+import type { DdInvoiceDraft } from '../../lib/ddInvoice';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
 
 interface CreateInvoiceModalProps {
   isOpen: boolean;
   onClose: () => void;
+  /** Fix 9 C15: a D&D invoice drafted from the D&D clock (job, bill-to and day x rate lines prefilled; all editable) */
+  ddDraft?: DdInvoiceDraft | null;
 }
 
 const DEFAULT_TERMS = [
@@ -66,7 +69,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
   };
 };
 
-export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose }) => {
+export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
   const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, ensureNumberingPrefix, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser } = useApp();
 
   const today = getSystemDate();
@@ -297,6 +300,25 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       setLineItems(pulledLines);
     }
   };
+
+  // Fix 9 C15: a D&D draft fills the job, the bill-to (consignee on an import, shipper on an export) and one line per tariff band.
+  // The tax regime follows the billed party (D&D is a domestic service even on an export job). Everything stays editable.
+  const ddApplied = React.useRef(false);
+  useEffect(() => {
+    if (!isOpen || !ddDraft || ddApplied.current) return;
+    ddApplied.current = true;
+    applyShipmentDetails(ddDraft.shipmentId);
+    if (ddDraft.billToPartyId && parties.some(p => p.id === ddDraft.billToPartyId)) applyCustomerParty(ddDraft.billToPartyId, true);
+    else if (ddDraft.billToName) setBillToPartyName(ddDraft.billToName);
+    setContainerInfo(ddDraft.containerNumber);
+    setLineItems(ddDraft.lines.map((l, idx) => {
+      const built = buildInitialLine({ ...l, id: `dd-li-${idx}-${Date.now()}` });
+      // buildInitialLine fills a blank SAC with a default code: a D&D line with no SAC in Charge Master stays blank ("SAC missing")
+      return { ...built, hsnSacCode: l.hsnSacCode };
+    }));
+    setConfirmDuplicate(true);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOpen, ddDraft]);
 
   const updateLineItem = (idx: number, field: keyof InvoiceLineItem, value: any) => {
     setLineItems(prev => {
@@ -585,6 +607,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       status: 'Issued',
       paymentTerms: paymentTermsLabel.trim() || '14 Days Credit',
       ...(overBillingReason.trim() ? { overBillingReason: overBillingReason.trim() } : {}),
+      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso } : {}),
     } as Invoice & { overBillingReason?: string };
 
     addInvoice(newInvoice);
@@ -603,6 +626,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       maxWidth="6xl"
     >
       <div className="space-y-5 text-xs">
+        {ddDraft && (
+          <div className="p-3 rounded-xl border border-amber-700 bg-amber-950/30 text-amber-200 space-y-1" data-dd-draft-banner>
+            <p className="font-bold">D&amp;D invoice for {ddDraft.containerNumber}: days {formatDateStandard(ddDraft.fromIso)} to {formatDateStandard(ddDraft.toIso)} (from the D&amp;D clock in Container Control).</p>
+            <p>Check the bill-to party, the days and the rates before saving. These days count as billed once saved; cancelling the invoice frees them again.</p>
+            {ddDraft.sacMissing && <p className="text-rose-300 font-semibold" data-dd-sac-missing>SAC missing: no Detention / Demurrage charge with a SAC in Charge Master. Type the SAC on each line or add it in Charge Master.</p>}
+          </div>
+        )}
         {/* SECTION 1: Invoice Meta & Tax Controls */}
         <div className="bg-[#0A1628]/70 border border-[#26395A] rounded-xl p-3.5 space-y-3">
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#1C2D4A] pb-2">

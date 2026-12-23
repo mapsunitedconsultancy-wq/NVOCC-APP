@@ -64,6 +64,8 @@ import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewMod
 import { AddContainerModal } from '../../components/container-control/AddContainerModal';
 import { BulkImportContainersModal } from '../../components/container-control/BulkImportContainersModal';
 import { ContainerInvoiceModal } from '../../components/container-control/ContainerInvoiceModal';
+import { CreateDdInvoiceButton, DdBoxesToBill, DdInvoicesList } from '../../components/container-control/DdBillingPanel';
+import { ddBillingClocks, ddBillingText, ddBoxBilling, ddInvoiceList } from '../../lib/ddInvoice';
 import { PublicContainerTrackingView } from '../../components/container-control/PublicContainerTrackingView';
 
 export const ContainerControlPage: React.FC = () => {
@@ -87,7 +89,8 @@ export const ContainerControlPage: React.FC = () => {
     sailings,
     deliveryOrders,
     ddTariffs,
-    firmDetails
+    firmDetails,
+    invoices
   } = useApp();
 
   // Active top-level sub-module tab
@@ -219,6 +222,12 @@ export const ContainerControlPage: React.FC = () => {
     [activeFleetContainers, shipments, ddTariffs, sailings, clockTick]
   );
   const dndByContainerId = fleetSummary.byRowId;
+  // Fix 9 C15: what is left to bill on each box ("To bill: Rs X" / "Billed"), from the same D&D clocks
+  const ddBillingById = useMemo(() => {
+    const m = new Map<string, ReturnType<typeof ddBoxBilling>>();
+    activeFleetContainers.forEach(c => m.set(c.id, ddBoxBilling(c as any, ddBillingClocks(c as any, shipments as any[], ddTariffs, { sailings: sailings as any[] }), invoices as any[])));
+    return m;
+  }, [activeFleetContainers, shipments, ddTariffs, sailings, invoices]);
 
   // B6: the alert hub works on this company's own boxes. Near the end of free time = clock started, rate set, not closed, 3 days or less left.
   const nearExpiryBoxes = useMemo(() => {
@@ -526,7 +535,7 @@ export const ContainerControlPage: React.FC = () => {
           { id: 'dnd', label: '2. D&D Exposure Engine', icon: Clock, badge: '10 Carriers' },
           { id: 'cfs', label: '3. CFS Charge Calculator', icon: Sliders, badge: '12 CFS Tariffs' },
           { id: 'alerts', label: '4. WhatsApp Alert Hub', icon: MessageSquare, badge: '4 Templates' },
-          { id: 'billing', label: '5. Invoices & Billing', icon: FileText, badge: `${containerControlInvoices.length}` },
+          { id: 'billing', label: '5. Invoices & Billing', icon: FileText, badge: `${ddInvoiceList(invoices as any[]).length + (isNewTenantWorkspace() ? 0 : containerControlInvoices.length)}` },
           { id: 'ledger', label: '6. Party Ledger & Aging', icon: Coins, badge: '5 Buckets' }
         ].map(tab => {
           const Icon = tab.icon;
@@ -936,6 +945,7 @@ export const ContainerControlPage: React.FC = () => {
                                       ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • ${dd.endDateFormatted ? `Final charge ₹${dd.accruedChargesINR.toLocaleString('en-IN')}` : `Exp: ${dd.expiryDateFormatted}`}`
                                       : `starts at ${dd.clockEvent}`}
                                   </span>
+                                  {(() => { const t = ddBillingById.get(c.id); const txt = t ? ddBillingText(t) : ''; return txt ? <span className={`text-[10px] font-bold block font-mono ${t!.toBill > 0 ? 'text-amber-300' : 'text-emerald-400'}`} data-dd-bill-text={c.containerNumber}>{txt}</span> : null; })()}
                                 </td>
 
                                 {/* Risk Status */}
@@ -985,6 +995,9 @@ export const ContainerControlPage: React.FC = () => {
                               >
                                 <Boxes className="w-3.5 h-3.5 text-[#E88B2A]" />
                               </button>
+
+                              {/* Fix 9 C15: D&D invoice from the clock */}
+                              <CreateDdInvoiceButton row={c} billing={ddBillingById.get(c.id)} compact />
 
                               {/* WhatsApp Direct Alert */}
                               <button
@@ -1209,6 +1222,7 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE 3: D&D EXPOSURE ENGINE & FLEET CALCULATOR
          ══════════════════════════════════════════════════════════════════════════ */}
+      {activeTab === 'dnd' && <DdBoxesToBill />}
       {activeTab === 'dnd' && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Left 2 Cols: Carrier Tariff Master & Live Calculator */}
@@ -1975,7 +1989,12 @@ export const ContainerControlPage: React.FC = () => {
             ))}
           </div>
 
-          {/* 8 Container Control Invoices Table */}
+          {/* Fix 9 C15: the company's real D&D billing: boxes with unbilled D&D and the D&D invoices made from the clock */}
+          <DdBoxesToBill />
+          <DdInvoicesList />
+
+          {/* 8 Container Control Invoices Table (demo sample only; a customer company never sees it) */}
+          {!isNewTenantWorkspace() && (
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
             <div className="p-4 border-b border-[#1C2D4A] bg-[#16263F] flex flex-col sm:flex-row items-center justify-between gap-2">
               <div>
@@ -1987,18 +2006,9 @@ export const ContainerControlPage: React.FC = () => {
                 </p>
               </div>
 
-              <button
-                onClick={() => {
-                  if (containerControlInvoices.length === 0) {
-                    showToast('info', 'Nothing to bill yet', 'There are no container charges to invoice yet.');
-                    return;
-                  }
-                  showToast('success', 'Auto-Billing Complete', `1st of month billing executed for ${containerControlInvoices.length} invoice(s).`);
-                }}
-                className="px-3 py-1.5 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow"
-              >
-                + Run 1st-of-Month Auto-Billing
-              </button>
+              <span className="px-2 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[10px] font-bold text-[#A8A299]" data-cc-demo-sample>
+                Demo sample (demo company only). Real D&amp;D billing is in &quot;Boxes to bill&quot; above.
+              </span>
             </div>
 
             <div className="overflow-x-auto">
@@ -2064,6 +2074,7 @@ export const ContainerControlPage: React.FC = () => {
               </table>
             </div>
           </div>
+          )}
         </div>
       )}
 
@@ -2204,6 +2215,16 @@ export const ContainerControlPage: React.FC = () => {
                 {(() => {
                   const ddf = dndByContainerId.get(selectedContainerForLifecycle.id) || fleetRowDnD(selectedContainerForLifecycle, shipments, ddTariffs, { sailings: sailings as any[] });
                   return <p className="text-[10px] text-[#A8A299] mt-0.5 font-mono" data-free-days-source>{ddf.freeDaysText}</p>;
+                })()}
+                {(() => {
+                  const lb = ddBillingById.get(selectedContainerForLifecycle.id);
+                  const txt = lb ? ddBillingText(lb) : '';
+                  return (
+                    <div className="mt-1 flex flex-wrap items-center gap-2" data-lifecycle-dd-billing>
+                      {txt && <span className={`text-[11px] font-bold font-mono ${lb!.toBill > 0 ? 'text-amber-300' : 'text-emerald-400'}`}>{txt}</span>}
+                      <CreateDdInvoiceButton row={selectedContainerForLifecycle} billing={lb} />
+                    </div>
+                  );
                 })()}
               </div>
 

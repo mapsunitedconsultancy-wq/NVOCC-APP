@@ -26,6 +26,7 @@ import {
 import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
+import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
 import { getPortDisplayName } from '../../utils/portUtils';
@@ -1100,6 +1101,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       </div>
                     ))}
                   </div>
+                  {/* Fix 9 C15: per box, D&D left to bill and "Create D&D invoice" */}
+                  <JobDdBilling jobId={shipment.id} />
                 </div>
               );
             })()}

@@ -100,6 +100,9 @@ export interface ManagedContainer {
   vgmWeightKg: number;
   /** C4: Equipment Interchange Receipts entered for this box */
   eirLog?: Array<{ eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string; recordedBy: string }>;
+  /** Fix 9 C15: last day of D&D already invoiced (ISO) and the D&D invoices on this box; kept in step with the invoices */
+  ddBilledUpTo?: string;
+  ddInvoiceIds?: string[];
 }
 
 export interface CFSTariff {

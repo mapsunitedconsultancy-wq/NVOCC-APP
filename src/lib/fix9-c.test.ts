@@ -922,3 +922,82 @@ test('C14: cancel blocked by a DO or an issued invoice (named); cancelled HBL no
   assert.ok(!can({ role: 'finance' } as any, 'hbl.amend'));
   assert.ok(can({ role: 'operations' } as any, 'hbl.cancel'));
 });
+
+// ───────────────────────────── C15 ─────────────────────────────
+const ddi = await import('./ddInvoice.ts');
+const ddJob: any = { id: 'J-DD1', jobType: 'Export', status: 'booked', polCode: 'INMUN', podCode: 'AEJEA', carrierScac: 'MAEU', shipperId: 'P-SHIP', shipperName: 'Tapi Chem', consigneeName: 'Gulf Buyer LLC',
+  emptyPickupDate: '2026-12-03', containers: [{ containerNumber: 'MSCU1234567', equipmentType: "40'HC" }] };
+const ddRow: any = { id: 'r1', shipmentId: 'J-DD1', containerNumber: 'MSCU1234567', direction: 'Export', carrierScac: 'MAEU', stageHistory: [], equipmentType: "40'HC" };
+const ddTariff: any[] = [{ id: 't1', line: 'MAEU', port: 'INMUN', size: '40', direction: 'Export Detention', freeDays: 10, currency: 'INR', slabs: [{ fromDay: 1, toDay: null, ratePerDay: 2500 }] }];
+const ddToday = new Date(2026, 11, 18);
+
+test('C15: 5 days over free time at Rs 2,500 gives one line of 5 x 2,500 (unit day), bill-to shipper on an export', () => {
+  const clocks = ddi.ddBillingClocks(ddRow, [ddJob], ddTariff as any, { today: ddToday });
+  const b = ddi.ddBoxBilling(ddRow, clocks, []);
+  assert.equal(b.lines.length, 1);
+  const l = b.lines[0];
+  assert.equal(l.days, 5);
+  assert.equal(l.rate, 2500);
+  assert.equal(l.amount, 12500);
+  assert.equal(l.fromIso, '2026-12-14');
+  assert.equal(l.toIso, '2026-12-18');
+  assert.equal(l.description, 'Export detention MSCU1234567: 14-Dec to 18-Dec-2026, 5 days x Rs 2,500');
+  assert.equal(b.toBill, 12500);
+  assert.equal(ddi.ddBillingText(b), 'To bill: Rs 12,500');
+  const draft = ddi.ddInvoiceDraft(ddRow, ddJob, b, [{ name: 'Detention Charges', code: 'DET', sacCode: '996713', gstRate: 18 }])!;
+  assert.equal(draft.billToPartyId, 'P-SHIP');
+  assert.equal(draft.lines[0].quantity, 5);
+  assert.equal(draft.lines[0].rate, 2500);
+  assert.equal(draft.lines[0].unit, 'day');
+  assert.equal(draft.lines[0].hsnSacCode, '996713');
+  assert.equal(draft.sacMissing, false);
+  const noSac = ddi.ddInvoiceDraft(ddRow, ddJob, b, [])!;
+  assert.equal(noSac.lines[0].hsnSacCode, '');
+  assert.equal(noSac.sacMissing, true);
+  assert.match(noSac.lines[0].subDescription, /SAC missing/);
+});
+
+test('C15: a second D&D invoice starts after the billed date; cancelling frees the days; slabs split into lines', () => {
+  const clocks = ddi.ddBillingClocks(ddRow, [ddJob], ddTariff as any, { today: ddToday });
+  const first: any = { id: 'INV1', invoiceNumber: 'MT/26-27/0009', status: 'Issued', ddContainerNumber: 'MSCU 1234567', ddFrom: '2026-12-14', ddTo: '2026-12-16' };
+  const b2 = ddi.ddBoxBilling(ddRow, clocks, [first]);
+  assert.equal(b2.billedUpTo, '2026-12-16');
+  assert.equal(b2.lines[0].fromIso, '2026-12-17');
+  assert.equal(b2.lines[0].days, 2);
+  assert.equal(b2.toBill, 5000);
+  const all: any = { ...first, ddTo: '2026-12-18' };
+  const b3 = ddi.ddBoxBilling(ddRow, clocks, [all]);
+  assert.equal(b3.toBill, 0);
+  assert.equal(ddi.ddBillingText(b3), 'Billed');
+  assert.equal(ddi.ddInvoiceDraft(ddRow, ddJob, b3, []), null);
+  const cancelled = ddi.ddBoxBilling(ddRow, clocks, [{ ...all, status: 'Cancelled' }]);
+  assert.equal(cancelled.billedUpTo, '');
+  assert.equal(cancelled.toBill, 12500);
+  // two bands: days 1-3 at 2,500, 4+ at 4,000
+  const tiered: any[] = [{ ...ddTariff[0], slabs: [{ fromDay: 1, toDay: 3, ratePerDay: 2500 }, { fromDay: 4, toDay: null, ratePerDay: 4000 }] }];
+  const bt = ddi.ddBoxBilling(ddRow, ddi.ddBillingClocks(ddRow, [ddJob], tiered as any, { today: ddToday }), []);
+  assert.deepEqual(bt.lines.map(l => [l.days, l.rate]), [[3, 2500], [2, 4000]]);
+  assert.equal(bt.toBill, 3 * 2500 + 2 * 4000);
+  assert.equal(ddi.ddBoxBilling(ddRow, ddi.ddBillingClocks(ddRow, [ddJob], tiered as any, { today: ddToday }), [{ ...first }]).lines.map(l => `${l.fromIso}x${l.days}@${l.rate}`).join(','), '2026-12-17x2@4000');
+});
+
+test('C15: can() lets Finance create a D&D invoice and blocks Sales; AppContext refuses billed days; demo seed is demo-only', async () => {
+  const { can } = await import('../utils/rbac.ts');
+  assert.ok(can({ role: 'finance' } as any, 'dd.createInvoice'));
+  assert.ok(!can({ role: 'sales' } as any, 'dd.createInvoice'));
+  assert.ok(!can({ role: 'operations' } as any, 'dd.createInvoice'));
+  const ctx = read('../context/AppContext.tsx');
+  const ai = ctx.slice(ctx.indexOf('const addInvoice = '), ctx.indexOf('const recordPayment = '));
+  assert.match(ai, /requirePermission\('dd\.createInvoice'/);
+  assert.match(ai, /D&D days already billed/);
+  assert.match(ctx, /if \(target\.ddContainerNumber\) syncDdBilling\(afterCancel/);
+  const cc = read('../pages/container-control/ContainerControlPage.tsx');
+  assert.doesNotMatch(cc, /Run 1st-of-Month Auto-Billing/);
+  assert.match(cc, /\{!isNewTenantWorkspace\(\) && \(\s*<div className="bg-\[#0F1D33\] border border-\[#26395A\] rounded-xl overflow-hidden shadow-sm">/);
+  assert.match(cc, /<DdBoxesToBill \/>/);
+  // the line amount equals days x rate and the draft's period covers the lines
+  const clocks = ddi.ddBillingClocks(ddRow, [ddJob], ddTariff as any, { today: ddToday });
+  const d = ddi.ddInvoiceDraft(ddRow, ddJob, ddi.ddBoxBilling(ddRow, clocks, []), [])!;
+  assert.equal(d.fromIso, '2026-12-14');
+  assert.equal(d.toIso, '2026-12-18');
+});

@@ -69,7 +69,9 @@ const AppContent: React.FC = () => {
     setActivePrintDoc,
     quoteToBookingDraft,
     setQuoteToBookingDraft,
-    showToast
+    showToast,
+    ddInvoiceDraft,
+    closeDdInvoice
   } = useApp();
 
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -473,10 +475,11 @@ const AppContent: React.FC = () => {
         />
       )}
 
-      {showNewInvoiceModal && (
+      {(showNewInvoiceModal || ddInvoiceDraft) && (
         <CreateInvoiceModal
-          isOpen={showNewInvoiceModal}
-          onClose={() => setShowNewInvoiceModal(false)}
+          isOpen={showNewInvoiceModal || Boolean(ddInvoiceDraft)}
+          ddDraft={ddInvoiceDraft}
+          onClose={() => { setShowNewInvoiceModal(false); closeDdInvoice(); }}
         />
       )}
 

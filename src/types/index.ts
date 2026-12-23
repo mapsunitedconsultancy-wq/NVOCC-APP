@@ -684,6 +684,10 @@ export interface Invoice {
   cancellationReason?: string;
   cancelledAt?: string;
   creditNoteForInvoiceId?: string;
+  // Fix 9 C15: a D&D invoice drafted from the clock: the box and the days it bills (ISO dates). Cancelling frees the days.
+  ddContainerNumber?: string;
+  ddFrom?: string;
+  ddTo?: string;
   receiptDate?: string;
   receiptUtr?: string;
   receiptBank?: string;

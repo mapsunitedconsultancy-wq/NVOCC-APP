@@ -210,6 +210,7 @@ import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
 import { hblAmendRule, hblCancelBlockers, hblChanges, nextRevision } from '../lib/hblAmend';
+import { ddBilledUpTo, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoice';
 import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
@@ -352,6 +353,10 @@ interface AppContextType {
   addHBL: (hbl: HBL) => void;
   updateHBL: (id: string, updates: Partial<HBL>) => void;
   amendHBL: (id: string, updates: Partial<HBL>, reason: string) => boolean;
+  /** Fix 9 C15: a D&D invoice draft waiting to open in the Create Invoice form (not saved until the user saves it) */
+  ddInvoiceDraft: DdInvoiceDraft | null;
+  openDdInvoice: (draft: DdInvoiceDraft) => void;
+  closeDdInvoice: () => void;
   cancelHBL: (id: string, reason: string) => boolean;
 
   mbls: MBL[];
@@ -3141,8 +3146,34 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', `MBL ${id} Removed`, 'Record deleted from carrier ledger.');
   };
 
+  // Fix 9 C15: the box keeps the last D&D day billed and its D&D invoice ids, worked out from the invoices (so a cancel frees days)
+  const [ddInvoiceDraft, setDdInvoiceDraft] = useState<DdInvoiceDraft | null>(null);
+  const openDdInvoice = (draft: DdInvoiceDraft) => {
+    if (!requirePermission('dd.createInvoice', draft.containerNumber)) return;
+    setDdInvoiceDraft(draft);
+  };
+  const closeDdInvoice = () => setDdInvoiceDraft(null);
+
+  const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string) => {
+    const box = String(containerNumber || '').replace(/\s+/g, '').toUpperCase();
+    const upTo = ddBilledUpTo(nextInvoices as any[], box);
+    const ids = ddInvoicesFor(nextInvoices as any[], box).map(i => String(i.id));
+    setManagedContainers(prev => prev.map(c => (String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() === box ? { ...c, ddBilledUpTo: upTo, ddInvoiceIds: ids } : c)));
+  };
+
   const addInvoice = (invoice: Invoice) => {
     const normalized = normalizeInvoiceRecord(invoice);
+    // Fix 9 C15: a D&D invoice needs dd.createInvoice, and never bills a day that is already billed
+    if (normalized.ddContainerNumber) {
+      if (!requirePermission('dd.createInvoice', normalized.ddContainerNumber)) return;
+      const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber);
+      if (upTo && normalized.ddFrom && String(normalized.ddFrom).slice(0, 10) <= upTo) {
+        const msg = `${normalized.ddContainerNumber} is already billed up to ${formatDateStandard(upTo)}. Open Create D&D invoice again for the days after that.`;
+        showToast('error', 'D&D days already billed', msg);
+        addAuditLog('Blocked D&D Invoice', 'Invoicing', normalized.invoiceNumber, msg);
+        return;
+      }
+    }
     // Fix 9 (A7): a draft may be saved by anyone who can open Invoicing; issuing needs Finance / Super Admin
     if (normalized.status !== 'Draft' && normalized.invoiceType !== 'Credit Note' && !requirePermission('invoice.issue', normalized.invoiceNumber)) return;
     if (normalized.invoiceType === 'Credit Note' && !requirePermission('creditNote.create', normalized.invoiceNumber)) return;
@@ -3205,7 +3236,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const nextInvoices = [normalized, ...invoices];
     setInvoices(nextInvoices);
-    addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
+    if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber);
+    addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${normalized.ddFrom} to ${normalized.ddTo})` : ''}`);
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
 
@@ -3290,13 +3322,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Cannot Cancel Invoice', blocked);
       return;
     }
-    setInvoices(prev => prev.map(inv => (inv.id === target.id ? {
+    const afterCancel = invoices.map(inv => (inv.id === target.id ? {
       ...inv,
-      status: 'Cancelled',
+      status: 'Cancelled' as const,
       cancellationReason: reason.trim(),
       cancelledAt: formatSystemTimestamp(),
       balanceDue: 0,
-    } : inv)));
+    } : inv));
+    setInvoices(afterCancel);
+    // Fix 9 C15: a cancelled D&D invoice frees its days again
+    if (target.ddContainerNumber) syncDdBilling(afterCancel, target.ddContainerNumber);
     addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Cancelled by ${currentUser.name} (${currentUser.role}). Reason: ${reason.trim()}`, target.status, 'Cancelled');
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };
@@ -6053,6 +6088,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateHBL,
         amendHBL,
         cancelHBL,
+        ddInvoiceDraft,
+        openDdInvoice,
+        closeDdInvoice,
         mbls,
         addMBL,
         updateMBL,
