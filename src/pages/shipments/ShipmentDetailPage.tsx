@@ -26,6 +26,7 @@ import {
 import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
+import { ddClockLabel, jobBoxClocks } from '../../lib/containerFleet';
 import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
 import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
 import { daysBetween, getToday, getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -100,7 +101,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     showToast,
     currentUser,
     auditLogs,
-    sailings
+    sailings,
+    ddTariffs
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -1051,13 +1053,19 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
             {/* Widget 1: Live D&D Meter (Single Canonical Source computeDnD -> dd_tariffs) */}
             {(() => {
-              // B2: free days come from the one resolver (typed on the booking or box, then the company rate, then the default)
-              const dd = computeDnD(shipment.id, {
+              // Fix 9 D1: each box has its own clock (the same rows and function as Container Control); the card leads with the box
+              // that needs attention first and the total is the sum of the boxes. A job with no box keeps the old job-level clock.
+              const jc = jobBoxClocks(shipment, managedContainers, ddTariffs, mbls as any[], hbls as any[], sailings as any[]);
+              const GROUP_ORDER = ['Overdue', 'Critical', 'Watch', 'Safe', 'No rate', 'Not started', 'Closed'];
+              const lead = [...jc.boxes].sort((a, b) => GROUP_ORDER.indexOf(a.group) - GROUP_ORDER.indexOf(b.group))[0];
+              const dd = lead ? lead.dd : computeDnD(shipment.id, {
                 shipments,
                 managedContainers,
                 lineOrScac: carrierScacOf(shipment) || carrierOf(shipment) || undefined,
                 sailings: sailings as any[],
+                companyTariffs: ddTariffs,
               });
+              const jobTotalINR = lead ? jc.totalINR : dd.accruedChargesINR;
               return (
                 <div className="bg-[#0F1D33] border border-amber-800/40 rounded-xl p-4 bg-gradient-to-br from-[#0F1D33] to-amber-950/20 shadow-sm">
                   <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
@@ -1085,9 +1093,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       <p className="text-[11px] text-[#A8A299] mt-0.5">
                         Start: <strong className="text-[#F4EFE6]">{dd.startDateFormatted}</strong> • Expiry: <strong className="text-[#F4EFE6]">{dd.expiryDateFormatted}</strong>
                       </p>
-                      {dd.accruedChargesINR > 0 && (
-                        <p className="text-[11px] font-mono text-rose-400 font-bold mt-0.5">
-                          Accrued D&amp;D: {formatINR(dd.accruedChargesINR)} ({dd.expiredDays}d overdue)
+                      {jobTotalINR > 0 && (
+                        <p className="text-[11px] font-mono text-rose-400 font-bold mt-0.5" data-job-dd-total>
+                          Accrued D&amp;D (all boxes): {formatINR(jobTotalINR)}
                         </p>
                       )}
                     </div>
@@ -1112,6 +1120,25 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       </div>
                     ))}
                   </div>
+                  {/* Fix 9 D1: every box's own clock, then the job total = sum of the boxes */}
+                  {jc.boxes.length > 0 && (
+                    <div className="mt-3 pt-2.5 border-t border-[#1C2D4A] space-y-1 text-[10.5px] font-mono" data-job-dd-boxes>
+                      {jc.boxes.map(b => (
+                        <div key={b.row.id} className="flex flex-wrap justify-between gap-2" data-job-dd-box={b.row.containerNumber || b.row.id}>
+                          <span className="text-[#F4EFE6] font-bold">{b.row.containerNumber || 'Box not numbered'}</span>
+                          <span className="text-[#A8A299]">
+                            {ddClockLabel(b.dd, b.row.direction)} · {b.dd.clockStarted ? `${b.dd.startDateFormatted} · ${b.dd.daysUsed}d used of ${b.dd.freeDays}d free` : b.dd.statusText}
+                            {b.group === 'Closed' ? ' · Closed' : b.group === 'No rate' ? ' · No rate' : ''}
+                          </span>
+                          <span className={b.dd.accruedChargesINR > 0 ? 'text-rose-400 font-bold' : 'text-[#A8A299]'}>{formatINR(b.dd.accruedChargesINR)}</span>
+                        </div>
+                      ))}
+                      <div className="flex justify-between pt-1 border-t border-[#1C2D4A] font-bold">
+                        <span className="text-[#A8A299] font-sans">Job total ({jc.boxes.length} box{jc.boxes.length === 1 ? '' : 'es'})</span>
+                        <span className="text-[#F4EFE6]">{formatINR(jc.totalINR)}</span>
+                      </div>
+                    </div>
+                  )}
                   {/* Fix 9 C15: per box, D&D left to bill and "Create D&D invoice" */}
                   <JobDdBilling jobId={shipment.id} />
                 </div>
@@ -1282,6 +1309,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                       containerNumber: c.containerNumber,
                       lineOrScac: carrierScacOf(shipment) || carrierOf(shipment) || undefined,
                       sailings: sailings as any[],
+                      companyTariffs: ddTariffs,
                     });
                     return (
                       <tr key={c.id} className="hover:bg-[#16263F]/40 font-mono">

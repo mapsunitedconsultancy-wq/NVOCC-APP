@@ -58,7 +58,7 @@ import { DdTariffManager } from '../../components/container-control/DdTariffMana
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { buildActiveFleetContainers, containerPartyName, fleetRowDnD, summarizeFleetRisk } from '../../lib/containerFleet';
+import { buildActiveFleetContainers, containerPartyName, ddAccruedText, ddGroupOf, fleetRowDnD, summarizeFleetRisk } from '../../lib/containerFleet';
 import { jobCarrierScac } from '../../lib/trackingMilestones';
 import { EirEntryModal } from '../../components/container-control/EirEntryModal';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
@@ -947,11 +947,14 @@ export const ContainerControlPage: React.FC = () => {
                                   <span className="text-[10px] text-[#A8A299] block font-mono">
                                     {/* B1/B2/Item 1/5: clock starts at saved stage/EIR event; no invented rate when unset */}
                                     {!dd.hasRate
-                                      ? (dd.clockStarted ? `${dd.clockKind} from ${dd.startDateFormatted} (${dd.daysUsed}d)` : dd.rateMissingMessage)
+                                      ? (dd.clockStarted ? `${dd.clockKind} from ${dd.startDateFormatted} (${dd.daysUsed}d)${dd.isClosed && dd.endDateFormatted ? ` · stopped on ${dd.endDateFormatted}${dd.clockEndNote ? ` · ${dd.clockEndNote}` : ''}` : ''}` : dd.rateMissingMessage)
                                       : dd.clockStarted
                                       ? `${dd.clockKind} from ${dd.startDateFormatted} • ${dd.daysUsed}d used of ${dd.freeDays}d free • ${dd.endDateFormatted ? `Final charge ₹${dd.accruedChargesINR.toLocaleString('en-IN')}` : `Exp: ${dd.expiryDateFormatted}`}`
                                       : `starts at ${dd.clockEvent}`}
                                   </span>
+                                  {!dd.isClosed && ddAccruedText(dd) && (
+                                    <span className="text-[10px] font-bold block font-mono text-rose-400" data-dd-accrued={c.containerNumber}>{ddAccruedText(dd)}</span>
+                                  )}
                                   {(() => { const t = ddBillingById.get(c.id); const txt = t ? ddBillingText(t) : ''; return txt ? <span className={`text-[10px] font-bold block font-mono ${t!.toBill > 0 ? 'text-amber-300' : 'text-emerald-400'}`} data-dd-bill-text={c.containerNumber}>{txt}</span> : null; })()}
                                 </td>
 
@@ -1136,7 +1139,10 @@ export const ContainerControlPage: React.FC = () => {
                               <div className="flex items-center justify-between font-mono">
                                 <span className="font-bold text-xs text-[#F4EFE6]">{c.containerNumber}</span>
                                 <span className="text-[10px] font-bold text-rose-400">
-                                  {effRisk === 'Overdue'
+                                  {/* Fix 9 D26: a closed / not-started / no-rate box shows its group, never a countdown */}
+                                  {dd && ddGroupOf(dd) !== 'Safe' && ddGroupOf(dd) !== 'Watch' && ddGroupOf(dd) !== 'Critical' && ddGroupOf(dd) !== 'Overdue'
+                                    ? <span data-dd-group-text>{ddGroupOf(dd)}{dd.isClosed && dd.accruedChargesINR > 0 ? ` · ${formatINR(dd.accruedChargesINR)}` : ''}</span>
+                                    : effRisk === 'Overdue'
                                     ? formatINR(dd ? dd.accruedChargesINR : 0)
                                     : `${dd ? Math.max(0, dd.hoursRemaining) : 0}h left`}
                                 </span>
@@ -1390,14 +1396,22 @@ export const ContainerControlPage: React.FC = () => {
               {/* Visual Meter */}
               <div className="space-y-2">
                 <div className="flex justify-between text-xs font-mono">
-                  <span className="text-emerald-400 font-bold">{safeCount} Safe ({Math.round((safeCount / Math.max(1, totalFleetCount)) * 100)}%)</span>
+                  <span className="text-emerald-400 font-bold">{fleetSummary.running} Safe ({Math.round((fleetSummary.running / Math.max(1, totalFleetCount)) * 100)}%)</span>
                   <span className="text-amber-400 font-bold">{watchCount + criticalCount} Warning</span>
                   <span className="text-rose-400 font-bold">{overdueCount} Overdue</span>
                 </div>
+                {/* Fix 9 D2: boxes whose clock has not started, that have no D&D rate, or whose clock is closed are their own groups */}
+                <div className="flex flex-wrap justify-between gap-2 text-[10.5px] font-mono text-[#A8A299]" data-dd-gauge-groups>
+                  <span data-dd-gauge-running>{fleetSummary.running} Running</span>
+                  <span data-dd-gauge-not-started>{fleetSummary.notStarted} Not started</span>
+                  <span data-dd-gauge-no-rate>{fleetSummary.noRate} No rate</span>
+                  <span data-dd-gauge-closed>{fleetSummary.closed} Closed</span>
+                </div>
                 <div className="w-full bg-[#16263F] h-3 rounded-full overflow-hidden flex">
-                  <div className="bg-emerald-500 h-full" style={{ width: `${(safeCount / Math.max(1, totalFleetCount)) * 100}%` }}></div>
+                  <div className="bg-emerald-500 h-full" style={{ width: `${(fleetSummary.running / Math.max(1, totalFleetCount)) * 100}%` }}></div>
                   <div className="bg-amber-500 h-full" style={{ width: `${((watchCount + criticalCount) / Math.max(1, totalFleetCount)) * 100}%` }}></div>
                   <div className="bg-rose-600 h-full" style={{ width: `${(overdueCount / Math.max(1, totalFleetCount)) * 100}%` }}></div>
+                  <div className="bg-zinc-500 h-full" style={{ width: `${((fleetSummary.notStarted + fleetSummary.noRate + fleetSummary.closed) / Math.max(1, totalFleetCount)) * 100}%` }}></div>
                 </div>
               </div>
 
@@ -2216,7 +2230,7 @@ export const ContainerControlPage: React.FC = () => {
                     if (!ddc.clockStarted && !ddc.isClosed) return ddc.statusText;
                     if (!ddc.hasRate) return ddc.rateMissingMessage;
                     return ddc.clockStarted && !ddc.isClosed
-                      ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})`
+                      ? `D&D clock running (${ddc.clockKind.toLowerCase()} since ${ddc.startDateFormatted})${ddAccruedText(ddc) ? ` • ${ddAccruedText(ddc)}` : ''}`
                       : ddc.isClosed ? `${ddc.statusText} • ${ddc.daysUsed} day${ddc.daysUsed === 1 ? '' : 's'} used • Final charge ₹${ddc.accruedChargesINR.toLocaleString('en-IN')}` : ddc.statusText;
                   })()}
                 </p>

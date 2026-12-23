@@ -84,7 +84,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     setActiveView,
     setViewParam,
     togglePinShipment,
-    showToast
+    showToast,
+    ddTariffs
   } = useApp();
 
   const canViewFinance = canViewFinancialMetrics(currentUser.role);
@@ -121,10 +122,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   } = getActiveTelemetry(shipments);
   const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
-  const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, undefined, mbls, hbls, sailings as any[]);
-  const containerRisk = countContainerRisk(dashboardFleet, shipments, undefined, { sailings: sailings as any[] });
-  const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, undefined, { sailings: sailings as any[] });
-  const atRiskCount = activeShipmentsList.filter(s => s.status === 'delayed' || s.status === 'discharged').length;
+  // Fix 9 D2: with the company's own D&D rates, exactly as Container Control; At-Risk = Container Control overdue + critical
+  const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
+  const containerRisk = countContainerRisk(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
+  const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
+  const atRiskCount = containerRisk.overdue + containerRisk.urgent;
   // One receivables rule shared with Invoicing (src/lib/invoiceOverdue.ts)
   const receivables = summarizeReceivables(invoices);
   const pendingInvoices = receivables.openInvoices;
@@ -627,7 +629,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             <span className="text-[10px] font-mono font-bold text-rose-400">
               {canViewFinance
                 ? (exposureINR > 0 ? `₹${exposureINR.toLocaleString('en-IN')} at risk` : '— nothing at risk')
-                : (atRiskCount > 0 ? `${atRiskCount} ${atRiskCount === 1 ? 'job needs' : 'jobs need'} attention` : '— nothing at risk')}
+                : (atRiskCount > 0 ? `${atRiskCount} ${atRiskCount === 1 ? 'box needs' : 'boxes need'} attention` : '— nothing at risk')}
             </span>
           </div>
           <p className="text-[9.5px] text-rose-300/70 mt-0.5">Click for Critical risk</p>

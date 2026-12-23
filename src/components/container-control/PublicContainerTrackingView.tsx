@@ -5,7 +5,7 @@ import { ManagedContainer } from '../../data/container-control';
 import { formatDateStandard } from '../../utils/systemClock';
 import { addDays, getToday } from '../../lib/time';
 import { yardStayDays, yardStayText } from '../../lib/ddTariffs';
-import { buildActiveFleetContainers, fleetRowDnD } from '../../lib/containerFleet';
+import { buildActiveFleetContainers, ddClockLabel, ddGroupOf, fleetRowDnD } from '../../lib/containerFleet';
 import { formatStageTimestampDisplay } from '../../lib/containerStageSync';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName, jobCarrierScac, realArrivalDate, findJobSailing } from '../../lib/trackingMilestones';
@@ -147,6 +147,9 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
         {(() => {
           const dd = fleetRowDnD(container, shipments, ddTariffs, { sailings: sailings as any[] });
           const effectiveLevel = dd.riskLevel;
+          // Fix 9 D2 / D26: the clock is named by its kind, and a closed / not-started box is not shown as "safe" with a countdown
+          const clockName = ddClockLabel(dd, container.direction);
+          const group = ddGroupOf(dd);
           return (
         <div className={`p-4 rounded-xl border flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-md ${
           effectiveLevel === 'Overdue'
@@ -155,15 +158,17 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
             ? 'bg-amber-950/40 border-amber-800 text-amber-200'
             : effectiveLevel === 'Watch'
             ? 'bg-amber-950/30 border-amber-700 text-amber-200'
+            : group !== 'Safe'
+            ? 'bg-[#0F1D33] border-[#26395A] text-[#F4EFE6]'
             : 'bg-emerald-950/30 border-emerald-800 text-emerald-200'
-        }`}>
+        }`} data-client-dd-group={group}>
           <div className="flex items-center gap-3">
             <div className="p-2.5 rounded-lg bg-[#0F1D33] border border-[#26395A]">
               <Clock className="w-6 h-6 animate-pulse" />
             </div>
             <div>
               <span className="text-[10px] font-bold uppercase tracking-wider block opacity-80">
-                {effectiveLevel === 'Overdue' ? 'Demurrage Penal Status' : 'Port Free-Time Status'}
+                <span data-client-dd-kind>{clockName}</span> · {group === 'Closed' ? 'Clock closed' : group === 'Not started' ? 'Not started' : effectiveLevel === 'Overdue' ? 'Overdue' : 'Free time'}
               </span>
               <span className="text-base sm:text-lg font-bold font-mono">
                 {!dd.clockStarted && !dd.isClosed
@@ -171,10 +176,10 @@ export const PublicContainerTrackingView: React.FC<PublicContainerTrackingViewPr
                   : !dd.hasRate
                   ? FREE_TIME_TO_BE_CONFIRMED
                   : effectiveLevel === 'Overdue'
-                  ? `${dd.displayText} — ₹${dd.accruedChargesINR.toLocaleString('en-IN')} Penal Demurrage Accruing`
+                  ? `${dd.displayText} — ₹${dd.accruedChargesINR.toLocaleString('en-IN')} ${clockName} accruing`
                   : dd.isClosed
                   ? dd.displayText
-                  : `${dd.displayText} Until Demurrage Starts`}
+                  : `${dd.displayText} until ${clockName.toLowerCase()} charges start`}
               </span>
               <p className="text-xs opacity-75 mt-0.5">
                 {!dd.hasRate
