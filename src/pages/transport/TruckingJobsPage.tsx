@@ -26,7 +26,7 @@ import {
 export const TruckingJobsPage: React.FC = () => {
   // Sample transporter rate cards belong to the demo company only
   const transporterRates = demoOnly(MOCK_TRANSPORTER_RATES);
-  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast } = useApp();
+  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast, allocateSeriesNumber } = useApp();
 
   const [activeTab, setActiveTab] = useState<'trips' | 'rate_cards' | 'new_trip'>('trips');
   const [searchQuery, setSearchQuery] = useState('');
@@ -58,16 +58,20 @@ export const TruckingJobsPage: React.FC = () => {
 
   const handleCreateTrip = (e: React.FormEvent) => {
     e.preventDefault();
+    // Fix 9 (B4): trip and LR numbers from the company series (never random)
+    const tripNo = allocateSeriesNumber('TRIP');
+    if (!tripNo) return;
+    const lrNo = allocateSeriesNumber('LR');
     const newTrip: TruckingTrip = {
       id: 'trip-' + Date.now(),
-      tripNumber: `TRIP-2026-${Math.floor(1000 + Math.random() * 9000)}`,
+      tripNumber: tripNo,
       containerNumber,
       tripType,
       origin,
       destination,
       transporterId: 'tr-' + Date.now(),
       transporterName,
-      lrNumber: `LR-${Math.floor(10000 + Math.random() * 90000)}`,
+      lrNumber: lrNo,
       truckNumber,
       driverName,
       driverPhone,

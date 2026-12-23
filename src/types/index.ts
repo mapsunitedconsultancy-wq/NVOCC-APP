@@ -212,6 +212,15 @@ export interface DocumentNumberingConfig {
   vgmNextSeq?: number;
   egmNextSeq?: number;
   igmNextSeq?: number;
+  // Fix 9 (B4): more company series, each restarting every financial year: <prefix>/SI/26-27/0001 ...
+  siNextSeq?: number;
+  siSeqFy?: string;
+  lrNextSeq?: number;
+  lrSeqFy?: string;
+  tripNextSeq?: number;
+  tripSeqFy?: string;
+  receiptNextSeq?: number;
+  receiptSeqFy?: string;
   resetYearly: boolean;
 }
 

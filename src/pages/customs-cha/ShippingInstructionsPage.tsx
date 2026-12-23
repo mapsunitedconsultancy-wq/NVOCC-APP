@@ -32,7 +32,8 @@ export const ShippingInstructionsPage: React.FC = () => {
     convertSiToHblDraft,
     shipments,
     showToast,
-    setActiveView
+    setActiveView,
+    allocateSeriesNumber,
   } = useApp();
 
   const [selectedSi, setSelectedSi] = useState<ShippingInstruction | null>(null);
@@ -261,10 +262,12 @@ export const ShippingInstructionsPage: React.FC = () => {
       return;
     }
     const id = 'si-' + Date.now();
-    const seq = String(shippingInstructions.length + 1).padStart(3, '0');
+    // Fix 9 (B4): the SI number comes from the company series (<prefix>/SI/26-27/0001)
+    const siNo = allocateSeriesNumber('SI');
+    if (!siNo) return;
     const base = {
       id,
-      siNumber: `SI-${newChannel.toUpperCase().slice(0, 2)}-${new Date().getFullYear()}-${seq}`,
+      siNumber: siNo,
       channel: newChannel,
       senderName: newSenderName.trim(),
       senderContact: newSenderContact || '',

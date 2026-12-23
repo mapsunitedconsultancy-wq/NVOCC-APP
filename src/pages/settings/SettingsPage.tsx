@@ -17,7 +17,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
 import { BranchForm } from './BranchForm';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
-import { stripDoSuffix, validateCompanyPrefix } from '../../lib/invoiceNumbering';
+import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesPrefix, type ExtraSeriesKind } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { buildIntegrationRows } from '../../lib/integrationStatus';
 import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
@@ -2010,6 +2010,33 @@ export const SettingsPage: React.FC = () => {
                 </div>
               </div>
             </div>
+          </div>
+
+          {/* Fix 9 (B4): more company series, each with the document prefix, restarting every financial year */}
+          <div className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2.5 font-mono" data-doc="extra-series-card">
+            <span className="font-sans text-[11px] text-[#E88B2A] uppercase font-bold block">Other series (SI · LR · Trip · Payment receipt)</span>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+              {(Object.keys(EXTRA_SERIES_FIELDS) as ExtraSeriesKind[]).map(k => {
+                const f = EXTRA_SERIES_FIELDS[k];
+                const fy = getCurrentFinancialYear();
+                const sameFy = !(numForm as any)[f.fy] || (numForm as any)[f.fy] === fy;
+                const next = sameFy ? Math.max(1, Number((numForm as any)[f.next]) || 1) : 1;
+                return (
+                  <div key={k}>
+                    <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next {f.label} #</label>
+                    <input
+                      type="number"
+                      min={1}
+                      value={next}
+                      onChange={e => setNumForm(prev => ({ ...prev, [f.next]: Math.max(1, Number(e.target.value)), [f.fy]: fy }))}
+                      className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                    />
+                    <span className="block text-[10px] text-emerald-400 mt-1">{extraSeriesPrefix(numForm as any, !isNewTenantWorkspace()) || 'PREFIX'}/{k}/{fy}/{String(next).padStart(4, '0')}</span>
+                  </div>
+                );
+              })}
+            </div>
+            <p className="font-sans text-[10px] text-[#A8A299]">Uses the document prefix below. Each series starts again at 0001 in a new financial year. Numbers already given stay as saved.</p>
           </div>
 
           {/* Round 11 fix 1 (B11): the company's own prefix for VGM, EGM, IGM and its other documents */}

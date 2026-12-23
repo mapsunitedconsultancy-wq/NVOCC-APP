@@ -14,7 +14,7 @@ import { DocumentItem, Invoice } from '../../types';
 import { Modal } from '../../components/common/Modal';
 
 export const CustomerPortalPage: React.FC = () => {
-  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam } = useApp();
+  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber } = useApp();
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
@@ -127,9 +127,12 @@ export const CustomerPortalPage: React.FC = () => {
         ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
         : undefined,
     };
+    // Fix 9 (B4): the SI number comes from the company series
+    const portalSiNo = allocateSeriesNumber('SI');
+    if (!portalSiNo) { showToast('error', 'Not sent', 'The company has not set its document prefix yet. Please contact the company.'); return; }
     const si: ShippingInstruction = {
       id: 'si-' + Date.now(),
-      siNumber: `SI-PO-${new Date().getFullYear()}-${String(shippingInstructions.length + 1).padStart(3, '0')}`,
+      siNumber: portalSiNo,
       channel: 'Portal',
       senderName: customerName || 'Customer',
       senderContact: siContact.trim(),

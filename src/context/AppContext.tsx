@@ -201,6 +201,8 @@ import {
 } from '../lib/userAdmin';
 import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
+import { setFileWorkspaceKeyProvider } from '../lib/fileStore';
+import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
@@ -525,6 +527,8 @@ interface AppContextType {
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
   allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  /** Fix 9 (B4): SI / LR / trip / receipt number from the company series ('' when no prefix is set yet) */
+  allocateSeriesNumber: (kind: 'SI' | 'LR' | 'TRIP' | 'RCPT') => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
   ensureNumberingPrefix: () => boolean;
   getCompanyPrefix: () => string;
@@ -553,6 +557,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const NEW_TENANT = isNewTenantWorkspace();
   // The company this page was opened for. Records are only ever saved to / loaded from THIS company's row.
   const OWNER_AT_MOUNT = useRef(getStoredWorkspaceOwner()).current;
+  // Fix 9 (B1): every upload is saved under this company's own folder in Storage
+  setFileWorkspaceKeyProvider(() => OWNER_AT_MOUNT);
   const seed = <T,>(demoRecords: T[]): T[] => (NEW_TENANT ? [] : demoRecords);
 
   // Theme state for dashboard workspace (persisted per workstation)
@@ -5046,6 +5052,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return pickSavedCompanyPrefix({ ...cfg, docPrefix: cfg.docPrefix || '' }, '', !NEW_TENANT);
   };
 
+  /**
+   * Fix 9 (B4): SI, LR, trip and payment-receipt numbers from the company series (<prefix>/SI/26-27/0001), restarting each
+   * financial year. Returns '' when the company has no prefix yet (the person is asked to set it first).
+   */
+  const allocateSeriesNumber = (kind: ExtraSeriesKind): string => {
+    if (NEW_TENANT && !ensureNumberingPrefix()) return '';
+    const fy = getCurrentFinancialYear();
+    const used: string[] =
+      kind === 'SI' ? shippingInstructions.map(si => si.siNumber)
+      : kind === 'LR' ? truckingTrips.map(t => t.lrNumber)
+      : kind === 'TRIP' ? truckingTrips.map(t => t.tripNumber)
+      : invoices.flatMap(inv => ((inv as any).payments || []).map((p: any) => p?.receiptNo || ''));
+    const res = nextExtraSeriesNumber(kind, effectiveNumberingConfig() as any, used.filter(Boolean), fy, !NEW_TENANT);
+    if (!res.prefix && NEW_TENANT) return '';
+    setNumberingConfig(prev => ({ ...prev, ...res.patch }));
+    return res.number;
+  };
+
   const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
     const fy = getCurrentFinancialYear();
     const yr = String(new Date().getFullYear()).slice(-2);
@@ -5835,6 +5859,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         numberingConfig,
         updateNumberingConfig,
         allocateNextDocNumber,
+        allocateSeriesNumber,
         ensureNumberingPrefix,
         getCompanyPrefix,
         peekNextDocNumber,

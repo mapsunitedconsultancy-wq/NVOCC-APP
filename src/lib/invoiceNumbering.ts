@@ -98,7 +98,7 @@ export function stripDoSuffix(doPrefix?: string): string {
   return v.endsWith('DO') && v.length > 3 ? v.slice(0, -2) : v === 'DO' ? '' : v;
 }
 
-export type TypedSeriesKind = 'DO' | 'QTN';
+export type TypedSeriesKind = 'DO' | 'QTN' | 'SI' | 'LR' | 'TRIP' | 'RCPT';
 
 /** R6: "MT/DO/26-27/0001", "MT/QTN/26-27/0001": one series per document type per financial year. */
 export function buildTypedSeriesNumber(kind: TypedSeriesKind, prefix: string, fy: string, seq: number): string {
@@ -246,4 +246,33 @@ export function validateSeriesNumber(
     return `Running number ${String(parsed.seq).padStart(4, '0')} of ${parsed.fy} is already used by ${sameRunning[0]}. Each running number can be used only once in a financial year.`;
   }
   return null;
+}
+
+/** Fix 9 (B4): the counter fields of each new series in DocumentNumberingConfig. */
+export const EXTRA_SERIES_FIELDS = {
+  SI: { next: 'siNextSeq', fy: 'siSeqFy', label: 'Shipping Instruction' },
+  LR: { next: 'lrNextSeq', fy: 'lrSeqFy', label: 'Lorry Receipt (LR / bilty)' },
+  TRIP: { next: 'tripNextSeq', fy: 'tripSeqFy', label: 'Trucking trip' },
+  RCPT: { next: 'receiptNextSeq', fy: 'receiptSeqFy', label: 'Payment receipt' },
+} as const;
+export type ExtraSeriesKind = keyof typeof EXTRA_SERIES_FIELDS;
+
+/** The company prefix for these series: the document prefix, else the saved invoice / quote / HBL prefix. Never invented. */
+export function extraSeriesPrefix(cfg: { docPrefix?: string; invoicePrefix?: string; quotePrefix?: string; hblPrefix?: string }, allowReserved = false): string {
+  const doc = String(cfg.docPrefix || '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  return doc || pickSavedCompanyPrefix(cfg, '', allowReserved);
+}
+
+/** Next number of a new series (pure, so it is tested): number + the counter values to save. */
+export function nextExtraSeriesNumber(
+  kind: ExtraSeriesKind,
+  cfg: Record<string, any>,
+  usedNumbers: string[],
+  fy: string,
+  allowReserved = false,
+): { number: string; patch: Record<string, any>; prefix: string } {
+  const f = EXTRA_SERIES_FIELDS[kind];
+  const prefix = extraSeriesPrefix(cfg, allowReserved);
+  const seq = nextTypedSeq(usedNumbers, kind, prefix, fy, cfg[f.next], cfg[f.fy]);
+  return { number: buildTypedSeriesNumber(kind, prefix, fy, seq), patch: { [f.next]: seq + 1, [f.fy]: fy }, prefix };
 }
