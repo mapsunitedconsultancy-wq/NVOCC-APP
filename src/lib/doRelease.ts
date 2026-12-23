@@ -1,3 +1,4 @@
+import { can } from '../utils/rbac';
 /**
  * Round 10: Delivery Order release rules, kept in ONE place so every screen (and the data layer) obeys them.
  *
@@ -11,7 +12,8 @@
 export const DO_WAIVER_ROLES = ['super_admin', 'finance'] as const;
 
 export function canWaiveDoGate(role?: string | null): boolean {
-  return (DO_WAIVER_ROLES as readonly string[]).includes(String(role || ''));
+  // Fix 9 (A7): the one permission helper decides (Finance and Super Admin, as before; DO_WAIVER_ROLES lists the same)
+  return can(role, 'do.waiveGate');
 }
 
 /**

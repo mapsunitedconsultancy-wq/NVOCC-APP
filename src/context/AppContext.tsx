@@ -201,7 +201,8 @@ import {
 } from '../lib/userAdmin';
 import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
-import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, type CustomRoleDef } from '../utils/rbac';
+import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
+import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
@@ -270,9 +271,9 @@ interface AppContextType {
   /** B4: Super Admin removes a company tariff. */
   removeDdTariff: (id: string) => void;
   /** D1: Super Admin adds a custom role. */
-  addCustomRole: (name: string, view: string[], edit: string[]) => UserAdminResult & { id?: string };
+  addCustomRole: (name: string, view: string[], edit: string[], actions?: string[]) => UserAdminResult & { id?: string };
   /** D1: Super Admin renames a custom role and/or changes what it can view and edit. */
-  updateCustomRole: (id: string, changes: { name?: string; view?: string[]; edit?: string[] }) => UserAdminResult;
+  updateCustomRole: (id: string, changes: { name?: string; view?: string[]; edit?: string[]; actions?: string[] }) => UserAdminResult;
   /** D1: Super Admin deletes a custom role. If users hold it, `moveUsersTo` says which role they move to first. */
   deleteCustomRole: (id: string, moveUsersTo?: string) => Promise<UserAdminResult>;
   /** D2: Super Admin deletes a user's login (never yourself, never the last active Super Admin). Their records keep their name. */
@@ -471,6 +472,9 @@ interface AppContextType {
   updateChaJob: (id: string, updates: Partial<ChaJob>) => void;
 
   truckingTrips: TruckingTrip[];
+  /** Fix 9 (A9): the company's own branch offices (synced) */
+  branchOffices: BranchOffice[];
+  addBranchOffice: (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => { ok: boolean; errors: string[]; warnings: string[] };
   addTruckingTrip: (trip: TruckingTrip) => void;
   updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => void;
 
@@ -866,6 +870,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     };
     appendAuditItem(item, { userId: currentUser?.id, userRole: currentUser?.role });
   }, [currentUser?.name, currentUser?.id, currentUser?.role, appendAuditItem]);
+
+  /**
+   * Fix 9 (A7): every risky action is checked here as well as on its button, so a call from anywhere is refused with a
+   * toast and an audit row. Returns true when the signed-in user may do it.
+   */
+  const requirePermission = (action: PermissionAction, entityId = '', ctx: CanContext = {}): boolean => {
+    if (can(currentUser, action, ctx)) return true;
+    const why = cannotReason(currentUser, action, ctx);
+    addAuditLog('Blocked Action', 'Permissions', entityId || action, `${currentUser?.name || 'User'} (${currentUser?.role || '—'}) tried "${PERMISSION_ACTION_LABELS[action]}". ${why}.`);
+    showToast('error', 'Not allowed for your role', `${PERMISSION_ACTION_LABELS[action]}: ${why}.`);
+    return false;
+  };
 
   // A new tenant's team list starts with only the owner who signed up (never the demo staff)
   useEffect(() => {
@@ -2040,6 +2056,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addDeliveryOrder = (doItem: DeliveryOrderItem): boolean => {
+    if (!requirePermission('do.release', doItem.doNumber)) return false;
     if (!guardDoRelease(doItem, undefined)) return false;
     setDeliveryOrders(prev => [doItem, ...prev]);
     // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
@@ -2785,6 +2802,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return;
       }
     }
+    // Fix 9 (A7): issuing an HBL final is for Operations / Super Admin (or a role ticked for it)
+    if (existing && existing.status === 'Draft' && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
+      if (!requirePermission('hbl.issueFinal', existing.hblNumber)) return;
+    }
+    if (existing && updates.status === 'Cancelled' && existing.status !== 'Cancelled') {
+      if (!requirePermission('hbl.cancel', existing.hblNumber)) return;
+    }
     // H1: moving a DRAFT HBL on to Issued (final) is where a container number is really needed.
     if (existing && (existing.status === 'Draft') && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
       const nextHblContainers = updates.containers || existing.containers || [];
@@ -2979,6 +3003,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const addInvoice = (invoice: Invoice) => {
     const normalized = normalizeInvoiceRecord(invoice);
+    // Fix 9 (A7): a draft may be saved by anyone who can open Invoicing; issuing needs Finance / Super Admin
+    if (normalized.status !== 'Draft' && normalized.invoiceType !== 'Credit Note' && !requirePermission('invoice.issue', normalized.invoiceNumber)) return;
+    if (normalized.invoiceType === 'Credit Note' && !requirePermission('creditNote.create', normalized.invoiceNumber)) return;
     // I5: number must be in this financial year's series (credit notes in their own series) and never used before
     {
       const isCn = normalized.invoiceType === 'Credit Note';
@@ -3045,6 +3072,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number }) => {
     const target = invoices.find(inv => inv.id === invoiceId);
     if (!target) return;
+    if (!requirePermission('invoice.recordPayment', target.invoiceNumber)) return;
     const tds = Math.max(0, Number(meta?.tdsDeductedINR) || 0);
     const cash = Number(amount) || 0;
     if (!(cash > 0) && !(tds > 0)) {
@@ -3106,6 +3134,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string): Invoice | null => {
     const orig = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!orig || creditAmountINR <= 0) return null;
+    if (!requirePermission('creditNote.create', orig.invoiceNumber)) return null;
     // AP1: Invoice write-off / credit note > ₹25,000 requires Super Admin / Finance approval unless already approved
     if (creditAmountINR > 25000 && currentUser.role !== 'super_admin') {
       const approved = approvalRequests.some(
@@ -3206,6 +3235,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'HBL Not Found', `Cannot issue HBL ${hblId}`);
       return;
     }
+    if (!requirePermission('hbl.issueFinal', hbl.hblNumber)) return;
     const shipment = shipments.find(s => s.id === hbl.shipmentId);
     const result = executeHblIssueChain(hbl, shipment, currentUser.name);
 
@@ -3487,6 +3517,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Party Not Found', 'Unable to locate the selected trade party.');
       return { success: false, linkedShipments: [] };
     }
+    if (!requirePermission('party.archive', target.name)) return { success: false, linkedShipments: [] };
 
     const linkedShipments = getLinkedShipmentsForParty(target);
     if (linkedShipments.length > 0) {
@@ -3569,6 +3600,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addAgentTransaction = (tx: AgentTransaction) => {
+    if (!requirePermission('agent.settle', tx.id)) return;
     setAgentTransactions(prev => [tx, ...prev]);
     showToast('success', `Transaction Logged`, `${tx.currency} ${tx.amount} recorded for agent.`);
   };
@@ -4043,6 +4075,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Fix 9 (A9): branch offices, a synced list (never sample data)
+  const [branchOffices, setBranchOffices] = useState<BranchOffice[]>(() => {
+    try {
+      const raw = localStorage.getItem('maps_branch_offices_v1');
+      const parsed = raw ? JSON.parse(raw) : [];
+      return Array.isArray(parsed) ? parsed : [];
+    } catch { return []; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_branch_offices_v1', JSON.stringify(branchOffices)); } catch {} }, [branchOffices]);
+  const addBranchOffice = (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => {
+    if (!requirePermission('settings.edit', b.name || 'Branch')) return { ok: false, errors: ['Not allowed'], warnings: [] };
+    const clean = { ...b, name: String(b.name || '').trim(), address: String(b.address || '').trim(), gstin: String(b.gstin || '').trim().toUpperCase(), code: String(b.code || '').trim().toUpperCase() };
+    const check = checkBranch(clean, firmDetailsRef.current?.pan);
+    if (check.errors.length > 0) {
+      showToast('error', 'Check the branch', check.errors.join(' '));
+      return { ok: false, ...check };
+    }
+    const rec: BranchOffice = { ...clean, stateName: stateNameOf(clean.stateCode), id: `br-${Date.now()}`, createdAt: new Date().toISOString(), createdBy: currentUser.name };
+    setBranchOffices(prev => [...prev, rec]);
+    addAuditLog('Added Branch Office', 'Tenant Settings', rec.code || rec.name, `${currentUser.name} added branch "${rec.name}" (${rec.stateName || rec.stateCode})${rec.gstin ? `, GSTIN ${rec.gstin}` : ''}.`, undefined, JSON.stringify({ name: rec.name, stateCode: rec.stateCode, gstin: rec.gstin }));
+    showToast(check.warnings.length ? 'warning' : 'success', 'Branch saved', check.warnings.length ? check.warnings.join(' ') : `${rec.name} is saved.`);
+    return { ok: true, ...check };
+  };
+
   const [truckingTrips, setTruckingTrips] = useState<TruckingTrip[]>(() => {
     const local = localStorage.getItem('maps_trucking_trips');
     return local ? JSON.parse(local) : seed(MOCK_TRUCKING_TRIPS);
@@ -4096,10 +4152,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addDgShipment = (item: DangerousGoodsItem) => {
     if (blockBadContainers(item, 'Dangerous goods')) return;
     setDgShipments(prev => [item, ...prev]);
-    const unLabel = item.unNumber.toUpperCase().startsWith('UN') ? item.unNumber.toUpperCase() : `UN${item.unNumber}`;
+    const unRaw = String(item.unNumber || '').trim().toUpperCase();
+    const unLabel = !unRaw ? 'DG record' : unRaw.startsWith('UN') ? unRaw : `UN${unRaw}`;
     // Round 11c fix 2 (Part 2.1): record DG declaration create event in the audit log.
     addAuditLog('Created DG Declaration', 'Dangerous Goods', item.id || unLabel, `Added DG ${unLabel} (${item.properShippingName || ''}) for HBL ${item.hblNumber || '—'}`);
-    showToast('warning', 'Dangerous Goods Manifested', `${unLabel} (${item.properShippingName}) recorded.`);
+    showToast('warning', 'Dangerous Goods Manifested', `${unLabel}${item.properShippingName ? ` (${item.properShippingName})` : ''} recorded.`);
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
@@ -4154,6 +4211,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const decideApprovalRequest = (id: string, status: 'Approved' | 'Rejected', decisionNotes: string) => {
     const timeStr = formatSystemTimestamp();
+    {
+      const target = approvalRequests.find(r => r.id === id);
+      if (target && !requirePermission('approval.decide', target.entityReference || id, { approverRole: target.requiredRole })) return;
+    }
 
     setApprovalRequests(prev => prev.map(r => r.id === id ? {
       ...r,
@@ -4444,7 +4505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /** D1: add a custom role (name + modules it can view and edit). */
-  const addCustomRole = (name: string, view: string[], edit: string[]): UserAdminResult & { id?: string } => {
+  const addCustomRole = (name: string, view: string[], edit: string[], actions: string[] = []): UserAdminResult & { id?: string } => {
     if (!canManageUsers(currentUser.role)) {
       showToast('error', 'Not Allowed', 'Only a Super Admin can add roles.');
       return { ok: false, error: 'Only a Super Admin can add roles.' };
@@ -4459,7 +4520,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
       return { ok: false, error: 'Choose at least one module.' };
     }
-    const role: CustomRoleDef = { id: check.id, name: check.name, view: perms.view, edit: perms.edit };
+    const role: CustomRoleDef = { id: check.id, name: check.name, view: perms.view, edit: perms.edit, actions: cleanRoleActions(actions) };
     setCustomRoles(prev => [...prev, role]);
     addAuditLog('Added Role', 'Users & Roles', role.id, `${currentUser.name} added the role "${role.name}". Can view ${perms.view.length} module(s), edit ${perms.edit.length}.`, undefined, `view: ${perms.view.join(', ')} | edit: ${perms.edit.join(', ')}`);
     showToast('success', 'Role Added', `"${role.name}" can now be given to users.`);
@@ -4511,7 +4572,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /** D1: rename a custom role and/or change its permissions. The role id (and so who holds it) never changes. */
-  const updateCustomRole = (id: string, changes: { name?: string; view?: string[]; edit?: string[] }): UserAdminResult => {
+  const updateCustomRole = (id: string, changes: { name?: string; view?: string[]; edit?: string[]; actions?: string[] }): UserAdminResult => {
     if (!canManageUsers(currentUser.role)) {
       showToast('error', 'Not Allowed', 'Only a Super Admin can change roles.');
       return { ok: false, error: 'Only a Super Admin can change roles.' };
@@ -4540,8 +4601,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Choose Modules', 'Tick at least one module this role can view.');
       return { ok: false, error: 'Choose at least one module.' };
     }
-    const next: CustomRoleDef = { id, name, view: perms.view, edit: perms.edit };
+    const nextActions = changes.actions !== undefined ? cleanRoleActions(changes.actions) : (existing.actions || []);
+    const next: CustomRoleDef = { id, name, view: perms.view, edit: perms.edit, actions: nextActions };
     setCustomRoles(prev => prev.map(r => r.id === id ? next : r));
+    if ((existing.actions || []).join(',') !== nextActions.join(',')) {
+      addAuditLog('Changed Role Actions', 'Users & Roles', id, `${currentUser.name} changed the actions "${name}" may do.`, (existing.actions || []).join(', ') || '(none)', nextActions.join(', ') || '(none)');
+    }
     if (name !== existing.name) {
       addAuditLog('Renamed Role', 'Users & Roles', id, `${currentUser.name} renamed the role "${existing.name}" to "${name}".`, existing.name, name);
     }
@@ -4829,6 +4894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const recordVendorPayment = (id: string, amountINR: number, ref: string) => {
+    if (!requirePermission('vendorBill.pay', id)) return;
     setVendorBills(prev => prev.map(b => {
       if (b.id !== id) return b;
       const newPaid = (b.paidAmountINR || 0) + amountINR;
@@ -4840,6 +4906,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const deleteVendorBill = (id: string) => {
+    if (!requirePermission('vendorBill.delete', id)) return;
     addAuditLog('Deleted Vendor Bill', 'Payables', id, 'Deleted vendor bill', snapshotForAudit(vendorBills.find(b => b.id === id)), 'deleted');
     setVendorBills(prev => {
       const target = prev.find(b => b.id === id);
@@ -5283,6 +5350,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
     sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles, ddTariffs,
+    truckingTrips, branchOffices,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5311,6 +5379,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
     if (Array.isArray(snap.ddTariffs)) setDdTariffs(snap.ddTariffs.filter((t: any) => t && t.id && Array.isArray(t.slabs)));
     if (Array.isArray(snap.customRoles)) setCustomRoles(snap.customRoles.filter((r: any) => r && isCustomRoleId(r.id)));
+    if (take(snap.truckingTrips)) setTruckingTrips(snap.truckingTrips!);
+    if (take(snap.branchOffices)) setBranchOffices(snap.branchOffices!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -5448,6 +5518,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
         return;
       }
+      // Fix 9 (A7): a Customer login saves nothing except its own portal uploads / shipping instructions
+      if (tracker.loaded && !customerSaveAllowed(currentUser?.role, tracker.changedSince(sig))) {
+        showToast('error', 'Not saved', CUSTOMER_SAVE_BLOCKED_MESSAGE);
+        await loadLatestWorkspaceRef.current('stale');
+        return;
+      }
       if (tracker.decide(sig) !== 'save') return;
       // Round 11c fix 2 (Part 1.3): refuse a save that would empty a non-empty list, unless the person deleted each
       // item in this session, or explicit paths flagged this save as an intentional wipe (Wipe Sample Demo Data).
@@ -5556,6 +5632,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customPorts,
     customRoles,
     ddTariffs,
+    truckingTrips,
+    branchOffices,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -5721,6 +5799,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addChaJob,
         updateChaJob,
         truckingTrips,
+        branchOffices,
+        addBranchOffice,
         addTruckingTrip,
         updateTruckingTrip,
         dgShipments,

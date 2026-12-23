@@ -30,6 +30,8 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'vgmDeclarations', 'dgShipments', 'chaJobs', 'igmRecords', 'shippingInstructions', 'deliveryOrders',
   'arrivalNotices', 'approvalRequests', 'sailings', 'documents', 'chargeMaster', 'numberingConfig', 'communications', 'customPorts',
   'customRoles', 'ddTariffs',
+  // Fix 9: trucking trips (were only in the browser), branch offices
+  'truckingTrips', 'branchOffices',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -52,6 +54,8 @@ export const LIST_DROP_GUARD_KEYS = [
   'arrivalNotices',
   'shippingInstructions',
   'dgShipments',
+  'truckingTrips',
+  'branchOffices',
 ] as const;
 
 export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];
@@ -104,6 +108,8 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     arrivalNotices: 'arrival notices',
     shippingInstructions: 'SI records',
     dgShipments: 'DG declarations',
+    truckingTrips: 'trucking trips',
+    branchOffices: 'branch offices',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;
@@ -228,6 +234,11 @@ export class WorkspaceSyncTracker {
     if (payload) this.lastKnownPayload = payload;
     this.intentionalDeletes = {};
     this.allowNextDrop = false;
+  }
+
+  /** Fix 9 (A7): which collections differ from the copy loaded / last saved (empty before the first look). */
+  changedSince(sig: Record<string, string>): string[] {
+    return changedCollections(this.baseline, sig);
   }
 
   get baseVersion(): string | null {

@@ -8,7 +8,7 @@
  * text: Supabase Auth stores only a hash; we only show the password once on screen.
  */
 import { validateEmail, validatePhoneIN, normalizePhoneIN } from '../utils/validators';
-import { CUSTOM_ROLE_ID_PATTERN, ROLE_ALLOWED_MODULES, isCustomRoleId, type CustomRoleDef } from '../utils/rbac';
+import { CUSTOM_ROLE_ID_PATTERN, ROLE_ALLOWED_MODULES, isCustomRoleId, can, type CustomRoleDef } from '../utils/rbac';
 
 export type AdminRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
 
@@ -25,7 +25,7 @@ export interface UserLike {
 
 /** Only a Super Admin may create logins, reset passwords, change roles/branches and deactivate users. */
 export function canManageUsers(role?: string | null): boolean {
-  return role === 'super_admin';
+  return can(role, 'users.manage');
 }
 
 /**
@@ -400,7 +400,7 @@ export function describeLoginCreated(adminName: string, role: string, newUserNam
  *  - Company-level settings (the company HBL seal) are changed by a Super Admin only.
  */
 export function canChangeCompanySettings(role?: string | null): boolean {
-  return role === 'super_admin';
+  return can(role, 'settings.edit');
 }
 
 export function sanitizeSelfProfileUpdate<T extends Record<string, any>>(

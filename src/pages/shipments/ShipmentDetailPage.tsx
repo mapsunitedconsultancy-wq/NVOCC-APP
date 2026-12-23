@@ -753,7 +753,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           <div className="flex flex-wrap items-center gap-2">
             {leoAlert.includes('VGM') && (
               <button
-                onClick={() => setActiveView('vgm')}
+                onClick={() => { setActiveView('vgm'); setViewParam(shipment.id); }}
                 className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
               >
                 Open SOLAS VGM Module

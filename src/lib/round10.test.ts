@@ -142,7 +142,7 @@ test('item 3: Issue buttons stay disabled until every required field passes', ()
   const src = read('../pages/hbl/CreateHblModal.tsx');
   assert.match(src, /goToHblStep\(item\.s\)/);
   assert.ok(!/onClick=\{\(\) => setStep\(item\.s\)\}/.test(src));
-  assert.equal((src.match(/disabled=\{Boolean\(currentIssueProblem\)\}/g) || []).length, 2, 'both Issue buttons are disabled');
+  assert.equal((src.match(/disabled=\{Boolean\(currentIssueProblem\)( \|\| !perm\.can\('hbl\.issueFinal'\))?\}/g) || []).length, 2, 'both Issue buttons are disabled'); // fix 9 A7: also disabled without the role
 });
 
 // ── 4. alerts panel ─────────────────────────────────────────────────────────────────────

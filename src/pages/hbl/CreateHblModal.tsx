@@ -1,3 +1,4 @@
+import { usePermission } from '../../utils/usePermission';
 import { canonicalPackageKind } from '../../lib/packageKind';
 import { enteredNetWeight, printable } from '../../lib/printFacts';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
@@ -54,6 +55,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     setActivePrintDoc,
     showToast
   } = useApp();
+  const perm = usePermission();
 
   const [step, setStep] = useState(1);
   const [creationMode, setCreationMode] = useState<'shipment' | 'custom'>('shipment');
@@ -395,6 +397,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   };
 
   const handleIssue = (shouldPrint = false, asDraft = false) => {
+    if (!asDraft && !perm.can('hbl.issueFinal')) { showToast('error', 'Not allowed for your role', `Issue HBL final: ${perm.why('hbl.issueFinal')}.`); return; }
     if (creationMode === 'shipment' && !shipment) {
       showToast('error', 'Select the Booking', 'Choose the parent booking this HBL belongs to, or switch to a direct HBL.');
       return;
@@ -1229,8 +1232,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               </button>
               <button
                 type="button"
-                disabled={Boolean(currentIssueProblem)}
-                title={currentIssueProblem || undefined}
+                disabled={Boolean(currentIssueProblem) || !perm.can('hbl.issueFinal')}
+                title={perm.why('hbl.issueFinal') || currentIssueProblem || undefined}
                 onClick={() => handleIssue(false, false)}
                 className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
               >
@@ -1238,8 +1241,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
               </button>
               <button
                 type="button"
-                disabled={Boolean(currentIssueProblem)}
-                title={currentIssueProblem || undefined}
+                disabled={Boolean(currentIssueProblem) || !perm.can('hbl.issueFinal')}
+                title={perm.why('hbl.issueFinal') || currentIssueProblem || undefined}
                 onClick={() => handleIssue(true, false)}
                 className="flex items-center gap-1.5 px-5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold shadow-md shadow-emerald-600/20 transition-all disabled:opacity-40 disabled:cursor-not-allowed"
               >

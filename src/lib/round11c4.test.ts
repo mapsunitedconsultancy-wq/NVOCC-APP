@@ -157,7 +157,7 @@ test('A3: cancelInvoice checks the role and the unpaid rule and logs who did it'
   assert.match(ctx, /cancelBlockReason\(target, currentUser\.role\)/);
   assert.match(ctx, /Cancelled by \$\{currentUser\.name\}/);
   const page = read('../pages/invoicing/InvoicingPage.tsx');
-  assert.match(page, /cancelBlockReason\(inv, currentUser\?\.role\)/);
+  assert.match(page, /cancelBlockReason\(inv, 'super_admin'\)[\s\S]*perm\.btn\('invoice\.cancel'\)/); // fix 9 A7: state decides if it shows, the role disables it
   const pm = read('../components/common/PrintModal.tsx');
   assert.match(pm, /data-cancelled-banner/);
   assert.match(pm, /data\.status === 'Cancelled'/);

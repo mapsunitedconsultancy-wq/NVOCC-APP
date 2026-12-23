@@ -125,6 +125,8 @@ export interface VgmDeclaration {
   signedAt?: string;
   submittedToLineAt?: string;
   lineAckRef?: string;
+  /** Fix 9 (A8): the date the shipping line confirmed the VGM (typed, ISO yyyy-mm-dd) */
+  lineAckAt?: string;
   /** Marked by hand as acknowledged by the carrier (R4), with who did it. */
   carrierAckMarkedBy?: string;
   /** Marked by hand as accepted by the terminal (P8). */

@@ -26,3 +26,35 @@ export function portalViewAsParties(parties: Array<{ name?: string; deleted_at?:
   const names = (parties || []).filter(p => !p.deleted_at && String(p.name || '').trim() && shippers.has(String(p.name).trim().toLowerCase())).map(p => String(p.name).trim());
   return Array.from(new Set(names)).sort((a, b) => a.localeCompare(b));
 }
+
+/** Fix 9 (A4): a party name for matching: trimmed, lower case, every run of spaces collapsed to one. */
+export function normalizePartyName(v: unknown): string {
+  return String(v ?? '').trim().replace(/\s+/g, ' ').toLowerCase();
+}
+
+/** Fix 9 (A4): two names are the same party only when they are equal after normalizePartyName (never "part of a name"). */
+export function samePartyName(a: unknown, b: unknown): boolean {
+  const x = normalizePartyName(a);
+  return Boolean(x) && x === normalizePartyName(b);
+}
+
+/**
+ * Fix 9 (A4): does this record (job or invoice) belong to the portal's customer?
+ * The party id is checked first where the record has one; otherwise the exact normalised name.
+ */
+export function recordMatchesParty(
+  ids: Array<string | undefined | null>,
+  names: Array<string | undefined | null>,
+  party: { id?: string; name?: string },
+): boolean {
+  const pid = String(party?.id || '').trim();
+  if (pid && ids.some(id => String(id || '').trim() === pid)) return true;
+  return names.some(n => samePartyName(n, party?.name));
+}
+
+/** Fix 9 (A2): the cargo line on the portal: the job's own description (first line), else only the weight. Never a made-up word. */
+export function portalCargoText(job: { cargoDescription?: string; commodity?: string; grossWeight?: number }): string {
+  const desc = String(job?.cargoDescription || job?.commodity || '').split(/\r?\n/)[0].trim();
+  const kg = Number(job?.grossWeight) > 0 ? `${Number(job.grossWeight).toLocaleString('en-IN')} KG` : '';
+  return [kg, desc].filter(Boolean).join(' ') || '—';
+}

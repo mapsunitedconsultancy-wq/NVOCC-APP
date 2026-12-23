@@ -31,7 +31,7 @@ import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../l
 import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine } from '../../lib/invoicePrintView';
+import { invoiceDocHeading, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine } from '../../lib/invoicePrintView';
 import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { quoteSigner } from '../../lib/quoteSigner';
 import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
@@ -45,7 +45,7 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers, invoices: allInvoices } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -2577,6 +2577,8 @@ export const PrintModal: React.FC = () => {
               const items: any[] = Array.isArray(data.lineItems) ? data.lineItems : [];
               const fxRate = Number(data.exchangeRate || DEFAULT_SYSTEM_ROE);
               const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
+              // Fix 9 (A6): Credit Note / Debit Note print their own title and the invoice they are against
+              const docHead = invoiceDocHeading(data, (allInvoices || []) as any[], d => formatDateStandard(d));
               const dueDateLabel = data.dueDate ? formatDateStandard(data.dueDate) : '—';
               const fxRefDateLabel = data.exchangeRateRefDate ? formatDateStandard(data.exchangeRateRefDate) : invDateLabel;
 
@@ -2727,7 +2729,7 @@ export const PrintModal: React.FC = () => {
 
                     <div className="text-right min-w-[235px]">
                       <h2 className="text-[27px] font-serif font-normal text-[#111111] leading-none tracking-tight">
-                        Tax Invoice
+                        {docHead.title}
                       </h2>
                       <p className="text-[9px] font-bold tracking-[0.24em] text-[#C2640A] uppercase mt-1.5">
                         {copyTitle}
@@ -2735,13 +2737,19 @@ export const PrintModal: React.FC = () => {
 
                       <div className="mt-3.5 text-[9.5px] space-y-1">
                         <div className="flex justify-between gap-5">
-                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">INVOICE NO</span>
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">{docHead.numberLabel}</span>
                           <span className="font-mono font-bold text-[#C2640A]">{data.invoiceNumber}</span>
                         </div>
                         <div className="flex justify-between gap-5">
-                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">INVOICE DATE</span>
+                          <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">{docHead.dateLabel}</span>
                           <span className="font-mono font-semibold text-[#111111]">{invDateLabel}</span>
                         </div>
+                        {docHead.againstLine && (
+                          <div className="text-[9px] font-semibold text-[#111111] text-right" data-doc-against>{docHead.againstLine}</div>
+                        )}
+                        {docHead.reason && (
+                          <div className="text-[9px] text-[#52525B] text-right">Reason: {docHead.reason}</div>
+                        )}
                         <div className="flex justify-between gap-5">
                           <span className="text-[8.5px] tracking-[0.14em] text-[#71717A] uppercase">DUE DATE</span>
                           <span className="font-mono font-semibold text-[#111111]">{dueDateLabel}</span>

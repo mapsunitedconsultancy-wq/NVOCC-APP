@@ -1,4 +1,5 @@
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
+import { usePermission } from '../../utils/usePermission';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { VendorBill, VendorBillLineItem } from '../../types';
@@ -50,7 +51,9 @@ export const PayablesPage: React.FC = () => {
   // Payment & Print Voucher modals
   const [payBill, setPayBill] = useState<VendorBill | null>(null);
   const [printBill, setPrintBill] = useState<VendorBill | null>(null);
-  const [payRef, setPayRef] = useState('HDFC-NEFT-' + Math.floor(100000 + Math.random() * 899999));
+  // Fix 9 (R-c): the bank reference is typed from the bank's advice, never made up
+  const [payRef, setPayRef] = useState('');
+  const perm = usePermission();
 
   // New Vendor Bill state (multi-line per charge head + stored Bill ROE vs Job ROE)
   const [billNumber, setBillNumber] = useState('');
@@ -404,8 +407,9 @@ export const PayablesPage: React.FC = () => {
                           )}
                           {b.status !== 'Paid' && (
                             <button
-                              onClick={() => setPayBill(b)}
-                              className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px]"
+                              {...perm.btn('vendorBill.pay')}
+                              onClick={() => { setPayRef(''); setPayBill(b); }}
+                              className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <CreditCard className="w-3 h-3" /> Pay
                             </button>
@@ -419,8 +423,9 @@ export const PayablesPage: React.FC = () => {
                           </button>
                           <button
                             onClick={() => deleteVendorBill(b.id)}
-                            className="p-1.5 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800"
+                            className="p-1.5 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 disabled:opacity-40 disabled:cursor-not-allowed"
                             title="Delete Bill"
+                            {...perm.btn('vendorBill.delete')}
                           >
                             <Trash2 className="w-3.5 h-3.5" />
                           </button>
@@ -864,11 +869,13 @@ export const PayablesPage: React.FC = () => {
             </div>
             <div className="flex justify-end gap-2">
               <button
+                {...perm.btn('vendorBill.pay')}
                 onClick={() => {
-                  recordVendorPayment(payBill.id, payBill.netPayableINR - (payBill.paidAmountINR || 0), payRef);
+                  if (!payRef.trim()) { showToast('error', 'Bank reference needed', 'Type the UTR / cheque number from the bank advice.'); return; }
+                  recordVendorPayment(payBill.id, payBill.netPayableINR - (payBill.paidAmountINR || 0), payRef.trim());
                   setPayBill(null);
                 }}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold"
+                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
               >
                 Confirm Remittance
               </button>

@@ -1,3 +1,4 @@
+import { usePermission } from '../../utils/usePermission';
 import { CargoParticularsEditor } from '../../components/common/CargoParticularsEditor';
 import { cleanPackagesText } from '../../lib/packageKind';
 import React, { useState, useMemo } from 'react';
@@ -67,7 +68,9 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   // R30: a draft HBL becomes final only through this action (confirmed and written to the audit log).
   // H8: the app's own confirm dialog, which also warns (never blocks) when no MBL or VGM is linked yet.
   const [issueAsk, setIssueAsk] = useState<HBL | null>(null);
+  const perm = usePermission();
   const issueHblFinal = (target: HBL) => {
+    if (!perm.can('hbl.issueFinal')) { showToast('error', 'Not allowed for your role', `Issue HBL final: ${perm.why('hbl.issueFinal')}.`); return; }
     const blocks = hblIssueBlocks(target);
     if (blocks.length > 0) {
       showToast('error', 'Cannot Issue Yet', blocks[0]);
@@ -272,8 +275,9 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             {detailHbl.status === 'Draft' && (
               <button
                 onClick={() => issueHblFinal(detailHbl)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-950/70 hover:bg-blue-900 text-blue-200 border border-blue-700 font-semibold"
-                title="Remove the DRAFT mark and print the company seal"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-950/70 hover:bg-blue-900 text-blue-200 border border-blue-700 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                disabled={!perm.can('hbl.issueFinal')}
+                title={perm.why('hbl.issueFinal') || 'Remove the DRAFT mark and print the company seal'}
               >
                 <BadgeCheck className="w-3.5 h-3.5" />
                 Issue HBL (final)

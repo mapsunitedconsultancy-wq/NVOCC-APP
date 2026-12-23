@@ -1,4 +1,4 @@
-import { portalCustomerName, portalViewAsParties } from '../../lib/portalIdentity';
+import { portalCustomerName, portalViewAsParties, recordMatchesParty, samePartyName, portalCargoText } from '../../lib/portalIdentity';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -31,8 +31,9 @@ export const CustomerPortalPage: React.FC = () => {
   const viewAsOptions = isSuperAdmin ? portalViewAsParties(parties as any[], shipments as any[]) : [];
   const readOnlyPreview = isSuperAdmin && Boolean(viewAsName);
   const customerName = readOnlyPreview ? viewAsName : ownName;
-  const sameName = (a?: string) => Boolean(customerName) && (a || '').toLowerCase().includes(customerName.toLowerCase());
-  const customerParty = parties.find(p => !p.deleted_at && p.name.toLowerCase() === customerName.toLowerCase());
+  // Fix 9 (A4): a customer is matched to its own party EXACTLY (party id first, then the whole name, case and spaces ignored)
+  const customerParty = parties.find(p => !p.deleted_at && samePartyName(p.name, customerName));
+  const portalParty = { id: customerParty?.id, name: customerParty?.name || customerName };
   // the company's own profile line (address and GSTIN) when the portal is the company's own and the party has no details
   const profileName = String(firmDetails?.tradeName || firmDetails?.legalName || '').trim();
   const companyProfileLine = profileName && !readOnlyPreview
@@ -41,10 +42,10 @@ export const CustomerPortalPage: React.FC = () => {
   const isAdminCompanyOverview = isSuperAdmin && !viewAsName;
   const customerShipments = isAdminCompanyOverview
     ? shipments.filter(s => !(s as any).deleted_at)
-    : shipments.filter(s => !(s as any).deleted_at && (sameName(s.shipperName) || sameName(s.consigneeName)));
+    : shipments.filter(s => !(s as any).deleted_at && recordMatchesParty([s.shipperId, s.consigneeId], [s.shipperName, s.consigneeName], portalParty));
   const customerInvoices = isAdminCompanyOverview
     ? invoices
-    : invoices.filter(i => sameName(i.billToPartyName));
+    : invoices.filter(i => recordMatchesParty([i.billToPartyId], [i.billToPartyName], portalParty));
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
   const customerDocuments = documents.filter(d => d.shipmentId && customerShipmentIds.has(d.shipmentId));
 
@@ -281,7 +282,7 @@ export const CustomerPortalPage: React.FC = () => {
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#1C2D4A] text-[11px] font-mono">
                   <div><span className="font-sans text-[#6E6A64]">Container:</span> <strong className="text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</strong></div>
                   <div><span className="font-sans text-[#6E6A64]">Vessel:</span> {s.vesselName} ({s.voyageNumber})</div>
-                  <div><span className="font-sans text-[#6E6A64]">Cargo:</span> {s.grossWeight.toLocaleString('en-IN')} KG Tiles</div>
+                  <div><span className="font-sans text-[#6E6A64]">Cargo:</span> {portalCargoText(s as any)}</div>
                   <div>
                     <span className="font-sans text-[#6E6A64]">ETA:</span>{' '}
                     {(() => {

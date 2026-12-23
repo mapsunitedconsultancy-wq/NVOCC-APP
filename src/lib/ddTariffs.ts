@@ -468,8 +468,11 @@ export function resolveDdPeriods(
   const notFuture = (d: Date | null) => (d && d.getTime() <= t ? d : null);
   // Fix 7 (C3): the job's own dates are job-wide, so on a single-box job the job date comes first (editing it on the job moves the
   // clock at once); on a job with several boxes each box's own stage / EIR date comes first and the job date is the fallback.
+  // Fix 9 (A1): on a job with several boxes ONLY the box's own stage / EIR dates count. A job-level date (emptyPickupDate,
+  // gateOutDate, emptyReturnDate ...) is written by whichever box's EIR came first, so another box must never borrow it.
   const singleBox = (job?.containers || []).length <= 1;
-  const pick = (jobDate: Date | null, boxDate: Date | null) => (singleBox ? (jobDate || boxDate) : (boxDate || jobDate));
+  const pick = (jobDate: Date | null, boxDate: Date | null) => (singleBox ? (jobDate || boxDate) : boxDate);
+  const jobOnly = (d: Date | null) => (singleBox ? d : null);
   if (isImport) {
     const gateOut = notFuture(
       pick(parseDay(job?.gateOutDate), stageEventDate(cntr, ['GATED OUT']) || eirEventDate(cntr, 'OUT'))
@@ -488,12 +491,12 @@ export function resolveDdPeriods(
   }
   const emptyStart = notFuture(
     pick(parseDay(job?.emptyPickupDate), stageEventDate(cntr, ['EMPTY PICKED UP']) || eirEventDate(cntr, 'OUT')) ||
-    parseDay(job?.gateOutDate)
+    jobOnly(parseDay(job?.gateOutDate))
   );
   const expReturn = emptyStart
     ? notFuture(
         pick(parseDay(job?.emptyReturnDate), stageEventDate(cntr, ['EMPTY RETURNED', 'GATE-IN'])) ||
-        parseDay(job?.cfsGateInDate) ||
+        jobOnly(parseDay(job?.cfsGateInDate)) ||
         eirEventDate(cntr, 'IN', emptyStart)
       )
     : null;

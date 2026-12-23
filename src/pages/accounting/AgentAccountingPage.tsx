@@ -1,3 +1,4 @@
+import { usePermission } from '../../utils/usePermission';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AgentTransaction } from '../../types';
@@ -10,6 +11,7 @@ import { companyRateFor, fxNote } from '../../lib/companyFx';
 
 export const AgentAccountingPage: React.FC = () => {
   const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast, invoices } = useApp();
+  const perm = usePermission();
 
   const agents = parties.filter(p => p.type === 'Overseas Agent' && !p.deleted_at && !p.isSelf);
   const [selectedAgentId, setSelectedAgentId] = useState(agents[0]?.id || '');
@@ -112,8 +114,9 @@ export const AgentAccountingPage: React.FC = () => {
 
         <div className="flex flex-wrap items-center gap-2">
           <button
+            {...perm.btn('agent.settle')}
             onClick={() => setShowSettlement(true)}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-emerald-400 border border-[#26395A] font-semibold"
+            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-emerald-400 border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <ArrowRightLeft className="w-3.5 h-3.5" />
             Record Wire Settlement

@@ -28,6 +28,8 @@ export interface WorkspaceSnapshot {
   numberingConfig?: any;
   customRoles?: any[];
   ddTariffs?: any[];
+  truckingTrips?: any[];
+  branchOffices?: any[];
   updatedAt?: string;
 }
 

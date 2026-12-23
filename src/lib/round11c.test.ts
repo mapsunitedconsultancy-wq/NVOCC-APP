@@ -528,7 +528,7 @@ test('C5: an empty DO cannot be issued; the gates (or a logged waiver) decide', 
   const noValidity = dof.doIssueReadiness({ ...form, containers: [{ ...form.containers[0], doValidTill: '' }], hblGateCleared: true, paymentGateCleared: true });
   assert.equal(noValidity.canIssue, false, 'no default valid-till: it must be entered');
   const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');
-  assert.match(modal, /disabled=\{!issueReadiness\.canIssue\}/);
+  assert.match(modal, /disabled=\{!issueReadiness\.canIssue( \|\| !perm\.can\('do\.release'\))?\}/); // fix 9 A7: also disabled without the role
   assert.match(modal, /data-do-missing/);
   // issuing marks the job and uses the data layer's release check
   const ctx = read('../context/AppContext.tsx');

@@ -15,6 +15,7 @@ import { PasswordRevealModal } from '../../components/common/PasswordRevealModal
 import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, canDeleteUserBy, canDeactivateUserBy, roleDisplayName, personDisplayName } from '../../lib/userAdmin';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
+import { BranchForm } from './BranchForm';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
 import { stripDoSuffix, validateCompanyPrefix } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
@@ -33,15 +34,16 @@ import {
 // Sample branch offices belong to the demo company only. Any other company lists only the branches saved on its own profile.
 const DEMO_BRANCHES = (firm: { registeredAddress?: string; gstin?: string }) => [
   { code: 'GIM-HO', name: 'Gandhidham Head Office', role: 'Commercial & Financial HQ', address: firm.registeredAddress || 'Plot 45-48, Sector 9, Gandhidham, Gujarat - 370201', ops: 'Head Office', gstin: firm.gstin || '—' },
-  { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: firm.gstin || '—' },
-  { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: firm.gstin || '—' },
-  { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: firm.gstin || '—' }
+  { code: 'MUN-OPS', name: 'Mundra Port Operations Desk', role: 'Gate-In, CFS & Port Examination', address: 'APSEZ Commercial Complex, Old Port Road, Mundra, Kutch - 370421', ops: 'Mundra Operations Desk', gstin: '—' },
+  { code: 'IXY-OPS', name: 'Kandla Marine Terminal Hub', role: 'Bulk & Breakbulk Clearing', address: 'Near Oil Jetty Gate, Deendayal Port, Kandla, Gujarat - 370210', ops: 'Kandla Harbor Desk', gstin: '—' },
+  { code: 'JNPT-OPS', name: 'Nhava Sheva / JNPT Liaison', role: 'Maharashtra Transhipment Hub', address: 'Sector 11, Dronagiri Node, Navi Mumbai, Maharashtra - 400707', ops: 'JNPT Liaison Desk', gstin: '—' }
 ];
 
 export const SettingsPage: React.FC = () => {
   const {
     firmDetails,
     updateFirmDetails,
+    branchOffices,
     auditLogs,
     showToast,
     currentUser,
@@ -339,9 +341,12 @@ export const SettingsPage: React.FC = () => {
     if ((firmDetails as any).lawJurisdiction) setLawJurisdiction((firmDetails as any).lawJurisdiction);
   }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
 
-  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string }> = isNewTenantWorkspace()
-    ? (((firmDetails as any).branches as any[]) || [])
-    : DEMO_BRANCHES(firmDetails);
+  // Fix 9 (A9): the company's saved branches (synced); the sample branches are shown to the demo company only
+  const savedBranches = (branchOffices || []).map(b => ({ code: b.code || b.id, name: b.name, address: b.address, ops: b.stateName || b.stateCode, gstin: b.gstin || '—', saved: true }));
+  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string; saved?: boolean }> = isNewTenantWorkspace()
+    ? [...((((firmDetails as any).branches as any[]) || [])), ...savedBranches]
+    : [...DEMO_BRANCHES(firmDetails), ...savedBranches];
+  const [showBranchForm, setShowBranchForm] = useState(false);
 
   const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
@@ -2212,12 +2217,13 @@ export const SettingsPage: React.FC = () => {
               <p className="text-[11px] text-[#A8A299]">{branches.length} active branch{branches.length === 1 ? '' : 'es'}</p>
             </div>
             <button
-              onClick={() => showToast('success', 'Branch Added', 'New branch location created.')}
+              onClick={() => setShowBranchForm(v => !v)}
               className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
             >
               + Add Branch Office
             </button>
           </div>
+          {showBranchForm && <BranchForm onDone={() => setShowBranchForm(false)} />}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {branches.length === 0 && (
@@ -2234,7 +2240,7 @@ export const SettingsPage: React.FC = () => {
                 <h4 className="font-bold text-sm text-[#F4EFE6]">{b.name}</h4>
                 <p className="text-[11px] text-zinc-300">{b.address}</p>
                 <div className="pt-2 border-t border-[#1C2D4A] flex justify-between text-[10px] text-[#A8A299]">
-                  <span>Lead: <strong className="text-[#F4EFE6]">{b.ops}</strong></span>
+                  <span>{b.saved ? 'State' : 'Lead'}: <strong className="text-[#F4EFE6]">{b.ops || '—'}</strong></span>
                   <span className="font-mono">GSTIN: {b.gstin}</span>
                 </div>
               </div>

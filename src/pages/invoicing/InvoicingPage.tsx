@@ -1,3 +1,4 @@
+import { usePermission } from '../../utils/usePermission';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Invoice } from '../../types';
@@ -23,6 +24,7 @@ interface InvoicingPageProps {
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
   const { invoices, recordPayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties } = useApp();
+  const perm = usePermission();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -244,20 +246,22 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     onClick={() => handleSendReminder(exactInvoiceMatch)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-emerald-400 border border-[#26395A] font-semibold"
                   >
-                    <MessageSquare className="w-3.5 h-3.5" />
+                    <MessageSquare className="w-3.5 h-3.5 disabled:opacity-40 disabled:cursor-not-allowed" />
                     WhatsApp Reminder
                   </button>
                   <button
+                    {...perm.btn('invoice.recordPayment')}
                     onClick={() => handleOpenPayment(exactInvoiceMatch)}
                     className="px-3 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-bold"
                   >
                     Record Payment
                   </button>
-                  {!cancelBlockReason(exactInvoiceMatch, currentUser?.role) && (
+                  {!cancelBlockReason(exactInvoiceMatch, 'super_admin') && (
                     <button
+                      {...perm.btn('invoice.cancel')}
                       onClick={() => { setCancelTargetInvoice(exactInvoiceMatch); setCancelReason(''); }}
-                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800 font-semibold"
-                      title="Cancel this unpaid invoice (Super Admin / Finance, reason is logged)"
+                      className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-rose-950/70 hover:bg-rose-900 text-rose-300 border border-rose-800 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                      title={perm.why('invoice.cancel') || "Cancel this unpaid invoice (Super Admin / Finance, reason is logged)"}
                     >
                       <Ban className="w-3.5 h-3.5" />
                       Cancel invoice
@@ -267,8 +271,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               )}
               {exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Credit Note' && (
                 <button
+                  {...perm.btn('creditNote.create')}
                   onClick={() => handleCreateCn(exactInvoiceMatch)}
-                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-950/70 hover:bg-purple-900 text-purple-300 border border-purple-800 font-semibold"
+                  className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg bg-purple-950/70 hover:bg-purple-900 text-purple-300 border border-purple-800 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   <FileMinus2 className="w-3.5 h-3.5" />
                   Issue Credit Note
@@ -630,8 +635,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           {invAging.daysOverdue > 0 ? `${invAging.agingBucket} Days Overdue (${invAging.daysOverdue}d)` : 'Current Open'}
                         </span>
                       </td>
-                      <td className="p-3 text-right font-sans">
+                      <td className="p-3 text-right font-sans disabled:opacity-40 disabled:cursor-not-allowed">
                         <button
+                          {...perm.btn('invoice.recordPayment')}
                           onClick={() => handleOpenPayment(inv)}
                           className="px-2.5 py-1 rounded bg-emerald-950 text-emerald-300 hover:bg-emerald-900 border border-emerald-800 text-[10px] font-bold"
                         >
@@ -745,19 +751,21 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                             className="p-1.5 rounded bg-[#16263F] text-emerald-400 hover:bg-[#1D3251] border border-[#26395A] shrink-0"
                             title="Preview & Send WhatsApp Payment Reminder"
                           >
-                            <MessageSquare className="w-3.5 h-3.5" />
+                            <MessageSquare className="w-3.5 h-3.5 disabled:opacity-40 disabled:cursor-not-allowed" />
                           </button>
                           <button
+                            {...perm.btn('invoice.recordPayment')}
                             onClick={() => handleOpenPayment(inv)}
                             className="px-2 py-1 rounded bg-emerald-950 text-emerald-300 hover:bg-emerald-900 border border-emerald-800 text-[10px] font-bold whitespace-nowrap shrink-0"
                           >
                             Record Pay
                           </button>
-                          {!cancelBlockReason(inv, currentUser?.role) && (
+                          {!cancelBlockReason(inv, 'super_admin') && (
                             <button
+                              {...perm.btn('invoice.cancel')}
                               onClick={() => { setCancelTargetInvoice(inv); setCancelReason(''); }}
-                              className="p-1.5 rounded bg-rose-950/70 text-rose-300 hover:bg-rose-900 border border-rose-800/70 shrink-0"
-                              title="Cancel invoice (unpaid only, reason is logged)"
+                              className="p-1.5 rounded bg-rose-950/70 text-rose-300 hover:bg-rose-900 border border-rose-800/70 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={perm.why('invoice.cancel') || "Cancel invoice (unpaid only, reason is logged)"}
                             >
                               <Ban className="w-3.5 h-3.5" />
                             </button>
@@ -766,9 +774,10 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       )}
                       {inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && (
                         <button
+                          {...perm.btn('creditNote.create')}
                           onClick={() => handleCreateCn(inv)}
-                          className="p-1.5 rounded bg-purple-950/70 text-purple-300 hover:bg-purple-900 border border-purple-800/70 shrink-0"
-                          title="Issue GST Credit Note"
+                          className="p-1.5 rounded bg-purple-950/70 text-purple-300 hover:bg-purple-900 border border-purple-800/70 shrink-0 disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={perm.why('creditNote.create') || "Issue GST Credit Note"}
                         >
                           <FileMinus2 className="w-3.5 h-3.5" />
                         </button>

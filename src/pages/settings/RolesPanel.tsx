@@ -4,7 +4,28 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import {
   ALL_ROLE_MODULES, BUILT_IN_ROLE_LABELS, moduleLabel, planRoleDelete, usersHoldingRole,
 } from '../../lib/userAdmin';
-import type { CustomRoleDef } from '../../utils/rbac';
+import { PERMISSION_ACTIONS, PERMISSION_ACTION_LABELS, FIXED_ROLE_ACTIONS, type CustomRoleDef } from '../../utils/rbac';
+
+/** Fix 9 (A7): the risky actions a role may do. Custom roles tick them; fixed roles show their defaults read-only. */
+const ActionGrid: React.FC<{ actions: string[]; onChange?: (next: string[]) => void }> = ({ actions, onChange }) => (
+  <div className="space-y-1" data-role-actions>
+    <span className="block text-[10px] uppercase text-[#A8A299] font-bold">Actions</span>
+    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-x-4 gap-y-1 text-[11px]">
+      {PERMISSION_ACTIONS.map(a => (
+        <label key={a} className="flex items-center gap-2 border-b border-[#1C2D4A]/60 py-0.5 text-[#F4EFE6]">
+          <input
+            type="checkbox"
+            aria-label={`${PERMISSION_ACTION_LABELS[a]} action`}
+            checked={actions.includes(a)}
+            disabled={!onChange}
+            onChange={e => onChange?.(e.target.checked ? [...actions, a] : actions.filter(x => x !== a))}
+          />
+          <span>{PERMISSION_ACTION_LABELS[a]}</span>
+        </label>
+      ))}
+    </div>
+  </div>
+);
 
 /**
  * Round 11c fix 4 (D1): Settings > Users, Roles & Logins > Roles. A Super Admin adds a company role (a name and the
@@ -49,8 +70,9 @@ const RoleRow: React.FC<{ role: CustomRoleDef; holders: number; onDelete: () => 
   const [name, setName] = useState(role.name);
   const [view, setView] = useState(role.view);
   const [edit, setEdit] = useState(role.edit);
+  const [actions, setActions] = useState<string[]>(role.actions || []);
   const [open, setOpen] = useState(false);
-  const dirty = name.trim() !== role.name || view.join(',') !== role.view.join(',') || edit.join(',') !== role.edit.join(',');
+  const dirty = name.trim() !== role.name || view.join(',') !== role.view.join(',') || edit.join(',') !== role.edit.join(',') || [...actions].sort().join(',') !== [...(role.actions || [])].sort().join(',');
   return (
     <div className="p-2.5 rounded-lg bg-[#0F1D33] border border-[#26395A] space-y-2" data-custom-role={role.id}>
       <div className="flex flex-wrap items-center gap-2">
@@ -69,7 +91,7 @@ const RoleRow: React.FC<{ role: CustomRoleDef; holders: number; onDelete: () => 
         <button
           type="button"
           disabled={!dirty}
-          onClick={() => { const r = updateCustomRole(role.id, { name, view, edit }); if (!r.ok) return; }}
+          onClick={() => { const r = updateCustomRole(role.id, { name, view, edit, actions }); if (!r.ok) return; }}
           className="px-2.5 py-1 rounded bg-[#E88B2A] text-[#0A1628] text-[10px] font-bold disabled:opacity-40"
         >
           Save
@@ -79,6 +101,7 @@ const RoleRow: React.FC<{ role: CustomRoleDef; holders: number; onDelete: () => 
         </button>
       </div>
       {open && <PermissionGrid view={view} edit={edit} onChange={(v, e) => { setView(v); setEdit(e); }} />}
+      {open && <ActionGrid actions={actions} onChange={setActions} />}
     </div>
   );
 };
@@ -88,6 +111,8 @@ export const RolesPanel: React.FC = () => {
   const [newName, setNewName] = useState('');
   const [newView, setNewView] = useState<string[]>([]);
   const [newEdit, setNewEdit] = useState<string[]>([]);
+  const [newActions, setNewActions] = useState<string[]>([]);
+  const [showFixed, setShowFixed] = useState('');
   const [showAdd, setShowAdd] = useState(false);
   const [toDelete, setToDelete] = useState<CustomRoleDef | null>(null);
   const [moveTo, setMoveTo] = useState('');
@@ -102,8 +127,8 @@ export const RolesPanel: React.FC = () => {
     : [];
 
   const submitAdd = () => {
-    const res = addCustomRole(newName, newView, newEdit);
-    if (res.ok) { setNewName(''); setNewView([]); setNewEdit([]); setShowAdd(false); }
+    const res = addCustomRole(newName, newView, newEdit, newActions);
+    if (res.ok) { setNewName(''); setNewView([]); setNewEdit([]); setNewActions([]); setShowAdd(false); }
   };
 
   return (
@@ -131,17 +156,25 @@ export const RolesPanel: React.FC = () => {
             className="w-full sm:w-80 bg-[#16263F] border border-[#26395A] rounded px-2 py-1.5 text-xs text-[#F4EFE6]"
           />
           <PermissionGrid view={newView} edit={newEdit} onChange={(v, e) => { setNewView(v); setNewEdit(e); }} />
+          <ActionGrid actions={newActions} onChange={setNewActions} />
           <button type="button" onClick={submitAdd} className="px-3 py-1.5 rounded bg-emerald-600 text-white text-xs font-bold hover:bg-emerald-500">Save Role</button>
         </div>
       )}
 
       <div className="flex flex-wrap gap-1.5">
         {Object.entries(BUILT_IN_ROLE_LABELS).map(([id, label]) => (
-          <span key={id} className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#0F1D33] border border-[#26395A] text-[#A8A299]" title="Built-in role: fixed">
+          <button type="button" key={id} onClick={() => setShowFixed(f => (f === id ? '' : id))} className="px-2 py-0.5 rounded text-[10px] font-mono bg-[#0F1D33] border border-[#26395A] text-[#A8A299]" title="Built-in role: fixed. Click to see its actions.">
             {label} · {usersHoldingRole(users as any, id).length}
-          </span>
+          </button>
         ))}
       </div>
+      {showFixed && (FIXED_ROLE_ACTIONS as Record<string, readonly string[]>)[showFixed] && (
+        <div className="p-2.5 rounded-lg bg-[#0F1D33] border border-[#26395A]" data-fixed-role-actions={showFixed}>
+          <span className="block text-[11px] text-[#F4EFE6] font-semibold mb-1">{BUILT_IN_ROLE_LABELS[showFixed]}: default actions (fixed)</span>
+          <ActionGrid actions={[...(FIXED_ROLE_ACTIONS as Record<string, readonly string[]>)[showFixed]]} />
+          {showFixed === 'super_admin' && <p className="text-[10px] text-amber-300 mt-1">A request marked "Requires FINANCE" is decided by Finance only.</p>}
+        </div>
+      )}
 
       {customRoles.length === 0 ? (
         <p className="text-[11px] text-[#A8A299]">No custom roles yet.</p>

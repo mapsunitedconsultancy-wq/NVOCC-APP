@@ -77,3 +77,49 @@ export function dgPackageText(count: string | number, kind: string): string {
   if (!(n > 0)) return k;
   return `${n.toLocaleString('en-IN')} ${k}`.trim();
 }
+
+/**
+ * Fix 9 (A3): the Dangerous Goods record made from a hazardous quote. ONLY what the person typed is copied (UN number, class,
+ * packing group, flash point, proper shipping name, gross weight, packages text) plus the company's own phone when it is set.
+ * Every other field stays empty and the record is a draft that still needs its DG details. Nothing is made up.
+ */
+export function dgStubFromQuote(q: {
+  id: string;
+  quoteNumber: string;
+  unNumber?: string;
+  dgClass?: string;
+  packingGroup?: string;
+  flashPoint?: string;
+  properShippingName?: string;
+  grossWeightKg?: number;
+  packagesText?: string;
+  firmPhone?: string;
+}) {
+  const t = (v: unknown) => String(v ?? '').trim();
+  const pg = t(q.packingGroup).toUpperCase();
+  return {
+    id: q.id,
+    shipmentId: q.quoteNumber,
+    hblNumber: `RFQ-${q.quoteNumber}`,
+    unNumber: t(q.unNumber),
+    properShippingName: t(q.properShippingName),
+    imdgClass: t(q.dgClass),
+    packingGroup: (pg === 'I' || pg === 'II' || pg === 'III' ? pg : '') as 'I' | 'II' | 'III' | '',
+    flashPoint: t(q.flashPoint),
+    marinePollutant: false,
+    segregationGroup: '',
+    emsNumber: '',
+    status: 'DGD Drafted' as const,
+    netQuantityKg: 0,
+    grossWeightKg: Number(q.grossWeightKg) > 0 ? Number(q.grossWeightKg) : 0,
+    packageType: t(q.packagesText),
+    emergencyContact: t(q.firmPhone),
+    consigneeNotice: '',
+  };
+}
+
+/** Fix 9 (A3): the toast after the draft is made. No "undefined", no invented UN number. */
+export function dgStubToastText(stub: { unNumber: string; imdgClass: string; shipmentId: string }): string {
+  const what = [stub.unNumber, stub.imdgClass].filter(Boolean).join(' / ') || 'hazardous cargo';
+  return `Draft DG record for ${what} (${stub.shipmentId}). Needs DG details before the DGD can print.`;
+}

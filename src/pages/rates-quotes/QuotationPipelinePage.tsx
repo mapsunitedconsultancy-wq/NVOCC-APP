@@ -1,5 +1,6 @@
 import { quoteHasBooking } from '../../lib/quoteBooking';
 import { quoteDeskOptions } from '../../lib/quoteDesks';
+import { dgStubFromQuote, dgStubToastText } from '../../lib/dgForm';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import {
@@ -627,26 +628,21 @@ export const QuotationPipelinePage: React.FC = () => {
 
     // Section 4: Auto-create DG shipment stub when Hazardous cargo is flagged
     if (rfqHazardous) {
-      addDgShipment({
+      // Fix 9 (A3): only what was typed is copied; every other DG field stays blank until the DG desk fills it
+      const stub = dgStubFromQuote({
         id: `dg-q-${Date.now()}`,
-        shipmentId: allocatedQuoteNumber,
-        hblNumber: `RFQ-${allocatedQuoteNumber}`,
-        unNumber: rfqUnNumber || 'UN 1823',
-        properShippingName: rfqProperShippingName || commodity.toUpperCase(),
-        imdgClass: rfqDgClass || 'Class 8',
+        quoteNumber: allocatedQuoteNumber,
+        unNumber: rfqUnNumber,
+        dgClass: rfqDgClass,
         packingGroup: rfqPackingGroup,
-        flashPoint: rfqFlashPoint || 'N/A',
-        marinePollutant: false,
-        segregationGroup: 'SG35 (Acids / Alkalis check)',
-        emsNumber: 'F-A, S-B',
-        status: 'DGD Drafted',
-        netQuantityKg: Math.round(cargoWeightKg * 0.92),
+        flashPoint: rfqFlashPoint,
+        properShippingName: rfqProperShippingName,
         grossWeightKg: cargoWeightKg,
-        packageType: packagesText || 'UN Certified Drums / Pallets',
-        emergencyContact: contactPhone || firmDetails.phone || '+91 2836 123456',
-        consigneeNotice: consigneeName || 'Consignee DG Handling Advisory Pending',
+        packagesText,
+        firmPhone: firmDetails?.phone,
       });
-      showToast('warning', 'IMDG Stub Auto-Created', `Drafted Dangerous Goods check for ${rfqUnNumber} (${allocatedQuoteNumber}).`);
+      addDgShipment(stub);
+      showToast('warning', 'Needs DG details', dgStubToastText(stub));
     }
 
     setSelectedQuote(newQ);
@@ -1901,7 +1897,7 @@ export const QuotationPipelinePage: React.FC = () => {
                             type="text"
                             value={rfqUnNumber}
                             onChange={e => setRfqUnNumber(e.target.value.toUpperCase())}
-                            placeholder="UN Number (UN 1823)"
+                            placeholder="UN Number (e.g. UN1993)"
                             className="bg-[#16263F] border border-rose-800/60 rounded-lg p-2 text-[#F4EFE6] font-mono"
                           />
                           <input

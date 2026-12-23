@@ -76,7 +76,9 @@ export const DangerousGoodsPage: React.FC = () => {
   const [selectedHblNo, setSelectedHblNo] = useState('');
   const [unNumber, setUnNumber] = useState(demoSample('UN1230', ''));
   const [properShippingName, setProperShippingName] = useState(demoSample('METHANOL', ''));
-  const [imdgClass, setImdgClass] = useState(demoSample('3 (6.1)', ''));
+  const [imdgClass, setImdgClass] = useState(demoSample('3', ''));
+  // Fix 9 (A5): the subsidiary risk is its own field (prefilled from the UN list when found, always editable)
+  const [subsidiaryRisk, setSubsidiaryRisk] = useState(demoSample('6.1', ''));
   // Round 11c (C12): no packing group preselected; EmS and the package count / type are their own fields
   const [packingGroup, setPackingGroup] = useState<'I' | 'II' | 'III' | ''>('');
   const [emsNumber, setEmsNumber] = useState('');
@@ -150,7 +152,8 @@ export const DangerousGoodsPage: React.FC = () => {
     const spec = getDgSubstanceSpec(item.unNumber);
     setUnNumber(item.unNumber);
     setProperShippingName(spec?.properShippingName || item.properShippingName);
-    setImdgClass(spec ? `${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}` : item.imdgClass);
+    setImdgClass(spec ? spec.imdgClass : item.imdgClass);
+    setSubsidiaryRisk(spec?.subsidiaryRisk || '');
     setPackingGroup(spec?.packingGroup || item.packingGroup);
     setEmsNumber(spec?.ems || '');
     setMarinePollutant(Boolean(spec?.marinePollutant ?? item.marinePollutant));
@@ -190,7 +193,7 @@ export const DangerousGoodsPage: React.FC = () => {
       }
     }
     const missingFields = dgFormProblems({
-      unNumber: cleanUn, properShippingName, imdgClass, packingGroup, flashPoint, netQuantityKg: Number(netQuantityKg), grossWeightKg: Number(grossWeightInputKg),
+      unNumber: cleanUn, properShippingName, imdgClass, subsidiaryRisk, packingGroup, flashPoint, netQuantityKg: Number(netQuantityKg), grossWeightKg: Number(grossWeightInputKg),
       emsNumber, packageCount, packageKind, emergencyContact,
     });
     if (missingFields.length > 0) {
@@ -219,6 +222,7 @@ export const DangerousGoodsPage: React.FC = () => {
       properShippingName: properShippingName.trim(),
       technicalName: technicalName.trim() || undefined,
       imdgClass: imdgClass.trim(),
+      subsidiaryRisk: subsidiaryRisk.trim() || undefined,
       packingGroup: packingGroup as PackingGroup | '',
       flashPoint,
       marinePollutant,
@@ -250,6 +254,7 @@ export const DangerousGoodsPage: React.FC = () => {
       properShippingName: properShippingName.trim(),
       technicalName: technicalName.trim() || undefined,
       imdgClass: imdgClass.trim(),
+      subsidiaryRisk: subsidiaryRisk.trim() || undefined,
       packingGroup: packingGroup as PackingGroup | '',
       flashPoint: resolveDgFlashPoint(cleanUn, flashPoint, imdgClass),
       marinePollutant,
@@ -878,7 +883,8 @@ export const DangerousGoodsPage: React.FC = () => {
                     const spec = getDgSubstanceSpec(val);
                     if (spec) {
                       setProperShippingName(spec.properShippingName);
-                      setImdgClass(`${spec.imdgClass}${spec.subsidiaryRisk ? ` (${spec.subsidiaryRisk})` : ''}`);
+                      setImdgClass(spec.imdgClass);
+                      setSubsidiaryRisk(spec.subsidiaryRisk || '');
                       setPackingGroup(spec.packingGroup);
                       setEmsNumber(spec.ems || '');
                       setMarinePollutant(Boolean(spec.marinePollutant));
@@ -945,7 +951,7 @@ export const DangerousGoodsPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="grid grid-cols-3 gap-3">
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
               <div>
                 <label className="text-[#A8A299] block mb-1">IMDG Class:</label>
                 <input
@@ -953,6 +959,17 @@ export const DangerousGoodsPage: React.FC = () => {
                   required
                   value={imdgClass}
                   onChange={e => setImdgClass(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+              </div>
+              <div>
+                <label className="text-[#A8A299] block mb-1">Subsidiary risk (optional)</label>
+                <input
+                  type="text"
+                  value={subsidiaryRisk}
+                  data-dg-subsidiary-risk
+                  onChange={e => setSubsidiaryRisk(e.target.value)}
+                  placeholder="e.g. 8 or 6.1"
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
               </div>
@@ -975,7 +992,7 @@ export const DangerousGoodsPage: React.FC = () => {
               </div>
               <div>
                 <label className="text-[#A8A299] block mb-1">
-                  Flash Point (°C c.c.) {isFlashPointRequired(imdgClass) ? '*' : ''}
+                  Flash Point (°C c.c.) {isFlashPointRequired(imdgClass, subsidiaryRisk) ? '*' : ''}
                 </label>
                 <input
                   type="text"

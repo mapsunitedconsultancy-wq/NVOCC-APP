@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { ApprovalRequest } from '../../types/v4Types';
 import { suggestPassword } from '../../lib/userAdmin';
+import { can, cannotReason } from '../../utils/rbac';
 import { PasswordRevealModal } from './PasswordRevealModal';
 import {
   ShieldAlert,
@@ -42,12 +43,9 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   });
 
   const handleDecide = (req: ApprovalRequest, status: 'Approved' | 'Rejected') => {
-    if (currentUser.role !== 'super_admin' && req.requiredRole !== currentUser.role) {
-      showToast(
-        'error',
-        'Insufficient Approver Privileges',
-        `Request "${req.ruleTitle}" requires role ${req.requiredRole.toUpperCase()} (current role: ${currentUser.role.toUpperCase()}).`
-      );
+    // Fix 9 (A7): one rule decides who may approve (a "Requires FINANCE" request is Finance only, also for a Super Admin)
+    if (!can(currentUser, 'approval.decide', { approverRole: req.requiredRole })) {
+      showToast('error', 'Insufficient Approver Privileges', `${req.ruleTitle}: ${cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole })}.`);
       return;
     }
     const notes = decisionNotes[req.id] || (status === 'Approved' ? 'Authorized per policy' : 'Rejected due to credit/pricing parameters');
@@ -288,15 +286,22 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                     className="flex-1 bg-[#0A1628] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64]"
                   />
                   <div className="flex items-center gap-2 self-end sm:self-auto">
+                    {cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole }) && (
+                      <span className="text-[10px] text-amber-300" data-approval-why>{cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole })}</span>
+                    )}
                     <button
                       onClick={() => handleDecide(req, 'Rejected')}
-                      className="px-3.5 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold text-xs transition-colors"
+                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole })}
+                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole }) || undefined}
+                      className="px-3.5 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Reject
                     </button>
                     <button
                       onClick={() => handleDecide(req, 'Approved')}
-                      className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-sm"
+                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole })}
+                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole }) || undefined}
+                      className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Approve &amp; Release
                     </button>
