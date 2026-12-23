@@ -620,3 +620,57 @@ test('C9: documents sync (maps_docs, drop-guarded list)', async () => {
   const { syncProblems } = await import('./syncProof.ts');
   assert.deepEqual(syncProblems({ storageKey: 'maps_docs', snapshotKey: 'documents', list: true }), []);
 });
+
+// ───────────────────────────── C10 ─────────────────────────────
+const wa = await import('./waTemplates.ts');
+
+test('C10: placeholders fill from a picked job; a missing value is marked, never invented', () => {
+  const job = { id: 'J1', referenceNo: 'MT-263475', jobType: 'Export', shipperName: 'Tapi Chem Industries Pvt Ltd', containers: [{ containerNumber: 'MSCU7712359' }], vesselName: 'MAERSK KUTCH', voyageNumber: '652W', eta: '' };
+  const vals = wa.placeholderValues(job, { invoiceNumber: 'MT/26-27/0005', balanceDue: 25000, dueDate: '2027-01-16' });
+  const out = wa.fillTemplate('Dear {party}, {container} on {vessel}. ETA {eta}. Invoice {invoice_no} of {amount} due {due_date}. Track {{firm.tracking_url}}/{job}', vals);
+  assert.equal(out.text, 'Dear Tapi Chem Industries Pvt Ltd, MSCU7712359 on MAERSK KUTCH 652W. ETA [missing: eta]. Invoice MT/26-27/0005 of ₹25,000 due 16-Jan-2027. Track {{firm.tracking_url}}/MT-263475');
+  assert.deepEqual(out.missing, ['eta']);
+  // no job: amount and dates are not made up
+  assert.deepEqual(wa.placeholderValues(undefined), {});
+  assert.equal(wa.placeholderValues(job).amount, '');
+});
+
+test('C10: 20 built-in templates, one real Gujarati (t20); no generic Gujarati one-liner; rule order LEO before gate-in', () => {
+  assert.equal(wa.DEFAULT_WA_TEMPLATES.length, 20);
+  assert.deepEqual(wa.DEFAULT_WA_TEMPLATES.filter(t => t.language === 'Gujarati').map(t => t.id), ['t20']);
+  const page = read('../pages/communication/CommunicationHubPage.tsx');
+  assert.doesNotMatch(page, /ની તાજી માહિતી/);
+  assert.doesNotMatch(page, /98250 11223/);
+  assert.doesNotMatch(page, /activeJob = shipments\[0\]/);
+  const ids = wa.WA_RULES.map(r => r.id);
+  assert.ok(ids.indexOf('r-leo') < ids.indexOf('r-gatein'));
+  assert.doesNotMatch(wa.WA_RULES.map(r => r.rule).join(' '), /Gate-In recorded by MICT EDI THEN dispatch customs LEO/);
+  assert.match(page, /Not active until WhatsApp is connected/);
+});
+
+test('C10: template edits and reset keep the full list; only templates.edit may change them; sync', async () => {
+  const edited = wa.withTemplate([], { ...wa.DEFAULT_WA_TEMPLATES[0], text: 'Hello {party}', language: 'Gujarati' });
+  assert.equal(edited.length, 20);
+  assert.equal(edited[0].text, 'Hello {party}');
+  assert.ok(wa.differsFromDefault(edited[0]));
+  const back = wa.resetTemplate(edited, 't1');
+  assert.equal(back[0].text, wa.DEFAULT_WA_TEMPLATES[0].text);
+  assert.ok(!wa.differsFromDefault(back[0]));
+  const { can } = await import('../utils/rbac.ts');
+  assert.ok(can({ role: 'operations' } as any, 'templates.edit'));
+  assert.ok(!can({ role: 'sales' } as any, 'templates.edit'));
+  const ctx = read('../context/AppContext.tsx');
+  assert.match(ctx.slice(ctx.indexOf('const saveWaTemplate'), ctx.indexOf('const saveWaTemplate') + 600), /requirePermission\('templates\.edit'/);
+  const { syncProblems } = await import('./syncProof.ts');
+  assert.deepEqual(syncProblems({ storageKey: 'maps_wa_templates_v1', snapshotKey: 'waTemplates', stateVar: 'waTemplates', list: true }), []);
+  assert.deepEqual(syncProblems({ storageKey: 'maps_wa_rules_v1', snapshotKey: 'waRules', stateVar: 'waRules' }), []);
+});
+
+test('C10: contacts masked (last 4 digits) for roles other than Super Admin and Operations', () => {
+  assert.equal(wa.contactFor('sales', '+91 99099 12345 (Tapi)'), '•••• 2345 (Tapi)');
+  assert.equal(wa.contactFor('finance', 'accounts@tapichem.in'), 'a•••@tapichem.in');
+  assert.equal(wa.contactFor('operations', '+91 99099 12345'), '+91 99099 12345');
+  assert.equal(wa.contactFor('super_admin', 'accounts@tapichem.in'), 'accounts@tapichem.in');
+  assert.equal(wa.contactFor('sales', 'Container MSCU7712359 on 652W, HS 39021000, SB 1234567'), 'Container MSCU7712359 on 652W, HS 39021000, SB 1234567', 'container, HS and SB numbers are not phone numbers');
+  assert.equal(wa.contactFor('sales', 'Call 9909912345 now'), 'Call •••• 2345 now');
+});

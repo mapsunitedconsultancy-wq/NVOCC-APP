@@ -32,6 +32,8 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'customRoles', 'ddTariffs',
   // Fix 9: trucking trips (were only in the browser), branch offices
   'truckingTrips', 'branchOffices',
+  // Fix 9 C10: message templates (company copy) and rule on/off
+  'waTemplates', 'waRules',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -57,6 +59,7 @@ export const LIST_DROP_GUARD_KEYS = [
   'truckingTrips',
   'branchOffices',
   'documents',
+  'waTemplates',
 ] as const;
 
 export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];
@@ -112,6 +115,7 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     truckingTrips: 'trucking trips',
     branchOffices: 'branch offices',
     documents: 'vault documents',
+    waTemplates: 'message templates',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;

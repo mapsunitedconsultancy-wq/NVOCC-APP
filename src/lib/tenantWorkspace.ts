@@ -77,6 +77,7 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_firm_signature', 'maps_firm_details', 'maps_firm_identity',
   // Fix 9: new synced collections
   'maps_branch_offices_v1',
+  'maps_wa_templates_v1', 'maps_wa_rules_v1',
 ];
 
 /** Stamp saved next to the workspace data: which company this browser data belongs to. */

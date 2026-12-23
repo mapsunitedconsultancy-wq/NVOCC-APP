@@ -209,6 +209,7 @@ import { getViewForPath, getPathForView } from '../utils/router';
 import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
+import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
@@ -495,6 +496,11 @@ interface AppContextType {
   truckingTrips: TruckingTrip[];
   /** Fix 9 (A9): the company's own branch offices (synced) */
   branchOffices: BranchOffice[];
+  waTemplates: WaTemplate[];
+  waRules: Record<string, boolean>;
+  saveWaTemplate: (t: WaTemplate) => boolean;
+  resetWaTemplate: (id: string) => boolean;
+  setWaRule: (id: string, on: boolean) => boolean;
   addBranchOffice: (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => { ok: boolean; errors: string[]; warnings: string[] };
   addTruckingTrip: (trip: TruckingTrip) => void;
   updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => void;
@@ -4224,6 +4230,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch { return []; }
   });
   useEffect(() => { try { localStorage.setItem('maps_branch_offices_v1', JSON.stringify(branchOffices)); } catch {} }, [branchOffices]);
+
+  // Fix 9 C10: the company's message templates (empty until the first edit = the built-ins) and the rules' on/off
+  const [waTemplates, setWaTemplates] = useState<WaTemplate[]>(() => {
+    try { const raw = localStorage.getItem('maps_wa_templates_v1'); const p = raw ? JSON.parse(raw) : []; return Array.isArray(p) ? p : []; } catch { return []; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_wa_templates_v1', JSON.stringify(waTemplates)); } catch {} }, [waTemplates]);
+  const [waRules, setWaRules] = useState<Record<string, boolean>>(() => {
+    try { const raw = localStorage.getItem('maps_wa_rules_v1'); const p = raw ? JSON.parse(raw) : {}; return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; } catch { return {}; }
+  });
+  useEffect(() => { try { localStorage.setItem('maps_wa_rules_v1', JSON.stringify(waRules)); } catch {} }, [waRules]);
+  const saveWaTemplate = (t: WaTemplate): boolean => {
+    if (!requirePermission('templates.edit', t.title)) return false;
+    const before = effectiveTemplates(waTemplates).find(x => x.id === t.id);
+    const next = { ...t, updatedAt: new Date().toISOString(), updatedBy: currentUser?.name || 'User' };
+    setWaTemplates(prev => withTemplate(prev, next));
+    addAuditLog('Edited Message Template', 'Communication Hub', t.title, `Template ${t.id} (${t.language})`, before ? `${before.title}: ${before.text}` : '', `${next.title}: ${next.text}`);
+    return true;
+  };
+  const resetWaTemplate = (id: string): boolean => {
+    const before = effectiveTemplates(waTemplates).find(x => x.id === id);
+    if (!requirePermission('templates.edit', before?.title || id)) return false;
+    setWaTemplates(prev => resetTemplate(prev, id));
+    addAuditLog('Reset Message Template', 'Communication Hub', before?.title || id, `Template ${id} reset to the built-in text`, before?.text || '', DEFAULT_WA_TEMPLATES.find(d => d.id === id)?.text || '');
+    return true;
+  };
+  const setWaRule = (id: string, on: boolean): boolean => {
+    if (!requirePermission('templates.edit', id)) return false;
+    setWaRules(prev => ({ ...prev, [id]: on }));
+    addAuditLog('Changed Message Rule', 'Communication Hub', id, `Rule ${id} turned ${on ? 'on' : 'off'} (nothing is sent until WhatsApp is connected)`, String(Boolean(waRules[id])), String(on));
+    return true;
+  };
   const addBranchOffice = (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => {
     if (!requirePermission('settings.edit', b.name || 'Branch')) return { ok: false, errors: ['Not allowed'], warnings: [] };
     const clean = { ...b, name: String(b.name || '').trim(), address: String(b.address || '').trim(), gstin: String(b.gstin || '').trim().toUpperCase(), code: String(b.code || '').trim().toUpperCase() };
@@ -5554,7 +5591,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
     sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles, ddTariffs,
-    truckingTrips, branchOffices,
+    truckingTrips, branchOffices, waTemplates, waRules,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5585,6 +5622,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (Array.isArray(snap.customRoles)) setCustomRoles(snap.customRoles.filter((r: any) => r && isCustomRoleId(r.id)));
     if (take(snap.truckingTrips)) setTruckingTrips(snap.truckingTrips!);
     if (take(snap.branchOffices)) setBranchOffices(snap.branchOffices!);
+    if (take(snap.waTemplates)) setWaTemplates(snap.waTemplates!);
+    if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -5838,6 +5877,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     ddTariffs,
     truckingTrips,
     branchOffices,
+    waTemplates,
+    waRules,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6009,6 +6050,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateChaJob,
         truckingTrips,
         branchOffices,
+        waTemplates,
+        waRules,
+        saveWaTemplate,
+        resetWaTemplate,
+        setWaRule,
         addBranchOffice,
         addTruckingTrip,
         updateTruckingTrip,

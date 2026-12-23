@@ -30,6 +30,8 @@ export interface WorkspaceSnapshot {
   ddTariffs?: any[];
   truckingTrips?: any[];
   branchOffices?: any[];
+  waTemplates?: any[];
+  waRules?: Record<string, boolean>;
   updatedAt?: string;
 }
 
