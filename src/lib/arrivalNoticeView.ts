@@ -414,3 +414,14 @@ export function enrichArrivalNotice(
     totalPayableINR: lines.length > 0 || notice.chargesEdited === true ? totals.total : Number(notice.totalPayableINR) || 0,
   };
 }
+
+/**
+ * Fix 9 D25: a notice counts as "Paid" when its import job has at least one issued tax / debit invoice and every such
+ * invoice is fully paid (the same payment rule as Invoicing). "Acknowledged" is the notice status on its own.
+ */
+export function noticeIsPaid(notice: Rec, shipments: Rec[], hbls: Rec[], invoices: Rec[], money: (inv: Rec) => { status: string }): boolean {
+  const job = findNoticeJob(notice, shipments, hbls);
+  if (!job) return false;
+  const jobInv = (invoices || []).filter(i => i && i.shipmentId === job.id && i.status !== 'Cancelled' && i.status !== 'Draft' && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma');
+  return jobInv.length > 0 && jobInv.every(i => money(i).status === 'Paid');
+}

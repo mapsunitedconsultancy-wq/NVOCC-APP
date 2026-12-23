@@ -8,6 +8,8 @@ import { formatINR } from '../../utils/formatters';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { invoiceMoney } from '../../lib/invoicePayments';
+import { noticeIsPaid } from '../../lib/arrivalNoticeView';
 import { buildArrivalNoticeFromIgmLine, buildNoticeChargeLine, canMarkAcknowledged, cleanNoticeCharges, enrichArrivalNotice, findNoticeJob, FREE_TIME_FROM_ARRIVAL, noticeDate, noticeFreeTimeExpiry, noticeImportFreeDays, noticeMissingFields, noticeRecipient, sumNoticeCharges } from '../../lib/arrivalNoticeView';
 import { buildUpiLink } from '../../components/common/UpiQr';
 import {
@@ -70,6 +72,7 @@ export const ArrivalNoticePage: React.FC = () => {
     updateArrivalNoticeClauses,
     igmRecords,
     hbls,
+    invoices,
     mbls,
     chargeMaster,
     shipments,
@@ -328,10 +331,14 @@ export const ArrivalNoticePage: React.FC = () => {
           </p>
         </div>
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3">
+          {/* Fix 9 D25: two counts: acknowledged notices, and notices whose job invoices are fully paid */}
           <span className="text-[10px] font-bold uppercase text-emerald-400">Acknowledged / Paid</span>
-          <p className="text-2xl font-black font-mono text-emerald-400 mt-1">
-            {arrivalNotices.filter(a => a.status === 'ACKNOWLEDGED').length}
+          <p className="text-2xl font-black font-mono text-emerald-400 mt-1" data-an-ack-paid>
+            <span data-an-ack-count>{arrivalNotices.filter(a => a.status === 'ACKNOWLEDGED').length}</span>
+            <span className="text-[#6E6A64] mx-1">/</span>
+            <span data-an-paid-count>{arrivalNotices.filter(a => noticeIsPaid(a as any, shipments as any[], hbls as any[], invoices as any[], inv => invoiceMoney(inv, invoices as any[]))).length}</span>
           </p>
+          <span className="text-[10px] text-[#A8A299]">acknowledged · invoices paid</span>
         </div>
       </div>
 

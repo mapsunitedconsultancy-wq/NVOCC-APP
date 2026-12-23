@@ -397,3 +397,101 @@ test('D18: the quote PDF prints the carrier only when one was chosen (never the 
   assert.doesNotMatch(pipe, /preferredCarrier = quote\.carrierOptions\?\.\[0\]/);
   assert.doesNotMatch(read('../pages/rates-quotes/QuoteRateBuilder.tsx'), /carrierOptions\?\.\[0\]\?\.carrier \|\| ''/);
 });
+
+// ───────────────────────────── D19 ─────────────────────────────
+test('D19: due date = invoice date + credit days (party, else company default, else 0); typed due date wins', async () => {
+  const due = await import('./invoiceDue.ts');
+  assert.equal(due.creditDaysFor({ creditTermsDays: 30 }, { defaultCreditDays: 15 }), 30);
+  assert.equal(due.creditDaysFor({ creditTermsDays: 0 }, { defaultCreditDays: 15 }), 15);
+  assert.equal(due.creditDaysFor(null, null), 0);
+  assert.equal(due.dueDateFor('17 Dec 2026', 30), '16 Jan 2027');
+  assert.equal(due.dueDateFor('17-Dec-2026', 0), '17 Dec 2026');
+  assert.equal(due.dueDateFor('not a date', 30), '');
+  assert.equal(due.creditTermsText(30), '30 days credit');
+  assert.equal(due.creditTermsText(0), 'Due on receipt');
+  const modal = read('../pages/invoicing/CreateInvoiceModal.tsx');
+  assert.match(modal, /if \(dueTouched\) return;/);
+  assert.match(modal, /setCreditDays\(creditDaysFor\(found, firmDetails as any\)\)/);
+  assert.doesNotMatch(modal, /useState\('14 Days Credit'\)/);
+  assert.match(read('../pages/settings/SettingsPage.tsx'), /data-default-credit-days/);
+});
+
+// ───────────────────────────── D20 ─────────────────────────────
+test('D20: Payables Gross - TDS = Net; Unpaid and Settled on the Net basis', async () => {
+  const { payablesTotals } = await import('./payablesTotals.ts');
+  const t = payablesTotals([
+    { totalAmountINR: 11800, tdsAmountINR: 200, paidAmountINR: 0 },
+    { totalAmountINR: 5900, tdsAmountINR: 100, paidAmountINR: 5800, status: 'Paid' },
+    { totalAmountINR: 1000, tdsAmountINR: 0, paidAmountINR: 0, deleted_at: '2026-12-01' },
+  ]);
+  assert.equal(t.grossINR, 17700);
+  assert.equal(t.tdsINR, 300);
+  assert.equal(t.netINR, t.grossINR - t.tdsINR);
+  assert.equal(t.paidINR, 5800);
+  assert.equal(t.unpaidINR, 11600);
+  assert.equal(t.paidINR + t.unpaidINR, t.netINR);
+  assert.match(read('../pages/payables/PayablesPage.tsx'), /Total Cost Booked \(Net\)/);
+});
+
+// ───────────────────────────── D21 / D22 ─────────────────────────────
+test('D21 / D22: foreign vendor or currency starts at GST 0 / TDS None; bill container must be a job box; Loss badge', async () => {
+  const vb = await import('./vendorBillChecks.ts');
+  assert.equal(vb.isForeignBill({ type: 'Overseas Agent', country: 'Germany' }, 'INR'), true);
+  assert.equal(vb.isForeignBill({ type: 'Carrier', country: 'Denmark' }, 'INR'), true);
+  assert.equal(vb.isForeignBill({ type: 'Carrier', country: 'India' }, 'INR'), false);
+  assert.equal(vb.isForeignBill({ type: 'CFS Operator', country: 'India' }, 'USD'), true);
+  assert.equal(vb.isForeignBill({ type: 'Transporter', country: 'India' }, 'INR'), false);
+  const job = { containers: [{ containerNumber: 'MSCU7712359' }, { containerNumber: 'MSCU7712343' }] };
+  assert.deepEqual(vb.billContainerCheck('', job), { ok: true, boxes: ['MSCU7712359', 'MSCU7712343'] });
+  assert.equal(vb.billContainerCheck('mscu 7712343', job).ok, true);
+  assert.equal(vb.billContainerCheck('TGHU0000001', job).ok, false);
+  assert.equal(vb.isLossMargin(-1), true);
+  assert.equal(vb.isLossMargin(0), false);
+  assert.equal(vb.isLossMargin(-5, true), false, 'awaiting re-bill is not a loss');
+  const page = read('../pages/payables/PayablesPage.tsx');
+  assert.match(page, /data-foreign-gst-hint/);
+  assert.match(page, /data-loss-badge/);
+  assert.match(read('../pages/shipments/ShipmentDetailPage.tsx'), /data-loss-badge/);
+});
+
+// ───────────────────────────── D23 ─────────────────────────────
+test('D23: agent ledger currency from its entries, running balance, "Paid to agent" direction, "Recorded" toast', async () => {
+  const al = await import('./agentLedger.ts');
+  const tx: any[] = [{ type: 'Debit', amount: 1000, currency: 'EUR' }, { type: 'Credit', amount: 400, currency: 'EUR' }, { type: 'Debit', amount: 50, currency: 'USD' }];
+  assert.equal(al.ledgerCurrency(tx), 'EUR');
+  assert.equal(al.ledgerCurrency([]), '');
+  assert.deepEqual(al.runningBalances(tx), [-1000, -600, -650]);
+  assert.equal(al.wireType('paid'), 'Debit');
+  assert.equal(al.wireType('received'), 'Credit');
+  const page = read('../pages/accounting/AgentAccountingPage.tsx');
+  assert.match(page, /Credit \(received\)/);
+  assert.match(page, /Debit \(owed\)/);
+  assert.doesNotMatch(page, /agentCode\.includes\('DE'\)/);
+  assert.match(page, /showToast\('success', 'Recorded'/);
+  assert.doesNotMatch(page, /Transferred/);
+});
+
+// ───────────────────────────── D24 / D25 ─────────────────────────────
+test('D24 / D25: LCL voyage from the sailing record and removal confirm; notice Acknowledged and Paid counted apart', async () => {
+  const sh = await import('./sailingHub.ts');
+  const sailings: any[] = [{ vesselName: 'MSC JADE', voyageNo: '437W' }];
+  assert.deepEqual(sh.lclManifestVoyage('MSC JADE / 437W', sailings), { vessel: 'MSC JADE', voyage: '437W', fromSailing: true });
+  assert.deepEqual(sh.lclManifestVoyage('ONE COMMITMENT 028E', sailings), { vessel: 'ONE COMMITMENT 028E', voyage: '', fromSailing: false });
+  const lcl = read('../pages/consolidation/ConsolidationPage.tsx');
+  assert.match(lcl, /window\.confirm\(`Remove/);
+  assert.doesNotMatch(lcl, /split\(\/\\s\+\/\)\.pop\(\)/);
+  const an = await import('./arrivalNoticeView.ts');
+  const shipments: any[] = [{ id: 'J1', jobType: 'Import', hblNo: 'H1' }, { id: 'J2', jobType: 'Import', hblNo: 'H2' }];
+  const invoices: any[] = [
+    { id: 'i1', shipmentId: 'J1', invoiceType: 'Tax Invoice', status: 'Paid' },
+    { id: 'i2', shipmentId: 'J2', invoiceType: 'Tax Invoice', status: 'Issued' },
+    { id: 'i3', shipmentId: 'J2', invoiceType: 'Credit Note', status: 'Issued' },
+  ];
+  const money = (i: any) => ({ status: i.status });
+  assert.equal(an.noticeIsPaid({ hblNumber: 'H1' }, shipments, [], invoices, money), true);
+  assert.equal(an.noticeIsPaid({ hblNumber: 'H2' }, shipments, [], invoices, money), false);
+  assert.equal(an.noticeIsPaid({ hblNumber: 'H9' }, shipments, [], invoices, money), false);
+  const page = read('../pages/arrival-notices/ArrivalNoticePage.tsx');
+  assert.match(page, /data-an-ack-count/);
+  assert.match(page, /data-an-paid-count/);
+});

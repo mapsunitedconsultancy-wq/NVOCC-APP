@@ -72,3 +72,15 @@ export function sailingHblCandidates(
   }
   return { fit, other };
 }
+
+/**
+ * Fix 9 D24: the LCL manifest header's vessel and voyage come from the sailing record that matches the MBL's
+ * "vessel / voyage" text; with no matching sailing the voyage stays blank (never the last word of the text).
+ */
+export function lclManifestVoyage(mblVesselVoyage: string | undefined, sailings: Sailing[]): { vessel: string; voyage: string; fromSailing: boolean } {
+  const vv = norm(mblVesselVoyage);
+  if (!vv) return { vessel: '', voyage: '', fromSailing: false };
+  const s = (sailings || []).find(x => norm(x.vesselName) && norm(x.voyageNo) && vv.includes(norm(x.vesselName)) && vv.includes(norm(x.voyageNo)));
+  if (s) return { vessel: s.vesselName, voyage: s.voyageNo, fromSailing: true };
+  return { vessel: String(mblVesselVoyage || '').trim(), voyage: '', fromSailing: false };
+}

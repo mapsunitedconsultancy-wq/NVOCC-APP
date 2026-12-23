@@ -518,7 +518,9 @@ test('F4: the Document Vault no longer shows the dead scanned-invoice button', (
 
 test('F5: a received wire is a credit; the statement prints only ledger rows', () => {
   const acc = read('../pages/accounting/AgentAccountingPage.tsx');
-  assert.ok(acc.includes("type: 'Credit',\n      description: `SWIFT Wire Settlement"));
+  // Fix 9 D23: the direction is chosen; a received wire is still booked on the credit side
+  assert.ok(acc.includes('type: wireType(wireDirection),'));
+  assert.ok(read('./agentLedger.ts').includes("return direction === 'paid' ? 'Debit' : 'Credit';"));
   const pm = read('../components/common/PrintModal.tsx');
   assert.ok(!pm.includes('HBL-240342-01') && !pm.includes('Profit Share Split Mundra-Hamburg'));
   assert.ok(pm.includes('No ledger entries for this agent yet.'));

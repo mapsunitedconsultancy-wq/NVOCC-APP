@@ -1,4 +1,6 @@
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
+import { billContainerCheck, FOREIGN_GST_HINT, isForeignBill, isForeignVendor, isLossMargin } from '../../lib/vendorBillChecks';
+import { payablesTotals } from '../../lib/payablesTotals';
 import { usePermission } from '../../utils/usePermission';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -79,7 +81,12 @@ export const PayablesPage: React.FC = () => {
     if (!vendor) return;
     setVendorName(vendor.name);
     setVendorGstin(vendor.gstin || '');
+    // Fix 9 D21: a foreign carrier / overseas agent starts at GST 0% and no TDS (editable)
+    if (isForeignBill(vendor, currency)) { setGstRate(0); setTdsSection('None'); }
   };
+  const selectedVendor = parties.find(p => p.id === selectedVendorId);
+  const foreignBill = isForeignBill(selectedVendor, currency);
+  const containerCheck = billContainerCheck(containerNumber, shipments.find(s => s.id === shipmentId));
 
   const billFxResolved = currency === 'INR' ? 1 : (Number(fxRate) || (currency === 'USD' ? selectedJobRoe : getDefaultFxRate(currency)));
   const singleLineBaseInr = Math.round((Number(amount) || 0) * billFxResolved);
@@ -98,13 +105,15 @@ export const PayablesPage: React.FC = () => {
     setCurrency(curr);
     if (curr === 'INR') {
       setFxRate(1);
-      setGstRate(costCategory === 'Ocean Freight' ? 5 : 18);
+      setGstRate(isForeignVendor(selectedVendor) ? 0 : costCategory === 'Ocean Freight' ? 5 : 18);
     } else if (curr === 'USD') {
       setFxRate(selectedJob ? selectedJobRoe : getDefaultFxRate('USD'));
       setGstRate(0);
+      setTdsSection('None');
     } else {
       setFxRate(getDefaultFxRate(curr));
       setGstRate(0);
+      setTdsSection('None');
     }
   };
 
@@ -120,6 +129,10 @@ export const PayablesPage: React.FC = () => {
     }
 
     const linkedShp = shipments.find(s => s.id === shipmentId);
+    // Fix 9 D22: warn (not block) when the container is not one of the job's boxes
+    if (!containerCheck.ok) {
+      showToast('warning', 'Container not on this job', `${containerNumber} is not a box of ${shipmentId}.${containerCheck.boxes.length ? ` Job boxes: ${containerCheck.boxes.join(', ')}.` : ''} The bill is saved as typed.`);
+    }
     const sysDate = getSystemDate();
     const resolvedLines: VendorBillLineItem[] =
       billLines.length > 0
@@ -179,11 +192,11 @@ export const PayablesPage: React.FC = () => {
     setBillLines([]);
   };
 
-  const totalPayablesBooked = vendorBills.reduce((s, b) => s + b.totalAmountINR, 0);
-  const totalUnpaidINR = vendorBills
-    .filter(b => b.status !== 'Paid')
-    .reduce((s, b) => s + Math.max(0, b.netPayableINR - (b.paidAmountINR || 0)), 0);
-  const totalPaidINR = vendorBills.reduce((s, b) => s + (b.paidAmountINR || 0), 0);
+  // Fix 9 D20: one basis for every card: Net payable (Gross with GST - TDS)
+  const apTotals = payablesTotals(vendorBills as any);
+  const totalPayablesBooked = apTotals.netINR;
+  const totalUnpaidINR = apTotals.unpaidINR;
+  const totalPaidINR = apTotals.paidINR;
 
   const filteredBills = vendorBills.filter(b => {
     const term = searchTerm.toLowerCase();
@@ -253,21 +266,24 @@ export const PayablesPage: React.FC = () => {
       <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Total Cost Booked</span>
-            <span className="text-lg font-bold font-mono text-[#F4EFE6]">{formatINR(totalPayablesBooked)}</span>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Total Cost Booked (Net)</span>
+            <span className="text-lg font-bold font-mono text-[#F4EFE6]" data-ap-net>{formatINR(totalPayablesBooked)}</span>
+            <span className="text-[10px] text-[#A8A299] block font-mono" data-ap-gross-tds>
+              Gross {formatINR(apTotals.grossINR)} − TDS {formatINR(apTotals.tdsINR)} = Net
+            </span>
           </div>
           <Wallet className="w-5 h-5 text-[#E88B2A]" />
         </div>
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Unpaid AP Exposure</span>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Unpaid AP Exposure (Net)</span>
             <span className="text-lg font-bold font-mono text-rose-400">{formatINR(totalUnpaidINR)}</span>
           </div>
           <AlertCircle className="w-5 h-5 text-rose-400" />
         </div>
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex items-center justify-between">
           <div>
-            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Settled / Remitted</span>
+            <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Settled / Remitted (Net)</span>
             <span className="text-lg font-bold font-mono text-emerald-400">{formatINR(totalPaidINR)}</span>
           </div>
           <CheckCircle2 className="w-5 h-5 text-emerald-400" />
@@ -496,6 +512,7 @@ export const PayablesPage: React.FC = () => {
                       {row.awaitingRebill ? <span className="font-sans text-[10px] text-amber-300">Invoice credited — re-bill needed</span> : `${formatINR(row.margin)} (${row.marginPct}%)`}
                       <span className="block text-[9px] font-sans font-semibold text-[#A8A299]">{row.basis === 'Actual' ? 'Actual' : row.basis === 'Mixed' ? 'Part estimate' : 'Estimate'}</span>
                       {row.check && <span className="block text-[9px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
+                      {isLossMargin(row.margin, row.awaitingRebill) && <span className="inline-block mt-0.5 px-1.5 py-0.5 rounded bg-rose-950 border border-rose-800 text-[9px] font-sans font-bold text-rose-300" data-loss-badge>Loss</span>}
                     </td>
                   </tr>
                 ))}
@@ -587,6 +604,11 @@ export const PayablesPage: React.FC = () => {
                 onChange={e => setContainerNumber(e.target.value.toUpperCase())}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]"
               />
+              {!containerCheck.ok && (
+                <p className="text-[10px] text-amber-300 mt-0.5" data-bill-container-warning>
+                  Not a box of this job. {containerCheck.boxes.length > 0 ? `Job boxes: ${containerCheck.boxes.join(', ')}` : 'The job has no container numbers yet.'}
+                </p>
+              )}
             </div>
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">Vendor GSTIN (Optional)</label>
@@ -648,6 +670,7 @@ export const PayablesPage: React.FC = () => {
                 <option value={12}>12%</option>
                 <option value={18}>18% (CFS / THC / CHA)</option>
               </select>
+              {foreignBill && <p className="text-[10px] text-amber-300 mt-0.5" data-foreign-gst-hint>Foreign vendor / currency: {FOREIGN_GST_HINT}.</p>}
             </div>
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">TDS Deduction</label>

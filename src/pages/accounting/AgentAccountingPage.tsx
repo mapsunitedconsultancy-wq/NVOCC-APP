@@ -1,4 +1,5 @@
 import { usePermission } from '../../utils/usePermission';
+import { ledgerCurrency, runningBalances, wireType } from '../../lib/agentLedger';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { AgentTransaction } from '../../types';
@@ -18,8 +19,13 @@ export const AgentAccountingPage: React.FC = () => {
 
   const agent = parties.find(p => p.id === selectedAgentId) || agents[0];
   const agentCode = (agent?.code || '').toUpperCase();
-  const agentCurrency = agentCode.includes('DE') ? 'EUR' : agentCode.includes('JP') ? 'JPY' : 'USD';
   const agentTx = agent ? agentTransactions.filter(t => t.agentId === agent.id) : [];
+  // Fix 9 D23: the agent's ledger currency (from its own entries); a first wire picks it in the form
+  const ledgerCcy = ledgerCurrency(agentTx);
+  const [settleCcy, setSettleCcy] = useState<AgentTransaction['currency']>('USD');
+  const agentCurrency = ledgerCcy || settleCcy;
+  const balances = runningBalances(agentTx);
+  const [wireDirection, setWireDirection] = useState<'received' | 'paid'>('received');
 
   // Settlement Dialog
   const [showSettlement, setShowSettlement] = useState(false);
@@ -44,27 +50,30 @@ export const AgentAccountingPage: React.FC = () => {
         agentName: agent.name,
         currency: agentCurrency,
         balance: `${netBalance.toFixed(2)} (${netBalance >= 0 ? 'Credit' : 'Debit'})`,
-        transactions: agentTx
+        transactions: agentTx,
+        runningBalances: balances
       }
     });
   };
 
   const handleConfirmSettlement = () => {
     if (!agent) return;
-    const isEUR = agentCode.includes('DE') || agentCode.includes('ES');
-    const currency = isEUR ? 'EUR' : agentCode.includes('JP') ? 'JPY' : 'USD';
+    const currency = (ledgerCcy || settleCcy) as AgentTransaction['currency'];
+    if (!(Number(settleAmount) > 0)) { showToast('error', 'Amount needed', 'Enter the wire amount.'); return; }
+    if (!swiftRef.trim()) { showToast('error', 'Reference needed', 'Enter the bank wire reference (UTR / SWIFT ref) from the bank advice.'); return; }
     const amountINR = Math.round(settleAmount * settleFx);
 
     const newTx: AgentTransaction = {
       id: 'tx-' + Date.now(),
       agentId: agent.id,
       date: formatDateStandard(getToday()),
-      // F5: money received from the agent reduces what the agent owes, so it is booked on the credit side
-      type: 'Credit',
-      description: `SWIFT Wire Settlement (Ref: ${swiftRef})`,
+      // F5: money received from the agent reduces what the agent owes, so it is booked on the credit side.
+      // Fix 9 D23: a wire we send to the agent is booked on the debit side ("Paid to agent").
+      type: wireType(wireDirection),
+      description: `${wireDirection === 'paid' ? 'Wire paid to agent' : 'Wire received from agent'} (Ref: ${swiftRef.trim()})`,
       shipmentId: 'SETTLEMENT-SWIFT',
       hblNo: 'DIRECT-WIRE',
-      currency: currency as any,
+      currency,
       amount: settleAmount,
       fxRate: settleFx,
       amountINR,
@@ -74,7 +83,7 @@ export const AgentAccountingPage: React.FC = () => {
 
     addAgentTransaction(newTx);
     setShowSettlement(false);
-    showToast('success', 'SWIFT Settlement Logged', `Transferred ${currency} ${settleAmount} (₹${amountINR.toLocaleString('en-IN')})`);
+    showToast('success', 'Recorded', `${wireDirection === 'paid' ? 'Paid to agent' : 'Received from agent'}: ${currency} ${settleAmount} (₹${amountINR.toLocaleString('en-IN')})`);
   };
 
   // No overseas agent in this company yet: show a plain empty screen instead of failing
@@ -179,8 +188,9 @@ export const AgentAccountingPage: React.FC = () => {
                 <th className="p-3">Date</th>
                 <th className="p-3">Description</th>
                 <th className="p-3">Job / HBL Ref</th>
-                <th className="p-3 text-right">Debit (Owed)</th>
-                <th className="p-3 text-right">Credit (Due)</th>
+                <th className="p-3 text-right">Debit (owed)</th>
+                <th className="p-3 text-right">Credit (received)</th>
+                <th className="p-3 text-right">Balance</th>
                 <th className="p-3 text-right">Fx Rate</th>
                 <th className="p-3 text-right">Amount (INR)</th>
                 <th className="p-3">Status</th>
@@ -188,7 +198,7 @@ export const AgentAccountingPage: React.FC = () => {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#1C2D4A] font-mono">
-              {agentTx.map(tx => (
+              {agentTx.map((tx, txIdx) => (
                 <tr key={tx.id} className="hover:bg-[#16263F]/40 transition-colors">
                   <td className="p-3 font-sans text-zinc-400">{tx.date}</td>
                   <td className="p-3 font-sans font-medium text-[#F4EFE6]">{tx.description}</td>
@@ -198,6 +208,9 @@ export const AgentAccountingPage: React.FC = () => {
                   </td>
                   <td className="p-3 text-right font-bold text-emerald-400">
                     {tx.type === 'Credit' ? `${tx.currency} ${Number(tx.amount || 0).toFixed(2)}` : '-'}
+                  </td>
+                  <td className={`p-3 text-right font-bold ${balances[txIdx] >= 0 ? 'text-emerald-300' : 'text-rose-300'}`} data-agent-running-balance>
+                    {balances[txIdx].toFixed(2)}
                   </td>
                   <td className="p-3 text-right text-zinc-400">{tx.fxRate}</td>
                   <td className="p-3 text-right font-bold text-[#F4EFE6]">{formatINR(tx.amountINR)}</td>
@@ -240,7 +253,24 @@ export const AgentAccountingPage: React.FC = () => {
         >
           <div className="space-y-3 text-xs">
             <div>
-              <label className="block text-[#A8A299] mb-1 font-semibold">Settlement Amount ({agentCode.includes('DE') ? 'EUR' : 'USD'})</label>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Direction</label>
+              <select value={wireDirection} onChange={e => setWireDirection(e.target.value as any)} className="w-full mb-2 bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" data-wire-direction>
+                <option value="received">Received from agent (credit)</option>
+                <option value="paid">Paid to agent (debit)</option>
+              </select>
+              {ledgerCcy ? (
+                <p className="text-[10px] text-[#A8A299] mb-1">Ledger currency: <strong className="text-[#F4EFE6]">{ledgerCcy}</strong> (from this agent's entries)</p>
+              ) : (
+                <div className="mb-2">
+                  <label className="block text-[#A8A299] mb-1 font-semibold">Ledger currency (first entry for this agent)</label>
+                  <select value={settleCcy} onChange={e => setSettleCcy(e.target.value as any)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" data-settle-currency>
+                    <option value="USD">USD</option>
+                    <option value="EUR">EUR</option>
+                    <option value="JPY">JPY</option>
+                  </select>
+                </div>
+              )}
+              <label className="block text-[#A8A299] mb-1 font-semibold">Settlement Amount ({agentCurrency})</label>
               <input
                 type="number"
                 value={settleAmount}

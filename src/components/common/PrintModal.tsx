@@ -3584,24 +3584,26 @@ export const PrintModal: React.FC = () => {
                       <th className="p-1.5">Date</th>
                       <th className="p-1.5">Description</th>
                       <th className="p-1.5">HBL / Ref</th>
-                      <th className="p-1.5 text-right">Debit ({data.currency})</th>
-                      <th className="p-1.5 text-right">Credit ({data.currency})</th>
+                      <th className="p-1.5 text-right">Debit (owed) ({data.currency})</th>
+                      <th className="p-1.5 text-right">Credit (received) ({data.currency})</th>
+                      <th className="p-1.5 text-right">Balance</th>
                       <th className="p-1.5 text-center">Status</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 font-mono">
-                    {(Array.isArray(data.transactions) ? data.transactions : []).map((tx: any) => (
+                    {(Array.isArray(data.transactions) ? data.transactions : []).map((tx: any, txI: number) => (
                       <tr key={tx.id}>
                         <td className="p-1.5 font-sans">{tx.date || '—'}</td>
                         <td className="p-1.5 font-sans">{tx.description || '—'}</td>
                         <td className="p-1.5">{tx.hblNo || '—'}</td>
                         <td className="p-1.5 text-right font-bold text-rose-700">{tx.type === 'Debit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
                         <td className="p-1.5 text-right font-bold text-emerald-700">{tx.type === 'Credit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
+                        <td className="p-1.5 text-right">{Array.isArray(data.runningBalances) && Number.isFinite(data.runningBalances[txI]) ? Number(data.runningBalances[txI]).toFixed(2) : '—'}</td>
                         <td className="p-1.5 text-center font-sans font-bold">{tx.status || '—'}</td>
                       </tr>
                     ))}
                     {(!Array.isArray(data.transactions) || data.transactions.length === 0) && (
-                      <tr><td colSpan={6} className="p-3 text-center font-sans text-zinc-500">No ledger entries for this agent yet.</td></tr>
+                      <tr><td colSpan={7} className="p-3 text-center font-sans text-zinc-500">No ledger entries for this agent yet.</td></tr>
                     )}
                   </tbody>
                 </table>

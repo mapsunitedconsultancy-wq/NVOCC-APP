@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useMemo } from 'react';
+import { creditDaysFor, creditTermsText, dueDateFor } from '../../lib/invoiceDue';
 import { chargeMasterSac, linesMissingSac, resolveLineSac, SAC_MISSING } from '../../lib/sacCode';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
@@ -91,7 +92,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
   const [gstOverrideError, setGstOverrideError] = useState<string | null>(null);
   const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
-  const [dueDate, setDueDate] = useState(dueDisplay);
+  // Fix 9 D19: due date = invoice date + credit days (party, else company default, else 0) until the user types one
+  const [creditDays, setCreditDays] = useState<number>(() => creditDaysFor(null, firmDetails as any));
+  const [dueTouched, setDueTouched] = useState(false);
+  const [dueDate, setDueDate] = useState(() => dueDateFor(todayDisplay, creditDaysFor(null, firmDetails as any)) || dueDisplay);
   const [placeOfSupply, setPlaceOfSupply] = useState(formatPlaceOfSupply(firmStateCode, firmDetails?.state || 'Gujarat'));
   const [isReverseCharge, setIsReverseCharge] = useState(false);
   const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('INTRA');
@@ -99,7 +103,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_SYSTEM_ROE);
   const [exchangeRateRefDate, setExchangeRateRefDate] = useState(todayDisplay);
   const [autoRoundOff, setAutoRoundOff] = useState(true);
-  const [paymentTermsLabel, setPaymentTermsLabel] = useState('14 Days Credit');
+  const [paymentTermsLabel, setPaymentTermsLabel] = useState(() => creditTermsText(creditDaysFor(null, firmDetails as any)));
+  useEffect(() => {
+    setPaymentTermsLabel(creditTermsText(creditDays));
+    if (dueTouched) return;
+    const next = dueDateFor(invoiceDate, creditDays);
+    if (next) setDueDate(next);
+  }, [invoiceDate, creditDays, dueTouched]);
   const [lutArn, setLutArn] = useState(firmDetails?.lutNumber || '');
 
   // 2. Bill To (Clean Empty Default — Select Party or Shipment Job)
@@ -210,6 +220,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setBillToPan(profile.indian ? (found.pan || (found.gstin ? found.gstin.slice(2, 12) : '')) : '');
     setPlaceOfSupply(profile.placeOfSupply);
     setTaxRegime(profile.regime);
+    setCreditDays(creditDaysFor(found, firmDetails as any));
   };
 
   const applyShipToParty = (partyId: string, fromJob = false) => {
@@ -616,7 +627,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       amountPaid: 0,
       balanceDue: totals.grandTotal,
       status: 'Issued',
-      paymentTerms: paymentTermsLabel.trim() || '14 Days Credit',
+      paymentTerms: paymentTermsLabel.trim() || creditTermsText(creditDays),
       ...(overBillingReason.trim() ? { overBillingReason: overBillingReason.trim() } : {}),
       ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso } : {}),
     } as Invoice & { overBillingReason?: string };
@@ -701,9 +712,23 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <input
                 type="text"
                 value={dueDate}
-                onChange={e => setDueDate(e.target.value)}
+                onChange={e => { setDueTouched(true); setDueDate(e.target.value); }}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-[#F4EFE6]"
+                data-invoice-due
               />
+              <div className="flex items-center gap-1.5 mt-1 text-[10px] text-[#A8A299]">
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={creditDays}
+                  onChange={e => { setDueTouched(false); setCreditDays(Math.min(365, Math.max(0, Math.floor(Number(e.target.value) || 0)))); }}
+                  className="w-14 bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 font-mono text-[#F4EFE6]"
+                  data-invoice-credit-days
+                  aria-label="Credit days"
+                />
+                <span>{creditTermsText(creditDays)}{dueTouched ? ' · due date typed' : ''}</span>
+              </div>
             </div>
 
             <div>

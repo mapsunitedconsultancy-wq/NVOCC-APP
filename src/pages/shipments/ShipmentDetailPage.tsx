@@ -1,4 +1,5 @@
 import { FileUploadField } from '../../components/common/FileUploadField';
+import { isLossMargin } from '../../lib/vendorBillChecks';
 import { FilePreview } from '../../components/common/FilePreview';
 import type { FileRef } from '../../lib/fileStore';
 import { appDocumentsForJob, liveDocs, vaultFileOf } from '../../lib/vaultDocs';
@@ -1039,7 +1040,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <span className="text-[#A8A299] font-sans">Gross Margin:</span>
                 {unifiedPnl.awaitingRebill
                   ? <span className="text-amber-300 font-bold">Invoice credited — re-bill needed</span>
-                  : <span className="text-emerald-400 font-bold">{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%)</span>}
+                  : <span className={`${unifiedPnl.marginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'} font-bold`}>{formatINR(unifiedPnl.marginINR)} ({unifiedPnl.marginPercent}%){isLossMargin(unifiedPnl.marginINR) ? ' · Loss' : ''}</span>}
               </div>
             </div>
           </div>
@@ -1571,6 +1572,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     {unifiedPnl.awaitingRebill ? 'True Margin: Invoice credited — re-bill needed' : `True Margin: ${formatINR(unifiedPnl.marginINR)} (${unifiedPnl.marginPercent}%)`}
                     {marginBasisNow !== 'Actual' && <span className="ml-1.5 text-[10px] font-sans font-semibold text-[#A8A299]">{marginBasisNow === 'Estimate' ? 'Estimate' : 'Part estimate'}</span>}
                     {marginCheck && <span className="ml-1.5 text-[10px] font-sans font-bold text-amber-300" data-check-margin>check margin</span>}
+                    {isLossMargin(unifiedPnl.marginINR, unifiedPnl.awaitingRebill) && <span className="ml-1.5 px-1.5 py-0.5 rounded bg-rose-950 border border-rose-800 text-[10px] font-sans font-bold text-rose-300" data-loss-badge>Loss</span>}
                   </span>
                   <button
                     type="button"

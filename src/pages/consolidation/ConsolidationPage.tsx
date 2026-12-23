@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { lclManifestVoyage } from '../../lib/sailingHub';
 import { demoSample } from '../../lib/tenantWorkspace';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
@@ -69,7 +70,7 @@ const DEMO_LCL_BOXES: LclConsolidationBox[] = [
 ];
 
 export const ConsolidationPage: React.FC = () => {
-  const { hbls, shipments, parties, mbls, addAuditLog, setActivePrintDoc, showToast } = useApp();
+  const { hbls, shipments, parties, mbls, sailings, addAuditLog, setActivePrintDoc, showToast } = useApp();
 
   // Multiple LCL consolidation boxes persisted in localStorage (LCL5, NP1)
   const [boxes, setBoxes] = useState<LclConsolidationBox[]>(() => {
@@ -207,8 +208,9 @@ export const ConsolidationPage: React.FC = () => {
         status: effectiveStatus,
         isDraft: effectiveStatus !== 'ISSUED',
         containerNumber,
-        vessel: mbls.find(m => m.mblNumber === activeBox.mblNumber)?.vesselVoyage || demoSample('MSC JADE 437W', ''),
-        voyage: (mbls.find(m => m.mblNumber === activeBox.mblNumber)?.vesselVoyage || '').split(/\s+/).pop() || demoSample('437W', ''),
+        // Fix 9 D24: vessel and voyage from the sailing record of the MBL (voyage blank when no sailing matches)
+        vessel: lclManifestVoyage(mbls.find(m => m.mblNumber === activeBox.mblNumber)?.vesselVoyage, sailings).vessel || demoSample('MSC JADE 437W', ''),
+        voyage: lclManifestVoyage(mbls.find(m => m.mblNumber === activeBox.mblNumber)?.vesselVoyage, sailings).voyage || demoSample('437W', ''),
         portOfLoading: activeBox.portOfLoading,
         portOfDischarge: activeBox.portOfDischarge,
         seal: activeBox.sealNumber,
@@ -222,6 +224,9 @@ export const ConsolidationPage: React.FC = () => {
   };
 
   const handleRemoveItem = (id: string) => {
+    // Fix 9 D24: removing a consignment asks first
+    const item = activeBox?.items.find(i => i.id === id);
+    if (!window.confirm(`Remove ${item?.hbl || 'this consignment'} from container ${activeBox?.containerNumber || ''}?`)) return;
     updateActiveBox(b => ({ ...b, items: b.items.filter(i => i.id !== id) }));
     showToast('info', 'Consignment Removed', 'Container utilization recalculated.');
   };

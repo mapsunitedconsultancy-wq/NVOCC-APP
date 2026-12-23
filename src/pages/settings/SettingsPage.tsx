@@ -314,6 +314,7 @@ export const SettingsPage: React.FC = () => {
   const [website, setWebsite] = useState(firmDetails.website || '');
   const [trackingBaseUrl, setTrackingBaseUrl] = useState((firmDetails as any).trackingBaseUrl || '');
   const [quoteValidityDays, setQuoteValidityDays] = useState<number>(Number((firmDetails as any).quoteValidityDays) || 14);
+  const [defaultCreditDays, setDefaultCreditDays] = useState<number>(Number((firmDetails as any).defaultCreditDays) || 0);
   const [imdgAmendment, setImdgAmendment] = useState<string>((firmDetails as any).imdgAmendment || '42-24');
   const [lawJurisdiction, setLawJurisdiction] = useState<string>(
     (firmDetails as any).lawJurisdiction ||
@@ -338,6 +339,7 @@ export const SettingsPage: React.FC = () => {
     setWebsite(firmDetails.website || '');
     setTrackingBaseUrl((firmDetails as any).trackingBaseUrl || '');
     setQuoteValidityDays(Number((firmDetails as any).quoteValidityDays) || 14);
+    setDefaultCreditDays(Number((firmDetails as any).defaultCreditDays) || 0);
     setImdgAmendment((firmDetails as any).imdgAmendment || '42-24');
     if ((firmDetails as any).lawJurisdiction) setLawJurisdiction((firmDetails as any).lawJurisdiction);
   }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
@@ -457,6 +459,7 @@ export const SettingsPage: React.FC = () => {
               website: (website || '').trim(),
               trackingBaseUrl: (trackingBaseUrl || '').trim(),
               quoteValidityDays: Math.max(1, Number(quoteValidityDays) || 14),
+              defaultCreditDays: Math.min(365, Math.max(0, Math.floor(Number(defaultCreditDays) || 0))),
               imdgAmendment: (imdgAmendment || '42-24').trim(),
               lawJurisdiction: lawJurisdiction.trim(),
               firmUpdatedAt: new Date().toISOString(),
@@ -674,6 +677,19 @@ export const SettingsPage: React.FC = () => {
                   onChange={e => setQuoteValidityDays(Math.max(1, Number(e.target.value) || 14))}
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
                 />
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Default Invoice Credit Days</label>
+                <input
+                  type="number"
+                  min={0}
+                  max={365}
+                  value={defaultCreditDays}
+                  onChange={e => setDefaultCreditDays(Math.min(365, Math.max(0, Number(e.target.value) || 0)))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                  data-default-credit-days
+                />
+                <p className="text-[10px] text-[#6E6A64] mt-0.5">Used when the party has no credit days in Party Master (0 = due on receipt).</p>
               </div>
               <div>
                 <label className="block text-[#A8A299] mb-1 font-semibold">IMDG Code Amendment</label>
