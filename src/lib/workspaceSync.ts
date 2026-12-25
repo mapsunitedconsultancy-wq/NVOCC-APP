@@ -36,6 +36,13 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'waTemplates', 'waRules',
   // Fix 9 D9: Cargo Manifest overrides per voyage
   'cargoManifests',
+  // Fix 10 A2: company firm profile (object, not a list — shared by every login of the company)
+  'firmProfile',
+  // Fix 10 A3: collections that previously lived only in the browser, now synced
+  'consolidationBoxes', 'agentTransactions', 'egmFilings', 'arrivalNoticeClauses', 'srrs', 'carrierRates',
+  'oldQuotes', 'waOptOuts', 'quoteLaneTemplates',
+  // Fix 10 D1: company exchange-rate table
+  'exchangeRates',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;
@@ -65,6 +72,15 @@ export const LIST_DROP_GUARD_KEYS = [
   'managedContainers',
   'chargeMaster',
   'cargoManifests',
+  // Fix 10 A3 / D1: lists that were only in the browser before
+  'consolidationBoxes',
+  'agentTransactions',
+  'egmFilings',
+  'srrs',
+  'carrierRates',
+  'oldQuotes',
+  'quoteLaneTemplates',
+  'exchangeRates',
 ] as const;
 
 export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];
@@ -124,6 +140,14 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     cargoManifests: 'cargo manifest overrides',
     managedContainers: 'container records',
     chargeMaster: 'charge master entries',
+    consolidationBoxes: 'LCL boxes',
+    agentTransactions: 'agent transactions',
+    egmFilings: 'EGM filings',
+    srrs: 'shipment release requests',
+    carrierRates: 'carrier rates',
+    oldQuotes: 'saved quotes',
+    quoteLaneTemplates: 'quote lane templates',
+    exchangeRates: 'exchange rates',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;

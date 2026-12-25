@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { useApp } from '../../context/AppContext';
 import { CHARGE_BASES, quantityForBasis, quoteChargeFacts, type ChargeBasis } from '../../lib/chargeBasis';
 import {
   QuotationChargeBasis,
@@ -73,15 +74,10 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
   const canViewMargin = canViewFinancialMetrics(currentUser.role);
   const primaryBank = getPrimaryBankAccount(firmDetails);
 
-  const [savedTemplates, setSavedTemplates] = useState<LaneChargeTemplate[]>(() => {
-    try {
-      const raw = localStorage.getItem(CUSTOM_TPL_STORAGE_KEY);
-      const custom: LaneChargeTemplate[] = raw ? JSON.parse(raw) : [];
-      return [...BUILTIN_LANE_TEMPLATES, ...custom];
-    } catch {
-      return BUILTIN_LANE_TEMPLATES;
-    }
-  });
+  // Fix 10 A3: custom lane templates are a company list in AppContext (synced to a second browser). The built-in
+  // templates are prepended for display only.
+  const { quoteLaneTemplates, setQuoteLaneTemplates } = useApp();
+  const savedTemplates: LaneChargeTemplate[] = [...BUILTIN_LANE_TEMPLATES, ...(quoteLaneTemplates as LaneChargeTemplate[])];
 
   const resolvedInitialSailing =
     findMatchingSailing(sailings, quote.vesselName, quote.voyageNo) ||
@@ -216,14 +212,9 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
         paymentTerm,
       })),
     };
-    const next = [...savedTemplates, newTpl];
-    setSavedTemplates(next);
+    setQuoteLaneTemplates(prev => [...(prev as LaneChargeTemplate[]), newTpl]);
     setSelectedTemplateId(newTpl.id);
     setCustomTplName('');
-    try {
-      const customOnly = next.filter(t => t.id.startsWith('custom-tpl-'));
-      localStorage.setItem(CUSTOM_TPL_STORAGE_KEY, JSON.stringify(customOnly));
-    } catch {}
     onShowToast('success', 'Template Saved', `"${label}" added to Lane Templates.`);
   };
 

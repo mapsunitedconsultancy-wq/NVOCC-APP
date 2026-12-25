@@ -56,35 +56,33 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
   isOpen,
   onClose,
   recipientName,
-  phoneNumber = '+91 98250 12345',
+  phoneNumber = '',
   defaultMessage,
   shipmentId,
   docTitle
 }) => {
-  const { sendMessage, showToast } = useApp();
+  const { sendMessage, showToast, waOptOuts, setWaOptOuts } = useApp();
   const [messageText, setMessageText] = useState(defaultMessage);
   const [copied, setCopied] = useState(false);
-  const [phone, setPhone] = useState(phoneNumber);
+  // Fix 10 A7: no invented number. The phone starts from the party's WhatsApp/phone (passed in) or blank; the user
+  // can type one, and "Open in WhatsApp" stays disabled until a usable number is present.
+  const [phone, setPhone] = useState(phoneNumber || '');
   const [language, setLanguage] = useState<WaLang>('en');
   const [selectedTemplateId, setSelectedTemplateId] = useState<string>('custom');
   const [dispatchMode, setDispatchMode] = useState<'now' | 'schedule' | 'bulk'>('now');
   const [scheduleAt, setScheduleAt] = useState<string>('Tomorrow 09:00 AM');
-  const [optOutList, setOptOutList] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('maps_wa_optouts');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Fix 10 A3: opt-out list comes from AppContext (company-level, synced)
+  const optOutList = waOptOuts;
+  const setOptOutList = setWaOptOuts;
 
+  const hasDialableNumber = phone.replace(/[^0-9]/g, '').length >= 8;
   const isRecipientOptedOut = optOutList.includes(phone.trim());
 
   const toggleRecipientOptOut = () => {
     const clean = phone.trim();
+    if (!clean) return;
     setOptOutList(prev => {
       const next = prev.includes(clean) ? prev.filter(p => p !== clean) : [...prev, clean];
-      try { localStorage.setItem('maps_wa_optouts', JSON.stringify(next)); } catch {}
       return next;
     });
   };
@@ -357,8 +355,9 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
             <button
               type="button"
               onClick={handleOpenWhatsAppWeb}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D3557] hover:bg-[#254572] text-xs font-semibold text-[#F4EFE6] border border-[#26395A] transition-colors"
-              title="Open chat in WhatsApp Web"
+              disabled={!hasDialableNumber}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#1D3557] hover:bg-[#254572] text-xs font-semibold text-[#F4EFE6] border border-[#26395A] transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
+              title={hasDialableNumber ? 'Open chat in WhatsApp Web' : 'Add the recipient\u2019s WhatsApp number first'}
             >
               <ExternalLink className="w-3.5 h-3.5 text-emerald-400" />
               Open WhatsApp Web

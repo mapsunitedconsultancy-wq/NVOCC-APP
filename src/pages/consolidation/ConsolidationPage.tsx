@@ -9,87 +9,17 @@ import { getContainerCapacitySpec } from '../../lib/iso6346';
 import { validateISO6346 } from '../../utils/validators';
 import { PortSelect } from '../../components/common/PortSelect';
 import { portLabel } from '../../lib/portList';
-import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { lclShareChanges, lclShareUsd, type LclShareChange } from '../../lib/lclShares';
-
-interface LclBoxItem {
-  id: string;
-  hbl: string;
-  shipper: string;
-  consigneeName?: string;
-  consigneeAddress?: string;
-  cbm: number;
-  weight: number;
-  pkgs: string;
-  dest: string;
-}
-
-interface LclConsolidationBox {
-  id: string;
-  containerNumber: string;
-  equipmentType: "20'GP" | "40'HC";
-  portOfLoading: string;
-  portOfDischarge: string;
-  sealNumber: string;
-  mblNumber: string;
-  sharedFreightUSD?: number;
-  status?: 'DRAFT' | 'ISSUED';
-  issuedAt?: string;
-  items: LclBoxItem[];
-}
-
-// One empty box for every company except the demo company (which keeps its sample consolidation)
-const BLANK_LCL_BOX: LclConsolidationBox = {
-  id: 'lcl-box-1',
-  containerNumber: '',
-  equipmentType: "40'HC",
-  portOfLoading: '',
-  portOfDischarge: '',
-  sealNumber: '',
-  mblNumber: '',
-  status: 'DRAFT',
-  items: [],
-};
-
-const DEMO_LCL_BOXES: LclConsolidationBox[] = [
-  {
-    id: 'lcl-box-1',
-    containerNumber: 'GESU5522039',
-    equipmentType: "40'HC",
-    portOfLoading: 'Mundra (INMUN)',
-    portOfDischarge: 'Jebel Ali (AEJEA)',
-    sealNumber: 'KL889102',
-    mblNumber: 'MSCU-LCL-JEA-2026',
-    status: 'DRAFT',
-    items: [
-      { id: '1', hbl: 'MAPS-HBL-240315-01', shipper: 'Krishna Ceramics', consigneeName: 'Al Faraj Trading LLC', consigneeAddress: 'Jebel Ali Free Zone JA-2, Warehouse 14, Dubai, UAE', cbm: 24.5, weight: 9800, pkgs: '450 Bags Tiles', dest: 'Jebel Ali (AEJEA)' },
-      { id: '2', hbl: 'MAPS-HBL-240316-01', shipper: 'Pragati Ceramics', consigneeName: 'Al Maya Trading Group LLC', consigneeAddress: 'Al Quoz Industrial 3, Dubai, UAE', cbm: 22.0, weight: 8900, pkgs: '380 Cartons Wall Tiles', dest: 'Jebel Ali (AEJEA)' },
-      { id: '3', hbl: 'MAPS-HBL-240318-01', shipper: 'Saurashtra Minerals', consigneeName: 'Middle East Industrial Clays FZE', consigneeAddress: 'Jebel Ali Industrial Area, Dubai, UAE', cbm: 18.0, weight: 7400, pkgs: '12 Jumbo Bags Clay', dest: 'Jebel Ali (AEJEA)' }
-    ]
-  }
-];
+import { BLANK_LCL_BOX, type LclBoxItem, type LclConsolidationBox } from '../../lib/lclBoxes';
 
 export const ConsolidationPage: React.FC = () => {
-  const { hbls, shipments, parties, mbls, sailings, addAuditLog, setActivePrintDoc, showToast } = useApp();
+  const { hbls, shipments, parties, mbls, sailings, addAuditLog, setActivePrintDoc, showToast, consolidationBoxes, setConsolidationBoxes } = useApp();
 
-  // Multiple LCL consolidation boxes persisted in localStorage (LCL5, NP1)
-  const [boxes, setBoxes] = useState<LclConsolidationBox[]>(() => {
-    try {
-      const saved = localStorage.getItem('maps_nvocc_lcl_boxes_v1');
-      if (saved) {
-        const parsed = JSON.parse(saved);
-        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
-      }
-    } catch { /* ignore */ }
-    return isNewTenantWorkspace() ? [BLANK_LCL_BOX] : DEMO_LCL_BOXES;
-  });
+  // Fix 10 A3: LCL consolidation boxes live in AppContext now (synced to a second browser). The active-tab id stays
+  // local UI state. A company that somehow has no box yet gets a single blank one so the screen always has a box.
+  const boxes = consolidationBoxes.length > 0 ? consolidationBoxes : [BLANK_LCL_BOX];
+  const setBoxes = setConsolidationBoxes;
   const [activeBoxId, setActiveBoxId] = useState<string>(() => boxes[0]?.id || 'lcl-box-1');
-
-  useEffect(() => {
-    try {
-      localStorage.setItem('maps_nvocc_lcl_boxes_v1', JSON.stringify(boxes));
-    } catch { /* ignore */ }
-  }, [boxes]);
 
   const activeBox = boxes.find(b => b.id === activeBoxId) || boxes[0];
   const containerNumber = activeBox.containerNumber;

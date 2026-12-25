@@ -28,6 +28,7 @@ import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { hblContainerRows, parentMblNumber, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { hblIssueBlocks, hblIssueWarnings } from '../../lib/hblIssueChecks';
 import { HBL_AMEND_FIELDS, hblAmendRule, hblCancelBlockers, revisionLabel } from '../../lib/hblAmend';
@@ -39,7 +40,7 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView, parties } = useApp();
   // Fix 9 C14: amend / cancel dialogs
   const [amendForm, setAmendForm] = useState<{ id: string; values: Record<string, string>; reason: string } | null>(null);
   const [cancelForm, setCancelForm] = useState<{ id: string; reason: string } | null>(null);
@@ -549,6 +550,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             isOpen={!!selectedHblForWa}
             onClose={() => setSelectedHblForWa(null)}
             recipientName={selectedHblForWa.shipperName}
+            phoneNumber={partyWhatsAppNumber(parties, selectedHblForWa.shipperName)}
             shipmentId={selectedHblForWa.shipmentId}
             docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
             defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || firmDetails?.tradeName || ''}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${getPortDisplayName(selectedHblForWa.portOfLoading, selectedHblForWa.polCode)} ➔ ${getPortDisplayName(selectedHblForWa.portOfDischarge, selectedHblForWa.podCode)}${selectedHblForWa.fpodName ? ` ➔ ${sanitizePortText(selectedHblForWa.fpodName)}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
@@ -1023,6 +1025,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           isOpen={!!selectedHblForWa}
           onClose={() => setSelectedHblForWa(null)}
           recipientName={selectedHblForWa.shipperName}
+          phoneNumber={partyWhatsAppNumber(parties, selectedHblForWa.shipperName)}
           shipmentId={selectedHblForWa.shipmentId}
           docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
           defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || firmDetails?.tradeName || ''}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${getPortDisplayName(selectedHblForWa.portOfLoading, selectedHblForWa.polCode)} ➔ ${getPortDisplayName(selectedHblForWa.portOfDischarge, selectedHblForWa.podCode)}${selectedHblForWa.fpodName ? ` ➔ ${sanitizePortText(selectedHblForWa.fpodName)}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}

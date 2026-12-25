@@ -11,7 +11,7 @@ import { usePermission } from '../../utils/usePermission';
 import { WA_RULES, contactFor, differsFromDefault, effectiveTemplates, fillTemplate, placeholderValues, type TemplateLanguage, type WaTemplate } from '../../lib/waTemplates';
 
 export const CommunicationHubPage: React.FC = () => {
-  const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast, currentUser, waTemplates, waRules, saveWaTemplate, resetWaTemplate, setWaRule } = useApp();
+  const { communications, sendMessage, shipments, invoices, deliveryOrders, firmDetails, showToast, currentUser, waTemplates, waRules, saveWaTemplate, resetWaTemplate, setWaRule, waOptOuts, setWaOptOuts } = useApp();
   const perm = usePermission();
   const canEditTemplates = perm.can('templates.edit');
   // CH6: phone numbers and emails show only the last 4 digits for roles other than Super Admin and Operations
@@ -32,14 +32,9 @@ export const CommunicationHubPage: React.FC = () => {
   const [botInput, setBotInput] = useState('status?');
   const [lastSimulationResult, setLastSimulationResult] = useState<{ query: string; reply: string } | null>(null);
   const [scheduleLabel, setScheduleLabel] = useState('');
-  const [optOutNumbers, setOptOutNumbers] = useState<string[]>(() => {
-    try {
-      const saved = localStorage.getItem('maps_wa_optouts');
-      return saved ? JSON.parse(saved) : [];
-    } catch {
-      return [];
-    }
-  });
+  // Fix 10 A3: the opt-out list is a company list in AppContext (synced); this screen just reads/writes it.
+  const optOutNumbers = waOptOuts;
+  const setOptOutNumbers = setWaOptOuts;
   const [newOptOutInput, setNewOptOutInput] = useState('');
   
   // Quick compose state

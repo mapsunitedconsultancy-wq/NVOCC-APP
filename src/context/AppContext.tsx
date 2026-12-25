@@ -3,6 +3,8 @@ import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
+import { toStorableFirmProfile, mergeFirmProfileFromSnapshot } from '../lib/firmProfile';
+import { seedLclBoxes, type LclConsolidationBox } from '../lib/lclBoxes';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
@@ -393,6 +395,14 @@ interface AppContextType {
   agentTransactions: AgentTransaction[];
   addAgentTransaction: (tx: AgentTransaction) => void;
   reconcileTransaction: (txId: string) => void;
+
+  // Fix 10 A3: collections lifted into AppContext so they sync to a second browser
+  consolidationBoxes: LclConsolidationBox[];
+  setConsolidationBoxes: React.Dispatch<React.SetStateAction<LclConsolidationBox[]>>;
+  waOptOuts: string[];
+  setWaOptOuts: React.Dispatch<React.SetStateAction<string[]>>;
+  quoteLaneTemplates: any[];
+  setQuoteLaneTemplates: React.Dispatch<React.SetStateAction<any[]>>;
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
@@ -1960,6 +1970,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const local = localStorage.getItem('maps_agent_tx');
     return local ? JSON.parse(local) : seed(MOCK_AGENT_TRANSACTIONS);
   });
+
+  // Fix 10 A3: LCL consolidation boxes (moved out of ConsolidationPage so they reach a second browser)
+  const [consolidationBoxes, setConsolidationBoxes] = useState<LclConsolidationBox[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_nvocc_lcl_boxes_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch { /* ignore */ }
+    return seedLclBoxes(NEW_TENANT);
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_nvocc_lcl_boxes_v1', JSON.stringify(consolidationBoxes)); } catch { /* ignore */ }
+  }, [consolidationBoxes]);
+
+  // Fix 10 A3: WhatsApp opt-out list (moved out of the Communication Hub / preview modal so it is one list per company)
+  const [waOptOuts, setWaOptOuts] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_wa_optouts');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p.map((x: any) => String(x)); }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_wa_optouts', JSON.stringify(waOptOuts)); } catch { /* ignore */ }
+  }, [waOptOuts]);
+
+  // Fix 10 A3: quote lane templates saved by the company (moved out of QuoteRateBuilder so every user shares them)
+  const [quoteLaneTemplates, setQuoteLaneTemplates] = useState<any[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_quote_lane_templates_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_quote_lane_templates_v1', JSON.stringify(quoteLaneTemplates)); } catch { /* ignore */ }
+  }, [quoteLaneTemplates]);
 
   const [documents, setDocuments] = useState<DocumentItem[]>(() => {
     const local = localStorage.getItem('maps_docs');
@@ -5783,6 +5832,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
     sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles, ddTariffs,
     truckingTrips, branchOffices, waTemplates, waRules, cargoManifests,
+    // Fix 10 A2: the company firm profile is saved in the snapshot (shared by every login of the company)
+    firmProfile: toStorableFirmProfile(firmDetails as any, companySeal),
+    // Fix 10 A3: collections that were only in the browser before
+    consolidationBoxes, agentTransactions, egmFilings, arrivalNoticeClauses, srrs, carrierRates,
+    oldQuotes: quotations, waOptOuts, quoteLaneTemplates,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5816,6 +5870,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.waTemplates)) setWaTemplates(snap.waTemplates!);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (take(snap.cargoManifests)) setCargoManifests(snap.cargoManifests!);
+    // Fix 10 A3: collections lifted into the snapshot
+    if (take(snap.consolidationBoxes)) setConsolidationBoxes(snap.consolidationBoxes!);
+    if (take(snap.agentTransactions)) setAgentTransactions(snap.agentTransactions!);
+    if (take(snap.egmFilings)) setEgmFilings(snap.egmFilings!);
+    if (take(snap.srrs)) setSrrs(snap.srrs!);
+    if (take(snap.carrierRates)) setCarrierRates(snap.carrierRates!);
+    if (take(snap.oldQuotes)) setQuotations(snap.oldQuotes!);
+    if (Array.isArray(snap.waOptOuts)) setWaOptOuts(snap.waOptOuts.map((x: any) => String(x)));
+    if (take(snap.quoteLaneTemplates)) setQuoteLaneTemplates(snap.quoteLaneTemplates!);
+    if (Array.isArray(snap.arrivalNoticeClauses) && snap.arrivalNoticeClauses.length > 0) {
+      setArrivalNoticeClauses(snap.arrivalNoticeClauses.map((x: any) => String(x)));
+    }
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -5823,6 +5889,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           ? normalizeNumberingForNewCompany(merged, derivePrefixFromName(firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName), readPrefixUserSet())
           : merged;
       });
+    }
+    // Fix 10 A2: the company firm profile comes from the snapshot and wins for every shared field. The local base64
+    // image caches (logo/letterhead/signature/seal) are kept for zero-CORS PDF capture. When the snapshot carries no
+    // profile yet, nothing overwrites what the browser already loaded from the user's metadata (so the first save by
+    // any login copies that metadata profile into the company — the one-time copy, which never deletes the metadata).
+    if ((snap as any).firmProfile) {
+      const localImageCache = {
+        logoUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_logo') : '') || undefined,
+        letterheadUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_letterhead') : '') || undefined,
+        signatureUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_signature') : '') || undefined,
+        sealUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_company_seal') : '') || undefined,
+      };
+      const mergedProfile = mergeFirmProfileFromSnapshot(firmDetailsRef.current as any, (snap as any).firmProfile, localImageCache);
+      if (mergedProfile) {
+        const mergedFirm = sanitizeFirmForDocuments(mergedProfile.firm as any);
+        firmDetailsRef.current = mergedFirm;
+        persistFirmSnapshot(mergedFirm);
+        setFirmDetails(mergedFirm);
+        if (mergedProfile.sealUrl && !companySeal) setCompanySealState(mergedProfile.sealUrl);
+      }
     }
   };
 
@@ -5837,9 +5923,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return false;
     if (res.status === 'error') return false; // cannot read: this page will not save (it does not know the latest version)
+    // Fix 10 A1: the save baseline (used by the drop guard) MUST be built from the SAME snapshot that reaches the screen.
+    // The old code built it from the raw (unstripped) row, so hidden demo records (e.g. the 4 demo VGMs in Mapstesting)
+    // sat in the baseline but never on screen. The guard then saw "list went from N to 0" and refused every save.
+    let appliedSnap: WorkspaceSnapshot | null = null;
     if (res.status === 'ok') {
       // A new company never loads built-in demo records, even if some were saved into its row earlier
       const snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
+      appliedSnap = snap;
       applyWorkspaceSnapshot(snap, reason === 'stale');
       // Audit rows that older versions kept inside the snapshot are copied once into the audit table (never lost).
       const legacy = (res.snapshot as any).auditLogs;
@@ -5859,7 +5950,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch {}
       }
     }
-    const basePayload = res.status === 'ok' ? buildWorkspacePayload(res.snapshot as any) : {};
+    const basePayload = res.status === 'ok' ? buildWorkspacePayload((appliedSnap ?? res.snapshot) as any) : {};
     syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null, undefined, basePayload);
     setWorkspaceEpoch(e => e + 1); // after React has applied the data, the effect below takes it as the starting point
     return true;
@@ -6078,6 +6169,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     waTemplates,
     waRules,
     cargoManifests,
+    firmDetails,
+    companySeal,
+    consolidationBoxes,
+    agentTransactions,
+    egmFilings,
+    srrs,
+    carrierRates,
+    quotations,
+    waOptOuts,
+    quoteLaneTemplates,
+    arrivalNoticeClauses,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6194,6 +6296,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         agentTransactions,
         addAgentTransaction,
         reconcileTransaction,
+        consolidationBoxes,
+        setConsolidationBoxes,
+        waOptOuts,
+        setWaOptOuts,
+        quoteLaneTemplates,
+        setQuoteLaneTemplates,
         documents,
         addDocument,
         removeDocument,

@@ -80,6 +80,25 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_wa_templates_v1', 'maps_wa_rules_v1',
   // Fix 9 D9: Cargo Manifest overrides per voyage
   'maps_cargo_manifests_v1',
+  // Fix 10 A3 / D1: lane templates and exchange rates now sync
+  'maps_quote_lane_templates_v1', 'maps_exchange_rates_v1',
+];
+
+/**
+ * Fix 10 A3: the subset of WORKSPACE_DATA_KEYS whose content is safely recoverable from Supabase (the synced
+ * snapshot collections, the audit table, and the firm profile). purgeForeignWorkspaceData clears ONLY these, so a
+ * foreign-data purge can never lose a local-only setting that has no copy in the cloud.
+ */
+export const SUPABASE_BACKED_DATA_KEYS = [
+  'maps_agent_tx', 'maps_an_clauses', 'maps_approval_requests', 'maps_arrival_notices', 'maps_audit', 'maps_audit_pending',
+  'maps_cc_invoices', 'maps_cha_jobs', 'maps_charge_master_v1', 'maps_comms', 'maps_custom_ports', 'maps_custom_roles_v1',
+  'maps_dd_tariffs_v1', 'maps_delivery_orders', 'maps_dg_shipments', 'maps_docs', 'maps_egm_filings', 'maps_hbls',
+  'maps_igm_records', 'maps_invoices_v3', 'maps_managed_containers_v2', 'maps_manifests', 'maps_mbls',
+  'maps_numbering_config', 'maps_nvocc_lcl_boxes_v1', 'maps_parties', 'maps_quotes', 'maps_rates', 'maps_sailings',
+  'maps_sales_quotations', 'maps_shipments', 'maps_shipping_instructions', 'maps_srrs', 'maps_trucking_trips',
+  'maps_vendor_bills', 'maps_vgm_declarations', 'maps_wa_optouts', 'maps_branch_offices_v1', 'maps_wa_templates_v1',
+  'maps_wa_rules_v1', 'maps_cargo_manifests_v1', 'maps_quote_lane_templates_v1', 'maps_exchange_rates_v1',
+  'maps_firm_details', 'maps_firm_identity',
 ];
 
 /** Stamp saved next to the workspace data: which company this browser data belongs to. */
@@ -132,7 +151,11 @@ export function purgeForeignWorkspaceData(): boolean {
   let stamp: string | null = null;
   try { stamp = localStorage.getItem(WORKSPACE_DATA_STAMP_KEY); } catch {}
   if (stamp === owner) return false;
-  clearWorkspaceBrowserData();
+  // Fix 10 A3: clear only the keys whose data lives in Supabase, so a foreign-data purge never destroys a local-only
+  // value that has no cloud copy. The business collections are all synced, so cross-company contamination is still
+  // removed; the stamp is reset so the next load repopulates from this company's snapshot.
+  try { SUPABASE_BACKED_DATA_KEYS.forEach(k => localStorage.removeItem(k)); } catch {}
+  try { sessionStorage.removeItem('maps_firm_identity'); } catch {}
   try { localStorage.setItem(WORKSPACE_DATA_STAMP_KEY, owner); } catch {}
   return true;
 }
