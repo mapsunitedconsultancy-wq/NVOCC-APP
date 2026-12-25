@@ -285,6 +285,18 @@ export interface ChargeItem {
   unitRate?: number;
 }
 
+export interface SlotPurchase {
+  id: string;
+  soldByName: string;
+  soldByPartyId?: string;
+  teu: number;
+  costPerTeu: number;
+  currency: string;
+  reference?: string;
+  date?: string;
+  roe?: number;
+}
+
 export interface Shipment {
   id: string; // MAPS-240342
   referenceNo: string;
@@ -440,6 +452,9 @@ export interface Shipment {
   // Timeline
   events: TimelineEvent[];
   rolledCount?: number;
+
+  // Fix 10 D19: slot / co-loading purchases bought for this job (line or NVOCC). Optional; old records load without.
+  slotPurchases?: SlotPurchase[];
 
   // Internal Notes & Flags
   isPinned?: boolean;

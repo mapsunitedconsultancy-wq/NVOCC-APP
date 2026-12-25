@@ -25,6 +25,7 @@ import {
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
 import { companyRateFor } from '../../lib/companyFx';
+import { SlotPurchasesPanel } from '../../components/common/SlotPurchasesPanel';
 import { noRateMessage } from '../../lib/exchangeRates';
 import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
@@ -1644,6 +1645,20 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
             </span>
           </div>
+
+          {/* D19: slot / co-loading purchases (cost flows into the job P&L above) */}
+          {canViewFinancialMetrics(currentUser.role) && (
+            <SlotPurchasesPanel
+              shipment={shipment}
+              parties={parties}
+              currentUser={currentUser}
+              tenantDefaultRoe={companyRateFor('USD', invoices, exchangeRates).rate}
+              onChange={next => {
+                updateShipment(shipment.id, { slotPurchases: next });
+                addAuditLog('Updated slot purchases', 'Shipments', shipment.id, `${currentUser.name} changed the slot / co-loading purchases on ${shipment.id} (${next.length} line${next.length === 1 ? '' : 's'}).`);
+              }}
+            />
+          )}
 
           {jobBills.length > 0 && (
             <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2">

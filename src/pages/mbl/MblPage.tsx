@@ -42,9 +42,13 @@ import { reconcileMblRecord } from '../../lib/iso6346';
 import { buildCsv } from '../../lib/csvCell';
 import { reconciledBadgeText, summariseMblReconciliation } from '../../lib/mblReconView';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { voyageSlotSummary } from '../../lib/slotPurchases';
+import { companyRateFor } from '../../lib/companyFx';
+import { formatINR } from '../../utils/formatters';
 
 export const MblPage: React.FC = () => {
-  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView, addAuditLog, cancelMBL, deliveryOrders } = useApp();
+  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView, addAuditLog, cancelMBL, deliveryOrders, shipments, invoices, exchangeRates } = useApp();
+  const mblFxRate = companyRateFor('USD', invoices, exchangeRates).rate;
   const perm = usePermission();
   // Fix 9 C4: edit and cancel a saved MBL
   const [editingMbl, setEditingMbl] = useState<MBL | null>(null);
@@ -309,6 +313,33 @@ export const MblPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* D19: slots bought vs used for this voyage (jobs linked through the consolidated HBLs) */}
+              {(() => {
+                const voyageJobs = shipments.filter(s => matchingHbls.some(h => h.shipmentId === s.id));
+                const summary = voyageSlotSummary(voyageJobs, mblFxRate);
+                if (summary.purchases.length === 0 && summary.bought === 0) return null;
+                return (
+                  <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-mbl-slots>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Slots bought vs used (this voyage)</span>
+                      <div className="flex items-center gap-3 text-[11px] text-[#A8A299]">
+                        <span>Bought: <strong className="text-[#F4EFE6]">{summary.bought} TEU</strong></span>
+                        <span>Used: <strong className="text-[#F4EFE6]">{summary.used} TEU</strong></span>
+                        <span className={summary.bought - summary.used >= 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                          {summary.bought - summary.used >= 0 ? `Spare: ${summary.bought - summary.used} TEU` : `Short: ${summary.used - summary.bought} TEU`}
+                        </span>
+                        <span>Cost: <strong className="text-[#F4EFE6]">{formatINR(summary.costINR)}</strong></span>
+                      </div>
+                    </div>
+                    {summary.purchases.map(p => (
+                      <div key={p.id} className="text-[11px] text-[#F4EFE6] bg-[#16263F] border border-[#26395A] rounded px-2 py-1">
+                        {p.jobNo || p.jobId} · {p.soldByName} · {p.teu} TEU @ {p.currency} {p.costPerTeu.toLocaleString('en-IN')}/TEU{p.reference ? ` · ${p.reference}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
 
               <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
                 <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
