@@ -57,6 +57,11 @@ export function invoiceRateRows(inv: Invoice): Gstr1RateRow[] {
     .map(([rate, taxable]) => ({ rate, taxable: r2(taxable), ...heads((taxable * rate) / 100) }));
 }
 
+/** Fix 10 D4: GSTR-1 B2B reverse-charge flag — 'Y' when any line is marked RCM (from the Charge Master), else 'N'. */
+export function invoiceReverseCharge(inv: Invoice): 'Y' | 'N' {
+  return (inv.lineItems || []).some(li => (li as any).rcm === true) ? 'Y' : 'N';
+}
+
 export interface ExportInfo {
   portCode: string;
   sbNo: string;

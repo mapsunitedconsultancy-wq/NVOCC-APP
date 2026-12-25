@@ -67,6 +67,9 @@ export const FIRM_DETAILS = {
   // Fix 10 D17: authorised signatory shown on HBL / DO / invoice / statement / quote prints. Blank until entered.
   signatoryName: '',
   signatoryDesignation: '',
+  // Fix 10 D4: when false (default) the Charge Master GST defaults (SAC, rate, RCM, ITC, treatment) carry a
+  // "DRAFT — confirm with your CA" mark. Only Super Admin switches it on after a CA has confirmed them.
+  gstDefaultsApproved: false,
   bankAccounts: [] as BankAccount[]
 };
 

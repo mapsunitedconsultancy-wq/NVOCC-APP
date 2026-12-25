@@ -191,6 +191,12 @@ export interface QuotationChargeLine {
   rate: number;    // Customer sell unit rate
   amount: number;  // Computed qty * rate
   paymentTerm?: 'Prepaid' | 'Collect';
+  // Fix 10 D4: GST treatment carried from the Charge Master line (optional; old lines load without it)
+  sacCode?: string;
+  gstRate?: number;
+  rcm?: boolean;
+  itc?: 'with' | 'without';
+  taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
 }
 
 export interface QuotationEquipmentRow {

@@ -72,7 +72,12 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
     amount,
     gstRate,
     gstAmount,
-    totalAmount: Number((amount + gstAmount).toFixed(2))
+    totalAmount: Number((amount + gstAmount).toFixed(2)),
+    // Fix 10 D4: GST treatment carried from the Charge Master line (optional)
+    sacCode: partial?.sacCode,
+    rcm: partial?.rcm,
+    itc: partial?.itc,
+    taxTreatment: partial?.taxTreatment
   };
 };
 
@@ -358,7 +363,10 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           unit: chUnit,
           rate: unitRate,
           currency: ccy,
-          gstRate: resolved.gstRate
+          gstRate: resolved.gstRate,
+          rcm: resolved.rcm,
+          itc: resolved.itc,
+          taxTreatment: resolved.taxTreatment
         });
       });
       setLineItems(pulledLines);

@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { CHARGE_BASES, quantityForBasis, quoteChargeFacts, type ChargeBasis } from '../../lib/chargeBasis';
+import { resolveChargeGstRate } from '../../utils/invoiceUtils';
 import {
   QuotationChargeBasis,
   QuotationChargeLine,
@@ -76,7 +77,9 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
 
   // Fix 10 A3: custom lane templates are a company list in AppContext (synced to a second browser). The built-in
   // templates are prepended for display only.
-  const { quoteLaneTemplates, setQuoteLaneTemplates } = useApp();
+  const { quoteLaneTemplates, setQuoteLaneTemplates, chargeMaster } = useApp();
+  // Fix 10 D4: a quote line picks up SAC / GST / RCM / ITC / treatment from the Charge Master by its code or description
+  const gstForCharge = (codeOrDesc: string) => resolveChargeGstRate(codeOrDesc, chargeMaster, (quote as any).jobType === 'Export' || (quote as any).direction === 'Export');
   const savedTemplates: LaneChargeTemplate[] = [...BUILTIN_LANE_TEMPLATES, ...(quoteLaneTemplates as LaneChargeTemplate[])];
 
   const resolvedInitialSailing =
@@ -185,11 +188,13 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     const ctrCount = Math.max(1, quote.containerCount || 1);
     const rows: QuotationChargeLine[] = tpl.lines.map((l, i) => {
       const q = l.basis === 'Per Container' ? ctrCount : l.qty;
+      const g = gstForCharge(`${l.code} ${l.description}`);
       return {
         ...l,
         id: `qline-${Date.now()}-${i}`,
         qty: q,
         amount: Math.round(q * l.rate * 100) / 100,
+        sacCode: g.sacCode, gstRate: g.gstRate, rcm: g.rcm, itc: g.itc, taxTreatment: g.taxTreatment,
       };
     });
     setChargeLines(rows);
@@ -233,6 +238,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       rate: preset.defaultSell,
       amount: Math.round(qty * preset.defaultSell * 100) / 100,
       paymentTerm: 'Prepaid',
+      ...(() => { const g = gstForCharge(`${preset.code} ${preset.description}`); return { sacCode: g.sacCode, gstRate: g.gstRate, rcm: g.rcm, itc: g.itc, taxTreatment: g.taxTreatment }; })(),
     };
     setChargeLines(prev => [...prev, newLine]);
   };
@@ -242,6 +248,11 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
       prev.map(line => {
         if (line.id !== id) return line;
         const merged = { ...line, ...patch };
+        // D4: re-resolve GST treatment when the charge code/description changes
+        if (patch.code !== undefined || patch.description !== undefined) {
+          const g = gstForCharge(`${merged.code} ${merged.description}`);
+          merged.sacCode = g.sacCode; merged.gstRate = g.gstRate; merged.rcm = g.rcm; merged.itc = g.itc; merged.taxTreatment = g.taxTreatment;
+        }
         return {
           ...merged,
           amount: Math.round((Number(merged.qty) || 0) * (Number(merged.rate) || 0) * 100) / 100,

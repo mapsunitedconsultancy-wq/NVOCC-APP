@@ -15,7 +15,7 @@ import {
   computeGstr1HsnSummary,
   computeGstr1DocSummary,
 } from '../../lib/gstCompliance';
-import { invoiceRateRows, posPortalText, exportInfoFor, exportSectionViolations } from '../../lib/gstr1Rows';
+import { invoiceRateRows, posPortalText, exportInfoFor, exportSectionViolations, invoiceReverseCharge } from '../../lib/gstr1Rows';
 import { normalizeCreditNotes } from '../../lib/creditNotes';
 import { formatSystemTimestamp, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { getNow } from '../../lib/time';
@@ -193,6 +193,7 @@ export const ReportsPage: React.FC = () => {
         invDt: govDate(inv.invoiceDate),
         val: Number((inv.grandTotal || 0).toFixed(2)),
         pos: cls.posCode,
+        rchrg: invoiceReverseCharge(inv),
         rate: rr.rate,
         taxable: rr.taxable,
         cgst: rr.cgst,

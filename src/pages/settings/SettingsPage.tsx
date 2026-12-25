@@ -1543,6 +1543,23 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Fix 10 D4: GST defaults are DRAFT until a CA confirms them (R-m). Super Admin approves to remove the mark. */}
+          {!(firmDetails as any).gstDefaultsApproved ? (
+            <div data-gst-draft className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px] p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span>DRAFT — these GST / SAC defaults are starting points. Confirm with your CA. Reference: ocean freight SAC 996521 commonly 5%; agency / local charges usually 18%; multimodal 5% without ITC or 18% with ITC (from 22-Sep-2025).</span>
+              {isSuperAdmin && (
+                <button data-gst-approve onClick={() => updateFirmDetails({ gstDefaultsApproved: true } as any)} className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold shrink-0">Approve GST defaults</button>
+              )}
+            </div>
+          ) : (
+            <div data-gst-approved className="rounded-lg border border-emerald-800 bg-emerald-950/30 text-emerald-300 text-[11px] p-2 flex items-center justify-between gap-2">
+              <span>GST defaults approved by your firm.</span>
+              {isSuperAdmin && (
+                <button onClick={() => updateFirmDetails({ gstDefaultsApproved: false } as any)} className="px-2 py-0.5 rounded border border-emerald-700 text-emerald-300 text-[10px] shrink-0">Revert to DRAFT</button>
+              )}
+            </div>
+          )}
+
           <form
             onSubmit={e => {
               e.preventDefault();
@@ -1630,6 +1647,9 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5 text-right">Default Rate</th>
                   <th className="p-2.5 text-right">Domestic GST</th>
                   <th className="p-2.5 text-right">Export LUT GST</th>
+                  <th className="p-2.5">RCM</th>
+                  <th className="p-2.5">ITC</th>
+                  <th className="p-2.5">Treatment</th>
                   <th className="p-2.5">Default basis</th>
                 </tr>
               </thead>
@@ -1661,6 +1681,43 @@ export const SettingsPage: React.FC = () => {
                       >
                         <option value={0}>0% (LUT Exempt)</option>
                         <option value={18}>{cm.gstRate}% (Taxable)</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 10 D4: reverse charge (tax paid by recipient) */}
+                      <select
+                        value={cm.rcm ? 'Y' : 'N'}
+                        data-cm-rcm={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { rcm: e.target.value === 'Y' })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="N">No</option>
+                        <option value="Y">Yes</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 10 D4: input tax credit option */}
+                      <select
+                        value={cm.itc || 'with'}
+                        data-cm-itc={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { itc: e.target.value as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="with">With ITC</option>
+                        <option value="without">Without ITC</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 10 D4: taxable / exempt / zero-rated */}
+                      <select
+                        value={cm.taxTreatment || 'taxable'}
+                        data-cm-treatment={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { taxTreatment: e.target.value as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="taxable">Taxable</option>
+                        <option value="exempt">Exempt</option>
+                        <option value="zero_rated">Zero-rated</option>
                       </select>
                     </td>
                     <td className="p-2.5">

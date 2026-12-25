@@ -626,6 +626,10 @@ export interface ChargeMasterItem {
   exportZeroRatedUnderLut: boolean;
   /** Fix 9 C17: optional default basis for this charge (a new line with this code starts on it) */
   defaultBasis?: import('../lib/chargeBasis').ChargeBasis;
+  // Fix 10 D4: per-charge GST treatment. All optional with safe defaults so old charges load (taxable at gstRate, ITC with, no RCM).
+  rcm?: boolean;                                  // reverse charge — tax paid by the recipient
+  itc?: 'with' | 'without';                       // input tax credit option (e.g. multimodal 5% without / 18% with)
+  taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
 }
 
 export interface InvoiceLineItem {
@@ -642,6 +646,11 @@ export interface InvoiceLineItem {
   gstAmount: number;
   totalAmount: number;
   overrideReason?: string;
+  // Fix 10 D4: GST treatment carried from the Charge Master line (optional; old lines default to taxable, ITC with, no RCM).
+  sacCode?: string;
+  rcm?: boolean;
+  itc?: 'with' | 'without';
+  taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
 }
 
 export interface Invoice {
