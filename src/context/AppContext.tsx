@@ -2893,7 +2893,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const diff = formatAuditDiff(existing as any, updates as any);
-    setShipments(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
+    // B12: a stage change posts a timeline event on the job itself (with the real date), so the Timeline tab shows
+    // the full lifecycle, not only the booking. The carrier shown is re-resolved from the job/MBL at display time.
+    const statusChanged = updates.status !== undefined && existing && updates.status !== existing.status;
+    const stageCategory: TimelineEvent['category'] = (() => {
+      const st = String(updates.status || '');
+      if (st === 'delivered') return 'delivery';
+      if (['on_vessel', 'sailed', 'loaded', 'transhipment', 'discharged'].includes(st)) return 'vessel';
+      if (st === 'customs_cleared' || st === 'customs') return 'customs';
+      return 'port';
+    })();
+    const stageEvent: TimelineEvent | null = statusChanged
+      ? {
+          id: `ev-${Date.now()}`,
+          timestamp: formatSystemTimestamp(),
+          title: String(updates.statusLabel || updates.status),
+          location: existing?.podName || existing?.polName || '',
+          description: `Stage updated to ${String(updates.statusLabel || updates.status)}`,
+          category: stageCategory,
+          source: 'MANUAL',
+          user: currentUser?.name || '',
+        }
+      : null;
+    setShipments(prev => prev.map(s => s.id === id
+      ? { ...s, ...updates, events: stageEvent ? [stageEvent, ...(s.events || [])] : (updates.events || s.events) }
+      : s));
     addAuditLog('Updated Shipment', 'Shipments', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', `Shipment ${id} Updated`, 'Changes saved successfully.');
   };

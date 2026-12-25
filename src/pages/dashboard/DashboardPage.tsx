@@ -39,7 +39,7 @@ import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import { buildPortfolioPulse, bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, isBehindVoyageJob, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName } from '../../lib/trackingMilestones';
@@ -314,8 +314,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       .filter(item => item.daysLeft <= 14),
   ].sort((a, b) => a.daysLeft - b.daysLeft);
 
-  // Round 11c fix 2 (Part 1.7): "pre-sail on a departed voyage" is an export concept; imports are not flagged here.
-  const behindVoyageJobs = activeShipmentsList.filter(s => s.jobType !== 'Import' && getVoyageDateFlags(s, sailings).behindVoyage);
+  // B14: one shared predicate (isBehindVoyageJob) for "pre-sail on a departed voyage" — Dashboard and Intelligence agree.
+  const behindVoyageJobs = activeShipmentsList.filter(s => isBehindVoyageJob(s, sailings));
   const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).arrivalNotUpdated);
   const pendingLeoShipments = activeShipmentsList.filter(
     s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate

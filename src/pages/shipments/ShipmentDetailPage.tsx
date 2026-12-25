@@ -10,7 +10,7 @@ import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
-import { statusPillLabel } from '../../lib/trackingMilestones';
+import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
@@ -1509,7 +1509,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
                   <span className="text-[10px] font-mono text-[#A8A299]">{ev.timestamp}</span>
                 </div>
-                <p className="text-zinc-300 text-xs mt-0.5">{ev.description}</p>
+                <p className="text-zinc-300 text-xs mt-0.5">{timelineEventText(ev, carrierOf(shipment))}</p>
                 <div className="flex items-center gap-3 text-[10px] text-[#6E6A64] mt-1 font-mono">
                   <span>Location: {ev.location}</span>
                   <span>•</span>
