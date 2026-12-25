@@ -45,6 +45,7 @@ import { consigneeAddressFor, enrichArrivalNotice, findNoticeJob, firmAddressLin
 import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
 import { annexureTotals, dgLine, mblContainerRows, mblParties, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
+import { effectiveLawJurisdiction } from '../../lib/blLawJurisdiction';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -1906,8 +1907,7 @@ export const PrintModal: React.FC = () => {
                           <div className="col-span-8 p-1.5 text-[6px] leading-[1.2] text-justify space-y-0.5 text-black">
                             <p>
                               <strong className="font-bold">Jurisdiction and Law Clause: </strong>
-                              {(firmDetails as any)?.lawJurisdiction ||
-                                `The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts at ${joinParts([firmDetails?.city, (firmDetails as any)?.state], ', ') || 'the carrier\'s registered office'}, India.`}
+                              {effectiveLawJurisdiction(firmDetails as any)}
                             </p>
                             <p>
                               <strong className="font-bold">Excess Value Description (Clause 6(4)): </strong>

@@ -19,6 +19,7 @@ import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
 import { BranchForm } from './BranchForm';
 import { usePermission } from '../../utils/usePermission';
+import { lawJurisdictionClause } from '../../lib/blLawJurisdiction';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
 import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesPrefix, type ExtraSeriesKind } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
@@ -128,7 +129,7 @@ export const SettingsPage: React.FC = () => {
   // X1: Charge Master add form state
   const [cCode, setCCode] = useState('');
   const [cName, setCName] = useState('');
-  const [cSac, setCSac] = useState('996719');
+  const [cSac, setCSac] = useState(''); // C9: Charge Master entry starts with empty SAC — no invented default
   const [cCcy, setCCcy] = useState<'USD' | 'INR'>('INR');
   const [cRate, setCRate] = useState(0);
   const [cDomGst, setCDomGst] = useState<0 | 5 | 12 | 18>(18);
@@ -326,9 +327,9 @@ export const SettingsPage: React.FC = () => {
   const [quoteValidityDays, setQuoteValidityDays] = useState<number>(Number((firmDetails as any).quoteValidityDays) || 14);
   const [defaultCreditDays, setDefaultCreditDays] = useState<number>(Number((firmDetails as any).defaultCreditDays) || 0);
   const [imdgAmendment, setImdgAmendment] = useState<string>((firmDetails as any).imdgAmendment || '42-24');
+  // C9: the clause follows the company's own state; a company can edit it. Prefill the derived clause when none is saved.
   const [lawJurisdiction, setLawJurisdiction] = useState<string>(
-    (firmDetails as any).lawJurisdiction ||
-    'The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts in Gujarat, India.'
+    (firmDetails as any).lawJurisdiction || lawJurisdictionClause(firmDetails as any)
   );
   const [firmErrors, setFirmErrors] = useState<Record<string, string>>({});
 
@@ -1506,7 +1507,7 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-1">SAC</label>
-              <input type="text" value={cSac} onChange={e => setCSac(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
+              <input type="text" value={cSac} onChange={e => setCSac(e.target.value)} placeholder="e.g. 996521" className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-1">CCY / Rate</label>

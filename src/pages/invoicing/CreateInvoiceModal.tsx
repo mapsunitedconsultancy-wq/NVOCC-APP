@@ -94,12 +94,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [invoiceType, setInvoiceType] = useState<Invoice['invoiceType']>('Tax Invoice');
   // B6: issuing needs Finance / Super Admin — show the save buttons disabled with the reason, never fail after the click.
   const issueBlockedReason = invoiceType === 'Credit Note' ? perm.why('creditNote.create') : perm.why('invoice.issue');
-  // Same function that hands out the number on save (one series per financial year; credit notes have their own series)
-  const previewNumber = peekNextDocNumber(invoiceType === 'Credit Note' ? 'CN' : 'INVOICE');
   const [copyLabel, setCopyLabel] = useState('ORIGINAL FOR RECIPIENT');
-  const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
-  const [gstOverrideError, setGstOverrideError] = useState<string | null>(null);
   const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
+  // C11: the series year follows the invoice date (same function that hands out the number on save; CNs have their own series)
+  const previewNumber = peekNextDocNumber(invoiceType === 'Credit Note' ? 'CN' : 'INVOICE', invoiceDate);
+  const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
+  const [numberTouched, setNumberTouched] = useState(false);
+  const [gstOverrideError, setGstOverrideError] = useState<string | null>(null);
   // Fix 9 D19: due date = invoice date + credit days (party, else company default, else 0) until the user types one
   const [creditDays, setCreditDays] = useState<number>(() => creditDaysFor(null, firmDetails as any));
   const [dueTouched, setDueTouched] = useState(false);
@@ -223,8 +224,14 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [irnNumber, setIrnNumber] = useState('');
   const [ackNumber, setAckNumber] = useState('');
 
+  // C11: keep the invoice number tracking the preview when the user hasn't typed their own (type / date changes update it).
+  useEffect(() => {
+    if (isOpen && !numberTouched) setInvoiceNumber(previewNumber);
+  }, [previewNumber, isOpen, numberTouched]);
+
   useEffect(() => {
     if (isOpen) {
+      setNumberTouched(false);
       setInvoiceNumber(previewNumber);
       setBankAccountName(firmDetails?.legalName || firmDetails?.tradeName || '');
       setBankAccountNumber(primaryBank?.accountNumber || '');
@@ -235,7 +242,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       setLutArn(firmDetails?.lutNumber || '');
       setConfirmDuplicate(false);
     }
-  }, [isOpen, previewNumber, firmDetails?.legalName, firmDetails?.tradeName, firmDetails?.lutNumber, primaryBank?.accountNumber]);
+    // C11: previewNumber is NOT a dependency here — a date change must not reset the bank/LUT fields; the number is synced by its own effect above.
+  }, [isOpen, firmDetails?.legalName, firmDetails?.tradeName, firmDetails?.lutNumber, primaryBank?.accountNumber]);
 
   const applyCustomerParty = (partyId: string, fromJob = false) => {
     setSelectedPartyId(partyId);
@@ -618,7 +626,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     const docAllocType = invoiceType === 'Credit Note' ? 'CN' : 'INVOICE';
     // New company with no numbering prefix yet: ask for it now (nothing is saved until it is set)
     if ((invoiceNumber === previewNumber || !invoiceNumber.trim()) && !ensureNumberingPrefix()) return;
-    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber(docAllocType) : invoiceNumber.trim() || allocateNextDocNumber(docAllocType);
+    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber(docAllocType, { docDate: invoiceDate }) : invoiceNumber.trim() || allocateNextDocNumber(docAllocType, { docDate: invoiceDate });
     const parsedTerms = termsText
       .split(/\r?\n/)
       .map(t => t.trim())
@@ -747,7 +755,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 type="text"
                 value={invoiceNumber}
                 placeholder="Assigned on save"
-                onChange={e => setInvoiceNumber(e.target.value)}
+                onChange={e => { setInvoiceNumber(e.target.value); setNumberTouched(true); }}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono font-bold text-[#E88B2A] focus:border-[#E88B2A] focus:outline-none"
               />
             </div>

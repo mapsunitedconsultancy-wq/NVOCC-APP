@@ -591,13 +591,13 @@ interface AppContextType {
 
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
-  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string; docDate?: string }) => string;
   /** Fix 9 (B4): SI / LR / trip / receipt number from the company series ('' when no prefix is set yet) */
   allocateSeriesNumber: (kind: 'SI' | 'LR' | 'TRIP' | 'RCPT') => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
   ensureNumberingPrefix: () => boolean;
   getCompanyPrefix: () => string;
-  peekNextDocNumber: (docType: 'INVOICE' | 'CN') => string;
+  peekNextDocNumber: (docType: 'INVOICE' | 'CN', docDate?: string) => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
   sailings: Sailing[];
@@ -5563,18 +5563,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Next free number in the series (numbers already used - even by cancelled invoices - are never handed out again)
-  const peekSeq = (isCn: boolean, prefixOverride?: string): number =>
+  // C11: the financial year follows the document date when given, so a backdated invoice lands in that year's series.
+  const peekSeq = (isCn: boolean, prefixOverride?: string, fy: string = getCurrentFinancialYear()): number =>
     nextSeriesSeq(
       invoices.map(i => i.invoiceNumber),
       prefixOverride ?? numberingConfig.invoicePrefix,
-      getCurrentFinancialYear(),
+      fy,
       isCn,
       isCn ? numberingConfig.cnNextSeq : numberingConfig.invoiceNextSeq,
       isCn ? numberingConfig.cnSeqFy : numberingConfig.invoiceSeqFy
     );
 
-  const peekNextDocNumber = (docType: 'INVOICE' | 'CN'): string =>
-    NEW_TENANT && !effectiveNumberingConfig().invoicePrefix.trim() ? '' : buildSeriesNumber(numberingConfig.invoicePrefix, getCurrentFinancialYear(), peekSeq(docType === 'CN'), docType === 'CN');
+  const peekNextDocNumber = (docType: 'INVOICE' | 'CN', docDate?: string): string => {
+    const fy = getCurrentFinancialYear(docDate);
+    return NEW_TENANT && !effectiveNumberingConfig().invoicePrefix.trim() ? '' : buildSeriesNumber(numberingConfig.invoicePrefix, fy, peekSeq(docType === 'CN', undefined, fy), docType === 'CN');
+  };
 
   // Prefix the user has just typed when asked (state updates are not visible until the next render)
   const typedPrefixRef = useRef<string>('');
@@ -5657,8 +5660,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return res.number;
   };
 
-  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
-    const fy = getCurrentFinancialYear();
+  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string; docDate?: string }): string => {
+    // C11: an invoice / credit note takes the financial year of its own date, not always today's.
+    const fy = (docType === 'INVOICE' || docType === 'CN') && opts?.docDate ? getCurrentFinancialYear(opts.docDate) : getCurrentFinancialYear();
     const yr = String(new Date().getFullYear()).slice(-2);
     const cfg = effectiveNumberingConfig();
     if (docType === 'HBL') {
@@ -5679,7 +5683,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // I5: one series per financial year per tenant; credit notes have their own series. Same function as the preview.
       const isCn = docType === 'CN';
       const prefix = seriesPrefix(cfg.invoicePrefix);
-      const seq = peekSeq(isCn, prefix);
+      const seq = peekSeq(isCn, prefix, fy);
       setNumberingConfig(prev => (isCn
         ? { ...prev, cnNextSeq: seq + 1, cnSeqFy: fy }
         : { ...prev, invoiceNextSeq: seq + 1, invoiceSeqFy: fy }));

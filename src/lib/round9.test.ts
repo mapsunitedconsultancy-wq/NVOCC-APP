@@ -99,7 +99,9 @@ test('delivery order gates: waiver is Finance or Super Admin only and is logged'
   assert.match(src, /requestDoGateOverride\(/);
   assert.match(read('../context/AppContext.tsx'), /'DO_RELEASE_WAIVER'/);
   const page = read('../pages/delivery-orders/DeliveryOrderPage.tsx');
-  assert.match(page, /const isApprover = currentUser\.role === 'super_admin' \|\| currentUser\.role === 'finance';/);
+  // Fix 10 B7: the DO-release waiver now goes through can('approval.decide') with the finance-fallback context,
+  // so Super Admin can decide only when the company has no active Finance user.
+  assert.match(page, /const isApprover = can\(currentUser, 'approval\.decide', doApproverCtx\);/);
   assert.match(read('../lib/approvalRules.ts'), /Finance or Super Admin/);
 });
 

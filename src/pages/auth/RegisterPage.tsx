@@ -128,7 +128,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
   const [pan, setPan] = useState('');
   const [iec, setIec] = useState('');
   const [cin, setCin] = useState('');
-  const [primaryPort, setPrimaryPort] = useState('INMUN1');
+  const [primaryPort, setPrimaryPort] = useState(''); // C9: no INMUN1 default — the company picks its own base
   const [registeredAddress, setRegisteredAddress] = useState('');
   const [city, setCity] = useState('');
   const [state, setState] = useState('');
@@ -1118,7 +1118,8 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       onChange={e => setPrimaryPort(e.target.value)}
                       className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl px-3 py-2 text-xs text-[#F4EFE6] focus:outline-hidden"
                     >
-                      <option value="INMUN1">Mundra Port (INMUN1) - Gujarat</option>
+                      <option value="">Select your main port…</option>
+                      <option value="INMUN">Mundra Port (INMUN) - Gujarat</option>
                       <option value="INIXY">Kandla / Deendayal Port (INIXY)</option>
                       <option value="INNSA">Nhava Sheva / JNPA (INNSA) - Mumbai</option>
                       <option value="INMAA">Chennai Port (INMAA) - Tamil Nadu</option>

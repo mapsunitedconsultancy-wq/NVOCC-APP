@@ -40,7 +40,7 @@ const fromCha = exportInfoFor(inv, [job], cha, []);
 check('CHA shipping bill wins over the job field', fromCha.sbNo === '7654321' && fromCha.sbDate === '2026-12-10');
 const fromJob = exportInfoFor(inv, [job], [], []);
 check('job shipping bill is used when no CHA record', fromJob.sbNo === '1111111');
-const none = exportInfoFor(inv, [{ id: 'J1', polCode: 'INMUN' }], [], []);
+const none = exportInfoFor(inv, [{ id: 'J1', polCode: 'INMUN' } as any], [], []);
 check('no bill → empty, nothing invented', none.sbNo === '');
 
 console.log('B27 — branches can be edited and deactivated (synced record)');
