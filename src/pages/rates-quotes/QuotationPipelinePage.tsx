@@ -27,6 +27,7 @@ import {
 import { daysBetween, getToday } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { quoteSigner } from '../../lib/quoteSigner';
+import { exportSailingOptions } from '../../lib/sailingKind';
 import {
   computeChargeFinancials,
   DEFAULT_FX_RATES,
@@ -1168,7 +1169,7 @@ export const QuotationPipelinePage: React.FC = () => {
             {showRateBuilder && (
               <QuoteRateBuilder
                 quote={detailQuote}
-                sailings={sailings}
+                sailings={exportSailingOptions(sailings, shipments)}
                 users={users}
                 currentUser={currentUser}
                 firmDetails={firmDetails}

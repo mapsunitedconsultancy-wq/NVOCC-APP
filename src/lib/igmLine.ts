@@ -273,3 +273,21 @@ export function igmInboundState(etaIso: string, today: Date, arrived: boolean, d
   if (d && d.getTime() < new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime() && !arrived) return 'eta-passed';
   return 'hidden';
 }
+
+/**
+ * B16: group IGM filings so each vessel/voyage is ONE row with its filings (and their jobs) under it — a vessel that
+ * had two line-IGM filings (e.g. "BUDAPEST EXPRESS 049E") is no longer listed twice. Grouping key is the cleaned
+ * vessel + voyage, case/space-insensitive; order follows first appearance so the existing sort is preserved.
+ */
+export function groupIgmByVessel<T>(records: T[], keyOf: (r: T) => string): Array<{ key: string; label: string; records: T[] }> {
+  const order: string[] = [];
+  const groups = new Map<string, { key: string; label: string; records: T[] }>();
+  for (const r of records || []) {
+    const label = String(keyOf(r) || '').trim();
+    const key = label.toLowerCase().replace(/\s+/g, ' ').replace(/[^a-z0-9]/g, '');
+    const gkey = key || `__${order.length}`;
+    if (!groups.has(gkey)) { groups.set(gkey, { key: gkey, label: label || '—', records: [] }); order.push(gkey); }
+    groups.get(gkey)!.records.push(r);
+  }
+  return order.map(k => groups.get(k)!);
+}

@@ -32,6 +32,19 @@ export const PORT_LOCODE_MAP: Record<string, string> = {
   yokohama: 'JPYOK',
 };
 
+/**
+ * B15: resolve a port's 5-letter UN/LOCODE from a saved code (if already a clean LOCODE) or, failing that, from the
+ * port name via PORT_LOCODE_MAP. Returns '' when neither is known — the caller must not invent one (R-c).
+ */
+export function resolvePortLocode(name?: string, code?: string): string {
+  const c = (code || '').replace(/[^A-Za-z]/g, '').toUpperCase();
+  if (/^[A-Z]{5}$/.test(c)) return c;
+  const lower = (name || '').trim().toLowerCase();
+  if (!lower) return '';
+  const matched = Object.entries(PORT_LOCODE_MAP).find(([key]) => lower.includes(key));
+  return matched ? matched[1] : '';
+}
+
 export function sanitizePortText(raw?: string): string {
   let clean = (raw || '').trim();
   if (!clean) return '';

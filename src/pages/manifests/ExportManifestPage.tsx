@@ -5,6 +5,7 @@ import { EgmFiling, EgmConsignmentDetail } from '../../egm-filing/types';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { egmTotals, egmVgmCoverage, egmCompleteness, resolveEgmLines } from '../../egm-filing/utils/egmLines';
 import { egmAuditEntries } from '../../lib/egmAudit';
+import { exportSailingOptions } from '../../lib/sailingKind';
 
 /**
  * Round 11b: wires the EGM module to the print modal. Every manifest line is
@@ -34,6 +35,8 @@ export const ExportManifestPage: React.FC = () => {
   } = useApp();
 
   const lineSource = { hbls, shipments, vgmDeclarations, chaJobs };
+  // B15: the EGM picker offers only export voyages from the company's load ports (no import / POL-missing sailings).
+  const exportSailings = exportSailingOptions(sailings, shipments);
   // G6: the Sailing Hub opens this desk with "voyage:<sailing id>"
   const focusSailing = viewParam?.startsWith('voyage:') ? sailings.find(sl => sl.id === viewParam.slice('voyage:'.length)) : undefined;
 
@@ -83,7 +86,7 @@ export const ExportManifestPage: React.FC = () => {
       <EgmFilingModule
         initialFilings={egmFilings}
         initialConsignments={isNewTenantWorkspace() ? {} : undefined}
-        sailings={sailings}
+        sailings={exportSailings}
         lineSource={lineSource}
         focusVoyage={focusSailing ? { vesselName: focusSailing.vesselName, voyageNo: focusSailing.voyageNo } : undefined}
         currentUser={currentUser ? { name: currentUser.name, title: currentUser.role } : undefined}

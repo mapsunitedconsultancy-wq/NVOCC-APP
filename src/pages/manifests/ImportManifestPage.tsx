@@ -7,7 +7,7 @@ import { FilePreview } from '../../components/common/FilePreview';
 import type { FileRef } from '../../lib/fileStore';
 import { parseCsvRows } from '../../lib/fileText';
 import { groupIgmFileLines, igmLinesFromRows, type IgmFileLine } from '../../lib/igmFile';
-import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
+import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, groupIgmByVessel, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
 import { buildIgmPrintModel, igmCsvRows } from '../../lib/manifestPrintModels';
 import { realArrivalDate } from '../../lib/trackingMilestones';
 import { useApp } from '../../context/AppContext';
@@ -134,6 +134,9 @@ export const ImportManifestPage: React.FC = () => {
     if (!onlyNext30Days) return true;
     return inboundStateOf(r) !== 'hidden';
   });
+
+  // B16: one row per vessel/voyage, its filings (and their jobs) under it — a vessel is never listed twice.
+  const vesselGroups = groupIgmByVessel(filteredRecords, r => cleanIgmRecordText(r).vesselVoyage);
 
   // Dynamic KPIs derived directly from consignments vs MBL/HBL/AN master
   const avgMatchPct = enrichedRecords.length > 0
@@ -1322,9 +1325,19 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
                     </tr>
                   )}
-                  {filteredRecords.map(record => (
+                  {vesselGroups.map(group => (
+                    <React.Fragment key={group.key}>
+                    {group.records.length > 1 && (
+                      <tr className="bg-[#0A1628]/60" data-igm-vessel-group>
+                        <td colSpan={7} className="px-3.5 py-2 text-[11px] text-[#A8A299]">
+                          <span className="font-bold text-[#F4EFE6] font-mono">{group.label}</span>
+                          <span className="ml-2">· {group.records.length} line-IGM filings on this vessel</span>
+                        </td>
+                      </tr>
+                    )}
+                    {group.records.map(record => (
                     <tr key={record.id} className="hover:bg-[#16263F]/50 transition-colors">
-                      <td className="p-3.5">
+                      <td className={`p-3.5${group.records.length > 1 ? ' pl-6' : ''}`}>
                         <span className="font-bold text-[#F4EFE6] font-mono block">
                           {cleanIgmRecordText(record).vesselVoyage}
                         </span>
@@ -1377,6 +1390,8 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                         </button>
                       </td>
                     </tr>
+                    ))}
+                    </React.Fragment>
                   ))}
                 </tbody>
               </table>

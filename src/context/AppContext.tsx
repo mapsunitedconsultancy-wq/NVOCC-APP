@@ -46,6 +46,7 @@ import {
   DEFAULT_ARRIVAL_NOTICE_CLAUSES
 } from '../data/phase3MockData';
 import { generateIndustryHblNumber } from '../utils/equipmentMaster';
+import { resolvePortLocode } from '../utils/portUtils';
 import {
   getCurrentFinancialYear,
   formatSystemTimestamp,
@@ -4306,8 +4307,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const linkedShip = shipments.find(s => s.id === shipId);
     const finalPod = overrides?.pod ?? si.parsedData.pod ?? linkedShip?.podName ?? '';
     const finalPol = overrides?.pol ?? si.parsedData.pol ?? linkedShip?.polName ?? '';
-    const podCode = (linkedShip?.podCode || finalPod || 'AEJEA').replace(/[^A-Z]/gi, '').slice(0, 3).toUpperCase() || 'JEA';
-    const polCode = linkedShip?.polCode || (finalPol.toUpperCase().includes('KANDLA') ? 'INIXY' : 'INMUN');
+    // B15: the HBL number carries the JOB's own 5-letter UN/LOCODEs (resolved from its code, else its port name);
+    // no invented INMUN / AEJEA default. generateIndustryHblNumber keeps a neutral last-resort only if both are unknown.
+    const podCode = resolvePortLocode(finalPod, linkedShip?.podCode);
+    const polCode = resolvePortLocode(finalPol, linkedShip?.polCode);
     if (!ensureNumberingPrefix()) return null;
     const hblNo = allocateNextDocNumber('HBL', { polCode, fpodCode: podCode });
 
