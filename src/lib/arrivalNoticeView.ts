@@ -344,7 +344,7 @@ export function findNoticeJob(notice: Rec, shipments: Rec[], hbls: Rec[]): Rec |
  */
 export function enrichArrivalNotice(
   notice: Rec,
-  ctx: { shipments: Rec[]; hbls: Rec[]; mbls: Rec[]; chargeMaster?: Array<{ code?: string; name?: string; gstRate?: number }>; ddTariffs?: CompanyDdTariff[] }
+  ctx: { shipments: Rec[]; hbls: Rec[]; mbls: Rec[]; chargeMaster?: Array<{ code?: string; name?: string; gstRate?: number }>; ddTariffs?: CompanyDdTariff[]; managedContainers?: Rec[] }
 ): Rec {
   const job = findNoticeJob(notice, ctx.shipments, ctx.hbls);
   const hbl = (ctx.hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === String(notice.hblNumber || '').toUpperCase());
@@ -354,7 +354,13 @@ export function enrichArrivalNotice(
 
   const eta = pick(notice.eta, job?.eta, mbl?.eta);
   const firstBoxSize = notice.sizeType || notice.containers?.[0]?.sizeType || hbl?.containers?.[0]?.containerType || job?.containers?.[0]?.equipmentType;
-  const freeDays = noticeImportFreeDays({ explicit: Number(notice.grantedFreeDays), job, hbl, mbl, sizeType: firstBoxSize, ddTariffs: ctx.ddTariffs });
+  // B17: resolve free days with the managed container's typed override too, exactly like Container Control.
+  const noticeBoxNo = String(notice.containers?.[0]?.containerNumber || job?.containers?.[0]?.containerNumber || '').replace(/\s+/g, '').toUpperCase();
+  const managed = (ctx.managedContainers || []).find(c =>
+    String(c.shipmentId || '') === String(job?.id || '') &&
+    (!noticeBoxNo || String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() === noticeBoxNo)
+  ) || undefined;
+  const freeDays = noticeImportFreeDays({ explicit: Number(notice.grantedFreeDays), job, hbl, mbl, sizeType: firstBoxSize, ddTariffs: ctx.ddTariffs, managed });
   const rawExp = String(notice.freeDaysExpiryDate || '').trim();
   const validExp = rawExp && !/on\s+arrival/i.test(rawExp) && parseManifestDate(rawExp) ? formatDocDate(parseManifestDate(rawExp)!) : '';
   // Fix 9 D6: a value saved on the notice stays; otherwise real arrival / discharge + free days (blank before arrival)

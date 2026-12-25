@@ -3293,11 +3293,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
   const closeDdInvoice = () => setDdInvoiceDraft(null);
 
-  const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string) => {
+  const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string, shipmentId?: string) => {
     const box = String(containerNumber || '').replace(/\s+/g, '').toUpperCase();
-    const upTo = ddBilledUpTo(nextInvoices as any[], box);
-    const ids = ddInvoicesFor(nextInvoices as any[], box).map(i => String(i.id));
-    setManagedContainers(prev => prev.map(c => (String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() === box ? { ...c, ddBilledUpTo: upTo, ddInvoiceIds: ids } : c)));
+    const sid = shipmentId ? String(shipmentId) : '';
+    // B8: billing info is stamped on the box occurrence for this job only, so a reused box on another job is untouched.
+    const upTo = ddBilledUpTo(nextInvoices as any[], box, sid);
+    const ids = ddInvoicesFor(nextInvoices as any[], box, sid).map(i => String(i.id));
+    setManagedContainers(prev => prev.map(c => {
+      if (String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() !== box) return c;
+      if (sid && String(c.shipmentId || '') !== sid) return c;
+      return { ...c, ddBilledUpTo: upTo, ddInvoiceIds: ids };
+    }));
   };
 
   const addInvoice = (invoice: Invoice) => {
@@ -3305,7 +3311,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 9 C15: a D&D invoice needs dd.createInvoice, and never bills a day that is already billed
     if (normalized.ddContainerNumber) {
       if (!requirePermission('dd.createInvoice', normalized.ddContainerNumber)) return;
-      const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber);
+      const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber, normalized.shipmentId);
       if (upTo && normalized.ddFrom && String(normalized.ddFrom).slice(0, 10) <= upTo) {
         const msg = `${normalized.ddContainerNumber} is already billed up to ${formatDateStandard(upTo)}. Open Create D&D invoice again for the days after that.`;
         showToast('error', 'D&D days already billed', msg);
@@ -3375,7 +3381,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const nextInvoices = [normalized, ...invoices];
     setInvoices(nextInvoices);
-    if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber);
+    if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber, normalized.shipmentId);
     addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${normalized.ddFrom} to ${normalized.ddTo})` : ''}`);
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
@@ -3414,9 +3420,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recordedBy: currentUser.name,
       recordedAt: new Date().toISOString(),
     };
-    const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name);
-    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
+    // B9: the correct post-payment open balance (TDS and credit notes netted out) drives the thank-you message.
     const newBal = invoiceMoney(withPayments(target as any, paymentsWithNew(target as any, payment), invoices as any), invoices as any).balance;
+    const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name, newBal);
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
     setCommunications(prev => [result.thankYouMessage, ...prev]);
     appendAuditItem({
       ...result.auditLog,
@@ -3470,7 +3477,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } : inv));
     setInvoices(afterCancel);
     // Fix 9 C15: a cancelled D&D invoice frees its days again
-    if (target.ddContainerNumber) syncDdBilling(afterCancel, target.ddContainerNumber);
+    if (target.ddContainerNumber) syncDdBilling(afterCancel, target.ddContainerNumber, target.shipmentId);
     addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Cancelled by ${currentUser.name} (${currentUser.role}). Reason: ${reason.trim()}`, target.status, 'Cancelled');
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };

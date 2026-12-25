@@ -1400,8 +1400,8 @@ export const PrintModal: React.FC = () => {
                 }`}
               >
             
-            {/* Background Watermark */}
-            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && (
+            {/* Background Watermark — B3: a statement of account carries no "ORIGINAL" watermark */}
+            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && type !== 'STATEMENT' && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
                 <span className="text-8xl font-black rotate-[-35deg] tracking-widest text-black uppercase text-center">
                   {getWatermarkText()}
@@ -3504,9 +3504,15 @@ export const PrintModal: React.FC = () => {
             {type === 'STATEMENT' && data?.kind === 'customer' && data.statement && ((st: any) => (
               <div data-doc="customer-statement">
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
-                  <div>
-                    <h1 className="font-bold text-base uppercase text-zinc-900">{firmDetails.legalName || firmDetails.tradeName}</h1>
-                    <p className="text-zinc-600 text-[10px]">{[firmDetails.registeredAddress, firmDetails.gstin ? `GSTIN ${firmDetails.gstin}` : ''].filter(Boolean).join(' · ')}</p>
+                  <div className="flex items-start gap-3">
+                    {/* B3: company logo on the statement header */}
+                    {effectiveLogoUrl && (
+                      <img src={effectiveLogoUrl} alt={firmDetails.tradeName || 'Company'} className="h-10 object-contain" crossOrigin="anonymous" />
+                    )}
+                    <div>
+                      <h1 className="font-bold text-base uppercase text-zinc-900">{firmDetails.legalName || firmDetails.tradeName}</h1>
+                      <p className="text-zinc-600 text-[10px]">{[firmDetails.registeredAddress, firmDetails.gstin ? `GSTIN ${firmDetails.gstin}` : ''].filter(Boolean).join(' · ')}</p>
+                    </div>
                   </div>
                   <div className="text-right">
                     <h2 className="text-lg font-serif font-black uppercase text-zinc-950">STATEMENT OF ACCOUNT</h2>
@@ -3516,7 +3522,7 @@ export const PrintModal: React.FC = () => {
                 </div>
                 <div className="bg-zinc-100 p-3 rounded mb-3 text-[11px]">
                   <strong>Customer:</strong> {st.party?.name || '—'}<br />
-                  <span className="text-zinc-600">Opening balance: ₹{Number(st.opening || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Closing balance: ₹{Number(st.closing || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span className="text-zinc-600">Opening balance: {formatINRFull(Number(st.opening || 0))} | Closing balance: {formatINRFull(Number(st.closing || 0))}</span>
                 </div>
                 <table className="w-full border border-zinc-300 text-[10px] text-left">
                   <thead className="bg-zinc-200 font-bold border-b border-zinc-300">
@@ -3531,16 +3537,17 @@ export const PrintModal: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 font-mono">
-                    <tr><td className="p-1.5 font-sans" colSpan={6}>Opening balance</td><td className="p-1.5 text-right font-bold">{Number(st.opening || 0).toFixed(2)}</td></tr>
+                    {/* B3: every money cell in the Indian format with ₹ (₹1,02,965.00), never a bare 102965.00 */}
+                    <tr><td className="p-1.5 font-sans" colSpan={6}>Opening balance</td><td className="p-1.5 text-right font-bold">{formatINRFull(Number(st.opening || 0))}</td></tr>
                     {(st.rows || []).map((r: any, i: number) => (
                       <tr key={i}>
                         <td className="p-1.5 font-sans">{r.date}</td>
                         <td className="p-1.5 font-sans">{r.kind}</td>
                         <td className="p-1.5">{r.ref}</td>
                         <td className="p-1.5 font-sans">{r.detail || '—'}</td>
-                        <td className="p-1.5 text-right text-rose-700">{r.debit ? Number(r.debit).toFixed(2) : '-'}</td>
-                        <td className="p-1.5 text-right text-emerald-700">{r.credit ? Number(r.credit).toFixed(2) : '-'}</td>
-                        <td className="p-1.5 text-right font-bold">{Number(r.balance).toFixed(2)}</td>
+                        <td className="p-1.5 text-right text-rose-700">{r.debit ? formatINRFull(Number(r.debit)) : '-'}</td>
+                        <td className="p-1.5 text-right text-emerald-700">{r.credit ? formatINRFull(Number(r.credit)) : '-'}</td>
+                        <td className="p-1.5 text-right font-bold">{formatINRFull(Number(r.balance))}</td>
                       </tr>
                     ))}
                     {(st.rows || []).length === 0 && (
@@ -3548,9 +3555,9 @@ export const PrintModal: React.FC = () => {
                     )}
                     <tr className="bg-zinc-100 font-bold">
                       <td className="p-1.5 font-sans" colSpan={4}>Closing balance</td>
-                      <td className="p-1.5 text-right">{Number(st.totalDebit || 0).toFixed(2)}</td>
-                      <td className="p-1.5 text-right">{Number(st.totalCredit || 0).toFixed(2)}</td>
-                      <td className="p-1.5 text-right">{Number(st.closing || 0).toFixed(2)}</td>
+                      <td className="p-1.5 text-right">{formatINRFull(Number(st.totalDebit || 0))}</td>
+                      <td className="p-1.5 text-right">{formatINRFull(Number(st.totalCredit || 0))}</td>
+                      <td className="p-1.5 text-right">{formatINRFull(Number(st.closing || 0))}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -3558,11 +3565,11 @@ export const PrintModal: React.FC = () => {
                   <thead className="bg-zinc-200 font-bold"><tr><th className="p-1.5">Ageing (open today)</th><th className="p-1.5 text-right">0-30 days</th><th className="p-1.5 text-right">31-60 days</th><th className="p-1.5 text-right">61-90 days</th><th className="p-1.5 text-right">90+ days</th><th className="p-1.5 text-right">Total open</th></tr></thead>
                   <tbody className="font-mono"><tr>
                     <td className="p-1.5 font-sans">Days past due date</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b0_30 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b31_60 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b61_90 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b90 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right font-bold">{Number(st.ageing?.total || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b0_30 || 0))}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b31_60 || 0))}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b61_90 || 0))}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b90 || 0))}</td>
+                    <td className="p-1.5 text-right font-bold">{formatINRFull(Number(st.ageing?.total || 0))}</td>
                   </tr></tbody>
                 </table>
                 <div className="mt-3 p-2 border border-zinc-300 rounded text-[10px]" data-statement-bank>
@@ -3572,6 +3579,18 @@ export const PrintModal: React.FC = () => {
                     : 'Bank details not set (Settings > Bank Accounts)'}
                 </div>
                 <p className="text-[9px] text-zinc-500 mt-2">Receipts include TDS deducted by you.</p>
+                {/* B3: signatory block (name, designation, signature + seal) for the company */}
+                <div className="mt-6 flex justify-end">
+                  <div className="text-right text-[10px]">
+                    <p className="font-semibold text-zinc-800">For {firmDetails.legalName || firmDetails.tradeName || '—'}</p>
+                    <div className="h-10 flex items-end justify-end gap-2">
+                      {effectiveSignatureUrl && <img src={effectiveSignatureUrl} alt="Authorised Signatory" className="h-9 object-contain" crossOrigin="anonymous" />}
+                      {effectiveSealUrl && <img src={effectiveSealUrl} alt="Company Seal" className="h-10 object-contain" crossOrigin="anonymous" />}
+                    </div>
+                    <p className="border-t border-zinc-400 pt-1 mt-1 font-semibold text-zinc-900">{(firmDetails as any).signatoryName || 'Authorised Signatory'}</p>
+                    {(firmDetails as any).signatoryDesignation && <p className="text-zinc-600">{(firmDetails as any).signatoryDesignation}</p>}
+                  </div>
+                </div>
               </div>
             ))(data.statement)}
 
