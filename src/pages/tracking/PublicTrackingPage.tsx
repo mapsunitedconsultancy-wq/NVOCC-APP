@@ -4,7 +4,7 @@ import { Ship, Search, Share2, Anchor, ArrowLeft, AlertCircle } from 'lucide-rea
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
 import { useJobTracking } from '../../lib/useJobTracking';
-import { jobCarrierName } from '../../lib/trackingMilestones';
+import { jobCarrierName, statusPillLabel } from '../../lib/trackingMilestones';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard } from '../../utils/systemClock';
@@ -138,7 +138,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
             <div>
               <div className="flex items-center gap-3">
                 <span className="font-mono text-xl font-bold text-[#E88B2A]">{shipment.id}</span>
-                <StatusPill status={derivedStatus} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />
+                <StatusPill status={derivedStatus} label={statusPillLabel(tracking)} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />
                 {tracking.inTransit && (
                   <span className="text-[11px] font-bold uppercase tracking-wider text-sky-300">In transit</span>
                 )}

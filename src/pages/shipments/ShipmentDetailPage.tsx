@@ -10,6 +10,7 @@ import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
+import { statusPillLabel } from '../../lib/trackingMilestones';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
@@ -28,7 +29,7 @@ import { noRateMessage } from '../../lib/exchangeRates';
 import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
-import { ddClockLabel, jobBoxClocks } from '../../lib/containerFleet';
+import { ddClockLabel, jobBoxClocks, cfsLocationForJob } from '../../lib/containerFleet';
 import { jobBoxView } from '../../lib/jobContainerView';
 import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
 import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
@@ -560,7 +561,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
               {shipment.id}
             </h1>
-            <StatusPill status={shownStatus?.status || shipment.status} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+            <StatusPill status={shownStatus?.status || shipment.status} label={shownStatus ? statusPillLabel(shownStatus) : undefined} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
             <span className="text-xs text-[#A8A299] hidden sm:inline">
               Ref: {shipment.referenceNo}
             </span>
@@ -1193,7 +1194,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <div className="mt-3 space-y-2">
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Designated CFS:</span>
-                  <span className="font-semibold text-[#F4EFE6]">{shipment.cfsName || shipment.polName || '—'}</span>
+                  {/* B13: the CFS is on the destination side (POD / place of delivery), never the overseas POL. */}
+                  <span className="font-semibold text-[#F4EFE6]">{shipment.cfsName || cfsLocationForJob(shipment) || '—'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Gate-In Timestamp:</span>
@@ -1318,7 +1320,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     return shipment.containers.map(c => {
                     const check = validateISO6346(c.containerNumber);
                     const fleetBox = rowOf(c.containerNumber);
-                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id);
+                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id, shipment.jobType === 'Import');
                     const rowDd = fleetBox ? fleetBox.dd : computeDnD(shipment.id, {
                       shipments,
                       managedContainers,

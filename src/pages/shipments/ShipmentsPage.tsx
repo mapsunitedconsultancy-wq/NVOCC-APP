@@ -584,7 +584,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         {s.id} • {s.shipperName || 'Shipper not set'}{s.podName ? ` → ${s.podName}` : ''}
                       </span>
                       <span className="text-[#A8A299]">
-                        {s.vesselName ? `Vessel: ${s.vesselName}` : 'Vessel not set'} · {getShipmentStatusBadge(trackingOf(s).status as ShipmentStatus).label}
+                        {s.vesselName ? `Vessel: ${s.vesselName}` : 'Vessel not set'} · {statusPillLabel(trackingOf(s)) || getShipmentStatusBadge(trackingOf(s).status as ShipmentStatus).label}
                       </span>
                     </div>
                     <div className="relative w-full bg-[#16263F] h-4 rounded-full overflow-hidden">
