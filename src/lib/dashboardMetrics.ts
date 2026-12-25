@@ -7,6 +7,7 @@ import type { Shipment, Invoice, VendorBill } from '../types';
 import { computeJobPnl, isActiveShipment } from './jobPnl';
 import { getToday, daysBetween, parseCutoffDateTime } from './time';
 import { parseStandardDate } from '../utils/systemClock';
+import { canonicalCarrierName } from './carrierLabel';
 
 const MONTH_SHORT = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
@@ -275,7 +276,8 @@ export function portThroughput(shipments: Shipment[]): PortThroughputRow[] {
     const row = map.get(code) || { portCode: code, port: `${s.podName || code} (${code})`, jobs: 0, teu: 0, carriers: [] };
     row.jobs += 1;
     row.teu += teuOf(s);
-    const c = (s.carrierName || '').trim();
+    // B19: one carrier name per entry — aliases ("Maersk" / "Maersk Line") count once (display only).
+    const c = canonicalCarrierName(s.carrierName || '');
     if (c && !row.carriers.includes(c)) row.carriers.push(c);
     map.set(code, row);
   }
@@ -334,7 +336,8 @@ export function tradeLanes(
     row.jobs += 1;
     row.teu += teuOf(s);
     row.jobIds.push(s.id);
-    const c = (s.carrierName || '').trim();
+    // B19: one carrier name per entry — aliases ("Maersk" / "Maersk Line") count once (display only).
+    const c = canonicalCarrierName(s.carrierName || '');
     if (c && !row.carriers.includes(c)) row.carriers.push(c);
     const etd = validDate(s.etd);
     if (etd && etd.getTime() >= t0 && etd.getTime() < row.etdT) { row.etdT = etd.getTime(); row.nextEtd = String(s.etd); }
