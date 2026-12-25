@@ -15,6 +15,7 @@ import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
+import { csnDueBadge } from '../../lib/csnPack';
 import {
   Ship,
   PackageCheck,
@@ -345,6 +346,12 @@ export const SailingHubPage: React.FC = () => {
                   <div>
                     <span className="text-[#A8A299] font-sans block">POD ETA</span>
                     <strong className="text-sky-400">{formatDateStandard(s.eta)}</strong>
+                    {/* D2: import CSN deadline (ETA − 72 h) */}
+                    {(() => {
+                      const badge = csnDueBadge(s.eta, isImportSailing(s, shipments as any[]), getSystemDate());
+                      if (!badge) return null;
+                      return <span className={`block font-sans font-semibold text-[9px] ${badge.state === 'overdue' ? 'text-rose-300' : badge.state === 'soon' ? 'text-amber-300' : 'text-[#A8A299]'}`} data-sailing-csn-due>{badge.text}</span>;
+                    })()}
                   </div>
                   <button
                     type="button"

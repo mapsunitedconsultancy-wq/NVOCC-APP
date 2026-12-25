@@ -27,6 +27,7 @@ import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { canIssueFinalHblMto } from '../../lib/mtoRegistration';
+import { CsnPanel } from '../../components/common/CsnPanel';
 import { hblContainerRows, parentMblNumber, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { partyWhatsAppNumber } from '../../lib/waNumber';
@@ -448,6 +449,18 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             )}
           </div>
         </div>
+
+        {/* D2: SCMTR / CSN pack fields, checks and the ETA-72h deadline */}
+        <CsnPanel
+          hbl={detailHbl}
+          job={shipments.find(s => s.id === detailHbl.shipmentId)}
+          mbl={mbls.find(m => (m.mblNumber || '').toUpperCase() === (detailHbl.mblNumber || '').toUpperCase())}
+          currentUser={currentUser}
+          onSave={csn => {
+            updateHBL(detailHbl.id, { csn });
+            addAuditLog('Updated CSN fields', 'HBL', detailHbl.hblNumber, `${currentUser.name} updated the SCMTR / CSN fields on ${detailHbl.hblNumber}.`);
+          }}
+        />
 
         {detailHbl.status === 'Cancelled' && (
           <div className="p-3 rounded-xl border-2 border-rose-700 bg-rose-950/40 text-rose-200 font-bold" data-hbl-cancelled>

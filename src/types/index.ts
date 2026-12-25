@@ -546,6 +546,20 @@ export interface HBL {
   cancelReason?: string;
   cancelledAt?: string;
   cancelledBy?: string;
+  // Fix 10 D2: SCMTR Cargo Summary Notification (CSN) fields typed back from ICEGATE 2.0. Optional; old HBLs load without.
+  csn?: HblCsn;
+}
+
+/** Fix 10 D2: the extra CSN fields not already on the HBL (consignee IEC/PAN, line code, the ack typed back, filing). */
+export interface HblCsn {
+  consigneeIec?: string;
+  consigneePan?: string;
+  mblDate?: string;
+  lineCode?: string;        // NVOCC / line code used in the CSN
+  finalDestination?: string;
+  pcin?: string;            // PCIN / acknowledgement number returned by ICEGATE 2.0
+  filedDate?: string;
+  amendments?: { date: string; note: string }[];
 }
 
 export interface MBL {

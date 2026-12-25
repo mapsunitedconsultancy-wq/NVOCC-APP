@@ -36,7 +36,8 @@ import { FilePreview } from '../../components/common/FilePreview';
 import { legacyFileRef } from '../../lib/fileStore';
 import { RecordMblModal } from './RecordMblModal';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
-import { formatSystemTimestamp, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { formatSystemTimestamp, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
+import { buildCsnPackCsv, buildCsnPackJson } from '../../lib/csnPack';
 import { getNow } from '../../lib/time';
 import { reconcileMblRecord } from '../../lib/iso6346';
 import { buildCsv } from '../../lib/csvCell';
@@ -192,6 +193,22 @@ export const MblPage: React.FC = () => {
     showToast('success', 'Carrier Manifest Exported', 'Downloaded full MBL ocean manifest in CSV format.');
   };
 
+  // D2: CSN pack (per vessel/voyage) — CSV for Excel or JSON, built from this voyage's HBLs. No ICEGATE call (R-f).
+  const downloadCsnPack = (mbl: MBL, voyageHbls: typeof hbls, kind: 'csv' | 'json') => {
+    const safe = (mbl.vesselVoyage || mbl.mblNumber || 'voyage').replace(/[^A-Za-z0-9_-]/g, '_');
+    const content = kind === 'csv'
+      ? buildCsnPackCsv(voyageHbls)
+      : buildCsnPackJson(voyageHbls, mbls, { vesselVoyage: mbl.vesselVoyage, filedBy: currentUser.name, generatedAt: formatSystemTimestamp(getSystemDate()) });
+    const blob = new Blob([content], { type: kind === 'csv' ? 'text/csv;charset=utf-8;' : 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `CSN_Pack_${safe}_${getSystemDateISO()}.${kind}`;
+    a.click();
+    addAuditLog('Exported CSN pack', 'MBL', mbl.mblNumber, `${currentUser.name} exported the CSN pack (${kind.toUpperCase()}) for ${mbl.vesselVoyage || mbl.mblNumber} (${voyageHbls.length} HBL(s)).`);
+    showToast('success', 'CSN Pack Ready', `CSN pack for ${voyageHbls.length} HBL(s) downloaded as ${kind.toUpperCase()}. DRAFT — confirm with your customs broker before filing.`);
+  };
+
   return (
     <div className="space-y-4 text-xs">
       {viewParam && !viewParam.startsWith('filter:') ? (
@@ -261,6 +278,27 @@ export const MblPage: React.FC = () => {
                   >
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                     Audit HBLs
+                  </button>
+                  {/* D2: CSN pack for this voyage (Excel-openable CSV + JSON). No ICEGATE call (R-f). */}
+                  <button
+                    data-csn-pack-csv
+                    onClick={() => downloadCsnPack(detailMbl, matchingHbls, 'csv')}
+                    disabled={matchingHbls.length === 0}
+                    title={matchingHbls.length === 0 ? 'No consolidated HBLs on this voyage yet' : 'Download the CSN pack as CSV (opens in Excel)'}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSN pack (Excel)
+                  </button>
+                  <button
+                    data-csn-pack-json
+                    onClick={() => downloadCsnPack(detailMbl, matchingHbls, 'json')}
+                    disabled={matchingHbls.length === 0}
+                    title={matchingHbls.length === 0 ? 'No consolidated HBLs on this voyage yet' : 'Download the CSN pack as JSON'}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSN pack (JSON)
                   </button>
                   <button
                     onClick={() => setEdiMbl(detailMbl)}

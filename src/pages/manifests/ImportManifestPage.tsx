@@ -13,6 +13,7 @@ import { realArrivalDate } from '../../lib/trackingMilestones';
 import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
+import { csnDueBadge } from '../../lib/csnPack';
 import { getCurrentFinancialYear, getSystemDate, parseStandardDate } from '../../utils/systemClock';
 import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
@@ -1352,6 +1353,12 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       <td className="p-3.5 font-mono">
                         <span className="font-bold text-sky-400">{etaTextOf(record) || 'Not known yet'}</span>
                         {inboundStateOf(record) === 'eta-passed' && <span className="text-[10px] text-amber-300 block font-sans" data-igm-eta-passed>{ETA_PASSED_LABEL}</span>}
+                        {/* D2: import CSN deadline (ETA − 72 h) */}
+                        {(() => {
+                          const badge = csnDueBadge(etaIsoOf(record), true, getToday());
+                          if (!badge) return null;
+                          return <span className={`text-[10px] block font-sans font-semibold ${badge.state === 'overdue' ? 'text-rose-300' : badge.state === 'soon' ? 'text-amber-300' : 'text-[#A8A299]'}`} data-igm-csn-due>{badge.text}</span>;
+                        })()}
                       </td>
 
                       <td className="p-3.5 font-mono">
