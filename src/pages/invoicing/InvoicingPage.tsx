@@ -18,6 +18,7 @@ import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules'
 import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
+import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel, openToCreditINR } from '../../lib/creditNotes';
 import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
@@ -26,9 +27,26 @@ interface InvoicingPageProps {
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster } = useApp();
+  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills } = useApp();
   const bankAccounts = firmDetails?.bankAccounts || [];
   const perm = usePermission();
+
+  // Fix 10 D3: Tally export date-range dialog
+  const [tallyOpen, setTallyOpen] = useState(false);
+  const [tallyFrom, setTallyFrom] = useState('');
+  const [tallyTo, setTallyTo] = useState('');
+  const downloadTally = (kind: 'vouchers' | 'masters') => {
+    const opts = { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined, ledgers: (firmDetails as any).tallyLedgers, companyName: firmDetails?.legalName };
+    const xml = kind === 'vouchers' ? buildTallyVouchersXml(invoices, vendorBills || [], opts) : buildTallyLedgerMastersXml(invoices, vendorBills || [], opts);
+    const blob = new Blob([xml], { type: 'application/xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Tally_${kind === 'vouchers' ? 'Vouchers' : 'Ledgers'}_${getSystemDateISO()}.xml`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('success', 'Tally file downloaded', `${kind === 'vouchers' ? 'Vouchers' : 'Ledger masters'} XML ready to import into TallyPrime (test in a sandbox first).`);
+  };
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -492,6 +510,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           >
             <Download className="w-3.5 h-3.5 text-[#E88B2A]" />
             Export GSTR-1 (CSV)
+          </button>
+          <button
+            data-tally-export
+            onClick={() => setTallyOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+            title="Download TallyPrime import XML (sales, purchase, receipts, payments)"
+          >
+            <Download className="w-3.5 h-3.5 text-[#E88B2A]" />
+            Export for Tally
           </button>
           <button
             onClick={onOpenNewInvoice}
@@ -1183,6 +1210,29 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           shipmentId={waReminderInvoice.shipmentId}
           docTitle={`Tax Invoice ${waReminderInvoice.invoiceNumber}`}
         />
+      )}
+
+      {/* Fix 10 D3: Export for Tally — date range + vouchers / ledger masters XML */}
+      {tallyOpen && (
+        <Modal isOpen={true} onClose={() => setTallyOpen(false)} title="Export for Tally" subtitle="TallyPrime import XML — sales, purchase, receipts, payments" maxWidth="md">
+          <div className="space-y-3 text-xs">
+            <div data-tally-modal-draft className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 p-2.5">{TALLY_DRAFT_NOTE}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[11px] text-[#A8A299]">From date
+                <input type="date" data-tally-from value={tallyFrom} onChange={e => setTallyFrom(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+              </label>
+              <label className="block text-[11px] text-[#A8A299]">To date
+                <input type="date" data-tally-to value={tallyTo} onChange={e => setTallyTo(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+              </label>
+            </div>
+            <p className="text-[11px] text-[#A8A299]">Sales total in range: <strong className="text-[#F4EFE6]">{formatINR(tallySalesTotal(invoices, { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined }))}</strong> — this must match your Invoicing total for the same dates.</p>
+            <p className="text-[10px] text-[#6E6A64]">Leave the dates blank to export everything. Set the ledger names in Settings &gt; Tally Ledgers.</p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button data-tally-dl-vouchers onClick={() => downloadTally('vouchers')} className="px-3 py-1.5 rounded bg-[#E88B2A] text-[#0A1628] font-bold">Download vouchers XML</button>
+              <button data-tally-dl-masters onClick={() => downloadTally('masters')} className="px-3 py-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Download ledger masters XML</button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

@@ -187,6 +187,8 @@ export const PERMISSION_ACTIONS = [
   'exchangeRate.edit',
   // Fix 10 D19: record a slot / co-loading purchase on a job (Operations, Finance or Super Admin)
   'slot.edit',
+  // Fix 10 D3: edit the Tally ledger mapping (Finance or Super Admin)
+  'tally.edit',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -216,6 +218,7 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'users.manage': 'Manage users and roles',
   'data.wipe': 'Wipe sample data',
   'exchangeRate.edit': 'Set exchange rates',
+  'tally.edit': 'Edit the Tally ledger mapping',
   'slot.edit': 'Record a slot / co-loading purchase',
 };
 
@@ -224,7 +227,7 @@ type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer'
 /** Default actions per fixed role (approval.decide is decided per request, see can()). */
 export const FIXED_ROLE_ACTIONS: Record<FixedRole, readonly PermissionAction[]> = {
   super_admin: PERMISSION_ACTIONS,
-  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit'],
+  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit'],
   operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide', 'slot.edit'],
   sales: [],
   customer: [],

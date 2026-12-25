@@ -70,6 +70,8 @@ export const FIRM_DETAILS = {
   // Fix 10 D4: when false (default) the Charge Master GST defaults (SAC, rate, RCM, ITC, treatment) carry a
   // "DRAFT — confirm with your CA" mark. Only Super Admin switches it on after a CA has confirmed them.
   gstDefaultsApproved: false,
+  // Fix 10 D3: Tally ledger-name mapping used by "Export for Tally". Blank entries fall back to sensible defaults.
+  tallyLedgers: {} as Partial<import('../lib/tallyExport').TallyLedgerMap>,
   bankAccounts: [] as BankAccount[]
 };
 
