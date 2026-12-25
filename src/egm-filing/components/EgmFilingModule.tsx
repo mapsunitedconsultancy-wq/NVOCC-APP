@@ -128,7 +128,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
               )}
             </div>
             <p className="text-xs text-[#A8A299]">
-              Export Manifest — CHA Handoff Pack &bull; 7-Day Post-Sailing Statutory Window (Sec 41; filed via licensed CHA)
+              Export Manifest — CHA Handoff Pack &bull; Reference copy (SCMTR: SDM filed on ICEGATE 2.0; filed via licensed CHA)
             </p>
           </div>
         </div>

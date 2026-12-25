@@ -14,6 +14,8 @@ export interface User {
   lastLogin: string;
   companySeal?: string;
   onboardingCompleted?: boolean;
+  // Fix 10 A12: a Customer login is tied to exactly one party; the portal scopes strictly by this id, never by name.
+  partyId?: string;
 }
 
 export type ShipmentStatus = 

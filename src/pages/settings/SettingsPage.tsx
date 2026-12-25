@@ -77,6 +77,9 @@ export const SettingsPage: React.FC = () => {
     rejectUserRequest,
     approvalRequests,
     wipeDemoSeedData,
+    parties,
+    customerPartyLinks,
+    setCustomerPartyLinks,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
@@ -1765,6 +1768,34 @@ export const SettingsPage: React.FC = () => {
                         {customRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                         {u.role.startsWith('custom_') && !customRoles.some(r => r.id === u.role) && <option value={u.role}>{roleDisplayName(u.role, customRoles)}</option>}
                       </select>
+                      {/* Fix 10 A12: a Customer login must be tied to exactly one party; the portal shows only that party's data. */}
+                      {u.role === 'customer' && (
+                        <div className="mt-1.5">
+                          <select
+                            value={(customerPartyLinks || {})[(u.email || '').toLowerCase()] || ''}
+                            disabled={!isSuperAdmin}
+                            onChange={e => {
+                              const key = (u.email || '').toLowerCase();
+                              const pid = e.target.value;
+                              setCustomerPartyLinks(prev => {
+                                const next = { ...prev };
+                                if (pid) next[key] = pid; else delete next[key];
+                                return next;
+                              });
+                            }}
+                            className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[10px] text-[#F4EFE6] w-full disabled:opacity-60"
+                            title="Which party this customer sees on the portal"
+                          >
+                            <option value="">— Link a party (required) —</option>
+                            {(parties || []).filter((p: any) => !p.deleted_at && String(p.name || '').trim()).map((p: any) => (
+                              <option key={p.id} value={p.id}>{p.name}</option>
+                            ))}
+                          </select>
+                          {!((customerPartyLinks || {})[(u.email || '').toLowerCase()]) && (
+                            <div className="text-[9px] text-amber-400 mt-0.5">No party linked — this login sees nothing on the portal.</div>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2.5 text-[#A8A299]">
                       {isSuperAdmin ? (

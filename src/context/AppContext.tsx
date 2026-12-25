@@ -403,6 +403,8 @@ interface AppContextType {
   setWaOptOuts: React.Dispatch<React.SetStateAction<string[]>>;
   quoteLaneTemplates: any[];
   setQuoteLaneTemplates: React.Dispatch<React.SetStateAction<any[]>>;
+  customerPartyLinks: Record<string, string>;
+  setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
@@ -2009,6 +2011,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { localStorage.setItem('maps_quote_lane_templates_v1', JSON.stringify(quoteLaneTemplates)); } catch { /* ignore */ }
   }, [quoteLaneTemplates]);
+
+  // Fix 10 A12: which party each Customer login (by lowercased email) may see on the portal. Synced company data.
+  const [customerPartyLinks, setCustomerPartyLinks] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('maps_customer_party_links_v1');
+      if (saved) { const p = JSON.parse(saved); if (p && typeof p === 'object') return p; }
+    } catch { /* ignore */ }
+    return {};
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_customer_party_links_v1', JSON.stringify(customerPartyLinks)); } catch { /* ignore */ }
+  }, [customerPartyLinks]);
 
   const [documents, setDocuments] = useState<DocumentItem[]>(() => {
     const local = localStorage.getItem('maps_docs');
@@ -5837,6 +5851,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 10 A3: collections that were only in the browser before
     consolidationBoxes, agentTransactions, egmFilings, arrivalNoticeClauses, srrs, carrierRates,
     oldQuotes: quotations, waOptOuts, quoteLaneTemplates,
+    // Fix 10 A12: Customer-login → party-id map
+    customerPartyLinks,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5881,6 +5897,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.quoteLaneTemplates)) setQuoteLaneTemplates(snap.quoteLaneTemplates!);
     if (Array.isArray(snap.arrivalNoticeClauses) && snap.arrivalNoticeClauses.length > 0) {
       setArrivalNoticeClauses(snap.arrivalNoticeClauses.map((x: any) => String(x)));
+    }
+    if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
+      setCustomerPartyLinks(snap.customerPartyLinks);
     }
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
@@ -6180,6 +6199,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     waOptOuts,
     quoteLaneTemplates,
     arrivalNoticeClauses,
+    customerPartyLinks,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6302,6 +6322,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setWaOptOuts,
         quoteLaneTemplates,
         setQuoteLaneTemplates,
+        customerPartyLinks,
+        setCustomerPartyLinks,
         documents,
         addDocument,
         removeDocument,

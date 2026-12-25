@@ -43,6 +43,8 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'oldQuotes', 'waOptOuts', 'quoteLaneTemplates',
   // Fix 10 D1: company exchange-rate table
   'exchangeRates',
+  // Fix 10 A12: Customer-login → party-id links (object, not a list)
+  'customerPartyLinks',
 ] as const;
 
 export type WorkspacePayload = Partial<Record<(typeof WORKSPACE_COLLECTION_KEYS)[number], any>>;

@@ -402,16 +402,8 @@ export async function setUserPassword(
         try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
       }
 
-      // Persist credentials locally so offline or fallback verification is exact
-      try {
-        const emailToSave = (additionalMetadata?.email || stagedReg?.email || '').toLowerCase();
-        if (emailToSave) {
-          const existingRaw = localStorage.getItem('maps_local_credentials');
-          const creds = existingRaw ? JSON.parse(existingRaw) : {};
-          creds[emailToSave] = { password, updatedAt: new Date().toISOString() };
-          localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
-        }
-      } catch {}
+      // Fix 10 A8: never write the plain-text password to the browser (no maps_local_credentials). Supabase Auth is
+      // the only password store; there is no offline password verification.
 
       return { success: true, data };
     } catch (err: any) {
@@ -419,15 +411,8 @@ export async function setUserPassword(
     }
   }
 
-  // Local/Offline Mode: Persist credentials locally
+  // Fix 10 A8: no local/offline credential store. Only the staged registration flag is kept (no password).
   try {
-    const emailToSave = (additionalMetadata?.email || stagedReg?.email || '').toLowerCase();
-    if (emailToSave) {
-      const existingRaw = localStorage.getItem('maps_local_credentials');
-      const creds = existingRaw ? JSON.parse(existingRaw) : {};
-      creds[emailToSave] = { password, updatedAt: new Date().toISOString() };
-      localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
-    }
     if (stagedReg) {
       stagedReg.passwordSet = true;
       try { sessionStorage.setItem('maps_staged_reg', JSON.stringify(stagedReg)); } catch {}
@@ -777,7 +762,7 @@ export async function syncUserToDatabase(
       return { success: false, error: userError.message };
     }
 
-    console.log('Successfully saved user into public.users:', savedUser);
+    // Fix 10 A8: do not print the saved user record (it held personal data) to the browser console.
     return { success: true, data: savedUser };
   } catch (err: any) {
     console.error('syncUserToDatabase exception:', err);
@@ -833,25 +818,10 @@ export async function loginWithEmailPassword(
     }
   }
 
-  // Local/Offline Mode Fallback:
-  // Strict credential check against local registered credentials or standard demo credentials
-  const storedCredsRaw = typeof window !== 'undefined' ? localStorage.getItem('maps_local_credentials') : null;
-  let userMatched = false;
-
-  if (storedCredsRaw) {
-    try {
-      const creds = JSON.parse(storedCredsRaw);
-      if (creds[email]) {
-        if (creds[email].password !== password) {
-          return { success: false, error: 'Invalid password. Please check your credentials.' };
-        }
-        userMatched = true;
-      }
-    } catch {}
-  }
-
-  // If not in local credentials, allow standard demo accounts only with matching password
-  if (!userMatched) {
+  // Fix 10 A8: offline mode (Supabase not configured — local dev / demo only) no longer verifies against a stored
+  // plain-text password. Only the built-in demo accounts work here, with their known demo passwords. There is no
+  // path that reads maps_local_credentials.
+  {
     const isDemoAccount =
       email === 'admin@mapsfreight.com' ||
       email === 'ops@mapsfreight.com' ||
@@ -1030,18 +1000,7 @@ export async function updatePasswordAfterReset(newPassword: string): Promise<Aut
     }
   }
 
-  // Local / offline fallback: persist updated password locally
-  try {
-    const rawUser = localStorage.getItem('maps_current_user');
-    const userEmail = rawUser ? JSON.parse(rawUser)?.email : 'ops@mapsfreight.com';
-    if (userEmail) {
-      const existingRaw = localStorage.getItem('maps_local_credentials');
-      const creds = existingRaw ? JSON.parse(existingRaw) : {};
-      creds[userEmail.toLowerCase()] = { password: newPassword, updatedAt: new Date().toISOString() };
-      localStorage.setItem('maps_local_credentials', JSON.stringify(creds));
-    }
-  } catch {}
-
+  // Fix 10 A8: a new password is never written to the browser. Supabase Auth stores it; offline mode cannot change it.
   return { success: true, data: { user: { email: 'user@mapsfreight.com' } } };
 }
 
@@ -1062,6 +1021,7 @@ export async function signOutUser(): Promise<AuthResult> {
     localStorage.removeItem('maps_current_user');
     localStorage.removeItem('maps_onboarding_completed');
     localStorage.removeItem('maps_demo_mode');
+    localStorage.removeItem('maps_local_credentials'); // Fix 10 A8: never keep a credential store
     sessionStorage.removeItem('maps_staged_reg');
   } catch {}
 

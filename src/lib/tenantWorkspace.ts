@@ -80,8 +80,8 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_wa_templates_v1', 'maps_wa_rules_v1',
   // Fix 9 D9: Cargo Manifest overrides per voyage
   'maps_cargo_manifests_v1',
-  // Fix 10 A3 / D1: lane templates and exchange rates now sync
-  'maps_quote_lane_templates_v1', 'maps_exchange_rates_v1',
+  // Fix 10 A3 / D1 / A12: lane templates, exchange rates and customer-party links now sync
+  'maps_quote_lane_templates_v1', 'maps_exchange_rates_v1', 'maps_customer_party_links_v1',
 ];
 
 /**
@@ -98,7 +98,7 @@ export const SUPABASE_BACKED_DATA_KEYS = [
   'maps_sales_quotations', 'maps_shipments', 'maps_shipping_instructions', 'maps_srrs', 'maps_trucking_trips',
   'maps_vendor_bills', 'maps_vgm_declarations', 'maps_wa_optouts', 'maps_branch_offices_v1', 'maps_wa_templates_v1',
   'maps_wa_rules_v1', 'maps_cargo_manifests_v1', 'maps_quote_lane_templates_v1', 'maps_exchange_rates_v1',
-  'maps_firm_details', 'maps_firm_identity',
+  'maps_customer_party_links_v1', 'maps_firm_details', 'maps_firm_identity',
 ];
 
 /** Stamp saved next to the workspace data: which company this browser data belongs to. */

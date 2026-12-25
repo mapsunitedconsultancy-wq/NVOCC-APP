@@ -1,4 +1,4 @@
-import { portalCustomerName, portalViewAsParties, recordMatchesParty, samePartyName, portalCargoText } from '../../lib/portalIdentity';
+import { portalCustomerName, portalViewAsParties, recordMatchesParty, recordMatchesPartyId, samePartyName, portalCargoText } from '../../lib/portalIdentity';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
@@ -21,7 +21,7 @@ import { useJobTracking } from '../../lib/useJobTracking';
 import { getNow } from '../../lib/time';
 
 export const CustomerPortalPage: React.FC = () => {
-  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber } = useApp();
+  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber, customerPartyLinks } = useApp();
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
@@ -38,9 +38,16 @@ export const CustomerPortalPage: React.FC = () => {
   const viewAsOptions = isSuperAdmin ? portalViewAsParties(parties as any[], shipments as any[]) : [];
   const readOnlyPreview = isSuperAdmin && Boolean(viewAsName);
   const customerName = readOnlyPreview ? viewAsName : ownName;
-  // Fix 9 (A4): a customer is matched to its own party EXACTLY (party id first, then the whole name, case and spaces ignored)
-  const customerParty = parties.find(p => !p.deleted_at && samePartyName(p.name, customerName));
+  // Fix 10 A12: a real Customer login is tied to a party id (set in Settings > Users). Its records are scoped by
+  // that id ONLY. A Super Admin preview ("view as") still resolves the chosen party by its exact name.
+  const linkedPartyId = String((customerPartyLinks || {})[String(currentUser?.email || '').toLowerCase()] || currentUser?.partyId || '').trim();
+  const customerPartyId = !isSuperAdmin ? linkedPartyId : '';
+  const customerParty = customerPartyId
+    ? parties.find(p => !p.deleted_at && p.id === customerPartyId)
+    : parties.find(p => !p.deleted_at && samePartyName(p.name, customerName));
   const portalParty = { id: customerParty?.id, name: customerParty?.name || customerName };
+  // When the Customer login has a party id, match strictly by that id (never by name).
+  const matchByIdOnly = Boolean(customerPartyId && customerParty);
   // the company's own profile line (address and GSTIN) when the portal is the company's own and the party has no details
   const profileName = String(firmDetails?.tradeName || firmDetails?.legalName || '').trim();
   const companyProfileLine = profileName && !readOnlyPreview
@@ -49,10 +56,14 @@ export const CustomerPortalPage: React.FC = () => {
   const isAdminCompanyOverview = isSuperAdmin && !viewAsName;
   const customerShipments = isAdminCompanyOverview
     ? shipments.filter(s => !(s as any).deleted_at)
-    : shipments.filter(s => !(s as any).deleted_at && recordMatchesParty([s.shipperId, s.consigneeId], [s.shipperName, s.consigneeName], portalParty));
+    : shipments.filter(s => !(s as any).deleted_at && (matchByIdOnly
+        ? recordMatchesPartyId([s.shipperId, s.consigneeId], customerPartyId)
+        : recordMatchesParty([s.shipperId, s.consigneeId], [s.shipperName, s.consigneeName], portalParty)));
   const customerInvoices = isAdminCompanyOverview
     ? invoices
-    : invoices.filter(i => recordMatchesParty([i.billToPartyId], [i.billToPartyName], portalParty));
+    : invoices.filter(i => matchByIdOnly
+        ? recordMatchesPartyId([i.billToPartyId], customerPartyId)
+        : recordMatchesParty([i.billToPartyId], [i.billToPartyName], portalParty));
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
   const customerDocuments = documents.filter(d => !d.deleted && d.shipmentId && customerShipmentIds.has(d.shipmentId));
 

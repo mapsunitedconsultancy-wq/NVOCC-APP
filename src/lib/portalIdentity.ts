@@ -56,6 +56,16 @@ export function recordMatchesParty(
   return names.some(n => samePartyName(n, party?.name));
 }
 
+/**
+ * Fix 10 A12: a Customer login is tied to a party id. Its records are scoped by that id ALONE — never by name — so
+ * a lookalike name can never widen what the customer sees. (The server-side scope is D12.)
+ */
+export function recordMatchesPartyId(ids: Array<string | undefined | null>, partyId?: string | null): boolean {
+  const pid = String(partyId || '').trim();
+  if (!pid) return false;
+  return ids.some(id => String(id || '').trim() === pid);
+}
+
 /** Fix 9 (A2): the cargo line on the portal: the job's own description (first line), else only the weight. Never a made-up word. */
 export function portalCargoText(job: { cargoDescription?: string; commodity?: string; grossWeight?: number }): string {
   const desc = String(job?.cargoDescription || job?.commodity || '').split(/\r?\n/)[0].trim();

@@ -126,7 +126,7 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
         </div>
 
         <p className="text-xs text-[#A8A299]">
-          Register a sailed voyage to start tracking the mandatory 7-day ICEGATE EGM lodgment window under Section 41.
+          Register a sailed voyage to prepare the SCMTR departure (SDM) reference pack for filing on ICEGATE 2.0 via your licensed CHA.
         </p>
 
         <form onSubmit={handleSubmit} className="space-y-3.5 text-xs">
