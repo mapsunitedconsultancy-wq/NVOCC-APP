@@ -1593,6 +1593,25 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   >
                     + Book Vendor Bill
                   </button>
+                  {/* B10: clear the planned-cost estimate so the margin reflects actual booked costs only. */}
+                  {marginBasisNow !== 'Actual' && (Number(shipment.totalCostINR) > 0 || (shipment.charges || []).some(c => (c as any).isCost)) && (
+                    <button
+                      type="button"
+                      data-clear-estimate
+                      onClick={() => {
+                        updateShipment(shipment.id, {
+                          totalCostINR: 0,
+                          charges: (shipment.charges || []).filter(c => !(c as any).isCost),
+                        });
+                        addAuditLog('Cleared Planned Cost Estimate', 'Shipments', shipment.id, 'Removed planned (un-billed) cost estimate; margin now actual-only.');
+                        showToast('success', 'Estimate Cleared', 'Planned cost estimate removed. Margin now reflects booked vendor bills only.');
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#A8A299] border border-[#26395A] font-semibold text-[11px]"
+                      title="Remove the planned (un-billed) cost estimate so the margin uses actual vendor bills only"
+                    >
+                      Clear estimate
+                    </button>
+                  )}
                 </>
               )}
             </div>

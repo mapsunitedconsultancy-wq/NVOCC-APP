@@ -1,5 +1,6 @@
 import React, { useState } from 'react';
 import { doDeliveredBeforeArrival } from '../../lib/doForm';
+import { can, rolesAllowedText } from '../../utils/rbac';
 import { useApp } from '../../context/AppContext';
 import { DeliveryOrderItem } from '../../types';
 import {
@@ -39,7 +40,7 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, users, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
@@ -114,8 +115,10 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleManagerOverride = (doItem: DeliveryOrderItem) => {
-    // DO Release Waiver: Finance or Super Admin (Settings > Approval Chains)
-    const isApprover = currentUser.role === 'super_admin' || currentUser.role === 'finance';
+    // B7: DO Release Waiver is a Finance decision; Super Admin may step in only when there is no active Finance user.
+    const hasActiveFinanceUser = (users || []).some(u => u.role === 'finance' && u.status === 'active');
+    const doApproverCtx = { approverRole: 'finance', hasActiveFinanceUser };
+    const isApprover = can(currentUser, 'approval.decide', doApproverCtx);
     const approvedReq = approvalRequests.some(
       r => r.entityType === 'DO_RELEASE_UNPAID' && (r.entityId === doItem.doNumber || r.entityId === doItem.id) && r.status === 'Approved'
     );
@@ -136,7 +139,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           reason: waiverReason.trim() || `Requested DO override for ${doItem.blNumber} with unpaid charges.`,
         });
       }
-      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until Finance or Super Admin approves.`);
+      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until ${rolesAllowedText('approval.decide', doApproverCtx)} approves.`);
       return;
     }
     const reason = waiverReason.trim();

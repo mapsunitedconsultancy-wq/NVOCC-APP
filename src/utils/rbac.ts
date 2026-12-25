@@ -232,6 +232,9 @@ const ROLE_WORDS: Record<string, string> = { super_admin: 'Super Admin', operati
 export interface CanContext {
   /** for approval.decide: the role the request needs ("finance", "operations", "super_admin") */
   approverRole?: string | null;
+  /** B7: for a Finance-approver request, whether the company has an active Finance user. When it has none,
+   *  Super Admin may decide the request so work is not stuck with no one able to approve. */
+  hasActiveFinanceUser?: boolean;
 }
 
 type UserLike = { role?: string | null } | string | null | undefined;
@@ -253,7 +256,11 @@ export function can(user: UserLike, action: PermissionAction, ctx: CanContext = 
   if (!role) return false;
   if (action === 'approval.decide') {
     const need = String(ctx.approverRole || 'super_admin').toLowerCase();
-    if (need === 'finance') return role === 'finance' || (isCustomRoleId(role) && roleHasAction(role, action));
+    if (need === 'finance') {
+      // B7: Super Admin may step in only when the company has no active Finance user.
+      const superAdminFallback = role === 'super_admin' && ctx.hasActiveFinanceUser === false;
+      return role === 'finance' || superAdminFallback || (isCustomRoleId(role) && roleHasAction(role, action));
+    }
     if (need === 'operations') return role === 'operations' || role === 'super_admin' || (isCustomRoleId(role) && roleHasAction(role, action));
     return role === 'super_admin';
   }
@@ -264,7 +271,7 @@ export function can(user: UserLike, action: PermissionAction, ctx: CanContext = 
 export function rolesAllowedText(action: PermissionAction, ctx: CanContext = {}): string {
   if (action === 'approval.decide') {
     const need = String(ctx.approverRole || 'super_admin').toLowerCase();
-    if (need === 'finance') return 'Finance';
+    if (need === 'finance') return ctx.hasActiveFinanceUser === false ? 'Finance or Super Admin' : 'Finance';
     if (need === 'operations') return 'Operations or Super Admin';
     return 'Super Admin';
   }
