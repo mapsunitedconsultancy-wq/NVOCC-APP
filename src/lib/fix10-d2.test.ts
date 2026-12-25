@@ -14,6 +14,7 @@ function ok(name: string, cond: boolean) {
 const read = (p: string) => readFileSync(join(process.cwd(), p), 'utf8');
 
 const hbl = (over: Partial<HBL> = {}): HBL => ({
+  shipperAddress: 'A',
   id: 'h1', hblNumber: 'HBL123', shipmentId: 'J1', mblNumber: 'MBL999', shipperName: 'S', consigneeText: 'C',
   notifyPartyText: 'N', preCarriageBy: '', placeOfReceipt: '', oceanVessel: 'V', voyageNo: '1', portOfLoading: 'SOHAR',
   portOfDischarge: 'MUNDRA', placeOfDelivery: 'MUNDRA', marksAndNumbers: 'M', containerAndSeals: 'ABCU1/SEAL1',

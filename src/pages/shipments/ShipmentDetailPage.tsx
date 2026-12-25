@@ -28,7 +28,9 @@ import { companyRateFor } from '../../lib/companyFx';
 import { SlotPurchasesPanel } from '../../components/common/SlotPurchasesPanel';
 import { noRateMessage } from '../../lib/exchangeRates';
 import { printable } from '../../lib/printFacts';
-import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
+import { parseStandardDate, getSystemDate, getSystemDateISO, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
+import { canMarkSailed, canMarkArrived } from '../../lib/myTasks';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { computeDnD } from '../../lib/ddTariffs';
 import { ddClockLabel, jobBoxClocks, cfsLocationForJob } from '../../lib/containerFleet';
 import { jobBoxView } from '../../lib/jobContainerView';
@@ -149,6 +151,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   // Timeline add state
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
+  // D7: Mark arrived — ask for the real date (default today, editable)
+  const [arrivedAsk, setArrivedAsk] = useState(false);
+  const [arrivalDateInput, setArrivalDateInput] = useState('');
   
   // Charge add state & ROE (S7: Single job.roe initialized from shipment record)
   const [newChargeDesc, setNewChargeDesc] = useState('');
@@ -571,6 +576,30 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
         {/* Quick Actions */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* D7: one-click auto status when the voyage dates have passed */}
+          {canMarkSailed(shipment, getSystemDate()) && (
+            <button
+              data-mark-sailed
+              onClick={() => {
+                const atd = shipment.atd || shipment.etd || getSystemDateISO();
+                updateShipment(shipment.id, { status: 'sailed', statusLabel: 'Sailed', atd });
+                addAuditLog('Marked Sailed', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} sailed (ATD ${formatDateStandard(atd)}).`);
+                showToast('success', 'Marked Sailed', `${shipment.id} is now Sailed.`);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors"
+            >
+              Mark sailed?
+            </button>
+          )}
+          {canMarkArrived(shipment, getSystemDate()) && (
+            <button
+              data-mark-arrived
+              onClick={() => setArrivedAsk(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-sky-700 hover:bg-sky-600 text-white transition-colors"
+            >
+              Mark arrived?
+            </button>
+          )}
           {linkedHbl && (
             <button
               onClick={() => setActivePrintDoc({ type: 'HBL', data: linkedHbl })}
@@ -2075,6 +2104,33 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </div>
         );
       })()}
+
+      {/* D7: Mark arrived — confirm the real arrival date (default today, editable) */}
+      <ConfirmDialog
+        open={arrivedAsk}
+        title="Mark arrived"
+        message={`Record the arrival of ${shipment.id}. Confirm the real arrival date.`}
+        confirmLabel="Mark arrived"
+        onCancel={() => setArrivedAsk(false)}
+        onConfirm={() => {
+          const iso = (arrivalDateInput || getSystemDateISO()).trim();
+          const disp = formatDateStandard(iso);
+          updateShipment(shipment.id, { status: 'at_port', statusLabel: 'Arrived', actualArrival: disp, dischargeDate: shipment.dischargeDate || disp });
+          addAuditLog('Marked Arrived', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} arrived on ${disp}.`);
+          showToast('success', 'Marked Arrived', `${shipment.id} arrival recorded (${disp}).`);
+          setArrivedAsk(false);
+        }}
+      >
+        <label className="block text-[11px] text-[#A8A299] mt-2">Arrival date
+          <input
+            type="date"
+            data-arrival-date
+            value={arrivalDateInput || getSystemDateISO()}
+            onChange={e => setArrivalDateInput(e.target.value)}
+            className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+          />
+        </label>
+      </ConfirmDialog>
     </div>
   );
 };
