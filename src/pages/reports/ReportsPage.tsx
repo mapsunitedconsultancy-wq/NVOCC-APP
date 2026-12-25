@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import React, { useState, useMemo } from 'react';
 import { carrierMasterName } from '../../lib/carrierOptions';
 import { cfsDwellStats } from '../../lib/containerFleet';
+import { computeKpiRows, kpiCsvRows, KPI_CSV_HEADERS, KpiGroupBy, KpiRow } from '../../lib/kpiReport';
+import { companyRateFor } from '../../lib/companyFx';
 import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
@@ -37,12 +39,21 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs, quotations, exchangeRates } = useApp();
   const { trackingOf, carrierOf } = useJobTracking();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
-  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell'>('dsr');
+  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell' | 'kpi'>('dsr');
+  // D18: KPI tab controls
+  const [kpiGroupBy, setKpiGroupBy] = useState<KpiGroupBy>('month');
+  const [kpiFrom, setKpiFrom] = useState<string>('');
+  const [kpiTo, setKpiTo] = useState<string>('');
+  const kpiTenantRoe = companyRateFor('USD', invoices, exchangeRates).rate;
+  const kpiRows = useMemo(
+    () => computeKpiRows(shipments, invoices, quotations, vendorBills, { groupBy: kpiGroupBy, from: kpiFrom || undefined, to: kpiTo || undefined, tenantRoe: kpiTenantRoe }),
+    [shipments, invoices, quotations, vendorBills, kpiGroupBy, kpiFrom, kpiTo, kpiTenantRoe],
+  );
   const [selectedPeriod, setSelectedPeriod] = useState<string>('ALL');
 
   const {
@@ -315,6 +326,9 @@ export const ReportsPage: React.FC = () => {
         `${r.marginPct.toFixed(2)}%`,
         r.costSource === 'Actual' ? 'Actual (Vendor Bills)' : r.costSource === 'Mixed' ? 'Actual + Est. Heads' : 'Rate Card Estimate'
       ]);
+    } else if (activeReport === 'kpi') {
+      headers = KPI_CSV_HEADERS;
+      rows = kpiCsvRows(kpiRows) as (string | number)[][];
     } else {
       headers = ['CFS / Facility', 'Containers', 'Average Days at CFS', 'Longest Stay (Days)'];
       rows = dwellRows.map(d => [d.cfsName, d.boxes, d.avgDays, d.maxDays]);
@@ -365,7 +379,8 @@ export const ReportsPage: React.FC = () => {
           { id: 'volume', label: 'Monthly TEU Throughput' },
           { id: 'profitability', label: 'Shipment Margin P&L' },
           { id: 'gst', label: 'GSTR-1 Tax Return Preview' },
-          { id: 'dwell', label: 'CFS & Port Dwell Time' }
+          { id: 'dwell', label: 'CFS & Port Dwell Time' },
+          { id: 'kpi', label: 'KPIs' }
         ].map(r => (
           <button
             key={r.id}
@@ -793,6 +808,71 @@ export const ReportsPage: React.FC = () => {
               </div>
             ))}
           </div>
+        </div>
+      )}
+
+      {/* D18: KPI dashboard */}
+      {activeReport === 'kpi' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3" data-kpi-report>
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
+            <span className="font-bold text-sm text-[#F4EFE6]">Key Performance Indicators</span>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <div className="flex items-center gap-1">
+                {([['month', 'By Month'], ['salesperson', 'By Salesperson'], ['customer', 'By Customer']] as [KpiGroupBy, string][]).map(([v, lbl]) => (
+                  <button
+                    key={v}
+                    data-kpi-group={v}
+                    onClick={() => setKpiGroupBy(v)}
+                    className={`px-2.5 py-1 rounded font-semibold border ${kpiGroupBy === v ? 'bg-[#16263F] text-[#E88B2A] border-[#E88B2A]' : 'bg-[#0F1D33] text-[#A8A299] border-[#26395A]'}`}
+                  >
+                    {lbl}
+                  </button>
+                ))}
+              </div>
+              <label className="text-[#A8A299]">From <input type="date" value={kpiFrom} onChange={e => setKpiFrom(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded p-1 text-[#F4EFE6]" /></label>
+              <label className="text-[#A8A299]">To <input type="date" value={kpiTo} onChange={e => setKpiTo(e.target.value)} className="bg-[#16263F] border border-[#26395A] rounded p-1 text-[#F4EFE6]" /></label>
+            </div>
+          </div>
+
+          {kpiRows.length === 0 ? (
+            <p className="text-[11px] text-[#6E6A64]">No data for this range yet. KPIs appear here once jobs, invoices and quotes exist.</p>
+          ) : (
+            <div className="overflow-x-auto">
+              <table className="w-full text-[11px] font-mono">
+                <thead>
+                  <tr className="text-[#A8A299] text-left border-b border-[#1C2D4A]">
+                    <th className="p-2 font-sans">{kpiGroupBy === 'month' ? 'Month' : kpiGroupBy === 'salesperson' ? 'Salesperson' : 'Customer'}</th>
+                    <th className="p-2 text-right font-sans">Jobs</th>
+                    <th className="p-2 text-right font-sans">TEU</th>
+                    <th className="p-2 text-right font-sans">Revenue</th>
+                    <th className="p-2 text-right font-sans">Gross Margin</th>
+                    <th className="p-2 text-right font-sans">D&amp;D Billed</th>
+                    <th className="p-2 text-right font-sans">D&amp;D Collected</th>
+                    <th className="p-2 text-right font-sans">Overdue</th>
+                    <th className="p-2 text-right font-sans">Avg Days to Collect</th>
+                    <th className="p-2 text-right font-sans">Quote Win %</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {kpiRows.map(row => (
+                    <tr key={row.key} className="border-b border-[#16263F]">
+                      <td className="p-2 text-[#F4EFE6] font-sans">{row.label}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.jobs}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.teu}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{formatINR(row.revenueINR)}</td>
+                      <td className={`p-2 text-right ${row.grossMarginINR >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>{formatINR(row.grossMarginINR)}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{formatINR(row.ddBilledINR)}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{formatINR(row.ddCollectedINR)}</td>
+                      <td className={`p-2 text-right ${row.overdueReceivableINR > 0 ? 'text-amber-300' : 'text-[#A8A299]'}`}>{formatINR(row.overdueReceivableINR)}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.avgDaysToCollect === null ? '—' : `${row.avgDaysToCollect}d`}</td>
+                      <td className="p-2 text-right text-[#F4EFE6]">{row.quoteWinRate === null ? '—' : `${row.quoteWinRate}% (${row.quotesWon}/${row.quotesTotal})`}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <p className="text-[10px] text-[#6E6A64]">Figures use the same calculations as the modules: TEU from containers, gross margin from the job P&amp;L, and only issued invoices as revenue. Use the Export button above for a CSV.</p>
         </div>
       )}
     </div>
