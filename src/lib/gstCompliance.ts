@@ -143,6 +143,57 @@ export function taxSplitFor(args: { foreign: boolean; posCode: string; firmState
   return args.posCode === args.firmStateCode ? 'CGST_SGST' : 'IGST';
 }
 
+export type TaxRegime = 'INTRA' | 'INTER' | 'EXPORT_LUT';
+
+/**
+ * Fix 10 B1: the suggested GST treatment from the place of supply (DRAFT default a CA approves).
+ *  - a party outside India -> EXPORT_LUT (zero-rated export under LUT; the user may switch to INTER to charge IGST with a reason);
+ *  - an Indian party in the company's own state -> INTRA (CGST + SGST);
+ *  - an Indian party in another state -> INTER (IGST).
+ * Returns null when the company state or the bill-to state is unknown (nothing to suggest, no mismatch warning).
+ */
+export function suggestTaxRegime(args: { firmStateCode?: string; foreign?: boolean; billToStateCode?: string }): TaxRegime | null {
+  if (args.foreign) return 'EXPORT_LUT';
+  const firm = String(args.firmStateCode || '').trim();
+  const bill = String(args.billToStateCode || '').trim();
+  if (!isIndianStateCode(firm) || !isIndianStateCode(bill)) return null;
+  return bill === firm ? 'INTRA' : 'INTER';
+}
+
+/**
+ * Fix 10 B1: a warning the user must confirm when the chosen GST treatment does not match the place of supply:
+ *  - INTRA chosen for a bill-to in another state;
+ *  - INTER chosen for a bill-to in the company's own state;
+ *  - any GST charged on an overseas bill-to without an override reason.
+ * Returns null when the choice matches (or nothing can be judged). `chargesGst` = the invoice carries non-zero GST.
+ */
+export function gstRegimeWarning(args: {
+  chosen: TaxRegime;
+  firmStateCode?: string;
+  foreign?: boolean;
+  billToStateCode?: string;
+  chargesGst: boolean;
+  hasOverrideReason: boolean;
+}): string | null {
+  if (args.foreign) {
+    if (args.chosen !== 'EXPORT_LUT' && args.chargesGst && !args.hasOverrideReason) {
+      return 'This bill-to is outside India, so the supply is normally a zero-rated export. Charging GST needs an override reason.';
+    }
+    return null;
+  }
+  const suggestion = suggestTaxRegime(args);
+  if (!suggestion) return null;
+  if (args.chosen === 'EXPORT_LUT') return null; // an explicit export choice for a domestic party is left to the user
+  if (args.chosen === suggestion) return null;
+  if (suggestion === 'INTER' && args.chosen === 'INTRA') {
+    return 'The bill-to is in another state, so this should be IGST (inter-state), not CGST + SGST. Confirm to save as typed.';
+  }
+  if (suggestion === 'INTRA' && args.chosen === 'INTER') {
+    return 'The bill-to is in your own state, so this should be CGST + SGST (intra-state), not IGST. Confirm to save as typed.';
+  }
+  return null;
+}
+
 export function classifyGstr1Invoice(inv: Invoice, parties?: Party[]): {
   table: Gstr1TableCode;
   exportType?: 'WPAY' | 'WOPAY';

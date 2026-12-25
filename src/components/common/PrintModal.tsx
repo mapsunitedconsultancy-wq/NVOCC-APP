@@ -2652,8 +2652,13 @@ export const PrintModal: React.FC = () => {
               const sgstVal = Number(data.sgstAmount ?? data.sgstTotal ?? 0);
               const igstVal = Number(data.igstAmount ?? data.igstTotal ?? 0);
               const preRoundTotal = taxableTotal + cgstVal + sgstVal + igstVal;
-              const grandTotalVal = Number(Math.round(preRoundTotal));
-              const roundOffVal = Math.round((grandTotalVal - preRoundTotal) * 100) / 100;
+              // B2: a saved invoice prints its own stored grand total and round-off — never re-rounded here.
+              // Legacy invoices with no stored total fall back to the computed value.
+              const savedGrand = Number(data.grandTotal);
+              const grandTotalVal = savedGrand > 0 ? savedGrand : Number(Math.round(preRoundTotal));
+              const roundOffVal = (data.roundOff !== undefined && data.roundOff !== null)
+                ? Number(data.roundOff)
+                : Math.round((grandTotalVal - preRoundTotal) * 100) / 100;
 
               const hasUsd = usdSubtotal > 0;
               const hasInr = inrSubtotal > 0;

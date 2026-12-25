@@ -77,7 +77,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [selectedShipperId, setSelectedShipperId] = useState('');
   const [selectedConsigneeId, setSelectedConsigneeId] = useState('');
   const [notifyPartyMode, setNotifyPartyMode] = useState<'SAME_AS_CONSIGNEE' | string>('SAME_AS_CONSIGNEE');
-  const [selectedCarrierId, setSelectedCarrierId] = useState(carriers[0]?.id || '');
+  const [selectedCarrierId, setSelectedCarrierId] = useState(''); // B25: no carrier preselected — the user picks one
   const [slotOperatorName, setSlotOperatorName] = useState('');
   const [coloadFromName, setColoadFromName] = useState('');
   const [creditResolution, setCreditResolution] = useState<'NONE' | 'ADVANCE' | 'OVERRIDE'>('NONE');
@@ -450,15 +450,26 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (!ensureNumberingPrefix()) return;
     const livePrefix = isNewCompany ? (getCompanyPrefix() || jobPrefix) : jobPrefix;
     const yy = String(getSystemDate().getFullYear()).slice(-2);
-    let newId = '';
-    do {
-      newId = `${livePrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
-    } while (shipments.some(sh => sh.id === newId));
+    // B26 / R-c: job numbers run on the company series (PREFIX-YYnnnn), never Math.random(). The next number is one
+    // past the highest existing job for this prefix and year, so existing job numbers are kept and never reused.
+    const jobPrefixPart = `${livePrefix}-${yy}`;
+    const existingJobSeqs = shipments
+      .map(sh => sh.id)
+      .filter(id => id.startsWith(jobPrefixPart))
+      .map(id => parseInt(id.slice(jobPrefixPart.length), 10))
+      .filter(n => Number.isFinite(n));
+    let seqNum = (existingJobSeqs.length ? Math.max(...existingJobSeqs) : 0) + 1;
+    let newId = `${jobPrefixPart}${String(seqNum).padStart(4, '0')}`;
+    while (shipments.some(sh => sh.id === newId)) {
+      seqNum += 1;
+      newId = `${jobPrefixPart}${String(seqNum).padStart(4, '0')}`;
+    }
     const nextSeq = newId.slice(-4);
 
     const shipper = parties.find(p => p.id === selectedShipperId);
     const consignee = parties.find(p => p.id === selectedConsigneeId);
-    const carrier = parties.find(p => p.id === selectedCarrierId) || carriers[0];
+    // B25: no carrier is assumed — it must be the one the user picked (the check below blocks saving when none).
+    const carrier = parties.find(p => p.id === selectedCarrierId);
     if (!shipper || !consignee) {
       setStepError('Select both Shipper and Consignee in Step 2 before creating a booking.');
       showToast('error', 'Missing Trade Parties', 'Please select Shipper and Consignee.');
@@ -778,7 +789,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       if (!selectedShipperId || !selectedConsigneeId) {
         return { title: 'Missing Trade Parties', msg: 'Please select both Shipper and Consignee before continuing.', toast: 'Select Shipper and Consignee.' };
       }
-      if (!parties.find(p => p.id === selectedCarrierId) && !carriers[0]) {
+      // B25: a carrier must be chosen explicitly — no silent fall-back to the first carrier in the list.
+      if (!parties.find(p => p.id === selectedCarrierId)) {
         return { title: 'Missing Shipping Line', msg: 'Please select the Shipping Line (Carrier) before continuing.', toast: 'Select a Shipping Line.' };
       }
       const cParty = consignees.find(c => c.id === selectedConsigneeId);
@@ -2014,7 +2026,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Parties &amp; Credit Standing</span>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Shipper:</span><strong className="text-[#F4EFE6]">{selectedShipperId ? (shippers.find(x => x.id === selectedShipperId)?.name || parties.find(x => x.id === selectedShipperId)?.name || '—') : '—'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Consignee:</span><strong className="text-[#F4EFE6]">{consignees.find(c => c.id === selectedConsigneeId)?.name || '—'}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Carrier:</span><strong className="text-[#F4EFE6]">{(carriers.find(c => c.id === selectedCarrierId) || carriers[0])?.name}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Carrier:</span><strong className="text-[#F4EFE6]">{carriers.find(c => c.id === selectedCarrierId)?.name || '—'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Credit Gate:</span>
                   <strong className={!selectedShipperId ? 'text-amber-300' : isCreditBreached && creditResolution === 'NONE' ? 'text-rose-400' : 'text-emerald-400'}>
                     {!activeShipper ? `Pending — select the ${jobType === 'Import' ? 'consignee' : 'shipper'} (Step 2)` : !creditLimitSet ? 'No credit limit set — not blocked' : !isCreditBreached ? `Approved (Avail ₹${availableCredit.toLocaleString('en-IN')})` : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? '100% Advance Term' : 'Credit Hold'}

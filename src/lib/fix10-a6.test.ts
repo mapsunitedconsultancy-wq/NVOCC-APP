@@ -11,8 +11,8 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const cn = await import('./creditNotes.ts');
 const pm = await import('./portalMoney.ts');
 
-const inv = (over: Record<string, any> = {}) => ({ id: 'MT/0001', invoiceNumber: 'MT/0001', invoiceType: 'Tax Invoice', grandTotal: 10000, balanceDue: 10000, status: 'Issued', ...over });
-const note = (amount: number, over: Record<string, any> = {}) => ({ id: `CN-${amount}`, invoiceNumber: `CN-${amount}`, invoiceType: 'Credit Note', creditNoteForInvoiceId: 'MT/0001', grandTotal: amount, status: 'Issued', ...over });
+const inv = (over: Record<string, any> = {}): any => ({ id: 'MT/0001', invoiceNumber: 'MT/0001', invoiceType: 'Tax Invoice', grandTotal: 10000, balanceDue: 10000, status: 'Issued', ...over });
+const note = (amount: number, over: Record<string, any> = {}): any => ({ id: `CN-${amount}`, invoiceNumber: `CN-${amount}`, invoiceType: 'Credit Note', creditNoteForInvoiceId: 'MT/0001', grandTotal: amount, status: 'Issued', ...over });
 
 // ───────────────────────────── open-to-credit and standing ─────────────────────────────
 test('A6: open to credit is grand total less what is already credited', () => {

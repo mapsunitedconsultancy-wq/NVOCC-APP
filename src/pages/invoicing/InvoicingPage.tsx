@@ -11,6 +11,7 @@ import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewMod
 import { calculateInvoiceAging, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { validateGSTIN } from '../../utils/validators';
 import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
+import { DEMO_TENANT_KEY, resolveTenantKey } from '../../lib/tenantWorkspace';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
 import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules';
@@ -77,7 +78,13 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [cnReason, setCnReason] = useState('');
   const [cnDate, setCnDate] = useState<string>(getSystemDateISO());
 
-  const legacyZeroGstInvoices = React.useMemo(() => findLegacyZeroGstInvoices(invoices), [invoices]);
+  // B21: the "0% GST / Seed Cleanup" audit banner is a demo-company tool only — it never shows for a real company
+  // (and the "Seed Cleanup to wipe" action must never be offered on real data).
+  const isDemoTenant = resolveTenantKey(firmDetails as any) === DEMO_TENANT_KEY;
+  const legacyZeroGstInvoices = React.useMemo(
+    () => (isDemoTenant ? findLegacyZeroGstInvoices(invoices) : []),
+    [invoices, isDemoTenant]
+  );
 
   const getInvAging = (inv: Invoice) =>
     calculateInvoiceAging(
@@ -488,7 +495,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           </button>
           <button
             onClick={onOpenNewInvoice}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+            {...perm.btn('invoice.issue')}
+            title={perm.why('invoice.issue') || 'Create a new tax invoice'}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
             + Create Tax Invoice
@@ -539,7 +548,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </span>
             </div>
             <span className="text-[10px] text-amber-300/85">
-              If real: confirm with Aman, then raise Credit Note &amp; Reissue · If demo seed: run Seed Cleanup to wipe &amp; reset series to 0001
+              Demo data check. If real: raise a Credit Note &amp; reissue · If a demo seed: run Seed Cleanup to wipe &amp; reset the series to 0001
             </span>
           </div>
           <div className="flex flex-wrap gap-2">

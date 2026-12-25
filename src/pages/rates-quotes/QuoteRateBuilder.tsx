@@ -775,7 +775,9 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
                   Projected Gross Margin (Internal Only)
                 </span>
                 <strong className="font-mono text-lg text-emerald-400">
-                  ₹{financials.marginINR.toLocaleString('en-IN')} ({financials.marginPct}%)
+                  {financials.buyMissing
+                    ? <span className="text-amber-400">Buy rate missing</span>
+                    : <>₹{financials.marginINR.toLocaleString('en-IN')} ({financials.marginPct}%)</>}
                 </strong>
               </div>
               <span className="text-[10px] text-[#A8A299] font-mono text-right shrink-0">

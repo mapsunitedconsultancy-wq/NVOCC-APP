@@ -521,8 +521,11 @@ export const QuotationPipelinePage: React.FC = () => {
     const fpodDisplay = resolvePortLabel(effectiveFpodCode);
     const offeredNum = Number(offeredRateUSD) || 0;
 
+    // B5: a new quote starts with ONLY the lines the user typed. The ocean-freight line appears only when an offered
+    // rate was entered, the origin-charges line only when origin charges were entered; there is no automatic Rs 4,500
+    // documentation fee and no invented charge.
     const initialLines = [
-      {
+      ...(offeredNum > 0 ? [{
         id: `ql-${Date.now()}-1`,
         code: 'OFT',
         description: `Ocean Freight (${polCode} → ${podCode})`,
@@ -533,8 +536,8 @@ export const QuotationPipelinePage: React.FC = () => {
         rate: offeredNum,
         amount: totalContainers * offeredNum,
         paymentTerm: 'Prepaid' as const,
-      },
-      {
+      }] : []),
+      ...(Number(originChargesINR) > 0 ? [{
         id: `ql-${Date.now()}-2`,
         code: 'THC-O',
         description: 'Origin Terminal Handling (Indian Port)',
@@ -545,19 +548,7 @@ export const QuotationPipelinePage: React.FC = () => {
         rate: Math.round(originChargesINR / totalContainers),
         amount: originChargesINR,
         paymentTerm: 'Prepaid' as const,
-      },
-      {
-        id: `ql-${Date.now()}-3`,
-        code: 'DOC',
-        description: 'Documentation & B/L Issuance Fee',
-        basis: 'Per BL' as const,
-        qty: 1,
-        currency: 'INR' as const,
-        buyRate: 0,
-        rate: 4500,
-        amount: 4500,
-        paymentTerm: 'Prepaid' as const,
-      },
+      }] : []),
     ];
     // A5/D1: price the preview with the company USD rate (table/invoice); 0 when none so USD lines read "set FX rate".
     const quoteFxRates = (companyUsd.source === 'table' || companyUsd.source === 'invoice') && companyUsd.rate > 1
@@ -581,7 +572,8 @@ export const QuotationPipelinePage: React.FC = () => {
         phone: contactPhone,
       },
       consigneeId: consigneeMode === 'CRM' ? selectedConsigneeId : undefined,
-      consigneeName: consigneeName || 'TO ORDER',
+      // B5: no invented "TO ORDER" default — the consignee is blank until the user types one.
+      consigneeName: consigneeName || '',
       consigneeAddress,
       consigneeVatEori,
       notifyParty: notifySameAsConsignee ? 'Same as Consignee' : notifyPartyCustom || 'Same as Consignee',
@@ -604,7 +596,8 @@ export const QuotationPipelinePage: React.FC = () => {
       offeredRateUSD: offeredNum,
       marginINR: Number(marginINR) || fin.marginINR,
       validTill: formatDateStandard(validUntil),
-      requiredByDate: formatDateStandard(addDays(getSystemDate(), 10)),
+      // B5: no invented "required by today + 10 days" — left blank (the form has no such field to type one).
+      requiredByDate: '',
       salesPerson,
       stage: 'RFQ Received',
       ageDays: 0,
@@ -1044,6 +1037,10 @@ export const QuotationPipelinePage: React.FC = () => {
                       <span className="text-[#A8A299] block text-[10px] uppercase">Est. Gross Margin</span>
                       {(() => {
                         const canon = getCanonicalQuoteTotals(detailQuote);
+                        // B5: with no buy rate typed the margin is unknown, not 100%.
+                        if (canon.buyMissing) {
+                          return <strong className="font-mono text-amber-400">Buy rate missing</strong>;
+                        }
                         return (
                           <strong className="font-mono text-[#E88B2A]">
                             ₹{canon.marginINR.toLocaleString('en-IN')} ({canon.marginPct}%)

@@ -3,11 +3,12 @@ import { quickAddRate } from '../../lib/invoiceQuickAdd';
 import { creditDaysFor, creditTermsText, dueDateFor } from '../../lib/invoiceDue';
 import { chargeMasterSac, linesMissingSac, resolveLineSac, SAC_MISSING } from '../../lib/sacCode';
 import { useApp } from '../../context/AppContext';
+import { usePermission } from '../../utils/usePermission';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
 import { numberToWordsINR, formatINR } from '../../utils/formatters';
 import { buildRouteChargeDescription, resolveChargeGstRate, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
-import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode } from '../../lib/gstCompliance';
+import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode, suggestTaxRegime, gstRegimeWarning } from '../../lib/gstCompliance';
 import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
@@ -77,6 +78,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
   const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, ensureNumberingPrefix, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
+  const perm = usePermission();
 
   const today = getSystemDate();
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
@@ -84,10 +86,14 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   const previewPrefix = (numberingConfig.invoicePrefix || 'DOC').replace(/\/+$/, '');
   const previewFy = getCurrentFinancialYear(today);
-  const firmStateCode = firmDetails?.gstin?.slice(0, 2) || '24';
+  // B1: no '24'/'Gujarat' fallback — the company's own GSTIN gives the state; blank when it has none (issuing is blocked).
+  const firmGstinValid = validateGSTIN(firmDetails?.gstin || '').isValid;
+  const firmStateCode = firmGstinValid ? firmDetails!.gstin!.slice(0, 2) : '';
 
   // 1. Invoice Metadata (Editable)
   const [invoiceType, setInvoiceType] = useState<Invoice['invoiceType']>('Tax Invoice');
+  // B6: issuing needs Finance / Super Admin — show the save buttons disabled with the reason, never fail after the click.
+  const issueBlockedReason = invoiceType === 'Credit Note' ? perm.why('creditNote.create') : perm.why('invoice.issue');
   // Same function that hands out the number on save (one series per financial year; credit notes have their own series)
   const previewNumber = peekNextDocNumber(invoiceType === 'Credit Note' ? 'CN' : 'INVOICE');
   const [copyLabel, setCopyLabel] = useState('ORIGINAL FOR RECIPIENT');
@@ -98,9 +104,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [creditDays, setCreditDays] = useState<number>(() => creditDaysFor(null, firmDetails as any));
   const [dueTouched, setDueTouched] = useState(false);
   const [dueDate, setDueDate] = useState(() => dueDateFor(todayDisplay, creditDaysFor(null, firmDetails as any)) || dueDisplay);
-  const [placeOfSupply, setPlaceOfSupply] = useState(formatPlaceOfSupply(firmStateCode, firmDetails?.state || 'Gujarat'));
+  const [placeOfSupply, setPlaceOfSupply] = useState(firmStateCode ? formatPlaceOfSupply(firmStateCode, firmDetails?.state || '') : '');
   const [isReverseCharge, setIsReverseCharge] = useState(false);
   const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('INTRA');
+  // B1: the GST treatment is suggested from the place of supply until the user overrides it with the buttons.
+  const [gstRegimeTouched, setGstRegimeTouched] = useState(false);
+  const [gstWarnConfirmed, setGstWarnConfirmed] = useState(false);
+  const [gstOverrideReason, setGstOverrideReason] = useState('');
   const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('PER_LINE');
   // A5 / D1: the USD rate comes from Settings > Exchange Rates (company rate for the invoice date).
   // No silent 84.25 default — when the table has no rate the box stays empty (0) and the save is blocked.
@@ -136,13 +146,24 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [billToAddress, setBillToAddress] = useState('');
   const [billToAttn, setBillToAttn] = useState('');
   const [billToGstin, setBillToGstin] = useState('');
-  const [billToStateCode, setBillToStateCode] = useState(firmStateCode);
-  const [billToState, setBillToState] = useState(firmDetails?.state || 'Gujarat');
+  const [billToStateCode, setBillToStateCode] = useState('');
+  const [billToState, setBillToState] = useState('');
   const [billToPan, setBillToPan] = useState('');
   // A1: the country of the billed party decides the place of supply (outside India = 96 Other Country, IGST / zero-rated)
   const [billToCountry, setBillToCountry] = useState('India');
   const [billToVatId, setBillToVatId] = useState('');
   const billToForeign = !isIndianCountry(billToCountry) && !/^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(billToGstin.trim().toUpperCase());
+
+  // B1: suggest the GST treatment from the place of supply (company state vs bill-to state/country) until the user
+  // overrides it with the regime buttons. The buttons stay as the override; nothing is forced.
+  useEffect(() => {
+    if (gstRegimeTouched) return;
+    const suggestion = suggestTaxRegime({ firmStateCode, foreign: billToForeign, billToStateCode });
+    if (suggestion && suggestion !== taxRegime) setTaxRegime(suggestion);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [billToForeign, billToStateCode, firmStateCode, gstRegimeTouched]);
+  // Re-arm the confirm when the treatment or the bill-to changes, so a new mismatch is re-checked.
+  useEffect(() => { setGstWarnConfirmed(false); }, [taxRegime, billToForeign, billToStateCode]);
 
   // 3. Ship To / Consignee (Clean Empty Default)
   const [selectedShipToId, setSelectedShipToId] = useState('');
@@ -507,6 +528,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const exceedsJobPlannedCap = Boolean(revenueCheck?.exceeds105Pct);
 
   const handleSaveInvoice = (shouldPrint = true) => {
+    // B1: a company with no valid GSTIN cannot issue a tax invoice (it has no state and no GST identity).
+    if (invoiceType !== 'Credit Note' && !firmGstinValid) {
+      showToast('error', 'Add your GSTIN in Settings', 'Set a valid company GSTIN in Settings > Firm Identity before issuing a tax invoice.');
+      return;
+    }
     if (!billToPartyName.trim()) {
       showToast('error', 'Missing Customer Name', 'Please enter Bill To party name.');
       return;
@@ -549,6 +575,22 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       setGstOverrideError(null);
     } else {
       setGstOverrideError(null);
+    }
+    // B1: warn (and require a confirm) when the chosen GST treatment does not match the place of supply.
+    if (invoiceType !== 'Credit Note') {
+      const warning = gstRegimeWarning({
+        chosen: taxRegime,
+        firmStateCode,
+        foreign: billToForeign,
+        billToStateCode,
+        chargesGst: (totals.totalTax || 0) > 0,
+        hasOverrideReason: gstOverrideReason.trim().length > 0,
+      });
+      if (warning && !gstWarnConfirmed) {
+        setGstWarnConfirmed(true);
+        showToast('warning', 'Check the GST treatment', `${warning} Click Save again to confirm.`);
+        return;
+      }
     }
     const noSac = linesMissingSac(lineItems, chargeMaster);
     if (noSac.length > 0 && !sacWarned) {
@@ -1282,11 +1324,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             <span className="font-bold text-[#E88B2A] uppercase tracking-wider block">
               GST Tax Regime &amp; Exchange Reference
             </span>
+            {/* B1 (R-m): the place-of-supply suggestion is a draft default a CA signs off; the buttons stay as the override. */}
+            <p className="text-[10px] text-amber-300/90 bg-amber-950/30 border border-amber-800/40 rounded px-2 py-1">
+              DRAFT: GST treatment is suggested from the place of supply — check with your CA. Use the buttons to override.
+            </p>
 
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
               <button
                 type="button"
-                onClick={() => setTaxRegime('INTRA')}
+                onClick={() => { setGstRegimeTouched(true); setTaxRegime('INTRA'); }}
                 disabled={billToForeign}
                 title={billToForeign ? 'A party outside India is never charged CGST + SGST' : undefined}
                 className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors disabled:opacity-40 disabled:cursor-not-allowed ${
@@ -1297,7 +1343,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               </button>
               <button
                 type="button"
-                onClick={() => setTaxRegime('INTER')}
+                onClick={() => { setGstRegimeTouched(true); setTaxRegime('INTER'); }}
                 className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
                   shownRegime === 'INTER' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
@@ -1306,7 +1352,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               </button>
               <button
                 type="button"
-                onClick={() => setTaxRegime('EXPORT_LUT')}
+                onClick={() => { setGstRegimeTouched(true); setTaxRegime('EXPORT_LUT'); }}
                 className={`p-2 rounded-lg text-[11px] font-bold border text-left transition-colors ${
                   shownRegime === 'EXPORT_LUT' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
@@ -1314,6 +1360,19 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 LUT Export (0%)
               </button>
             </div>
+            {/* B1: a reason box, used when GST is charged on an overseas bill-to (clears the place-of-supply warning). */}
+            {billToForeign && (
+              <div className="pt-1">
+                <label className="block text-[10px] text-[#A8A299] mb-0.5">GST-on-export override reason (only if charging GST to an overseas party)</label>
+                <input
+                  type="text"
+                  value={gstOverrideReason}
+                  onChange={e => setGstOverrideReason(e.target.value)}
+                  placeholder="e.g. intermediary service taxable in India"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
+                />
+              </div>
+            )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
               <div className="flex items-center gap-2">
@@ -1521,14 +1580,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           <button
             type="button"
             onClick={() => handleSaveInvoice(false)}
-            className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-semibold"
+            disabled={Boolean(issueBlockedReason)}
+            title={issueBlockedReason || undefined}
+            className="px-4 py-2 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#F4EFE6] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Save Invoice
           </button>
           <button
             type="button"
             onClick={() => handleSaveInvoice(true)}
-            className="px-5 py-2 rounded-lg font-bold bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] shadow-md shadow-[#E88B2A]/20"
+            disabled={Boolean(issueBlockedReason)}
+            title={issueBlockedReason || undefined}
+            className="px-5 py-2 rounded-lg font-bold bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] shadow-md shadow-[#E88B2A]/20 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             Generate Tax Invoice PDF
           </button>
