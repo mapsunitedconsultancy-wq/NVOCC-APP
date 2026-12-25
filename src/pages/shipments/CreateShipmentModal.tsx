@@ -28,8 +28,7 @@ import {
   checkCarrierVesselMatch,
   getContainerCapacitySpec,
 } from '../../lib/iso6346';
-import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert, ShieldCheck, Layers } from 'lucide-react';
-import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
+import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, ShieldAlert, ShieldCheck, Layers } from 'lucide-react';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
@@ -126,7 +125,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [containersList, setContainersList] = useState<BookingContainerDraft[]>([
     { id: 'c-draft-1', containerNumber: '', equipmentType: "40'HC", sealNumber: '' },
   ]);
-  const [activeScannerIdx, setActiveScannerIdx] = useState<number>(0);
 
   // Sync primary values for validation & Step 7 summary
   const containerNumber = containersList[0]?.containerNumber || '';
@@ -397,7 +395,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
   // Step 7: Options
   const [createHblDraft, setCreateHblDraft] = useState(true);
-  const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
 
   // Validation & Equipment Spec across all added containers
   const eqSpec = getEquipmentSpec(equipmentType);
@@ -2160,12 +2157,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         else setSelectedConsigneeId(created.id);
         setStepError(null);
       }}
-    />
-
-    <BarcodeScannerModal
-      isOpen={showBarcodeScanner}
-      onClose={() => setShowBarcodeScanner(false)}
-      onScan={scanned => setContainersList(prev => prev.map((row, idx) => idx === activeScannerIdx ? { ...row, containerNumber: scanned } : row))}
     />
   </>
   );

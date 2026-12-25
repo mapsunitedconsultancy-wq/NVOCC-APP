@@ -401,7 +401,7 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#1C2D4A] pb-1 overflow-x-auto text-xs">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#1C2D4A] pb-1 overflow-x-auto text-xs">
         {[
           { id: 'firm', label: 'Firm Identity & Tax' },
           { id: 'branding', label: 'Firm Branding & Letterhead' },
@@ -917,7 +917,7 @@ export const SettingsPage: React.FC = () => {
                     Preview HBL PDF
                   </button>
                 )}
-                {invoices[0] && (
+                {invoices.find(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note') && (
                   <button
                     type="button"
                     onClick={() => {
@@ -925,7 +925,8 @@ export const SettingsPage: React.FC = () => {
                         showToast('error', 'Incomplete Firm Tax Identity', 'Save a valid Legal Name and 15-char GSTIN under Firm Identity before generating GST Tax Invoices.');
                         return;
                       }
-                      setActivePrintDoc({ type: 'INVOICE', data: invoices[0] });
+                      // C3: preview a real tax invoice, never a credit / debit note
+                      setActivePrintDoc({ type: 'INVOICE', data: invoices.find(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note')! });
                     }}
                     className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[10px] flex items-center gap-1"
                   >

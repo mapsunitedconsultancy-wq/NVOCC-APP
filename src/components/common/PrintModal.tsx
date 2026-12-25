@@ -1196,7 +1196,7 @@ export const PrintModal: React.FC = () => {
             </div>
 
             <div className="hidden sm:flex items-center gap-3 text-[11px] text-[#A8A299]">
-              <span>B/L No: <strong className="text-[#F4EFE6] font-mono">{data.hblNumber || 'LCMUNJEALMU2600407'}</strong></span>
+              <span>B/L No: <strong className="text-[#F4EFE6] font-mono">{data.hblNumber || '—'}</strong></span>
             </div>
           </div>
         )}
@@ -4180,79 +4180,8 @@ export const PrintModal: React.FC = () => {
               </div>
             )}
 
-            {/* ══════════════════════════════════════════════════════════════════════════
-               11. GST CREDIT NOTE / DEBIT NOTE
-               ══════════════════════════════════════════════════════════════════════════ */}
-            {(type === 'CREDIT_NOTE' || type === 'DEBIT_NOTE') && (
-              <div className="font-sans text-xs bg-white text-zinc-950">
-                <div className="border-2 border-zinc-900 p-4 pb-3 flex justify-between items-start bg-zinc-50">
-                  <div>
-                    <h1 className="font-bold text-base uppercase text-zinc-950 tracking-wider">{firmDetails.legalName}</h1>
-                    <p className="text-[10px] text-zinc-600">{firmDetails.registeredAddress}</p>
-                    <p className="font-mono text-[9px] text-zinc-800">GSTIN: {firmDetails.gstin} • State: Gujarat (24)</p>
-                  </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-0.5 bg-rose-900 text-white font-bold text-[9px] rounded uppercase tracking-wider mb-1">
-                      SECTION 34 CGST ACT
-                    </span>
-                    <h2 className="text-lg font-black font-serif text-zinc-950 uppercase">
-                      {type === 'CREDIT_NOTE' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE'}
-                    </h2>
-                    <p className="text-[9.5px] font-mono text-zinc-600">Note No: <strong>{data.creditNoteNumber || data.debitNoteNumber || '—'}</strong></p>
-                    <p className="text-[9px] text-zinc-500">Date: {formatDateStandard(getSystemDate())}</p>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 p-3 text-[10px]">
-                  <div className="pr-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Recipient (Billed To):</span>
-                    <p className="font-bold text-zinc-950 text-xs">{data.customerName || data.billToPartyName || 'KRISHNA CERAMICS & TILES PVT LTD'}</p>
-                    <p className="font-mono text-[9px] text-zinc-700">GSTIN: {data.gstin || '24AABCK1234D1Z5'} • State: Gujarat (24)</p>
-                  </div>
-                  <div className="pl-3">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Original Invoice Details:</span>
-                    <p className="font-mono text-zinc-900">Original Invoice No: <strong>{data.originalInvoiceNumber || '—'}</strong></p>
-                    <p className="text-zinc-600">Reason: <strong className="text-zinc-800">{data.reason || 'Post-Sale Rate Discount / Demurrage Adjustment'}</strong></p>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3">
-                  <table className="w-full text-[10px] border border-zinc-300">
-                    <thead className="bg-zinc-100 font-bold border-b border-zinc-300">
-                      <tr>
-                        <th className="p-2 text-left">Description of Adjustment</th>
-                        <th className="p-2 text-left">SAC Code</th>
-                        <th className="p-2 text-right">Differential Taxable (₹)</th>
-                        <th className="p-2 text-right">GST Rate</th>
-                        <th className="p-2 text-right">GST Adjustment (₹)</th>
-                        <th className="p-2 text-right">Total Net Credit (₹)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200 font-mono">
-                      <tr>
-                        <td className="p-2 font-sans font-medium text-zinc-950">{data.description || 'Special volume rebate on Mundra-Hamburg container freight'}</td>
-                        <td className="p-2">996521</td>
-                        <td className="p-2 text-right">₹15,000</td>
-                        <td className="p-2 text-right">18%</td>
-                        <td className="p-2 text-right">₹2,700</td>
-                        <td className="p-2 text-right font-bold text-rose-800">₹17,700</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3 flex justify-between items-end text-[9px] text-zinc-600 bg-white">
-                  <div>
-                    <span>Chargeable in Words: <strong>Seventeen Thousand Seven Hundred Rupees Only</strong></span><br />
-                    <span>This credit will reflect in GSTR-1 Table 9B amendment.</span>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-zinc-950 uppercase">{firmDetails.legalName}</p>
-                    <p className="font-serif italic text-xs text-zinc-800">Authorized Accounts Signatory</p>
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* Fix 10 C7: the standalone GST Credit/Debit Note print layout was dead code (credit notes print
+               through the INVOICE layout) and carried hardcoded demo values — removed. */}
 
           </div>
             </div>

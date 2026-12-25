@@ -400,7 +400,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   <tbody className="divide-y divide-[#1C2D4A] font-mono">
                     {pays.map(p => (
                       <tr key={p.id} data-payment-row={p.receiptNo || p.id} className={p.reversed ? 'opacity-60' : ''}>
-                        <td className="p-1.5 text-[#E88B2A] font-bold">{p.receiptNo || (p.legacy ? 'Old receipt' : '—')}</td>
+                        <td className="p-1.5 text-[#E88B2A] font-bold">{p.receiptNo || '—'}</td>
                         <td className="p-1.5">{displayDate(p.date)}</td>
                         <td className="p-1.5 font-sans">{p.mode || '—'}</td>
                         <td className="p-1.5">{p.utr || '—'}</td>
@@ -689,7 +689,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 )}
                 {ledgerRows.map(r => (
                   <tr key={`ledger-${r.invoice.id}-${r.payment.id}`} data-ledger-row className={`hover:bg-[#16263F]/40 ${r.payment.reversed ? 'opacity-60' : ''}`}>
-                    <td className="p-3 font-bold text-[#E88B2A]">{r.payment.receiptNo || (r.payment.legacy ? 'Old receipt' : '—')}</td>
+                    <td className="p-3 font-bold text-[#E88B2A]">{r.payment.receiptNo || '—'}</td>
                     <td className="p-3 font-sans text-[#A8A299]">{displayDate(r.payment.date)}</td>
                     <td className="p-3 text-[#F4EFE6]"><button type="button" onClick={() => setViewParam(r.invoice.id || r.invoice.invoiceNumber)} className="hover:underline">{r.invoice.invoiceNumber}</button></td>
                     <td className="p-3 font-sans text-[#F4EFE6]">{r.partyName}</td>

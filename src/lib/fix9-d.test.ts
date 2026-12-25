@@ -349,12 +349,12 @@ test('D12: ICEGATE EGM file and sailing pack use the EGM / sailing / HBL POL; bl
 });
 
 // ───────────────────────────── D13 ─────────────────────────────
-test('D13: no scan button in the booking wizard; no "Optical Scanner" text; the component file stays', () => {
+test('D13 / Fix 10 C7: the fake barcode scanner is gone from the booking wizard and its component is removed', () => {
   const wiz = read('../pages/shipments/CreateShipmentModal.tsx');
   assert.doesNotMatch(wiz, /Scan EIR/);
-  assert.doesNotMatch(wiz, /setShowBarcodeScanner\(true\)/);
-  const comp = read('../components/common/BarcodeScannerModal.tsx');
-  assert.doesNotMatch(comp, /Optical Scanner/);
+  assert.doesNotMatch(wiz, /BarcodeScannerModal/);
+  // Fix 10 C7: the dead fake-scanner component (hardcoded sample container numbers) was deleted.
+  assert.throws(() => read('../components/common/BarcodeScannerModal.tsx'));
 });
 
 // ───────────────────────────── D16 ─────────────────────────────

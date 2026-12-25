@@ -4,6 +4,7 @@ import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
+import { formatSystemTimestamp } from '../../utils/systemClock';
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
@@ -336,7 +337,7 @@ export const ShippingInstructionsPage: React.FC = () => {
       channel: newChannel,
       senderName: newSenderName.trim(),
       senderContact: newSenderContact || '',
-      receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      receivedAt: formatSystemTimestamp(), // C5: SI inbox shows date and time, not time only
       matchedShipmentId: newShipmentId || undefined,
       ...(newAttachedFile ? { attachedFile: newAttachedFile, attachedDocName: newAttachedFile.fileName } : {}),
     };

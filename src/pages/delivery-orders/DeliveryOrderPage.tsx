@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { doDeliveredBeforeArrival } from '../../lib/doForm';
 import { can, rolesAllowedText } from '../../utils/rbac';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useApp } from '../../context/AppContext';
 import { DeliveryOrderItem } from '../../types';
 import {
@@ -46,6 +47,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
   const [selectedDoForWa, setSelectedDoForWa] = useState<DeliveryOrderItem | null>(null);
   const [blockedDoModal, setBlockedDoModalState] = useState<DeliveryOrderItem | null>(null);
+  const [deliverConfirmId, setDeliverConfirmId] = useState<string | null>(null); // C13: confirm Delivered-before-arrival
   // Fix 9 E17: the Finance / Super Admin waiver needs a typed reason, saved in the audit row
   const [waiverReason, setWaiverReason] = useState('');
   const setBlockedDoModal = (d: DeliveryOrderItem | null) => { setBlockedDoModalState(d); setWaiverReason(''); };
@@ -178,17 +180,20 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     showToast('success', 'DO Validity Extended', `Extended validity by 7 days to ${formatDateStandard(extendedDate)}.`);
   };
 
-  const handleMarkDelivered = (doId: string) => {
-    const doRec = deliveryOrders.find(d => d.id === doId);
-    const ok = updateDeliveryOrder(doId, {
-      status: 'Delivered'
-    });
+  const doMarkDelivered = (doId: string) => {
+    const ok = updateDeliveryOrder(doId, { status: 'Delivered' });
     if (!ok) return;
     showToast('success', 'Cargo Delivered', 'The job is now marked Delivered.');
-    // Fix 9 E7: warn (not block) when the job has no real arrival / discharge date yet
+  };
+
+  const handleMarkDelivered = (doId: string) => {
+    const doRec = deliveryOrders.find(d => d.id === doId);
+    // C13: a DO marked Delivered before the vessel's actual arrival asks the user to confirm first (never blocks).
     if (doDeliveredBeforeArrival(doRec, shipments as any[], managedContainers as any[])) {
-      showToast('warning', 'No arrival date yet', `${doRec?.doNumber || 'This DO'} is marked Delivered, but the job has no actual arrival / discharge date. Enter the arrival date on the job.`);
+      setDeliverConfirmId(doId);
+      return;
     }
+    doMarkDelivered(doId);
   };
 
   const exportRegisterCsv = () => {
@@ -845,6 +850,18 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           </div>
         </div>
       )}
+
+      {/* C13: confirm before marking a DO Delivered when the job has no actual arrival / discharge date yet */}
+      <ConfirmDialog
+        open={!!deliverConfirmId}
+        tone="primary"
+        title="Mark Delivered before arrival?"
+        message={`${deliveryOrders.find(d => d.id === deliverConfirmId)?.doNumber || 'This DO'} has no actual arrival / discharge date on the job yet. Mark the cargo Delivered anyway? You can still enter the real arrival date on the job afterwards.`}
+        confirmLabel="Yes, mark Delivered"
+        cancelLabel="Not yet"
+        onCancel={() => setDeliverConfirmId(null)}
+        onConfirm={() => { const id = deliverConfirmId; setDeliverConfirmId(null); if (id) doMarkDelivered(id); }}
+      />
     </div>
   );
 };

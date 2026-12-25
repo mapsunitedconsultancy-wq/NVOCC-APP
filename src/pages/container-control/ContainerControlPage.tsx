@@ -539,7 +539,7 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE NAVIGATION TABS (All 7 Sub-Modules)
          ══════════════════════════════════════════════════════════════════════════ */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1C2D4A]">
+      <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1C2D4A]">
         {[
           { id: 'fleet', label: '1. Container Fleet', icon: Boxes, badge: `${filteredContainers.length}` },
           { id: 'dnd', label: '2. D&D Exposure Engine', icon: Clock, badge: '10 Carriers' },

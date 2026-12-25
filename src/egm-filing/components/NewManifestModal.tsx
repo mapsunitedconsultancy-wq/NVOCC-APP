@@ -55,7 +55,9 @@ export const NewManifestModal: React.FC<NewManifestModalProps> = ({
     if (sl.carrierName) setCarrierName(sl.carrierName);
     if (sl.polName) setPol(sl.polName.includes('(') ? sl.polName : `${sl.polName} (${sl.polCode})`);
     if (sl.podName) setPod(sl.podName.includes('(') ? sl.podName : `${sl.podName} (${sl.podCode})`);
+    // C4: fill the Sailed Date (ATD) from the sailing's ATD, or its ETD when the ATD is not recorded yet (editable).
     if (sl.atd) setSailedDate(formatDateStandard(sl.atd));
+    else if (sl.etd) setSailedDate(formatDateStandard(sl.etd));
     setImoNumber(sl.imoNumber || '');
     setFlag(sl.flag || '');
     setBerth(sl.berth || '');
