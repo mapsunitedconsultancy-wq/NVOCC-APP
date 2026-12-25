@@ -9,6 +9,7 @@
 import { effectiveJobStatus, statusPillLabel } from './trackingMilestones';
 import { cfsLocationForJob } from './containerFleet';
 import { jobBoxView } from './jobContainerView';
+import { pickDdAlertTemplateId } from '../data/container-control/whatsappTemplates';
 import { readFileSync } from 'fs';
 import { join } from 'path';
 
@@ -44,6 +45,13 @@ const vImport = jobBoxView({ containerNumber: 'MSKU1' }, undefined, [], 'J1', tr
 check('import box: no "No VGM declaration"', vImport.vgmMethod === '—');
 const vExport = jobBoxView({ containerNumber: 'MSKU2' }, undefined, [], 'J2', false);
 check('export box with no VGM still prompts', vExport.vgmMethod === 'No VGM declaration');
+
+console.log('B28 — D&D alert template fits the box clock');
+check('overdue box (5 days over) → overdue template, not 72h', pickDdAlertTemplateId(-5) === 'tpl-overdue-demurrage');
+check('1 day left → 24h final', pickDdAlertTemplateId(1) === 'tpl-24h-final');
+check('2 days left → 48h urgent', pickDdAlertTemplateId(2) === 'tpl-48h-urgent');
+check('3 days left → 72h notice', pickDdAlertTemplateId(3) === 'tpl-72h-warning');
+check('unknown → 72h notice (never invented)', pickDdAlertTemplateId(null) === 'tpl-72h-warning');
 
 console.log(`\nfix10-b4: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

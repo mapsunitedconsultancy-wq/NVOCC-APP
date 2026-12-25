@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { carrierFilterOptions, matchesCarrier } from '../../lib/carrierOptions';
 import { useApp } from '../../context/AppContext';
 import {
@@ -10,6 +10,7 @@ import {
   calculateCFSCharges,
   WHATSAPP_ALERT_TEMPLATES,
   fillWhatsAppTemplate,
+  pickDdAlertTemplateId,
   CONTAINER_CONTROL_PRICING_PLANS
 } from '../../data/container-control';
 import {
@@ -237,6 +238,11 @@ export const ContainerControlPage: React.FC = () => {
       .sort((a, b) => a.dd!.daysRemaining - b.dd!.daysRemaining);
   }, [activeFleetContainers, dndByContainerId]);
   const previewBox = nearExpiryBoxes.find(x => x.c.containerNumber === simulatedContainerNo) || nearExpiryBoxes[0] || null;
+  // B28: suggest the template that fits the previewed box's own clock (overdue / 24h / 48h / 72h). The user can still
+  // pick a different template from the buttons; selecting another box re-suggests the one that fits it.
+  useEffect(() => {
+    if (previewBox?.dd) setSelectedTemplateId(pickDdAlertTemplateId(previewBox.dd.daysRemaining));
+  }, [previewBox?.c.containerNumber, previewBox?.dd?.daysRemaining]);
   // The alert log is only from containers on active (non-deleted) jobs (newest first)
   const alertHistory = useMemo(
     () => managedContainers
@@ -304,7 +310,9 @@ export const ContainerControlPage: React.FC = () => {
 
   const handleBulkWhatsApp = () => {
     selectedContainerIds.forEach(id => {
-      sendContainerWhatsAppAlert(id, 'tpl-72h-warning');
+      // B28: each box gets the template that fits its own clock (overdue / 24h / 48h / 72h), not a blanket 72h notice.
+      const dd = dndByContainerId.get(id);
+      sendContainerWhatsAppAlert(id, pickDdAlertTemplateId(dd?.daysRemaining));
     });
     showToast('success', 'Bulk Alerts Dispatched', `WhatsApp alerts dispatched to ${selectedContainerIds.length} container consignees.`);
     setSelectedContainerIds([]);
