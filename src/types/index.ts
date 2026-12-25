@@ -927,6 +927,9 @@ export interface DeliveryOrderItem {
   validTillDate: string;
   paymentCleared: boolean;
   securityDepositINR: number;
+  // Fix 10 D15: Direct Port Delivery — cargo cleared at the port without moving to a CFS.
+  // Optional; old records load as not-DPD. The 48-hour note is shown on the DO when true.
+  directPortDelivery?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════

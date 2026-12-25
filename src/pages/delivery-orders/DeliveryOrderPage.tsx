@@ -4,6 +4,7 @@ import { can, rolesAllowedText } from '../../utils/rbac';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useApp } from '../../context/AppContext';
 import { DeliveryOrderItem } from '../../types';
+import { buildPortPortalCsv, DPD_NOTE } from '../../lib/portPortalExport';
 import {
   FileCheck,
   Plus,
@@ -211,6 +212,19 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     showToast('success', 'DO Register Exported', 'Delivery orders register exported as CSV.');
   };
 
+  // D15: port / e-DO export — a CSV for the port community / EXIM portal (one row per container). No API (R-f).
+  const exportPortPortal = (dos: DeliveryOrderItem[], label: string) => {
+    if (!dos || dos.length === 0) { showToast('error', 'Nothing to export', 'No delivery orders match this view.'); return; }
+    const blob = new Blob([buildPortPortalCsv(dos)], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Port_Portal_${label.replace(/[^A-Za-z0-9_-]/g, '_')}_${getSystemDateISO()}.csv`;
+    a.click();
+    addAuditLog('Exported for port portal', 'Delivery Orders', label, `${currentUser.name} exported ${dos.length} delivery order(s) for the port portal.`);
+    showToast('success', 'Port Portal File Ready', `${dos.length} delivery order(s) exported. Upload it on the port community / EXIM portal.`);
+  };
+
   if (viewParam && !viewParam.startsWith('filter:')) {
     if (!detailDo) {
       return (
@@ -298,6 +312,15 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
               WhatsApp
             </button>
             <button
+              onClick={() => exportPortPortal([detailDo], detailDo.doNumber)}
+              data-do-port-export
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+              title="Download a CSV to upload to the port community / EXIM portal"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export for port portal
+            </button>
+            <button
               onClick={() => handleOpenDoDocument(detailDo)}
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-bold shadow-md ${
                 detailDo.status === 'Pending Charges' || !detailDo.paymentCleared
@@ -309,6 +332,35 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
               View &amp; Download DO PDF
             </button>
           </div>
+        </div>
+
+        {/* D15: Direct Port Delivery flag + 48-hour note */}
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2" data-do-dpd>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A]">Direct Port Delivery (DPD)</span>
+            <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${detailDo.directPortDelivery ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'}`}>
+              {detailDo.directPortDelivery ? 'YES' : 'NO'}
+            </span>
+            {detailDo.directPortDelivery && <span className="text-[10px] text-[#A8A299]">{DPD_NOTE}</span>}
+          </div>
+          {(() => {
+            const canEditDpd = currentUser.role === 'super_admin' || currentUser.role === 'operations';
+            return (
+              <button
+                type="button"
+                disabled={!canEditDpd}
+                title={canEditDpd ? 'Toggle Direct Port Delivery' : 'Only Operations or Super Admin can change this'}
+                onClick={() => {
+                  const next = !detailDo.directPortDelivery;
+                  updateDeliveryOrder(detailDo.id, { directPortDelivery: next });
+                  addAuditLog('Set Direct Port Delivery', 'Delivery Orders', detailDo.doNumber, `${currentUser.name} set DPD = ${next ? 'YES' : 'NO'} on ${detailDo.doNumber}.`);
+                }}
+                className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {detailDo.directPortDelivery ? 'Turn off DPD' : 'Mark as DPD'}
+              </button>
+            );
+          })()}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -470,6 +522,17 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           >
             <Download className="w-3.5 h-3.5 text-[#A8A299]" />
             <span>Export Register</span>
+          </button>
+
+          {/* D15: export the current (optionally vessel-filtered) import list for the port community / EXIM portal */}
+          <button
+            onClick={() => exportPortPortal(filteredOrders, 'list')}
+            data-do-port-export-list
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16263F] hover:bg-[#1D3251] text-xs font-semibold text-sky-300 border border-[#26395A] transition-colors"
+            title="Download a CSV of this list to upload to the port community / EXIM portal"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-300" />
+            <span>Export for port portal</span>
           </button>
 
           <button
