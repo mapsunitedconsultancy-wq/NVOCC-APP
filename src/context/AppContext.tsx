@@ -57,7 +57,7 @@ import {
   parseStandardDate
 } from '../utils/systemClock';
 import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
-import { mirrorCreditNoteFields, normalizeCreditNotes } from '../lib/creditNotes';
+import { mirrorCreditNoteFields, normalizeCreditNotes, isFullyCredited, openToCreditINR } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
@@ -110,6 +110,7 @@ import {
   listDropGuard,
   droppedListSaveMessage,
   DROPPED_LIST_SAVE_TITLE,
+  overlayLocalChanges,
   type AuditEventRow,
 } from '../lib/workspaceSync';
 import {
@@ -376,7 +377,7 @@ interface AppContextType {
   recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => string | null;
   reversePayment: (invoiceId: string, paymentId: string, reason: string) => boolean;
   cancelInvoice: (invoiceId: string, reason: string) => void;
-  createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string) => Invoice | null;
+  createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string) => Invoice | null;
 
   parties: Party[];
   addParty: (party: Party) => void;
@@ -3474,10 +3475,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };
 
-  const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string): Invoice | null => {
+  const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string): Invoice | null => {
     const orig = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!orig || creditAmountINR <= 0) return null;
     if (!requirePermission('creditNote.create', orig.invoiceNumber)) return null;
+    // Fix 10 A6: a credit note needs a reason, cannot exceed what is still open to credit, and is blocked once the
+    // invoice is fully credited (partial credit notes are allowed up to that cap).
+    if (!reason.trim()) {
+      showToast('error', 'Reason needed', 'Type why this credit note is being issued (it is kept on the note and the audit log).');
+      return null;
+    }
+    if (isFullyCredited(orig as any, invoices as any)) {
+      showToast('error', 'Already fully credited', `${orig.invoiceNumber} is already fully credited. No further credit note can be issued against it.`);
+      return null;
+    }
+    const openToCredit = openToCreditINR(orig as any, invoices as any);
+    if (creditAmountINR > openToCredit + 1.01) {
+      showToast('error', 'Amount too high', `At most ₹${openToCredit.toLocaleString('en-IN')} is still open to credit on ${orig.invoiceNumber}.`);
+      return null;
+    }
     // AP1: Invoice write-off / credit note > ₹25,000 requires Super Admin / Finance approval unless already approved
     if (creditAmountINR > 25000 && currentUser.role !== 'super_admin') {
       const approved = approvalRequests.some(
@@ -3513,8 +3529,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: cnNumber,
       invoiceNumber: cnNumber,
       invoiceType: 'Credit Note',
-      invoiceDate: formatDateStandard(getSystemDate()),
-      dueDate: formatDateStandard(getSystemDate()),
+      invoiceDate: formatDateStandard(creditDateIso ? new Date(`${creditDateIso}T00:00:00`) : getSystemDate()),
+      dueDate: formatDateStandard(creditDateIso ? new Date(`${creditDateIso}T00:00:00`) : getSystemDate()),
       creditNoteForInvoiceId: orig.invoiceNumber,
       lineItems: mirrored.lineItems as any,
       subtotal: mirrored.subtotal,
@@ -5984,9 +6000,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // The old code built it from the raw (unstripped) row, so hidden demo records (e.g. the 4 demo VGMs in Mapstesting)
     // sat in the baseline but never on screen. The guard then saw "list went from N to 0" and refused every save.
     let appliedSnap: WorkspaceSnapshot | null = null;
+    // Fix 10 A4: the save baseline must be the SERVER copy even when we overlay local records, so the next save pushes
+    // the merged result back (otherwise the re-added records would never reach Supabase).
+    let baselineSnap: WorkspaceSnapshot | null = null;
+    let a4Conflicts: string[] = [];
+    let a4ReAdded = 0;
     if (res.status === 'ok') {
       // A new company never loads built-in demo records, even if some were saved into its row earlier
-      const snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
+      let snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
+      baselineSnap = snap;
+      // Fix 10 A4: on a stale reload (a save collided, or the periodic pull ran), lay THIS browser's own changed
+      // records back on top of the latest server copy so a colleague's save AND this browser's un-saved records both
+      // survive. A plain 'load' (first mount) keeps the server copy as-is.
+      if (reason === 'stale' && syncTrackerRef.current.lastKnownPayload) {
+        const localPayload = buildWorkspacePayload(liveStateRef.current);
+        const overlay = overlayLocalChanges(syncTrackerRef.current.lastKnownPayload, snap as any, localPayload as any);
+        snap = overlay.merged as WorkspaceSnapshot;
+        a4Conflicts = overlay.conflicts;
+        a4ReAdded = overlay.reAdded;
+      }
       appliedSnap = snap;
       applyWorkspaceSnapshot(snap, reason === 'stale');
       // Audit rows that older versions kept inside the snapshot are copied once into the audit table (never lost).
@@ -6007,9 +6039,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch {}
       }
     }
-    const basePayload = res.status === 'ok' ? buildWorkspacePayload((appliedSnap ?? res.snapshot) as any) : {};
+    const basePayload = res.status === 'ok' ? buildWorkspacePayload((baselineSnap ?? appliedSnap ?? res.snapshot) as any) : {};
     syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null, undefined, basePayload);
     setWorkspaceEpoch(e => e + 1); // after React has applied the data, the effect below takes it as the starting point
+    // Fix 10 A4: tell the person what the overlay did. New records are kept silently (they just appear); a record changed
+    // on both sides is a real conflict they should re-check.
+    if (a4ReAdded > 0 && a4Conflicts.length === 0) {
+      showToast('info', 'Your changes were kept', `Reloaded the latest data and kept ${a4ReAdded} of your un-saved record(s).`);
+    }
+    if (a4Conflicts.length > 0) {
+      showToast('warning', 'Please re-check your changes', `Your change to ${a4Conflicts.length} record(s) was kept over a colleague's edit — please check: ${a4Conflicts.slice(0, 5).join(', ')}.`);
+    }
     return true;
   };
 
@@ -6242,19 +6282,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
+  // Fix 10 A4: also pull the latest company snapshot — on tab focus and every 45s while the page is idle — so a
+  // colleague's changes appear without a reload. "Idle" = nothing un-saved in this browser (no form mid-edit); the
+  // pull is skipped otherwise and the normal save (with its stale-merge) carries this browser's work. The pull routes
+  // through loadLatestWorkspaceRef('stale'), which overlays any local records, so it can never lose work.
   useEffect(() => {
     if (!isAuthenticated || !isSupabaseConfigured) return;
+    const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
     let last = 0;
+    const pullWorkspaceIfIdle = () => {
+      if (isDemo || isWorkspaceReloading()) return;
+      if (savingWorkspaceRef.current || workspaceLoadingRef.current) return;
+      const tracker = syncTrackerRef.current;
+      if (!tracker.loaded || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
+      // only when the page is quiescent — no un-saved local edits (R: never interrupt an open form)
+      const sig = workspaceSignature(buildWorkspacePayload(liveStateRef.current));
+      if (tracker.changedSince(sig).length > 0) return;
+      loadLatestWorkspaceRef.current('stale').catch(() => {});
+    };
     const onFocus = () => {
       if (document.visibilityState === 'hidden' || Date.now() - last < 30_000) return;
       last = Date.now();
       loadAuditLogRef.current().catch(() => {});
+      pullWorkspaceIfIdle();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
+    const interval = window.setInterval(pullWorkspaceIfIdle, 45_000);
     return () => {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
+      window.clearInterval(interval);
     };
   }, [isAuthenticated]);
 

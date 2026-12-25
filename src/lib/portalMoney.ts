@@ -3,6 +3,7 @@
  * (never as PAID), cancelled invoices are not shown, and "YTD" means this Indian financial year (1 April to 31 March).
  */
 import { parseStandardDate } from '../utils/systemClock';
+import { creditStandingLabel } from './creditNotes';
 
 type Rec = Record<string, any>;
 
@@ -22,8 +23,13 @@ export interface PortalInvoiceRow<T extends Rec = Rec> {
   balance: number;
 }
 
-/** The portal's invoice list: no cancelled invoices, credit notes negative and labelled. Drafts are not shown to a customer. */
-export function portalInvoiceRows<T extends Rec>(invoices: T[], balanceOf: (inv: T) => number = inv => Number(inv.balanceDue) || 0, fmt: (n: number) => string = n => String(n)): PortalInvoiceRow<T>[] {
+/**
+ * The portal's invoice list: no cancelled invoices, credit notes negative and labelled. Drafts are not shown to a customer.
+ * Fix 10 A6: a credited invoice reads "Credited" / "Partly credited" here too — never "PAID" (it matches Invoicing).
+ * `all` is the full invoice list (credit notes included) used to work out the credit standing; it defaults to `invoices`.
+ */
+export function portalInvoiceRows<T extends Rec>(invoices: T[], balanceOf: (inv: T) => number = inv => Number(inv.balanceDue) || 0, fmt: (n: number) => string = n => String(n), all?: T[]): PortalInvoiceRow<T>[] {
+  const everything = all || invoices || [];
   return (invoices || [])
     .filter(inv => inv && !isCancelledInvoice(inv) && String(inv.status || '') !== 'Draft')
     .map(inv => {
@@ -31,14 +37,20 @@ export function portalInvoiceRows<T extends Rec>(invoices: T[], balanceOf: (inv:
       if (isCreditNote(inv)) {
         return { inv, kind: 'Credit Note' as const, signedTotal: -Math.abs(total), state: 'credit' as const, badge: 'Credit Note', balance: 0 };
       }
+      const standing = creditStandingLabel(inv as any, everything as any);
       const balance = Math.max(0, balanceOf(inv));
+      // A fully-credited invoice is never "PAID": it reads with its credit standing and shows no Pay button.
+      if (standing === 'Credited' || standing === 'Credited — refund due') {
+        return { inv, kind: isDebitNote(inv) ? 'Debit Note' as const : 'Tax Invoice' as const, signedTotal: total, state: 'credit' as const, badge: standing, balance: 0 };
+      }
       const paid = balance <= 0;
+      const dueText = paid ? 'PAID' : `Due ${fmt(Math.round(balance))}`;
       return {
         inv,
         kind: isDebitNote(inv) ? 'Debit Note' as const : 'Tax Invoice' as const,
         signedTotal: total,
         state: paid ? 'paid' as const : 'due' as const,
-        badge: paid ? 'PAID' : `Due ${fmt(Math.round(balance))}`,
+        badge: standing === 'Partly credited' ? `Partly credited${paid ? '' : ` · ${dueText}`}` : dueText,
         balance,
       };
     });

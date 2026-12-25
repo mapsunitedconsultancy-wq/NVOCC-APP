@@ -80,7 +80,24 @@ export function creditedLabel(inv: Inv, all: Inv[]): 'Credited' | 'Credited — 
   return Number(inv.amountPaid || 0) > 0.5 ? 'Credited — refund due' : 'Credited';
 }
 
-/** The status word to show for an invoice: the credited wording wins over a stored "Paid". */
+/** Fix 10 A6: how much of an invoice is still open to credit (grand total less what is already credited). */
+export function openToCreditINR(inv: Inv, all: Inv[]): number {
+  if (!inv || inv.invoiceType === 'Credit Note') return 0;
+  return r2(Math.max(0, Number(inv.grandTotal || 0) - creditedTotalINR(inv, all)));
+}
+
+/**
+ * Fix 10 A6: the credit standing shown everywhere (Invoicing, lists, Customer Portal):
+ * "Credited" / "Credited — refund due" when fully credited, "Partly credited" when some but not all is credited, else null.
+ */
+export function creditStandingLabel(inv: Inv, all: Inv[]): 'Credited' | 'Credited — refund due' | 'Partly credited' | null {
+  if (!inv || inv.invoiceType === 'Credit Note' || inv.status === 'Cancelled') return null;
+  const full = creditedLabel(inv, all);
+  if (full) return full;
+  return creditedTotalINR(inv, all) > 0.5 ? 'Partly credited' : null;
+}
+
+/** The status word to show for an invoice: the credited wording (full or partial) wins over a stored "Paid". */
 export function invoiceStatusWord(inv: Inv, all: Inv[]): string {
-  return creditedLabel(inv, all) || inv.status;
+  return creditStandingLabel(inv, all) || inv.status;
 }

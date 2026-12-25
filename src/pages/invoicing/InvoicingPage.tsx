@@ -17,7 +17,7 @@ import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules'
 import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
-import { invoiceStatusWord, isFullyCredited, creditedLabel } from '../../lib/creditNotes';
+import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel, openToCreditINR } from '../../lib/creditNotes';
 import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
 interface InvoicingPageProps {
@@ -71,6 +71,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [ledgerParty, setLedgerParty] = useState('');
   const [cancelTargetInvoice, setCancelTargetInvoice] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState('');
+  // Fix 10 A6: the credit-note dialog (amount capped to what is still open to credit, reason required, date, confirm)
+  const [cnTarget, setCnTarget] = useState<Invoice | null>(null);
+  const [cnAmount, setCnAmount] = useState<number>(0);
+  const [cnReason, setCnReason] = useState('');
+  const [cnDate, setCnDate] = useState<string>(getSystemDateISO());
 
   const legacyZeroGstInvoices = React.useMemo(() => findLegacyZeroGstInvoices(invoices), [invoices]);
 
@@ -167,8 +172,30 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     setCancelReason('');
   };
 
+  // Fix 10 A6: open the credit-note dialog prefilled with what is still open to credit — no more one-click full credit.
   const handleCreateCn = (inv: Invoice) => {
-    createCreditNote(inv.id, inv.grandTotal, `Credit Note against ${inv.invoiceNumber}`);
+    setCnTarget(inv);
+    setCnAmount(openToCreditINR(inv, invoices));
+    setCnReason('');
+    setCnDate(getSystemDateISO());
+  };
+
+  const cnOpenToCredit = cnTarget ? openToCreditINR(cnTarget, invoices) : 0;
+  const handleConfirmCn = () => {
+    if (!cnTarget) return;
+    if (!cnReason.trim()) {
+      showToast('error', 'Reason Required', 'Enter why this credit note is being issued.');
+      return;
+    }
+    if (!(cnAmount > 0) || cnAmount > cnOpenToCredit + 1.01) {
+      showToast('error', 'Check the amount', `Enter an amount between ₹1 and ₹${cnOpenToCredit.toLocaleString('en-IN')} (still open to credit).`);
+      return;
+    }
+    const created = createCreditNote(cnTarget.id, cnAmount, cnReason.trim(), cnDate);
+    if (created) {
+      setCnTarget(null);
+      setCnReason('');
+    }
   };
 
   const [waReminderInvoice, setWaReminderInvoice] = useState<Invoice | null>(null);
@@ -827,7 +854,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           : 'bg-amber-950 text-amber-300 border border-amber-800'
                       }`}
                     >
-                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : creditedLabel(inv, invoices) ? creditedLabel(inv, invoices) : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
+                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : creditStandingLabel(inv, invoices) ? creditStandingLabel(inv, invoices) : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
                     </span>
                   </td>
                   <td onClick={e => e.stopPropagation()} className="p-3 text-right font-sans">
@@ -1072,6 +1099,64 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 className="px-4 py-1.5 rounded bg-rose-600 hover:bg-rose-700 text-white font-bold"
               >
                 Confirm Cancellation
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Fix 10 A6: Credit Note dialog — amount (≤ open to credit), reason (required), date, confirm */}
+      {cnTarget && (
+        <Modal
+          isOpen={true}
+          onClose={() => setCnTarget(null)}
+          title={`Credit Note against ${cnTarget.invoiceNumber}`}
+          subtitle={`Party: ${cnTarget.billToPartyName} • Invoice total: ${formatINR(cnTarget.grandTotal)} • Open to credit: ${formatINR(cnOpenToCredit)}`}
+          maxWidth="md"
+        >
+          <div className="space-y-3 text-xs">
+            <p className="text-sky-200 bg-sky-950/40 border border-sky-700/40 rounded-lg p-2.5">
+              A credit note reduces the receivable on this invoice. You can credit part of it; the balance stays open for a later credit note. The note mirrors the invoice's GST in the same proportion.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Credit Amount (₹) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  max={cnOpenToCredit}
+                  value={cnAmount || ''}
+                  onChange={e => setCnAmount(Number(e.target.value))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+                <p className="text-[10px] text-[#A8A299] mt-1">At most {formatINR(cnOpenToCredit)} is open to credit.</p>
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Credit Note Date *</label>
+                <input
+                  type="date"
+                  value={cnDate}
+                  onChange={e => setCnDate(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Reason *</label>
+              <textarea
+                rows={3}
+                value={cnReason}
+                onChange={e => setCnReason(e.target.value)}
+                placeholder="e.g. Rate correction after customer dispute / short shipment / post-GSTR-1 adjustment"
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button type="button" onClick={() => setCnTarget(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">
+                Cancel
+              </button>
+              <button type="button" onClick={handleConfirmCn} className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
+                Issue Credit Note
               </button>
             </div>
           </div>

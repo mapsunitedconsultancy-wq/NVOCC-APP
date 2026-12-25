@@ -70,5 +70,6 @@ test('A1: AppContext builds the save baseline from the stripped snapshot, not th
   // The baseline (markLoaded payload) is built from the same `snap` that is applied to the screen.
   assert.match(app, /markLoaded\([^)]*basePayload\)/);
   assert.doesNotMatch(app, /buildWorkspacePayload\(res\.snapshot as any\)/, 'the raw unstripped snapshot must not feed the baseline');
-  assert.match(app, /basePayload = res\.status === 'ok' \? buildWorkspacePayload\(\(appliedSnap/);
+  // Fix 10 A4 renamed the baseline to the stripped SERVER snap (baselineSnap), still never the raw row.
+  assert.match(app, /basePayload = res\.status === 'ok' \? buildWorkspacePayload\(\(baselineSnap \?\? appliedSnap/);
 });

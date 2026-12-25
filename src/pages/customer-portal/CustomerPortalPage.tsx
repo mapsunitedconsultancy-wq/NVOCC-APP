@@ -364,7 +364,7 @@ export const CustomerPortalPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[10px] text-[#A8A299] font-mono mt-0.5">
-                      {kind !== 'Tax Invoice' ? `${kind} · ` : ''}Date: {formatDateStandard(inv.invoiceDate)} · {state === 'credit' ? 'Credit' : 'Total'}: <span data-portal-invoice-amount>{signedTotal < 0 ? `-${formatINR(Math.abs(signedTotal))}` : formatINR(signedTotal)}</span>
+                      {kind !== 'Tax Invoice' ? `${kind} · ` : ''}Date: {formatDateStandard(inv.invoiceDate)} · {kind === 'Credit Note' ? 'Credit' : 'Total'}: <span data-portal-invoice-amount>{signedTotal < 0 ? `-${formatINR(Math.abs(signedTotal))}` : formatINR(signedTotal)}</span>
                       {state === 'credit' && inv.creditNoteForInvoiceId ? ` · against ${inv.creditNoteForInvoiceId}` : ''}
                     </p>
                   </div>

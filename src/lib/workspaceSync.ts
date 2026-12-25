@@ -120,6 +120,71 @@ export function listDropGuard(
   return dropped;
 }
 
+export interface OverlayResult {
+  /** The server snapshot with this browser's own changed records laid back on top. */
+  merged: Record<string, any>;
+  /** "<collection>:<id>" for each record changed on BOTH sides (the person should re-check these). */
+  conflicts: string[];
+  /** How many brand-new local records were re-added (never lost). */
+  reAdded: number;
+}
+
+const recordId = (r: any): string | null =>
+  r && (r.id ?? r.ID ?? (r as any)._id) != null ? String(r.id ?? r.ID ?? (r as any)._id) : null;
+
+const safeJson = (v: any): string => { try { return JSON.stringify(v) ?? ''; } catch { return ''; } };
+
+/**
+ * Fix 10 A4: lay THIS browser's own changed records back on top of the latest server snapshot, so a colleague's save
+ * and this browser's un-saved records BOTH survive (never lose a new record). Per list collection (records with an id):
+ *  - a record whose id is not on the server is a NEW local record  -> kept;
+ *  - a record changed locally while the server copy still equals the baseline -> the local change wins;
+ *  - a record changed on BOTH sides -> the local copy is kept and the id is reported as a conflict to re-check.
+ * A record this browser never touched (equals the baseline) is left as the server has it — so a colleague's edit and a
+ * colleague's delete are both honoured. Non-list values come straight from the server copy.
+ */
+export function overlayLocalChanges(
+  baseline: Record<string, any> | null,
+  server: Record<string, any>,
+  local: Record<string, any>,
+  listKeys: readonly string[] = LIST_DROP_GUARD_KEYS,
+): OverlayResult {
+  const merged: Record<string, any> = { ...server };
+  const conflicts: string[] = [];
+  let reAdded = 0;
+  for (const key of listKeys) {
+    const localList = Array.isArray(local?.[key]) ? local[key] : null;
+    if (!localList) continue; // this browser holds no list here -> leave the server copy untouched
+    const serverList: any[] = Array.isArray(server?.[key]) ? server[key] : [];
+    const baseList: any[] = Array.isArray(baseline?.[key]) ? baseline[key] : [];
+    const baseById = new Map<string, any>();
+    for (const r of baseList) { const id = recordId(r); if (id) baseById.set(id, r); }
+    const serverById = new Map<string, any>();
+    for (const r of serverList) { const id = recordId(r); if (id) serverById.set(id, r); }
+    const out = [...serverList];
+    const outIndex = new Map<string, number>();
+    out.forEach((r, i) => { const id = recordId(r); if (id) outIndex.set(id, i); });
+    for (const rec of localList) {
+      const id = recordId(rec);
+      if (!id) continue; // cannot identify -> keep the server copy
+      const baseRec = baseById.get(id);
+      const changedLocally = !baseRec || safeJson(baseRec) !== safeJson(rec);
+      if (!changedLocally) continue; // untouched here -> honour the server (incl. a colleague's edit/delete)
+      const serverRec = serverById.get(id);
+      if (!serverRec) {
+        out.push(rec); // new local record (or server removed it while this browser edited it): keep the work
+        reAdded += 1;
+      } else {
+        const serverChanged = !baseRec || safeJson(baseRec) !== safeJson(serverRec);
+        out[outIndex.get(id)!] = rec; // local change wins
+        if (serverChanged && safeJson(serverRec) !== safeJson(rec)) conflicts.push(`${key}:${id}`);
+      }
+    }
+    merged[key] = out;
+  }
+  return { merged, conflicts, reAdded };
+}
+
 export const DROPPED_LIST_SAVE_TITLE = 'Save stopped';
 export function droppedListSaveMessage(keys: DropGuardKey[]): string {
   const labels: Record<DropGuardKey, string> = {
