@@ -64,6 +64,9 @@ export const FIRM_DETAILS = {
   // warned 30 days before expiry, and blocks "Issue final HBL" once expired. Blank until the company enters it.
   mtoRegistrationNumber: '',
   mtoExpiryDate: '',
+  // Fix 10 D17: authorised signatory shown on HBL / DO / invoice / statement / quote prints. Blank until entered.
+  signatoryName: '',
+  signatoryDesignation: '',
   bankAccounts: [] as BankAccount[]
 };
 

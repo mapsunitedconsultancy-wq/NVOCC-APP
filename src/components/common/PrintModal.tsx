@@ -46,6 +46,7 @@ import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
 import { annexureTotals, dgLine, mblContainerRows, mblParties, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import { effectiveLawJurisdiction } from '../../lib/blLawJurisdiction';
+import { personDisplayName } from '../../lib/userAdmin';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -76,6 +77,8 @@ export const PrintModal: React.FC = () => {
   const effectiveLetterheadUrl = firmDetails?.letterheadUrl || readCachedBrandingAsset('letterhead') || '';
   const effectiveSignatureUrl = firmDetails?.signatureUrl || readCachedBrandingAsset('signature') || '';
   const effectiveSealUrl = companySeal || readCachedBrandingAsset('seal') || '';
+  // D17: a provenance line printed on HBL / DO / invoice / statement / quote.
+  const digitallyGeneratedLine = `Digitally generated on ${formatDateStandard(getSystemDate())} by ${personDisplayName(currentUser?.name, currentUser?.email)}`;
 
   // Round 11 fix 1: VGM / EGM / IGM are rendered from view-models. Logo = the company's own uploaded logo
   // (none -> company name only); document prefix = the company's own setting (never MAPS for a non-demo company).
@@ -1968,6 +1971,9 @@ export const PrintModal: React.FC = () => {
                         </div>
                       )}
 
+                      {/* D17: provenance line */}
+                      <div className="pt-0.5 text-[6px] text-zinc-500" data-digitally-generated>{digitallyGeneratedLine}</div>
+
                       {/* Bottom Disclaimer & Page Number */}
                       <div className="pt-1 flex items-center justify-between text-[7px] font-bold uppercase text-black">
                         <div>
@@ -2381,12 +2387,18 @@ export const PrintModal: React.FC = () => {
                         />
                       )}
                       <p className="font-bold text-black">As Agents.</p>
+                      {/* D17: authorised signatory name + designation */}
+                      {(firmDetails as any)?.signatoryName && (
+                        <p className="text-black">{(firmDetails as any).signatoryName}{(firmDetails as any)?.signatoryDesignation ? `, ${(firmDetails as any).signatoryDesignation}` : ''}</p>
+                      )}
                     </div>
                     {!(doSigned && (effectiveSealUrl || effectiveSignatureUrl)) && (
                       <p className="font-bold text-black mt-2" data-do-computer-generated>
                         Please note this is a computer-generated document, hence no signature and stamp required.
                       </p>
                     )}
+                    {/* D17: provenance line */}
+                    <p className="text-[7px] text-zinc-500 mt-1" data-digitally-generated>{digitallyGeneratedLine}</p>
                   </div>
                 </div>
               );
@@ -3189,8 +3201,14 @@ export const PrintModal: React.FC = () => {
                       <p className="text-[7.5px] font-semibold tracking-[0.14em] text-[#71717A] uppercase mt-1">
                         {isInvoiceDraft ? 'DRAFT RECORD — NOT ISSUED' : 'AUTHORISED SIGNATORY'}
                       </p>
+                      {/* D17: authorised signatory name + designation */}
+                      {(firmDetails as any)?.signatoryName && (
+                        <p className="text-[8px] text-[#111111] mt-0.5">{(firmDetails as any).signatoryName}{(firmDetails as any)?.signatoryDesignation ? `, ${(firmDetails as any).signatoryDesignation}` : ''}</p>
+                      )}
                     </div>
                   </div>
+                  {/* D17: provenance line */}
+                  <div className="px-1 pt-1 text-[7px] text-[#A1A1AA]" data-digitally-generated>{digitallyGeneratedLine}</div>
                 </div>
               );
             })()}
@@ -3415,6 +3433,8 @@ export const PrintModal: React.FC = () => {
                     <p className="text-zinc-600 text-[9px]">{[isQuoteDraft ? qSignerName : '', qSignerRole].filter(Boolean).join(' • ')}{(isQuoteDraft ? qSignerName || qSignerRole : qSignerRole) ? ' • ' : ''}{formatDateStandard(data.issueDate || data.validUntil)}</p>
                   </div>
                 </div>
+                {/* D17: provenance line */}
+                <p className="text-[7.5px] text-zinc-400 mt-1" data-digitally-generated>{digitallyGeneratedLine}</p>
                     </>
                   );
                 })()}
@@ -3592,6 +3612,8 @@ export const PrintModal: React.FC = () => {
                     {(firmDetails as any).signatoryDesignation && <p className="text-zinc-600">{(firmDetails as any).signatoryDesignation}</p>}
                   </div>
                 </div>
+                {/* D17: provenance line */}
+                <p className="text-[8px] text-zinc-400 mt-2" data-digitally-generated>{digitallyGeneratedLine}</p>
               </div>
             ))(data.statement)}
 

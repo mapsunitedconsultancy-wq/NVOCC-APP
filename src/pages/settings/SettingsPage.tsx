@@ -112,6 +112,9 @@ export const SettingsPage: React.FC = () => {
   const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
   const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
   const [letterheadTagline, setLetterheadTagline] = useState<string>(firmDetails.letterheadTagline || 'NVOCC · FREIGHT FORWARDER · LOGISTICS');
+  // D17: authorised signatory name + designation printed on HBL / DO / invoice / statement / quote
+  const [signatoryName, setSignatoryName] = useState<string>((firmDetails as any).signatoryName || '');
+  const [signatoryDesignation, setSignatoryDesignation] = useState<string>((firmDetails as any).signatoryDesignation || '');
   const [uploadingAsset, setUploadingAsset] = useState<BrandingAssetKind | null>(null);
   const [isSavingFirm, setIsSavingFirm] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
@@ -238,6 +241,8 @@ export const SettingsPage: React.FC = () => {
     setLogoPreview(firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
     setLetterheadPreview(firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
     setSignaturePreview(firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
+    setSignatoryName((firmDetails as any).signatoryName || '');
+    setSignatoryDesignation((firmDetails as any).signatoryDesignation || '');
     if (firmDetails.letterheadTagline) {
       setLetterheadTagline(firmDetails.letterheadTagline);
     }
@@ -1210,6 +1215,35 @@ export const SettingsPage: React.FC = () => {
                     Remove Signature
                   </button>
                 )}
+
+                {/* D17: authorised signatory name + designation + e-sign note */}
+                <div className="pt-2 mt-1 border-t border-[#26395A] space-y-1.5">
+                  <input
+                    type="text"
+                    data-signatory-name
+                    value={signatoryName}
+                    onChange={e => setSignatoryName(e.target.value)}
+                    placeholder="Authorised signatory name"
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                  <input
+                    type="text"
+                    data-signatory-designation
+                    value={signatoryDesignation}
+                    onChange={e => setSignatoryDesignation(e.target.value)}
+                    placeholder="Designation (e.g. Director)"
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                  <button
+                    type="button"
+                    {...branchPerm.btn('settings.edit')}
+                    onClick={() => { updateFirmDetails({ signatoryName: signatoryName.trim(), signatoryDesignation: signatoryDesignation.trim() } as any); showToast('success', 'Signatory saved', 'The authorised signatory prints on HBL, DO, invoice, statement and quote.'); }}
+                    className="w-full px-3 py-1.5 rounded bg-emerald-600 text-white font-bold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Save signatory
+                  </button>
+                  <p className="text-[9.5px] text-[#6E6A64]">For legal e-sign, connect a provider later.</p>
+                </div>
               </div>
             </div>
           </div>
