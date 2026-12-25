@@ -256,7 +256,8 @@ export interface ResolvedDdTariff {
 }
 
 let companyTariffRegistry: CompanyDdTariff[] = [];
-let ddFxRegistry = { rate: 84.25, date: '' };
+// A5/D1: 0 until the app sets the company USD rate — no silent 84.25 default.
+let ddFxRegistry = { rate: 0, date: '' };
 
 /** The company's own tariffs (set by the app from the saved company workspace). */
 export function setCompanyDdTariffs(list: CompanyDdTariff[] | undefined | null): void {
@@ -264,9 +265,9 @@ export function setCompanyDdTariffs(list: CompanyDdTariff[] | undefined | null):
 }
 export function getCompanyDdTariffs(): CompanyDdTariff[] { return companyTariffRegistry; }
 
-/** B5: the one USD->INR rate D&D converts with (the app sets it from the company's invoices). */
+/** B5/A5: the one USD->INR rate D&D converts with (the app sets it from the company Exchange Rates table). 0 = not set. */
 export function setDdExchangeRate(rate: number, date = ''): void {
-  if (Number(rate) > 0) ddFxRegistry = { rate: Number(rate), date };
+  ddFxRegistry = { rate: Math.max(0, Number(rate) || 0), date };
 }
 export function getDdExchangeRate(): { rate: number; date: string } { return ddFxRegistry; }
 

@@ -9,8 +9,9 @@ import { numberToWordsINR, formatINR } from '../../utils/formatters';
 import { buildRouteChargeDescription, resolveChargeGstRate, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
 import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode } from '../../lib/gstCompliance';
 import { validateGSTIN } from '../../utils/validators';
-import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
+import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
+import { companyRateOn, noRateMessage } from '../../lib/exchangeRates';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
 import type { DdInvoiceDraft } from '../../lib/ddInvoice';
@@ -75,7 +76,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, ensureNumberingPrefix, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, ensureNumberingPrefix, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
 
   const today = getSystemDate();
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
@@ -101,8 +102,21 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [isReverseCharge, setIsReverseCharge] = useState(false);
   const [taxRegime, setTaxRegime] = useState<'INTRA' | 'INTER' | 'EXPORT_LUT'>('INTRA');
   const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('PER_LINE');
-  const [exchangeRate, setExchangeRate] = useState<number>(DEFAULT_SYSTEM_ROE);
+  // A5 / D1: the USD rate comes from Settings > Exchange Rates (company rate for the invoice date).
+  // No silent 84.25 default — when the table has no rate the box stays empty (0) and the save is blocked.
+  const [exchangeRate, setExchangeRate] = useState<number>(() => companyRateOn(exchangeRates, 'USD', getSystemDateISO(today)) || 0);
+  const [fxTouched, setFxTouched] = useState(false);
   const [exchangeRateRefDate, setExchangeRateRefDate] = useState(todayDisplay);
+  // Keep the rate in step with the invoice date and the table until the user types over it.
+  useEffect(() => {
+    if (fxTouched) return;
+    const rate = companyRateOn(exchangeRates, 'USD', getSystemDateISO(invoiceDate));
+    if (rate && rate > 0) {
+      setExchangeRate(rate);
+      setExchangeRateRefDate(invoiceDate);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [invoiceDate, exchangeRates, fxTouched]);
   const [autoRoundOff, setAutoRoundOff] = useState(true);
   const [paymentTermsLabel, setPaymentTermsLabel] = useState(() => creditTermsText(creditDaysFor(null, firmDetails as any)));
   useEffect(() => {
@@ -274,7 +288,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setCargoDescription(found.cargoDescription || '');
     setGrossWeight(found.grossWeight ? `${found.grossWeight.toLocaleString('en-IN')} KG` : '');
     setReferenceNo(found.referenceNo || found.id);
-    if (found.roe || found.exchangeRate) setExchangeRate(getEffectiveJobRoe(found, DEFAULT_SYSTEM_ROE));
+    // A saved job keeps its own rate (R-g); only then do we treat the rate as set by the user.
+    if (found.roe || found.exchangeRate) {
+      setExchangeRate(getEffectiveJobRoe(found, companyRateOn(exchangeRates, 'USD', getSystemDateISO(invoiceDate)) || 0));
+      setFxTouched(true);
+    }
 
     const isExportJob = !isImportJob(found) && (found.polCode || '').toUpperCase().startsWith('IN') && !(found.podCode || '').toUpperCase().startsWith('IN');
     // R1: on an import job the Indian consignee is billed (never the overseas shipper); an export bills the shipper.
@@ -290,7 +308,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
     const sellCharges = (found.charges || []).filter(c => !c.isCost && (c.sellRate ?? c.amount ?? 0) > 0);
     if (sellCharges.length > 0) {
-      const fx = getEffectiveJobRoe(found, Number(exchangeRate) || DEFAULT_SYSTEM_ROE);
+      const fx = getEffectiveJobRoe(found, Number(exchangeRate) || 0);
       const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
         const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
         const ccy: 'USD' | 'INR' = (ch.sellCurrency ?? ch.currency) === 'USD' ? 'USD' : 'INR';
@@ -401,7 +419,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   // Live financial summary matching PDF calculations — line-by-line GST for Export LUT + Domestic (I2, INV3)
   const totals = useMemo(() => {
-    const safeFx = Math.max(1, Number(exchangeRate) || DEFAULT_SYSTEM_ROE);
+    // A5: no silent default. When no rate is set USD lines convert at 0 here (clearly incomplete) and the save is blocked.
+    const safeFx = Number(exchangeRate) > 0 ? Number(exchangeRate) : 0;
     const usdSubtotal = Number(
       lineItems.filter(l => l.currency === 'USD').reduce((sum, l) => sum + (l.amount || 0), 0).toFixed(2)
     );
@@ -501,6 +520,12 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
     if (lineItems.some(li => !li.description.trim())) {
       showToast('error', 'Blank Description', 'Please enter a description for every line item.');
+      return;
+    }
+    // A5: a USD line cannot be priced without a company USD rate — block the save until one is set (no silent 84.25).
+    const hasUsdLine = lineItems.some(l => l.currency === 'USD' && Number(l.amount || 0) !== 0);
+    if (hasUsdLine && !(Number(exchangeRate) > 0)) {
+      showToast('error', 'USD Rate Not Set', noRateMessage('USD'));
       return;
     }
     if (totals.taxableValueINR <= 0) {
@@ -770,10 +795,14 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               <input
                 type="number"
                 step="0.01"
-                value={exchangeRate}
-                onChange={e => setExchangeRate(Number(e.target.value))}
-                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1.5 font-mono text-emerald-400 font-bold"
+                value={exchangeRate || ''}
+                placeholder="Not set"
+                onChange={e => { setFxTouched(true); setExchangeRate(Number(e.target.value)); }}
+                className={`w-full bg-[#16263F] border rounded-lg px-2.5 py-1.5 font-mono font-bold ${Number(exchangeRate) > 0 ? 'border-[#26395A] text-emerald-400' : 'border-rose-500/60 text-rose-300'}`}
               />
+              {!(Number(exchangeRate) > 0) && (
+                <p className="text-[10px] text-rose-300 mt-1">{noRateMessage('USD')}</p>
+              )}
             </div>
 
             <div>

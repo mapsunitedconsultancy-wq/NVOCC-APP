@@ -1,4 +1,5 @@
 import { PortsSettings } from './PortsSettings';
+import { ExchangeRatesPanel } from './ExchangeRatesPanel';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
@@ -80,9 +81,10 @@ export const SettingsPage: React.FC = () => {
     parties,
     customerPartyLinks,
     setCustomerPartyLinks,
+    exchangeRates,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates'>('firm');
   // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
   useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
@@ -399,6 +401,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'firm', label: 'Firm Identity & Tax' },
           { id: 'branding', label: 'Firm Branding & Letterhead' },
           { id: 'bank', label: 'Bank Accounts & UPI' },
+          { id: 'rates', label: `Exchange Rates (${exchangeRates.length})` },
           { id: 'charges', label: `Charge Master (${chargeMaster.length})` },
           { id: 'users', label: `Users & Roles (${users.length})` },
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
@@ -406,8 +409,8 @@ export const SettingsPage: React.FC = () => {
           { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
-          { id: 'ports', label: 'Ports' },
-          { id: 'subscription', label: isNewTenantWorkspace() ? 'Subscription Plan' : 'Subscription Plan (Growth)' }
+          { id: 'ports', label: 'Ports' }
+          // Fix 10 B24: the Subscription tab is hidden (Aman sets prices outside the app)
         ].map(t => (
           <button
             key={t.id}
@@ -2249,55 +2252,10 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: SUBSCRIPTION */}
-      {activeTab === 'subscription' && (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-            <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Current Plan: {isNewTenantWorkspace() ? 'No plan set' : 'MAPS Growth Plan'}</span>
-              <p className="text-[11px] text-[#A8A299]">{isNewTenantWorkspace() ? 'No subscription has been set for this company yet' : 'Active subscription billed monthly'}</p>
-            </div>
-            <span className="text-xl font-bold font-mono text-[#E88B2A]">{isNewTenantWorkspace() ? '—' : '₹25,000 / month'}</span>
-          </div>
+      {/* Fix 10 D1: TAB — EXCHANGE RATES */}
+      {activeTab === 'rates' && <ExchangeRatesPanel />}
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2">
-            {[
-              { title: 'Starter Plan', price: '₹5,000/mo', sub: '1-3 Users • 50 Shipments', active: false },
-              { title: 'Growth Plan', price: '₹25,000/mo', sub: '5-10 Users • 200 Shipments', active: !isNewTenantWorkspace(), tag: 'MOST POPULAR' },
-              { title: 'Pro Plan', price: '₹40,000/mo', sub: '10-30 Users • Unlimited Jobs', active: false },
-              { title: 'Enterprise', price: 'Custom', sub: '30+ Users • Dedicated Support', active: false }
-            ].map((p, i) => (
-              <div
-                key={i}
-                className={`p-3.5 rounded-xl border flex flex-col justify-between ${
-                  p.active ? 'bg-[#16263F] border-[#E88B2A] ring-2 ring-[#E88B2A]/20' : 'bg-[#16263F]/50 border-[#26395A]'
-                }`}
-              >
-                <div>
-                  {p.tag && <span className="px-1.5 py-0.2 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-[9px] mb-1 inline-block">{p.tag}</span>}
-                  <h4 className="font-bold text-sm text-[#F4EFE6]">{p.title}</h4>
-                  <p className="font-mono font-bold text-base text-[#E88B2A] mt-1">{p.price}</p>
-                  <p className="text-[10px] text-[#A8A299] mt-1">{p.sub}</p>
-                </div>
-                <div className="pt-3 border-t border-[#1C2D4A] mt-3">
-                  {p.active ? (
-                    <span className="text-emerald-400 font-bold flex items-center gap-1 text-[11px]">
-                      <Check className="w-3.5 h-3.5" /> Current Plan
-                    </span>
-                  ) : (
-                    <button
-                      onClick={() => showToast('info', 'Plan Upgrade', 'Contact MAPS sales desk for immediate upgrade')}
-                      className="w-full py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-[#F4EFE6] text-xs font-semibold"
-                    >
-                      Upgrade
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Fix 10 B24: the Subscription tab was removed (Aman sets prices outside the app) */}
 
       {/* TAB: BRANCH MANAGEMENT */}
       {activeTab === 'branches' && (
@@ -2350,12 +2308,7 @@ export const SettingsPage: React.FC = () => {
               <span className="font-bold text-sm text-[#F4EFE6]">Approval Chains</span>
               <p className="text-[11px] text-[#A8A299]">Policy gates for high-risk operations. Each rule shows where it is checked.</p>
             </div>
-            <button
-              onClick={() => showToast('info', 'Nothing to save', 'These rules are built in for now. Editing them is not available yet.')}
-              className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
-            >
-              Save Approval Policy
-            </button>
+            {/* Fix 10 B24: the "Save Approval Policy" button was removed — it saved nothing. */}
           </div>
 
           <div className="space-y-3">

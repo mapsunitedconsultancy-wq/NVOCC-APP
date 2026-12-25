@@ -32,7 +32,6 @@ import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { validateISO6346 } from '../../utils/validators';
 import { containerNeededMessage } from '../../lib/containerRequired';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
-import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findExistingHbls, duplicateHblWarning } from '../../lib/hblDuplicate';
 
 interface CreateHblModalProps {
@@ -209,12 +208,13 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   // Free Days Structured (B-5) & Freight synced from Shipment (H2)
   const deriveShipmentFreightUSD = (shp?: typeof shipment) => {
     if (!shp?.charges?.length) return 0;
-    const fx = Number(shp.roe || shp.exchangeRate) || DEFAULT_SYSTEM_ROE;
+    // A5: the job's own saved rate; 0 when none (INR charges are not back-converted rather than using a silent 84.25).
+    const fx = Number(shp.roe || shp.exchangeRate) || 0;
     return Math.round(
       shp.charges.filter(c => !c.isCost).reduce((sum, c) => {
         const amt = c.sellRate ?? c.amount ?? 0;
         const ccy = c.sellCurrency ?? c.currency;
-        return sum + (ccy === 'USD' ? amt : amt / fx);
+        return sum + (ccy === 'USD' ? amt : (fx > 0 ? amt / fx : 0));
       }, 0)
     );
   };

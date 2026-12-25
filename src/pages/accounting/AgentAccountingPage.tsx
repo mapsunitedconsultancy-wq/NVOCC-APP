@@ -9,9 +9,10 @@ import { Modal } from '../../components/common/Modal';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
 import { companyRateFor, fxNote } from '../../lib/companyFx';
+import { noRateMessage } from '../../lib/exchangeRates';
 
 export const AgentAccountingPage: React.FC = () => {
-  const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast, invoices } = useApp();
+  const { parties, agentTransactions, addAgentTransaction, reconcileTransaction, setActivePrintDoc, showToast, invoices, exchangeRates } = useApp();
   const perm = usePermission();
 
   const agents = parties.filter(p => p.type === 'Overseas Agent' && !p.deleted_at && !p.isSelf);
@@ -31,7 +32,7 @@ export const AgentAccountingPage: React.FC = () => {
   const [showSettlement, setShowSettlement] = useState(false);
   const [settleAmount, setSettleAmount] = useState<number>(0);
   // B5: the default rate is the company rate (the rate its own invoices use) for this agent's currency; the user may still edit it
-  const companyFx = companyRateFor(agentCurrency, invoices);
+  const companyFx = companyRateFor(agentCurrency, invoices, exchangeRates);
   const [settleFxEdit, setSettleFxEdit] = useState<number | null>(null);
   const settleFx = settleFxEdit ?? companyFx.rate;
   const setSettleFx = (v: number) => setSettleFxEdit(v);
@@ -61,6 +62,8 @@ export const AgentAccountingPage: React.FC = () => {
     const currency = (ledgerCcy || settleCcy) as AgentTransaction['currency'];
     if (!(Number(settleAmount) > 0)) { showToast('error', 'Amount needed', 'Enter the wire amount.'); return; }
     if (!swiftRef.trim()) { showToast('error', 'Reference needed', 'Enter the bank wire reference (UTR / SWIFT ref) from the bank advice.'); return; }
+    // A5: an agent wire is in a foreign currency — it needs a rate to book the INR value (no silent 84.25).
+    if (!(Number(settleFx) > 0)) { showToast('error', `${currency} Rate Not Set`, noRateMessage(currency)); return; }
     const amountINR = Math.round(settleAmount * settleFx);
 
     const newTx: AgentTransaction = {
@@ -283,7 +286,8 @@ export const AgentAccountingPage: React.FC = () => {
               <input
                 type="number"
                 step="0.01"
-                value={settleFx}
+                value={settleFx || ''}
+                placeholder="Not set — add a rate in Settings > Exchange Rates"
                 onChange={e => setSettleFx(Number(e.target.value))}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
               />

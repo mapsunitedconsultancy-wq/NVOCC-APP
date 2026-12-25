@@ -34,7 +34,9 @@ import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, g
 import { getPortDisplayName } from '../../utils/portUtils';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
-import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
+import { DEFAULT_FX_RATES } from '../../lib/jobPnl';
+import { companyRateFor } from '../../lib/companyFx';
+import { noRateMessage } from '../../lib/exchangeRates';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { QuickTradePartyModal } from '../rates-quotes/QuickTradePartyModal';
 
@@ -45,7 +47,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -314,7 +316,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     buyRate?: number;
   }
 
-  const FX_USD_INR = DEFAULT_SYSTEM_ROE;
+  // A5/D1: the job's USD→INR rate is the company Exchange Rates rate (0 when none — the save is then blocked), never 84.25.
+  const FX_USD_INR = companyRateFor('USD', invoices, exchangeRates).rate;
   // Fix 9 C17: the quantity of a basis fills from this booking (boxes, HBL, CBM, weight) and stays editable
   const bookingFacts = (): ChargeJobFacts => ({ boxes: containersList.map(c => c.equipmentType), hblCount: 1, cbm: Number(volumeCbm) || 0, weightKg: Number(grossWeight) || 0 });
   const withQty = (c: BookingChargeLine, qty: number): BookingChargeLine => ({
@@ -465,6 +468,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (!carrier) {
       setStepError('Select the Shipping Line (Carrier) in Step 2 before creating a booking.');
       showToast('error', 'Missing Shipping Line', 'Please select a Shipping Line.');
+      return;
+    }
+
+    // A5: a job carrying USD charges needs a company USD rate to price them — no silent 84.25.
+    if (chargeLines.some(l => l.currency === 'USD' && (Number(l.sellAmount) || Number(l.buyCostAmount))) && !(FX_USD_INR > 0)) {
+      setStepError(noRateMessage('USD'));
+      showToast('error', 'USD Rate Not Set', noRateMessage('USD'));
       return;
     }
 

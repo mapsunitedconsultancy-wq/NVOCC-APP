@@ -28,7 +28,6 @@ import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields }
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize, getEquipmentSpec } from '../../utils/equipmentMaster';
-import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { formatPortLabel } from '../../lib/manifestPorts';
 import { VgmPrint } from './prints/VgmPrint';
 import { EgmPrint } from './prints/EgmPrint';
@@ -2628,7 +2627,8 @@ export const PrintModal: React.FC = () => {
               const shipToIsIndian = effShipToCountry === '—' ? /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(String(effShipToVat).trim().toUpperCase()) : isIndianCountry(effShipToCountry);
 
               const items: any[] = Array.isArray(data.lineItems) ? data.lineItems : [];
-              const fxRate = Number(data.exchangeRate || DEFAULT_SYSTEM_ROE);
+              // A5: a saved invoice keeps its own rate (B2); no silent 84.25 fallback for a rate that was never set.
+              const fxRate = Number(data.exchangeRate) || 0;
               const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
               // Fix 9 (A6): Credit Note / Debit Note print their own title and the invoice they are against
               const docHead = invoiceDocHeading(data, (allInvoices || []) as any[], d => formatDateStandard(d));
@@ -3329,7 +3329,8 @@ export const PrintModal: React.FC = () => {
                     </div>
                     <div className="bg-zinc-50 border-t border-zinc-300 p-2.5 flex flex-wrap justify-between items-center gap-2 text-[10.5px]">
                       <div className="font-mono text-zinc-600">
-                        FX Ref: USD=₹{data.fxRates?.USD || DEFAULT_FX_RATES.USD} &bull; EUR=₹{data.fxRates?.EUR || DEFAULT_FX_RATES.EUR} &bull; AED=₹{data.fxRates?.AED || DEFAULT_FX_RATES.AED}
+                        {/* A5: the quote's own saved rates; "not set" instead of a silent 84.25 when no USD rate was set */}
+                        FX Ref: USD={Number(data.fxRates?.USD) > 0 ? `₹${data.fxRates.USD}` : 'not set'} &bull; EUR={Number(data.fxRates?.EUR) > 0 ? `₹${data.fxRates.EUR}` : '—'} &bull; AED={Number(data.fxRates?.AED) > 0 ? `₹${data.fxRates.AED}` : '—'}
                       </div>
                       <div className="font-bold text-zinc-950 font-mono text-sm">
                         Total Estimated Offer (INR Eqv.): <span className="text-amber-700">{formatINR(data.totalPriceINR)}</span>

@@ -10,7 +10,6 @@ import { PartyStatementPanel } from '../../components/common/PartyStatementPanel
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { calculateInvoiceAging, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { validateGSTIN } from '../../utils/validators';
-import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
@@ -407,7 +406,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
                   {(exactInvoiceMatch.lineItems || []).map((li: any, idx: number) => {
-                    const fxRate = Number(exactInvoiceMatch.exchangeRate || DEFAULT_SYSTEM_ROE);
+                    const fxRate = Number(exactInvoiceMatch.exchangeRate) || 0;
                     const ccy = String(li.currency || 'INR').toUpperCase();
                     const qty = Number(li.quantity ?? 1);
                     const rate = Number(li.rate ?? 0);

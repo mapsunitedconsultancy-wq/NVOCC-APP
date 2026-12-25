@@ -10,12 +10,12 @@ import { formatINR } from '../../utils/formatters';
 import { formatDateStandard, getSystemDate, addDaysFormatted } from '../../utils/systemClock';
 import {
   computeJobPnl,
-  DEFAULT_SYSTEM_ROE,
-  getDefaultFxRate,
   getEffectiveJobRoe,
   getVendorBillBaseINR,
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
+import { companyRateFor } from '../../lib/companyFx';
+import { noRateMessage } from '../../lib/exchangeRates';
 import {
   Wallet,
   Plus,
@@ -39,6 +39,7 @@ export const PayablesPage: React.FC = () => {
     deleteVendorBill,
     shipments,
     invoices,
+    exchangeRates,
     parties,
     setActiveView,
     setViewParam,
@@ -73,7 +74,11 @@ export const PayablesPage: React.FC = () => {
   const [tdsSection, setTdsSection] = useState<VendorBill['tdsSection']>('None');
 
   const selectedJob = shipments.find(s => s.id === shipmentId);
-  const selectedJobRoe = getEffectiveJobRoe(selectedJob, DEFAULT_SYSTEM_ROE);
+  // A5/D1: the USD rate comes from the job (if saved) else the company Exchange Rates table — never a silent 84.25.
+  const companyUsdRate = companyRateFor('USD', invoices, exchangeRates).rate;
+  const selectedJobRoe = getEffectiveJobRoe(selectedJob, 0) || companyUsdRate;
+  const currencyRate = (ccy: VendorBill['currency']) =>
+    ccy === 'INR' ? 1 : ccy === 'USD' ? selectedJobRoe : companyRateFor(ccy, invoices, exchangeRates).rate;
 
   const handleSelectVendor = (partyId: string) => {
     setSelectedVendorId(partyId);
@@ -88,7 +93,7 @@ export const PayablesPage: React.FC = () => {
   const foreignBill = isForeignBill(selectedVendor, currency);
   const containerCheck = billContainerCheck(containerNumber, shipments.find(s => s.id === shipmentId));
 
-  const billFxResolved = currency === 'INR' ? 1 : (Number(fxRate) || (currency === 'USD' ? selectedJobRoe : getDefaultFxRate(currency)));
+  const billFxResolved = currency === 'INR' ? 1 : (Number(fxRate) || currencyRate(currency));
   const singleLineBaseInr = Math.round((Number(amount) || 0) * billFxResolved);
   const multiLineBaseInr = billLines.reduce((sum, li) => {
     const lFx = li.currency === 'INR' ? 1 : (Number(li.fxRate) || billFxResolved);
@@ -107,11 +112,11 @@ export const PayablesPage: React.FC = () => {
       setFxRate(1);
       setGstRate(isForeignVendor(selectedVendor) ? 0 : costCategory === 'Ocean Freight' ? 5 : 18);
     } else if (curr === 'USD') {
-      setFxRate(selectedJob ? selectedJobRoe : getDefaultFxRate('USD'));
+      setFxRate(selectedJob ? selectedJobRoe : companyUsdRate);
       setGstRate(0);
       setTdsSection('None');
     } else {
-      setFxRate(getDefaultFxRate(curr));
+      setFxRate(companyRateFor(curr, invoices, exchangeRates).rate);
       setGstRate(0);
       setTdsSection('None');
     }
@@ -125,6 +130,15 @@ export const PayablesPage: React.FC = () => {
     }
     if (baseInr <= 0) {
       showToast('error', 'Invalid Amount', 'Vendor payable base amount must be greater than zero.');
+      return;
+    }
+    // A5: a foreign-currency bill cannot be converted without a rate — block until one is set (no silent 84.25).
+    const fxMissing =
+      billLines.length > 0
+        ? billLines.some(li => li.currency !== 'INR' && Number(li.amount || 0) !== 0 && !(Number(li.fxRate) || billFxResolved))
+        : currency !== 'INR' && Number(amount || 0) !== 0 && !(billFxResolved > 0);
+    if (fxMissing) {
+      showToast('error', `${currency} Rate Not Set`, noRateMessage(currency));
       return;
     }
 
@@ -793,7 +807,8 @@ export const PayablesPage: React.FC = () => {
       {/* Print Vendor Bill Voucher Modal (shows stored Bill ROE & Job ROE) */}
       {printBill && (() => {
         const linked = shipments.find(s => s.id === printBill.shipmentId);
-        const jobRoe = getEffectiveJobRoe(linked, DEFAULT_SYSTEM_ROE);
+        // A saved bill keeps its own rate; the fallback is the company rate (0 when none), never a silent 84.25.
+        const jobRoe = getEffectiveJobRoe(linked, companyUsdRate);
         const billBaseINR = getVendorBillBaseINR(printBill, jobRoe);
         return (
           <Modal

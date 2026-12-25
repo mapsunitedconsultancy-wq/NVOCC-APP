@@ -112,6 +112,7 @@ export const QuotationPipelinePage: React.FC = () => {
     showToast,
     currentUser,
     customPorts,
+    exchangeRates,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'funnel' | 'analytics' | 'intake'>('funnel');
@@ -464,7 +465,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const winRate = totalQuotes > 0 ? Math.round((wonQuotes / (wonQuotes + lostQuotes || 1)) * 100) : 0;
   // Fix 9 E15: the KPI card counts only the quotes decided in the last 30 days
   const win30 = winRateLast30Days(salesQuotations, getToday());
-  const companyUsd = resolveCompanyUsdRate(invoices as any[]);
+  const companyUsd = resolveCompanyUsdRate(invoices as any[], exchangeRates);
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
     .reduce((acc, q) => acc + q.offeredRateUSD * q.containerCount, 0);
@@ -558,7 +559,11 @@ export const QuotationPipelinePage: React.FC = () => {
         paymentTerm: 'Prepaid' as const,
       },
     ];
-    const fin = computeChargeFinancials(initialLines, DEFAULT_FX_RATES);
+    // A5/D1: price the preview with the company USD rate (table/invoice); 0 when none so USD lines read "set FX rate".
+    const quoteFxRates = (companyUsd.source === 'table' || companyUsd.source === 'invoice') && companyUsd.rate > 1
+      ? { ...DEFAULT_FX_RATES, USD: companyUsd.rate }
+      : { ...DEFAULT_FX_RATES, USD: 0 };
+    const fin = computeChargeFinancials(initialLines, quoteFxRates);
 
     const newQ: SalesQuotation = {
       id: `quote-pipe-${Date.now()}`,
@@ -621,8 +626,9 @@ export const QuotationPipelinePage: React.FC = () => {
       originChargesINR,
       destinationChargesINR,
       termsConditions,
-      // Fix 9 E15: the company's own USD rate (from its invoices) when there is one
-      fxRates: companyUsd.source === 'invoice' ? { ...DEFAULT_FX_RATES, USD: companyUsd.rate } : DEFAULT_FX_RATES,
+      // Fix 10 A5/D1: the company's own USD rate (Exchange Rates table, else latest invoice); 0 when none is set
+      // so the quote shows "set FX rate" instead of a silent 84.25 default.
+      fxRates: quoteFxRates,
       chargeLines: initialLines,
       // P2: a new company's quote starts with NO carrier, free days or carrier rows: they are typed on the rate builder
       selectedCarrier: isNewTenantWorkspace() ? '' : 'Maersk',

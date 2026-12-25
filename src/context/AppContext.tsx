@@ -5,6 +5,7 @@ import React, { createContext, useContext, useState, useEffect, useRef, useCallb
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
 import { toStorableFirmProfile, mergeFirmProfileFromSnapshot } from '../lib/firmProfile';
 import { seedLclBoxes, type LclConsolidationBox } from '../lib/lclBoxes';
+import { type ExchangeRate } from '../lib/exchangeRates';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
@@ -405,6 +406,8 @@ interface AppContextType {
   setQuoteLaneTemplates: React.Dispatch<React.SetStateAction<any[]>>;
   customerPartyLinks: Record<string, string>;
   setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  exchangeRates: ExchangeRate[];
+  addExchangeRates: (rows: ExchangeRate[]) => boolean;
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
@@ -1935,11 +1938,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return backfillInvoicesList(seed(MOCK_INVOICES));
   });
 
-  // B5: ONE exchange rate for D&D and Agent Accounting: the rate on the company's latest invoice (else the labelled default)
-  {
-    const companyFx = resolveCompanyUsdRate(invoices as any[]);
-    setDdExchangeRate(companyFx.rate, companyFx.date);
-  }
+  // B5 + Fix 10 A5: ONE exchange rate for D&D and Agent Accounting — the company Exchange Rates table (Settings),
+  // else the rate on the company's latest invoice, else the labelled default. Set in an effect so it can read the
+  // exchange-rate table (declared below). See the effect after the exchangeRates state.
 
   // D4: a credit note saved the old way (whole amount as taxable, no tax heads) is put right: same taxable value and tax heads as its invoice
   useEffect(() => {
@@ -2011,6 +2012,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     try { localStorage.setItem('maps_quote_lane_templates_v1', JSON.stringify(quoteLaneTemplates)); } catch { /* ignore */ }
   }, [quoteLaneTemplates]);
+
+  // Fix 10 D1: company exchange-rate table (Settings > Exchange Rates). Typed by Finance / Super Admin; no API.
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_exchange_rates_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_exchange_rates_v1', JSON.stringify(exchangeRates)); } catch { /* ignore */ }
+  }, [exchangeRates]);
+
+  // B5 + Fix 10 A5: keep the D&D / Agent Accounting fallback rate in step with the Exchange Rates table (then invoices).
+  useEffect(() => {
+    const companyFx = resolveCompanyUsdRate(invoices as any[], exchangeRates);
+    setDdExchangeRate(companyFx.rate, companyFx.date);
+  }, [invoices, exchangeRates]);
+
+  // Fix 10 D1: add (or replace) exchange-rate rows. Finance / Super Admin only (R-k). One row per date+currency+type.
+  const addExchangeRates = (rows: ExchangeRate[]): boolean => {
+    if (!requirePermission('exchangeRate.edit')) return false;
+    if (!rows || rows.length === 0) return false;
+    setExchangeRates(prev => {
+      const byKey = new Map(prev.map(r => [`${String(r.date).slice(0, 10)}|${String(r.currency).toUpperCase()}|${r.type}`, r]));
+      for (const r of rows) {
+        const key = `${String(r.date).slice(0, 10)}|${String(r.currency).toUpperCase()}|${r.type}`;
+        byKey.set(key, { ...r, currency: String(r.currency).toUpperCase() });
+      }
+      return [...byKey.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    });
+    for (const r of rows) {
+      addAuditLog('Set Exchange Rate', 'Exchange Rates', `${r.currency}-${r.date}`, `${r.currency} ${r.type} rate for ${r.date} set to ₹${r.rate} by ${currentUser.name}`);
+    }
+    return true;
+  };
 
   // Fix 10 A12: which party each Customer login (by lowercased email) may see on the portal. Synced company data.
   const [customerPartyLinks, setCustomerPartyLinks] = useState<Record<string, string>>(() => {
@@ -5851,8 +5888,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 10 A3: collections that were only in the browser before
     consolidationBoxes, agentTransactions, egmFilings, arrivalNoticeClauses, srrs, carrierRates,
     oldQuotes: quotations, waOptOuts, quoteLaneTemplates,
-    // Fix 10 A12: Customer-login → party-id map
-    customerPartyLinks,
+    // Fix 10 A12: Customer-login → party-id map; D1: exchange rates
+    customerPartyLinks, exchangeRates,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5901,6 +5938,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
       setCustomerPartyLinks(snap.customerPartyLinks);
     }
+    if (take(snap.exchangeRates)) setExchangeRates(snap.exchangeRates!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -6200,6 +6238,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     quoteLaneTemplates,
     arrivalNoticeClauses,
     customerPartyLinks,
+    exchangeRates,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6324,6 +6363,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setQuoteLaneTemplates,
         customerPartyLinks,
         setCustomerPartyLinks,
+        exchangeRates,
+        addExchangeRates,
         documents,
         addDocument,
         removeDocument,

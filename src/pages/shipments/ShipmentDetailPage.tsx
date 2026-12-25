@@ -18,12 +18,13 @@ import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '
 import {
   computeInvoiceVsPlannedRevenue,
   computeJobPnl,
-  DEFAULT_SYSTEM_ROE,
   getEffectiveJobRoe,
   getVendorBillBaseINR,
   getVendorBillLineRoe,
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
+import { companyRateFor } from '../../lib/companyFx';
+import { noRateMessage } from '../../lib/exchangeRates';
 import { printable } from '../../lib/printFacts';
 import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
 import { computeDnD } from '../../lib/ddTariffs';
@@ -104,7 +105,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     currentUser,
     auditLogs,
     sailings,
-    ddTariffs
+    ddTariffs,
+    exchangeRates
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -154,7 +156,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newChargeBasis, setNewChargeBasis] = useState<ChargeBasis>('Per shipment');
   const [newChargeQty, setNewChargeQty] = useState<number>(1);
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
-  const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment));
+  // A5/D1: a saved job keeps its own rate; otherwise the company Exchange Rates rate (0 when none), never 84.25.
+  const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment, companyRateFor('USD', invoices, exchangeRates).rate));
   const [manualSbNo, setManualSbNo] = useState('');
   const [manualLeoDate, setManualLeoDate] = useState(() => getSystemDate().toISOString().slice(0, 10));
   const [docCategoryUpload, setDocCategoryUpload] = useState<'Commercial Invoice' | 'Packing List' | 'Shipping Bill' | 'VGM Certificate' | 'HBL' | 'Customs LEO'>('Commercial Invoice');
@@ -424,7 +427,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       return;
     }
     const isUSD = newChargeCurrency === 'USD';
-    const roe = isUSD ? (jobRoe || DEFAULT_SYSTEM_ROE) : 1;
+    // A5: a USD charge needs a rate — block the add rather than invent 84.25.
+    if (isUSD && !(jobRoe > 0)) {
+      showToast('error', 'USD Rate Not Set', `${noRateMessage('USD')}, then set the Job ROE.`);
+      return;
+    }
+    const roe = isUSD ? jobRoe : 1;
     const amountInINR = Math.round(lineTotal * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
@@ -1540,14 +1548,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <input
                   type="number"
                   step="0.05"
-                  value={jobRoe}
-                  onChange={e => setJobRoe(Number(e.target.value) || DEFAULT_SYSTEM_ROE)}
+                  value={jobRoe || ''}
+                  placeholder="Not set"
+                  onChange={e => setJobRoe(Number(e.target.value) || 0)}
                   className="w-16 bg-transparent text-[#F4EFE6] text-right focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => {
-                    const prevRoe = getEffectiveJobRoe(shipment);
+                    if (!(jobRoe > 0)) { showToast('error', 'USD Rate Not Set', `${noRateMessage('USD')}, then enter the Job ROE.`); return; }
+                    const prevRoe = getEffectiveJobRoe(shipment, companyRateFor('USD', invoices, exchangeRates).rate);
                     const updatedCharges = (shipment.charges || []).map(ch =>
                       String(ch.currency || 'INR').toUpperCase() === 'USD'
                         ? { ...ch, rate: jobRoe, amountInINR: Math.round(ch.amount * jobRoe) }

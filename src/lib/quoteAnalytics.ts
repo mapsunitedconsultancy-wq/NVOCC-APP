@@ -145,6 +145,7 @@ export function winRateLast30Days(quotes: SalesQuotation[], today: Date): { won:
 export function quoteUsdRate(quoteFx: { USD?: number } | undefined, companyFx: { rate: number; source: string }, builtInDefault: number): number | null {
   const typed = Number(quoteFx?.USD);
   if (typed > 1 && typed !== builtInDefault) return typed;
-  if (companyFx.source === 'invoice' && companyFx.rate > 1) return companyFx.rate;
+  // A5/D1: the company Exchange Rates table (or the latest invoice) — never the built-in 84.25 default.
+  if ((companyFx.source === 'table' || companyFx.source === 'invoice') && companyFx.rate > 1) return companyFx.rate;
   return null;
 }

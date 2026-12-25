@@ -183,6 +183,8 @@ export const PERMISSION_ACTIONS = [
   'invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create',
   'vendorBill.pay', 'vendorBill.delete', 'party.archive', 'agent.settle', 'approval.decide', 'dd.createInvoice',
   'doc.delete', 'templates.edit', 'settings.edit', 'users.manage', 'data.wipe',
+  // Fix 10 D1: type exchange rates (Finance or Super Admin)
+  'exchangeRate.edit',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -211,6 +213,7 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'settings.edit': 'Change company settings',
   'users.manage': 'Manage users and roles',
   'data.wipe': 'Wipe sample data',
+  'exchangeRate.edit': 'Set exchange rates',
 };
 
 type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
@@ -218,7 +221,7 @@ type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer'
 /** Default actions per fixed role (approval.decide is decided per request, see can()). */
 export const FIXED_ROLE_ACTIONS: Record<FixedRole, readonly PermissionAction[]> = {
   super_admin: PERMISSION_ACTIONS,
-  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide'],
+  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit'],
   operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide'],
   sales: [],
   customer: [],

@@ -203,13 +203,15 @@ test('B4 / Item 5: company rate beats default; DEHAM keeps default; INIXY/INMUN 
   assert.ok(dd.validateCompanyTariff({ ...company[0], freeDays: -1 }));
 });
 
-test('B5: one company rate - from the newest invoice, else the labelled default', () => {
+test('B5: one company rate - from the newest invoice, else none (Fix 10 A5: no silent 84.25 default)', () => {
   const fx = companyFxMod;
   const r1 = fx.resolveCompanyUsdRate([{ status: 'Issued', invoiceDate: '2026-12-01', exchangeRate: 85.1, exchangeRateRefDate: '2026-12-01' }, { status: 'Issued', invoiceDate: '2026-11-01', exchangeRate: 83 }]);
   assert.equal(r1.rate, 85.1);
   assert.equal(r1.source, 'invoice');
   assert.equal(r1.date, '01-Dec-2026');
-  assert.equal(fx.resolveCompanyUsdRate([]).source, 'default');
+  // Fix 10 A5: with no table and no invoice there is no rate at all — rate 0, source 'none' (was a labelled 84.25 default).
+  assert.equal(fx.resolveCompanyUsdRate([]).source, 'none');
+  assert.equal(fx.resolveCompanyUsdRate([]).rate, 0);
   assert.match(fx.fxNote(r1), /85\.10 \(01-Dec-2026\)/);
 });
 const companyFxMod = await import('./companyFx.ts');
