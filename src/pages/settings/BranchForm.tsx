@@ -1,21 +1,26 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { INDIAN_STATES } from '../../lib/gstCompliance';
-import { checkBranch } from '../../lib/branchOffices';
+import { checkBranch, type BranchOffice } from '../../lib/branchOffices';
 import { usePermission } from '../../utils/usePermission';
 
-/** Fix 9 (A9): "+ Add Branch Office" saves a real branch (name, address, state, GSTIN). GSTIN checks warn, never block. */
-export const BranchForm: React.FC<{ onDone: () => void }> = ({ onDone }) => {
-  const { addBranchOffice, firmDetails } = useApp();
+/**
+ * Fix 9 (A9): "+ Add Branch Office" saves a real branch (name, address, state, GSTIN). GSTIN checks warn, never block.
+ * B27: the same form edits a saved branch when `edit` is passed (updateBranchOffice, never a delete).
+ */
+export const BranchForm: React.FC<{ onDone: () => void; edit?: BranchOffice }> = ({ onDone, edit }) => {
+  const { addBranchOffice, updateBranchOffice, firmDetails } = useApp();
   const perm = usePermission();
-  const [name, setName] = useState('');
-  const [code, setCode] = useState('');
-  const [address, setAddress] = useState('');
-  const [stateCode, setStateCode] = useState('');
-  const [gstin, setGstin] = useState('');
+  const [name, setName] = useState(edit?.name || '');
+  const [code, setCode] = useState(edit?.code || '');
+  const [address, setAddress] = useState(edit?.address || '');
+  const [stateCode, setStateCode] = useState(edit?.stateCode || '');
+  const [gstin, setGstin] = useState(edit?.gstin || '');
   const live = checkBranch({ name, address, stateCode, gstin }, firmDetails?.pan);
   const save = () => {
-    const res = addBranchOffice({ name, code, address, stateCode, gstin });
+    const res = edit
+      ? updateBranchOffice(edit.id, { name, code, address, stateCode, gstin })
+      : addBranchOffice({ name, code, address, stateCode, gstin });
     if (res.ok) onDone();
   };
   const field = 'w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6] text-xs';
@@ -38,7 +43,7 @@ export const BranchForm: React.FC<{ onDone: () => void }> = ({ onDone }) => {
       )}
       <div className="flex justify-end gap-2">
         <button type="button" onClick={onDone} className="px-3 py-1.5 rounded bg-[#0F1D33] border border-[#26395A] text-[#A8A299]">Cancel</button>
-        <button type="button" {...perm.btn('settings.edit')} onClick={save} className="px-3 py-1.5 rounded bg-emerald-600 text-white font-bold disabled:opacity-40 disabled:cursor-not-allowed">Save branch</button>
+        <button type="button" {...perm.btn('settings.edit')} onClick={save} className="px-3 py-1.5 rounded bg-emerald-600 text-white font-bold disabled:opacity-40 disabled:cursor-not-allowed">{edit ? 'Save changes' : 'Save branch'}</button>
       </div>
     </div>
   );

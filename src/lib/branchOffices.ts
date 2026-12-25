@@ -14,6 +14,8 @@ export interface BranchOffice {
   gstin?: string;
   createdAt?: string;
   createdBy?: string;
+  /** B27: a branch can be deactivated (hidden from pickers) without deleting it. Undefined = active (old records). */
+  active?: boolean;
 }
 
 const GSTIN_SHAPE = /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/;

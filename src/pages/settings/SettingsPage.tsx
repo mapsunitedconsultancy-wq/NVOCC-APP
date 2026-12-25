@@ -18,6 +18,7 @@ import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, can
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
 import { BranchForm } from './BranchForm';
+import { usePermission } from '../../utils/usePermission';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
 import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesPrefix, type ExtraSeriesKind } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
@@ -46,6 +47,7 @@ export const SettingsPage: React.FC = () => {
     firmDetails,
     updateFirmDetails,
     branchOffices,
+    setBranchOfficeActive,
     auditLogs,
     showToast,
     currentUser,
@@ -353,11 +355,13 @@ export const SettingsPage: React.FC = () => {
   }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
 
   // Fix 9 (A9): the company's saved branches (synced); the sample branches are shown to the demo company only
-  const savedBranches = (branchOffices || []).map(b => ({ code: b.code || b.id, name: b.name, address: b.address, ops: b.stateName || b.stateCode, gstin: b.gstin || '—', saved: true }));
-  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string; saved?: boolean }> = isNewTenantWorkspace()
+  const savedBranches = (branchOffices || []).map(b => ({ code: b.code || b.id, name: b.name, address: b.address, ops: b.stateName || b.stateCode, gstin: b.gstin || '—', saved: true, id: b.id, active: b.active !== false }));
+  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string; saved?: boolean; id?: string; active?: boolean }> = isNewTenantWorkspace()
     ? [...((((firmDetails as any).branches as any[]) || [])), ...savedBranches]
     : [...DEMO_BRANCHES(firmDetails), ...savedBranches];
   const [showBranchForm, setShowBranchForm] = useState(false);
+  const [editBranchId, setEditBranchId] = useState<string | null>(null); // B27: edit a saved branch
+  const branchPerm = usePermission();
 
   const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
@@ -2279,19 +2283,33 @@ export const SettingsPage: React.FC = () => {
               <p className="text-[11px] text-[#6E6A64] italic col-span-full">No branch offices added yet.</p>
             )}
             {branches.map(b => (
-              <div key={b.code} className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2">
+              <div key={b.code} className={`p-3.5 bg-[#16263F] border rounded-xl space-y-2 ${b.saved && b.active === false ? 'border-[#3A3A3A] opacity-60' : 'border-[#26395A]'}`} data-branch-card data-branch-active={b.saved ? String(b.active !== false) : 'true'}>
                 <div className="flex items-center justify-between">
                   <span className="font-mono font-bold text-[#E88B2A] text-xs">{b.code}</span>
-                  <span className="text-[9px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold uppercase">
-                    Active
-                  </span>
+                  {b.saved && b.active === false ? (
+                    <span className="text-[9px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-600 font-bold uppercase">Inactive</span>
+                  ) : (
+                    <span className="text-[9px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold uppercase">Active</span>
+                  )}
                 </div>
-                <h4 className="font-bold text-sm text-[#F4EFE6]">{b.name}</h4>
-                <p className="text-[11px] text-zinc-300">{b.address}</p>
-                <div className="pt-2 border-t border-[#1C2D4A] flex justify-between text-[10px] text-[#A8A299]">
-                  <span>{b.saved ? 'State' : 'Lead'}: <strong className="text-[#F4EFE6]">{b.ops || '—'}</strong></span>
-                  <span className="font-mono">GSTIN: {b.gstin}</span>
-                </div>
+                {b.saved && editBranchId === b.id ? (
+                  <BranchForm edit={branchOffices.find(o => o.id === b.id)} onDone={() => setEditBranchId(null)} />
+                ) : (
+                  <>
+                    <h4 className="font-bold text-sm text-[#F4EFE6]">{b.name}</h4>
+                    <p className="text-[11px] text-zinc-300">{b.address}</p>
+                    <div className="pt-2 border-t border-[#1C2D4A] flex justify-between text-[10px] text-[#A8A299]">
+                      <span>{b.saved ? 'State' : 'Lead'}: <strong className="text-[#F4EFE6]">{b.ops || '—'}</strong></span>
+                      <span className="font-mono">GSTIN: {b.gstin}</span>
+                    </div>
+                    {b.saved && b.id && (
+                      <div className="pt-2 flex gap-2">
+                        <button type="button" {...branchPerm.btn('settings.edit')} onClick={() => setEditBranchId(b.id!)} className="px-2.5 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[#E88B2A] font-semibold text-[10px] disabled:opacity-40 disabled:cursor-not-allowed">Edit</button>
+                        <button type="button" {...branchPerm.btn('settings.edit')} onClick={() => setBranchOfficeActive(b.id!, b.active === false)} className="px-2.5 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[#A8A299] font-semibold text-[10px] disabled:opacity-40 disabled:cursor-not-allowed">{b.active === false ? 'Reactivate' : 'Deactivate'}</button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             ))}
           </div>

@@ -37,7 +37,7 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs } = useApp();
   const { trackingOf, carrierOf } = useJobTracking();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
@@ -208,7 +208,7 @@ export const ReportsPage: React.FC = () => {
       }))),
       // D3: EXP - invoices to a party outside India (WPAY when IGST was charged, WOPAY under LUT / 0%)
       exp: table6aExports.flatMap(({ inv, cls, rateRows }) => {
-        const x = exportInfoFor(inv, shipments);
+        const x = exportInfoFor(inv, shipments, chaJobs, hbls);
         return rateRows.map(rr => ({
           exp_typ: cls.exportType || 'WOPAY',
           invNo: inv.invoiceNumber,
@@ -279,7 +279,7 @@ export const ReportsPage: React.FC = () => {
       // One row per invoice per GST rate; export invoices go in the EXP section
       rows = gstrRateRows.map(({ inv, cls, rr }) => {
         const isExp = cls.table === '6A';
-        const x = isExp ? exportInfoFor(inv, shipments) : null;
+        const x = isExp ? exportInfoFor(inv, shipments, chaJobs, hbls) : null;
         return [
           isExp ? `EXP (${cls.exportType || 'WOPAY'})` : `${cls.table} (${cls.reason})`,
           inv.invoiceNumber,

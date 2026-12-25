@@ -536,6 +536,10 @@ interface AppContextType {
   resetWaTemplate: (id: string) => boolean;
   setWaRule: (id: string, on: boolean) => boolean;
   addBranchOffice: (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => { ok: boolean; errors: string[]; warnings: string[] };
+  /** B27: edit a saved branch office (Super Admin). */
+  updateBranchOffice: (id: string, updates: Partial<Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>>) => { ok: boolean; errors: string[]; warnings: string[] };
+  /** B27: deactivate / reactivate a branch without deleting it. */
+  setBranchOfficeActive: (id: string, active: boolean) => void;
   addTruckingTrip: (trip: TruckingTrip) => void;
   updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => void;
   advanceTruckingTrip: (id: string, step: { status: TruckingTrip['status']; at?: string; receiverName?: string; podFile?: FileRef; reason?: string }) => boolean;
@@ -4617,6 +4621,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return { ok: true, ...check };
   };
 
+  // B27: edit a saved branch office. The same validation as adding; the record is updated in place (never deleted).
+  const updateBranchOffice = (id: string, updates: Partial<Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>>) => {
+    if (!requirePermission('settings.edit', updates.name || 'Branch')) return { ok: false, errors: ['Not allowed'], warnings: [] };
+    const existing = branchOffices.find(b => b.id === id);
+    if (!existing) return { ok: false, errors: ['Branch not found'], warnings: [] };
+    const merged = { ...existing, ...updates };
+    const clean = { ...merged, name: String(merged.name || '').trim(), address: String(merged.address || '').trim(), gstin: String(merged.gstin || '').trim().toUpperCase(), code: String(merged.code || '').trim().toUpperCase() };
+    const check = checkBranch(clean, firmDetailsRef.current?.pan);
+    if (check.errors.length > 0) { showToast('error', 'Check the branch', check.errors.join(' ')); return { ok: false, ...check }; }
+    const rec: BranchOffice = { ...clean, stateName: stateNameOf(clean.stateCode) };
+    setBranchOffices(prev => prev.map(b => b.id === id ? rec : b));
+    addAuditLog('Updated Branch Office', 'Tenant Settings', rec.code || rec.name, `${currentUser.name} edited branch "${rec.name}" (${rec.stateName || rec.stateCode}).`, JSON.stringify({ name: existing.name, gstin: existing.gstin }), JSON.stringify({ name: rec.name, gstin: rec.gstin }));
+    showToast(check.warnings.length ? 'warning' : 'success', 'Branch updated', check.warnings.length ? check.warnings.join(' ') : `${rec.name} is updated.`);
+    return { ok: true, ...check };
+  };
+
+  const setBranchOfficeActive = (id: string, active: boolean) => {
+    if (!requirePermission('settings.edit', 'Branch')) return;
+    const existing = branchOffices.find(b => b.id === id);
+    if (!existing) return;
+    setBranchOffices(prev => prev.map(b => b.id === id ? { ...b, active } : b));
+    addAuditLog(active ? 'Reactivated Branch Office' : 'Deactivated Branch Office', 'Tenant Settings', existing.code || existing.name, `${currentUser.name} ${active ? 'reactivated' : 'deactivated'} branch "${existing.name}".`);
+    showToast('success', active ? 'Branch reactivated' : 'Branch deactivated', `${existing.name} is now ${active ? 'active' : 'inactive'}.`);
+  };
+
   const [truckingTrips, setTruckingTrips] = useState<TruckingTrip[]>(() => {
     const local = localStorage.getItem('maps_trucking_trips');
     return local ? JSON.parse(local) : seed(MOCK_TRUCKING_TRIPS);
@@ -6528,6 +6557,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetWaTemplate,
         setWaRule,
         addBranchOffice,
+        updateBranchOffice,
+        setBranchOfficeActive,
         addTruckingTrip,
         updateTruckingTrip,
         advanceTruckingTrip,

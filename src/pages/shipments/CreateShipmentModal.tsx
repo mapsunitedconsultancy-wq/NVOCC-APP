@@ -15,6 +15,7 @@ import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { PortSelect } from '../../components/common/PortSelect';
 import { DateTimeField } from '../../components/common/DateTimeField';
 import { HsCodeInput } from '../../components/common/HsCodeInput';
+import { checkHsCode, getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
 import { isNotifyCandidate } from '../../lib/partyPickers';
 import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
@@ -52,6 +53,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
   const [step, setStep] = useState(1);
+  // B27: load the full HS 2022 list so the HS warning can check against it, and re-render when it arrives.
+  const [, setHsTick] = useState(0);
+  useEffect(() => { if (!getLoadedHs()) void loadHsList(); return onHsLoaded(() => setHsTick(t => t + 1)); }, []);
   const [stepError, setStepError] = useState<string | null>(null);
 
   // Step 1: Basic Info
@@ -1624,15 +1628,23 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 return null;
               })()}
               {(() => {
-                const hsMeta = MOCK_HS_CODES.find(h => h.code === hsCode);
-                if (!hsMeta || !cargoDesc.trim()) return null;
-                const words = cargoDesc.toLowerCase().split(/\W+/).filter(w => w.length > 3);
-                const hsWords = hsMeta.desc.toLowerCase();
-                const hasOverlap = words.some(w => hsWords.includes(w));
-                if (!hasOverlap && ((hsCode.startsWith('69') && !/tile|ceramic|porcelain/i.test(cargoDesc)) || (!hsCode.startsWith('69') && /tile|ceramic/i.test(cargoDesc)))) {
+                // B27: the HS warning reads the full HS 2022 list (hs6.json) via checkHsCode, not the tiny built-in master.
+                const hs = checkHsCode(hsCode, getLoadedHs());
+                if (hs.state === 'unknown') {
                   return (
-                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]">
-                      Warning (Q2): Commodity "{cargoDesc}" may not match HS {hsCode} ({hsMeta.desc}). Verify ITC-HS code before filing.
+                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]" data-hs-warning>
+                      Warning: HS {hsCode} is not in the HS list — check the ITC-HS code before filing.
+                    </div>
+                  );
+                }
+                if (hs.state !== 'ok' || !hs.description || !cargoDesc.trim()) return null;
+                const words = cargoDesc.toLowerCase().split(/\W+/).filter(w => w.length > 3);
+                const hsWords = hs.description.toLowerCase();
+                const hasOverlap = words.some(w => hsWords.includes(w)) || hs.description.toLowerCase().split(/\W+/).some(w => w.length > 3 && cargoDesc.toLowerCase().includes(w));
+                if (!hasOverlap) {
+                  return (
+                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]" data-hs-warning>
+                      Warning (Q2): Commodity "{cargoDesc}" may not match HS {hsCode} ({hs.description}). Verify the ITC-HS code before filing.
                     </div>
                   );
                 }

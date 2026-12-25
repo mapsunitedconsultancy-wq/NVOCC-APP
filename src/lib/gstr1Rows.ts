@@ -4,6 +4,7 @@
  */
 import type { Invoice, Party, Shipment } from '../types';
 import { INDIAN_STATES, classifyGstr1Invoice, extractStateCode, resolveInvoiceBillTo } from './gstCompliance';
+import { shippingBillOf } from './shippingBill';
 
 type Rec = Record<string, any>;
 const r2 = (n: number) => Math.round((Number(n) + Number.EPSILON) * 100) / 100;
@@ -62,15 +63,19 @@ export interface ExportInfo {
   sbDate: string;
 }
 
-/** Port code, shipping bill number and date for an export invoice, from its job when the job has them. */
-export function exportInfoFor(inv: Invoice, shipments: Shipment[]): ExportInfo {
+/**
+ * Port code, shipping bill number and date for an export invoice. B27: the shipping bill is resolved with the shared
+ * shippingBillOf() (CHA record > job > HBL), so GSTR-1 shows the same SB number/date as the Cargo Manifest and prints.
+ */
+export function exportInfoFor(inv: Invoice, shipments: Shipment[], chaJobs: Rec[] = [], hbls: Rec[] = []): ExportInfo {
   const job: Rec | undefined = (shipments || []).find(s => s.id === inv.shipmentId);
-  const sb = job?.shippingBills?.[0] as Rec | undefined;
+  const hbl = (hbls || []).find(h => job && (h.shipmentId === job.id || (job.hblNo && String(h.hblNumber) === String(job.hblNo))));
+  const sbFacts = job ? shippingBillOf(job, chaJobs, hbl) : { sbNo: '', sbDate: '' };
   const fromName = String(inv.polName || '').match(/\(([A-Z]{5})\)/)?.[1] || '';
   return {
     portCode: String(job?.polCode || fromName || '').toUpperCase(),
-    sbNo: String(job?.shippingBillNo || sb?.sbNo || ''),
-    sbDate: String(job?.shippingBillDate || sb?.sbDate || ''),
+    sbNo: String(sbFacts.sbNo || ''),
+    sbDate: String(sbFacts.sbDate || ''),
   };
 }
 
