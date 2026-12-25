@@ -389,7 +389,7 @@ export const ShippingInstructionsPage: React.FC = () => {
             </span>
             <div>
               <h1 className="text-xl font-display font-black text-[#F4EFE6] tracking-tight">
-                Shipping Instructions (SI) Inbox &amp; AI Parser
+                Shipping Instructions (SI) Inbox &amp; Text Parser
               </h1>
               <p className="text-xs text-[#A8A299]">
                 Multi-Channel SI Intake (WhatsApp &bull; Customer Portal &bull; Email) &bull; Field Extraction from the Original Text &bull; 1-Click HBL Draft

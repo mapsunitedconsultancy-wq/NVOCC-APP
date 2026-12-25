@@ -127,7 +127,7 @@ export const CommunicationHubPage: React.FC = () => {
             Unified Communication Hub & WhatsApp Gateway
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            Automated WhatsApp notifications, client status alerts, and email threads via AiSensy & SMTP
+            Draft WhatsApp notifications, client status alerts and email threads — opened or copied by you (no provider connected)
           </p>
         </div>
 
@@ -144,7 +144,7 @@ export const CommunicationHubPage: React.FC = () => {
           { id: 'inbox', label: 'Live Unified Stream' },
           { id: 'templates', label: '20+ Industry Alert Templates' },
           { id: 'triggers', label: 'Automated Trigger Rules' },
-          { id: 'gateway', label: 'AiSensy & SMS Gateway Health' }
+          { id: 'gateway', label: 'WhatsApp & SMS Gateway Health' }
         ].map(t => (
           <button
             key={t.id}
@@ -514,13 +514,13 @@ export const CommunicationHubPage: React.FC = () => {
         <div className="space-y-4">
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
             <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
-              AiSensy WhatsApp API Gateway &amp; Read-Receipt Delivery Health
+              WhatsApp API Gateway &amp; Delivery Status
             </span>
             <div className="grid grid-cols-1 sm:grid-cols-4 gap-3">
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
                 <span className="text-[#A8A299] block font-semibold text-[10px]">WhatsApp API Provider</span>
                 <span className="text-sm font-bold text-amber-300 font-mono">Not Configured</span>
-                <p className="text-[10px] text-[#A8A299] mt-1">Connect AiSensy / Meta WABA token to enable live sends</p>
+                <p className="text-[10px] text-[#A8A299] mt-1">Connect a WhatsApp Business provider in Settings to enable live sends</p>
               </div>
               <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A]">
                 <span className="text-[#A8A299] block font-semibold text-[10px]">Logged Drafts / Messages</span>

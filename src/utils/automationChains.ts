@@ -209,7 +209,7 @@ export function executeShipmentCreationChain(
       status: 'Verified'
     }
   ];
-  actions.push(`4. 3 Vault documents initialized with AI OCR extraction queue`);
+  actions.push(`4. Vault document placeholders created for this shipment`);
 
   // 4. Auto-create Communications
   const createdCommunications: CommunicationMessage[] = [

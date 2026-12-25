@@ -97,10 +97,10 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
         <div>
           <h1 className="text-xl sm:text-2xl font-bold font-display tracking-tight text-[#F4EFE6] flex items-center gap-2">
             <Archive className="w-6 h-6 text-[#E88B2A]" />
-            Digital Document Vault & AI OCR Processing
+            Digital Document Vault
           </h1>
           <p className="text-xs text-[#A8A299] mt-0.5">
-            20+ compliant document types, automated metadata extraction, and encrypted cloud storage
+            20+ document types, organised per shipment and stored in your company's cloud storage
           </p>
         </div>
 
@@ -115,19 +115,6 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
         </button>
       </div>
 
-      {/* AI Extraction Banner */}
-      <div className="p-4 rounded-xl bg-gradient-to-r from-purple-950/40 via-[#0F1D33] to-[#0F1D33] border border-purple-800/40 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="flex items-center gap-3">
-          <div className="w-9 h-9 rounded-lg bg-purple-500/20 text-purple-300 flex items-center justify-center shrink-0">
-            <FileText className="w-5 h-5 text-purple-300" />
-          </div>
-          <div>
-            <h3 className="font-bold text-sm text-[#F4EFE6]">AI Trade Document Parser</h3>
-            <p className="text-xs text-[#A8A299]">Upload any PDF Commercial Invoice or Bill of Entry to auto-populate shipments</p>
-          </div>
-        </div>
-
-      </div>
 
       {showUpload && (
         <div className="bg-[#0F1D33] border border-[#E88B2A]/50 rounded-xl p-3 grid grid-cols-1 sm:grid-cols-3 gap-3 items-end" data-vault-upload>
@@ -242,41 +229,12 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
               <p className="font-mono text-[10px] text-zinc-400 mt-0.5">{doc.fileName}</p>
               <p className="text-[10px] text-[#A8A299] mt-0.5">{doc.shipmentId ? <>Job <span className="font-mono">{jobLabel(doc.shipmentId)}</span></> : 'Not linked to a job'}</p>
 
-              {doc.status === 'OCR Failed' && (
-                <div className="mt-3 p-2.5 bg-rose-950/30 rounded border border-rose-800/40 text-[10px] text-rose-200 space-y-1.5">
-                  <div className="font-bold text-rose-300 uppercase text-[9px]">AI OCR Parsing Failed</div>
-                  <p className="text-rose-200/90 leading-relaxed">
-                    {doc.ocrError || 'Automatic text recognition did not complete. Retry AI OCR pass.'}
-                  </p>
-                </div>
-              )}
-              
-              {doc.ocrExtracted && (
-                <div className="mt-3 p-2 bg-[#16263F] rounded border border-[#1C2D4A] space-y-1 font-mono text-[10px]">
-                  <span className="font-sans text-[9px] font-bold text-purple-300 uppercase block">
-                    OCR Extracted Data:
-                  </span>
-                  {Object.entries(doc.ocrExtracted).map(([k, v]) => (
-                    <div key={k} className="flex justify-between">
-                      <span className="text-[#6E6A64] font-sans capitalize">{k}:</span>
-                      <span className="text-[#F4EFE6] font-semibold">{String(v)}</span>
-                    </div>
-                  ))}
-                </div>
-              )}
+              {/* B20: the fake "AI OCR" parse / extracted-data / retry UI is removed (no such feature exists). */}
             </div>
 
             <div className="mt-3 pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
               <span>Uploaded: {doc.uploadedAt}</span>
               <div className="flex items-center gap-2.5">
-                {(doc.status === 'OCR Failed' || !doc.ocrExtracted) && (
-                  <button
-                    onClick={() => handleRetryOcr(doc)}
-                    className="px-2 py-0.5 rounded bg-amber-500/15 hover:bg-amber-500/25 text-amber-300 border border-amber-500/40 font-semibold flex items-center gap-1 transition-colors"
-                  >
-                    <RotateCcw className="w-3 h-3" /> Retry OCR
-                  </button>
-                )}
                 <button
                   onClick={() => setOcrModalDoc(doc)}
                   className="text-sky-400 hover:underline flex items-center gap-1"
@@ -363,17 +321,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
               </div>
             </div>
 
-            {ocrModalDoc.ocrExtracted && (
-              <div className="p-3 bg-purple-950/30 rounded-lg border border-purple-800/40 space-y-2 font-mono">
-                <h4 className="font-bold text-xs text-purple-300">Parsed OCR Key-Value Fields</h4>
-                {Object.entries(ocrModalDoc.ocrExtracted).map(([k, v]) => (
-                  <div key={k} className="flex justify-between text-[11px]">
-                    <span className="text-[#A8A299] capitalize">{k}:</span>
-                    <span className="text-[#F4EFE6] font-bold">{String(v)}</span>
-                  </div>
-                ))}
-              </div>
-            )}
+            {/* B20: no fake auto-extracted field list — nothing is machine-read from the uploaded file. */}
 
             <div className="pt-3 border-t border-[#1C2D4A] flex flex-wrap justify-end gap-2">
               {ocrModalDoc.fileDataUrl && (
@@ -391,15 +339,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
                   onClick={() => handleMarkHumanVerified(ocrModalDoc)}
                   className="px-3.5 py-1.5 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold flex items-center gap-1.5"
                 >
-                  <CheckCircle2 className="w-3.5 h-3.5" /> Confirm Human Verified
-                </button>
-              )}
-              {(ocrModalDoc.status === 'OCR Failed' || !ocrModalDoc.ocrExtracted) && (
-                <button
-                  onClick={() => handleRetryOcr(ocrModalDoc)}
-                  className="px-3.5 py-1.5 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold flex items-center gap-1.5"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" /> Scan Metadata
+                  <CheckCircle2 className="w-3.5 h-3.5" /> Mark Verified
                 </button>
               )}
               <button

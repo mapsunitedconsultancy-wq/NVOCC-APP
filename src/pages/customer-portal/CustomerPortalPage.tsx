@@ -6,6 +6,7 @@ import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { extractShippingInstructionFromText } from '../../lib/siExtractor';
 import type { ShippingInstruction } from '../../types/v4Types';
 import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive } from 'lucide-react';
+import { UpiQr } from '../../components/common/UpiQr';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
@@ -508,8 +509,9 @@ export const CustomerPortalPage: React.FC = () => {
           maxWidth="md"
         >
           <div className="space-y-4 text-xs text-center p-2">
-            <div className="mx-auto w-36 h-36 rounded-xl bg-white text-slate-950 flex flex-col items-center justify-center border-2 border-[#E88B2A] shadow-lg">
-              <QrCode className="w-24 h-24 text-slate-900" />
+            {/* B22: a real, scannable UPI QR (same component the PDFs use) — never a decorative icon. */}
+            <div className="mx-auto w-40 rounded-xl bg-white text-slate-950 flex flex-col items-center justify-center border-2 border-[#E88B2A] shadow-lg p-2">
+              <UpiQr upiId={upiId} payeeName={firmDetails?.legalName || firmDetails?.tradeName || ''} amount={Math.round(upiPayInvoice.balanceDue)} note={upiPayInvoice.invoiceNumber} size={128} />
               <span className="text-[9px] font-mono font-bold text-slate-700 mt-1">BHIM · GPay · PhonePe</span>
             </div>
             <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 font-mono">

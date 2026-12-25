@@ -253,7 +253,7 @@ export const TestingPackCenterModal: React.FC<TestingPackCenterModalProps> = ({ 
       ...prev,
       p12_integrations: {
         status: integRes.success ? 'pass' : 'fail',
-        message: '10 Real-time integrations executed in Sandbox: GSTN IRP, ICEGATE, e-Way, AiSensy, Razorpay, Tracking, FX, Gemini.'
+        message: 'Integration adapters are stubs only — nothing is sent to GSTN IRP, ICEGATE, e-Way, WhatsApp, payment, tracking or FX services. Connect a provider in Settings to go live.'
       }
     }));
 
@@ -375,7 +375,7 @@ export const TestingPackCenterModal: React.FC<TestingPackCenterModalProps> = ({ 
                 { id: 'p09_rates_quotes', no: '09', title: 'Rates & Quote Engine with Approval Threshold', desc: 'Landed buy = Base + BAF + CAF. 22% discount trips Commercial Director sign-off gate' },
                 { id: 'p10_gst_invoice', no: '10', title: 'GST Invoice Calculation (Intrastate vs Interstate)', desc: 'Bill-to Krishna Ceramics: ₹2,66,000 Taxable + ₹1,620 CGST + ₹1,620 SGST = ₹2,69,240' },
                 { id: 'p11_agent_ledger', no: '11', title: 'Multi-Currency Agent Ledger Reconciliation', desc: 'Hamburg Shipping Services GmbH in EUR @ 91.45 (140, 350, 220, 4500 EUR entries)' },
-                { id: 'p12_integrations', no: '12', title: 'Real-Time Integrations & Immutable Logs', desc: 'GSTN e-Invoice IRP, ICEGATE, e-Way, AiSensy WhatsApp, Razorpay, Tracking, FX, Gemini' },
+                { id: 'p12_integrations', no: '12', title: 'Integration Adapters (stubs) & Immutable Logs', desc: 'Adapter stubs for GSTN e-Invoice IRP, ICEGATE, e-Way, WhatsApp, payment, tracking and FX — provider-ready, nothing sent until connected' },
                 { id: 'p13_pass_criteria', no: '13', title: 'Final Test Pass Criteria & Audit Scorecard', desc: 'Zero data leaks, documents generate cleanly (HBL, DO, Invoice, EGM), all gates pass' }
               ].map(pt => {
                 const res = testResults[pt.id] || { status: 'idle', message: pt.desc };

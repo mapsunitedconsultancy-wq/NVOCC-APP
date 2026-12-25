@@ -1051,14 +1051,8 @@ export const PrintModal: React.FC = () => {
             </button>
             )}
 
-            {/* Share / Copy Verification Link */}
-            <button
-              onClick={handleCopyLink}
-              className="p-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1D3251] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
-              title="Copy verified online tracking link"
-            >
-              {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-            </button>
+            {/* B23: the public tracking link is hidden until the server-side portal lookup (D12) exists — a copied
+                link only resolves inside the same browser today, so it would mislead an outside recipient. */}
           </div>
           </div>
 
