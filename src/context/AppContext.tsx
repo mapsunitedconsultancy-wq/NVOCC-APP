@@ -6,6 +6,7 @@ import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
 import { toStorableFirmProfile, mergeFirmProfileFromSnapshot } from '../lib/firmProfile';
 import { seedLclBoxes, type LclConsolidationBox } from '../lib/lclBoxes';
 import { type ExchangeRate } from '../lib/exchangeRates';
+import { type RepositioningMove } from '../lib/emptyPlanner';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
@@ -410,6 +411,9 @@ interface AppContextType {
   setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   exchangeRates: ExchangeRate[];
   addExchangeRates: (rows: ExchangeRate[]) => boolean;
+  repositioningMoves: RepositioningMove[];
+  addRepositioningMove: (move: RepositioningMove) => void;
+  removeRepositioningMove: (id: string) => void;
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
@@ -2031,6 +2035,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try { localStorage.setItem('maps_exchange_rates_v1', JSON.stringify(exchangeRates)); } catch { /* ignore */ }
   }, [exchangeRates]);
 
+  // Fix 10 D20: planned empty-container repositioning moves (synced)
+  const [repositioningMoves, setRepositioningMoves] = useState<RepositioningMove[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_repositioning_moves_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_repositioning_moves_v1', JSON.stringify(repositioningMoves)); } catch { /* ignore */ }
+  }, [repositioningMoves]);
+
   // B5 + Fix 10 A5: keep the D&D / Agent Accounting fallback rate in step with the Exchange Rates table (then invoices).
   useEffect(() => {
     const companyFx = resolveCompanyUsdRate(invoices as any[], exchangeRates);
@@ -2053,6 +2069,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addAuditLog('Set Exchange Rate', 'Exchange Rates', `${r.currency}-${r.date}`, `${r.currency} ${r.type} rate for ${r.date} set to ₹${r.rate} by ${currentUser.name}`);
     }
     return true;
+  };
+
+  // Fix 10 D20: planned empty-container repositioning moves
+  const addRepositioningMove = (move: RepositioningMove) => {
+    setRepositioningMoves(prev => [move, ...prev]);
+    addAuditLog('Planned repositioning move', 'Container Control', move.id, `${currentUser.name} planned ${move.boxes} × ${move.sizeType} from ${move.fromDepot} to ${move.toDepot}${move.date ? ` on ${move.date}` : ''}.`);
+  };
+  const removeRepositioningMove = (id: string) => {
+    setRepositioningMoves(prev => prev.filter(m => m.id !== id));
   };
 
   // Fix 10 A12: which party each Customer login (by lowercased email) may see on the portal. Synced company data.
@@ -5971,8 +5996,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 10 A3: collections that were only in the browser before
     consolidationBoxes, agentTransactions, egmFilings, arrivalNoticeClauses, srrs, carrierRates,
     oldQuotes: quotations, waOptOuts, quoteLaneTemplates,
-    // Fix 10 A12: Customer-login → party-id map; D1: exchange rates
-    customerPartyLinks, exchangeRates,
+    // Fix 10 A12: Customer-login → party-id map; D1: exchange rates; D20: repositioning moves
+    customerPartyLinks, exchangeRates, repositioningMoves,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -6022,6 +6047,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       setCustomerPartyLinks(snap.customerPartyLinks);
     }
     if (take(snap.exchangeRates)) setExchangeRates(snap.exchangeRates!);
+    if (take(snap.repositioningMoves)) setRepositioningMoves(snap.repositioningMoves!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -6346,6 +6372,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     arrivalNoticeClauses,
     customerPartyLinks,
     exchangeRates,
+    repositioningMoves,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6490,6 +6517,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setCustomerPartyLinks,
         exchangeRates,
         addExchangeRates,
+        repositioningMoves,
+        addRepositioningMove,
+        removeRepositioningMove,
         documents,
         addDocument,
         removeDocument,
