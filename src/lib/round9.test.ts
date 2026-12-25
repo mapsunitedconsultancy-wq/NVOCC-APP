@@ -112,7 +112,8 @@ test('wipe sample data needs a typed confirmation; vault no longer opens an empt
 });
 
 test('small items: TDS defaults to none, seal wording agrees, test buttons hidden for new companies', () => {
-  assert.match(read('../pages/payables/PayablesPage.tsx'), /useState<VendorBill\['tdsSection'\]>\('None'\)/);
+  // Fix 10 B4: TDS state is now a section+deductee key with an editable rate; it still defaults to "no TDS".
+  assert.match(read('../pages/payables/PayablesPage.tsx'), /useState<string>\(TDS_DEFAULT_KEY\)/);
   assert.ok(!/Default Carrier Seal/.test(read('../components/common/AccountSettingsModal.tsx')));
   assert.match(read('../pages/manifests/ImportManifestPage.tsx'), /!isNewTenantWorkspace\(\) && \(/);
   assert.match(read('../pages/container-control/ContainerControlPage.tsx'), /!isNewTenantWorkspace\(\) && \(/);

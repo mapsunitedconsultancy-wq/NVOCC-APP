@@ -7,7 +7,8 @@ import { useApp } from '../../context/AppContext';
 import { VendorBill, VendorBillLineItem } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
-import { formatDateStandard, getSystemDate, addDaysFormatted } from '../../utils/systemClock';
+import { formatDateStandard, getSystemDate, getSystemDateISO, addDays, addDaysFormatted } from '../../utils/systemClock';
+import { TDS_OPTIONS, TDS_DEFAULT_KEY, TDS_DRAFT_NOTE, tdsOption, tdsAmount } from '../../lib/tdsRates';
 import {
   computeJobPnl,
   getEffectiveJobRoe,
@@ -71,7 +72,13 @@ export const PayablesPage: React.FC = () => {
   const [fxRate, setFxRate] = useState<number>(1);
   const [billLines, setBillLines] = useState<VendorBillLineItem[]>([]);
   const [gstRate, setGstRate] = useState<number>(18);
-  const [tdsSection, setTdsSection] = useState<VendorBill['tdsSection']>('None');
+  // B4: TDS by section AND deductee type, with an editable rate; billing dates are pickers.
+  const [tdsKey, setTdsKey] = useState<string>(TDS_DEFAULT_KEY);
+  const [tdsRatePct, setTdsRatePct] = useState<number>(0);
+  const [billDate, setBillDate] = useState<string>(getSystemDateISO());
+  const [dueDate, setDueDate] = useState<string>(getSystemDateISO(addDays(getSystemDate(), 15)));
+  const tdsSelected = tdsOption(tdsKey);
+  const tdsSection = tdsSelected.section;
 
   const selectedJob = shipments.find(s => s.id === shipmentId);
   // A5/D1: the USD rate comes from the job (if saved) else the company Exchange Rates table — never a silent 84.25.
@@ -87,7 +94,7 @@ export const PayablesPage: React.FC = () => {
     setVendorName(vendor.name);
     setVendorGstin(vendor.gstin || '');
     // Fix 9 D21: a foreign carrier / overseas agent starts at GST 0% and no TDS (editable)
-    if (isForeignBill(vendor, currency)) { setGstRate(0); setTdsSection('None'); }
+    if (isForeignBill(vendor, currency)) { setGstRate(0); setTdsKey(TDS_DEFAULT_KEY); setTdsRatePct(0); }
   };
   const selectedVendor = parties.find(p => p.id === selectedVendorId);
   const foreignBill = isForeignBill(selectedVendor, currency);
@@ -102,8 +109,7 @@ export const PayablesPage: React.FC = () => {
   const baseInr = billLines.length > 0 ? multiLineBaseInr : singleLineBaseInr;
   const gstAmountINR = Math.round(baseInr * ((Number(gstRate) || 0) / 100));
   const totalAmountINR = baseInr + gstAmountINR;
-  const tdsPct = tdsSection === '194C' ? 0.02 : tdsSection === '194J' || tdsSection === '194I' ? 0.1 : 0;
-  const tdsAmountINR = Math.round(baseInr * tdsPct);
+  const tdsAmountINR = tdsAmount(baseInr, tdsRatePct);
   const netPayableINR = totalAmountINR - tdsAmountINR;
 
   const handleCurrencyChange = (curr: VendorBill['currency']) => {
@@ -114,11 +120,11 @@ export const PayablesPage: React.FC = () => {
     } else if (curr === 'USD') {
       setFxRate(selectedJob ? selectedJobRoe : companyUsdRate);
       setGstRate(0);
-      setTdsSection('None');
+      setTdsKey(TDS_DEFAULT_KEY); setTdsRatePct(0);
     } else {
       setFxRate(companyRateFor(curr, invoices, exchangeRates).rate);
       setGstRate(0);
-      setTdsSection('None');
+      setTdsKey(TDS_DEFAULT_KEY); setTdsRatePct(0);
     }
   };
 
@@ -179,8 +185,8 @@ export const PayablesPage: React.FC = () => {
       shipmentId,
       hblNumber: linkedShp?.hblNo,
       containerNumber: containerNumber.trim() || undefined,
-      billDate: formatDateStandard(sysDate),
-      dueDate: addDaysFormatted(sysDate, 15),
+      billDate: billDate ? formatDateStandard(billDate) : formatDateStandard(sysDate),
+      dueDate: dueDate ? formatDateStandard(dueDate) : addDaysFormatted(sysDate, 15),
       currency,
       amount: billLines.length > 0 ? baseInr : (Number(amount) || 0),
       fxRate: billFxResolved,
@@ -190,6 +196,8 @@ export const PayablesPage: React.FC = () => {
       gstAmountINR,
       totalAmountINR,
       tdsSection,
+      tdsDeducteeType: tdsSelected.deducteeType,
+      tdsRate: tdsRatePct,
       tdsAmountINR,
       netPayableINR,
       status: 'Pending Approval',
@@ -204,6 +212,10 @@ export const PayablesPage: React.FC = () => {
     setVendorGstin('');
     setAmount(0);
     setBillLines([]);
+    setTdsKey(TDS_DEFAULT_KEY);
+    setTdsRatePct(0);
+    setBillDate(getSystemDateISO());
+    setDueDate(getSystemDateISO(addDays(getSystemDate(), 15)));
   };
 
   // Fix 9 D20: one basis for every card: Net payable (Gross with GST - TDS)
@@ -435,7 +447,8 @@ export const PayablesPage: React.FC = () => {
                               <Check className="w-3 h-3" /> Approve
                             </button>
                           )}
-                          {b.status !== 'Paid' && (
+                          {/* B4: Pay is offered only AFTER approval (Approved / Partially Paid), never while Pending Approval or Draft. */}
+                          {(b.status === 'Approved' || b.status === 'Partially Paid') && (
                             <button
                               {...perm.btn('vendorBill.pay')}
                               onClick={() => { setPayRef(''); setPayBill(b); }}
@@ -689,15 +702,48 @@ export const PayablesPage: React.FC = () => {
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">TDS Deduction</label>
               <select
-                value={tdsSection}
-                onChange={e => setTdsSection(e.target.value as any)}
+                value={tdsKey}
+                onChange={e => { const o = tdsOption(e.target.value); setTdsKey(o.key); setTdsRatePct(o.rate); }}
                 className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
               >
-                <option value="None">No TDS</option>
-                <option value="194C">194C (2%)</option>
-                <option value="194J">194J (10%)</option>
-                <option value="194I">194I (10%)</option>
+                {TDS_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
               </select>
+              {tdsSection !== 'None' && tdsSection !== '194C(6)' && (
+                <div className="flex items-center gap-2 mt-1">
+                  <label className="text-[10px] text-[#A8A299]">Rate %</label>
+                  <input
+                    type="number" step="0.01" min={0} max={100}
+                    value={tdsRatePct}
+                    onChange={e => setTdsRatePct(Number(e.target.value))}
+                    className="w-20 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6] text-xs"
+                  />
+                  <span className="text-[10px] text-[#A8A299]">TDS: -{formatINR(tdsAmountINR)}</span>
+                </div>
+              )}
+              <p className="text-[10px] text-amber-300 mt-0.5" data-tds-draft>{TDS_DRAFT_NOTE}</p>
+            </div>
+          </div>
+
+          {/* B4: bill date and due date are pickers (not auto today / today+15) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Bill Date</label>
+              <input
+                type="date"
+                value={billDate}
+                onChange={e => setBillDate(e.target.value)}
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Due Date</label>
+              <input
+                type="date"
+                value={dueDate}
+                min={billDate || undefined}
+                onChange={e => setDueDate(e.target.value)}
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
+              />
             </div>
           </div>
 

@@ -167,7 +167,10 @@ export interface VendorBill {
   gstRate: number;
   gstAmountINR: number;
   totalAmountINR: number;
-  tdsSection?: '194C' | '194J' | '194I' | 'None';
+  tdsSection?: '194C' | '194J' | '194I' | '194H' | '195' | '194C(6)' | 'None';
+  /** B4: the deductee type and editable rate (%) that produced tdsAmountINR. Optional for old records. */
+  tdsDeducteeType?: string;
+  tdsRate?: number;
   tdsAmountINR?: number;
   netPayableINR: number;
   status: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed';
