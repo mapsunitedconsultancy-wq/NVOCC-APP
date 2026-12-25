@@ -1961,6 +1961,13 @@ export const PrintModal: React.FC = () => {
                         </div>
                       </div>
 
+                      {/* D14: DG Shipping MTO registration line (printed on every HBL when set) */}
+                      {(firmDetails as any)?.mtoRegistrationNumber && (
+                        <div className="pt-0.5 text-[7px] font-bold uppercase text-black" data-hbl-mto>
+                          DG SHIPPING MTO REGN. NO: {(firmDetails as any).mtoRegistrationNumber}{(firmDetails as any)?.mtoExpiryDate ? ` (VALID TILL ${formatDateStandard((firmDetails as any).mtoExpiryDate)})` : ''}
+                        </div>
+                      )}
+
                       {/* Bottom Disclaimer & Page Number */}
                       <div className="pt-1 flex items-center justify-between text-[7px] font-bold uppercase text-black">
                         <div>

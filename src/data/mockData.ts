@@ -60,6 +60,10 @@ export const FIRM_DETAILS = {
   // carries a visible "DRAFT - check before filing" mark until a customs
   // broker approves the format. Only Super Admin can switch it on.
   manifestFormatsApproved: false,
+  // Fix 10 D14: DG Shipping MTO (Multimodal Transport Operator) registration — printed on every HBL,
+  // warned 30 days before expiry, and blocks "Issue final HBL" once expired. Blank until the company enters it.
+  mtoRegistrationNumber: '',
+  mtoExpiryDate: '',
   bankAccounts: [] as BankAccount[]
 };
 

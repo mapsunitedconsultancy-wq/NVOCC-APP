@@ -9,7 +9,11 @@ import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
-import { getCurrentFinancialYear } from '../../utils/systemClock';
+import { getCurrentFinancialYear, getSystemDateISO, formatDateStandard } from '../../utils/systemClock';
+
+// D14: convert between the app's display date (DD-MMM-YYYY) and the HTML date input's YYYY-MM-DD. Empty stays empty.
+const toInputDate = (display: string): string => (String(display || '').trim() ? getSystemDateISO(display) : '');
+const fromInputDate = (iso: string): string => (String(iso || '').trim() ? formatDateStandard(iso) : '');
 import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbox } from '../../utils/validators';
 import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
@@ -312,6 +316,9 @@ export const SettingsPage: React.FC = () => {
   const [cin, setCin] = useState((firmDetails as any).cin || '');
   const [iec, setIec] = useState(firmDetails.iec);
   const [customsBrokerLicence, setCustomsBrokerLicence] = useState((firmDetails as any).customsBrokerLicence || '');
+  // D14: DG Shipping MTO registration
+  const [mtoRegistrationNumber, setMtoRegistrationNumber] = useState((firmDetails as any).mtoRegistrationNumber || '');
+  const [mtoExpiryDate, setMtoExpiryDate] = useState((firmDetails as any).mtoExpiryDate || '');
   const [vgmOfficerName, setVgmOfficerName] = useState((firmDetails as any).vgmOfficerName || '');
   const [vgmOfficerDesignation, setVgmOfficerDesignation] = useState((firmDetails as any).vgmOfficerDesignation || '');
   const [wipeConfirmOpen, setWipeConfirmOpen] = useState(false);
@@ -341,6 +348,8 @@ export const SettingsPage: React.FC = () => {
     setCin((firmDetails as any).cin || '');
     setIec(firmDetails.iec || '');
     setCustomsBrokerLicence((firmDetails as any).customsBrokerLicence || '');
+    setMtoRegistrationNumber((firmDetails as any).mtoRegistrationNumber || '');
+    setMtoExpiryDate((firmDetails as any).mtoExpiryDate || '');
     setVgmOfficerName((firmDetails as any).vgmOfficerName || '');
     setVgmOfficerDesignation((firmDetails as any).vgmOfficerDesignation || '');
     setRegisteredAddress(firmDetails.registeredAddress || '');
@@ -463,6 +472,8 @@ export const SettingsPage: React.FC = () => {
               cin: (cin || '').trim().toUpperCase(),
               iec: (iec || '').trim().toUpperCase(),
               customsBrokerLicence: (customsBrokerLicence || '').trim().toUpperCase(),
+              mtoRegistrationNumber: (mtoRegistrationNumber || '').trim(),
+              mtoExpiryDate: (mtoExpiryDate || '').trim(),
               vgmOfficerName: (vgmOfficerName || '').trim(),
               vgmOfficerDesignation: (vgmOfficerDesignation || '').trim(),
               registeredAddress: (registeredAddress || '').trim(),
@@ -595,6 +606,29 @@ export const SettingsPage: React.FC = () => {
                 onChange={e => setCustomsBrokerLicence(e.target.value.toUpperCase())}
                 placeholder="Printed on EGM Box 13"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">DG Shipping MTO Registration No. <span className="font-normal text-[#6E6A64]">(printed on every HBL)</span></label>
+              <input
+                type="text"
+                data-mto-number
+                value={mtoRegistrationNumber}
+                onChange={e => setMtoRegistrationNumber(e.target.value.toUpperCase())}
+                placeholder="e.g. MTO/DGS/12345"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">MTO Registration Expiry <span className="font-normal text-[#6E6A64]">(blocks final HBL once past)</span></label>
+              <input
+                type="date"
+                data-mto-expiry
+                value={toInputDate(mtoExpiryDate)}
+                onChange={e => setMtoExpiryDate(fromInputDate(e.target.value))}
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
             </div>
 

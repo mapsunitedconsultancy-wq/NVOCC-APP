@@ -26,6 +26,7 @@ import {
 import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
+import { canIssueFinalHblMto } from '../../lib/mtoRegistration';
 import { hblContainerRows, parentMblNumber, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { partyWhatsAppNumber } from '../../lib/waNumber';
@@ -76,8 +77,11 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   // H8: the app's own confirm dialog, which also warns (never blocks) when no MBL or VGM is linked yet.
   const [issueAsk, setIssueAsk] = useState<HBL | null>(null);
   const perm = usePermission();
+  // D14: an expired MTO registration blocks issuing a final HBL (with reason).
+  const mtoGate = canIssueFinalHblMto(firmDetails as any, getSystemDate());
   const issueHblFinal = (target: HBL) => {
     if (!perm.can('hbl.issueFinal')) { showToast('error', 'Not allowed for your role', `Issue HBL final: ${perm.why('hbl.issueFinal')}.`); return; }
+    if (!mtoGate.ok) { showToast('error', 'MTO registration expired', mtoGate.reason); return; }
     const blocks = hblIssueBlocks(target);
     if (blocks.length > 0) {
       showToast('error', 'Cannot Issue Yet', blocks[0]);
@@ -286,8 +290,8 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               <button
                 onClick={() => issueHblFinal(detailHbl)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-950/70 hover:bg-blue-900 text-blue-200 border border-blue-700 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
-                disabled={!perm.can('hbl.issueFinal')}
-                title={perm.why('hbl.issueFinal') || 'Remove the DRAFT mark and print the company seal'}
+                disabled={!perm.can('hbl.issueFinal') || !mtoGate.ok}
+                title={!mtoGate.ok ? mtoGate.reason : (perm.why('hbl.issueFinal') || 'Remove the DRAFT mark and print the company seal')}
               >
                 <BadgeCheck className="w-3.5 h-3.5" />
                 Issue HBL (final)

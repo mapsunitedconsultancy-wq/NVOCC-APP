@@ -1,4 +1,5 @@
 import { priorityStripText } from '../../lib/portNames';
+import { mtoExpiryWarning, mtoExpired } from '../../lib/mtoRegistration';
 import { personDisplayName } from '../../lib/userAdmin';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import { isActiveShipment } from '../../lib/jobPnl';
@@ -529,6 +530,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
         )}
       </div>
+
+      {/* D14: DG Shipping MTO registration expiry warning (30 days out) / expired block notice */}
+      {(() => {
+        const mtoMsg = mtoExpiryWarning(firmDetails as any, getSystemDate());
+        if (!mtoMsg) return null;
+        const expired = mtoExpired(firmDetails as any, getSystemDate());
+        return (
+          <div data-mto-warning className={`rounded-xl p-2.5 sm:px-4 text-xs font-semibold flex items-center gap-2 border ${expired ? 'bg-rose-950/60 border-rose-700 text-rose-200' : 'bg-amber-950/50 border-amber-700 text-amber-200'}`}>
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{mtoMsg}</span>
+          </div>
+        );
+      })()}
 
       {/* 2. Today's Priority: built only from real records (cut-offs within 48h, EGM due, overdue invoices) */}
       <div data-todays-priority className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-2.5 sm:px-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">
