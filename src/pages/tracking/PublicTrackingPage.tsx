@@ -8,6 +8,8 @@ import { jobCarrierName, statusPillLabel } from '../../lib/trackingMilestones';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard } from '../../utils/systemClock';
+import { fetchPublicTracking, createOrGetTrackingToken, type PublicTrackResult } from '../../services/customerPortalService';
+import { getStoredWorkspaceOwner } from '../../lib/tenantWorkspace';
 
 interface PublicTrackingProps {
   initialShipmentId?: string;
@@ -25,6 +27,10 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
 
   const [searchId, setSearchId] = useState(initialShipmentId || '');
   const [activeShipmentId, setActiveShipmentId] = useState(initialShipmentId || '');
+  // Fix 10 D12 / B23: an outsider (no login, so no snapshot) resolves a per-job token through the customer-portal
+  // Edge Function, which returns milestones ONLY.
+  const [remoteTrack, setRemoteTrack] = useState<PublicTrackResult | null>(null);
+  const [remoteLoading, setRemoteLoading] = useState(false);
 
   useEffect(() => {
     if (initialShipmentId) {
@@ -41,6 +47,21 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
     (s.containers || []).some(c => c.containerNumber.toUpperCase() === query)
   );
 
+  // Outsider path: when the shipment is not in the (empty for a visitor) local list, treat the query as a token and
+  // ask the Edge Function. It only ever returns milestones. Never invents data (R-c).
+  useEffect(() => {
+    const q = activeShipmentId.trim();
+    if (!q || shipment) { setRemoteTrack(null); return; }
+    let alive = true;
+    setRemoteLoading(true);
+    fetchPublicTracking(q)
+      .then(r => { if (alive) setRemoteTrack(r); })
+      .catch(() => { if (alive) setRemoteTrack({ ok: false, error: 'This tracking link is not valid.' }); })
+      .finally(() => { if (alive) setRemoteLoading(false); });
+    return () => { alive = false; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeShipmentId, Boolean(shipment)]);
+
   const handleSearch = (e: React.FormEvent) => {
     e.preventDefault();
     const cleaned = searchId.trim().toUpperCase();
@@ -50,13 +71,18 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
     }
   };
 
-  const handleShareWhatsApp = () => {
+  // Fix 10 B23: share an OPAQUE per-job token link (never the raw shipment id), resolved server-side for outsiders.
+  const handleShareWhatsApp = async () => {
     if (!shipment) return;
-    const url = `${window.location.origin}/tracking/${encodeURIComponent(shipment.id)}`;
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(url);
+    const owner = getStoredWorkspaceOwner();
+    const made = await createOrGetTrackingToken(owner, shipment.id);
+    if (!made.ok || !made.token) {
+      showToast('error', 'Could not make a tracking link', made.error || 'Try again, or share from an online session.');
+      return;
     }
-    showToast('success', 'Tracking Link Copied', `Public tracking link ${url} copied to clipboard.`);
+    const url = `${window.location.origin}/tracking/${encodeURIComponent(made.token)}`;
+    if (navigator.clipboard) navigator.clipboard.writeText(url);
+    showToast('success', 'Tracking Link Copied', `Public tracking link copied. It shows milestones only, no prices or documents.`);
   };
 
   return (
@@ -115,13 +141,39 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
         </button>
       </form>
 
+      {/* Fix 10 D12 / B23: outsider view — milestones only, resolved from a per-job token by the Edge Function */}
+      {!shipment && remoteTrack?.ok && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-5 space-y-4 shadow-xl" data-public-track-remote>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
+            <div>
+              <span className="font-mono text-lg font-bold text-[#E88B2A]">{remoteTrack.jobRef}</span>
+              <p className="text-[11px] text-[#A8A299] mt-0.5">{remoteTrack.pol || '—'} → {remoteTrack.pod || '—'}{remoteTrack.eta ? ` · ETA ${formatDateStandard(remoteTrack.eta)}` : ''}</p>
+            </div>
+            <span className="px-2.5 py-1 rounded-full bg-emerald-950/80 text-emerald-300 border border-emerald-800/80 font-mono text-[10px] font-bold uppercase tracking-wider">{remoteTrack.statusLabel || remoteTrack.status || 'In transit'}</span>
+          </div>
+          {(remoteTrack.milestones || []).length === 0 ? (
+            <p className="text-xs text-[#A8A299]">No milestone has been recorded yet.</p>
+          ) : (
+            <ol className="space-y-2">
+              {(remoteTrack.milestones || []).map((m, i) => (
+                <li key={i} className="flex items-start gap-2 text-xs" data-public-track-milestone>
+                  <Anchor className="w-3.5 h-3.5 text-[#E88B2A] mt-0.5 shrink-0" />
+                  <span className="text-[#F4EFE6]">{m.title}{m.location ? ` · ${m.location}` : ''}{m.date ? ` · ${formatDateStandard(m.date)}` : ''}</span>
+                </li>
+              ))}
+            </ol>
+          )}
+          <p className="text-[10px] text-[#6E6A64]">This public link shows shipment milestones only — no prices, invoices or documents.</p>
+        </div>
+      )}
+
       {/* Shipment Tracker Card or Not Found State */}
-      {!shipment && (
+      {!shipment && !remoteTrack?.ok && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-2xl p-8 text-center space-y-3">
           <AlertCircle className="w-8 h-8 text-[#E88B2A] mx-auto" />
-          <h3 className="font-bold text-base text-[#F4EFE6]">{activeShipmentId.trim() ? `No Shipment Found for "${activeShipmentId}"` : 'Enter a Shipment ID or Container Number'}</h3>
+          <h3 className="font-bold text-base text-[#F4EFE6]">{remoteLoading ? 'Looking up your tracking link…' : activeShipmentId.trim() ? `No Shipment Found for "${activeShipmentId}"` : 'Enter a Shipment ID or Container Number'}</h3>
           <p className="text-xs text-[#A8A299] max-w-md mx-auto">
-            Please verify the Shipment ID, House B/L number, or Container number .
+            {remoteLoading ? 'One moment.' : 'Please verify the Shipment ID, House B/L number, or Container number — or use the tracking link your forwarder shared with you.'}
           </p>
         </div>
       )}

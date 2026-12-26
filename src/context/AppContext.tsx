@@ -97,6 +97,7 @@ import {
   syncPartyToSupabase,
   WorkspaceSnapshot,
 } from '../services/supabaseSyncService';
+import { fetchCustomerPortalSlice } from '../services/customerPortalService';
 import { getAllPorts, registerCompanyPorts, validateNewPort, type NewPortInput, type PortEntry } from '../lib/portList';
 import {
   WorkspaceSyncTracker,
@@ -6166,6 +6167,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const workspaceLoadingRef = useRef(false);
   loadLatestWorkspaceRef.current = async (reason) => {
+    // Fix 10 D12: a Customer login may NOT read the company snapshot (RLS blocks tenant_workspace_state). It loads
+    // only its own party's slice from the customer-portal Edge Function, and never saves. Staff path is untouched.
+    if (currentUserRoleRef.current === 'customer') {
+      workspaceLoadingRef.current = true;
+      try {
+        const slice = await fetchCustomerPortalSlice();
+        if (slice.ok) {
+          if (Array.isArray(slice.shipments)) setShipments(slice.shipments as any);
+          if (Array.isArray(slice.hbls)) setHbls(slice.hbls as any);
+          if (Array.isArray(slice.mbls)) setMbls(slice.mbls as any);
+          if (Array.isArray(slice.invoices)) setInvoices(slice.invoices as any);
+          if (Array.isArray(slice.documents)) setDocuments(slice.documents as any);
+          if (Array.isArray(slice.arrivalNotices)) setArrivalNotices(slice.arrivalNotices as any);
+          if (Array.isArray(slice.deliveryOrders)) setDeliveryOrders(slice.deliveryOrders as any);
+          if (slice.firmProfile && typeof slice.firmProfile === 'object') setFirmDetails(prev => ({ ...prev, ...(slice.firmProfile as any) }));
+        }
+      } catch { /* the portal shows an empty state if the slice cannot be read */ }
+      finally { workspaceLoadingRef.current = false; }
+      // A customer never writes the snapshot: mark loaded with no baseline so no save is ever attempted.
+      syncTrackerRef.current.markLoaded(null, undefined, {});
+      return true;
+    }
     workspaceLoadingRef.current = true;
     let res: Awaited<ReturnType<typeof loadWorkspaceState>>;
     try {
@@ -6310,6 +6333,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [workspaceEpoch]);
 
   const runWorkspaceSave = async () => {
+    // Fix 10 D12: a Customer login never writes the company snapshot (it only reads its own slice via the Edge Function).
+    if (currentUserRoleRef.current === 'customer') return;
     if (savingWorkspaceRef.current) { saveAgainRef.current = true; return; }
     savingWorkspaceRef.current = true;
     try {
