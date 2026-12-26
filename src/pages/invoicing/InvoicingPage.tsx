@@ -467,6 +467,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               {pays.length === 0 ? (
                 <p className="text-[#A8A299]">No payment recorded yet.</p>
               ) : (
+                <div className="overflow-x-auto">
                 <table className="w-full text-left">
                   <thead className="text-[#A8A299] text-[10px] uppercase">
                     <tr><th className="p-1.5">Receipt</th><th className="p-1.5">Date</th><th className="p-1.5">Mode</th><th className="p-1.5">UTR / Cheque</th><th className="p-1.5">Bank</th><th className="p-1.5 text-right">Amount</th><th className="p-1.5 text-right">TDS</th><th className="p-1.5">Status</th><th className="p-1.5 text-right">Actions</th></tr>
@@ -492,6 +493,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
             );
