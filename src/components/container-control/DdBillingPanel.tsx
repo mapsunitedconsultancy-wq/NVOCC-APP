@@ -25,6 +25,7 @@ export function useDdBilling() {
     const b = billing || billingFor(row);
     const job = (shipments as any[]).find(s => s.id === row.shipmentId);
     const draft = ddInvoiceDraft(row, job, b, chargeMaster as any[]);
+    if (!draft && b.blockedReason) { showToast('error', 'D&D rate in USD', b.blockedReason); return; }
     if (!draft) {
       showToast('info', 'Nothing to bill', `${row.containerNumber}: no D&D days left to bill${b.billedUpTo ? ` (billed up to ${formatDateStandard(b.billedUpTo)})` : ''}.`);
       return;
@@ -34,6 +35,7 @@ export function useDdBilling() {
   const buttonState = (b: DdBoxBilling) => {
     const why = perm.why('dd.createInvoice');
     if (why) return { disabled: true, title: why };
+    if (b.blockedReason) return { disabled: true, title: b.blockedReason };
     if (b.toBill <= 0) return { disabled: true, title: b.billed ? 'All D&D days on this box are billed' : 'No D&D charge to bill on this box' };
     return { disabled: false, title: `Create a D&D invoice for ${b.lines.reduce((s, l) => s + l.days, 0)} day(s)` };
   };

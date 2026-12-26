@@ -32,6 +32,37 @@ export function getActiveShipments(shipments: Shipment[] = []): Shipment[] {
 }
 
 /**
+ * Fix 11 E6: the jobs whose boxes Container Control, the Dashboard and Intelligence list: every active job, plus an
+ * import job marked delivered while one of its boxes is known to be out (its record on THIS job, or the single-box job's
+ * own dates, show a gate-out and no empty return). Such a box keeps its D&D clock and stays listed until it is returned.
+ * A delivered job with no gate-out on record is finished as before.
+ */
+export function isFleetShipment(s: Shipment | null | undefined, managedContainers: Array<Record<string, any>> = []): boolean {
+  if (!s) return false;
+  if (isActiveShipment(s)) return true;
+  const rec = s as any;
+  if (rec.deleted_at || rec.deletedAt || rec.isSeed || rec.is_seed) return false;
+  if (String(s.status || '').trim().toLowerCase() !== 'delivered') return false;
+  if (!(s.jobType === 'Import' || String(rec.direction || '').toUpperCase() === 'IMPORT')) return false;
+  const up = (v: unknown) => String(v ?? '').replace(/\s+/g, '').toUpperCase();
+  const boxes = (s.containers || []).filter(c => up(c?.containerNumber));
+  const single = (s.containers || []).length <= 1;
+  return boxes.some(b => {
+    const own = (managedContainers || []).find(m => !m?.deletedAt && up(m?.shipmentId) === up(s.id) && up(m?.containerNumber) === up(b.containerNumber));
+    if (own) {
+      const stages = new Set([String(own.currentStage || '').toUpperCase(), ...((own.stageHistory || []) as any[]).map(h => String(h?.stage || '').toUpperCase())]);
+      if (stages.has('EMPTY RETURNED')) return false;
+      return stages.has('GATED OUT') || stages.has('DELIVERED');
+    }
+    return single && Boolean(rec.gateOutDate) && !rec.emptyReturnDate;
+  });
+}
+
+export function getFleetShipments(shipments: Shipment[] = [], managedContainers: Array<Record<string, any>> = []): Shipment[] {
+  return (shipments || []).filter(s => isFleetShipment(s, managedContainers));
+}
+
+/**
  * Single source of truth for active job counts and active container counts
  * (mirrors `SELECT ... FROM shipment_containers JOIN v_active_shipments`).
  */

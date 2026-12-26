@@ -11,6 +11,8 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const fleetLib = await import('./containerFleet.ts');
 const tm = await import('./trackingMilestones.ts');
 const dd = await import('./ddTariffs.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+dd.setImportFreeTimeMode('split');
 const ss = await import('./containerStageSync.ts');
 
 const TODAY = new Date(2026, 11, 16); // 16-Dec-2026, midnight
@@ -376,10 +378,12 @@ test('B3: demurrage stops at gate-out and detention stops at empty return', () =
 test('B3: status from the days left: SAFE over 72 h, WATCH 24 to 72 h, CRITICAL under 24 h, OVERDUE past free time', () => {
   const tariff = [company({ line: 'HLCU', freeDays: 7 })];
   const level = (arrival: string) => dnd(hlJob({ actualArrival: arrival }), { companyTariffs: tariff }).riskLevel;
+  // Fix 11 E6: the arrival day is day 1, so the last free day is critical and the first chargeable day is overdue
   assert.equal(level('13-Dec-2026'), 'Safe');
   assert.equal(level('12-Dec-2026'), 'Watch');
-  assert.equal(level('10-Dec-2026'), 'Watch');
-  assert.equal(level('09-Dec-2026'), 'Critical');
+  assert.equal(level('11-Dec-2026'), 'Watch');
+  assert.equal(level('10-Dec-2026'), 'Critical'); // 10..16-Dec free: today 16-Dec is the last free day
+  assert.equal(level('09-Dec-2026'), 'Overdue'); // today 16-Dec is the first chargeable day
   assert.equal(level('08-Dec-2026'), 'Overdue');
 });
 

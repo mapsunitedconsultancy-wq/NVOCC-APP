@@ -192,7 +192,8 @@ export const FREE_TIME_FROM_ARRIVAL = 'from arrival date';
 export function noticeFreeTimeExpiry(job: Rec | null | undefined, freeDays: number, sailing?: Rec, boxes: Rec[] = []): string {
   if (!job || !(freeDays > 0)) return '';
   const arrival = realArrivalDate(job as any, boxes, { sailing, boxFirst: (job?.containers || []).length > 1 });
-  return arrival ? formatDocDate(new Date(arrival.getFullYear(), arrival.getMonth(), arrival.getDate() + freeDays)) : '';
+  // Fix 11 E6: the arrival day is day 1 (free until arrival + free days - 1), as the D&D clock
+  return arrival ? formatDocDate(new Date(arrival.getFullYear(), arrival.getMonth(), arrival.getDate() + freeDays - 1)) : '';
 }
 
 export interface NoticeFreeTimeContext {

@@ -59,7 +59,7 @@ import {
   getSystemDate,
   parseStandardDate
 } from '../utils/systemClock';
-import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff, type CompanyDdDirection } from '../lib/ddTariffs';
+import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, setImportFreeTimeMode, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff, type CompanyDdDirection } from '../lib/ddTariffs';
 import { mirrorCreditNoteFields, creditNoteBase, normalizeCreditNotes, isFullyCredited, openToCreditINR } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex, tripCompletionStage } from '../lib/containerStageSync';
@@ -467,6 +467,8 @@ interface AppContextType {
   importRecords: (type: 'parties' | 'charges' | 'ddTariffs' | 'openingBalances', rows: Record<string, any>[]) => number;
   addRepositioningMove: (move: RepositioningMove) => void;
   removeRepositioningMove: (id: string) => void;
+  /** Fix 11 E9: the planned move happened: each chosen box's depot becomes the move's "to" depot (logged) */
+  completeRepositioningMove: (id: string, boxes: ManagedContainer[]) => boolean;
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
@@ -1506,6 +1508,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const firmDetailsRef = useRef<typeof FIRM_DETAILS>(firmDetails);
   firmDetailsRef.current = firmDetails;
+  // Fix 11 E6: every D&D clock follows the company's import free-time mode (shared firm profile; default combined)
+  setImportFreeTimeMode((firmDetails as any).importFreeTimeMode);
 
   const persistFirmSnapshot = (merged: typeof FIRM_DETAILS) => {
     // Always write compact firm identity key (~350 bytes) first so quota pressure never loses Legal/Brand name
@@ -2185,6 +2189,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setRepositioningMoves(prev => [move, ...prev]);
     addAuditLog('Planned repositioning move', 'Container Control', move.id, `${currentUser.name} planned ${move.boxes} × ${move.sizeType} from ${move.fromDepot} to ${move.toDepot}${move.date ? ` on ${move.date}` : ''}.`);
   };
+  const completeRepositioningMove = (id: string, boxes: ManagedContainer[]): boolean => {
+    if (!canEditModule(currentUser.role, 'container_control')) { showToast('error', 'Not allowed', 'Your role cannot change Container Control.'); return false; }
+    const move = repositioningMoves.find(m => m.id === id);
+    if (!move) return false;
+    if (move.doneAt) { showToast('info', 'Already done', 'This move is already marked done.'); return false; }
+    const picked = (boxes || []).filter(b => b && String(b.containerNumber || '').trim());
+    if (picked.length === 0) { showToast('error', 'Pick the boxes', 'Tick the boxes that were moved.'); return false; }
+    const depotParty = (parties as any[]).find(p => String(p.name || '').trim().toUpperCase() === String(move.toDepot || '').trim().toUpperCase());
+    const patch = { depotName: move.toDepot, ...(depotParty ? { depotPartyId: depotParty.id } : {}) };
+    setManagedContainers(prev => {
+      let next = prev;
+      for (const b of picked) {
+        next = next.some(c => isSameBoxRecord(c, b))
+          ? next.map(c => (isSameBoxRecord(c, b) ? { ...c, ...patch } : c))
+          : [{ ...b, stageHistory: (b.stageHistory || []).filter(h => !h.derived), ...patch } as ManagedContainer, ...next];
+      }
+      return next;
+    });
+    const doneAt = new Date().toISOString();
+    setRepositioningMoves(prev => prev.map(m => m.id === id ? { ...m, doneAt, doneBy: currentUser.name || '', containerNumbers: picked.map(b => b.containerNumber) } : m));
+    addAuditLog('Repositioning move done', 'Container Control', id, `${currentUser.name} moved ${picked.map(b => b.containerNumber).join(', ')} from ${move.fromDepot} to ${move.toDepot}.`);
+    showToast('success', 'Move done', `${picked.length} box${picked.length === 1 ? '' : 'es'} now at ${move.toDepot}.`);
+    return true;
+  };
   const removeRepositioningMove = (id: string) => {
     setRepositioningMoves(prev => prev.filter(m => m.id !== id));
   };
@@ -2593,7 +2621,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // Fix 9 C16: ownership, depot and condition of a box (empty stock). The row shown may be built from the job only: then
   // the saved record is created from it. Old records simply have none of these fields.
   const updateContainerDetails = (base: ManagedContainer, patch: Pick<ManagedContainer, 'ownership' | 'depotName' | 'depotPartyId' | 'condition'>): boolean => {
-    if (currentUser?.role === 'customer') { showToast('error', 'Not allowed', 'A customer login cannot change container records.'); return false; }
+    if (isCustomerLogin(currentUser as any)) { showToast('error', 'Not allowed', 'A customer login cannot change container records.'); return false; }
     const clean = {
       ownership: patch.ownership || undefined,
       depotName: String(patch.depotName || '').trim() || undefined,
@@ -2744,7 +2772,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Invalid Container ISO 6346', iso.message);
       return;
     }
-    const dup = findActiveContainerConflicts(cleanNo, containerData.shipmentId, shipments, mbls);
+    const dup = findActiveContainerConflicts(cleanNo, containerData.shipmentId, shipments, mbls, managedContainers as any[]);
     if (dup.hasConflict) {
       showToast('error', 'Duplicate Active Container', dup.message);
       return;
@@ -2998,7 +3026,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         showToast('error', 'Invalid ISO 6346 Container', `${c.containerNumber}: ${iso.message}`);
         return null;
       }
-      const dup = findActiveContainerConflicts(c.containerNumber, shipment.id, shipments, mbls);
+      const dup = findActiveContainerConflicts(c.containerNumber, shipment.id, shipments, mbls, managedContainers as any[]);
       if (dup.hasConflict) {
         showToast('error', 'Duplicate Container Across Open Jobs', dup.message);
         return null;
@@ -3110,7 +3138,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           showToast('error', 'Invalid Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
           return;
         }
-        const dup = findActiveContainerConflicts(c.containerNumber, id, shipments, mbls);
+        const dup = findActiveContainerConflicts(c.containerNumber, id, shipments, mbls, managedContainers as any[]);
         if (dup.hasConflict) {
           showToast('error', 'Duplicate Container Across Open Jobs', dup.message);
           return;
@@ -5699,9 +5727,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /** B4: Super Admin adds or changes one of the company's own D&D tariffs. */
   const saveDdTariff = (tariff: CompanyDdTariff): string | null => {
-    if (!canManageUsers(currentUser.role)) {
-      showToast('error', 'Not Allowed', 'Only a Super Admin can change the D&D tariffs.');
-      return 'Only a Super Admin can change the D&D tariffs.';
+    // Fix 11 G1: settings.edit (custom roles included), checked in the data layer too
+    if (!can(currentUser, 'settings.edit')) {
+      const why = cannotReason(currentUser, 'settings.edit');
+      showToast('error', 'Not Allowed', why);
+      return why;
     }
     const clean: CompanyDdTariff = {
       ...tariff,
@@ -5730,8 +5760,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /** B4: remove one of the company's own tariffs (the built-in default is used again for that line and port). */
   const removeDdTariff = (id: string) => {
-    if (!canManageUsers(currentUser.role)) {
-      showToast('error', 'Not Allowed', 'Only a Super Admin can change the D&D tariffs.');
+    if (!can(currentUser, 'settings.edit')) {
+      showToast('error', 'Not Allowed', cannotReason(currentUser, 'settings.edit'));
       return;
     }
     const target = ddTariffs.find(t => t.id === id);
@@ -7400,6 +7430,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         repositioningMoves,
         addRepositioningMove,
         removeRepositioningMove,
+        completeRepositioningMove,
         openingBalances,
         importRecords,
         documents,

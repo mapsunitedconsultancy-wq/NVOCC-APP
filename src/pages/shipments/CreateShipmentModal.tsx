@@ -47,7 +47,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates } = useApp();
+  const { addShipment, addHBL, shipments, mbls, managedContainers, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -507,7 +507,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         showToast('error', 'Invalid Container Number', iso.message);
         return;
       }
-      const dupCheck = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
+      const dupCheck = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls, managedContainers as any[]);
       if (dupCheck.hasConflict) {
         setStepError(dupCheck.message);
         showToast('error', 'Duplicate Active Container', dupCheck.message);
@@ -816,7 +816,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       }
       for (const cDraft of containersList) {
         const cleanNo = cDraft.containerNumber.trim().toUpperCase();
-        const dupCheck = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls);
+        const dupCheck = findActiveContainerConflicts(cleanNo, undefined, shipments, mbls, managedContainers as any[]);
         if (dupCheck.hasConflict) {
           return { title: 'Duplicate Active Container', msg: dupCheck.message, toast: dupCheck.message };
         }

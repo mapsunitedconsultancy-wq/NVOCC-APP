@@ -121,12 +121,15 @@ export function ddGroupOf(dd: UnifiedDnDResult): DdGroup {
 /** Fix 9 D2: the clock by its kind: "Import demurrage" / "Import detention" / "Export detention" */
 export function ddClockLabel(dd: UnifiedDnDResult, direction: unknown): string {
   const isImport = String(direction || '').toUpperCase() === 'IMPORT';
+  if (isImport && dd.clockKind === 'Free time') return 'Import free time'; // Fix 11 E6: combined clock
   return isImport ? (dd.clockKind === 'Detention' ? 'Import detention' : 'Import demurrage') : 'Export detention';
 }
 
-const rs = (n: number) => `Rs ${Math.round(n).toLocaleString('en-IN')}`;
+// Fix 11 H6 / R7: rupees with ₹ and paise
+const rs = (n: number) => `₹${Number(n || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 /** Fix 9 D2: "Rs X accrued" on a running clock with a charge; "Final charge Rs X" on a closed one; '' when there is none */
 export function ddAccruedText(dd: UnifiedDnDResult): string {
+  if (dd.usdRateMissing && Number(dd.chargeableDays) > 0) return dd.rateMissingMessage; // Fix 11 E6: never "₹0" for a USD rate
   const v = Number(dd.accruedChargesINR || 0);
   if (v <= 0) return '';
   return dd.isClosed ? `Final charge ${rs(v)}` : `${rs(v)} accrued`;

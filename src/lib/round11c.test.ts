@@ -11,6 +11,8 @@ import { readFileSync, existsSync, readdirSync } from 'node:fs';
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 
 const ws = await import('./workspaceSync.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+(await import('./ddTariffs.ts')).setImportFreeTimeMode('split');
 
 // ════════════════════════════════════════════════════════════════════════════════════════════
 // PART A: DATA SAFETY
@@ -899,7 +901,7 @@ test('C10: vessel name once, ETA from the job, origin from the real shipper / ag
   const arrivedJob: any = { id: 'J-AN', jobType: 'Import', eta: '2026-12-17', actualArrival: '2026-12-19', freeDaysQty: 14, containers: [] };
   const shownFt = an.noticeFreeTime(arrived, arrivedJob, { shipments: [arrivedJob] });
   assert.equal(shownFt.freeDays, 14);
-  assert.equal(shownFt.expiry, '02-Jan-2027');
+  assert.equal(shownFt.expiry, '01-Jan-2027'); // Fix 11 E6: arrival day (19-Dec) = day 1 of 14
   assert.equal(notice.cfsName, 'Gateway CFS');
   assert.equal(notice.consigneeAddress, 'Plot 5, GIDC, Gandhidham, 370201, India');
   assert.equal(notice.consigneeEmail, 'imports@kutch.example', 'recipient is the consignee\'s own Party Master email');

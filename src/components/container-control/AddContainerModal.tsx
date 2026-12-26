@@ -13,7 +13,7 @@ interface AddContainerModalProps {
 }
 
 export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, onClose }) => {
-  const { shipments, mbls, addContainer, showToast } = useApp();
+  const { shipments, mbls, addContainer, showToast, managedContainers } = useApp();
 
   const [containerNumber, setContainerNumber] = useState('');
   const [selectedShipmentId, setSelectedShipmentId] = useState('');
@@ -64,7 +64,7 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
       showToast('warning', 'Invalid ISO 6346 Container', isoValidation.message);
       return;
     }
-    const dupCheck = findActiveContainerConflicts(containerNumber, selectedShipmentId, shipments, mbls);
+    const dupCheck = findActiveContainerConflicts(containerNumber, selectedShipmentId, shipments, mbls, managedContainers as any[]);
     if (dupCheck.hasConflict) {
       showToast('error', 'Container Already Active', dupCheck.message);
       return;

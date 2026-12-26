@@ -10,6 +10,8 @@ import { groupIgmFileLines, igmLinesFromRows, type IgmFileLine } from '../../lib
 import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, groupIgmByVessel, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
 import { buildIgmPrintModel, igmCsvRows } from '../../lib/manifestPrintModels';
 import { jobArrivalDate } from '../../lib/trackingMilestones';
+import { igmLineDoStatus, igmLineJob } from '../../lib/importJobStatus';
+import { CreateDeliveryOrderModal } from '../delivery-orders/CreateDeliveryOrderModal';
 import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
@@ -47,6 +49,8 @@ import {
 const lineIgmShown = (n?: string) => (/^PENDING-IGM-NO$/i.test((n || '').trim()) ? '' : (n || '').trim());
 
 export const ImportManifestPage: React.FC = () => {
+  // Fix 11 E1: "Issue DO" opens the DO form on the line's job
+  const [doForJobId, setDoForJobId] = useState<string | null>(null);
   const { igmRecords, addIgmRecord, suggestedIgmJobs, addSuggestedIgmLine, currentUser, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig, managedContainers, sailings, deliveryOrders } = useApp();
   // Fix 9 C5: the carrier's IGM file (Storage) and the lines read from a CSV / Excel file
   const [pendingIgmId, setPendingIgmId] = useState(() => `igm-${Date.now()}`);
@@ -485,6 +489,9 @@ export const ImportManifestPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
+      {doForJobId && (
+        <CreateDeliveryOrderModal isOpen onClose={() => setDoForJobId(null)} preSelectedShipmentId={doForJobId} />
+      )}
       {/* Top Header Bar */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 bg-[#0F1D33] border border-[#26395A] rounded-2xl p-4 sm:p-5 shadow-sm">
         <div>
@@ -1180,7 +1187,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       </td>
 
                       <td className="p-3 text-right">
-                        {c.doStatus === 'Issued' ? (
+                        {igmLineDoStatus(c, { shipments: shipments as any[], hbls: hbls as any[], deliveryOrders: deliveryOrders as any[] }) === 'Issued' ? (
                           <span className="px-2 py-0.5 rounded text-[10px] font-bold bg-teal-950 text-teal-300 border border-teal-800">
                             DO ISSUED
                           </span>
@@ -1196,8 +1203,10 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                           ) : (
                           <button
                             onClick={() => {
-                              setActiveView('delivery_orders');
-                              showToast('info', 'Routing to DO Issuance', `Pre-filling data for ${c.hblNumber}`);
+                              // Fix 11 E1: open the DO form on this line's own job (its HBL is filled from the job)
+                              const job = igmLineJob(c, shipments as any[], hbls as any[]);
+                              if (!job) { showToast('error', 'No import job', `No import job has B/L ${c.hblNumber || c.mblNumber || '—'}. Create the import job first.`); return; }
+                              setDoForJobId(String(job.id));
                             }}
                             className="px-2.5 py-1 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-sm"
                           >

@@ -1,3 +1,4 @@
+import { doExtendProblem } from '../../lib/doExtend';
 import React, { useState } from 'react';
 import { doDeliveredBeforeArrival } from '../../lib/doForm';
 import { can, rolesAllowedText } from '../../utils/rbac';
@@ -44,7 +45,7 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, users, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, users, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers, ddTariffs, invoices, sailings } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
@@ -170,8 +171,13 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     setActivePrintDoc({ type: 'DO', data: { ...doItem, status: 'Issued', paymentCleared: true } });
   };
 
+  // Fix 11 E4: extending needs do.extend and no unbilled D&D on the DO's boxes (same clock as Container Control)
+  const extendProblemOf = (d: DeliveryOrderItem | null | undefined) =>
+    doExtendProblem(d as any, { user: currentUser as any, shipments: shipments as any[], managedContainers: managedContainers as any[], ddTariffs, invoices: invoices as any[], sailings: sailings as any[] });
   const handleExtendValidity = (doId: string) => {
     const existing = deliveryOrders.find(d => d.id === doId);
+    const problem = extendProblemOf(existing);
+    if (problem) { showToast('error', 'Cannot extend the DO', problem); return; }
     const baseDate = existing?.validTillDate ? parseStandardDate(existing.validTillDate) : getSystemDate();
     const effectiveBase = isNaN(baseDate.getTime()) || baseDate < getSystemDate() ? getSystemDate() : baseDate;
     const extendedDate = addDays(effectiveBase, 7);
@@ -179,8 +185,10 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     updateDeliveryOrder(doId, {
       validTillDate: formattedDMY,
       containers: existing?.containers?.map(c => ({ ...c, doValidTill: formattedDMY })),
-      status: 'Issued'
+      // Fix 11 E4: an expired DO is valid again; a DO waiting for charges stays waiting (extending never releases it)
+      ...(existing?.status === 'Expired' ? { status: 'Issued' as const } : {}),
     });
+    addAuditLog('DO_VALIDITY_EXTENDED', 'DELIVERY_ORDERS', existing?.doNumber || doId, `Validity extended by 7 days to ${formatDateStandard(extendedDate)} by ${currentUser.name}.`);
     showToast('success', 'DO Validity Extended', `Extended validity by 7 days to ${formatDateStandard(extendedDate)}.`);
   };
 
@@ -294,7 +302,10 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             {detailDo.status !== 'Delivered' && (
               <button
                 onClick={() => handleExtendValidity(detailDo.id)}
-                className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold"
+                disabled={Boolean(extendProblemOf(detailDo))}
+                title={extendProblemOf(detailDo) || 'Extend the DO validity by 7 days'}
+                data-do-extend
+                className="px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold disabled:opacity-50 disabled:cursor-not-allowed"
               >
                 Extend Validity (+7d)
               </button>
@@ -736,8 +747,9 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
                   {doItem.status !== 'Delivered' && (
                     <button
                       onClick={() => handleExtendValidity(doItem.id)}
-                      className="h-8 px-2.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] text-xs font-semibold transition-colors whitespace-nowrap shrink-0"
-                      title="Extend DO Validity by 7 Days"
+                      disabled={Boolean(extendProblemOf(doItem))}
+                      className="h-8 px-2.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#A8A299] hover:text-[#F4EFE6] text-xs font-semibold transition-colors whitespace-nowrap shrink-0 disabled:opacity-50 disabled:cursor-not-allowed"
+                      title={extendProblemOf(doItem) || 'Extend DO Validity by 7 Days'}
                     >
                       +7d
                     </button>

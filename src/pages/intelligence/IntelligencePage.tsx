@@ -1,7 +1,7 @@
 import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { Activity, ArrowRight } from 'lucide-react';
-import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { computeJobPnl, getActiveTelemetry, getFleetShipments } from '../../lib/jobPnl';
 import { isBehindVoyageJob, validateCutoffsBeforeEtd } from '../../lib/time';
 import { buildActiveFleetContainers, fleetRowDnD } from '../../lib/containerFleet';
 import { makeRateFor } from '../../lib/moneyFacts';
@@ -26,7 +26,7 @@ export const IntelligencePage: React.FC = () => {
   );
   // Fix 11 C9: per box, with the box record, the sailing and the company's own D&D rates: the same clock as Container
   // Control (fleetRowDnD), one row per job (its box with the most accrued)
-  const fleet = buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings as any[], { vgms: vgmDeclarations as any[] });
+  const fleet = buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[], { vgms: vgmDeclarations as any[] }); // Fix 11 E6
   const dndByJob = new Map<string, { job: any; dd: any }>();
   for (const row of fleet) {
     const dd = fleetRowDnD(row as any, shipments as any[], ddTariffs as any, { sailings: sailings as any[] });

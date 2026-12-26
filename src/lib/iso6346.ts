@@ -166,11 +166,32 @@ export function validateContainerLoadCapacity(
   return { valid: true, warning, maxPayloadKg, maxCbm, weightPct, cbmPct };
 }
 
+/**
+ * Fix 11 E8: is the box still out on this job? An open job always holds its boxes. A delivered IMPORT job still holds a
+ * box whose record on that job is not EMPTY RETURNED (or BILLED for D&D) yet: it was delivered but never returned.
+ * A delivered job with no record of the box, a delivered export and a cancelled job hold nothing.
+ */
+export function jobHoldsBox(
+  s: { id: string; status: string; jobType?: string; deleted_at?: string; deletedAt?: string },
+  containerNo: string,
+  managedContainers: Array<{ shipmentId?: string; containerNumber?: string; currentStage?: string; stageHistory?: Array<{ stage?: string }>; deletedAt?: string }> = []
+): boolean {
+  if ((s as any).deleted_at || (s as any).deletedAt || s.status === 'cancelled') return false;
+  if (s.status !== 'delivered') return true;
+  if (s.jobType !== 'Import') return false;
+  const no = (containerNo || '').trim().toUpperCase();
+  const rec = (managedContainers || []).find(m => !m?.deletedAt && String(m?.shipmentId || '') === s.id && String(m?.containerNumber || '').trim().toUpperCase() === no);
+  if (!rec) return false;
+  const stages = [rec.currentStage, ...(rec.stageHistory || []).map(h => h?.stage)].map(x => String(x || '').toUpperCase());
+  return !stages.includes('EMPTY RETURNED') && !stages.includes('BILLED');
+}
+
 export function findActiveContainerConflicts(
   containerNo: string,
   excludeEntityId: string | undefined,
-  shipments: Array<{ id: string; status: string; containers?: Array<{ containerNumber: string }> }>,
-  mbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = []
+  shipments: Array<{ id: string; status: string; jobType?: string; containers?: Array<{ containerNumber: string }> }>,
+  mbls: Array<{ id: string; mblNumber: string; status: string; containerNumbers?: string[] }> = [],
+  managedContainers: Array<Record<string, any>> = []
 ): { hasConflict: boolean; shipmentConflicts: string[]; mblConflicts: string[]; message: string } {
   const clean = (containerNo || '').trim().toUpperCase();
   if (!clean) return { hasConflict: false, shipmentConflicts: [], mblConflicts: [], message: '' };
@@ -179,8 +200,7 @@ export function findActiveContainerConflicts(
     .filter(
       s =>
         s.id !== excludeEntityId &&
-        s.status !== 'delivered' &&
-        s.status !== 'cancelled' &&
+        jobHoldsBox(s, clean, managedContainers as any) &&
         (s.containers || []).some(c => (c.containerNumber || '').trim().toUpperCase() === clean)
     )
     .map(s => s.id);

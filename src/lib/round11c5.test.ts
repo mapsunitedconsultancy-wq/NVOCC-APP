@@ -10,6 +10,8 @@ const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const tm = await import('./trackingMilestones.ts');
 const attn = await import('./jobAttention.ts');
 const dv = await import('./dashboardView.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+(await import('./ddTariffs.ts')).setImportFreeTimeMode('split');
 
 const TODAY = new Date(2026, 11, 16); // 16-Dec-2026
 
@@ -715,10 +717,12 @@ test('Item 4: Slab charges, stop at gate-out / empty return, status thresholds, 
 
   // Thresholds: >72h Safe (day 3 -> 4d left), 24-72h Watch (day 4..6 -> 3d..1d left), <24h Critical (day 7 -> 0d left), Overdue (day 8 -> -1d)
   const thr = (arr: string) => dd.computeDnD('MT-1', { shipments: [ddJob({ actualArrival: arr })] as any, today: TODAY, companyTariffs }).riskLevel;
+  // Fix 11 E6: arrival day = day 1, so the last free day is Critical and the first chargeable day Overdue
   assert.equal(thr('13-Dec-2026'), 'Safe');     // 4d = 96h (>72h)
   assert.equal(thr('12-Dec-2026'), 'Watch');    // 3d = 72h
-  assert.equal(thr('10-Dec-2026'), 'Watch');    // 1d = 24h
-  assert.equal(thr('09-Dec-2026'), 'Critical'); // 0d (<24h)
+  assert.equal(thr('11-Dec-2026'), 'Watch');    // 2d = 48h
+  assert.equal(thr('10-Dec-2026'), 'Critical'); // last free day (24h)
+  assert.equal(thr('09-Dec-2026'), 'Overdue');  // first chargeable day
   assert.equal(thr('08-Dec-2026'), 'Overdue');  // -1d
 
   const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');

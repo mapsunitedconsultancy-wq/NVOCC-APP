@@ -12,6 +12,7 @@ import { FileCheck, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, S
 import { addDays, formatDateDMY, getSystemDate } from '../../utils/systemClock';
 import { getPortDisplayName, getFullPortLabel } from '../../utils/portUtils';
 import { canWaiveDoGate } from '../../lib/doRelease';
+import { doValidTillDefaultIso } from '../../lib/doExtend';
 import { listImportJobs, doNumberHint } from '../../lib/doJobPicker';
 import { PortSelect } from '../../components/common/PortSelect';
 import { enteredNetWeight } from '../../lib/printFacts';
@@ -91,7 +92,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties, managedContainers, sailings } = useApp();
+  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties, managedContainers, sailings, ddTariffs } = useApp();
   const perm = usePermission();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
@@ -222,7 +223,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
         sealNumber: c.sealNumber,
         // the container type of the job, never a default
         sizeType: normaliseSizeType(c.equipmentType),
-        doValidTill: ''
+        // Fix 11 E4: valid till = the box's free-time end on the D&D clock (blank while not known); editable
+        doValidTill: (() => {
+          const iso = doValidTillDefaultIso(s as any, c.containerNumber, { shipments: shipments as any[], managedContainers: managedContainers as any[], ddTariffs, sailings: sailings as any[] });
+          return iso ? formatDateDMY(iso) : '';
+        })()
       }));
       setContainers(rows);
       setTotalContainersSummary(containerSummary(rows));

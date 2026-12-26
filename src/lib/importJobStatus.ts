@@ -93,3 +93,41 @@ export function reconcileImportJobStatus(job: Rec, deliveryOrders: Rec[]): (Rec 
     ...(needStatus ? { status: 'destination_cfs', statusLabel: 'DO issued' } : {}),
   };
 }
+
+/**
+ * Fix 11 E1: the DO status of an IGM line, read from the Delivery Orders themselves (the stored `doStatus` was set
+ * only by sample data, so the line kept "Issue DO" after a DO was issued). The line's job is found by its HBL record
+ * first, then the job's HBL / MBL number. With no DO record at all, the stored value is shown (older records).
+ */
+export function igmLineDoStatus(
+  line: Rec,
+  ctx: { shipments?: Rec[]; hbls?: Rec[]; deliveryOrders?: Rec[] },
+): 'Not Requested' | 'Requested' | 'Issued' {
+  const hblNo = up(line?.hblNumber);
+  const mblNo = up(line?.mblNumber);
+  const box = up(line?.containerNumber);
+  const jobs = (ctx.shipments || []).filter(j => !j.deletedAt && !j.deleted_at);
+  const hblRec = hblNo ? (ctx.hbls || []).find(h => up(h.hblNumber) === hblNo && !h.deletedAt) : undefined;
+  const job = (hblRec?.shipmentId ? jobs.find(j => j.id === hblRec.shipmentId) : undefined)
+    || (hblNo ? jobs.find(j => up(j.hblNo) === hblNo) : undefined)
+    || (mblNo ? jobs.find(j => up(j.mblNo) === mblNo) : undefined);
+  const live = (job ? deliveryOrdersForJob(job, ctx.deliveryOrders || []) : (ctx.deliveryOrders || []).filter(d => !d?.deletedAt && d.status !== 'Cancelled' && hblNo && up(d.blNumber) === hblNo))
+    .filter(d => !box || !Array.isArray(d.containers) || d.containers.length === 0 || d.containers.some((c: Rec) => up(c?.containerNumber) === box));
+  if (live.some(d => d.status === 'Issued' || d.status === 'Delivered')) return 'Issued';
+  if (live.some(d => d.status === 'Pending Charges')) return 'Requested';
+  const anyDo = job ? deliveryOrdersForJobAll(job, ctx.deliveryOrders || []).length > 0 : false;
+  if (anyDo) return 'Not Requested';
+  const stored = String(line?.doStatus || '');
+  return stored === 'Issued' || stored === 'Requested' ? (stored as 'Issued' | 'Requested') : 'Not Requested';
+}
+
+/** Fix 11 E1: the import job of an IGM line (HBL record first, then the job's HBL / MBL number). */
+export function igmLineJob(line: Rec, shipments: Rec[] = [], hbls: Rec[] = []): Rec | undefined {
+  const hblNo = up(line?.hblNumber);
+  const mblNo = up(line?.mblNumber);
+  const jobs = (shipments || []).filter(j => !j.deletedAt && !j.deleted_at);
+  const hblRec = hblNo ? (hbls || []).find(h => up(h.hblNumber) === hblNo && !h.deletedAt) : undefined;
+  return (hblRec?.shipmentId ? jobs.find(j => j.id === hblRec.shipmentId) : undefined)
+    || (hblNo ? jobs.find(j => up(j.hblNo) === hblNo) : undefined)
+    || (mblNo ? jobs.find(j => up(j.mblNo) === mblNo) : undefined);
+}

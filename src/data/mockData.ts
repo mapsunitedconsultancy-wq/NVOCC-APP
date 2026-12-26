@@ -47,6 +47,10 @@ export const FIRM_DETAILS = {
   // C9: no hardcoded "Courts in Gujarat" default — the print derives the clause from the company's own state
   // (see lib/blLawJurisdiction.ts) until a company types its own in Settings > Branding.
   lawJurisdiction: '',
+  // Fix 11 E6: import free time 'combined' (blank = combined, the default) or 'split'; DRAFT until a settings admin confirms
+  importFreeTimeMode: '' as '' | 'combined' | 'split',
+  importFreeTimeConfirmedAt: '',
+  importFreeTimeConfirmedBy: '',
   city: '',
   state: '',
   logoUrl: '',

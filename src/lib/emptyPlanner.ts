@@ -22,6 +22,22 @@ export interface RepositioningMove {
   date?: string;
   costINR?: number;
   reference?: string;
+  /** Fix 11 E9: set by "Mark move done": the boxes moved, when and by whom (the boxes' depot is then the new one) */
+  doneAt?: string;
+  doneBy?: string;
+  containerNumbers?: string[];
+}
+
+/**
+ * Fix 11 E9: the empty boxes a planned move can take: free empties of that size held at the "from" depot, longest idle
+ * first (the same Empty stock list the screen shows).
+ */
+export function boxesForMove(move: RepositioningMove, fleet: Rec[], today: Date): Rec[] {
+  const key = (v: unknown) => norm(v).toUpperCase();
+  const want = key(move.sizeType);
+  const from = key(move.fromDepot);
+  const stock = buildEmptyStock(fleet as any[], today).filter(r => key(r.depot) === from && key(r.sizeType) === want);
+  return stock.map(r => (fleet || []).find(f => String(f.id) === r.rowId)).filter(Boolean) as Rec[];
 }
 
 export interface PlannerRow {
@@ -36,6 +52,7 @@ export interface PlannerRow {
 }
 
 const NOT_SET = 'Not set';
+type Rec = Record<string, any>;
 const norm = (s: unknown) => String(s ?? '').trim();
 const up = (s: unknown) => norm(s).toUpperCase();
 const keyOf = (loc: string, size: string) => `${up(loc)}|||${up(size)}`;
@@ -85,8 +102,9 @@ export function buildEmptyPlanner(
     }
   }
 
-  // Planned repositioning moves.
+  // Planned repositioning moves (a move marked done is already in the stock at its new depot).
   for (const m of moves || []) {
+    if (m.doneAt) continue;
     const n = Number(m.boxes) || 0;
     if (n <= 0) continue;
     ensure(m.toDepot, m.sizeType).plannedIn += n;

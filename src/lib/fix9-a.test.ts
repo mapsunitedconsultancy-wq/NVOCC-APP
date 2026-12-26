@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const dd = await import('./ddTariffs.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+dd.setImportFreeTimeMode('split');
 const fleetLib = await import('./containerFleet.ts');
 
 const TODAY = new Date(2026, 11, 21); // 21-Dec-2026

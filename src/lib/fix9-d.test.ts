@@ -9,6 +9,8 @@ import { readFileSync } from 'node:fs';
 
 const read = (p: string) => readFileSync(new URL(p, import.meta.url), 'utf8');
 const dd = await import('./ddTariffs.ts');
+// Fix 11 E6: these older cases check the split clocks (port demurrage + line detention); the combined default is tested in fix11-e
+dd.setImportFreeTimeMode('split');
 const fleetLib = await import('./containerFleet.ts');
 
 const TODAY = new Date(2026, 11, 21); // 21-Dec-2026
@@ -65,7 +67,8 @@ test('D2: one group per box: Not started, No rate and Closed are their own group
   assert.equal(risk.overdue + risk.urgent, s.overdue + s.critical);
   const dash = read('../pages/dashboard/DashboardPage.tsx');
   assert.match(dash, /const atRiskCount = containerRisk\.overdue \+ containerRisk\.urgent;/);
-  assert.match(dash, /buildActiveFleetContainers\(activeShipmentsList, managedContainers, ddTariffs/);
+  // Fix 11 E6: the Dashboard fleet = Container Control's (unreturned import boxes of delivered jobs included)
+  assert.match(dash, /buildActiveFleetContainers\(getFleetShipments\(shipments, managedContainers as any\[\]\), managedContainers, ddTariffs/);
   const page = read('../pages/container-control/ContainerControlPage.tsx');
   assert.match(page, /data-dd-gauge-not-started/);
   assert.match(page, /data-dd-gauge-no-rate/);
@@ -77,8 +80,9 @@ test('D2: clock names by kind and "Rs X accrued" text', () => {
   assert.equal(fleetLib.ddClockLabel(base, 'Import'), 'Import demurrage');
   assert.equal(fleetLib.ddClockLabel({ ...base, clockKind: 'Detention' }, 'Import'), 'Import detention');
   assert.equal(fleetLib.ddClockLabel({ ...base, clockKind: 'Detention' }, 'Export'), 'Export detention');
-  assert.equal(fleetLib.ddAccruedText(base), 'Rs 12,500 accrued');
-  assert.equal(fleetLib.ddAccruedText({ ...base, isClosed: true }), 'Final charge Rs 12,500');
+  // Fix 11 H6 / R7: money with ₹ and paise
+  assert.equal(fleetLib.ddAccruedText(base), '₹12,500.00 accrued');
+  assert.equal(fleetLib.ddAccruedText({ ...base, isClosed: true }), 'Final charge ₹12,500.00');
   assert.equal(fleetLib.ddAccruedText({ ...base, accruedChargesINR: 0 }), '');
   const view = read('../components/container-control/PublicContainerTrackingView.tsx');
   assert.match(view, /ddClockLabel\(dd, container\.direction\)/);
@@ -210,8 +214,9 @@ test('D6: notice free days from the one free-days rule; expiry = real arrival + 
   assert.equal(an.noticeImportFreeDays({ job: { ...job, freeDaysQty: 7 }, ddTariffs: tariffs }), 7, 'booking wins over the company rate');
   assert.equal(an.noticeImportFreeDays({ explicit: 5, job, ddTariffs: tariffs }), 5, 'typed on the notice wins');
   assert.equal(an.noticeFreeTimeExpiry(job, 14), '', 'ETA alone never gives an expiry');
-  assert.equal(an.noticeFreeTimeExpiry({ ...job, actualArrival: '2026-12-10' }, 14), '24-Dec-2026');
-  assert.equal(an.noticeFreeTimeExpiry({ ...job, dischargeDate: '2026-12-11' }, 14), '25-Dec-2026');
+  // Fix 11 E6: the arrival day is day 1 (free until arrival + free days - 1)
+  assert.equal(an.noticeFreeTimeExpiry({ ...job, actualArrival: '2026-12-10' }, 14), '23-Dec-2026');
+  assert.equal(an.noticeFreeTimeExpiry({ ...job, dischargeDate: '2026-12-11' }, 14), '24-Dec-2026');
   // a value already saved on the notice stays
   const kept = an.enrichArrivalNotice({ hblNumber: 'H1', freeDaysExpiryDate: '30-Dec-2026', grantedFreeDays: 14 }, { shipments: [{ ...job, hblNo: 'H1' }], hbls: [], mbls: [], ddTariffs: tariffs as any });
   assert.equal(kept.freeDaysExpiryDate, '30-Dec-2026');

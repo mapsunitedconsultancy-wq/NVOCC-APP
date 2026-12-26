@@ -39,7 +39,7 @@ import {
 } from 'lucide-react';
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
-import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { computeJobPnl, getActiveTelemetry, getFleetShipments } from '../../lib/jobPnl';
 import { makeRateFor } from '../../lib/moneyFacts';
 import { buildPortfolioPulse, bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR } from '../../lib/containerFleet';
@@ -149,7 +149,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const rateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
   // Fix 9 D2: with the company's own D&D rates, exactly as Container Control; At-Risk = Container Control overdue + critical
-  const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
+  // Fix 11 E6: the same fleet jobs as Container Control (unreturned import boxes included)
+  const dashboardFleet = buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
   const containerRisk = countContainerRisk(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
   const exposureINR = sumContainerExposureINR(dashboardFleet, shipments, ddTariffs, { sailings: sailings as any[] });
   const atRiskCount = containerRisk.overdue + containerRisk.urgent;

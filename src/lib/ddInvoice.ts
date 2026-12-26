@@ -5,18 +5,20 @@
  *    export detention). Nothing here works out a new charge.
  *  - One invoice line per tariff band: "Import detention MSCU1234567: 18-Dec to 22-Dec-2026, 5 days x ₹2,500.00"
  *    (quantity = days, rate = band rate, unit "day").
- *  - Chargeable day n falls on the free-time expiry date + n days (so the last day is the day the clock stopped, or today).
+ *  - Chargeable day n falls on the free-time expiry date + n days. Fix 11 E6: the start day is day 1 and a day counts once it is
+ *    complete, so the last day billed is the day before the empty return (or yesterday while the box is out).
+ *  - Fix 11 E6: with combined import free time (the default) an import box has ONE clock (arrival -> empty return).
  *  - Days already billed are never billed again: the box is billed up to the latest "to" date of its D&D invoices that are not
  *    cancelled. Cancelling a D&D invoice frees its days again (the date is read from the invoices, so it moves back at once).
  *  - Nothing is created automatically: the draft opens in the normal Create Invoice form for a person to check and save.
  */
-import type { CompanyDdTariff, UnifiedDnDResult } from './ddTariffs';
-import { computeDnD } from './ddTariffs';
+import type { CompanyDdTariff, ImportFreeTimeMode, UnifiedDnDResult } from './ddTariffs';
+import { computeDnD, getImportFreeTimeMode, NO_DD_USD_RATE_MESSAGE } from './ddTariffs';
 import { defaultBillToPartyIds, isImportJob } from './importBilling';
 
 type Rec = Record<string, any>;
 
-export type DdClockLabel = 'Import demurrage' | 'Import detention' | 'Export detention';
+export type DdClockLabel = 'Import demurrage' | 'Import detention' | 'Import free time' | 'Export detention';
 
 export interface DdBillingClock {
   label: DdClockLabel;
@@ -112,7 +114,7 @@ export function ddBillingClocks(
   row: Rec,
   shipments: Rec[],
   companyTariffs: CompanyDdTariff[] | undefined,
-  opts: { sailings?: Rec[]; today?: Date } = {},
+  opts: { sailings?: Rec[]; today?: Date; importFreeTimeMode?: ImportFreeTimeMode } = {},
 ): DdBillingClock[] {
   const job = (shipments || []).find(s => String(s.id).toUpperCase() === String(row.shipmentId || '').toUpperCase());
   const imp = job ? isImportJob(job) : row.direction === 'Import';
@@ -126,7 +128,10 @@ export function ddBillingClocks(
       today: opts.today,
       lineOrScac: row.carrierScac || row.carrierName || undefined,
       direction,
+      importFreeTimeMode: opts.importFreeTimeMode,
     });
+  // Fix 11 E6: combined import free time = one clock (asking for both kinds would bill the same days twice)
+  if (imp && (opts.importFreeTimeMode || getImportFreeTimeMode()) === 'combined') return [{ label: 'Import free time', result: run('Import Demurrage') }];
   return imp
     ? [{ label: 'Import demurrage', result: run('Import Demurrage') }, { label: 'Import detention', result: run('Import Detention') }]
     : [{ label: 'Export detention', result: run('Export Detention') }];
@@ -174,6 +179,8 @@ export interface DdBoxBilling {
   closed: boolean;
   /** some D&D was billed and nothing is left */
   billed: boolean;
+  /** Fix 11 E6: why nothing can be billed although days are due (e.g. a USD rate with no company USD rate) */
+  blockedReason: string;
 }
 
 /** What is left to bill on a box, and what was billed. */
@@ -185,11 +192,14 @@ export function ddBoxBilling(row: Rec, clocks: DdBillingClock[], invoices: Rec[]
   const toBill = lines.reduce((s, l) => s + l.amount, 0);
   const invoiceNumbers = ddInvoicesFor(invoices, row.containerNumber, sid).map(i => String(i.invoiceNumber));
   const closed = clocks.length > 0 && clocks.every(c => !c.result.clockStarted || c.result.isClosed);
-  return { containerNumber: row.containerNumber, shipmentId: row.shipmentId, billedUpTo, invoiceNumbers, lines, toBill, closed, billed: invoiceNumbers.length > 0 && toBill === 0 };
+  // Fix 11 E6: USD bands with no company USD rate are blocked with the message, never dropped as "nothing to bill"
+  const blockedReason = clocks.some(c => c.result?.usdRateMissing && Number(c.result?.chargeableDays) > 0) ? NO_DD_USD_RATE_MESSAGE : '';
+  return { containerNumber: row.containerNumber, shipmentId: row.shipmentId, billedUpTo, invoiceNumbers, lines, toBill, closed, billed: invoiceNumbers.length > 0 && toBill === 0 && !blockedReason, blockedReason };
 }
 
 /** "To bill: ₹X" / "Billed" / '' for the fleet row, lifecycle window and job card. */
 export function ddBillingText(b: DdBoxBilling): string {
+  if (b.blockedReason) return b.blockedReason;
   if (b.toBill > 0) return `To bill: ₹${b.toBill.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   if (b.billed) return 'Billed';
   return '';

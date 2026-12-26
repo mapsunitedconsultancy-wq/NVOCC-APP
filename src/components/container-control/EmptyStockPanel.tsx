@@ -8,7 +8,8 @@ import { useApp } from '../../context/AppContext';
 import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { buildActiveFleetContainers } from '../../lib/containerFleet';
 import { CONDITION_OPTIONS, DEPOT_NOT_SET, OWNERSHIP_OPTIONS, buildEmptyStock, emptyStockCsv, emptyStockTotals, filterEmptyStock } from '../../lib/emptyStock';
-import { buildEmptyPlanner, type RepositioningMove } from '../../lib/emptyPlanner';
+import { boxesForMove, buildEmptyPlanner, type RepositioningMove } from '../../lib/emptyPlanner';
+import { canEditModule, isCustomerLogin } from '../../utils/rbac';
 import { formatINR } from '../../utils/formatters';
 import type { ManagedContainer } from '../../data/container-control/types';
 
@@ -155,9 +156,20 @@ export const EmptyStockPanel: React.FC<{ onOpenBox?: (row: ManagedContainer) => 
  * surplus / short — plus the ability to record a planned repositioning move (shown in the moves list).
  */
 const EmptyPlannerPanel: React.FC<{ fleet: ManagedContainer[] }> = ({ fleet }) => {
-  const { shipments, repositioningMoves, addRepositioningMove, removeRepositioningMove, currentUser, parties } = useApp();
+  const { shipments, repositioningMoves, addRepositioningMove, removeRepositioningMove, completeRepositioningMove, currentUser, parties } = useApp();
   const planner = useMemo(() => buildEmptyPlanner(fleet, shipments as any[], repositioningMoves || [], getSystemDate()), [fleet, shipments, repositioningMoves]);
-  const canEdit = currentUser?.role === 'super_admin' || currentUser?.role === 'operations';
+  // Fix 11 G2: the Container Control edit right (custom roles included), never a role name
+  const canEdit = canEditModule(currentUser?.role, 'container_control');
+  // Fix 11 E9: "Mark move done" picks the boxes that were moved (empties of that size at the "from" depot)
+  const [doneFor, setDoneFor] = useState<string | null>(null);
+  const [doneTicks, setDoneTicks] = useState<Record<string, boolean>>({});
+  const openDone = (m: RepositioningMove) => {
+    const eligible = boxesForMove(m, fleet as any[], getSystemDate());
+    const ticks: Record<string, boolean> = {};
+    eligible.slice(0, Number(m.boxes) || 0).forEach(b => { ticks[String(b.id)] = true; });
+    setDoneTicks(ticks);
+    setDoneFor(m.id);
+  };
   const [open, setOpen] = useState(false);
   const [fromDepot, setFromDepot] = useState('');
   const [toDepot, setToDepot] = useState('');
@@ -262,10 +274,24 @@ const EmptyPlannerPanel: React.FC<{ fleet: ManagedContainer[] }> = ({ fleet }) =
           <p className="text-[11px] text-[#6E6A64]">No planned moves. Use "Plan repositioning" to record one.</p>
         ) : (
           (repositioningMoves || []).map((m: RepositioningMove) => (
-            <div key={m.id} className="flex items-center justify-between gap-2 text-[11px] bg-[#16263F] border border-[#26395A] rounded px-2 py-1">
+            <div key={m.id} className="space-y-1">
+            <div className="flex items-center justify-between gap-2 text-[11px] bg-[#16263F] border border-[#26395A] rounded px-2 py-1">
               <span className="text-[#F4EFE6]">
                 {m.boxes} × {m.sizeType} · {m.fromDepot} → {m.toDepot}{m.date ? ` · ${m.date}` : ''}{m.costINR ? ` · ${formatINR(m.costINR)}` : ''}{m.reference ? ` · ${m.reference}` : ''}
+                {m.doneAt && <span className="ml-2 text-emerald-300" data-repo-done>Done {formatDateStandard(m.doneAt)}{m.containerNumbers?.length ? `: ${m.containerNumbers.join(', ')}` : ''}</span>}
               </span>
+              {!m.doneAt && (
+                <button
+                  type="button"
+                  disabled={!canEdit}
+                  title={canEdit ? 'The boxes were moved: set their depot' : 'Your role cannot change Container Control'}
+                  onClick={() => openDone(m)}
+                  data-repo-mark-done
+                  className="text-emerald-300 hover:text-emerald-200 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                >
+                  Mark move done
+                </button>
+              )}
               <button
                 type="button"
                 disabled={!canEdit}
@@ -275,6 +301,27 @@ const EmptyPlannerPanel: React.FC<{ fleet: ManagedContainer[] }> = ({ fleet }) =
               >
                 <Trash2 className="w-3.5 h-3.5" />
               </button>
+            </div>
+            {doneFor === m.id && (() => {
+              const eligible = boxesForMove(m, fleet as any[], getSystemDate());
+              const chosen = eligible.filter(b => doneTicks[String(b.id)]);
+              return (
+                <div className="bg-[#0A1628] border border-[#26395A] rounded px-2 py-2 text-[11px] space-y-1" data-repo-done-picker>
+                  {eligible.length === 0 ? (
+                    <p className="text-amber-300">No empty {m.sizeType} box is at {m.fromDepot} in Empty stock. Set the depot on the boxes first.</p>
+                  ) : eligible.map(b => (
+                    <label key={String(b.id)} className="flex items-center gap-2 text-[#F4EFE6]">
+                      <input type="checkbox" checked={Boolean(doneTicks[String(b.id)])} onChange={e => setDoneTicks(t => ({ ...t, [String(b.id)]: e.target.checked }))} />
+                      {b.containerNumber} <span className="text-[#A8A299]">({b.equipmentType || '—'})</span>
+                    </label>
+                  ))}
+                  <div className="flex gap-2 pt-1">
+                    <button type="button" disabled={!canEdit || chosen.length === 0} onClick={() => { if (completeRepositioningMove(m.id, chosen as any)) setDoneFor(null); }} className="px-2 py-1 rounded bg-[#E88B2A] text-[#0A1628] font-bold disabled:opacity-40">Move {chosen.length} box{chosen.length === 1 ? '' : 'es'} to {m.toDepot}</button>
+                    <button type="button" onClick={() => setDoneFor(null)} className="px-2 py-1 rounded border border-[#26395A] text-[#A8A299]">Cancel</button>
+                  </div>
+                </div>
+              );
+            })()}
             </div>
           ))
         )}
@@ -290,7 +337,7 @@ export const ContainerDetailsEditor: React.FC<{ row: ManagedContainer }> = ({ ro
   const [depotName, setDepotName] = useState<string>(row.depotName || '');
   const [condition, setCondition] = useState<string>(row.condition || '');
   const depots = (parties as any[]).filter(p => p.type === 'CFS Operator' && !p.archived);
-  const readOnly = currentUser?.role === 'customer';
+  const readOnly = isCustomerLogin(currentUser as any) || !canEditModule(currentUser?.role, 'container_control'); // Fix 11 G2
   return (
     <div className="p-3 rounded-xl bg-[#16263F] border border-[#26395A] space-y-2 text-xs" data-container-details>
       <span className="text-[10px] font-bold uppercase tracking-wider text-[#A8A299] block">Ownership, depot &amp; condition (empty stock)</span>

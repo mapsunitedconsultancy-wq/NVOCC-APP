@@ -59,7 +59,7 @@ import { advanceStageOptions, ALL_STAGES_IN_ORDER, formatStageTimestampDisplay, 
 import { shortCarrierName } from '../../lib/carrierLabel';
 import { DdTariffManager } from '../../components/container-control/DdTariffManager';
 import { auditContainerFleetAnomalies } from '../../lib/iso6346';
-import { getActiveTelemetry } from '../../lib/jobPnl';
+import { getActiveTelemetry, getFleetShipments } from '../../lib/jobPnl';
 import { demoOnly, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { buildActiveFleetContainers, containerPartyName, ddAccruedText, ddGroupOf, fleetRowDnD, stageDaysText, summarizeFleetRisk } from '../../lib/containerFleet';
 import { jobCarrierScac } from '../../lib/trackingMilestones';
@@ -194,9 +194,10 @@ export const ContainerControlPage: React.FC = () => {
   }, []);
 
   const activeFleetContainers: ManagedContainer[] = useMemo(
-    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings as any[], { vgms: vgmDeclarations as any[] }),
+    // Fix 11 E6: an import box gated out but not returned stays listed (and keeps its clock) after the DO is delivered
+    () => buildActiveFleetContainers(getFleetShipments(shipments, managedContainers as any[]), managedContainers, ddTariffs, mbls, hbls, sailings as any[], { vgms: vgmDeclarations as any[] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings, clockTick, vgmDeclarations]
+    [shipments, managedContainers, ddTariffs, mbls, hbls, sailings, clockTick, vgmDeclarations]
   );
 
   // B6: the company's own tariffs first, then a built-in default only for a line and port on this company's own jobs
