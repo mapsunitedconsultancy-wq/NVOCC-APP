@@ -68,10 +68,10 @@ do $$
 declare n_role int; n_tenant int;
 begin
   update auth.users au
-     set raw_app_meta_data = jsonb_build_object('role', pu.role) || coalesce(au.raw_app_meta_data, '{}'::jsonb)
+     set raw_app_meta_data = jsonb_build_object('role', pu.role::text) || coalesce(au.raw_app_meta_data, '{}'::jsonb)
     from public.users pu
    where pu.id = au.id
-     and pu.role in ('super_admin', 'operations', 'finance', 'sales', 'customer')
+     and pu.role::text in ('super_admin', 'operations', 'finance', 'sales', 'customer')
      and coalesce(au.raw_app_meta_data ->> 'role', '') = ''
      and lower(coalesce(au.email, '')) not like '%@mapsfreight.com'
      and lower(coalesce(au.email, '')) <> 'info@mapsai.in';
@@ -166,7 +166,7 @@ create trigger trg_protect_user_identity_columns
 -- 3) Same for role:
 --      select au.email, au.raw_user_meta_data ->> 'role' as user_meta_role, pu.role as trusted_role
 --        from auth.users au join public.users pu on pu.id = au.id
---       where coalesce(au.raw_user_meta_data ->> 'role', '') <> '' and au.raw_user_meta_data ->> 'role' <> pu.role;
+--       where coalesce(au.raw_user_meta_data ->> 'role', '') <> '' and au.raw_user_meta_data ->> 'role' <> pu.role::text;
 -- 4) Accounts that could not be backfilled (no users row yet): they resolve by account age / their own id until their
 --    first sign-in creates the row:
 --      select au.email from auth.users au left join public.users pu on pu.id = au.id where pu.id is null;

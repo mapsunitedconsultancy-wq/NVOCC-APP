@@ -31,7 +31,9 @@ stable
 security definer
 set search_path = public, auth
 as $$
-  select coalesce((select u.role from public.users u where u.id = auth.uid() limit 1), '')
+  -- u.role is the enum public.user_role; cast to text BEFORE the '' fallback so coalesce unifies on text
+  -- (coalesce(enum, '') makes Postgres coerce '' to user_role, which fails: 22P02 invalid input value for enum "").
+  select coalesce((select u.role::text from public.users u where u.id = auth.uid() limit 1), '')
 $$;
 
 -- 2) A Customer login may not touch the whole-company snapshot. Restrictive = AND-ed with the own-workspace rule.
