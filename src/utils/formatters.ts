@@ -43,35 +43,44 @@ export function formatCBM(cbm: number): string {
 }
 
 export function numberToWordsINR(num: number): string {
+  // C8: handle negatives (credit notes / adjustments) and amounts of ₹100 crore and above
+  // (the old code read only the last 9 digits, so anything from 100 crore up was wrong or blank).
   if (!num || isNaN(num)) return 'Zero Rupees Only';
-  const a = ['', 'One ', 'Two ', 'Three ', 'Four ', 'Five ', 'Six ', 'Seven ', 'Eight ', 'Nine ', 'Ten ', 'Eleven ', 'Twelve ', 'Thirteen ', 'Fourteen ', 'Fifteen ', 'Sixteen ', 'Seventeen ', 'Eighteen ', 'Nineteen '];
+  const sign = num < 0 ? 'Minus ' : '';
+  let n = Math.floor(Math.abs(num));
+  if (n === 0) return 'Zero Rupees Only';
+
+  const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
 
-  const n = ('000000000' + Math.floor(num)).substr(-9);
-  const crore = parseInt(n.substr(0, 2), 10);
-  const lakh = parseInt(n.substr(2, 2), 10);
-  const thousand = parseInt(n.substr(4, 2), 10);
-  const hundred = parseInt(n.substr(6, 1), 10);
-  const doubleDigit = parseInt(n.substr(7, 2), 10);
-
-  let str = '';
-
-  const getSub = (val: number) => {
-    if (val === 0) return '';
-    if (val < 20) return a[val];
-    return b[Math.floor(val / 10)] + (val % 10 !== 0 ? ' ' + a[val % 10] : ' ');
+  const two = (v: number): string => {
+    if (v <= 0) return '';
+    if (v < 20) return a[v];
+    return b[Math.floor(v / 10)] + (v % 10 ? ' ' + a[v % 10] : '');
+  };
+  const three = (v: number): string => {
+    const h = Math.floor(v / 100);
+    const rest = v % 100;
+    if (h === 0) return two(rest);
+    return a[h] + ' Hundred' + (rest ? ' and ' + two(rest) : '');
   };
 
-  if (crore > 0) str += getSub(crore) + 'Crore ';
-  if (lakh > 0) str += getSub(lakh) + 'Lakh ';
-  if (thousand > 0) str += getSub(thousand) + 'Thousand ';
-  if (hundred > 0) str += a[hundred] + 'Hundred ';
-  if (doubleDigit > 0) {
-    if (str !== '') str += 'and ';
-    str += getSub(doubleDigit);
+  // Indian grouping: last 3 digits, then 2-digit groups for thousand, lakh, and all the rest as crore.
+  const last3 = n % 1000; n = Math.floor(n / 1000);
+  const thousand = n % 100; n = Math.floor(n / 100);
+  const lakh = n % 100; n = Math.floor(n / 100);
+  const crore = n; // everything above lakh — may be more than two digits (100 crore+)
+
+  const parts: string[] = [];
+  if (crore > 0) parts.push(three(crore) + ' Crore');
+  if (lakh > 0) parts.push(two(lakh) + ' Lakh');
+  if (thousand > 0) parts.push(two(thousand) + ' Thousand');
+  if (last3 > 0) {
+    if (last3 < 100 && parts.length > 0) parts.push('and ' + two(last3));
+    else parts.push(three(last3));
   }
 
-  return str.trim() + ' Rupees Only';
+  return (sign + parts.join(' ').replace(/\s+/g, ' ').trim() + ' Rupees Only');
 }
 
 export {

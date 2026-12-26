@@ -14,6 +14,8 @@ export interface User {
   lastLogin: string;
   companySeal?: string;
   onboardingCompleted?: boolean;
+  // Fix 10 A12: a Customer login is tied to exactly one party; the portal scopes strictly by this id, never by name.
+  partyId?: string;
 }
 
 export type ShipmentStatus = 
@@ -165,7 +167,10 @@ export interface VendorBill {
   gstRate: number;
   gstAmountINR: number;
   totalAmountINR: number;
-  tdsSection?: '194C' | '194J' | '194I' | 'None';
+  tdsSection?: '194C' | '194J' | '194I' | '194H' | '195' | '194C(6)' | 'None';
+  /** B4: the deductee type and editable rate (%) that produced tdsAmountINR. Optional for old records. */
+  tdsDeducteeType?: string;
+  tdsRate?: number;
   tdsAmountINR?: number;
   netPayableINR: number;
   status: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed';
@@ -280,6 +285,18 @@ export interface ChargeItem {
   unitRate?: number;
 }
 
+export interface SlotPurchase {
+  id: string;
+  soldByName: string;
+  soldByPartyId?: string;
+  teu: number;
+  costPerTeu: number;
+  currency: string;
+  reference?: string;
+  date?: string;
+  roe?: number;
+}
+
 export interface Shipment {
   id: string; // MAPS-240342
   referenceNo: string;
@@ -357,6 +374,9 @@ export interface Shipment {
   transitDays: number;
   roe?: number;
   roeDate?: string;
+  /** Fix 10 D6: last known position of the vessel / box — typed by the user (lat/long or a port), with the date it was true.
+   *  Never filled by an API in this build (R-f): a tracking provider is "ready to switch on" only. */
+  lastKnownPosition?: { lat?: number; lng?: number; portCode?: string; portName?: string; asOf?: string; note?: string };
 
   // CFS, Gate-In, Deposit & Empty Return (G5 / S6 / AL3)
   cfsName?: string;
@@ -435,6 +455,9 @@ export interface Shipment {
   // Timeline
   events: TimelineEvent[];
   rolledCount?: number;
+
+  // Fix 10 D19: slot / co-loading purchases bought for this job (line or NVOCC). Optional; old records load without.
+  slotPurchases?: SlotPurchase[];
 
   // Internal Notes & Flags
   isPinned?: boolean;
@@ -526,6 +549,20 @@ export interface HBL {
   cancelReason?: string;
   cancelledAt?: string;
   cancelledBy?: string;
+  // Fix 10 D2: SCMTR Cargo Summary Notification (CSN) fields typed back from ICEGATE 2.0. Optional; old HBLs load without.
+  csn?: HblCsn;
+}
+
+/** Fix 10 D2: the extra CSN fields not already on the HBL (consignee IEC/PAN, line code, the ack typed back, filing). */
+export interface HblCsn {
+  consigneeIec?: string;
+  consigneePan?: string;
+  mblDate?: string;
+  lineCode?: string;        // NVOCC / line code used in the CSN
+  finalDestination?: string;
+  pcin?: string;            // PCIN / acknowledgement number returned by ICEGATE 2.0
+  filedDate?: string;
+  amendments?: { date: string; note: string }[];
 }
 
 export interface MBL {
@@ -592,6 +629,10 @@ export interface ChargeMasterItem {
   exportZeroRatedUnderLut: boolean;
   /** Fix 9 C17: optional default basis for this charge (a new line with this code starts on it) */
   defaultBasis?: import('../lib/chargeBasis').ChargeBasis;
+  // Fix 10 D4: per-charge GST treatment. All optional with safe defaults so old charges load (taxable at gstRate, ITC with, no RCM).
+  rcm?: boolean;                                  // reverse charge — tax paid by the recipient
+  itc?: 'with' | 'without';                       // input tax credit option (e.g. multimodal 5% without / 18% with)
+  taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
 }
 
 export interface InvoiceLineItem {
@@ -608,6 +649,11 @@ export interface InvoiceLineItem {
   gstAmount: number;
   totalAmount: number;
   overrideReason?: string;
+  // Fix 10 D4: GST treatment carried from the Charge Master line (optional; old lines default to taxable, ITC with, no RCM).
+  sacCode?: string;
+  rcm?: boolean;
+  itc?: 'with' | 'without';
+  taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
 }
 
 export interface Invoice {
@@ -683,6 +729,9 @@ export interface Invoice {
   termsConditions?: string[];
   irnNumber?: string;
   ackNumber?: string;
+  // Fix 10 D9: e-invoice acknowledgement details typed / pasted from the IRP portal (never generated — R-c). Printed with the QR when present.
+  ackDate?: string;
+  signedInvoiceQr?: string;
 
   amountPaid: number;
   balanceDue: number;
@@ -850,6 +899,17 @@ export interface AuditLogItem {
   newValue?: string;
 }
 
+/** Fix 10 D10: an opening-balance entry imported from the old system — a receivable carried forward. Appears in the party statement. */
+export interface OpeningBalanceEntry {
+  id: string;
+  partyName: string;
+  invoiceNo: string;
+  date: string;      // ISO or display; the statement reads it as the document date
+  amount: number;    // INR, positive = owed to us (debit)
+  dueDate?: string;
+  importedAt: string;
+}
+
 export interface CommunicationMessage {
   id: string;
   shipmentId?: string;
@@ -860,8 +920,11 @@ export interface CommunicationMessage {
   subject?: string;
   body: string;
   timestamp: string;
-  status: 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Not sent';
+  // Fix 10 D5/D11: 'Draft' = queued in the To-send list; 'Opened' = the user opened wa.me / mailto; 'Sent' = the user confirmed they sent it.
+  status: 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Not sent' | 'Draft' | 'Opened';
   attachments?: string[];
+  /** Fix 10 D5/D11: which template/document produced this draft, and the variables used (for the log). */
+  templateKey?: string;
 }
 
 // ═══════════════════════════════════════════════════════════════
@@ -907,6 +970,9 @@ export interface DeliveryOrderItem {
   validTillDate: string;
   paymentCleared: boolean;
   securityDepositINR: number;
+  // Fix 10 D15: Direct Port Delivery — cargo cleared at the port without moving to a CFS.
+  // Optional; old records load as not-DPD. The 48-hour note is shown on the DO when true.
+  directPortDelivery?: boolean;
 }
 
 // ═══════════════════════════════════════════════════════════════

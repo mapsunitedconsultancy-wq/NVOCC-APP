@@ -99,7 +99,9 @@ test('delivery order gates: waiver is Finance or Super Admin only and is logged'
   assert.match(src, /requestDoGateOverride\(/);
   assert.match(read('../context/AppContext.tsx'), /'DO_RELEASE_WAIVER'/);
   const page = read('../pages/delivery-orders/DeliveryOrderPage.tsx');
-  assert.match(page, /const isApprover = currentUser\.role === 'super_admin' \|\| currentUser\.role === 'finance';/);
+  // Fix 10 B7: the DO-release waiver now goes through can('approval.decide') with the finance-fallback context,
+  // so Super Admin can decide only when the company has no active Finance user.
+  assert.match(page, /const isApprover = can\(currentUser, 'approval\.decide', doApproverCtx\);/);
   assert.match(read('../lib/approvalRules.ts'), /Finance or Super Admin/);
 });
 
@@ -112,7 +114,8 @@ test('wipe sample data needs a typed confirmation; vault no longer opens an empt
 });
 
 test('small items: TDS defaults to none, seal wording agrees, test buttons hidden for new companies', () => {
-  assert.match(read('../pages/payables/PayablesPage.tsx'), /useState<VendorBill\['tdsSection'\]>\('None'\)/);
+  // Fix 10 B4: TDS state is now a section+deductee key with an editable rate; it still defaults to "no TDS".
+  assert.match(read('../pages/payables/PayablesPage.tsx'), /useState<string>\(TDS_DEFAULT_KEY\)/);
   assert.ok(!/Default Carrier Seal/.test(read('../components/common/AccountSettingsModal.tsx')));
   assert.match(read('../pages/manifests/ImportManifestPage.tsx'), /!isNewTenantWorkspace\(\) && \(/);
   assert.match(read('../pages/container-control/ContainerControlPage.tsx'), /!isNewTenantWorkspace\(\) && \(/);

@@ -423,3 +423,21 @@ export function jobCarrierName(job: Rec, mbls: Rec[] = [], hbls: Rec[] = [], sai
 export function jobCarrierScac(job: Rec, mbls: Rec[] = [], hbls: Rec[] = [], sailings: Rec[] = []): string {
   return resolveJobCarrier(job, mbls, hbls, sailings).scac;
 }
+
+/**
+ * B12: the carrier named in a booking timeline event is read from the job / MBL now, not from the text frozen at
+ * booking time — so a voyage later confirmed on Hapag-Lloyd no longer reads "Booking confirmed with Maersk".
+ * Only the carrier phrase is corrected; the vessel / voyage and the rest of the line are kept. Display only (R-g).
+ */
+export function timelineEventText(ev: { title?: string; description?: string; category?: string }, resolvedCarrier?: string): string {
+  const desc = String(ev?.description || '');
+  const carrier = String(resolvedCarrier || '').trim();
+  if (!carrier || (ev?.category || '').toLowerCase() !== 'booking') return desc;
+  if (/confirmed with\s+.+?\s+on\s+/i.test(desc)) {
+    return desc.replace(/confirmed with\s+.+?\s+on\s+/i, `confirmed with ${carrier} on `);
+  }
+  if (/confirmed with\s+.+$/i.test(desc)) {
+    return desc.replace(/confirmed with\s+.+$/i, `confirmed with ${carrier}`);
+  }
+  return desc;
+}

@@ -202,7 +202,6 @@ export function writeFirmIdentityBackup(identity: Record<string, any>): boolean 
       'maps_comms',
       'maps_communications',
       'maps_firm_identity_tmp',
-      'maps_egm_filings',
       'maps_managed_containers_v2',
       'maps_sales_quotations',
       'maps_igm_records',

@@ -1,11 +1,13 @@
-import { portalCustomerName, portalViewAsParties, recordMatchesParty, samePartyName, portalCargoText } from '../../lib/portalIdentity';
+import { portalCustomerName, portalViewAsParties, recordMatchesParty, recordMatchesPartyId, samePartyName, portalCargoText } from '../../lib/portalIdentity';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { extractShippingInstructionFromText } from '../../lib/siExtractor';
 import type { ShippingInstruction } from '../../types/v4Types';
-import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive } from 'lucide-react';
+import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive, Map as MapIcon } from 'lucide-react';
+import { JobTrackingMap } from '../shipments/JobTrackingMap';
+import { UpiQr } from '../../components/common/UpiQr';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
@@ -21,13 +23,14 @@ import { useJobTracking } from '../../lib/useJobTracking';
 import { getNow } from '../../lib/time';
 
 export const CustomerPortalPage: React.FC = () => {
-  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber } = useApp();
+  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber, customerPartyLinks } = useApp();
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
   // F2: a Super Admin can preview the portal as any party that has at least one job (read-only)
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const [viewAsName, setViewAsName] = useState('');
+  const [mapJobId, setMapJobId] = useState<string | null>(null);
   const ownName = portalCustomerName({
     isNewCompany: isNewTenantWorkspace(),
     demoName: 'Krishna Ceramics',
@@ -38,9 +41,16 @@ export const CustomerPortalPage: React.FC = () => {
   const viewAsOptions = isSuperAdmin ? portalViewAsParties(parties as any[], shipments as any[]) : [];
   const readOnlyPreview = isSuperAdmin && Boolean(viewAsName);
   const customerName = readOnlyPreview ? viewAsName : ownName;
-  // Fix 9 (A4): a customer is matched to its own party EXACTLY (party id first, then the whole name, case and spaces ignored)
-  const customerParty = parties.find(p => !p.deleted_at && samePartyName(p.name, customerName));
+  // Fix 10 A12: a real Customer login is tied to a party id (set in Settings > Users). Its records are scoped by
+  // that id ONLY. A Super Admin preview ("view as") still resolves the chosen party by its exact name.
+  const linkedPartyId = String((customerPartyLinks || {})[String(currentUser?.email || '').toLowerCase()] || currentUser?.partyId || '').trim();
+  const customerPartyId = !isSuperAdmin ? linkedPartyId : '';
+  const customerParty = customerPartyId
+    ? parties.find(p => !p.deleted_at && p.id === customerPartyId)
+    : parties.find(p => !p.deleted_at && samePartyName(p.name, customerName));
   const portalParty = { id: customerParty?.id, name: customerParty?.name || customerName };
+  // When the Customer login has a party id, match strictly by that id (never by name).
+  const matchByIdOnly = Boolean(customerPartyId && customerParty);
   // the company's own profile line (address and GSTIN) when the portal is the company's own and the party has no details
   const profileName = String(firmDetails?.tradeName || firmDetails?.legalName || '').trim();
   const companyProfileLine = profileName && !readOnlyPreview
@@ -49,10 +59,14 @@ export const CustomerPortalPage: React.FC = () => {
   const isAdminCompanyOverview = isSuperAdmin && !viewAsName;
   const customerShipments = isAdminCompanyOverview
     ? shipments.filter(s => !(s as any).deleted_at)
-    : shipments.filter(s => !(s as any).deleted_at && recordMatchesParty([s.shipperId, s.consigneeId], [s.shipperName, s.consigneeName], portalParty));
+    : shipments.filter(s => !(s as any).deleted_at && (matchByIdOnly
+        ? recordMatchesPartyId([s.shipperId, s.consigneeId], customerPartyId)
+        : recordMatchesParty([s.shipperId, s.consigneeId], [s.shipperName, s.consigneeName], portalParty)));
   const customerInvoices = isAdminCompanyOverview
     ? invoices
-    : invoices.filter(i => recordMatchesParty([i.billToPartyId], [i.billToPartyName], portalParty));
+    : invoices.filter(i => matchByIdOnly
+        ? recordMatchesPartyId([i.billToPartyId], customerPartyId)
+        : recordMatchesParty([i.billToPartyId], [i.billToPartyName], portalParty));
   const customerShipmentIds = new Set(customerShipments.map(s => s.id));
   const customerDocuments = documents.filter(d => !d.deleted && d.shipmentId && customerShipmentIds.has(d.shipmentId));
 
@@ -289,6 +303,14 @@ export const CustomerPortalPage: React.FC = () => {
                       </button>
                     )}
                     <button
+                      onClick={() => setMapJobId(prev => prev === s.id ? null : s.id)}
+                      data-portal-map-toggle
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1D3251] text-[#A8A299] border border-[#26395A] font-semibold text-xs"
+                    >
+                      <MapIcon className="w-3.5 h-3.5" />
+                      {mapJobId === s.id ? 'Hide map' : 'Map'}
+                    </button>
+                    <button
                       onClick={() => {
                         setActiveView('public_tracking');
                         setViewParam(s.id);
@@ -300,6 +322,12 @@ export const CustomerPortalPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                {mapJobId === s.id && (
+                  <div className="pt-2 border-t border-[#1C2D4A]" data-portal-map>
+                    <JobTrackingMap job={s as any} providerConnected={false} />
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#1C2D4A] text-[11px] font-mono">
                   <div><span className="font-sans text-[#6E6A64]">Container:</span> <strong className="text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</strong></div>
@@ -353,7 +381,7 @@ export const CustomerPortalPage: React.FC = () => {
                       </span>
                     </div>
                     <p className="text-[10px] text-[#A8A299] font-mono mt-0.5">
-                      {kind !== 'Tax Invoice' ? `${kind} · ` : ''}Date: {formatDateStandard(inv.invoiceDate)} · {state === 'credit' ? 'Credit' : 'Total'}: <span data-portal-invoice-amount>{signedTotal < 0 ? `-${formatINR(Math.abs(signedTotal))}` : formatINR(signedTotal)}</span>
+                      {kind !== 'Tax Invoice' ? `${kind} · ` : ''}Date: {formatDateStandard(inv.invoiceDate)} · {kind === 'Credit Note' ? 'Credit' : 'Total'}: <span data-portal-invoice-amount>{signedTotal < 0 ? `-${formatINR(Math.abs(signedTotal))}` : formatINR(signedTotal)}</span>
                       {state === 'credit' && inv.creditNoteForInvoiceId ? ` · against ${inv.creditNoteForInvoiceId}` : ''}
                     </p>
                   </div>
@@ -497,8 +525,9 @@ export const CustomerPortalPage: React.FC = () => {
           maxWidth="md"
         >
           <div className="space-y-4 text-xs text-center p-2">
-            <div className="mx-auto w-36 h-36 rounded-xl bg-white text-slate-950 flex flex-col items-center justify-center border-2 border-[#E88B2A] shadow-lg">
-              <QrCode className="w-24 h-24 text-slate-900" />
+            {/* B22: a real, scannable UPI QR (same component the PDFs use) — never a decorative icon. */}
+            <div className="mx-auto w-40 rounded-xl bg-white text-slate-950 flex flex-col items-center justify-center border-2 border-[#E88B2A] shadow-lg p-2">
+              <UpiQr upiId={upiId} payeeName={firmDetails?.legalName || firmDetails?.tradeName || ''} amount={Math.round(upiPayInvoice.balanceDue)} note={upiPayInvoice.invoiceNumber} size={128} />
               <span className="text-[9px] font-mono font-bold text-slate-700 mt-1">BHIM · GPay · PhonePe</span>
             </div>
             <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 font-mono">

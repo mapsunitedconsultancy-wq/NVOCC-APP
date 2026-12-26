@@ -93,6 +93,21 @@ Call: {{CONTACT_PHONE}}
   }
 ];
 
+/**
+ * B28: pick the D&D alert template that fits the box's clock — overdue, then <24h, <48h, else the 72h notice —
+ * so a box that is already 5 days overdue never gets the "72 hours of free time remaining" text.
+ * `daysRemaining` is negative once free time has expired (see resolveFreeDays / computeDnD).
+ */
+export function pickDdAlertTemplateId(daysRemaining: number | null | undefined): string {
+  if (daysRemaining === null || daysRemaining === undefined) return 'tpl-72h-warning';
+  const d = Number(daysRemaining);
+  if (!Number.isFinite(d)) return 'tpl-72h-warning';
+  if (d < 0) return 'tpl-overdue-demurrage';
+  if (d <= 1) return 'tpl-24h-final';
+  if (d <= 2) return 'tpl-48h-urgent';
+  return 'tpl-72h-warning';
+}
+
 export function fillWhatsAppTemplate(templateId: string, params: Record<string, string>): string {
   const tpl = WHATSAPP_ALERT_TEMPLATES.find(t => t.id === templateId) || WHATSAPP_ALERT_TEMPLATES[0];
   let text = tpl.templateBody;

@@ -15,6 +15,7 @@ import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { PortSelect } from '../../components/common/PortSelect';
 import { DateTimeField } from '../../components/common/DateTimeField';
 import { HsCodeInput } from '../../components/common/HsCodeInput';
+import { checkHsCode, getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
 import { isNotifyCandidate } from '../../lib/partyPickers';
 import { companyHomePort, findPort, getAllPorts, portLabel, type PortEntry } from '../../lib/portList';
 import { validateISO6346, validateHSCode, validateVGM } from '../../utils/validators';
@@ -27,14 +28,15 @@ import {
   checkCarrierVesselMatch,
   getContainerCapacitySpec,
 } from '../../lib/iso6346';
-import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, Scan, ShieldAlert, ShieldCheck, Layers } from 'lucide-react';
-import { BarcodeScannerModal } from '../../components/common/BarcodeScannerModal';
+import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, ShieldAlert, ShieldCheck, Layers } from 'lucide-react';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
-import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
+import { DEFAULT_FX_RATES } from '../../lib/jobPnl';
+import { companyRateFor } from '../../lib/companyFx';
+import { noRateMessage } from '../../lib/exchangeRates';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { QuickTradePartyModal } from '../rates-quotes/QuickTradePartyModal';
 
@@ -45,11 +47,14 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
   const [step, setStep] = useState(1);
+  // B27: load the full HS 2022 list so the HS warning can check against it, and re-render when it arrives.
+  const [, setHsTick] = useState(0);
+  useEffect(() => { if (!getLoadedHs()) void loadHsList(); return onHsLoaded(() => setHsTick(t => t + 1)); }, []);
   const [stepError, setStepError] = useState<string | null>(null);
 
   // Step 1: Basic Info
@@ -75,7 +80,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [selectedShipperId, setSelectedShipperId] = useState('');
   const [selectedConsigneeId, setSelectedConsigneeId] = useState('');
   const [notifyPartyMode, setNotifyPartyMode] = useState<'SAME_AS_CONSIGNEE' | string>('SAME_AS_CONSIGNEE');
-  const [selectedCarrierId, setSelectedCarrierId] = useState(carriers[0]?.id || '');
+  const [selectedCarrierId, setSelectedCarrierId] = useState(''); // B25: no carrier preselected — the user picks one
   const [slotOperatorName, setSlotOperatorName] = useState('');
   const [coloadFromName, setColoadFromName] = useState('');
   const [creditResolution, setCreditResolution] = useState<'NONE' | 'ADVANCE' | 'OVERRIDE'>('NONE');
@@ -120,7 +125,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const [containersList, setContainersList] = useState<BookingContainerDraft[]>([
     { id: 'c-draft-1', containerNumber: '', equipmentType: "40'HC", sealNumber: '' },
   ]);
-  const [activeScannerIdx, setActiveScannerIdx] = useState<number>(0);
 
   // Sync primary values for validation & Step 7 summary
   const containerNumber = containersList[0]?.containerNumber || '';
@@ -314,7 +318,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     buyRate?: number;
   }
 
-  const FX_USD_INR = DEFAULT_SYSTEM_ROE;
+  // A5/D1: the job's USD→INR rate is the company Exchange Rates rate (0 when none — the save is then blocked), never 84.25.
+  const FX_USD_INR = companyRateFor('USD', invoices, exchangeRates).rate;
   // Fix 9 C17: the quantity of a basis fills from this booking (boxes, HBL, CBM, weight) and stays editable
   const bookingFacts = (): ChargeJobFacts => ({ boxes: containersList.map(c => c.equipmentType), hblCount: 1, cbm: Number(volumeCbm) || 0, weightKg: Number(grossWeight) || 0 });
   const withQty = (c: BookingChargeLine, qty: number): BookingChargeLine => ({
@@ -390,7 +395,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
   // Step 7: Options
   const [createHblDraft, setCreateHblDraft] = useState(true);
-  const [showBarcodeScanner, setShowBarcodeScanner] = useState(false);
 
   // Validation & Equipment Spec across all added containers
   const eqSpec = getEquipmentSpec(equipmentType);
@@ -447,15 +451,26 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (!ensureNumberingPrefix()) return;
     const livePrefix = isNewCompany ? (getCompanyPrefix() || jobPrefix) : jobPrefix;
     const yy = String(getSystemDate().getFullYear()).slice(-2);
-    let newId = '';
-    do {
-      newId = `${livePrefix}-${yy}${Math.floor(1000 + Math.random() * 9000)}`;
-    } while (shipments.some(sh => sh.id === newId));
+    // B26 / R-c: job numbers run on the company series (PREFIX-YYnnnn), never Math.random(). The next number is one
+    // past the highest existing job for this prefix and year, so existing job numbers are kept and never reused.
+    const jobPrefixPart = `${livePrefix}-${yy}`;
+    const existingJobSeqs = shipments
+      .map(sh => sh.id)
+      .filter(id => id.startsWith(jobPrefixPart))
+      .map(id => parseInt(id.slice(jobPrefixPart.length), 10))
+      .filter(n => Number.isFinite(n));
+    let seqNum = (existingJobSeqs.length ? Math.max(...existingJobSeqs) : 0) + 1;
+    let newId = `${jobPrefixPart}${String(seqNum).padStart(4, '0')}`;
+    while (shipments.some(sh => sh.id === newId)) {
+      seqNum += 1;
+      newId = `${jobPrefixPart}${String(seqNum).padStart(4, '0')}`;
+    }
     const nextSeq = newId.slice(-4);
 
     const shipper = parties.find(p => p.id === selectedShipperId);
     const consignee = parties.find(p => p.id === selectedConsigneeId);
-    const carrier = parties.find(p => p.id === selectedCarrierId) || carriers[0];
+    // B25: no carrier is assumed — it must be the one the user picked (the check below blocks saving when none).
+    const carrier = parties.find(p => p.id === selectedCarrierId);
     if (!shipper || !consignee) {
       setStepError('Select both Shipper and Consignee in Step 2 before creating a booking.');
       showToast('error', 'Missing Trade Parties', 'Please select Shipper and Consignee.');
@@ -465,6 +480,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (!carrier) {
       setStepError('Select the Shipping Line (Carrier) in Step 2 before creating a booking.');
       showToast('error', 'Missing Shipping Line', 'Please select a Shipping Line.');
+      return;
+    }
+
+    // A5: a job carrying USD charges needs a company USD rate to price them — no silent 84.25.
+    if (chargeLines.some(l => l.currency === 'USD' && (Number(l.sellAmount) || Number(l.buyCostAmount))) && !(FX_USD_INR > 0)) {
+      setStepError(noRateMessage('USD'));
+      showToast('error', 'USD Rate Not Set', noRateMessage('USD'));
       return;
     }
 
@@ -768,7 +790,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       if (!selectedShipperId || !selectedConsigneeId) {
         return { title: 'Missing Trade Parties', msg: 'Please select both Shipper and Consignee before continuing.', toast: 'Select Shipper and Consignee.' };
       }
-      if (!parties.find(p => p.id === selectedCarrierId) && !carriers[0]) {
+      // B25: a carrier must be chosen explicitly — no silent fall-back to the first carrier in the list.
+      if (!parties.find(p => p.id === selectedCarrierId)) {
         return { title: 'Missing Shipping Line', msg: 'Please select the Shipping Line (Carrier) before continuing.', toast: 'Select a Shipping Line.' };
       }
       const cParty = consignees.find(c => c.id === selectedConsigneeId);
@@ -1602,15 +1625,23 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 return null;
               })()}
               {(() => {
-                const hsMeta = MOCK_HS_CODES.find(h => h.code === hsCode);
-                if (!hsMeta || !cargoDesc.trim()) return null;
-                const words = cargoDesc.toLowerCase().split(/\W+/).filter(w => w.length > 3);
-                const hsWords = hsMeta.desc.toLowerCase();
-                const hasOverlap = words.some(w => hsWords.includes(w));
-                if (!hasOverlap && ((hsCode.startsWith('69') && !/tile|ceramic|porcelain/i.test(cargoDesc)) || (!hsCode.startsWith('69') && /tile|ceramic/i.test(cargoDesc)))) {
+                // B27: the HS warning reads the full HS 2022 list (hs6.json) via checkHsCode, not the tiny built-in master.
+                const hs = checkHsCode(hsCode, getLoadedHs());
+                if (hs.state === 'unknown') {
                   return (
-                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]">
-                      Warning (Q2): Commodity "{cargoDesc}" may not match HS {hsCode} ({hsMeta.desc}). Verify ITC-HS code before filing.
+                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]" data-hs-warning>
+                      Warning: HS {hsCode} is not in the HS list — check the ITC-HS code before filing.
+                    </div>
+                  );
+                }
+                if (hs.state !== 'ok' || !hs.description || !cargoDesc.trim()) return null;
+                const words = cargoDesc.toLowerCase().split(/\W+/).filter(w => w.length > 3);
+                const hsWords = hs.description.toLowerCase();
+                const hasOverlap = words.some(w => hsWords.includes(w)) || hs.description.toLowerCase().split(/\W+/).some(w => w.length > 3 && cargoDesc.toLowerCase().includes(w));
+                if (!hasOverlap) {
+                  return (
+                    <div className="p-2 rounded bg-amber-950/60 border border-amber-500/50 text-amber-200 text-[11px]" data-hs-warning>
+                      Warning (Q2): Commodity "{cargoDesc}" may not match HS {hsCode} ({hs.description}). Verify the ITC-HS code before filing.
                     </div>
                   );
                 }
@@ -2004,7 +2035,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                 <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Parties &amp; Credit Standing</span>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Shipper:</span><strong className="text-[#F4EFE6]">{selectedShipperId ? (shippers.find(x => x.id === selectedShipperId)?.name || parties.find(x => x.id === selectedShipperId)?.name || '—') : '—'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Consignee:</span><strong className="text-[#F4EFE6]">{consignees.find(c => c.id === selectedConsigneeId)?.name || '—'}</strong></div>
-                <div className="flex justify-between"><span className="text-[#A8A299]">Carrier:</span><strong className="text-[#F4EFE6]">{(carriers.find(c => c.id === selectedCarrierId) || carriers[0])?.name}</strong></div>
+                <div className="flex justify-between"><span className="text-[#A8A299]">Carrier:</span><strong className="text-[#F4EFE6]">{carriers.find(c => c.id === selectedCarrierId)?.name || '—'}</strong></div>
                 <div className="flex justify-between"><span className="text-[#A8A299]">Credit Gate:</span>
                   <strong className={!selectedShipperId ? 'text-amber-300' : isCreditBreached && creditResolution === 'NONE' ? 'text-rose-400' : 'text-emerald-400'}>
                     {!activeShipper ? `Pending — select the ${jobType === 'Import' ? 'consignee' : 'shipper'} (Step 2)` : !creditLimitSet ? 'No credit limit set — not blocked' : !isCreditBreached ? `Approved (Avail ₹${availableCredit.toLocaleString('en-IN')})` : creditResolution === 'OVERRIDE' ? 'Override Approved' : creditResolution === 'ADVANCE' ? '100% Advance Term' : 'Credit Hold'}
@@ -2126,12 +2157,6 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         else setSelectedConsigneeId(created.id);
         setStepError(null);
       }}
-    />
-
-    <BarcodeScannerModal
-      isOpen={showBarcodeScanner}
-      onClose={() => setShowBarcodeScanner(false)}
-      onScan={scanned => setContainersList(prev => prev.map((row, idx) => idx === activeScannerIdx ? { ...row, containerNumber: scanned } : row))}
     />
   </>
   );

@@ -1,14 +1,17 @@
 import { priorityStripText } from '../../lib/portNames';
+import { mtoExpiryWarning, mtoExpired } from '../../lib/mtoRegistration';
 import { personDisplayName } from '../../lib/userAdmin';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import { isActiveShipment } from '../../lib/jobPnl';
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useMemo } from 'react';
+import { computeMyTasks, openTaskLines } from '../../lib/myTasks';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
 import {
   Ship,
   TrendingUp,
   AlertTriangle,
+  CheckSquare,
   Receipt,
   Container,
   Clock,
@@ -39,7 +42,7 @@ import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import { buildPortfolioPulse, bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
-import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
+import { daysBetween, formatCutoffCountdown, getNow, getToday, getVoyageDateFlags, isBehindVoyageJob, parseCutoffDateTime, pickUpcomingCutoffs, validateCutoffsBeforeEtd } from '../../lib/time';
 import { getFullPortLabel } from '../../utils/portUtils';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { jobCarrierName } from '../../lib/trackingMilestones';
@@ -88,7 +91,11 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     setViewParam,
     togglePinShipment,
     showToast,
-    ddTariffs
+    ddTariffs,
+    shippingInstructions,
+    deliveryOrders,
+    vgmDeclarations,
+    egmFilings
   } = useApp();
 
   const canViewFinance = canViewFinancialMetrics(currentUser.role);
@@ -99,6 +106,19 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const [showAllFeed, setShowAllFeed] = useState(false);
   const [liveNow, setLiveNow] = useState<Date>(() => getSystemDate());
   const [aiCardIndex, setAiCardIndex] = useState(0);
+  const [showAllTasks, setShowAllTasks] = useState(false);
+
+  // D7: "My tasks today" — counts from the same module functions. Fleet built once (same as Container Control).
+  const myTasks = useMemo(() => {
+    const fleet = buildActiveFleetContainers(
+      (shipments as any[]).filter(s => String(s.status || '').toLowerCase() !== 'cancelled') as any,
+      managedContainers, ddTariffs as any, mbls as any[], hbls as any[], sailings as any[],
+    );
+    return openTaskLines(computeMyTasks({
+      shipments, invoices, hbls, shippingInstructions: shippingInstructions as any, deliveryOrders: deliveryOrders as any,
+      vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(),
+    }));
+  }, [shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
 
   // Real-time 1s clock synchronization
   useEffect(() => {
@@ -314,8 +334,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       .filter(item => item.daysLeft <= 14),
   ].sort((a, b) => a.daysLeft - b.daysLeft);
 
-  // Round 11c fix 2 (Part 1.7): "pre-sail on a departed voyage" is an export concept; imports are not flagged here.
-  const behindVoyageJobs = activeShipmentsList.filter(s => s.jobType !== 'Import' && getVoyageDateFlags(s, sailings).behindVoyage);
+  // B14: one shared predicate (isBehindVoyageJob) for "pre-sail on a departed voyage" — Dashboard and Intelligence agree.
+  const behindVoyageJobs = activeShipmentsList.filter(s => isBehindVoyageJob(s, sailings));
   const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).arrivalNotUpdated);
   const pendingLeoShipments = activeShipmentsList.filter(
     s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate
@@ -526,6 +546,48 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               <Plus className="w-4 h-4 stroke-[3] shrink-0" />
               <span>New Booking</span>
             </button>
+          </div>
+        )}
+      </div>
+
+      {/* D14: DG Shipping MTO registration expiry warning (30 days out) / expired block notice */}
+      {(() => {
+        const mtoMsg = mtoExpiryWarning(firmDetails as any, getSystemDate());
+        if (!mtoMsg) return null;
+        const expired = mtoExpired(firmDetails as any, getSystemDate());
+        return (
+          <div data-mto-warning className={`rounded-xl p-2.5 sm:px-4 text-xs font-semibold flex items-center gap-2 border ${expired ? 'bg-rose-950/60 border-rose-700 text-rose-200' : 'bg-amber-950/50 border-amber-700 text-amber-200'}`}>
+            <AlertTriangle className="w-4 h-4 shrink-0" />
+            <span>{mtoMsg}</span>
+          </div>
+        );
+      })()}
+
+      {/* D7: My tasks today — counts from the same module functions; each line opens its screen */}
+      <div data-my-tasks className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-3 sm:px-4 shadow-sm space-y-2">
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="font-bold text-sm text-[#F4EFE6] flex items-center gap-1.5"><CheckSquare className="w-4 h-4 text-[#E88B2A]" /> My tasks today</h2>
+          {myTasks.length > (showAllTasks ? 0 : 4) && (
+            <button data-my-tasks-toggle onClick={() => setShowAllTasks(v => !v)} className="text-[11px] font-semibold text-[#E88B2A] hover:underline">
+              {showAllTasks ? 'Show less' : `View all (${myTasks.length})`}
+            </button>
+          )}
+        </div>
+        {myTasks.length === 0 ? (
+          <p className="text-[11px] text-[#6E6A64]" data-my-tasks-empty>Nothing due right now. New tasks appear here as jobs move.</p>
+        ) : (
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-1.5">
+            {(showAllTasks ? myTasks : myTasks.slice(0, 6)).map(t => (
+              <button
+                key={t.key}
+                data-my-task={t.key}
+                onClick={() => { setActiveView(t.view); }}
+                className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-left text-[11px]"
+              >
+                <span className="text-[#F4EFE6]">{t.label}{t.hint ? ` · ${t.hint}` : ''}</span>
+                <span className="font-mono font-bold text-[#E88B2A] shrink-0">{t.count}</span>
+              </button>
+            ))}
           </div>
         )}
       </div>

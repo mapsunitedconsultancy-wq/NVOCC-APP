@@ -18,7 +18,7 @@ import { buildDgdFormatPdfDoc } from '../../lib/dgdPdf';
 import { stripRouteText } from '../../utils/invoiceUtils';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { UpiQr } from './UpiQr';
+import { UpiQr, TextQr } from './UpiQr';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
 import { formatINR, formatINRFull, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
@@ -28,7 +28,6 @@ import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields }
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
 import { formatContainerSummaryBySize, getEquipmentSpec } from '../../utils/equipmentMaster';
-import { DEFAULT_FX_RATES, DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { formatPortLabel } from '../../lib/manifestPorts';
 import { VgmPrint } from './prints/VgmPrint';
 import { EgmPrint } from './prints/EgmPrint';
@@ -46,6 +45,8 @@ import { consigneeAddressFor, enrichArrivalNotice, findNoticeJob, firmAddressLin
 import { isIndianCountry } from '../../lib/importBilling';
 import { UN_CATALOG } from '../../data/unCatalog';
 import { annexureTotals, dgLine, mblContainerRows, mblParties, routeForMbl, enteredNetWeight, hblContainerRows, joinParts, orDash, parentMblNumber, printable, printableMarks, resolvePartyBlock, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
+import { effectiveLawJurisdiction } from '../../lib/blLawJurisdiction';
+import { personDisplayName } from '../../lib/userAdmin';
 import jsPDF from 'jspdf';
 import html2canvas from 'html2canvas';
 
@@ -76,6 +77,8 @@ export const PrintModal: React.FC = () => {
   const effectiveLetterheadUrl = firmDetails?.letterheadUrl || readCachedBrandingAsset('letterhead') || '';
   const effectiveSignatureUrl = firmDetails?.signatureUrl || readCachedBrandingAsset('signature') || '';
   const effectiveSealUrl = companySeal || readCachedBrandingAsset('seal') || '';
+  // D17: a provenance line printed on HBL / DO / invoice / statement / quote.
+  const digitallyGeneratedLine = `Digitally generated on ${formatDateStandard(getSystemDate())} by ${personDisplayName(currentUser?.name, currentUser?.email)}`;
 
   // Round 11 fix 1: VGM / EGM / IGM are rendered from view-models. Logo = the company's own uploaded logo
   // (none -> company name only); document prefix = the company's own setting (never MAPS for a non-demo company).
@@ -1052,14 +1055,8 @@ export const PrintModal: React.FC = () => {
             </button>
             )}
 
-            {/* Share / Copy Verification Link */}
-            <button
-              onClick={handleCopyLink}
-              className="p-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1D3251] text-[#A8A299] hover:text-[#F4EFE6] border border-[#26395A] transition-colors"
-              title="Copy verified online tracking link"
-            >
-              {copiedLink ? <Check className="w-4 h-4 text-emerald-400" /> : <Copy className="w-4 h-4" />}
-            </button>
+            {/* B23: the public tracking link is hidden until the server-side portal lookup (D12) exists — a copied
+                link only resolves inside the same browser today, so it would mislead an outside recipient. */}
           </div>
           </div>
 
@@ -1202,7 +1199,7 @@ export const PrintModal: React.FC = () => {
             </div>
 
             <div className="hidden sm:flex items-center gap-3 text-[11px] text-[#A8A299]">
-              <span>B/L No: <strong className="text-[#F4EFE6] font-mono">{data.hblNumber || 'LCMUNJEALMU2600407'}</strong></span>
+              <span>B/L No: <strong className="text-[#F4EFE6] font-mono">{data.hblNumber || '—'}</strong></span>
             </div>
           </div>
         )}
@@ -1401,8 +1398,8 @@ export const PrintModal: React.FC = () => {
                 }`}
               >
             
-            {/* Background Watermark */}
-            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && (
+            {/* Background Watermark — B3: a statement of account carries no "ORIGINAL" watermark */}
+            {type !== 'DO' && type !== 'HBL' && type !== 'ARRIVAL_NOTICE' && type !== 'DGD' && type !== 'STATEMENT' && (
               <div className="absolute inset-0 flex items-center justify-center pointer-events-none select-none opacity-[0.035] z-0">
                 <span className="text-8xl font-black rotate-[-35deg] tracking-widest text-black uppercase text-center">
                   {getWatermarkText()}
@@ -1913,8 +1910,7 @@ export const PrintModal: React.FC = () => {
                           <div className="col-span-8 p-1.5 text-[6px] leading-[1.2] text-justify space-y-0.5 text-black">
                             <p>
                               <strong className="font-bold">Jurisdiction and Law Clause: </strong>
-                              {(firmDetails as any)?.lawJurisdiction ||
-                                `The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts at ${joinParts([firmDetails?.city, (firmDetails as any)?.state], ', ') || 'the carrier\'s registered office'}, India.`}
+                              {effectiveLawJurisdiction(firmDetails as any)}
                             </p>
                             <p>
                               <strong className="font-bold">Excess Value Description (Clause 6(4)): </strong>
@@ -1967,6 +1963,16 @@ export const PrintModal: React.FC = () => {
                           </div>
                         </div>
                       </div>
+
+                      {/* D14: DG Shipping MTO registration line (printed on every HBL when set) */}
+                      {(firmDetails as any)?.mtoRegistrationNumber && (
+                        <div className="pt-0.5 text-[7px] font-bold uppercase text-black" data-hbl-mto>
+                          DG SHIPPING MTO REGN. NO: {(firmDetails as any).mtoRegistrationNumber}{(firmDetails as any)?.mtoExpiryDate ? ` (VALID TILL ${formatDateStandard((firmDetails as any).mtoExpiryDate)})` : ''}
+                        </div>
+                      )}
+
+                      {/* D17: provenance line */}
+                      <div className="pt-0.5 text-[6px] text-zinc-500" data-digitally-generated>{digitallyGeneratedLine}</div>
 
                       {/* Bottom Disclaimer & Page Number */}
                       <div className="pt-1 flex items-center justify-between text-[7px] font-bold uppercase text-black">
@@ -2381,12 +2387,18 @@ export const PrintModal: React.FC = () => {
                         />
                       )}
                       <p className="font-bold text-black">As Agents.</p>
+                      {/* D17: authorised signatory name + designation */}
+                      {(firmDetails as any)?.signatoryName && (
+                        <p className="text-black">{(firmDetails as any).signatoryName}{(firmDetails as any)?.signatoryDesignation ? `, ${(firmDetails as any).signatoryDesignation}` : ''}</p>
+                      )}
                     </div>
                     {!(doSigned && (effectiveSealUrl || effectiveSignatureUrl)) && (
                       <p className="font-bold text-black mt-2" data-do-computer-generated>
                         Please note this is a computer-generated document, hence no signature and stamp required.
                       </p>
                     )}
+                    {/* D17: provenance line */}
+                    <p className="text-[7px] text-zinc-500 mt-1" data-digitally-generated>{digitallyGeneratedLine}</p>
                   </div>
                 </div>
               );
@@ -2628,7 +2640,8 @@ export const PrintModal: React.FC = () => {
               const shipToIsIndian = effShipToCountry === '—' ? /^\d{2}[A-Z]{5}\d{4}[A-Z][A-Z\d]Z[A-Z\d]$/.test(String(effShipToVat).trim().toUpperCase()) : isIndianCountry(effShipToCountry);
 
               const items: any[] = Array.isArray(data.lineItems) ? data.lineItems : [];
-              const fxRate = Number(data.exchangeRate || DEFAULT_SYSTEM_ROE);
+              // A5: a saved invoice keeps its own rate (B2); no silent 84.25 fallback for a rate that was never set.
+              const fxRate = Number(data.exchangeRate) || 0;
               const invDateLabel = data.invoiceDate ? formatDateStandard(data.invoiceDate) : '—';
               // Fix 9 (A6): Credit Note / Debit Note print their own title and the invoice they are against
               const docHead = invoiceDocHeading(data, (allInvoices || []) as any[], d => formatDateStandard(d));
@@ -2652,8 +2665,13 @@ export const PrintModal: React.FC = () => {
               const sgstVal = Number(data.sgstAmount ?? data.sgstTotal ?? 0);
               const igstVal = Number(data.igstAmount ?? data.igstTotal ?? 0);
               const preRoundTotal = taxableTotal + cgstVal + sgstVal + igstVal;
-              const grandTotalVal = Number(Math.round(preRoundTotal));
-              const roundOffVal = Math.round((grandTotalVal - preRoundTotal) * 100) / 100;
+              // B2: a saved invoice prints its own stored grand total and round-off — never re-rounded here.
+              // Legacy invoices with no stored total fall back to the computed value.
+              const savedGrand = Number(data.grandTotal);
+              const grandTotalVal = savedGrand > 0 ? savedGrand : Number(Math.round(preRoundTotal));
+              const roundOffVal = (data.roundOff !== undefined && data.roundOff !== null)
+                ? Number(data.roundOff)
+                : Math.round((grandTotalVal - preRoundTotal) * 100) / 100;
 
               const hasUsd = usdSubtotal > 0;
               const hasInr = inrSubtotal > 0;
@@ -3141,6 +3159,12 @@ export const PrintModal: React.FC = () => {
                   {/* ── FOOTER: E-INVOICE IRN / QR & AUTHORISED SIGNATORY ── */}
                   <div className="border-t border-[#E5E0D8] pt-3 flex justify-between items-end">
                     <div className="flex items-center gap-2.5">
+                      {/* Fix 10 D9: the IRP signed-invoice QR, when the user has pasted it */}
+                      {data.signedInvoiceQr && (
+                        <div className="w-14 h-14 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0" data-einvoice-qr>
+                          <TextQr text={data.signedInvoiceQr} size={50} label="E-invoice signed QR" />
+                        </div>
+                      )}
                       {bankUpi && (
                         <div className="w-14 h-14 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0" data-upi-qr>
                           <UpiQr upiId={bankUpi} payeeName={bankAcName} size={50} note={data.invoiceNumber} />
@@ -3183,8 +3207,14 @@ export const PrintModal: React.FC = () => {
                       <p className="text-[7.5px] font-semibold tracking-[0.14em] text-[#71717A] uppercase mt-1">
                         {isInvoiceDraft ? 'DRAFT RECORD — NOT ISSUED' : 'AUTHORISED SIGNATORY'}
                       </p>
+                      {/* D17: authorised signatory name + designation */}
+                      {(firmDetails as any)?.signatoryName && (
+                        <p className="text-[8px] text-[#111111] mt-0.5">{(firmDetails as any).signatoryName}{(firmDetails as any)?.signatoryDesignation ? `, ${(firmDetails as any).signatoryDesignation}` : ''}</p>
+                      )}
                     </div>
                   </div>
+                  {/* D17: provenance line */}
+                  <div className="px-1 pt-1 text-[7px] text-[#A1A1AA]" data-digitally-generated>{digitallyGeneratedLine}</div>
                 </div>
               );
             })()}
@@ -3329,7 +3359,8 @@ export const PrintModal: React.FC = () => {
                     </div>
                     <div className="bg-zinc-50 border-t border-zinc-300 p-2.5 flex flex-wrap justify-between items-center gap-2 text-[10.5px]">
                       <div className="font-mono text-zinc-600">
-                        FX Ref: USD=₹{data.fxRates?.USD || DEFAULT_FX_RATES.USD} &bull; EUR=₹{data.fxRates?.EUR || DEFAULT_FX_RATES.EUR} &bull; AED=₹{data.fxRates?.AED || DEFAULT_FX_RATES.AED}
+                        {/* A5: the quote's own saved rates; "not set" instead of a silent 84.25 when no USD rate was set */}
+                        FX Ref: USD={Number(data.fxRates?.USD) > 0 ? `₹${data.fxRates.USD}` : 'not set'} &bull; EUR={Number(data.fxRates?.EUR) > 0 ? `₹${data.fxRates.EUR}` : '—'} &bull; AED={Number(data.fxRates?.AED) > 0 ? `₹${data.fxRates.AED}` : '—'}
                       </div>
                       <div className="font-bold text-zinc-950 font-mono text-sm">
                         Total Estimated Offer (INR Eqv.): <span className="text-amber-700">{formatINR(data.totalPriceINR)}</span>
@@ -3408,6 +3439,8 @@ export const PrintModal: React.FC = () => {
                     <p className="text-zinc-600 text-[9px]">{[isQuoteDraft ? qSignerName : '', qSignerRole].filter(Boolean).join(' • ')}{(isQuoteDraft ? qSignerName || qSignerRole : qSignerRole) ? ' • ' : ''}{formatDateStandard(data.issueDate || data.validUntil)}</p>
                   </div>
                 </div>
+                {/* D17: provenance line */}
+                <p className="text-[7.5px] text-zinc-400 mt-1" data-digitally-generated>{digitallyGeneratedLine}</p>
                     </>
                   );
                 })()}
@@ -3498,9 +3531,15 @@ export const PrintModal: React.FC = () => {
             {type === 'STATEMENT' && data?.kind === 'customer' && data.statement && ((st: any) => (
               <div data-doc="customer-statement">
                 <div className="border-b-2 border-zinc-900 pb-3 mb-3 flex justify-between items-start">
-                  <div>
-                    <h1 className="font-bold text-base uppercase text-zinc-900">{firmDetails.legalName || firmDetails.tradeName}</h1>
-                    <p className="text-zinc-600 text-[10px]">{[firmDetails.registeredAddress, firmDetails.gstin ? `GSTIN ${firmDetails.gstin}` : ''].filter(Boolean).join(' · ')}</p>
+                  <div className="flex items-start gap-3">
+                    {/* B3: company logo on the statement header */}
+                    {effectiveLogoUrl && (
+                      <img src={effectiveLogoUrl} alt={firmDetails.tradeName || 'Company'} className="h-10 object-contain" crossOrigin="anonymous" />
+                    )}
+                    <div>
+                      <h1 className="font-bold text-base uppercase text-zinc-900">{firmDetails.legalName || firmDetails.tradeName}</h1>
+                      <p className="text-zinc-600 text-[10px]">{[firmDetails.registeredAddress, firmDetails.gstin ? `GSTIN ${firmDetails.gstin}` : ''].filter(Boolean).join(' · ')}</p>
+                    </div>
                   </div>
                   <div className="text-right">
                     <h2 className="text-lg font-serif font-black uppercase text-zinc-950">STATEMENT OF ACCOUNT</h2>
@@ -3510,7 +3549,7 @@ export const PrintModal: React.FC = () => {
                 </div>
                 <div className="bg-zinc-100 p-3 rounded mb-3 text-[11px]">
                   <strong>Customer:</strong> {st.party?.name || '—'}<br />
-                  <span className="text-zinc-600">Opening balance: ₹{Number(st.opening || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} | Closing balance: ₹{Number(st.closing || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                  <span className="text-zinc-600">Opening balance: {formatINRFull(Number(st.opening || 0))} | Closing balance: {formatINRFull(Number(st.closing || 0))}</span>
                 </div>
                 <table className="w-full border border-zinc-300 text-[10px] text-left">
                   <thead className="bg-zinc-200 font-bold border-b border-zinc-300">
@@ -3525,16 +3564,17 @@ export const PrintModal: React.FC = () => {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-zinc-200 font-mono">
-                    <tr><td className="p-1.5 font-sans" colSpan={6}>Opening balance</td><td className="p-1.5 text-right font-bold">{Number(st.opening || 0).toFixed(2)}</td></tr>
+                    {/* B3: every money cell in the Indian format with ₹ (₹1,02,965.00), never a bare 102965.00 */}
+                    <tr><td className="p-1.5 font-sans" colSpan={6}>Opening balance</td><td className="p-1.5 text-right font-bold">{formatINRFull(Number(st.opening || 0))}</td></tr>
                     {(st.rows || []).map((r: any, i: number) => (
                       <tr key={i}>
                         <td className="p-1.5 font-sans">{r.date}</td>
                         <td className="p-1.5 font-sans">{r.kind}</td>
                         <td className="p-1.5">{r.ref}</td>
                         <td className="p-1.5 font-sans">{r.detail || '—'}</td>
-                        <td className="p-1.5 text-right text-rose-700">{r.debit ? Number(r.debit).toFixed(2) : '-'}</td>
-                        <td className="p-1.5 text-right text-emerald-700">{r.credit ? Number(r.credit).toFixed(2) : '-'}</td>
-                        <td className="p-1.5 text-right font-bold">{Number(r.balance).toFixed(2)}</td>
+                        <td className="p-1.5 text-right text-rose-700">{r.debit ? formatINRFull(Number(r.debit)) : '-'}</td>
+                        <td className="p-1.5 text-right text-emerald-700">{r.credit ? formatINRFull(Number(r.credit)) : '-'}</td>
+                        <td className="p-1.5 text-right font-bold">{formatINRFull(Number(r.balance))}</td>
                       </tr>
                     ))}
                     {(st.rows || []).length === 0 && (
@@ -3542,9 +3582,9 @@ export const PrintModal: React.FC = () => {
                     )}
                     <tr className="bg-zinc-100 font-bold">
                       <td className="p-1.5 font-sans" colSpan={4}>Closing balance</td>
-                      <td className="p-1.5 text-right">{Number(st.totalDebit || 0).toFixed(2)}</td>
-                      <td className="p-1.5 text-right">{Number(st.totalCredit || 0).toFixed(2)}</td>
-                      <td className="p-1.5 text-right">{Number(st.closing || 0).toFixed(2)}</td>
+                      <td className="p-1.5 text-right">{formatINRFull(Number(st.totalDebit || 0))}</td>
+                      <td className="p-1.5 text-right">{formatINRFull(Number(st.totalCredit || 0))}</td>
+                      <td className="p-1.5 text-right">{formatINRFull(Number(st.closing || 0))}</td>
                     </tr>
                   </tbody>
                 </table>
@@ -3552,11 +3592,11 @@ export const PrintModal: React.FC = () => {
                   <thead className="bg-zinc-200 font-bold"><tr><th className="p-1.5">Ageing (open today)</th><th className="p-1.5 text-right">0-30 days</th><th className="p-1.5 text-right">31-60 days</th><th className="p-1.5 text-right">61-90 days</th><th className="p-1.5 text-right">90+ days</th><th className="p-1.5 text-right">Total open</th></tr></thead>
                   <tbody className="font-mono"><tr>
                     <td className="p-1.5 font-sans">Days past due date</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b0_30 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b31_60 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b61_90 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right">{Number(st.ageing?.b90 || 0).toFixed(2)}</td>
-                    <td className="p-1.5 text-right font-bold">{Number(st.ageing?.total || 0).toFixed(2)}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b0_30 || 0))}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b31_60 || 0))}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b61_90 || 0))}</td>
+                    <td className="p-1.5 text-right">{formatINRFull(Number(st.ageing?.b90 || 0))}</td>
+                    <td className="p-1.5 text-right font-bold">{formatINRFull(Number(st.ageing?.total || 0))}</td>
                   </tr></tbody>
                 </table>
                 <div className="mt-3 p-2 border border-zinc-300 rounded text-[10px]" data-statement-bank>
@@ -3566,6 +3606,20 @@ export const PrintModal: React.FC = () => {
                     : 'Bank details not set (Settings > Bank Accounts)'}
                 </div>
                 <p className="text-[9px] text-zinc-500 mt-2">Receipts include TDS deducted by you.</p>
+                {/* B3: signatory block (name, designation, signature + seal) for the company */}
+                <div className="mt-6 flex justify-end">
+                  <div className="text-right text-[10px]">
+                    <p className="font-semibold text-zinc-800">For {firmDetails.legalName || firmDetails.tradeName || '—'}</p>
+                    <div className="h-10 flex items-end justify-end gap-2">
+                      {effectiveSignatureUrl && <img src={effectiveSignatureUrl} alt="Authorised Signatory" className="h-9 object-contain" crossOrigin="anonymous" />}
+                      {effectiveSealUrl && <img src={effectiveSealUrl} alt="Company Seal" className="h-10 object-contain" crossOrigin="anonymous" />}
+                    </div>
+                    <p className="border-t border-zinc-400 pt-1 mt-1 font-semibold text-zinc-900">{(firmDetails as any).signatoryName || 'Authorised Signatory'}</p>
+                    {(firmDetails as any).signatoryDesignation && <p className="text-zinc-600">{(firmDetails as any).signatoryDesignation}</p>}
+                  </div>
+                </div>
+                {/* D17: provenance line */}
+                <p className="text-[8px] text-zinc-400 mt-2" data-digitally-generated>{digitallyGeneratedLine}</p>
               </div>
             ))(data.statement)}
 
@@ -4161,79 +4215,8 @@ export const PrintModal: React.FC = () => {
               </div>
             )}
 
-            {/* ══════════════════════════════════════════════════════════════════════════
-               11. GST CREDIT NOTE / DEBIT NOTE
-               ══════════════════════════════════════════════════════════════════════════ */}
-            {(type === 'CREDIT_NOTE' || type === 'DEBIT_NOTE') && (
-              <div className="font-sans text-xs bg-white text-zinc-950">
-                <div className="border-2 border-zinc-900 p-4 pb-3 flex justify-between items-start bg-zinc-50">
-                  <div>
-                    <h1 className="font-bold text-base uppercase text-zinc-950 tracking-wider">{firmDetails.legalName}</h1>
-                    <p className="text-[10px] text-zinc-600">{firmDetails.registeredAddress}</p>
-                    <p className="font-mono text-[9px] text-zinc-800">GSTIN: {firmDetails.gstin} • State: Gujarat (24)</p>
-                  </div>
-                  <div className="text-right">
-                    <span className="inline-block px-2.5 py-0.5 bg-rose-900 text-white font-bold text-[9px] rounded uppercase tracking-wider mb-1">
-                      SECTION 34 CGST ACT
-                    </span>
-                    <h2 className="text-lg font-black font-serif text-zinc-950 uppercase">
-                      {type === 'CREDIT_NOTE' ? 'GST CREDIT NOTE' : 'GST DEBIT NOTE'}
-                    </h2>
-                    <p className="text-[9.5px] font-mono text-zinc-600">Note No: <strong>{data.creditNoteNumber || data.debitNoteNumber || '—'}</strong></p>
-                    <p className="text-[9px] text-zinc-500">Date: {formatDateStandard(getSystemDate())}</p>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 grid grid-cols-2 p-3 text-[10px]">
-                  <div className="pr-3 border-r-2 border-zinc-900">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Recipient (Billed To):</span>
-                    <p className="font-bold text-zinc-950 text-xs">{data.customerName || data.billToPartyName || 'KRISHNA CERAMICS & TILES PVT LTD'}</p>
-                    <p className="font-mono text-[9px] text-zinc-700">GSTIN: {data.gstin || '24AABCK1234D1Z5'} • State: Gujarat (24)</p>
-                  </div>
-                  <div className="pl-3">
-                    <span className="text-[8.5px] font-bold text-zinc-500 uppercase block mb-0.5">Original Invoice Details:</span>
-                    <p className="font-mono text-zinc-900">Original Invoice No: <strong>{data.originalInvoiceNumber || '—'}</strong></p>
-                    <p className="text-zinc-600">Reason: <strong className="text-zinc-800">{data.reason || 'Post-Sale Rate Discount / Demurrage Adjustment'}</strong></p>
-                  </div>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3">
-                  <table className="w-full text-[10px] border border-zinc-300">
-                    <thead className="bg-zinc-100 font-bold border-b border-zinc-300">
-                      <tr>
-                        <th className="p-2 text-left">Description of Adjustment</th>
-                        <th className="p-2 text-left">SAC Code</th>
-                        <th className="p-2 text-right">Differential Taxable (₹)</th>
-                        <th className="p-2 text-right">GST Rate</th>
-                        <th className="p-2 text-right">GST Adjustment (₹)</th>
-                        <th className="p-2 text-right">Total Net Credit (₹)</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-zinc-200 font-mono">
-                      <tr>
-                        <td className="p-2 font-sans font-medium text-zinc-950">{data.description || 'Special volume rebate on Mundra-Hamburg container freight'}</td>
-                        <td className="p-2">996521</td>
-                        <td className="p-2 text-right">₹15,000</td>
-                        <td className="p-2 text-right">18%</td>
-                        <td className="p-2 text-right">₹2,700</td>
-                        <td className="p-2 text-right font-bold text-rose-800">₹17,700</td>
-                      </tr>
-                    </tbody>
-                  </table>
-                </div>
-
-                <div className="border-x-2 border-b-2 border-zinc-900 p-3 flex justify-between items-end text-[9px] text-zinc-600 bg-white">
-                  <div>
-                    <span>Chargeable in Words: <strong>Seventeen Thousand Seven Hundred Rupees Only</strong></span><br />
-                    <span>This credit will reflect in GSTR-1 Table 9B amendment.</span>
-                  </div>
-                  <div className="text-right">
-                    <p className="font-bold text-zinc-950 uppercase">{firmDetails.legalName}</p>
-                    <p className="font-serif italic text-xs text-zinc-800">Authorized Accounts Signatory</p>
-                  </div>
-                </div>
-              </div>
-            )}
+            {/* Fix 10 C7: the standalone GST Credit/Debit Note print layout was dead code (credit notes print
+               through the INVOICE layout) and carried hardcoded demo values — removed. */}
 
           </div>
             </div>

@@ -10,6 +10,8 @@ import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
+import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
+import { JobTrackingMap } from './JobTrackingMap';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
@@ -18,16 +20,20 @@ import { formatINR, formatUSD, formatWeight, formatCBM, validateISO6346 } from '
 import {
   computeInvoiceVsPlannedRevenue,
   computeJobPnl,
-  DEFAULT_SYSTEM_ROE,
   getEffectiveJobRoe,
   getVendorBillBaseINR,
   getVendorBillLineRoe,
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
+import { companyRateFor } from '../../lib/companyFx';
+import { SlotPurchasesPanel } from '../../components/common/SlotPurchasesPanel';
+import { noRateMessage } from '../../lib/exchangeRates';
 import { printable } from '../../lib/printFacts';
-import { parseStandardDate, getSystemDate, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
+import { parseStandardDate, getSystemDate, getSystemDateISO, formatSystemTimestamp, addDays, formatDateStandard, auditTimeText } from '../../utils/systemClock';
+import { canMarkSailed, canMarkArrived } from '../../lib/myTasks';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { computeDnD } from '../../lib/ddTariffs';
-import { ddClockLabel, jobBoxClocks } from '../../lib/containerFleet';
+import { ddClockLabel, jobBoxClocks, cfsLocationForJob } from '../../lib/containerFleet';
 import { jobBoxView } from '../../lib/jobContainerView';
 import { JobDdBilling } from '../../components/container-control/DdBillingPanel';
 import { CHARGE_BASES, basisText, jobChargeFacts, lineAmount, lineBasisOf, quantityForBasis, type ChargeBasis } from '../../lib/chargeBasis';
@@ -104,7 +110,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     currentUser,
     auditLogs,
     sailings,
-    ddTariffs
+    ddTariffs,
+    exchangeRates
   } = useApp();
 
   const shipment = shipments.find(s => s.id === shipmentId);
@@ -145,6 +152,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   // Timeline add state
   const [newEventTitle, setNewEventTitle] = useState('');
   const [newEventDesc, setNewEventDesc] = useState('');
+  // D7: Mark arrived — ask for the real date (default today, editable)
+  const [arrivedAsk, setArrivedAsk] = useState(false);
+  const [arrivalDateInput, setArrivalDateInput] = useState('');
   
   // Charge add state & ROE (S7: Single job.roe initialized from shipment record)
   const [newChargeDesc, setNewChargeDesc] = useState('');
@@ -154,7 +164,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const [newChargeBasis, setNewChargeBasis] = useState<ChargeBasis>('Per shipment');
   const [newChargeQty, setNewChargeQty] = useState<number>(1);
   const [newChargeCategory, setNewChargeCategory] = useState<any>('Ocean Freight');
-  const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment));
+  // A5/D1: a saved job keeps its own rate; otherwise the company Exchange Rates rate (0 when none), never 84.25.
+  const [jobRoe, setJobRoe] = useState<number>(() => getEffectiveJobRoe(shipment, companyRateFor('USD', invoices, exchangeRates).rate));
   const [manualSbNo, setManualSbNo] = useState('');
   const [manualLeoDate, setManualLeoDate] = useState(() => getSystemDate().toISOString().slice(0, 10));
   const [docCategoryUpload, setDocCategoryUpload] = useState<'Commercial Invoice' | 'Packing List' | 'Shipping Bill' | 'VGM Certificate' | 'HBL' | 'Customs LEO'>('Commercial Invoice');
@@ -424,7 +435,12 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       return;
     }
     const isUSD = newChargeCurrency === 'USD';
-    const roe = isUSD ? (jobRoe || DEFAULT_SYSTEM_ROE) : 1;
+    // A5: a USD charge needs a rate — block the add rather than invent 84.25.
+    if (isUSD && !(jobRoe > 0)) {
+      showToast('error', 'USD Rate Not Set', `${noRateMessage('USD')}, then set the Job ROE.`);
+      return;
+    }
+    const roe = isUSD ? jobRoe : 1;
     const amountInINR = Math.round(lineTotal * roe);
     const newChg: ChargeItem = {
       id: 'chg-' + Date.now(),
@@ -552,7 +568,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <h1 className="text-xl sm:text-2xl font-bold font-mono tracking-tight text-[#E88B2A]">
               {shipment.id}
             </h1>
-            <StatusPill status={shownStatus?.status || shipment.status} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
+            <StatusPill status={shownStatus?.status || shipment.status} label={shownStatus ? statusPillLabel(shownStatus) : undefined} size="md" pulse={shipment.status === 'on_vessel' || shipment.status === 'delayed'} />
             <span className="text-xs text-[#A8A299] hidden sm:inline">
               Ref: {shipment.referenceNo}
             </span>
@@ -561,6 +577,30 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
 
         {/* Quick Actions */}
         <div className="flex flex-wrap items-center gap-2">
+          {/* D7: one-click auto status when the voyage dates have passed */}
+          {canMarkSailed(shipment, getSystemDate()) && (
+            <button
+              data-mark-sailed
+              onClick={() => {
+                const atd = shipment.atd || shipment.etd || getSystemDateISO();
+                updateShipment(shipment.id, { status: 'sailed', statusLabel: 'Sailed', atd });
+                addAuditLog('Marked Sailed', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} sailed (ATD ${formatDateStandard(atd)}).`);
+                showToast('success', 'Marked Sailed', `${shipment.id} is now Sailed.`);
+              }}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-colors"
+            >
+              Mark sailed?
+            </button>
+          )}
+          {canMarkArrived(shipment, getSystemDate()) && (
+            <button
+              data-mark-arrived
+              onClick={() => setArrivedAsk(true)}
+              className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-bold rounded-lg bg-sky-700 hover:bg-sky-600 text-white transition-colors"
+            >
+              Mark arrived?
+            </button>
+          )}
           {linkedHbl && (
             <button
               onClick={() => setActivePrintDoc({ type: 'HBL', data: linkedHbl })}
@@ -1185,7 +1225,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               <div className="mt-3 space-y-2">
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Designated CFS:</span>
-                  <span className="font-semibold text-[#F4EFE6]">{shipment.cfsName || shipment.polName || '—'}</span>
+                  {/* B13: the CFS is on the destination side (POD / place of delivery), never the overseas POL. */}
+                  <span className="font-semibold text-[#F4EFE6]">{shipment.cfsName || cfsLocationForJob(shipment) || '—'}</span>
                 </div>
                 <div className="flex justify-between">
                   <span className="text-[#A8A299]">Gate-In Timestamp:</span>
@@ -1310,7 +1351,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                     return shipment.containers.map(c => {
                     const check = validateISO6346(c.containerNumber);
                     const fleetBox = rowOf(c.containerNumber);
-                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id);
+                    const view = jobBoxView(c, fleetBox?.row, vgmDeclarations as any[], shipment.id, shipment.jobType === 'Import');
                     const rowDd = fleetBox ? fleetBox.dd : computeDnD(shipment.id, {
                       shipments,
                       managedContainers,
@@ -1466,6 +1507,35 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             <span className="text-[#A8A299]">{shipment.events.length} Historical Events</span>
           </div>
 
+          {/* Fix 10 D6: lane map + last known position (typed; no API) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <JobTrackingMap job={shipment as any} providerConnected={false} />
+            <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2" data-lkp-editor>
+              <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Last known position (type what you know)</span>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#A8A299]">Port code
+                  <input type="text" data-lkp-port value={shipment.lastKnownPosition?.portCode || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, portCode: e.target.value.toUpperCase(), portName: e.target.value ? shipment.lastKnownPosition?.portName : undefined } } as any)} placeholder="e.g. LKCMB" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Port name
+                  <input type="text" data-lkp-portname value={shipment.lastKnownPosition?.portName || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, portName: e.target.value } } as any)} placeholder="e.g. Colombo" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Latitude
+                  <input type="number" data-lkp-lat value={typeof shipment.lastKnownPosition?.lat === 'number' ? shipment.lastKnownPosition.lat : ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, lat: e.target.value === '' ? undefined : Number(e.target.value) } } as any)} placeholder="e.g. 6.95" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Longitude
+                  <input type="number" data-lkp-lng value={typeof shipment.lastKnownPosition?.lng === 'number' ? shipment.lastKnownPosition.lng : ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, lng: e.target.value === '' ? undefined : Number(e.target.value) } } as any)} placeholder="e.g. 79.84" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">As of (date)
+                  <input type="date" data-lkp-asof value={shipment.lastKnownPosition?.asOf || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, asOf: e.target.value } } as any)} className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Note
+                  <input type="text" data-lkp-note value={shipment.lastKnownPosition?.note || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, note: e.target.value } } as any)} placeholder="e.g. off Colombo, awaiting berth" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+              </div>
+              <p className="text-[10px] text-[#6E6A64]">Type a port (code or name) or a lat/long. Nothing is fetched from an API in this build — a live provider can be connected later in Settings → Integrations.</p>
+            </div>
+          </div>
+
           {/* Quick Add Event */}
           <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] flex flex-col sm:flex-row gap-2">
             <input
@@ -1499,7 +1569,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   <h4 className="font-semibold text-sm text-[#F4EFE6]">{ev.title}</h4>
                   <span className="text-[10px] font-mono text-[#A8A299]">{ev.timestamp}</span>
                 </div>
-                <p className="text-zinc-300 text-xs mt-0.5">{ev.description}</p>
+                <p className="text-zinc-300 text-xs mt-0.5">{timelineEventText(ev, carrierOf(shipment))}</p>
                 <div className="flex items-center gap-3 text-[10px] text-[#6E6A64] mt-1 font-mono">
                   <span>Location: {ev.location}</span>
                   <span>•</span>
@@ -1540,14 +1610,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <input
                   type="number"
                   step="0.05"
-                  value={jobRoe}
-                  onChange={e => setJobRoe(Number(e.target.value) || DEFAULT_SYSTEM_ROE)}
+                  value={jobRoe || ''}
+                  placeholder="Not set"
+                  onChange={e => setJobRoe(Number(e.target.value) || 0)}
                   className="w-16 bg-transparent text-[#F4EFE6] text-right focus:outline-none"
                 />
                 <button
                   type="button"
                   onClick={() => {
-                    const prevRoe = getEffectiveJobRoe(shipment);
+                    if (!(jobRoe > 0)) { showToast('error', 'USD Rate Not Set', `${noRateMessage('USD')}, then enter the Job ROE.`); return; }
+                    const prevRoe = getEffectiveJobRoe(shipment, companyRateFor('USD', invoices, exchangeRates).rate);
                     const updatedCharges = (shipment.charges || []).map(ch =>
                       String(ch.currency || 'INR').toUpperCase() === 'USD'
                         ? { ...ch, rate: jobRoe, amountInINR: Math.round(ch.amount * jobRoe) }
@@ -1581,6 +1653,25 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                   >
                     + Book Vendor Bill
                   </button>
+                  {/* B10: clear the planned-cost estimate so the margin reflects actual booked costs only. */}
+                  {marginBasisNow !== 'Actual' && (Number(shipment.totalCostINR) > 0 || (shipment.charges || []).some(c => (c as any).isCost)) && (
+                    <button
+                      type="button"
+                      data-clear-estimate
+                      onClick={() => {
+                        updateShipment(shipment.id, {
+                          totalCostINR: 0,
+                          charges: (shipment.charges || []).filter(c => !(c as any).isCost),
+                        });
+                        addAuditLog('Cleared Planned Cost Estimate', 'Shipments', shipment.id, 'Removed planned (un-billed) cost estimate; margin now actual-only.');
+                        showToast('success', 'Estimate Cleared', 'Planned cost estimate removed. Margin now reflects booked vendor bills only.');
+                      }}
+                      className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#A8A299] border border-[#26395A] font-semibold text-[11px]"
+                      title="Remove the planned (un-billed) cost estimate so the margin uses actual vendor bills only"
+                    >
+                      Clear estimate
+                    </button>
+                  )}
                 </>
               )}
             </div>
@@ -1613,6 +1704,20 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 : `Within Plan (${revComparison.variancePct >= 0 ? '+' : ''}${revComparison.variancePct}%)`}
             </span>
           </div>
+
+          {/* D19: slot / co-loading purchases (cost flows into the job P&L above) */}
+          {canViewFinancialMetrics(currentUser.role) && (
+            <SlotPurchasesPanel
+              shipment={shipment}
+              parties={parties}
+              currentUser={currentUser}
+              tenantDefaultRoe={companyRateFor('USD', invoices, exchangeRates).rate}
+              onChange={next => {
+                updateShipment(shipment.id, { slotPurchases: next });
+                addAuditLog('Updated slot purchases', 'Shipments', shipment.id, `${currentUser.name} changed the slot / co-loading purchases on ${shipment.id} (${next.length} line${next.length === 1 ? '' : 's'}).`);
+              }}
+            />
+          )}
 
           {jobBills.length > 0 && (
             <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2">
@@ -2029,6 +2134,33 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           </div>
         );
       })()}
+
+      {/* D7: Mark arrived — confirm the real arrival date (default today, editable) */}
+      <ConfirmDialog
+        open={arrivedAsk}
+        title="Mark arrived"
+        message={`Record the arrival of ${shipment.id}. Confirm the real arrival date.`}
+        confirmLabel="Mark arrived"
+        onCancel={() => setArrivedAsk(false)}
+        onConfirm={() => {
+          const iso = (arrivalDateInput || getSystemDateISO()).trim();
+          const disp = formatDateStandard(iso);
+          updateShipment(shipment.id, { status: 'at_port', statusLabel: 'Arrived', actualArrival: disp, dischargeDate: shipment.dischargeDate || disp });
+          addAuditLog('Marked Arrived', 'Shipments', shipment.id, `${currentUser.name} marked ${shipment.id} arrived on ${disp}.`);
+          showToast('success', 'Marked Arrived', `${shipment.id} arrival recorded (${disp}).`);
+          setArrivedAsk(false);
+        }}
+      >
+        <label className="block text-[11px] text-[#A8A299] mt-2">Arrival date
+          <input
+            type="date"
+            data-arrival-date
+            value={arrivalDateInput || getSystemDateISO()}
+            onChange={e => setArrivalDateInput(e.target.value)}
+            className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+          />
+        </label>
+      </ConfirmDialog>
     </div>
   );
 };

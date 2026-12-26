@@ -5,7 +5,9 @@ import {defineConfig} from 'vite';
 
 export default defineConfig(() => {
   return {
-    envPrefix: ['VITE_', 'SUPABASE_', 'APP_'],
+    // Fix 10 A9: only VITE_-prefixed env vars are inlined into the public client bundle. SUPABASE_* / APP_* (which
+    // could include a service-role key or JWT secret) are NEVER exposed to the browser.
+    envPrefix: ['VITE_'],
     plugins: [react(), tailwindcss()],
     resolve: {
       alias: {

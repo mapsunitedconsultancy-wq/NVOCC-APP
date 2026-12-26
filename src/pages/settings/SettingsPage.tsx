@@ -1,4 +1,7 @@
 import { PortsSettings } from './PortsSettings';
+import { ExchangeRatesPanel } from './ExchangeRatesPanel';
+import { TallyLedgerPanel } from './TallyLedgerPanel';
+import { ImportPanel } from './ImportPanel';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
@@ -8,7 +11,11 @@ import { useApp } from '../../context/AppContext';
 import { Settings, Building2, CreditCard, Hash, Cable, ShieldCheck, Check, Image, Upload, FileText, Download, User, Search, History, Eye, Trash2, Lock, Cloud, Loader2, Plus, Users, Tags, Star } from 'lucide-react';
 import { formatINR } from '../../utils/formatters';
 import { DEFAULT_CARRIER_SEAL_SVG } from '../../utils/imageUtils';
-import { getCurrentFinancialYear } from '../../utils/systemClock';
+import { getCurrentFinancialYear, getSystemDateISO, formatDateStandard } from '../../utils/systemClock';
+
+// D14: convert between the app's display date (DD-MMM-YYYY) and the HTML date input's YYYY-MM-DD. Empty stays empty.
+const toInputDate = (display: string): string => (String(display || '').trim() ? getSystemDateISO(display) : '');
+const fromInputDate = (iso: string): string => (String(iso || '').trim() ? formatDateStandard(iso) : '');
 import { validateGSTIN, validatePAN, validateIFSC, validateUPI, isPersonalMailbox } from '../../utils/validators';
 import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/tenantPrintGate';
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
@@ -17,6 +24,8 @@ import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, can
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
 import { BranchForm } from './BranchForm';
+import { usePermission } from '../../utils/usePermission';
+import { lawJurisdictionClause } from '../../lib/blLawJurisdiction';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
 import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesPrefix, type ExtraSeriesKind } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
@@ -45,6 +54,7 @@ export const SettingsPage: React.FC = () => {
     firmDetails,
     updateFirmDetails,
     branchOffices,
+    setBranchOfficeActive,
     auditLogs,
     showToast,
     currentUser,
@@ -77,9 +87,13 @@ export const SettingsPage: React.FC = () => {
     rejectUserRequest,
     approvalRequests,
     wipeDemoSeedData,
+    parties,
+    customerPartyLinks,
+    setCustomerPartyLinks,
+    exchangeRates,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'users' | 'numbering' | 'integrations' | 'subscription' | 'branches' | 'approvals' | 'ports'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'import' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates'>('firm');
   // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
   useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
@@ -100,6 +114,12 @@ export const SettingsPage: React.FC = () => {
   const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
   const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
   const [letterheadTagline, setLetterheadTagline] = useState<string>(firmDetails.letterheadTagline || 'NVOCC · FREIGHT FORWARDER · LOGISTICS');
+  // D17: authorised signatory name + designation printed on HBL / DO / invoice / statement / quote
+  const [signatoryName, setSignatoryName] = useState<string>((firmDetails as any).signatoryName || '');
+  const [signatoryDesignation, setSignatoryDesignation] = useState<string>((firmDetails as any).signatoryDesignation || '');
+  // D11: company "From" name + email signature used when building email drafts
+  const [emailFromName, setEmailFromName] = useState<string>((firmDetails as any).emailFromName || '');
+  const [emailSignature, setEmailSignature] = useState<string>((firmDetails as any).emailSignature || '');
   const [uploadingAsset, setUploadingAsset] = useState<BrandingAssetKind | null>(null);
   const [isSavingFirm, setIsSavingFirm] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
@@ -121,7 +141,7 @@ export const SettingsPage: React.FC = () => {
   // X1: Charge Master add form state
   const [cCode, setCCode] = useState('');
   const [cName, setCName] = useState('');
-  const [cSac, setCSac] = useState('996719');
+  const [cSac, setCSac] = useState(''); // C9: Charge Master entry starts with empty SAC — no invented default
   const [cCcy, setCCcy] = useState<'USD' | 'INR'>('INR');
   const [cRate, setCRate] = useState(0);
   const [cDomGst, setCDomGst] = useState<0 | 5 | 12 | 18>(18);
@@ -226,6 +246,10 @@ export const SettingsPage: React.FC = () => {
     setLogoPreview(firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
     setLetterheadPreview(firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
     setSignaturePreview(firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
+    setSignatoryName((firmDetails as any).signatoryName || '');
+    setEmailFromName((firmDetails as any).emailFromName || '');
+    setEmailSignature((firmDetails as any).emailSignature || '');
+    setSignatoryDesignation((firmDetails as any).signatoryDesignation || '');
     if (firmDetails.letterheadTagline) {
       setLetterheadTagline(firmDetails.letterheadTagline);
     }
@@ -304,6 +328,9 @@ export const SettingsPage: React.FC = () => {
   const [cin, setCin] = useState((firmDetails as any).cin || '');
   const [iec, setIec] = useState(firmDetails.iec);
   const [customsBrokerLicence, setCustomsBrokerLicence] = useState((firmDetails as any).customsBrokerLicence || '');
+  // D14: DG Shipping MTO registration
+  const [mtoRegistrationNumber, setMtoRegistrationNumber] = useState((firmDetails as any).mtoRegistrationNumber || '');
+  const [mtoExpiryDate, setMtoExpiryDate] = useState((firmDetails as any).mtoExpiryDate || '');
   const [vgmOfficerName, setVgmOfficerName] = useState((firmDetails as any).vgmOfficerName || '');
   const [vgmOfficerDesignation, setVgmOfficerDesignation] = useState((firmDetails as any).vgmOfficerDesignation || '');
   const [wipeConfirmOpen, setWipeConfirmOpen] = useState(false);
@@ -319,9 +346,9 @@ export const SettingsPage: React.FC = () => {
   const [quoteValidityDays, setQuoteValidityDays] = useState<number>(Number((firmDetails as any).quoteValidityDays) || 14);
   const [defaultCreditDays, setDefaultCreditDays] = useState<number>(Number((firmDetails as any).defaultCreditDays) || 0);
   const [imdgAmendment, setImdgAmendment] = useState<string>((firmDetails as any).imdgAmendment || '42-24');
+  // C9: the clause follows the company's own state; a company can edit it. Prefill the derived clause when none is saved.
   const [lawJurisdiction, setLawJurisdiction] = useState<string>(
-    (firmDetails as any).lawJurisdiction ||
-    'The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts in Gujarat, India.'
+    (firmDetails as any).lawJurisdiction || lawJurisdictionClause(firmDetails as any)
   );
   const [firmErrors, setFirmErrors] = useState<Record<string, string>>({});
 
@@ -333,6 +360,8 @@ export const SettingsPage: React.FC = () => {
     setCin((firmDetails as any).cin || '');
     setIec(firmDetails.iec || '');
     setCustomsBrokerLicence((firmDetails as any).customsBrokerLicence || '');
+    setMtoRegistrationNumber((firmDetails as any).mtoRegistrationNumber || '');
+    setMtoExpiryDate((firmDetails as any).mtoExpiryDate || '');
     setVgmOfficerName((firmDetails as any).vgmOfficerName || '');
     setVgmOfficerDesignation((firmDetails as any).vgmOfficerDesignation || '');
     setRegisteredAddress(firmDetails.registeredAddress || '');
@@ -348,11 +377,13 @@ export const SettingsPage: React.FC = () => {
   }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
 
   // Fix 9 (A9): the company's saved branches (synced); the sample branches are shown to the demo company only
-  const savedBranches = (branchOffices || []).map(b => ({ code: b.code || b.id, name: b.name, address: b.address, ops: b.stateName || b.stateCode, gstin: b.gstin || '—', saved: true }));
-  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string; saved?: boolean }> = isNewTenantWorkspace()
+  const savedBranches = (branchOffices || []).map(b => ({ code: b.code || b.id, name: b.name, address: b.address, ops: b.stateName || b.stateCode, gstin: b.gstin || '—', saved: true, id: b.id, active: b.active !== false }));
+  const branches: Array<{ code: string; name: string; role?: string; address?: string; ops?: string; gstin?: string; saved?: boolean; id?: string; active?: boolean }> = isNewTenantWorkspace()
     ? [...((((firmDetails as any).branches as any[]) || [])), ...savedBranches]
     : [...DEMO_BRANCHES(firmDetails), ...savedBranches];
   const [showBranchForm, setShowBranchForm] = useState(false);
+  const [editBranchId, setEditBranchId] = useState<string | null>(null); // B27: edit a saved branch
+  const branchPerm = usePermission();
 
   const filteredLogs = sortAuditNewestFirst(auditLogs).filter(log => {
     const matchesSearch = log.action.toLowerCase().includes(auditSearch.toLowerCase()) ||
@@ -391,20 +422,23 @@ export const SettingsPage: React.FC = () => {
       </div>
 
       {/* Tabs */}
-      <div className="flex items-center gap-2 border-b border-[#1C2D4A] pb-1 overflow-x-auto text-xs">
+      <div className="flex flex-wrap items-center gap-2 border-b border-[#1C2D4A] pb-1 overflow-x-auto text-xs">
         {[
           { id: 'firm', label: 'Firm Identity & Tax' },
           { id: 'branding', label: 'Firm Branding & Letterhead' },
           { id: 'bank', label: 'Bank Accounts & UPI' },
+          { id: 'rates', label: `Exchange Rates (${exchangeRates.length})` },
           { id: 'charges', label: `Charge Master (${chargeMaster.length})` },
+          { id: 'tally', label: 'Tally Ledgers' },
+          { id: 'import', label: 'Import' },
           { id: 'users', label: `Users & Roles (${users.length})` },
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
           { id: 'numbering', label: 'Document Numbering Series' },
           { id: 'integrations', label: 'Integrations & System' },
           { id: 'branches', label: `Branch Management (${branches.length})` },
           { id: 'approvals', label: 'Approval Chains Config' },
-          { id: 'ports', label: 'Ports' },
-          { id: 'subscription', label: isNewTenantWorkspace() ? 'Subscription Plan' : 'Subscription Plan (Growth)' }
+          { id: 'ports', label: 'Ports' }
+          // Fix 10 B24: the Subscription tab is hidden (Aman sets prices outside the app)
         ].map(t => (
           <button
             key={t.id}
@@ -452,6 +486,8 @@ export const SettingsPage: React.FC = () => {
               cin: (cin || '').trim().toUpperCase(),
               iec: (iec || '').trim().toUpperCase(),
               customsBrokerLicence: (customsBrokerLicence || '').trim().toUpperCase(),
+              mtoRegistrationNumber: (mtoRegistrationNumber || '').trim(),
+              mtoExpiryDate: (mtoExpiryDate || '').trim(),
               vgmOfficerName: (vgmOfficerName || '').trim(),
               vgmOfficerDesignation: (vgmOfficerDesignation || '').trim(),
               registeredAddress: (registeredAddress || '').trim(),
@@ -584,6 +620,29 @@ export const SettingsPage: React.FC = () => {
                 onChange={e => setCustomsBrokerLicence(e.target.value.toUpperCase())}
                 placeholder="Printed on EGM Box 13"
                 className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">DG Shipping MTO Registration No. <span className="font-normal text-[#6E6A64]">(printed on every HBL)</span></label>
+              <input
+                type="text"
+                data-mto-number
+                value={mtoRegistrationNumber}
+                onChange={e => setMtoRegistrationNumber(e.target.value.toUpperCase())}
+                placeholder="e.g. MTO/DGS/12345"
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] font-mono uppercase focus:outline-hidden"
+              />
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">MTO Registration Expiry <span className="font-normal text-[#6E6A64]">(blocks final HBL once past)</span></label>
+              <input
+                type="date"
+                data-mto-expiry
+                value={toInputDate(mtoExpiryDate)}
+                onChange={e => setMtoExpiryDate(fromInputDate(e.target.value))}
+                className="w-full bg-[#16263F] border border-[#26395A] focus:border-[#E88B2A] rounded-lg p-2 text-[#F4EFE6] focus:outline-hidden"
               />
             </div>
 
@@ -906,7 +965,7 @@ export const SettingsPage: React.FC = () => {
                     Preview HBL PDF
                   </button>
                 )}
-                {invoices[0] && (
+                {invoices.find(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note') && (
                   <button
                     type="button"
                     onClick={() => {
@@ -914,7 +973,8 @@ export const SettingsPage: React.FC = () => {
                         showToast('error', 'Incomplete Firm Tax Identity', 'Save a valid Legal Name and 15-char GSTIN under Firm Identity before generating GST Tax Invoices.');
                         return;
                       }
-                      setActivePrintDoc({ type: 'INVOICE', data: invoices[0] });
+                      // C3: preview a real tax invoice, never a credit / debit note
+                      setActivePrintDoc({ type: 'INVOICE', data: invoices.find(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note')! });
                     }}
                     className="px-2.5 py-1 rounded bg-slate-900 hover:bg-slate-800 text-white font-semibold text-[10px] flex items-center gap-1"
                   >
@@ -1164,6 +1224,53 @@ export const SettingsPage: React.FC = () => {
                     Remove Signature
                   </button>
                 )}
+
+                {/* D17: authorised signatory name + designation + e-sign note */}
+                <div className="pt-2 mt-1 border-t border-[#26395A] space-y-1.5">
+                  <input
+                    type="text"
+                    data-signatory-name
+                    value={signatoryName}
+                    onChange={e => setSignatoryName(e.target.value)}
+                    placeholder="Authorised signatory name"
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                  <input
+                    type="text"
+                    data-signatory-designation
+                    value={signatoryDesignation}
+                    onChange={e => setSignatoryDesignation(e.target.value)}
+                    placeholder="Designation (e.g. Director)"
+                    className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+                  />
+                  <button
+                    type="button"
+                    {...branchPerm.btn('settings.edit')}
+                    onClick={() => { updateFirmDetails({ signatoryName: signatoryName.trim(), signatoryDesignation: signatoryDesignation.trim() } as any); showToast('success', 'Signatory saved', 'The authorised signatory prints on HBL, DO, invoice, statement and quote.'); }}
+                    className="w-full px-3 py-1.5 rounded bg-emerald-600 text-white font-bold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Save signatory
+                  </button>
+                  <p className="text-[9.5px] text-[#6E6A64]">For legal e-sign, connect a provider later.</p>
+                </div>
+              </div>
+
+              {/* Fix 10 D11: email "From" name + signature used in email drafts */}
+              <div className="rounded-xl bg-[#16263F] border border-[#26395A] p-3 space-y-2 mt-3">
+                <span className="text-[11px] font-bold text-[#F4EFE6] block">Email drafts — "From" name &amp; signature</span>
+                <label className="block text-[10px] text-[#A8A299]">From name
+                  <input data-email-from-name value={emailFromName} onChange={e => setEmailFromName(e.target.value)} placeholder={firmDetails.tradeName || firmDetails.legalName || 'Your company'} className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Signature (shown under "Regards,")
+                  <textarea data-email-signature rows={3} value={emailSignature} onChange={e => setEmailSignature(e.target.value)} placeholder={'Operations Desk\n+91 ...\nwww.yourcompany.com'} className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                </label>
+                <button
+                  data-email-signature-save
+                  onClick={() => { updateFirmDetails({ emailFromName: emailFromName.trim(), emailSignature: emailSignature.trim() } as any); showToast('success', 'Email settings saved', 'Email drafts will use this From name and signature.'); }}
+                  className="w-full px-3 py-1.5 rounded bg-emerald-600 text-white font-bold text-[11px]"
+                >
+                  Save email settings
+                </button>
               </div>
             </div>
           </div>
@@ -1463,6 +1570,23 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Fix 10 D4: GST defaults are DRAFT until a CA confirms them (R-m). Super Admin approves to remove the mark. */}
+          {!(firmDetails as any).gstDefaultsApproved ? (
+            <div data-gst-draft className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px] p-2.5 flex flex-wrap items-center justify-between gap-2">
+              <span>DRAFT — these GST / SAC defaults are starting points. Confirm with your CA. Reference: ocean freight SAC 996521 commonly 5%; agency / local charges usually 18%; multimodal 5% without ITC or 18% with ITC (from 22-Sep-2025).</span>
+              {isSuperAdmin && (
+                <button data-gst-approve onClick={() => updateFirmDetails({ gstDefaultsApproved: true } as any)} className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold shrink-0">Approve GST defaults</button>
+              )}
+            </div>
+          ) : (
+            <div data-gst-approved className="rounded-lg border border-emerald-800 bg-emerald-950/30 text-emerald-300 text-[11px] p-2 flex items-center justify-between gap-2">
+              <span>GST defaults approved by your firm.</span>
+              {isSuperAdmin && (
+                <button onClick={() => updateFirmDetails({ gstDefaultsApproved: false } as any)} className="px-2 py-0.5 rounded border border-emerald-700 text-emerald-300 text-[10px] shrink-0">Revert to DRAFT</button>
+              )}
+            </div>
+          )}
+
           <form
             onSubmit={e => {
               e.preventDefault();
@@ -1496,7 +1620,7 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-1">SAC</label>
-              <input type="text" value={cSac} onChange={e => setCSac(e.target.value)} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
+              <input type="text" value={cSac} onChange={e => setCSac(e.target.value)} placeholder="e.g. 996521" className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 font-mono text-[#F4EFE6]" />
             </div>
             <div>
               <label className="block text-[10px] text-[#A8A299] mb-1">CCY / Rate</label>
@@ -1550,6 +1674,9 @@ export const SettingsPage: React.FC = () => {
                   <th className="p-2.5 text-right">Default Rate</th>
                   <th className="p-2.5 text-right">Domestic GST</th>
                   <th className="p-2.5 text-right">Export LUT GST</th>
+                  <th className="p-2.5">RCM</th>
+                  <th className="p-2.5">ITC</th>
+                  <th className="p-2.5">Treatment</th>
                   <th className="p-2.5">Default basis</th>
                 </tr>
               </thead>
@@ -1581,6 +1708,43 @@ export const SettingsPage: React.FC = () => {
                       >
                         <option value={0}>0% (LUT Exempt)</option>
                         <option value={18}>{cm.gstRate}% (Taxable)</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 10 D4: reverse charge (tax paid by recipient) */}
+                      <select
+                        value={cm.rcm ? 'Y' : 'N'}
+                        data-cm-rcm={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { rcm: e.target.value === 'Y' })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="N">No</option>
+                        <option value="Y">Yes</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 10 D4: input tax credit option */}
+                      <select
+                        value={cm.itc || 'with'}
+                        data-cm-itc={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { itc: e.target.value as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="with">With ITC</option>
+                        <option value="without">Without ITC</option>
+                      </select>
+                    </td>
+                    <td className="p-2.5">
+                      {/* Fix 10 D4: taxable / exempt / zero-rated */}
+                      <select
+                        value={cm.taxTreatment || 'taxable'}
+                        data-cm-treatment={cm.code}
+                        onChange={e => updateChargeMasterItem(cm.id, { taxTreatment: e.target.value as any })}
+                        className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6] font-sans"
+                      >
+                        <option value="taxable">Taxable</option>
+                        <option value="exempt">Exempt</option>
+                        <option value="zero_rated">Zero-rated</option>
                       </select>
                     </td>
                     <td className="p-2.5">
@@ -1765,6 +1929,34 @@ export const SettingsPage: React.FC = () => {
                         {customRoles.map(r => <option key={r.id} value={r.id}>{r.name}</option>)}
                         {u.role.startsWith('custom_') && !customRoles.some(r => r.id === u.role) && <option value={u.role}>{roleDisplayName(u.role, customRoles)}</option>}
                       </select>
+                      {/* Fix 10 A12: a Customer login must be tied to exactly one party; the portal shows only that party's data. */}
+                      {u.role === 'customer' && (
+                        <div className="mt-1.5">
+                          <select
+                            value={(customerPartyLinks || {})[(u.email || '').toLowerCase()] || ''}
+                            disabled={!isSuperAdmin}
+                            onChange={e => {
+                              const key = (u.email || '').toLowerCase();
+                              const pid = e.target.value;
+                              setCustomerPartyLinks(prev => {
+                                const next = { ...prev };
+                                if (pid) next[key] = pid; else delete next[key];
+                                return next;
+                              });
+                            }}
+                            className="bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[10px] text-[#F4EFE6] w-full disabled:opacity-60"
+                            title="Which party this customer sees on the portal"
+                          >
+                            <option value="">— Link a party (required) —</option>
+                            {(parties || []).filter((p: any) => !p.deleted_at && String(p.name || '').trim()).map((p: any) => (
+                              <option key={p.id} value={p.id}>{p.name}</option>
+                            ))}
+                          </select>
+                          {!((customerPartyLinks || {})[(u.email || '').toLowerCase()]) && (
+                            <div className="text-[9px] text-amber-400 mt-0.5">No party linked — this login sees nothing on the portal.</div>
+                          )}
+                        </div>
+                      )}
                     </td>
                     <td className="p-2.5 text-[#A8A299]">
                       {isSuperAdmin ? (
@@ -2149,6 +2341,40 @@ export const SettingsPage: React.FC = () => {
             Third-Party Port, Customs & Accounting Gateway Connectors
           </span>
 
+          {/* Fix 10 D9: GST e-invoice (IRP) settings — ready to switch on, no API key stored (R-f) */}
+          <div data-einvoice-settings className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h4 className="font-bold text-sm text-[#F4EFE6]">GST e-invoice (IRP / IRN)</h4>
+                <p className="text-[11px] text-[#A8A299]">Turn on to show IRN / Ack / QR fields on invoices and download the IRP (INV-01) JSON. The app never files it — upload on the IRP portal and paste the IRN back.</p>
+              </div>
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap bg-slate-800 text-slate-300 border-slate-600" data-einvoice-status>Not connected</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="flex items-center gap-2 text-[11px] text-[#F4EFE6]">
+                <input type="checkbox" data-einvoice-enabled checked={Boolean((firmDetails as any).eInvoiceEnabled)} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ eInvoiceEnabled: e.target.checked } as any)} />
+                Enable e-invoice for this company
+              </label>
+              <label className="block text-[10px] text-[#A8A299]">GSP / provider name (optional)
+                <input type="text" data-einvoice-gsp value={(firmDetails as any).eInvoiceGspName || ''} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ eInvoiceGspName: e.target.value } as any)} placeholder="e.g. ClearTax / Masters India" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
+              </label>
+            </div>
+          </div>
+
+          {/* Fix 10 D6: live tracking — ready to switch on, never calls an API in this build (R-f) */}
+          <div data-tracking-settings className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h4 className="font-bold text-sm text-[#F4EFE6]">Live tracking (vessel &amp; container)</h4>
+                <p className="text-[11px] text-[#A8A299]">Name a provider here for later. Until one is connected, the job map shows the lane and the last position you type on the job — never a position from an API.</p>
+              </div>
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap bg-slate-800 text-slate-300 border-slate-600" data-tracking-status>Not connected</span>
+            </div>
+            <label className="block text-[10px] text-[#A8A299]">Provider name (optional)
+              <input type="text" data-tracking-provider value={(firmDetails as any).trackingProviderName || ''} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ trackingProviderName: e.target.value } as any)} placeholder="e.g. project44 / Marine Traffic / GoComet" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
+            </label>
+          </div>
+
           <div className="space-y-2">
             {buildIntegrationRows((firmDetails as any)?.integrationCredentials, getPrimaryBankAccount(firmDetails)?.upiId).map(conn => (
               <div key={conn.key} data-integration={conn.key} className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg flex items-center justify-between gap-3">
@@ -2218,55 +2444,12 @@ export const SettingsPage: React.FC = () => {
         </div>
       )}
 
-      {/* TAB 5: SUBSCRIPTION */}
-      {activeTab === 'subscription' && (
-        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
-          <div className="flex items-center justify-between pb-2 border-b border-[#1C2D4A]">
-            <div>
-              <span className="font-bold text-sm text-[#F4EFE6]">Current Plan: {isNewTenantWorkspace() ? 'No plan set' : 'MAPS Growth Plan'}</span>
-              <p className="text-[11px] text-[#A8A299]">{isNewTenantWorkspace() ? 'No subscription has been set for this company yet' : 'Active subscription billed monthly'}</p>
-            </div>
-            <span className="text-xl font-bold font-mono text-[#E88B2A]">{isNewTenantWorkspace() ? '—' : '₹25,000 / month'}</span>
-          </div>
+      {/* Fix 10 D1: TAB — EXCHANGE RATES */}
+      {activeTab === 'rates' && <ExchangeRatesPanel />}
+      {activeTab === 'tally' && <TallyLedgerPanel />}
+      {activeTab === 'import' && <ImportPanel />}
 
-          <div className="grid grid-cols-1 sm:grid-cols-4 gap-3 pt-2">
-            {[
-              { title: 'Starter Plan', price: '₹5,000/mo', sub: '1-3 Users • 50 Shipments', active: false },
-              { title: 'Growth Plan', price: '₹25,000/mo', sub: '5-10 Users • 200 Shipments', active: !isNewTenantWorkspace(), tag: 'MOST POPULAR' },
-              { title: 'Pro Plan', price: '₹40,000/mo', sub: '10-30 Users • Unlimited Jobs', active: false },
-              { title: 'Enterprise', price: 'Custom', sub: '30+ Users • Dedicated Support', active: false }
-            ].map((p, i) => (
-              <div
-                key={i}
-                className={`p-3.5 rounded-xl border flex flex-col justify-between ${
-                  p.active ? 'bg-[#16263F] border-[#E88B2A] ring-2 ring-[#E88B2A]/20' : 'bg-[#16263F]/50 border-[#26395A]'
-                }`}
-              >
-                <div>
-                  {p.tag && <span className="px-1.5 py-0.2 rounded bg-[#E88B2A] text-[#0A1628] font-bold text-[9px] mb-1 inline-block">{p.tag}</span>}
-                  <h4 className="font-bold text-sm text-[#F4EFE6]">{p.title}</h4>
-                  <p className="font-mono font-bold text-base text-[#E88B2A] mt-1">{p.price}</p>
-                  <p className="text-[10px] text-[#A8A299] mt-1">{p.sub}</p>
-                </div>
-                <div className="pt-3 border-t border-[#1C2D4A] mt-3">
-                  {p.active ? (
-                    <span className="text-emerald-400 font-bold flex items-center gap-1 text-[11px]">
-                      <Check className="w-3.5 h-3.5" /> Current Plan
-                    </span>
-                  ) : (
-                    <button
-                      onClick={() => showToast('info', 'Plan Upgrade', 'Contact MAPS sales desk for immediate upgrade')}
-                      className="w-full py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-[#F4EFE6] text-xs font-semibold"
-                    >
-                      Upgrade
-                    </button>
-                  )}
-                </div>
-              </div>
-            ))}
-          </div>
-        </div>
-      )}
+      {/* Fix 10 B24: the Subscription tab was removed (Aman sets prices outside the app) */}
 
       {/* TAB: BRANCH MANAGEMENT */}
       {activeTab === 'branches' && (
@@ -2290,19 +2473,33 @@ export const SettingsPage: React.FC = () => {
               <p className="text-[11px] text-[#6E6A64] italic col-span-full">No branch offices added yet.</p>
             )}
             {branches.map(b => (
-              <div key={b.code} className="p-3.5 bg-[#16263F] border border-[#26395A] rounded-xl space-y-2">
+              <div key={b.code} className={`p-3.5 bg-[#16263F] border rounded-xl space-y-2 ${b.saved && b.active === false ? 'border-[#3A3A3A] opacity-60' : 'border-[#26395A]'}`} data-branch-card data-branch-active={b.saved ? String(b.active !== false) : 'true'}>
                 <div className="flex items-center justify-between">
                   <span className="font-mono font-bold text-[#E88B2A] text-xs">{b.code}</span>
-                  <span className="text-[9px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold uppercase">
-                    Active
-                  </span>
+                  {b.saved && b.active === false ? (
+                    <span className="text-[9px] px-2 py-0.5 rounded bg-zinc-800 text-zinc-400 border border-zinc-600 font-bold uppercase">Inactive</span>
+                  ) : (
+                    <span className="text-[9px] px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 border border-emerald-800 font-bold uppercase">Active</span>
+                  )}
                 </div>
-                <h4 className="font-bold text-sm text-[#F4EFE6]">{b.name}</h4>
-                <p className="text-[11px] text-zinc-300">{b.address}</p>
-                <div className="pt-2 border-t border-[#1C2D4A] flex justify-between text-[10px] text-[#A8A299]">
-                  <span>{b.saved ? 'State' : 'Lead'}: <strong className="text-[#F4EFE6]">{b.ops || '—'}</strong></span>
-                  <span className="font-mono">GSTIN: {b.gstin}</span>
-                </div>
+                {b.saved && editBranchId === b.id ? (
+                  <BranchForm edit={branchOffices.find(o => o.id === b.id)} onDone={() => setEditBranchId(null)} />
+                ) : (
+                  <>
+                    <h4 className="font-bold text-sm text-[#F4EFE6]">{b.name}</h4>
+                    <p className="text-[11px] text-zinc-300">{b.address}</p>
+                    <div className="pt-2 border-t border-[#1C2D4A] flex justify-between text-[10px] text-[#A8A299]">
+                      <span>{b.saved ? 'State' : 'Lead'}: <strong className="text-[#F4EFE6]">{b.ops || '—'}</strong></span>
+                      <span className="font-mono">GSTIN: {b.gstin}</span>
+                    </div>
+                    {b.saved && b.id && (
+                      <div className="pt-2 flex gap-2">
+                        <button type="button" {...branchPerm.btn('settings.edit')} onClick={() => setEditBranchId(b.id!)} className="px-2.5 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[#E88B2A] font-semibold text-[10px] disabled:opacity-40 disabled:cursor-not-allowed">Edit</button>
+                        <button type="button" {...branchPerm.btn('settings.edit')} onClick={() => setBranchOfficeActive(b.id!, b.active === false)} className="px-2.5 py-1 rounded bg-[#0F1D33] border border-[#26395A] text-[#A8A299] font-semibold text-[10px] disabled:opacity-40 disabled:cursor-not-allowed">{b.active === false ? 'Reactivate' : 'Deactivate'}</button>
+                      </div>
+                    )}
+                  </>
+                )}
               </div>
             ))}
           </div>
@@ -2319,12 +2516,7 @@ export const SettingsPage: React.FC = () => {
               <span className="font-bold text-sm text-[#F4EFE6]">Approval Chains</span>
               <p className="text-[11px] text-[#A8A299]">Policy gates for high-risk operations. Each rule shows where it is checked.</p>
             </div>
-            <button
-              onClick={() => showToast('info', 'Nothing to save', 'These rules are built in for now. Editing them is not available yet.')}
-              className="px-3 py-1.5 rounded-lg bg-[#E88B2A] text-[#0A1628] font-bold text-xs"
-            >
-              Save Approval Policy
-            </button>
+            {/* Fix 10 B24: the "Save Approval Policy" button was removed — it saved nothing. */}
           </div>
 
           <div className="space-y-3">

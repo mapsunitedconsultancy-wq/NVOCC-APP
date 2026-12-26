@@ -4,6 +4,7 @@ import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
+import { formatSystemTimestamp } from '../../utils/systemClock';
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
@@ -336,7 +337,7 @@ export const ShippingInstructionsPage: React.FC = () => {
       channel: newChannel,
       senderName: newSenderName.trim(),
       senderContact: newSenderContact || '',
-      receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
+      receivedAt: formatSystemTimestamp(), // C5: SI inbox shows date and time, not time only
       matchedShipmentId: newShipmentId || undefined,
       ...(newAttachedFile ? { attachedFile: newAttachedFile, attachedDocName: newAttachedFile.fileName } : {}),
     };
@@ -389,7 +390,7 @@ export const ShippingInstructionsPage: React.FC = () => {
             </span>
             <div>
               <h1 className="text-xl font-display font-black text-[#F4EFE6] tracking-tight">
-                Shipping Instructions (SI) Inbox &amp; AI Parser
+                Shipping Instructions (SI) Inbox &amp; Text Parser
               </h1>
               <p className="text-xs text-[#A8A299]">
                 Multi-Channel SI Intake (WhatsApp &bull; Customer Portal &bull; Email) &bull; Field Extraction from the Original Text &bull; 1-Click HBL Draft

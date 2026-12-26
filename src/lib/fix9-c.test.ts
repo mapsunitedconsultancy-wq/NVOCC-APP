@@ -1122,10 +1122,11 @@ test("C18: the Shipping Line filter lists the company's carriers (Party Master C
     { type: 'Shipper', name: 'Tapi Chem Industries Pvt Ltd' },
   ];
   const rows: any[] = [{ carrierName: 'Maersk Line' }, { carrierName: 'maersk  line' }, { carrierName: '' }, { carrierName: 'Mediterranean Shipping Company' }];
-  assert.deepEqual(carrierFilterOptions(parties, rows), ['Maersk Line', 'Mediterranean Shipping Company']);
+  // Fix 10 B19: carrier aliases collapse to one canonical name in the filter ("Maersk Line" -> "Maersk", MSC variants -> "MSC").
+  assert.deepEqual(carrierFilterOptions(parties, rows), ['Maersk', 'MSC']);
   assert.deepEqual(carrierFilterOptions([], []), []);
   assert.equal(matchesCarrier('Maersk Line', 'MAERSK LINE'), true);
-  assert.equal(matchesCarrier('MSC', 'MSC Mediterranean'), false);
+  assert.equal(matchesCarrier('MSC', 'MSC Mediterranean'), true);
   assert.equal(matchesCarrier('ALL', 'anything'), true);
   const page = read('../pages/container-control/ContainerControlPage.tsx');
   assert.doesNotMatch(page, /<option value="Hapag">Hapag-Lloyd<\/option>/);

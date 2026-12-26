@@ -2,7 +2,7 @@ import React from 'react';
 import { useApp } from '../../context/AppContext';
 import { Activity, ArrowRight } from 'lucide-react';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
-import { getVoyageDateFlags, validateCutoffsBeforeEtd } from '../../lib/time';
+import { isBehindVoyageJob, validateCutoffsBeforeEtd } from '../../lib/time';
 import { computeDnD } from '../../lib/ddTariffs';
 import { formatINR } from '../../utils/formatters';
 
@@ -12,7 +12,8 @@ export const IntelligencePage: React.FC = () => {
   const { setActiveView, setViewParam, shipments, sailings, invoices, vendorBills, firmDetails } = useApp();
 
   const { activeShipments, activeShipmentsCount, activeContainersCount } = getActiveTelemetry(shipments);
-  const behindVoyage = activeShipments.filter(s => getVoyageDateFlags(s, sailings).behindVoyage);
+  // B14: same predicate as the Dashboard so both show one count of "pre-sail on a departed voyage".
+  const behindVoyage = activeShipments.filter(s => isBehindVoyageJob(s, sailings));
   const overdueInvoices = getOverdueInvoices(invoices);
   const overdueAmount = overdueInvoices.reduce((s, i) => s + i.balanceDue, 0);
   const cutoffConflicts = activeShipments.filter(

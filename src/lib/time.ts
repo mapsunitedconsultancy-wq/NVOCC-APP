@@ -329,6 +329,19 @@ export function getVoyageDateFlags(
   return { behindVoyage, etdPassed, etaPassed, arrivalNotUpdated: etaPassed && !arrived };
 }
 
+/**
+ * B14: ONE predicate for "pre-sail on a departed voyage", so the Dashboard and the Intelligence desk show the same
+ * count (was 9 vs 11). "Pre-sail on a departed voyage" is an export concept — imports are never flagged here —
+ * and otherwise follows getVoyageDateFlags().behindVoyage. Pass already-active jobs (isActiveShipment).
+ */
+export function isBehindVoyageJob(
+  shipment: { status: string; jobType?: string; atd?: string; etd?: string; vesselName?: string; voyageNumber?: string; events?: Array<{ title: string; description?: string }> },
+  sailings: Array<{ vesselName?: string; voyageNo?: string; atd?: string; etd?: string; status?: string }> = []
+): boolean {
+  if (String(shipment.jobType || '').toLowerCase() === 'import') return false;
+  return getVoyageDateFlags(shipment as any, sailings).behindVoyage;
+}
+
 export {
   getSystemDate,
   getSystemDateISO,

@@ -59,16 +59,24 @@ const dFull = (iso: string) => { const d = parseIso(iso); return d ? `${dShort(i
 export const periodText = (fromIso: string, toIso: string) =>
   fromIso.slice(0, 4) === toIso.slice(0, 4) ? `${dShort(fromIso)} to ${dFull(toIso)}` : `${dFull(fromIso)} to ${dFull(toIso)}`;
 
-/** Invoices that bill D&D for this box (cancelled ones excluded: their days are free again). */
-export function ddInvoicesFor(invoices: Rec[], containerNumber: string): Rec[] {
+/**
+ * Invoices that bill D&D for this box (cancelled ones excluded: their days are free again).
+ * B8: a container number is reused across jobs, so when a shipmentId is given we match on BOTH the box and the
+ * job — billing the same box on a new job must not read as "already billed" from an earlier job.
+ */
+export function ddInvoicesFor(invoices: Rec[], containerNumber: string, shipmentId?: string): Rec[] {
   const box = normBox(containerNumber);
   if (!box) return [];
-  return (invoices || []).filter(i => i && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note' && normBox(i.ddContainerNumber) === box && i.ddTo);
+  const sid = shipmentId ? String(shipmentId) : '';
+  return (invoices || []).filter(i =>
+    i && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note' && normBox(i.ddContainerNumber) === box && i.ddTo &&
+    (!sid || String(i.shipmentId || '') === sid)
+  );
 }
 
 /** The last day already billed for this box (ISO), '' when nothing is billed. */
-export function ddBilledUpTo(invoices: Rec[], containerNumber: string): string {
-  return ddInvoicesFor(invoices, containerNumber).map(i => String(i.ddTo).slice(0, 10)).sort().pop() || '';
+export function ddBilledUpTo(invoices: Rec[], containerNumber: string, shipmentId?: string): string {
+  return ddInvoicesFor(invoices, containerNumber, shipmentId).map(i => String(i.ddTo).slice(0, 10)).sort().pop() || '';
 }
 
 /** The clocks a box can be billed for, from the same computeDnD the screens use. */

@@ -1,7 +1,10 @@
 import React, { useState } from 'react';
 import { doDeliveredBeforeArrival } from '../../lib/doForm';
+import { can, rolesAllowedText } from '../../utils/rbac';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useApp } from '../../context/AppContext';
 import { DeliveryOrderItem } from '../../types';
+import { buildPortPortalCsv, DPD_NOTE } from '../../lib/portPortalExport';
 import {
   FileCheck,
   Plus,
@@ -27,8 +30,10 @@ import {
   Unlock,
   X,
   ArrowLeft,
-  Eye
+  Eye,
+  Mail
 } from 'lucide-react';
+import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR } from '../../utils/formatters';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
@@ -39,12 +44,14 @@ interface DeliveryOrderPageProps {
 }
 
 export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewDo }) => {
-  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers } = useApp();
+  const { deliveryOrders, updateDeliveryOrder, setActivePrintDoc, showToast, addAuditLog, currentUser, users, firmDetails, viewParam, setViewParam, setActiveView, approvalRequests, createApprovalRequest, shipments, managedContainers } = useApp();
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
   const [selectedDoForWa, setSelectedDoForWa] = useState<DeliveryOrderItem | null>(null);
+  const [emailDo, setEmailDo] = useState<DeliveryOrderItem | null>(null);
   const [blockedDoModal, setBlockedDoModalState] = useState<DeliveryOrderItem | null>(null);
+  const [deliverConfirmId, setDeliverConfirmId] = useState<string | null>(null); // C13: confirm Delivered-before-arrival
   // Fix 9 E17: the Finance / Super Admin waiver needs a typed reason, saved in the audit row
   const [waiverReason, setWaiverReason] = useState('');
   const setBlockedDoModal = (d: DeliveryOrderItem | null) => { setBlockedDoModalState(d); setWaiverReason(''); };
@@ -114,8 +121,10 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   };
 
   const handleManagerOverride = (doItem: DeliveryOrderItem) => {
-    // DO Release Waiver: Finance or Super Admin (Settings > Approval Chains)
-    const isApprover = currentUser.role === 'super_admin' || currentUser.role === 'finance';
+    // B7: DO Release Waiver is a Finance decision; Super Admin may step in only when there is no active Finance user.
+    const hasActiveFinanceUser = (users || []).some(u => u.role === 'finance' && u.status === 'active');
+    const doApproverCtx = { approverRole: 'finance', hasActiveFinanceUser };
+    const isApprover = can(currentUser, 'approval.decide', doApproverCtx);
     const approvedReq = approvalRequests.some(
       r => r.entityType === 'DO_RELEASE_UNPAID' && (r.entityId === doItem.doNumber || r.entityId === doItem.id) && r.status === 'Approved'
     );
@@ -136,7 +145,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           reason: waiverReason.trim() || `Requested DO override for ${doItem.blNumber} with unpaid charges.`,
         });
       }
-      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until Finance or Super Admin approves.`);
+      showToast('error', 'Approval Required (DO Unpaid)', `DO ${doItem.doNumber} release blocked until ${rolesAllowedText('approval.decide', doApproverCtx)} approves.`);
       return;
     }
     const reason = waiverReason.trim();
@@ -175,17 +184,20 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     showToast('success', 'DO Validity Extended', `Extended validity by 7 days to ${formatDateStandard(extendedDate)}.`);
   };
 
-  const handleMarkDelivered = (doId: string) => {
-    const doRec = deliveryOrders.find(d => d.id === doId);
-    const ok = updateDeliveryOrder(doId, {
-      status: 'Delivered'
-    });
+  const doMarkDelivered = (doId: string) => {
+    const ok = updateDeliveryOrder(doId, { status: 'Delivered' });
     if (!ok) return;
     showToast('success', 'Cargo Delivered', 'The job is now marked Delivered.');
-    // Fix 9 E7: warn (not block) when the job has no real arrival / discharge date yet
+  };
+
+  const handleMarkDelivered = (doId: string) => {
+    const doRec = deliveryOrders.find(d => d.id === doId);
+    // C13: a DO marked Delivered before the vessel's actual arrival asks the user to confirm first (never blocks).
     if (doDeliveredBeforeArrival(doRec, shipments as any[], managedContainers as any[])) {
-      showToast('warning', 'No arrival date yet', `${doRec?.doNumber || 'This DO'} is marked Delivered, but the job has no actual arrival / discharge date. Enter the arrival date on the job.`);
+      setDeliverConfirmId(doId);
+      return;
     }
+    doMarkDelivered(doId);
   };
 
   const exportRegisterCsv = () => {
@@ -201,6 +213,19 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
     a.download = `Delivery_Orders_Register_${getSystemDateISO()}.csv`;
     a.click();
     showToast('success', 'DO Register Exported', 'Delivery orders register exported as CSV.');
+  };
+
+  // D15: port / e-DO export — a CSV for the port community / EXIM portal (one row per container). No API (R-f).
+  const exportPortPortal = (dos: DeliveryOrderItem[], label: string) => {
+    if (!dos || dos.length === 0) { showToast('error', 'Nothing to export', 'No delivery orders match this view.'); return; }
+    const blob = new Blob([buildPortPortalCsv(dos)], { type: 'text/csv' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Port_Portal_${label.replace(/[^A-Za-z0-9_-]/g, '_')}_${getSystemDateISO()}.csv`;
+    a.click();
+    addAuditLog('Exported for port portal', 'Delivery Orders', label, `${currentUser.name} exported ${dos.length} delivery order(s) for the port portal.`);
+    showToast('success', 'Port Portal File Ready', `${dos.length} delivery order(s) exported. Upload it on the port community / EXIM portal.`);
   };
 
   if (viewParam && !viewParam.startsWith('filter:')) {
@@ -290,6 +315,23 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
               WhatsApp
             </button>
             <button
+              data-email-do
+              onClick={() => setEmailDo(detailDo)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              Email
+            </button>
+            <button
+              onClick={() => exportPortPortal([detailDo], detailDo.doNumber)}
+              data-do-port-export
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+              title="Download a CSV to upload to the port community / EXIM portal"
+            >
+              <Download className="w-3.5 h-3.5" />
+              Export for port portal
+            </button>
+            <button
               onClick={() => handleOpenDoDocument(detailDo)}
               className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg font-bold shadow-md ${
                 detailDo.status === 'Pending Charges' || !detailDo.paymentCleared
@@ -301,6 +343,35 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
               View &amp; Download DO PDF
             </button>
           </div>
+        </div>
+
+        {/* D15: Direct Port Delivery flag + 48-hour note */}
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3 flex flex-wrap items-center justify-between gap-2" data-do-dpd>
+          <div className="flex items-center gap-2">
+            <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A]">Direct Port Delivery (DPD)</span>
+            <span className={`px-2 py-0.5 rounded text-[10px] font-bold border ${detailDo.directPortDelivery ? 'bg-emerald-950 text-emerald-300 border-emerald-800' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'}`}>
+              {detailDo.directPortDelivery ? 'YES' : 'NO'}
+            </span>
+            {detailDo.directPortDelivery && <span className="text-[10px] text-[#A8A299]">{DPD_NOTE}</span>}
+          </div>
+          {(() => {
+            const canEditDpd = currentUser.role === 'super_admin' || currentUser.role === 'operations';
+            return (
+              <button
+                type="button"
+                disabled={!canEditDpd}
+                title={canEditDpd ? 'Toggle Direct Port Delivery' : 'Only Operations or Super Admin can change this'}
+                onClick={() => {
+                  const next = !detailDo.directPortDelivery;
+                  updateDeliveryOrder(detailDo.id, { directPortDelivery: next });
+                  addAuditLog('Set Direct Port Delivery', 'Delivery Orders', detailDo.doNumber, `${currentUser.name} set DPD = ${next ? 'YES' : 'NO'} on ${detailDo.doNumber}.`);
+                }}
+                className="px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] font-semibold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                {detailDo.directPortDelivery ? 'Turn off DPD' : 'Mark as DPD'}
+              </button>
+            );
+          })()}
         </div>
 
         <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
@@ -462,6 +533,17 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           >
             <Download className="w-3.5 h-3.5 text-[#A8A299]" />
             <span>Export Register</span>
+          </button>
+
+          {/* D15: export the current (optionally vessel-filtered) import list for the port community / EXIM portal */}
+          <button
+            onClick={() => exportPortPortal(filteredOrders, 'list')}
+            data-do-port-export-list
+            className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-[#16263F] hover:bg-[#1D3251] text-xs font-semibold text-sky-300 border border-[#26395A] transition-colors"
+            title="Download a CSV of this list to upload to the port community / EXIM portal"
+          >
+            <Download className="w-3.5 h-3.5 text-sky-300" />
+            <span>Export for port portal</span>
           </button>
 
           <button
@@ -769,6 +851,18 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
         />
       )}
 
+      {/* Fix 10 D11: Email draft for a Delivery Order */}
+      {emailDo && (
+        <EmailDraftModal
+          isOpen={true}
+          onClose={() => setEmailDo(null)}
+          kind="do"
+          shipmentId={emailDo.shipmentId}
+          context={{ docNumber: emailDo.doNumber, partyName: emailDo.consigneeName, containerText: emailDo.containers.map(c => c.containerNumber).join(', ') }}
+          onDownloadPdf={() => setActivePrintDoc({ type: 'DO', data: emailDo })}
+        />
+      )}
+
       {/* Hard Security Gate Blocked Modal (A-02) */}
       {blockedDoModal && (
         <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-sm flex items-center justify-center p-4">
@@ -842,6 +936,18 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           </div>
         </div>
       )}
+
+      {/* C13: confirm before marking a DO Delivered when the job has no actual arrival / discharge date yet */}
+      <ConfirmDialog
+        open={!!deliverConfirmId}
+        tone="primary"
+        title="Mark Delivered before arrival?"
+        message={`${deliveryOrders.find(d => d.id === deliverConfirmId)?.doNumber || 'This DO'} has no actual arrival / discharge date on the job yet. Mark the cargo Delivered anyway? You can still enter the real arrival date on the job afterwards.`}
+        confirmLabel="Yes, mark Delivered"
+        cancelLabel="Not yet"
+        onCancel={() => setDeliverConfirmId(null)}
+        onConfirm={() => { const id = deliverConfirmId; setDeliverConfirmId(null); if (id) doMarkDelivered(id); }}
+      />
     </div>
   );
 };

@@ -190,6 +190,13 @@ export const BUILTIN_LANE_TEMPLATES: LaneChargeTemplate[] = [
 
 export const TERMS_TEMPLATES: Array<{ label: string; paymentTerms: string; body: string }> = [
   {
+    // B5: the DEFAULT for a new quote is plain and carries no invented credit term or figure. The user edits the terms
+    // on the quote, or picks one of the specific templates below.
+    label: 'Plain · 14-day validity',
+    paymentTerms: 'As agreed',
+    body: '1. Quote valid for 14 days from the issue date, subject to space and equipment availability.\n2. Detention / demurrage beyond the free time stated on this quotation is charged at actuals.\n3. Rates are subject to carrier GRI / PSS and applicable statutory levies.\n4. This is a quotation, not a confirmed booking.',
+  },
+  {
     label: 'Standard · 14-day validity · 15 days credit',
     paymentTerms: '15 Days Credit from B/L Date',
     body: '1. Quote valid for 14 days from Issue Date; subject to equipment availability and carrier GRI.\n2. Standard Credit: 15 Days from Bill of Lading sailing date.\n3. Detention / demurrage beyond the free time stated on this quotation is charged at actuals.\n4. Marine Insurance excluded unless explicitly contracted in writing.\n5. Late payment beyond the credit term may attract interest as agreed in writing; cancellation after gate-in billed at actuals.',
@@ -197,7 +204,7 @@ export const TERMS_TEMPLATES: Array<{ label: string; paymentTerms: string; body:
   {
     label: 'LC-backed Shipment · Bank Presentation',
     paymentTerms: '100% Against Confirmed Irrevocable L/C',
-    body: '1. Freight & Origin Charges payable strictly prior to HBL release or against confirmed L/C negotiation.\n2. Switch/B/L amendment charges USD 75 per revision post SI cutoff.\n3. Free time at POD as stated on this quotation, subject to L/C issuing bank endorsement.\n4. Quote subject to space protection and seasonal PSS.',
+    body: '1. Freight & Origin Charges payable strictly prior to HBL release or against confirmed L/C negotiation.\n2. Switch / B/L amendment charges at actuals post SI cutoff.\n3. Free time at POD as stated on this quotation, subject to L/C issuing bank endorsement.\n4. Quote subject to space protection and seasonal PSS.',
   },
   {
     label: 'Advance 100% · Cash Against B/L Release',
@@ -216,15 +223,18 @@ export function computeChargeFinancials(
   marginINR: number;
   marginPct: number;
   offeredRateUSD: number;
+  buyMissing: boolean;
 } {
   const currencyTotals: Record<QuotationCurrency, number> = { INR: 0, USD: 0, EUR: 0, AED: 0 };
   let sellTotalINR = 0;
   let buyTotalINR = 0;
+  let anyBuyTyped = false;
 
   for (const line of chargeLines) {
     const qty = Number(line.qty) || 0;
     const sellAmt = qty * (Number(line.rate) || 0);
     const buyAmt = qty * (Number(line.buyRate) || 0);
+    if (Number(line.buyRate) > 0) anyBuyTyped = true;
     const fx = fxRates[line.currency] || 1;
     currencyTotals[line.currency] = (currencyTotals[line.currency] || 0) + sellAmt;
     sellTotalINR += sellAmt * fx;
@@ -236,60 +246,57 @@ export function computeChargeFinancials(
   const buyINR = Math.round(buyTotalINR);
   const marginINR = sellINR - buyINR;
   const marginPct = sellINR > 0 ? Math.round((marginINR / sellINR) * 1000) / 10 : 0;
-  const offeredRateUSD = Math.round(sellINR / usdFx);
+  const offeredRateUSD = usdFx > 0 ? Math.round(sellINR / usdFx) : 0;
+  // B5: a margin with no buy rate typed is meaningless — flag it instead of showing a 100% margin.
+  const buyMissing = sellINR > 0 && !anyBuyTyped;
 
-  return { currencyTotals, sellTotalINR: sellINR, buyTotalINR: buyINR, marginINR, marginPct, offeredRateUSD };
+  return { currencyTotals, sellTotalINR: sellINR, buyTotalINR: buyINR, marginINR, marginPct, offeredRateUSD, buyMissing };
 }
 
 export function hydrateQuoteChargeLines(quote: SalesQuotation): QuotationChargeLine[] {
-  if (quote.chargeLines && quote.chargeLines.length > 0) {
+  // B5: when the quote carries a charge-line array (even an empty one, a quote the user left with no lines) it is
+  // honoured exactly — the reconstruction below runs only for legacy quotes that never stored a line array.
+  if (Array.isArray(quote.chargeLines)) {
     return quote.chargeLines.map(l => ({
       ...l,
       amount: Math.round((Number(l.qty) || 0) * (Number(l.rate) || 0) * 100) / 100,
     }));
   }
+  // B5 / R-c: a quote that was saved with no charge lines keeps none — we never invent a freight buy margin
+  // (0.85×), a THC guess or a Rs 4,500 documentation fee. Only the rates the user actually typed are rebuilt,
+  // with the buy rate left at 0 (so the margin reads "Buy rate missing" rather than a fabricated figure).
   const qty = Math.max(1, quote.containerCount || 1);
-  // Q1: offeredRateUSD is strictly the per-container sell freight rate (never divide by qty)
-  const baseFreightPerBox = Math.max(100, Math.round(quote.offeredRateUSD || 1800));
-  const originINR = quote.originChargesINR || 18500;
-  const lines: QuotationChargeLine[] = [
-    {
+  const lines: QuotationChargeLine[] = [];
+  const freightPerBox = Math.round(Number(quote.offeredRateUSD) || 0);
+  if (freightPerBox > 0) {
+    lines.push({
       id: `${quote.id}-oft`,
       code: 'OFT',
       description: `Ocean Freight (${quote.containerType || "40'HC"})`,
       basis: 'Per Container',
       qty,
       currency: 'USD',
-      buyRate: Math.round(baseFreightPerBox * 0.85),
-      rate: baseFreightPerBox,
-      amount: qty * baseFreightPerBox,
+      buyRate: 0,
+      rate: freightPerBox,
+      amount: qty * freightPerBox,
       paymentTerm: 'Prepaid',
-    },
-    {
+    });
+  }
+  const originINR = Math.round(Number(quote.originChargesINR) || 0);
+  if (originINR > 0) {
+    lines.push({
       id: `${quote.id}-thco`,
       code: 'THC-O',
       description: 'Origin Terminal Handling & Port Charges',
       basis: 'Per Container',
       qty,
       currency: 'INR',
-      buyRate: Math.round((originINR / qty) * 0.82),
+      buyRate: 0,
       rate: Math.round(originINR / qty),
       amount: originINR,
       paymentTerm: 'Prepaid',
-    },
-    {
-      id: `${quote.id}-doc`,
-      code: 'DOC',
-      description: 'Documentation & B/L Issuance Fee',
-      basis: 'Per BL',
-      qty: 1,
-      currency: 'INR',
-      buyRate: 1200,
-      rate: 4500,
-      amount: 4500,
-      paymentTerm: 'Prepaid',
-    },
-  ];
+    });
+  }
   return lines;
 }
 
@@ -305,6 +312,7 @@ export function getCanonicalQuoteTotals(quote: SalesQuotation): {
   perContainerUsd: number;
   marginINR: number;
   marginPct: number;
+  buyMissing: boolean;
 } {
   const chargeLines = hydrateQuoteChargeLines(quote);
   const financials = computeChargeFinancials(chargeLines, quote.fxRates || DEFAULT_FX_RATES);
@@ -321,6 +329,7 @@ export function getCanonicalQuoteTotals(quote: SalesQuotation): {
     perContainerUsd: Math.round(totalUsdDisplay / qty),
     marginINR: financials.marginINR,
     marginPct: financials.marginPct,
+    buyMissing: financials.buyMissing,
   };
 }
 

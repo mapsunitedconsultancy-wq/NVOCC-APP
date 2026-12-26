@@ -4,6 +4,7 @@
  */
 import { Invoice, Shipment, VendorBill } from '../types';
 import { normalizeCreditNotes } from './creditNotes';
+import { jobSlotCostInr } from './slotPurchases';
 
 export const DEFAULT_SYSTEM_ROE = 84.25;
 
@@ -412,6 +413,26 @@ export function computeJobPnl(
       costSource: hasBillForHead ? 'Actual' : 'Estimate',
     };
   });
+
+  // D19: slot / co-loading purchases recorded on the job are a real (actual) cost — add them as their own head.
+  const slotCostINR = jobSlotCostInr(job as any, roe);
+  if (slotCostINR > 0) {
+    heads.push({
+      head: 'Slot Purchase',
+      plannedSellINR: 0,
+      actualSellINR: 0,
+      effectiveSellINR: 0,
+      sellSource: 'Estimate',
+      plannedCostINR: slotCostINR,
+      actualCostINR: slotCostINR,
+      effectiveCostINR: slotCostINR,
+      costSource: 'Actual',
+    });
+    totalPlannedCost += slotCostINR;
+    totalActualBilledCost += slotCostINR;
+    totalEffectiveCost += slotCostINR;
+    actualHeadsCount++;
+  }
 
   const totalRevenueINR =
     activeInvoices.length > 0

@@ -20,7 +20,7 @@ export const IgmPrint: React.FC<{
         header={m.header}
         kicker="NVOCC MANIFEST DATA PACK"
         title="IMPORT GENERAL MANIFEST"
-        regLine="Sec 30 Customs Act 1962 · ICEGATE EDI Format IGM 1.6 · IMO FAL 2"
+        regLine="Reference copy · SCMTR: SAM filed on ICEGATE 2.0 · IMO FAL 2"
       />
       <DocStrip
         items={[

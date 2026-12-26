@@ -26,8 +26,11 @@ import {
 import { formatUSD } from '../../utils/formatters';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
+import { canIssueFinalHblMto } from '../../lib/mtoRegistration';
+import { CsnPanel } from '../../components/common/CsnPanel';
 import { hblContainerRows, parentMblNumber, routeForHbl, vgmKgForContainer } from '../../lib/printFacts';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { partyWhatsAppNumber } from '../../lib/waNumber';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { hblIssueBlocks, hblIssueWarnings } from '../../lib/hblIssueChecks';
 import { HBL_AMEND_FIELDS, hblAmendRule, hblCancelBlockers, revisionLabel } from '../../lib/hblAmend';
@@ -39,7 +42,7 @@ interface HblPageProps {
 }
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
-  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView } = useApp();
+  const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView, parties } = useApp();
   // Fix 9 C14: amend / cancel dialogs
   const [amendForm, setAmendForm] = useState<{ id: string; values: Record<string, string>; reason: string } | null>(null);
   const [cancelForm, setCancelForm] = useState<{ id: string; reason: string } | null>(null);
@@ -75,8 +78,11 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   // H8: the app's own confirm dialog, which also warns (never blocks) when no MBL or VGM is linked yet.
   const [issueAsk, setIssueAsk] = useState<HBL | null>(null);
   const perm = usePermission();
+  // D14: an expired MTO registration blocks issuing a final HBL (with reason).
+  const mtoGate = canIssueFinalHblMto(firmDetails as any, getSystemDate());
   const issueHblFinal = (target: HBL) => {
     if (!perm.can('hbl.issueFinal')) { showToast('error', 'Not allowed for your role', `Issue HBL final: ${perm.why('hbl.issueFinal')}.`); return; }
+    if (!mtoGate.ok) { showToast('error', 'MTO registration expired', mtoGate.reason); return; }
     const blocks = hblIssueBlocks(target);
     if (blocks.length > 0) {
       showToast('error', 'Cannot Issue Yet', blocks[0]);
@@ -285,8 +291,8 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
               <button
                 onClick={() => issueHblFinal(detailHbl)}
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-blue-950/70 hover:bg-blue-900 text-blue-200 border border-blue-700 font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
-                disabled={!perm.can('hbl.issueFinal')}
-                title={perm.why('hbl.issueFinal') || 'Remove the DRAFT mark and print the company seal'}
+                disabled={!perm.can('hbl.issueFinal') || !mtoGate.ok}
+                title={!mtoGate.ok ? mtoGate.reason : (perm.why('hbl.issueFinal') || 'Remove the DRAFT mark and print the company seal')}
               >
                 <BadgeCheck className="w-3.5 h-3.5" />
                 Issue HBL (final)
@@ -444,6 +450,18 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           </div>
         </div>
 
+        {/* D2: SCMTR / CSN pack fields, checks and the ETA-72h deadline */}
+        <CsnPanel
+          hbl={detailHbl}
+          job={shipments.find(s => s.id === detailHbl.shipmentId)}
+          mbl={mbls.find(m => (m.mblNumber || '').toUpperCase() === (detailHbl.mblNumber || '').toUpperCase())}
+          currentUser={currentUser}
+          onSave={csn => {
+            updateHBL(detailHbl.id, { csn });
+            addAuditLog('Updated CSN fields', 'HBL', detailHbl.hblNumber, `${currentUser.name} updated the SCMTR / CSN fields on ${detailHbl.hblNumber}.`);
+          }}
+        />
+
         {detailHbl.status === 'Cancelled' && (
           <div className="p-3 rounded-xl border-2 border-rose-700 bg-rose-950/40 text-rose-200 font-bold" data-hbl-cancelled>
             CANCELLED{detailHbl.cancelReason ? `: ${detailHbl.cancelReason}` : ''}{detailHbl.cancelledAt ? ` · ${formatDateStandard(detailHbl.cancelledAt)}` : ''}{detailHbl.cancelledBy ? ` · ${detailHbl.cancelledBy}` : ''}
@@ -549,6 +567,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             isOpen={!!selectedHblForWa}
             onClose={() => setSelectedHblForWa(null)}
             recipientName={selectedHblForWa.shipperName}
+            phoneNumber={partyWhatsAppNumber(parties, selectedHblForWa.shipperName)}
             shipmentId={selectedHblForWa.shipmentId}
             docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
             defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || firmDetails?.tradeName || ''}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${getPortDisplayName(selectedHblForWa.portOfLoading, selectedHblForWa.polCode)} ➔ ${getPortDisplayName(selectedHblForWa.portOfDischarge, selectedHblForWa.podCode)}${selectedHblForWa.fpodName ? ` ➔ ${sanitizePortText(selectedHblForWa.fpodName)}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
@@ -1023,6 +1042,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           isOpen={!!selectedHblForWa}
           onClose={() => setSelectedHblForWa(null)}
           recipientName={selectedHblForWa.shipperName}
+          phoneNumber={partyWhatsAppNumber(parties, selectedHblForWa.shipperName)}
           shipmentId={selectedHblForWa.shipmentId}
           docTitle={`House B/L ${selectedHblForWa.hblNumber}`}
           defaultMessage={`Dear ${selectedHblForWa.shipperName},\n\nYour House Bill of Lading *${selectedHblForWa.hblNumber}* has been issued by ${firmDetails?.legalName || firmDetails?.tradeName || ''}.\n\n🚢 *Vessel:* ${selectedHblForWa.oceanVessel} (${selectedHblForWa.voyageNo})\n📍 *Route:* ${getPortDisplayName(selectedHblForWa.portOfLoading, selectedHblForWa.polCode)} ➔ ${getPortDisplayName(selectedHblForWa.portOfDischarge, selectedHblForWa.podCode)}${selectedHblForWa.fpodName ? ` ➔ ${sanitizePortText(selectedHblForWa.fpodName)}` : ''}\n📦 *Containers & Seals:* ${selectedHblForWa.containerAndSeals}\n📄 *Status:* ${selectedHblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}

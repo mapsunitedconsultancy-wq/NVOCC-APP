@@ -1,20 +1,15 @@
 import { createClient } from '@supabase/supabase-js';
 
-// Environment variables configured in .env or deployment host (supports both VITE_ and unprefixed)
+// Fix 10 A9: read ONLY the public VITE_-prefixed env vars. The anon key is designed to be public; a service-role key
+// or JWT secret (SUPABASE_* / APP_*) must never be bundled into the browser, so those prefixes are not read here.
 const supabaseUrl: string =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_URL) ||
-  (typeof import.meta !== 'undefined' && import.meta.env?.SUPABASE_URL) ||
-  (typeof import.meta !== 'undefined' && (import.meta.env as any)?.NEXT_PUBLIC_SUPABASE_URL) ||
   (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_URL) ||
-  (typeof process !== 'undefined' && process.env?.SUPABASE_URL) ||
   '';
 
 const supabaseAnonKey: string =
   (typeof import.meta !== 'undefined' && import.meta.env?.VITE_SUPABASE_ANON_KEY) ||
-  (typeof import.meta !== 'undefined' && import.meta.env?.SUPABASE_ANON_KEY) ||
-  (typeof import.meta !== 'undefined' && (import.meta.env as any)?.NEXT_PUBLIC_SUPABASE_ANON_KEY) ||
   (typeof process !== 'undefined' && process.env?.VITE_SUPABASE_ANON_KEY) ||
-  (typeof process !== 'undefined' && process.env?.SUPABASE_ANON_KEY) ||
   '';
 
 export const isSupabaseConfigured = Boolean(supabaseUrl && supabaseAnonKey);

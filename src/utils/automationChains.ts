@@ -209,7 +209,7 @@ export function executeShipmentCreationChain(
       status: 'Verified'
     }
   ];
-  actions.push(`4. 3 Vault documents initialized with AI OCR extraction queue`);
+  actions.push(`4. Vault document placeholders created for this shipment`);
 
   // 4. Auto-create Communications
   const createdCommunications: CommunicationMessage[] = [
@@ -399,7 +399,8 @@ export function executePaymentReceivedChain(
   amount: number,
   mode: string,
   ref: string,
-  user: string = 'Company Owner'
+  user: string = 'Company Owner',
+  openBalanceOverride?: number
 ): {
   updatedInvoice: Partial<Invoice>;
   thankYouMessage: CommunicationMessage;
@@ -409,7 +410,12 @@ export function executePaymentReceivedChain(
   const now = getSystemDate();
   const timestamp = formatSystemTimestamp(now);
   const newAmountPaid = (invoice.amountPaid || 0) + amount;
-  const newBalance = Math.max(0, invoice.grandTotal - newAmountPaid);
+  // B9: the remaining balance must count TDS the customer deducted as settled. When the caller passes the real
+  // post-payment open balance (from invoiceMoney, which nets out TDS and credit notes), use it — otherwise fall
+  // back to cash-only (grandTotal − amount paid).
+  const newBalance = openBalanceOverride !== undefined
+    ? Math.max(0, openBalanceOverride)
+    : Math.max(0, invoice.grandTotal - newAmountPaid);
   const newStatus = newBalance === 0 ? 'Paid' : 'Partially Paid';
 
   const actions = [

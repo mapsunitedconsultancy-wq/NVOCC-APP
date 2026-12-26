@@ -57,7 +57,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   const [avatar, setAvatar] = useState(currentUser.avatar || 'AD');
 
   // Logistics & Preferences state
-  const [primaryPort, setPrimaryPort] = useState(() => localStorage.getItem('maps_pref_port') || 'INMUN1');
+  const [primaryPort, setPrimaryPort] = useState(() => localStorage.getItem('maps_pref_port') || ''); // C9: no INMUN1 default
   const [currency, setCurrency] = useState(() => localStorage.getItem('maps_pref_currency') || 'INR');
   const [dateFormat, setDateFormat] = useState(() => localStorage.getItem('maps_pref_date_format') || 'DD/MM/YYYY');
 
@@ -548,10 +548,11 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       onChange={e => setPrimaryPort(e.target.value)}
                       className="w-full bg-[#0F1D33] border border-[#26395A] focus:border-[#E88B2A] rounded-lg pl-9 pr-3 py-2 text-[#F4EFE6] focus:outline-hidden"
                     >
-                      <option value="INMUN1">Mundra Port (INMUN1) - APSEZ / MICT</option>
-                      <option value="INIXY1">Kandla Port (INIXY1) - DPT</option>
-                      <option value="INNSA1">Nhava Sheva (INNSA1) - JNPA</option>
-                      <option value="INPAV1">Pipavav Port (INPAV1) - APM</option>
+                      <option value="">Select your main port…</option>
+                      <option value="INMUN">Mundra Port (INMUN) - APSEZ / MICT</option>
+                      <option value="INIXY">Kandla Port (INIXY) - DPT</option>
+                      <option value="INNSA">Nhava Sheva (INNSA) - JNPA</option>
+                      <option value="INPAV">Pipavav Port (INPAV) - APM</option>
                     </select>
                   </div>
                 </div>

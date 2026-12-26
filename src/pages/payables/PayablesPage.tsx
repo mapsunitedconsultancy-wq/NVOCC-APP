@@ -7,15 +7,17 @@ import { useApp } from '../../context/AppContext';
 import { VendorBill, VendorBillLineItem } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
-import { formatDateStandard, getSystemDate, addDaysFormatted } from '../../utils/systemClock';
+import { formatDateStandard, getSystemDate, getSystemDateISO, addDays, addDaysFormatted } from '../../utils/systemClock';
+import { TDS_OPTIONS, TDS_DEFAULT_KEY, TDS_DRAFT_NOTE, tdsOption, tdsAmount } from '../../lib/tdsRates';
 import {
   computeJobPnl,
-  DEFAULT_SYSTEM_ROE,
-  getDefaultFxRate,
   getEffectiveJobRoe,
   getVendorBillBaseINR,
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
+import { companyRateFor } from '../../lib/companyFx';
+import { noRateMessage } from '../../lib/exchangeRates';
+import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import {
   Wallet,
   Plus,
@@ -27,7 +29,8 @@ import {
   AlertCircle,
   ArrowUpRight,
   Printer,
-  Check
+  Check,
+  Download
 } from 'lucide-react';
 
 export const PayablesPage: React.FC = () => {
@@ -39,11 +42,30 @@ export const PayablesPage: React.FC = () => {
     deleteVendorBill,
     shipments,
     invoices,
+    exchangeRates,
     parties,
+    firmDetails,
     setActiveView,
     setViewParam,
     showToast
   } = useApp();
+
+  // Fix 10 D3: Export for Tally (same XML as Invoicing)
+  const [tallyOpen, setTallyOpen] = useState(false);
+  const [tallyFrom, setTallyFrom] = useState('');
+  const [tallyTo, setTallyTo] = useState('');
+  const downloadTally = (kind: 'vouchers' | 'masters') => {
+    const opts = { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined, ledgers: (firmDetails as any)?.tallyLedgers, companyName: firmDetails?.legalName };
+    const xml = kind === 'vouchers' ? buildTallyVouchersXml(invoices, vendorBills || [], opts) : buildTallyLedgerMastersXml(invoices, vendorBills || [], opts);
+    const blob = new Blob([xml], { type: 'application/xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Tally_${kind === 'vouchers' ? 'Vouchers' : 'Ledgers'}_${getSystemDateISO()}.xml`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('success', 'Tally file downloaded', `${kind === 'vouchers' ? 'Vouchers' : 'Ledger masters'} XML ready to import into TallyPrime (test in a sandbox first).`);
+  };
 
   const [activeTab, setActiveTab] = useState<'bills' | 'margins'>('bills');
   const [searchTerm, setSearchTerm] = useState('');
@@ -70,10 +92,20 @@ export const PayablesPage: React.FC = () => {
   const [fxRate, setFxRate] = useState<number>(1);
   const [billLines, setBillLines] = useState<VendorBillLineItem[]>([]);
   const [gstRate, setGstRate] = useState<number>(18);
-  const [tdsSection, setTdsSection] = useState<VendorBill['tdsSection']>('None');
+  // B4: TDS by section AND deductee type, with an editable rate; billing dates are pickers.
+  const [tdsKey, setTdsKey] = useState<string>(TDS_DEFAULT_KEY);
+  const [tdsRatePct, setTdsRatePct] = useState<number>(0);
+  const [billDate, setBillDate] = useState<string>(getSystemDateISO());
+  const [dueDate, setDueDate] = useState<string>(getSystemDateISO(addDays(getSystemDate(), 15)));
+  const tdsSelected = tdsOption(tdsKey);
+  const tdsSection = tdsSelected.section;
 
   const selectedJob = shipments.find(s => s.id === shipmentId);
-  const selectedJobRoe = getEffectiveJobRoe(selectedJob, DEFAULT_SYSTEM_ROE);
+  // A5/D1: the USD rate comes from the job (if saved) else the company Exchange Rates table — never a silent 84.25.
+  const companyUsdRate = companyRateFor('USD', invoices, exchangeRates).rate;
+  const selectedJobRoe = getEffectiveJobRoe(selectedJob, 0) || companyUsdRate;
+  const currencyRate = (ccy: VendorBill['currency']) =>
+    ccy === 'INR' ? 1 : ccy === 'USD' ? selectedJobRoe : companyRateFor(ccy, invoices, exchangeRates).rate;
 
   const handleSelectVendor = (partyId: string) => {
     setSelectedVendorId(partyId);
@@ -82,13 +114,13 @@ export const PayablesPage: React.FC = () => {
     setVendorName(vendor.name);
     setVendorGstin(vendor.gstin || '');
     // Fix 9 D21: a foreign carrier / overseas agent starts at GST 0% and no TDS (editable)
-    if (isForeignBill(vendor, currency)) { setGstRate(0); setTdsSection('None'); }
+    if (isForeignBill(vendor, currency)) { setGstRate(0); setTdsKey(TDS_DEFAULT_KEY); setTdsRatePct(0); }
   };
   const selectedVendor = parties.find(p => p.id === selectedVendorId);
   const foreignBill = isForeignBill(selectedVendor, currency);
   const containerCheck = billContainerCheck(containerNumber, shipments.find(s => s.id === shipmentId));
 
-  const billFxResolved = currency === 'INR' ? 1 : (Number(fxRate) || (currency === 'USD' ? selectedJobRoe : getDefaultFxRate(currency)));
+  const billFxResolved = currency === 'INR' ? 1 : (Number(fxRate) || currencyRate(currency));
   const singleLineBaseInr = Math.round((Number(amount) || 0) * billFxResolved);
   const multiLineBaseInr = billLines.reduce((sum, li) => {
     const lFx = li.currency === 'INR' ? 1 : (Number(li.fxRate) || billFxResolved);
@@ -97,8 +129,7 @@ export const PayablesPage: React.FC = () => {
   const baseInr = billLines.length > 0 ? multiLineBaseInr : singleLineBaseInr;
   const gstAmountINR = Math.round(baseInr * ((Number(gstRate) || 0) / 100));
   const totalAmountINR = baseInr + gstAmountINR;
-  const tdsPct = tdsSection === '194C' ? 0.02 : tdsSection === '194J' || tdsSection === '194I' ? 0.1 : 0;
-  const tdsAmountINR = Math.round(baseInr * tdsPct);
+  const tdsAmountINR = tdsAmount(baseInr, tdsRatePct);
   const netPayableINR = totalAmountINR - tdsAmountINR;
 
   const handleCurrencyChange = (curr: VendorBill['currency']) => {
@@ -107,13 +138,13 @@ export const PayablesPage: React.FC = () => {
       setFxRate(1);
       setGstRate(isForeignVendor(selectedVendor) ? 0 : costCategory === 'Ocean Freight' ? 5 : 18);
     } else if (curr === 'USD') {
-      setFxRate(selectedJob ? selectedJobRoe : getDefaultFxRate('USD'));
+      setFxRate(selectedJob ? selectedJobRoe : companyUsdRate);
       setGstRate(0);
-      setTdsSection('None');
+      setTdsKey(TDS_DEFAULT_KEY); setTdsRatePct(0);
     } else {
-      setFxRate(getDefaultFxRate(curr));
+      setFxRate(companyRateFor(curr, invoices, exchangeRates).rate);
       setGstRate(0);
-      setTdsSection('None');
+      setTdsKey(TDS_DEFAULT_KEY); setTdsRatePct(0);
     }
   };
 
@@ -125,6 +156,15 @@ export const PayablesPage: React.FC = () => {
     }
     if (baseInr <= 0) {
       showToast('error', 'Invalid Amount', 'Vendor payable base amount must be greater than zero.');
+      return;
+    }
+    // A5: a foreign-currency bill cannot be converted without a rate — block until one is set (no silent 84.25).
+    const fxMissing =
+      billLines.length > 0
+        ? billLines.some(li => li.currency !== 'INR' && Number(li.amount || 0) !== 0 && !(Number(li.fxRate) || billFxResolved))
+        : currency !== 'INR' && Number(amount || 0) !== 0 && !(billFxResolved > 0);
+    if (fxMissing) {
+      showToast('error', `${currency} Rate Not Set`, noRateMessage(currency));
       return;
     }
 
@@ -165,8 +205,8 @@ export const PayablesPage: React.FC = () => {
       shipmentId,
       hblNumber: linkedShp?.hblNo,
       containerNumber: containerNumber.trim() || undefined,
-      billDate: formatDateStandard(sysDate),
-      dueDate: addDaysFormatted(sysDate, 15),
+      billDate: billDate ? formatDateStandard(billDate) : formatDateStandard(sysDate),
+      dueDate: dueDate ? formatDateStandard(dueDate) : addDaysFormatted(sysDate, 15),
       currency,
       amount: billLines.length > 0 ? baseInr : (Number(amount) || 0),
       fxRate: billFxResolved,
@@ -176,6 +216,8 @@ export const PayablesPage: React.FC = () => {
       gstAmountINR,
       totalAmountINR,
       tdsSection,
+      tdsDeducteeType: tdsSelected.deducteeType,
+      tdsRate: tdsRatePct,
       tdsAmountINR,
       netPayableINR,
       status: 'Pending Approval',
@@ -190,6 +232,10 @@ export const PayablesPage: React.FC = () => {
     setVendorGstin('');
     setAmount(0);
     setBillLines([]);
+    setTdsKey(TDS_DEFAULT_KEY);
+    setTdsRatePct(0);
+    setBillDate(getSystemDateISO());
+    setDueDate(getSystemDateISO(addDays(getSystemDate(), 15)));
   };
 
   // Fix 9 D20: one basis for every card: Net payable (Gross with GST - TDS)
@@ -253,13 +299,24 @@ export const PayablesPage: React.FC = () => {
           </p>
         </div>
 
-        <button
-          onClick={() => setShowAddModal(true)}
-          className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
-        >
-          <Plus className="w-4 h-4 stroke-[3]" />
-          Book Vendor Bill
-        </button>
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            data-tally-export
+            onClick={() => setTallyOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-2 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+            title="Download TallyPrime import XML (purchase, payments, sales, receipts)"
+          >
+            <Download className="w-3.5 h-3.5 text-[#E88B2A]" />
+            Export for Tally
+          </button>
+          <button
+            onClick={() => setShowAddModal(true)}
+            className="flex items-center gap-1.5 px-3.5 py-2 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+          >
+            <Plus className="w-4 h-4 stroke-[3]" />
+            Book Vendor Bill
+          </button>
+        </div>
       </div>
 
       {/* KPI Strip */}
@@ -421,7 +478,8 @@ export const PayablesPage: React.FC = () => {
                               <Check className="w-3 h-3" /> Approve
                             </button>
                           )}
-                          {b.status !== 'Paid' && (
+                          {/* B4: Pay is offered only AFTER approval (Approved / Partially Paid), never while Pending Approval or Draft. */}
+                          {(b.status === 'Approved' || b.status === 'Partially Paid') && (
                             <button
                               {...perm.btn('vendorBill.pay')}
                               onClick={() => { setPayRef(''); setPayBill(b); }}
@@ -675,15 +733,48 @@ export const PayablesPage: React.FC = () => {
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">TDS Deduction</label>
               <select
-                value={tdsSection}
-                onChange={e => setTdsSection(e.target.value as any)}
+                value={tdsKey}
+                onChange={e => { const o = tdsOption(e.target.value); setTdsKey(o.key); setTdsRatePct(o.rate); }}
                 className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
               >
-                <option value="None">No TDS</option>
-                <option value="194C">194C (2%)</option>
-                <option value="194J">194J (10%)</option>
-                <option value="194I">194I (10%)</option>
+                {TDS_OPTIONS.map(o => <option key={o.key} value={o.key}>{o.label}</option>)}
               </select>
+              {tdsSection !== 'None' && tdsSection !== '194C(6)' && (
+                <div className="flex items-center gap-2 mt-1">
+                  <label className="text-[10px] text-[#A8A299]">Rate %</label>
+                  <input
+                    type="number" step="0.01" min={0} max={100}
+                    value={tdsRatePct}
+                    onChange={e => setTdsRatePct(Number(e.target.value))}
+                    className="w-20 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6] text-xs"
+                  />
+                  <span className="text-[10px] text-[#A8A299]">TDS: -{formatINR(tdsAmountINR)}</span>
+                </div>
+              )}
+              <p className="text-[10px] text-amber-300 mt-0.5" data-tds-draft>{TDS_DRAFT_NOTE}</p>
+            </div>
+          </div>
+
+          {/* B4: bill date and due date are pickers (not auto today / today+15) */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Bill Date</label>
+              <input
+                type="date"
+                value={billDate}
+                onChange={e => setBillDate(e.target.value)}
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Due Date</label>
+              <input
+                type="date"
+                value={dueDate}
+                min={billDate || undefined}
+                onChange={e => setDueDate(e.target.value)}
+                className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-2 text-[#F4EFE6]"
+              />
             </div>
           </div>
 
@@ -793,7 +884,8 @@ export const PayablesPage: React.FC = () => {
       {/* Print Vendor Bill Voucher Modal (shows stored Bill ROE & Job ROE) */}
       {printBill && (() => {
         const linked = shipments.find(s => s.id === printBill.shipmentId);
-        const jobRoe = getEffectiveJobRoe(linked, DEFAULT_SYSTEM_ROE);
+        // A saved bill keeps its own rate; the fallback is the company rate (0 when none), never a silent 84.25.
+        const jobRoe = getEffectiveJobRoe(linked, companyUsdRate);
         const billBaseINR = getVendorBillBaseINR(printBill, jobRoe);
         return (
           <Modal
@@ -902,6 +994,28 @@ export const PayablesPage: React.FC = () => {
               >
                 Confirm Remittance
               </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
+      {/* Fix 10 D3: Export for Tally */}
+      {tallyOpen && (
+        <Modal isOpen={true} onClose={() => setTallyOpen(false)} title="Export for Tally" subtitle="TallyPrime import XML — purchase, payments, sales, receipts" maxWidth="md">
+          <div className="space-y-3 text-xs">
+            <div data-tally-modal-draft className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 p-2.5">{TALLY_DRAFT_NOTE}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[11px] text-[#A8A299]">From date
+                <input type="date" data-tally-from value={tallyFrom} onChange={e => setTallyFrom(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+              </label>
+              <label className="block text-[11px] text-[#A8A299]">To date
+                <input type="date" data-tally-to value={tallyTo} onChange={e => setTallyTo(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+              </label>
+            </div>
+            <p className="text-[10px] text-[#6E6A64]">Leave the dates blank to export everything. Set the ledger names in Settings &gt; Tally Ledgers.</p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button data-tally-dl-vouchers onClick={() => downloadTally('vouchers')} className="px-3 py-1.5 rounded bg-[#E88B2A] text-[#0A1628] font-bold">Download vouchers XML</button>
+              <button data-tally-dl-masters onClick={() => downloadTally('masters')} className="px-3 py-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Download ledger masters XML</button>
             </div>
           </div>
         </Modal>

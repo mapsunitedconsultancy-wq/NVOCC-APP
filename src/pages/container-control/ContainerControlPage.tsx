@@ -1,4 +1,4 @@
-import React, { useState, useMemo } from 'react';
+import React, { useState, useMemo, useEffect } from 'react';
 import { carrierFilterOptions, matchesCarrier } from '../../lib/carrierOptions';
 import { useApp } from '../../context/AppContext';
 import {
@@ -10,6 +10,7 @@ import {
   calculateCFSCharges,
   WHATSAPP_ALERT_TEMPLATES,
   fillWhatsAppTemplate,
+  pickDdAlertTemplateId,
   CONTAINER_CONTROL_PRICING_PLANS
 } from '../../data/container-control';
 import {
@@ -46,8 +47,10 @@ import {
   Percent,
   CheckSquare,
   Square,
-  X
+  X,
+  Mail
 } from 'lucide-react';
+import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR, validateISO6346 } from '../../utils/formatters';
 import { formatDateStandard } from '../../utils/systemClock';
 import { getToday } from '../../lib/time';
@@ -128,6 +131,7 @@ export const ContainerControlPage: React.FC = () => {
   const [advanceDate, setAdvanceDate] = useState<string>('');
   const [selectedContainerForPublic, setSelectedContainerForPublic] = useState<string | null>(null);
   const [selectedContainerForWa, setSelectedContainerForWa] = useState<ManagedContainer | null>(null);
+  const [emailContainer, setEmailContainer] = useState<ManagedContainer | null>(null);
   const [selectedInvoiceForView, setSelectedInvoiceForView] = useState<any | null>(null);
 
   // Sub-Module 4: CFS Calculator State (5 steps)
@@ -237,6 +241,11 @@ export const ContainerControlPage: React.FC = () => {
       .sort((a, b) => a.dd!.daysRemaining - b.dd!.daysRemaining);
   }, [activeFleetContainers, dndByContainerId]);
   const previewBox = nearExpiryBoxes.find(x => x.c.containerNumber === simulatedContainerNo) || nearExpiryBoxes[0] || null;
+  // B28: suggest the template that fits the previewed box's own clock (overdue / 24h / 48h / 72h). The user can still
+  // pick a different template from the buttons; selecting another box re-suggests the one that fits it.
+  useEffect(() => {
+    if (previewBox?.dd) setSelectedTemplateId(pickDdAlertTemplateId(previewBox.dd.daysRemaining));
+  }, [previewBox?.c.containerNumber, previewBox?.dd?.daysRemaining]);
   // The alert log is only from containers on active (non-deleted) jobs (newest first)
   const alertHistory = useMemo(
     () => managedContainers
@@ -304,7 +313,9 @@ export const ContainerControlPage: React.FC = () => {
 
   const handleBulkWhatsApp = () => {
     selectedContainerIds.forEach(id => {
-      sendContainerWhatsAppAlert(id, 'tpl-72h-warning');
+      // B28: each box gets the template that fits its own clock (overdue / 24h / 48h / 72h), not a blanket 72h notice.
+      const dd = dndByContainerId.get(id);
+      sendContainerWhatsAppAlert(id, pickDdAlertTemplateId(dd?.daysRemaining));
     });
     showToast('success', 'Bulk Alerts Dispatched', `WhatsApp alerts dispatched to ${selectedContainerIds.length} container consignees.`);
     setSelectedContainerIds([]);
@@ -531,7 +542,7 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE NAVIGATION TABS (All 7 Sub-Modules)
          ══════════════════════════════════════════════════════════════════════════ */}
-      <div className="flex items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1C2D4A]">
+      <div className="flex flex-wrap items-center gap-1.5 overflow-x-auto pb-1 border-b border-[#1C2D4A]">
         {[
           { id: 'fleet', label: '1. Container Fleet', icon: Boxes, badge: `${filteredContainers.length}` },
           { id: 'dnd', label: '2. D&D Exposure Engine', icon: Clock, badge: '10 Carriers' },
@@ -1010,6 +1021,16 @@ export const ContainerControlPage: React.FC = () => {
                                 title="Send Real-time WhatsApp Demurrage Alert to Shipper"
                               >
                                 <MessageSquare className="w-3.5 h-3.5 text-emerald-400" />
+                              </button>
+
+                              {/* Fix 10 D11: D&D reminder email draft */}
+                              <button
+                                data-email-dd
+                                onClick={() => setEmailContainer(c)}
+                                className="p-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] transition-colors"
+                                title="Email a detention / demurrage reminder (you send it)"
+                              >
+                                <Mail className="w-3.5 h-3.5" />
                               </button>
 
                               {/* Public Tracking Client Link */}
@@ -2438,6 +2459,26 @@ export const ContainerControlPage: React.FC = () => {
             phoneNumber=""
             defaultMessage={`Dear ${selectedContainerForWa.shipperName},\n\nYour container *${selectedContainerForWa.containerNumber}* (${selectedContainerForWa.equipmentType}) at *${selectedContainerForWa.cfsName}* has *${waDd.statusText}*.\n\nFree time expires: ${waDd.expiryDateFormatted}\nDaily demurrage if delayed: ₹${waDd.currentDailyRateINR.toLocaleString('en-IN')}/day\n\nTrack live status & documents here:\n${window.location.origin}/ccontrol/${selectedContainerForWa.containerNumber}`}
             docTitle={`Container Control Alert: ${selectedContainerForWa.containerNumber}`}
+          />
+        );
+      })()}
+
+      {/* Fix 10 D11: D&D reminder email draft */}
+      {emailContainer && (() => {
+        const dd = dndByContainerId.get(emailContainer.id) || fleetRowDnD(emailContainer, shipments, ddTariffs, { sailings: sailings as any[] });
+        return (
+          <EmailDraftModal
+            isOpen={true}
+            onClose={() => setEmailContainer(null)}
+            kind="dd_reminder"
+            shipmentId={emailContainer.shipmentId}
+            context={{
+              docNumber: emailContainer.containerNumber,
+              partyName: emailContainer.shipperName,
+              containerText: `${emailContainer.containerNumber} (${emailContainer.equipmentType})`,
+              amountText: dd?.accruedChargesINR ? `₹${Number(dd.accruedChargesINR).toLocaleString('en-IN')}` : undefined,
+              extraLine: dd?.expiryDateFormatted ? `Free time expires: ${dd.expiryDateFormatted}.` : undefined,
+            }}
           />
         );
       })()}

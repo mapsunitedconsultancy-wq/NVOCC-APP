@@ -26,7 +26,9 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { approvalRequests, decideApprovalRequest, approveUserRequest, rejectUserRequest, vendorBills, updateVendorBill, currentUser, showToast, setActiveView } = useApp();
+  const { approvalRequests, decideApprovalRequest, approveUserRequest, rejectUserRequest, vendorBills, updateVendorBill, currentUser, users, showToast, setActiveView } = useApp();
+  // B7: when the company has no active Finance user, Super Admin may decide a "Requires FINANCE" request.
+  const hasActiveFinanceUser = (users || []).some(u => u.role === 'finance' && u.status === 'active');
 
   const [decisionNotes, setDecisionNotes] = useState<Record<string, string>>({});
   const [userPw, setUserPw] = useState<Record<string, string>>({});
@@ -45,8 +47,8 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
 
   const handleDecide = (req: ApprovalRequest, status: 'Approved' | 'Rejected') => {
     // Fix 9 (A7): one rule decides who may approve (a "Requires FINANCE" request is Finance only, also for a Super Admin)
-    if (!can(currentUser, 'approval.decide', { approverRole: req.requiredRole })) {
-      showToast('error', 'Insufficient Approver Privileges', `${req.ruleTitle}: ${cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole })}.`);
+    if (!can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })) {
+      showToast('error', 'Insufficient Approver Privileges', `${req.ruleTitle}: ${cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}.`);
       return;
     }
     const notes = decisionNotes[req.id] || (status === 'Approved' ? 'Authorized per policy' : 'Rejected due to credit/pricing parameters');
@@ -287,21 +289,21 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                     className="flex-1 bg-[#0A1628] border border-[#26395A] rounded-lg px-3 py-1.5 text-xs text-[#F4EFE6] placeholder-[#6E6A64]"
                   />
                   <div className="flex items-center gap-2 self-end sm:self-auto">
-                    {cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole }) && (
-                      <span className="text-[10px] text-amber-300" data-approval-why>{cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole })}</span>
+                    {cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser }) && (
+                      <span className="text-[10px] text-amber-300" data-approval-why>{cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}</span>
                     )}
                     <button
                       onClick={() => handleDecide(req, 'Rejected')}
-                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole })}
-                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole }) || undefined}
+                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}
+                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser }) || undefined}
                       className="px-3.5 py-1.5 rounded-lg bg-rose-950 hover:bg-rose-900 border border-rose-800 text-rose-300 font-bold text-xs transition-colors disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Reject
                     </button>
                     <button
                       onClick={() => handleDecide(req, 'Approved')}
-                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole })}
-                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole }) || undefined}
+                      disabled={!can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser })}
+                      title={cannotReason(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser }) || undefined}
                       className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-sm disabled:opacity-40 disabled:cursor-not-allowed"
                     >
                       Approve &amp; Release

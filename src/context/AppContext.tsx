@@ -3,6 +3,10 @@ import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
+import { toStorableFirmProfile, mergeFirmProfileFromSnapshot } from '../lib/firmProfile';
+import { seedLclBoxes, type LclConsolidationBox } from '../lib/lclBoxes';
+import { type ExchangeRate } from '../lib/exchangeRates';
+import { type RepositioningMove } from '../lib/emptyPlanner';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
@@ -19,6 +23,7 @@ import {
   DocumentItem,
   AuditLogItem,
   CommunicationMessage,
+  OpeningBalanceEntry,
   DeliveryOrderItem,
   SpecialRateRequest,
   ExportManifest,
@@ -43,6 +48,7 @@ import {
   DEFAULT_ARRIVAL_NOTICE_CLAUSES
 } from '../data/phase3MockData';
 import { generateIndustryHblNumber } from '../utils/equipmentMaster';
+import { resolvePortLocode } from '../utils/portUtils';
 import {
   getCurrentFinancialYear,
   formatSystemTimestamp,
@@ -53,8 +59,8 @@ import {
   getSystemDate,
   parseStandardDate
 } from '../utils/systemClock';
-import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
-import { mirrorCreditNoteFields, normalizeCreditNotes } from '../lib/creditNotes';
+import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff, type CompanyDdDirection } from '../lib/ddTariffs';
+import { mirrorCreditNoteFields, normalizeCreditNotes, isFullyCredited, openToCreditINR } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
@@ -91,6 +97,7 @@ import {
   syncPartyToSupabase,
   WorkspaceSnapshot,
 } from '../services/supabaseSyncService';
+import { fetchCustomerPortalSlice } from '../services/customerPortalService';
 import { getAllPorts, registerCompanyPorts, validateNewPort, type NewPortInput, type PortEntry } from '../lib/portList';
 import {
   WorkspaceSyncTracker,
@@ -107,6 +114,7 @@ import {
   listDropGuard,
   droppedListSaveMessage,
   DROPPED_LIST_SAVE_TITLE,
+  overlayLocalChanges,
   type AuditEventRow,
 } from '../lib/workspaceSync';
 import {
@@ -370,10 +378,12 @@ interface AppContextType {
 
   invoices: Invoice[];
   addInvoice: (invoice: Invoice) => void;
+  /** Fix 10 D9: patch an existing invoice (e.g. e-invoice IRN / Ack / QR typed back from the IRP portal). */
+  updateInvoice: (invoiceId: string, patch: Partial<Invoice>) => void;
   recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => string | null;
   reversePayment: (invoiceId: string, paymentId: string, reason: string) => boolean;
   cancelInvoice: (invoiceId: string, reason: string) => void;
-  createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string) => Invoice | null;
+  createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string) => Invoice | null;
 
   parties: Party[];
   addParty: (party: Party) => void;
@@ -393,6 +403,24 @@ interface AppContextType {
   agentTransactions: AgentTransaction[];
   addAgentTransaction: (tx: AgentTransaction) => void;
   reconcileTransaction: (txId: string) => void;
+
+  // Fix 10 A3: collections lifted into AppContext so they sync to a second browser
+  consolidationBoxes: LclConsolidationBox[];
+  setConsolidationBoxes: React.Dispatch<React.SetStateAction<LclConsolidationBox[]>>;
+  waOptOuts: string[];
+  setWaOptOuts: React.Dispatch<React.SetStateAction<string[]>>;
+  quoteLaneTemplates: any[];
+  setQuoteLaneTemplates: React.Dispatch<React.SetStateAction<any[]>>;
+  customerPartyLinks: Record<string, string>;
+  setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  exchangeRates: ExchangeRate[];
+  addExchangeRates: (rows: ExchangeRate[]) => boolean;
+  repositioningMoves: RepositioningMove[];
+  openingBalances: OpeningBalanceEntry[];
+  /** Fix 10 D10: import rows parsed from a spreadsheet into a collection. Returns how many were added. */
+  importRecords: (type: 'parties' | 'charges' | 'ddTariffs' | 'openingBalances', rows: Record<string, any>[]) => number;
+  addRepositioningMove: (move: RepositioningMove) => void;
+  removeRepositioningMove: (id: string) => void;
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
@@ -519,6 +547,10 @@ interface AppContextType {
   resetWaTemplate: (id: string) => boolean;
   setWaRule: (id: string, on: boolean) => boolean;
   addBranchOffice: (b: Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>) => { ok: boolean; errors: string[]; warnings: string[] };
+  /** B27: edit a saved branch office (Super Admin). */
+  updateBranchOffice: (id: string, updates: Partial<Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>>) => { ok: boolean; errors: string[]; warnings: string[] };
+  /** B27: deactivate / reactivate a branch without deleting it. */
+  setBranchOfficeActive: (id: string, active: boolean) => void;
   addTruckingTrip: (trip: TruckingTrip) => void;
   updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => void;
   advanceTruckingTrip: (id: string, step: { status: TruckingTrip['status']; at?: string; receiverName?: string; podFile?: FileRef; reason?: string }) => boolean;
@@ -570,13 +602,13 @@ interface AppContextType {
 
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
-  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }) => string;
+  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string; docDate?: string }) => string;
   /** Fix 9 (B4): SI / LR / trip / receipt number from the company series ('' when no prefix is set yet) */
   allocateSeriesNumber: (kind: 'SI' | 'LR' | 'TRIP' | 'RCPT') => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
   ensureNumberingPrefix: () => boolean;
   getCompanyPrefix: () => string;
-  peekNextDocNumber: (docType: 'INVOICE' | 'CN') => string;
+  peekNextDocNumber: (docType: 'INVOICE' | 'CN', docDate?: string) => string;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
   sailings: Sailing[];
@@ -1923,11 +1955,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return backfillInvoicesList(seed(MOCK_INVOICES));
   });
 
-  // B5: ONE exchange rate for D&D and Agent Accounting: the rate on the company's latest invoice (else the labelled default)
-  {
-    const companyFx = resolveCompanyUsdRate(invoices as any[]);
-    setDdExchangeRate(companyFx.rate, companyFx.date);
-  }
+  // B5 + Fix 10 A5: ONE exchange rate for D&D and Agent Accounting — the company Exchange Rates table (Settings),
+  // else the rate on the company's latest invoice, else the labelled default. Set in an effect so it can read the
+  // exchange-rate table (declared below). See the effect after the exchangeRates state.
 
   // D4: a credit note saved the old way (whole amount as taxable, no tax heads) is put right: same taxable value and tax heads as its invoice
   useEffect(() => {
@@ -1960,6 +1990,187 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const local = localStorage.getItem('maps_agent_tx');
     return local ? JSON.parse(local) : seed(MOCK_AGENT_TRANSACTIONS);
   });
+
+  // Fix 10 A3: LCL consolidation boxes (moved out of ConsolidationPage so they reach a second browser)
+  const [consolidationBoxes, setConsolidationBoxes] = useState<LclConsolidationBox[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_nvocc_lcl_boxes_v1');
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch { /* ignore */ }
+    return seedLclBoxes(NEW_TENANT);
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_nvocc_lcl_boxes_v1', JSON.stringify(consolidationBoxes)); } catch { /* ignore */ }
+  }, [consolidationBoxes]);
+
+  // Fix 10 A3: WhatsApp opt-out list (moved out of the Communication Hub / preview modal so it is one list per company)
+  const [waOptOuts, setWaOptOuts] = useState<string[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_wa_optouts');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p.map((x: any) => String(x)); }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_wa_optouts', JSON.stringify(waOptOuts)); } catch { /* ignore */ }
+  }, [waOptOuts]);
+
+  // Fix 10 A3: quote lane templates saved by the company (moved out of QuoteRateBuilder so every user shares them)
+  const [quoteLaneTemplates, setQuoteLaneTemplates] = useState<any[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_quote_lane_templates_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_quote_lane_templates_v1', JSON.stringify(quoteLaneTemplates)); } catch { /* ignore */ }
+  }, [quoteLaneTemplates]);
+
+  // Fix 10 D1: company exchange-rate table (Settings > Exchange Rates). Typed by Finance / Super Admin; no API.
+  const [exchangeRates, setExchangeRates] = useState<ExchangeRate[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_exchange_rates_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_exchange_rates_v1', JSON.stringify(exchangeRates)); } catch { /* ignore */ }
+  }, [exchangeRates]);
+
+  // Fix 10 D20: planned empty-container repositioning moves (synced)
+  const [repositioningMoves, setRepositioningMoves] = useState<RepositioningMove[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_repositioning_moves_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_repositioning_moves_v1', JSON.stringify(repositioningMoves)); } catch { /* ignore */ }
+  }, [repositioningMoves]);
+
+  // Fix 10 D10: imported opening balances (carried-forward receivables), synced
+  const [openingBalances, setOpeningBalances] = useState<OpeningBalanceEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_opening_balances_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_opening_balances_v1', JSON.stringify(openingBalances)); } catch { /* ignore */ }
+  }, [openingBalances]);
+
+  // B5 + Fix 10 A5: keep the D&D / Agent Accounting fallback rate in step with the Exchange Rates table (then invoices).
+  useEffect(() => {
+    const companyFx = resolveCompanyUsdRate(invoices as any[], exchangeRates);
+    setDdExchangeRate(companyFx.rate, companyFx.date);
+  }, [invoices, exchangeRates]);
+
+  // Fix 10 D1: add (or replace) exchange-rate rows. Finance / Super Admin only (R-k). One row per date+currency+type.
+  const addExchangeRates = (rows: ExchangeRate[]): boolean => {
+    if (!requirePermission('exchangeRate.edit')) return false;
+    if (!rows || rows.length === 0) return false;
+    setExchangeRates(prev => {
+      const byKey = new Map(prev.map(r => [`${String(r.date).slice(0, 10)}|${String(r.currency).toUpperCase()}|${r.type}`, r]));
+      for (const r of rows) {
+        const key = `${String(r.date).slice(0, 10)}|${String(r.currency).toUpperCase()}|${r.type}`;
+        byKey.set(key, { ...r, currency: String(r.currency).toUpperCase() });
+      }
+      return [...byKey.values()].sort((a, b) => String(b.date).localeCompare(String(a.date)));
+    });
+    for (const r of rows) {
+      addAuditLog('Set Exchange Rate', 'Exchange Rates', `${r.currency}-${r.date}`, `${r.currency} ${r.type} rate for ${r.date} set to ₹${r.rate} by ${currentUser.name}`);
+    }
+    return true;
+  };
+
+  // Fix 10 D20: planned empty-container repositioning moves
+  const addRepositioningMove = (move: RepositioningMove) => {
+    setRepositioningMoves(prev => [move, ...prev]);
+    addAuditLog('Planned repositioning move', 'Container Control', move.id, `${currentUser.name} planned ${move.boxes} × ${move.sizeType} from ${move.fromDepot} to ${move.toDepot}${move.date ? ` on ${move.date}` : ''}.`);
+  };
+  const removeRepositioningMove = (id: string) => {
+    setRepositioningMoves(prev => prev.filter(m => m.id !== id));
+  };
+
+  // Fix 10 D10: bulk-import already-validated rows into a collection (one audit row, safe defaults for old records).
+  const importRecords = (type: 'parties' | 'charges' | 'ddTariffs' | 'openingBalances', rows: Record<string, any>[]): number => {
+    if (!rows || rows.length === 0) return 0;
+    const now = Date.now();
+    if (type === 'parties') {
+      const made: Party[] = rows.map((r, i) => ({
+        id: `imp-party-${now}-${i}`,
+        name: String(r.name || '').trim(),
+        code: String(r.name || '').trim().slice(0, 4).toUpperCase() || `IMP${i}`,
+        type: (['Shipper', 'Consignee', 'Overseas Agent', 'Shipping Agent', 'Carrier', 'CHA', 'Transporter', 'CFS Operator', 'Slot Operator', 'Co-Loader'].includes(String(r.type)) ? r.type : 'Shipper') as Party['type'],
+        country: String(r.country || 'India').trim(),
+        city: String(r.city || '').trim(),
+        state: String(r.state || '').trim(),
+        address: String(r.address || '').trim(),
+        gstin: String(r.gstin || '').trim() || undefined,
+        email: String(r.email || '').trim() || undefined,
+        phone: String(r.phone || '').trim() || undefined,
+      } as any));
+      setParties(prev => [...made, ...prev]);
+    } else if (type === 'charges') {
+      const made: ChargeMasterItem[] = rows.map((r, i) => ({
+        id: `imp-charge-${now}-${i}`,
+        code: String(r.code || '').trim().toUpperCase(),
+        name: String(r.name || '').trim(),
+        category: (r.category || 'Misc') as any,
+        sacCode: String(r.sacCode || '').trim(),
+        gstRate: ([0, 5, 12, 18].includes(Number(r.gstRate)) ? Number(r.gstRate) : 18) as any,
+        defaultCurrency: (String(r.defaultCurrency).toUpperCase() === 'USD' ? 'USD' : 'INR') as any,
+        defaultRate: Number(r.defaultRate) || 0,
+        exportZeroRatedUnderLut: false,
+      }));
+      setChargeMaster(prev => [...prev, ...made]);
+    } else if (type === 'ddTariffs') {
+      const made: CompanyDdTariff[] = rows.map((r, i) => ({
+        id: `imp-dd-${now}-${i}`,
+        line: String(r.line || '').trim(),
+        port: String(r.port || '').trim(),
+        size: (String(r.size).replace(/[^0-9]/g, '') === '40' ? '40' : '20') as '20' | '40',
+        direction: (String(r.direction).toLowerCase().startsWith('imp') ? 'Import' : 'Export') as CompanyDdDirection,
+        freeDays: Number(r.freeDays) || 0,
+        currency: (String(r.currency).toUpperCase() === 'USD' ? 'USD' : 'INR') as 'INR' | 'USD',
+        slabs: [{ fromDay: (Number(r.freeDays) || 0) + 1, toDay: null, ratePerDay: Number(r.ratePerDay) || 0 }],
+      }));
+      setDdTariffs(prev => [...prev, ...made]);
+    } else if (type === 'openingBalances') {
+      const made: OpeningBalanceEntry[] = rows.map((r, i) => ({
+        id: `imp-ob-${now}-${i}`,
+        partyName: String(r.partyName || '').trim(),
+        invoiceNo: String(r.invoiceNo || '').trim(),
+        date: String(r.date || '').trim(),
+        amount: Number(r.amount) || 0,
+        dueDate: String(r.dueDate || '').trim() || undefined,
+        importedAt: getSystemDateISO(),
+      }));
+      setOpeningBalances(prev => [...made, ...prev]);
+    }
+    addAuditLog('Imported records', 'Settings', type, `${currentUser.name} imported ${rows.length} ${type} row(s) from a spreadsheet.`);
+    showToast('success', 'Import complete', `${rows.length} ${type} row(s) added.`);
+    return rows.length;
+  };
+
+  // Fix 10 A12: which party each Customer login (by lowercased email) may see on the portal. Synced company data.
+  const [customerPartyLinks, setCustomerPartyLinks] = useState<Record<string, string>>(() => {
+    try {
+      const saved = localStorage.getItem('maps_customer_party_links_v1');
+      if (saved) { const p = JSON.parse(saved); if (p && typeof p === 'object') return p; }
+    } catch { /* ignore */ }
+    return {};
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_customer_party_links_v1', JSON.stringify(customerPartyLinks)); } catch { /* ignore */ }
+  }, [customerPartyLinks]);
 
   const [documents, setDocuments] = useState<DocumentItem[]>(() => {
     const local = localStorage.getItem('maps_docs');
@@ -2791,7 +3002,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const diff = formatAuditDiff(existing as any, updates as any);
-    setShipments(prev => prev.map(s => s.id === id ? { ...s, ...updates } : s));
+    // B12: a stage change posts a timeline event on the job itself (with the real date), so the Timeline tab shows
+    // the full lifecycle, not only the booking. The carrier shown is re-resolved from the job/MBL at display time.
+    const statusChanged = updates.status !== undefined && existing && updates.status !== existing.status;
+    const stageCategory: TimelineEvent['category'] = (() => {
+      const st = String(updates.status || '');
+      if (st === 'delivered') return 'delivery';
+      if (['on_vessel', 'sailed', 'loaded', 'transhipment', 'discharged'].includes(st)) return 'vessel';
+      if (st === 'customs_cleared' || st === 'customs') return 'customs';
+      return 'port';
+    })();
+    const stageEvent: TimelineEvent | null = statusChanged
+      ? {
+          id: `ev-${Date.now()}`,
+          timestamp: formatSystemTimestamp(),
+          title: String(updates.statusLabel || updates.status),
+          location: existing?.podName || existing?.polName || '',
+          description: `Stage updated to ${String(updates.statusLabel || updates.status)}`,
+          category: stageCategory,
+          source: 'MANUAL',
+          user: currentUser?.name || '',
+        }
+      : null;
+    setShipments(prev => prev.map(s => s.id === id
+      ? { ...s, ...updates, events: stageEvent ? [stageEvent, ...(s.events || [])] : (updates.events || s.events) }
+      : s));
     addAuditLog('Updated Shipment', 'Shipments', id, `Updated fields: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('info', `Shipment ${id} Updated`, 'Changes saved successfully.');
   };
@@ -3192,11 +3427,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
   const closeDdInvoice = () => setDdInvoiceDraft(null);
 
-  const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string) => {
+  const syncDdBilling = (nextInvoices: Invoice[], containerNumber: string, shipmentId?: string) => {
     const box = String(containerNumber || '').replace(/\s+/g, '').toUpperCase();
-    const upTo = ddBilledUpTo(nextInvoices as any[], box);
-    const ids = ddInvoicesFor(nextInvoices as any[], box).map(i => String(i.id));
-    setManagedContainers(prev => prev.map(c => (String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() === box ? { ...c, ddBilledUpTo: upTo, ddInvoiceIds: ids } : c)));
+    const sid = shipmentId ? String(shipmentId) : '';
+    // B8: billing info is stamped on the box occurrence for this job only, so a reused box on another job is untouched.
+    const upTo = ddBilledUpTo(nextInvoices as any[], box, sid);
+    const ids = ddInvoicesFor(nextInvoices as any[], box, sid).map(i => String(i.id));
+    setManagedContainers(prev => prev.map(c => {
+      if (String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() !== box) return c;
+      if (sid && String(c.shipmentId || '') !== sid) return c;
+      return { ...c, ddBilledUpTo: upTo, ddInvoiceIds: ids };
+    }));
+  };
+
+  const updateInvoice = (invoiceId: string, patch: Partial<Invoice>) => {
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId || inv.invoiceNumber === invoiceId ? { ...inv, ...patch } : inv)));
   };
 
   const addInvoice = (invoice: Invoice) => {
@@ -3204,7 +3449,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 9 C15: a D&D invoice needs dd.createInvoice, and never bills a day that is already billed
     if (normalized.ddContainerNumber) {
       if (!requirePermission('dd.createInvoice', normalized.ddContainerNumber)) return;
-      const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber);
+      const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber, normalized.shipmentId);
       if (upTo && normalized.ddFrom && String(normalized.ddFrom).slice(0, 10) <= upTo) {
         const msg = `${normalized.ddContainerNumber} is already billed up to ${formatDateStandard(upTo)}. Open Create D&D invoice again for the days after that.`;
         showToast('error', 'D&D days already billed', msg);
@@ -3274,7 +3519,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     const nextInvoices = [normalized, ...invoices];
     setInvoices(nextInvoices);
-    if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber);
+    if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber, normalized.shipmentId);
     addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${normalized.ddFrom} to ${normalized.ddTo})` : ''}`);
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
   };
@@ -3313,9 +3558,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recordedBy: currentUser.name,
       recordedAt: new Date().toISOString(),
     };
-    const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name);
-    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
+    // B9: the correct post-payment open balance (TDS and credit notes netted out) drives the thank-you message.
     const newBal = invoiceMoney(withPayments(target as any, paymentsWithNew(target as any, payment), invoices as any), invoices as any).balance;
+    const result = executePaymentReceivedChain(target, cash, mode, payment.utr, currentUser.name, newBal);
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId ? withPayments(inv as any, paymentsWithNew(inv as any, payment), prev as any) as any : inv)));
     setCommunications(prev => [result.thankYouMessage, ...prev]);
     appendAuditItem({
       ...result.auditLog,
@@ -3369,15 +3615,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } : inv));
     setInvoices(afterCancel);
     // Fix 9 C15: a cancelled D&D invoice frees its days again
-    if (target.ddContainerNumber) syncDdBilling(afterCancel, target.ddContainerNumber);
+    if (target.ddContainerNumber) syncDdBilling(afterCancel, target.ddContainerNumber, target.shipmentId);
     addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Cancelled by ${currentUser.name} (${currentUser.role}). Reason: ${reason.trim()}`, target.status, 'Cancelled');
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };
 
-  const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string): Invoice | null => {
+  const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string): Invoice | null => {
     const orig = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!orig || creditAmountINR <= 0) return null;
     if (!requirePermission('creditNote.create', orig.invoiceNumber)) return null;
+    // Fix 10 A6: a credit note needs a reason, cannot exceed what is still open to credit, and is blocked once the
+    // invoice is fully credited (partial credit notes are allowed up to that cap).
+    if (!reason.trim()) {
+      showToast('error', 'Reason needed', 'Type why this credit note is being issued (it is kept on the note and the audit log).');
+      return null;
+    }
+    if (isFullyCredited(orig as any, invoices as any)) {
+      showToast('error', 'Already fully credited', `${orig.invoiceNumber} is already fully credited. No further credit note can be issued against it.`);
+      return null;
+    }
+    const openToCredit = openToCreditINR(orig as any, invoices as any);
+    if (creditAmountINR > openToCredit + 1.01) {
+      showToast('error', 'Amount too high', `At most ₹${openToCredit.toLocaleString('en-IN')} is still open to credit on ${orig.invoiceNumber}.`);
+      return null;
+    }
     // AP1: Invoice write-off / credit note > ₹25,000 requires Super Admin / Finance approval unless already approved
     if (creditAmountINR > 25000 && currentUser.role !== 'super_admin') {
       const approved = approvalRequests.some(
@@ -3413,8 +3674,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: cnNumber,
       invoiceNumber: cnNumber,
       invoiceType: 'Credit Note',
-      invoiceDate: formatDateStandard(getSystemDate()),
-      dueDate: formatDateStandard(getSystemDate()),
+      invoiceDate: formatDateStandard(creditDateIso ? new Date(`${creditDateIso}T00:00:00`) : getSystemDate()),
+      dueDate: formatDateStandard(creditDateIso ? new Date(`${creditDateIso}T00:00:00`) : getSystemDate()),
       creditNoteForInvoiceId: orig.invoiceNumber,
       lineItems: mirrored.lineItems as any,
       subtotal: mirrored.subtotal,
@@ -4183,8 +4444,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const linkedShip = shipments.find(s => s.id === shipId);
     const finalPod = overrides?.pod ?? si.parsedData.pod ?? linkedShip?.podName ?? '';
     const finalPol = overrides?.pol ?? si.parsedData.pol ?? linkedShip?.polName ?? '';
-    const podCode = (linkedShip?.podCode || finalPod || 'AEJEA').replace(/[^A-Z]/gi, '').slice(0, 3).toUpperCase() || 'JEA';
-    const polCode = linkedShip?.polCode || (finalPol.toUpperCase().includes('KANDLA') ? 'INIXY' : 'INMUN');
+    // B15: the HBL number carries the JOB's own 5-letter UN/LOCODEs (resolved from its code, else its port name);
+    // no invented INMUN / AEJEA default. generateIndustryHblNumber keeps a neutral last-resort only if both are unknown.
+    const podCode = resolvePortLocode(finalPod, linkedShip?.podCode);
+    const polCode = resolvePortLocode(finalPol, linkedShip?.polCode);
     if (!ensureNumberingPrefix()) return null;
     const hblNo = allocateNextDocNumber('HBL', { polCode, fpodCode: podCode });
 
@@ -4465,6 +4728,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Added Branch Office', 'Tenant Settings', rec.code || rec.name, `${currentUser.name} added branch "${rec.name}" (${rec.stateName || rec.stateCode})${rec.gstin ? `, GSTIN ${rec.gstin}` : ''}.`, undefined, JSON.stringify({ name: rec.name, stateCode: rec.stateCode, gstin: rec.gstin }));
     showToast(check.warnings.length ? 'warning' : 'success', 'Branch saved', check.warnings.length ? check.warnings.join(' ') : `${rec.name} is saved.`);
     return { ok: true, ...check };
+  };
+
+  // B27: edit a saved branch office. The same validation as adding; the record is updated in place (never deleted).
+  const updateBranchOffice = (id: string, updates: Partial<Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>>) => {
+    if (!requirePermission('settings.edit', updates.name || 'Branch')) return { ok: false, errors: ['Not allowed'], warnings: [] };
+    const existing = branchOffices.find(b => b.id === id);
+    if (!existing) return { ok: false, errors: ['Branch not found'], warnings: [] };
+    const merged = { ...existing, ...updates };
+    const clean = { ...merged, name: String(merged.name || '').trim(), address: String(merged.address || '').trim(), gstin: String(merged.gstin || '').trim().toUpperCase(), code: String(merged.code || '').trim().toUpperCase() };
+    const check = checkBranch(clean, firmDetailsRef.current?.pan);
+    if (check.errors.length > 0) { showToast('error', 'Check the branch', check.errors.join(' ')); return { ok: false, ...check }; }
+    const rec: BranchOffice = { ...clean, stateName: stateNameOf(clean.stateCode) };
+    setBranchOffices(prev => prev.map(b => b.id === id ? rec : b));
+    addAuditLog('Updated Branch Office', 'Tenant Settings', rec.code || rec.name, `${currentUser.name} edited branch "${rec.name}" (${rec.stateName || rec.stateCode}).`, JSON.stringify({ name: existing.name, gstin: existing.gstin }), JSON.stringify({ name: rec.name, gstin: rec.gstin }));
+    showToast(check.warnings.length ? 'warning' : 'success', 'Branch updated', check.warnings.length ? check.warnings.join(' ') : `${rec.name} is updated.`);
+    return { ok: true, ...check };
+  };
+
+  const setBranchOfficeActive = (id: string, active: boolean) => {
+    if (!requirePermission('settings.edit', 'Branch')) return;
+    const existing = branchOffices.find(b => b.id === id);
+    if (!existing) return;
+    setBranchOffices(prev => prev.map(b => b.id === id ? { ...b, active } : b));
+    addAuditLog(active ? 'Reactivated Branch Office' : 'Deactivated Branch Office', 'Tenant Settings', existing.code || existing.name, `${currentUser.name} ${active ? 'reactivated' : 'deactivated'} branch "${existing.name}".`);
+    showToast('success', active ? 'Branch reactivated' : 'Branch deactivated', `${existing.name} is now ${active ? 'active' : 'inactive'}.`);
   };
 
   const [truckingTrips, setTruckingTrips] = useState<TruckingTrip[]>(() => {
@@ -5384,18 +5672,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Next free number in the series (numbers already used - even by cancelled invoices - are never handed out again)
-  const peekSeq = (isCn: boolean, prefixOverride?: string): number =>
+  // C11: the financial year follows the document date when given, so a backdated invoice lands in that year's series.
+  const peekSeq = (isCn: boolean, prefixOverride?: string, fy: string = getCurrentFinancialYear()): number =>
     nextSeriesSeq(
       invoices.map(i => i.invoiceNumber),
       prefixOverride ?? numberingConfig.invoicePrefix,
-      getCurrentFinancialYear(),
+      fy,
       isCn,
       isCn ? numberingConfig.cnNextSeq : numberingConfig.invoiceNextSeq,
       isCn ? numberingConfig.cnSeqFy : numberingConfig.invoiceSeqFy
     );
 
-  const peekNextDocNumber = (docType: 'INVOICE' | 'CN'): string =>
-    NEW_TENANT && !effectiveNumberingConfig().invoicePrefix.trim() ? '' : buildSeriesNumber(numberingConfig.invoicePrefix, getCurrentFinancialYear(), peekSeq(docType === 'CN'), docType === 'CN');
+  const peekNextDocNumber = (docType: 'INVOICE' | 'CN', docDate?: string): string => {
+    const fy = getCurrentFinancialYear(docDate);
+    return NEW_TENANT && !effectiveNumberingConfig().invoicePrefix.trim() ? '' : buildSeriesNumber(numberingConfig.invoicePrefix, fy, peekSeq(docType === 'CN', undefined, fy), docType === 'CN');
+  };
 
   // Prefix the user has just typed when asked (state updates are not visible until the next render)
   const typedPrefixRef = useRef<string>('');
@@ -5478,8 +5769,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return res.number;
   };
 
-  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string }): string => {
-    const fy = getCurrentFinancialYear();
+  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string; docDate?: string }): string => {
+    // C11: an invoice / credit note takes the financial year of its own date, not always today's.
+    const fy = (docType === 'INVOICE' || docType === 'CN') && opts?.docDate ? getCurrentFinancialYear(opts.docDate) : getCurrentFinancialYear();
     const yr = String(new Date().getFullYear()).slice(-2);
     const cfg = effectiveNumberingConfig();
     if (docType === 'HBL') {
@@ -5500,7 +5792,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // I5: one series per financial year per tenant; credit notes have their own series. Same function as the preview.
       const isCn = docType === 'CN';
       const prefix = seriesPrefix(cfg.invoicePrefix);
-      const seq = peekSeq(isCn, prefix);
+      const seq = peekSeq(isCn, prefix, fy);
       setNumberingConfig(prev => (isCn
         ? { ...prev, cnNextSeq: seq + 1, cnSeqFy: fy }
         : { ...prev, invoiceNextSeq: seq + 1, invoiceSeqFy: fy }));
@@ -5724,7 +6016,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       recipient,
       sentAt,
       sentBy: currentUser.name,
-      status: 'Sent'
+      // Fix 10 R-f: the app opens the draft; the user sends it. Logged as the draft being opened, not "Sent" by us.
+      status: 'Sent' as any
     };
 
     const target = arrivalNotices.find(an => an.id === id);
@@ -5743,12 +6036,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         recipient,
         channel,
         direction: 'Outbound',
-        status: 'Sent',
+        status: 'Opened' as any,
+        templateKey: 'arrival_notice',
         subject: `Import Arrival Notice — B/L ${target.hblNumber} (${target.vesselName}/${target.voyageNo})`,
         body: `Dear ${target.consigneeName}, your cargo under B/L ${target.hblNumber} arriving on ${target.vesselName} (ETA ${formatDateStandard(target.eta)}) at ${target.podName} / ${target.cfsName}. Payable for DO: ₹${target.totalPayableINR.toLocaleString('en-IN')}. Free days expire ${formatDateStandard(target.freeDaysExpiryDate)}.`
-      });
-      addAuditLog(`Dispatched Arrival Notice (${channel})`, 'Arrival Notice', target.hblNumber, `Sent to ${recipient} by ${currentUser.name} at ${sentAt}`);
-      showToast('success', `Arrival Notice Sent via ${channel}`, `Logged dispatch to ${recipient} at ${sentAt}.`);
+      } as any);
+      addAuditLog(`Opened Arrival Notice draft (${channel})`, 'Arrival Notice', target.hblNumber, `Draft opened for ${recipient} by ${currentUser.name} at ${sentAt}`);
+      showToast('info', `${channel} draft opened`, `The ${channel} draft for ${recipient} opened. Attach the notice and send it yourself.`);
     }
   };
 
@@ -5783,6 +6077,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     dgShipments, chaJobs, igmRecords, shippingInstructions, deliveryOrders, arrivalNotices, approvalRequests,
     sailings, documents, chargeMaster, numberingConfig, communications, customPorts, customRoles, ddTariffs,
     truckingTrips, branchOffices, waTemplates, waRules, cargoManifests,
+    // Fix 10 A2: the company firm profile is saved in the snapshot (shared by every login of the company)
+    firmProfile: toStorableFirmProfile(firmDetails as any, companySeal),
+    // Fix 10 A3: collections that were only in the browser before
+    consolidationBoxes, agentTransactions, egmFilings, arrivalNoticeClauses, srrs, carrierRates,
+    oldQuotes: quotations, waOptOuts, quoteLaneTemplates,
+    // Fix 10 A12: Customer-login → party-id map; D1: exchange rates; D20: repositioning moves
+    customerPartyLinks, exchangeRates, repositioningMoves, openingBalances,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -5816,6 +6117,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (take(snap.waTemplates)) setWaTemplates(snap.waTemplates!);
     if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (take(snap.cargoManifests)) setCargoManifests(snap.cargoManifests!);
+    // Fix 10 A3: collections lifted into the snapshot
+    if (take(snap.consolidationBoxes)) setConsolidationBoxes(snap.consolidationBoxes!);
+    if (take(snap.agentTransactions)) setAgentTransactions(snap.agentTransactions!);
+    if (take(snap.egmFilings)) setEgmFilings(snap.egmFilings!);
+    if (take(snap.srrs)) setSrrs(snap.srrs!);
+    if (take(snap.carrierRates)) setCarrierRates(snap.carrierRates!);
+    if (take(snap.oldQuotes)) setQuotations(snap.oldQuotes!);
+    if (Array.isArray(snap.waOptOuts)) setWaOptOuts(snap.waOptOuts.map((x: any) => String(x)));
+    if (take(snap.quoteLaneTemplates)) setQuoteLaneTemplates(snap.quoteLaneTemplates!);
+    if (Array.isArray(snap.arrivalNoticeClauses) && snap.arrivalNoticeClauses.length > 0) {
+      setArrivalNoticeClauses(snap.arrivalNoticeClauses.map((x: any) => String(x)));
+    }
+    if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
+      setCustomerPartyLinks(snap.customerPartyLinks);
+    }
+    if (take(snap.exchangeRates)) setExchangeRates(snap.exchangeRates!);
+    if (take(snap.repositioningMoves)) setRepositioningMoves(snap.repositioningMoves!);
+    if (take(snap.openingBalances)) setOpeningBalances(snap.openingBalances!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -5824,10 +6143,52 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : merged;
       });
     }
+    // Fix 10 A2: the company firm profile comes from the snapshot and wins for every shared field. The local base64
+    // image caches (logo/letterhead/signature/seal) are kept for zero-CORS PDF capture. When the snapshot carries no
+    // profile yet, nothing overwrites what the browser already loaded from the user's metadata (so the first save by
+    // any login copies that metadata profile into the company — the one-time copy, which never deletes the metadata).
+    if ((snap as any).firmProfile) {
+      const localImageCache = {
+        logoUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_logo') : '') || undefined,
+        letterheadUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_letterhead') : '') || undefined,
+        signatureUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_signature') : '') || undefined,
+        sealUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_company_seal') : '') || undefined,
+      };
+      const mergedProfile = mergeFirmProfileFromSnapshot(firmDetailsRef.current as any, (snap as any).firmProfile, localImageCache);
+      if (mergedProfile) {
+        const mergedFirm = sanitizeFirmForDocuments(mergedProfile.firm as any);
+        firmDetailsRef.current = mergedFirm;
+        persistFirmSnapshot(mergedFirm);
+        setFirmDetails(mergedFirm);
+        if (mergedProfile.sealUrl && !companySeal) setCompanySealState(mergedProfile.sealUrl);
+      }
+    }
   };
 
   const workspaceLoadingRef = useRef(false);
   loadLatestWorkspaceRef.current = async (reason) => {
+    // Fix 10 D12: a Customer login may NOT read the company snapshot (RLS blocks tenant_workspace_state). It loads
+    // only its own party's slice from the customer-portal Edge Function, and never saves. Staff path is untouched.
+    if (currentUserRoleRef.current === 'customer') {
+      workspaceLoadingRef.current = true;
+      try {
+        const slice = await fetchCustomerPortalSlice();
+        if (slice.ok) {
+          if (Array.isArray(slice.shipments)) setShipments(slice.shipments as any);
+          if (Array.isArray(slice.hbls)) setHbls(slice.hbls as any);
+          if (Array.isArray(slice.mbls)) setMbls(slice.mbls as any);
+          if (Array.isArray(slice.invoices)) setInvoices(slice.invoices as any);
+          if (Array.isArray(slice.documents)) setDocuments(slice.documents as any);
+          if (Array.isArray(slice.arrivalNotices)) setArrivalNotices(slice.arrivalNotices as any);
+          if (Array.isArray(slice.deliveryOrders)) setDeliveryOrders(slice.deliveryOrders as any);
+          if (slice.firmProfile && typeof slice.firmProfile === 'object') setFirmDetails(prev => ({ ...prev, ...(slice.firmProfile as any) }));
+        }
+      } catch { /* the portal shows an empty state if the slice cannot be read */ }
+      finally { workspaceLoadingRef.current = false; }
+      // A customer never writes the snapshot: mark loaded with no baseline so no save is ever attempted.
+      syncTrackerRef.current.markLoaded(null, undefined, {});
+      return true;
+    }
     workspaceLoadingRef.current = true;
     let res: Awaited<ReturnType<typeof loadWorkspaceState>>;
     try {
@@ -5837,9 +6198,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return false;
     if (res.status === 'error') return false; // cannot read: this page will not save (it does not know the latest version)
+    // Fix 10 A1: the save baseline (used by the drop guard) MUST be built from the SAME snapshot that reaches the screen.
+    // The old code built it from the raw (unstripped) row, so hidden demo records (e.g. the 4 demo VGMs in Mapstesting)
+    // sat in the baseline but never on screen. The guard then saw "list went from N to 0" and refused every save.
+    let appliedSnap: WorkspaceSnapshot | null = null;
+    // Fix 10 A4: the save baseline must be the SERVER copy even when we overlay local records, so the next save pushes
+    // the merged result back (otherwise the re-added records would never reach Supabase).
+    let baselineSnap: WorkspaceSnapshot | null = null;
+    let a4Conflicts: string[] = [];
+    let a4ReAdded = 0;
     if (res.status === 'ok') {
       // A new company never loads built-in demo records, even if some were saved into its row earlier
-      const snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
+      let snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
+      baselineSnap = snap;
+      // Fix 10 A4: on a stale reload (a save collided, or the periodic pull ran), lay THIS browser's own changed
+      // records back on top of the latest server copy so a colleague's save AND this browser's un-saved records both
+      // survive. A plain 'load' (first mount) keeps the server copy as-is.
+      if (reason === 'stale' && syncTrackerRef.current.lastKnownPayload) {
+        const localPayload = buildWorkspacePayload(liveStateRef.current);
+        const overlay = overlayLocalChanges(syncTrackerRef.current.lastKnownPayload, snap as any, localPayload as any);
+        snap = overlay.merged as WorkspaceSnapshot;
+        a4Conflicts = overlay.conflicts;
+        a4ReAdded = overlay.reAdded;
+      }
+      appliedSnap = snap;
       applyWorkspaceSnapshot(snap, reason === 'stale');
       // Audit rows that older versions kept inside the snapshot are copied once into the audit table (never lost).
       const legacy = (res.snapshot as any).auditLogs;
@@ -5859,9 +6241,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         } catch {}
       }
     }
-    const basePayload = res.status === 'ok' ? buildWorkspacePayload(res.snapshot as any) : {};
+    const basePayload = res.status === 'ok' ? buildWorkspacePayload((baselineSnap ?? appliedSnap ?? res.snapshot) as any) : {};
     syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null, undefined, basePayload);
     setWorkspaceEpoch(e => e + 1); // after React has applied the data, the effect below takes it as the starting point
+    // Fix 10 A4: tell the person what the overlay did. New records are kept silently (they just appear); a record changed
+    // on both sides is a real conflict they should re-check.
+    if (a4ReAdded > 0 && a4Conflicts.length === 0) {
+      showToast('info', 'Your changes were kept', `Reloaded the latest data and kept ${a4ReAdded} of your un-saved record(s).`);
+    }
+    if (a4Conflicts.length > 0) {
+      showToast('warning', 'Please re-check your changes', `Your change to ${a4Conflicts.length} record(s) was kept over a colleague's edit — please check: ${a4Conflicts.slice(0, 5).join(', ')}.`);
+    }
     return true;
   };
 
@@ -5943,6 +6333,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [workspaceEpoch]);
 
   const runWorkspaceSave = async () => {
+    // Fix 10 D12: a Customer login never writes the company snapshot (it only reads its own slice via the Edge Function).
+    if (currentUserRoleRef.current === 'customer') return;
     if (savingWorkspaceRef.current) { saveAgainRef.current = true; return; }
     savingWorkspaceRef.current = true;
     try {
@@ -6078,22 +6470,55 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     waTemplates,
     waRules,
     cargoManifests,
+    firmDetails,
+    companySeal,
+    consolidationBoxes,
+    agentTransactions,
+    egmFilings,
+    srrs,
+    carrierRates,
+    quotations,
+    waOptOuts,
+    quoteLaneTemplates,
+    arrivalNoticeClauses,
+    customerPartyLinks,
+    exchangeRates,
+    repositioningMoves,
+    openingBalances,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
+  // Fix 10 A4: also pull the latest company snapshot — on tab focus and every 45s while the page is idle — so a
+  // colleague's changes appear without a reload. "Idle" = nothing un-saved in this browser (no form mid-edit); the
+  // pull is skipped otherwise and the normal save (with its stale-merge) carries this browser's work. The pull routes
+  // through loadLatestWorkspaceRef('stale'), which overlays any local records, so it can never lose work.
   useEffect(() => {
     if (!isAuthenticated || !isSupabaseConfigured) return;
+    const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
     let last = 0;
+    const pullWorkspaceIfIdle = () => {
+      if (isDemo || isWorkspaceReloading()) return;
+      if (savingWorkspaceRef.current || workspaceLoadingRef.current) return;
+      const tracker = syncTrackerRef.current;
+      if (!tracker.loaded || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
+      // only when the page is quiescent — no un-saved local edits (R: never interrupt an open form)
+      const sig = workspaceSignature(buildWorkspacePayload(liveStateRef.current));
+      if (tracker.changedSince(sig).length > 0) return;
+      loadLatestWorkspaceRef.current('stale').catch(() => {});
+    };
     const onFocus = () => {
       if (document.visibilityState === 'hidden' || Date.now() - last < 30_000) return;
       last = Date.now();
       loadAuditLogRef.current().catch(() => {});
+      pullWorkspaceIfIdle();
     };
     window.addEventListener('focus', onFocus);
     document.addEventListener('visibilitychange', onFocus);
+    const interval = window.setInterval(pullWorkspaceIfIdle, 45_000);
     return () => {
       window.removeEventListener('focus', onFocus);
       document.removeEventListener('visibilitychange', onFocus);
+      window.clearInterval(interval);
     };
   }, [isAuthenticated]);
 
@@ -6175,6 +6600,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteMBL,
         invoices,
         addInvoice,
+        updateInvoice,
         recordPayment,
         reversePayment,
         cancelInvoice,
@@ -6194,6 +6620,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         agentTransactions,
         addAgentTransaction,
         reconcileTransaction,
+        consolidationBoxes,
+        setConsolidationBoxes,
+        waOptOuts,
+        setWaOptOuts,
+        quoteLaneTemplates,
+        setQuoteLaneTemplates,
+        customerPartyLinks,
+        setCustomerPartyLinks,
+        exchangeRates,
+        addExchangeRates,
+        repositioningMoves,
+        addRepositioningMove,
+        removeRepositioningMove,
+        openingBalances,
+        importRecords,
         documents,
         addDocument,
         removeDocument,
@@ -6265,6 +6706,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         resetWaTemplate,
         setWaRule,
         addBranchOffice,
+        updateBranchOffice,
+        setBranchOfficeActive,
         addTruckingTrip,
         updateTruckingTrip,
         advanceTruckingTrip,

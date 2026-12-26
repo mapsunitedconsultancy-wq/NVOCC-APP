@@ -15,6 +15,8 @@ import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
+import { csnDueBadge } from '../../lib/csnPack';
+import { canMarkSailed } from '../../lib/myTasks';
 import {
   Ship,
   PackageCheck,
@@ -49,7 +51,9 @@ export const SailingHubPage: React.FC = () => {
     setActiveView,
     setViewParam,
     addAuditLog,
-    showToast
+    showToast,
+    updateShipment,
+    currentUser
   } = useApp();
 
   // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
@@ -119,6 +123,21 @@ export const SailingHubPage: React.FC = () => {
 
   const getLinkedHbls = (s: Sailing) =>
     getVoyageLinkedHbls(s, { hbls, mbls, shipments });
+
+  // D7: mark every job on this voyage sailed (only those whose ETD/ATD has passed and that are not already sailed).
+  const markVoyageSailed = (s: Sailing) => {
+    const now = getSystemDate();
+    const jobs = getLinkedHbls(s).map(h => hblJob(h, shipments)).filter(Boolean) as any[];
+    const unique = Array.from(new Map(jobs.map(j => [j.id, j])).values());
+    const toMark = unique.filter(j => canMarkSailed(j, now));
+    if (toMark.length === 0) { showToast('info', 'Nothing to mark', 'No jobs on this voyage are ready to mark sailed (ETD not passed, or already sailed).'); return; }
+    for (const j of toMark) {
+      const atd = j.atd || j.etd || s.atd || getSystemDateISO();
+      updateShipment(j.id, { status: 'sailed', statusLabel: 'Sailed', atd });
+    }
+    addAuditLog('Marked voyage sailed', 'Sailing Hub', s.id, `${currentUser.name} marked ${toMark.length} job(s) on ${s.vesselName} / ${s.voyageNo} sailed.`);
+    showToast('success', 'Voyage marked sailed', `${toMark.length} job(s) on ${s.vesselName} / ${s.voyageNo} set to Sailed.`);
+  };
 
   const handleMarkAsSailed = (sailing: Sailing) => {
     if (sailing.status === 'SAILED' || sailing.status === 'CLOSED') {
@@ -345,6 +364,12 @@ export const SailingHubPage: React.FC = () => {
                   <div>
                     <span className="text-[#A8A299] font-sans block">POD ETA</span>
                     <strong className="text-sky-400">{formatDateStandard(s.eta)}</strong>
+                    {/* D2: import CSN deadline (ETA − 72 h) */}
+                    {(() => {
+                      const badge = csnDueBadge(s.eta, isImportSailing(s, shipments as any[]), getSystemDate());
+                      if (!badge) return null;
+                      return <span className={`block font-sans font-semibold text-[9px] ${badge.state === 'overdue' ? 'text-rose-300' : badge.state === 'soon' ? 'text-amber-300' : 'text-[#A8A299]'}`} data-sailing-csn-due>{badge.text}</span>;
+                    })()}
                   </div>
                   <button
                     type="button"
@@ -405,6 +430,15 @@ export const SailingHubPage: React.FC = () => {
                     <span>4. Pre-Alert</span><Download className="w-3 h-3" />
                   </button>
                 )}
+                {/* D7: mark every job on this voyage sailed in one click */}
+                <button
+                  type="button"
+                  data-mark-voyage-sailed
+                  onClick={e => { e.stopPropagation(); markVoyageSailed(s); }}
+                  className="px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-[#E88B2A] font-bold flex items-center justify-between text-[11px]"
+                >
+                  <span>Mark all jobs sailed</span><ArrowRight className="w-3 h-3 text-[#E88B2A]" />
+                </button>
               </div>
             </div>
           );

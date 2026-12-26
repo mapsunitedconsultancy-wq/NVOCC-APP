@@ -4,21 +4,26 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Invoice } from '../../types';
 import { formatINR } from '../../utils/formatters';
-import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2 } from 'lucide-react';
+import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2, Mail, Link2 } from 'lucide-react';
+import { BankMatchModal } from '../../components/invoicing/BankMatchModal';
+import { EmailDraftModal } from '../../components/common/EmailDraftModal';
+import type { EmailDocKind, EmailDraftContext } from '../../lib/messagingAdapter';
 import { Modal } from '../../components/common/Modal';
 import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { calculateInvoiceAging, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { validateGSTIN } from '../../utils/validators';
-import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
+import { DEMO_TENANT_KEY, resolveTenantKey } from '../../lib/tenantWorkspace';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
 import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules';
 import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
-import { invoiceStatusWord, isFullyCredited, creditedLabel } from '../../lib/creditNotes';
+import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
+import { buildEInvoiceJson, eInvoiceFileName, EINVOICE_DRAFT_NOTE } from '../../lib/eInvoice';
+import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel, openToCreditINR } from '../../lib/creditNotes';
 import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
 interface InvoicingPageProps {
@@ -26,9 +31,26 @@ interface InvoicingPageProps {
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster } = useApp();
+  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills, updateInvoice } = useApp();
   const bankAccounts = firmDetails?.bankAccounts || [];
   const perm = usePermission();
+
+  // Fix 10 D3: Tally export date-range dialog
+  const [tallyOpen, setTallyOpen] = useState(false);
+  const [tallyFrom, setTallyFrom] = useState('');
+  const [tallyTo, setTallyTo] = useState('');
+  const downloadTally = (kind: 'vouchers' | 'masters') => {
+    const opts = { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined, ledgers: (firmDetails as any).tallyLedgers, companyName: firmDetails?.legalName };
+    const xml = kind === 'vouchers' ? buildTallyVouchersXml(invoices, vendorBills || [], opts) : buildTallyLedgerMastersXml(invoices, vendorBills || [], opts);
+    const blob = new Blob([xml], { type: 'application/xml' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `Tally_${kind === 'vouchers' ? 'Vouchers' : 'Ledgers'}_${getSystemDateISO()}.xml`;
+    a.click();
+    URL.revokeObjectURL(url);
+    showToast('success', 'Tally file downloaded', `${kind === 'vouchers' ? 'Vouchers' : 'Ledger masters'} XML ready to import into TallyPrime (test in a sandbox first).`);
+  };
 
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
@@ -72,8 +94,19 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [ledgerParty, setLedgerParty] = useState('');
   const [cancelTargetInvoice, setCancelTargetInvoice] = useState<Invoice | null>(null);
   const [cancelReason, setCancelReason] = useState('');
+  // Fix 10 A6: the credit-note dialog (amount capped to what is still open to credit, reason required, date, confirm)
+  const [cnTarget, setCnTarget] = useState<Invoice | null>(null);
+  const [cnAmount, setCnAmount] = useState<number>(0);
+  const [cnReason, setCnReason] = useState('');
+  const [cnDate, setCnDate] = useState<string>(getSystemDateISO());
 
-  const legacyZeroGstInvoices = React.useMemo(() => findLegacyZeroGstInvoices(invoices), [invoices]);
+  // B21: the "0% GST / Seed Cleanup" audit banner is a demo-company tool only — it never shows for a real company
+  // (and the "Seed Cleanup to wipe" action must never be offered on real data).
+  const isDemoTenant = resolveTenantKey(firmDetails as any) === DEMO_TENANT_KEY;
+  const legacyZeroGstInvoices = React.useMemo(
+    () => (isDemoTenant ? findLegacyZeroGstInvoices(invoices) : []),
+    [invoices, isDemoTenant]
+  );
 
   const getInvAging = (inv: Invoice) =>
     calculateInvoiceAging(
@@ -168,11 +201,36 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     setCancelReason('');
   };
 
+  // Fix 10 A6: open the credit-note dialog prefilled with what is still open to credit — no more one-click full credit.
   const handleCreateCn = (inv: Invoice) => {
-    createCreditNote(inv.id, inv.grandTotal, `Credit Note against ${inv.invoiceNumber}`);
+    setCnTarget(inv);
+    setCnAmount(openToCreditINR(inv, invoices));
+    setCnReason('');
+    setCnDate(getSystemDateISO());
+  };
+
+  const cnOpenToCredit = cnTarget ? openToCreditINR(cnTarget, invoices) : 0;
+  const handleConfirmCn = () => {
+    if (!cnTarget) return;
+    if (!cnReason.trim()) {
+      showToast('error', 'Reason Required', 'Enter why this credit note is being issued.');
+      return;
+    }
+    if (!(cnAmount > 0) || cnAmount > cnOpenToCredit + 1.01) {
+      showToast('error', 'Check the amount', `Enter an amount between ₹1 and ₹${cnOpenToCredit.toLocaleString('en-IN')} (still open to credit).`);
+      return;
+    }
+    const created = createCreditNote(cnTarget.id, cnAmount, cnReason.trim(), cnDate);
+    if (created) {
+      setCnTarget(null);
+      setCnReason('');
+    }
   };
 
   const [waReminderInvoice, setWaReminderInvoice] = useState<Invoice | null>(null);
+  // Fix 10 D11: email draft modal state
+  const [emailDoc, setEmailDoc] = useState<null | { kind: EmailDocKind; shipmentId?: string; context: Omit<EmailDraftContext, 'fromName' | 'signature'>; pdf?: () => void }>(null);
+  const [showBankMatch, setShowBankMatch] = useState(false);
 
   const handleSendReminder = (inv: Invoice) => {
     setWaReminderInvoice(inv);
@@ -281,6 +339,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     WhatsApp Reminder
                   </button>
                   <button
+                    data-email-invoice
+                    onClick={() => setEmailDoc({
+                      kind: 'invoice', shipmentId: exactInvoiceMatch.shipmentId,
+                      context: { docNumber: exactInvoiceMatch.invoiceNumber, partyName: exactInvoiceMatch.billToPartyName, amountText: formatINR(exactInvoiceMatch.grandTotal), dueDateText: formatDateStandard(exactInvoiceMatch.dueDate) },
+                      pdf: () => setActivePrintDoc({ type: 'INVOICE', data: exactInvoiceMatch } as any),
+                    })}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    Email
+                  </button>
+                  <button
                     {...perm.btn('invoice.recordPayment')}
                     onClick={() => handleOpenPayment(exactInvoiceMatch)}
                     className="px-3 py-1.5 rounded-lg bg-emerald-950 hover:bg-emerald-900 text-emerald-300 border border-emerald-800 font-bold"
@@ -319,6 +389,43 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </button>
             </div>
           </div>
+
+          {/* Fix 10 D9: e-invoice (IRP) — typed-back IRN / Ack / QR and the INV-01 JSON download. Shown only when the company switched it on. */}
+          {(firmDetails as any)?.eInvoiceEnabled && exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Proforma' && (
+            <div data-einvoice-panel className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-xs text-[#F4EFE6]">GST e-invoice (IRP / IRN)</span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-slate-800 text-slate-300 border-slate-600">Not connected</span>
+              </div>
+              <div className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px] p-2">{EINVOICE_DRAFT_NOTE}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#A8A299]">IRN
+                  <input data-einvoice-irn value={exactInvoiceMatch.irnNumber || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { irnNumber: e.target.value })} placeholder="Paste the 64-char IRN from the IRP portal" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Ack No
+                  <input data-einvoice-ack value={exactInvoiceMatch.ackNumber || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { ackNumber: e.target.value })} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Ack Date
+                  <input type="date" data-einvoice-ackdate value={exactInvoiceMatch.ackDate || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { ackDate: e.target.value })} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Signed QR text
+                  <input data-einvoice-qr value={exactInvoiceMatch.signedInvoiceQr || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { signedInvoiceQr: e.target.value })} placeholder="Paste the signed QR string" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                </label>
+              </div>
+              <button
+                data-einvoice-json
+                onClick={() => {
+                  const seller = { gstin: firmDetails?.gstin || '', legalName: firmDetails?.legalName || '', address: (firmDetails as any)?.address || '', location: (firmDetails as any)?.city || '', stateCode: (firmDetails?.gstin || '').slice(0, 2), pin: (firmDetails as any)?.pincode };
+                  const blob = new Blob([JSON.stringify(buildEInvoiceJson(exactInvoiceMatch, seller), null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = eInvoiceFileName(exactInvoiceMatch); a.click(); URL.revokeObjectURL(url);
+                  showToast('success', 'e-invoice JSON downloaded', 'Upload it on the IRP offline tool, then paste the IRN / Ack / QR back here.');
+                }}
+                className="px-3 py-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold text-xs"
+              >
+                Download e-invoice JSON (INV-01)
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5">
@@ -360,6 +467,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               {pays.length === 0 ? (
                 <p className="text-[#A8A299]">No payment recorded yet.</p>
               ) : (
+                <div className="overflow-x-auto">
                 <table className="w-full text-left">
                   <thead className="text-[#A8A299] text-[10px] uppercase">
                     <tr><th className="p-1.5">Receipt</th><th className="p-1.5">Date</th><th className="p-1.5">Mode</th><th className="p-1.5">UTR / Cheque</th><th className="p-1.5">Bank</th><th className="p-1.5 text-right">Amount</th><th className="p-1.5 text-right">TDS</th><th className="p-1.5">Status</th><th className="p-1.5 text-right">Actions</th></tr>
@@ -367,7 +475,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   <tbody className="divide-y divide-[#1C2D4A] font-mono">
                     {pays.map(p => (
                       <tr key={p.id} data-payment-row={p.receiptNo || p.id} className={p.reversed ? 'opacity-60' : ''}>
-                        <td className="p-1.5 text-[#E88B2A] font-bold">{p.receiptNo || (p.legacy ? 'Old receipt' : '—')}</td>
+                        <td className="p-1.5 text-[#E88B2A] font-bold">{p.receiptNo || '—'}</td>
                         <td className="p-1.5">{displayDate(p.date)}</td>
                         <td className="p-1.5 font-sans">{p.mode || '—'}</td>
                         <td className="p-1.5">{p.utr || '—'}</td>
@@ -385,6 +493,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                     ))}
                   </tbody>
                 </table>
+                </div>
               )}
             </div>
             );
@@ -407,7 +516,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 </thead>
                 <tbody className="divide-y divide-[#1C2D4A] font-mono">
                   {(exactInvoiceMatch.lineItems || []).map((li: any, idx: number) => {
-                    const fxRate = Number(exactInvoiceMatch.exchangeRate || DEFAULT_SYSTEM_ROE);
+                    const fxRate = Number(exactInvoiceMatch.exchangeRate) || 0;
                     const ccy = String(li.currency || 'INR').toUpperCase();
                     const qty = Number(li.quantity ?? 1);
                     const rate = Number(li.rate ?? 0);
@@ -461,8 +570,19 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
             Export GSTR-1 (CSV)
           </button>
           <button
+            data-tally-export
+            onClick={() => setTallyOpen(true)}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+            title="Download TallyPrime import XML (sales, purchase, receipts, payments)"
+          >
+            <Download className="w-3.5 h-3.5 text-[#E88B2A]" />
+            Export for Tally
+          </button>
+          <button
             onClick={onOpenNewInvoice}
-            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
+            {...perm.btn('invoice.issue')}
+            title={perm.why('invoice.issue') || 'Create a new tax invoice'}
+            className="flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20 disabled:opacity-40 disabled:cursor-not-allowed"
           >
             <Plus className="w-4 h-4 stroke-[3]" />
             + Create Tax Invoice
@@ -513,7 +633,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </span>
             </div>
             <span className="text-[10px] text-amber-300/85">
-              If real: confirm with Aman, then raise Credit Note &amp; Reissue · If demo seed: run Seed Cleanup to wipe &amp; reset series to 0001
+              Demo data check. If real: raise a Credit Note &amp; reissue · If a demo seed: run Seed Cleanup to wipe &amp; reset the series to 0001
             </span>
           </div>
           <div className="flex flex-wrap gap-2">
@@ -610,6 +730,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               <span className="font-mono text-xs font-bold text-emerald-400">
                 Received (shown): {formatINR(ledgerReceived)}
               </span>
+              <button type="button" onClick={() => setShowBankMatch(true)} data-bank-match-open className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">
+                <Link2 className="w-3.5 h-3.5" /> Match bank statement
+              </button>
               <button type="button" onClick={exportLedgerCsv} data-ledger-csv className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">
                 <FileSpreadsheet className="w-3.5 h-3.5" /> CSV
               </button>
@@ -654,7 +777,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 )}
                 {ledgerRows.map(r => (
                   <tr key={`ledger-${r.invoice.id}-${r.payment.id}`} data-ledger-row className={`hover:bg-[#16263F]/40 ${r.payment.reversed ? 'opacity-60' : ''}`}>
-                    <td className="p-3 font-bold text-[#E88B2A]">{r.payment.receiptNo || (r.payment.legacy ? 'Old receipt' : '—')}</td>
+                    <td className="p-3 font-bold text-[#E88B2A]">{r.payment.receiptNo || '—'}</td>
                     <td className="p-3 font-sans text-[#A8A299]">{displayDate(r.payment.date)}</td>
                     <td className="p-3 text-[#F4EFE6]"><button type="button" onClick={() => setViewParam(r.invoice.id || r.invoice.invoiceNumber)} className="hover:underline">{r.invoice.invoiceNumber}</button></td>
                     <td className="p-3 font-sans text-[#F4EFE6]">{r.partyName}</td>
@@ -828,7 +951,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           : 'bg-amber-950 text-amber-300 border border-amber-800'
                       }`}
                     >
-                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : creditedLabel(inv, invoices) ? creditedLabel(inv, invoices) : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
+                      {inv.invoiceType === 'Credit Note' ? 'Adjusted' : inv.status === 'Cancelled' ? 'CANCELLED' : creditStandingLabel(inv, invoices) ? creditStandingLabel(inv, invoices) : isInvoiceOverdue(inv) ? 'Overdue' : inv.status}
                     </span>
                   </td>
                   <td onClick={e => e.stopPropagation()} className="p-3 text-right font-sans">
@@ -1009,6 +1132,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
       {statementParty && (
         <Modal isOpen={true} onClose={() => setStatementParty(null)} title={`Statement: ${statementParty.name}`} subtitle="Opening balance, invoices, credit notes, receipts and ageing" maxWidth="6xl">
+          <div className="flex justify-end mb-2">
+            <button
+              data-email-statement
+              onClick={() => setEmailDoc({ kind: 'statement', context: { docNumber: statementParty.name, partyName: statementParty.name } })}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold text-xs"
+            >
+              <Mail className="w-3.5 h-3.5" /> Email statement
+            </button>
+          </div>
           <PartyStatementPanel party={statementParty} />
         </Modal>
       )}
@@ -1079,6 +1211,64 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
         </Modal>
       )}
 
+      {/* Fix 10 A6: Credit Note dialog — amount (≤ open to credit), reason (required), date, confirm */}
+      {cnTarget && (
+        <Modal
+          isOpen={true}
+          onClose={() => setCnTarget(null)}
+          title={`Credit Note against ${cnTarget.invoiceNumber}`}
+          subtitle={`Party: ${cnTarget.billToPartyName} • Invoice total: ${formatINR(cnTarget.grandTotal)} • Open to credit: ${formatINR(cnOpenToCredit)}`}
+          maxWidth="md"
+        >
+          <div className="space-y-3 text-xs">
+            <p className="text-sky-200 bg-sky-950/40 border border-sky-700/40 rounded-lg p-2.5">
+              A credit note reduces the receivable on this invoice. You can credit part of it; the balance stays open for a later credit note. The note mirrors the invoice's GST in the same proportion.
+            </p>
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Credit Amount (₹) *</label>
+                <input
+                  type="number"
+                  step="0.01"
+                  max={cnOpenToCredit}
+                  value={cnAmount || ''}
+                  onChange={e => setCnAmount(Number(e.target.value))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
+                />
+                <p className="text-[10px] text-[#A8A299] mt-1">At most {formatINR(cnOpenToCredit)} is open to credit.</p>
+              </div>
+              <div>
+                <label className="block text-[#A8A299] mb-1 font-semibold">Credit Note Date *</label>
+                <input
+                  type="date"
+                  value={cnDate}
+                  onChange={e => setCnDate(e.target.value)}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+            </div>
+            <div>
+              <label className="block text-[#A8A299] mb-1 font-semibold">Reason *</label>
+              <textarea
+                rows={3}
+                value={cnReason}
+                onChange={e => setCnReason(e.target.value)}
+                placeholder="e.g. Rate correction after customer dispute / short shipment / post-GSTR-1 adjustment"
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2 border-t border-[#1C2D4A]">
+              <button type="button" onClick={() => setCnTarget(null)} className="px-3 py-1.5 rounded bg-[#16263F] text-[#A8A299]">
+                Cancel
+              </button>
+              <button type="button" onClick={handleConfirmCn} className="px-4 py-1.5 rounded bg-emerald-600 hover:bg-emerald-700 text-white font-bold">
+                Issue Credit Note
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* WhatsApp Payment Reminder Preview Modal */}
       {waReminderInvoice && (
         <WhatsAppPreviewModal
@@ -1090,6 +1280,44 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           shipmentId={waReminderInvoice.shipmentId}
           docTitle={`Tax Invoice ${waReminderInvoice.invoiceNumber}`}
         />
+      )}
+
+      {/* Fix 10 D11: Email draft modal */}
+      {emailDoc && (
+        <EmailDraftModal
+          isOpen={true}
+          onClose={() => setEmailDoc(null)}
+          kind={emailDoc.kind}
+          context={emailDoc.context}
+          shipmentId={emailDoc.shipmentId}
+          onDownloadPdf={emailDoc.pdf}
+        />
+      )}
+
+      {/* Fix 10 D13: match a bank statement to open invoices */}
+      {showBankMatch && <BankMatchModal onClose={() => setShowBankMatch(false)} />}
+
+      {/* Fix 10 D3: Export for Tally — date range + vouchers / ledger masters XML */}
+      {tallyOpen && (
+        <Modal isOpen={true} onClose={() => setTallyOpen(false)} title="Export for Tally" subtitle="TallyPrime import XML — sales, purchase, receipts, payments" maxWidth="md">
+          <div className="space-y-3 text-xs">
+            <div data-tally-modal-draft className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 p-2.5">{TALLY_DRAFT_NOTE}</div>
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[11px] text-[#A8A299]">From date
+                <input type="date" data-tally-from value={tallyFrom} onChange={e => setTallyFrom(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+              </label>
+              <label className="block text-[11px] text-[#A8A299]">To date
+                <input type="date" data-tally-to value={tallyTo} onChange={e => setTallyTo(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+              </label>
+            </div>
+            <p className="text-[11px] text-[#A8A299]">Sales total in range: <strong className="text-[#F4EFE6]">{formatINR(tallySalesTotal(invoices, { fromIso: tallyFrom || undefined, toIso: tallyTo || undefined }))}</strong> — this must match your Invoicing total for the same dates.</p>
+            <p className="text-[10px] text-[#6E6A64]">Leave the dates blank to export everything. Set the ledger names in Settings &gt; Tally Ledgers.</p>
+            <div className="flex flex-wrap gap-2 pt-1">
+              <button data-tally-dl-vouchers onClick={() => downloadTally('vouchers')} className="px-3 py-1.5 rounded bg-[#E88B2A] text-[#0A1628] font-bold">Download vouchers XML</button>
+              <button data-tally-dl-masters onClick={() => downloadTally('masters')} className="px-3 py-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">Download ledger masters XML</button>
+            </div>
+          </div>
+        </Modal>
       )}
     </div>
   );

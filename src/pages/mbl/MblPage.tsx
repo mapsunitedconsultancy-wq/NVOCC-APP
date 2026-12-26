@@ -36,15 +36,20 @@ import { FilePreview } from '../../components/common/FilePreview';
 import { legacyFileRef } from '../../lib/fileStore';
 import { RecordMblModal } from './RecordMblModal';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
-import { formatSystemTimestamp, formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { formatSystemTimestamp, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
+import { buildCsnPackCsv, buildCsnPackJson } from '../../lib/csnPack';
 import { getNow } from '../../lib/time';
 import { reconcileMblRecord } from '../../lib/iso6346';
 import { buildCsv } from '../../lib/csvCell';
 import { reconciledBadgeText, summariseMblReconciliation } from '../../lib/mblReconView';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { voyageSlotSummary } from '../../lib/slotPurchases';
+import { companyRateFor } from '../../lib/companyFx';
+import { formatINR } from '../../utils/formatters';
 
 export const MblPage: React.FC = () => {
-  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView, addAuditLog, cancelMBL, deliveryOrders } = useApp();
+  const { mbls, updateMBL, setActivePrintDoc, showToast, hbls, currentUser, firmDetails, viewParam, setViewParam, setActiveView, addAuditLog, cancelMBL, deliveryOrders, shipments, invoices, exchangeRates } = useApp();
+  const mblFxRate = companyRateFor('USD', invoices, exchangeRates).rate;
   const perm = usePermission();
   // Fix 9 C4: edit and cancel a saved MBL
   const [editingMbl, setEditingMbl] = useState<MBL | null>(null);
@@ -188,6 +193,22 @@ export const MblPage: React.FC = () => {
     showToast('success', 'Carrier Manifest Exported', 'Downloaded full MBL ocean manifest in CSV format.');
   };
 
+  // D2: CSN pack (per vessel/voyage) — CSV for Excel or JSON, built from this voyage's HBLs. No ICEGATE call (R-f).
+  const downloadCsnPack = (mbl: MBL, voyageHbls: typeof hbls, kind: 'csv' | 'json') => {
+    const safe = (mbl.vesselVoyage || mbl.mblNumber || 'voyage').replace(/[^A-Za-z0-9_-]/g, '_');
+    const content = kind === 'csv'
+      ? buildCsnPackCsv(voyageHbls)
+      : buildCsnPackJson(voyageHbls, mbls, { vesselVoyage: mbl.vesselVoyage, filedBy: currentUser.name, generatedAt: formatSystemTimestamp(getSystemDate()) });
+    const blob = new Blob([content], { type: kind === 'csv' ? 'text/csv;charset=utf-8;' : 'application/json' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `CSN_Pack_${safe}_${getSystemDateISO()}.${kind}`;
+    a.click();
+    addAuditLog('Exported CSN pack', 'MBL', mbl.mblNumber, `${currentUser.name} exported the CSN pack (${kind.toUpperCase()}) for ${mbl.vesselVoyage || mbl.mblNumber} (${voyageHbls.length} HBL(s)).`);
+    showToast('success', 'CSN Pack Ready', `CSN pack for ${voyageHbls.length} HBL(s) downloaded as ${kind.toUpperCase()}. DRAFT — confirm with your customs broker before filing.`);
+  };
+
   return (
     <div className="space-y-4 text-xs">
       {viewParam && !viewParam.startsWith('filter:') ? (
@@ -258,6 +279,27 @@ export const MblPage: React.FC = () => {
                     <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
                     Audit HBLs
                   </button>
+                  {/* D2: CSN pack for this voyage (Excel-openable CSV + JSON). No ICEGATE call (R-f). */}
+                  <button
+                    data-csn-pack-csv
+                    onClick={() => downloadCsnPack(detailMbl, matchingHbls, 'csv')}
+                    disabled={matchingHbls.length === 0}
+                    title={matchingHbls.length === 0 ? 'No consolidated HBLs on this voyage yet' : 'Download the CSN pack as CSV (opens in Excel)'}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSN pack (Excel)
+                  </button>
+                  <button
+                    data-csn-pack-json
+                    onClick={() => downloadCsnPack(detailMbl, matchingHbls, 'json')}
+                    disabled={matchingHbls.length === 0}
+                    title={matchingHbls.length === 0 ? 'No consolidated HBLs on this voyage yet' : 'Download the CSN pack as JSON'}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    CSN pack (JSON)
+                  </button>
                   <button
                     onClick={() => setEdiMbl(detailMbl)}
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-400 border border-[#26395A] font-semibold"
@@ -309,6 +351,33 @@ export const MblPage: React.FC = () => {
                   </div>
                 </div>
               </div>
+
+              {/* D19: slots bought vs used for this voyage (jobs linked through the consolidated HBLs) */}
+              {(() => {
+                const voyageJobs = shipments.filter(s => matchingHbls.some(h => h.shipmentId === s.id));
+                const summary = voyageSlotSummary(voyageJobs, mblFxRate);
+                if (summary.purchases.length === 0 && summary.bought === 0) return null;
+                return (
+                  <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-mbl-slots>
+                    <div className="flex items-center justify-between flex-wrap gap-2">
+                      <span className="text-[10px] font-bold uppercase tracking-wider text-[#E88B2A] block">Slots bought vs used (this voyage)</span>
+                      <div className="flex items-center gap-3 text-[11px] text-[#A8A299]">
+                        <span>Bought: <strong className="text-[#F4EFE6]">{summary.bought} TEU</strong></span>
+                        <span>Used: <strong className="text-[#F4EFE6]">{summary.used} TEU</strong></span>
+                        <span className={summary.bought - summary.used >= 0 ? 'text-emerald-300' : 'text-amber-300'}>
+                          {summary.bought - summary.used >= 0 ? `Spare: ${summary.bought - summary.used} TEU` : `Short: ${summary.used - summary.bought} TEU`}
+                        </span>
+                        <span>Cost: <strong className="text-[#F4EFE6]">{formatINR(summary.costINR)}</strong></span>
+                      </div>
+                    </div>
+                    {summary.purchases.map(p => (
+                      <div key={p.id} className="text-[11px] text-[#F4EFE6] bg-[#16263F] border border-[#26395A] rounded px-2 py-1">
+                        {p.jobNo || p.jobId} · {p.soldByName} · {p.teu} TEU @ {p.currency} {p.costPerTeu.toLocaleString('en-IN')}/TEU{p.reference ? ` · ${p.reference}` : ''}
+                      </div>
+                    ))}
+                  </div>
+                );
+              })()}
 
               <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-3">
                 <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
@@ -1041,7 +1110,7 @@ export const MblPage: React.FC = () => {
           onClose={() => setSelectedMblForWa(null)}
           recipientName={`Destination Agent (${selectedMblForWa.pod.split(' ')[0]})`}
           docTitle={`Master B/L ${selectedMblForWa.mblNumber}`}
-          defaultMessage={`Dear Overseas Agency Desk,\n\nPlease find Master Bill of Lading particulars for upcoming vessel arrival:\n\n🚢 *Carrier & Vessel:* ${selectedMblForWa.carrierName} - ${selectedMblForWa.vesselVoyage}\n📄 *Master B/L:* ${selectedMblForWa.mblNumber} (Booking: ${selectedMblForWa.carrierBookingRef})\n📍 *Route:* ${selectedMblForWa.pol} ➔ ${selectedMblForWa.pod}\n📦 *Containers:* ${selectedMblForWa.containerNumbers.join(', ')}\n📑 *Linked House Bs/L:* ${selectedMblForWa.linkedHbls.join(', ')}\n💰 *Ocean Freight:* ${formatUSD(selectedMblForWa.freightAmountUSD)} (${selectedMblForWa.paymentStatus})\n✅ *Status:* ${selectedMblForWa.status}\n\nYou can access the verified Master Carrier manifest here:\n${buildTrackingUrl(firmDetails, selectedMblForWa.mblNumber)}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
+          defaultMessage={`Dear Overseas Agency Desk,\n\nPlease find Master Bill of Lading particulars for upcoming vessel arrival:\n\n🚢 *Carrier & Vessel:* ${selectedMblForWa.carrierName} - ${selectedMblForWa.vesselVoyage}\n📄 *Master B/L:* ${selectedMblForWa.mblNumber} (Booking: ${selectedMblForWa.carrierBookingRef})\n📍 *Route:* ${selectedMblForWa.pol} ➔ ${selectedMblForWa.pod}\n📦 *Containers:* ${selectedMblForWa.containerNumbers.join(', ')}\n📑 *Linked House Bs/L:* ${selectedMblForWa.linkedHbls.join(', ')}\n💰 *Ocean Freight:* ${formatUSD(selectedMblForWa.freightAmountUSD)} (${selectedMblForWa.paymentStatus})\n✅ *Status:* ${selectedMblForWa.status}\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
         />
       )}
     </div>

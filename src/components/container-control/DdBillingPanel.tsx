@@ -52,7 +52,7 @@ export const CreateDdInvoiceButton: React.FC<{ row: Rec; billing?: DdBoxBilling;
       disabled={st.disabled}
       title={st.title}
       onClick={() => dd.create(row, b)}
-      className={`${compact ? 'p-1.5' : 'px-2.5 py-1'} rounded-lg bg-amber-950/70 hover:bg-amber-900 text-amber-300 border border-amber-800 text-xs font-bold whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1`}
+      className={`${compact ? 'p-1.5' : 'px-2.5 py-1'} rounded-lg bg-amber-500 hover:bg-amber-400 text-slate-950 border border-amber-600 text-xs font-bold whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed inline-flex items-center gap-1`}
     >
       <FileText className="w-3.5 h-3.5" />
       {!compact && 'Create D&D invoice'}

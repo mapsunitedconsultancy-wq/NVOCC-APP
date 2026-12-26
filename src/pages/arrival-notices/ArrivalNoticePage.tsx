@@ -7,6 +7,7 @@ import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { mailtoLink, waMeLink } from '../../lib/messagingAdapter';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { invoiceMoney } from '../../lib/invoicePayments';
 import { noticeIsPaid } from '../../lib/arrivalNoticeView';
@@ -77,12 +78,24 @@ export const ArrivalNoticePage: React.FC = () => {
     chargeMaster,
     shipments,
     ddTariffs,
+    managedContainers,
     firmDetails,
     parties,
     setActivePrintDoc,
     addAuditLog,
     showToast
   } = useApp();
+
+  // B17: the arrival notice resolves free days with the SAME inputs as Container Control, including the managed
+  // container's own typed free-days override — so the two screens never disagree (14 vs 7).
+  const managedBoxFor = (job: any, sizeType?: string) => {
+    const boxNo = String(job?.containers?.[0]?.containerNumber || '').replace(/\s+/g, '').toUpperCase();
+    return (managedContainers || []).find((c: any) =>
+      String(c.shipmentId || '') === String(job?.id || '') &&
+      (!boxNo || String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() === boxNo) &&
+      (!sizeType || !c.sizeType || String(c.sizeType) === String(sizeType))
+    ) || null;
+  };
 
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'DRAFT' | 'SENT' | 'ACKNOWLEDGED'>('ALL');
@@ -112,7 +125,7 @@ export const ArrivalNoticePage: React.FC = () => {
   const filteredNotices = useMemo(() => {
     const q = searchQuery.trim().toLowerCase();
     // R9: blanks on a stored notice are read from the import job / HBL / MBL (charges, free days, route, dates)
-    const enriched = arrivalNotices.map(an => enrichArrivalNotice(an as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[], ddTariffs }) as ArrivalNoticeRecord);
+    const enriched = arrivalNotices.map(an => enrichArrivalNotice(an as any, { shipments: shipments as any[], hbls: hbls as any[], mbls: (mbls || []) as any[], chargeMaster: (chargeMaster || []) as any[], ddTariffs, managedContainers: (managedContainers || []) as any[] }) as ArrivalNoticeRecord);
     return enriched.filter(an => {
       if (statusFilter !== 'ALL' && an.status !== statusFilter) return false;
       if (!q) return true;
@@ -197,7 +210,7 @@ export const ArrivalNoticePage: React.FC = () => {
   const openEditModal = (an: ArrivalNoticeRecord) => {
     setEditingNotice(an);
     const job = noticeJobOf(an);
-    const days = Number(an.grantedFreeDays) > 0 ? Number(an.grantedFreeDays) : noticeImportFreeDays({ job, sizeType: an.containers?.[0]?.sizeType, ddTariffs });
+    const days = Number(an.grantedFreeDays) > 0 ? Number(an.grantedFreeDays) : noticeImportFreeDays({ job, sizeType: an.containers?.[0]?.sizeType, ddTariffs, managed: managedBoxFor(job, an.containers?.[0]?.sizeType) });
     setEditFreeDays(days);
     setEditFreeExpiry(noticeFreeTimeExpiry(job, days) || an.freeDaysExpiryDate || '');
     setEditCfs(an.cfsName);
@@ -253,6 +266,16 @@ export const ArrivalNoticePage: React.FC = () => {
 
   const handleConfirmDispatch = () => {
     if (!dispatchTarget || !dispatchRecipient.trim()) return;
+    // Fix 10 D11 / R-f: the app sends nothing. Open the user's mail app (mailto) or WhatsApp (wa.me); they send it.
+    const n = dispatchTarget.notice;
+    const subject = `Import Arrival Notice — B/L ${n.hblNumber} (${n.vesselName}/${n.voyageNo})`;
+    const body = `Dear ${n.consigneeName},\n\nThis is the arrival notice for B/L ${n.hblNumber}.\nVessel / Voyage: ${n.vesselName} ${n.voyageNo}\nETA: ${formatDateStandard(n.eta)}\nPOD / CFS: ${n.podName} / ${n.cfsName}\nPayable for DO: ₹${Number(n.totalPayableINR || 0).toLocaleString('en-IN')}\nFree days expire: ${formatDateStandard(n.freeDaysExpiryDate)}\n\nThe arrival notice is attached. Please arrange clearance and collection.\n\nRegards,\n${firmDetails?.tradeName || firmDetails?.legalName || ''}`;
+    if (dispatchTarget.channel === 'Email') {
+      window.open(mailtoLink({ to: dispatchRecipient.trim(), subject, body }), '_blank');
+    } else {
+      const link = waMeLink(dispatchRecipient.trim(), `${subject}\n\n${body}`);
+      if (link) window.open(link, '_blank');
+    }
     dispatchArrivalNotice(dispatchTarget.notice.id, dispatchTarget.channel, dispatchRecipient.trim());
     setDispatchTarget(null);
   };

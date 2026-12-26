@@ -14,18 +14,29 @@ export const DEFAULT_CHARGE_MASTER: ChargeMasterItem[] = [
   { id: 'cm-trp', code: 'TRP', name: 'Inland Container Drayage / Haulage (GTA)', category: 'Transport', sacCode: '996519', gstRate: 5, defaultCurrency: 'INR', defaultRate: 22000, exportZeroRatedUnderLut: false },
 ];
 
+export interface ResolvedChargeGst {
+  sacCode: string;
+  gstRate: number;
+  // Fix 10 D4: GST treatment carried from the matched Charge Master line (undefined when matched by keyword only).
+  rcm?: boolean;
+  itc?: 'with' | 'without';
+  taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
+}
+
 export function resolveChargeGstRate(
   descOrCode: string,
   chargeMaster: ChargeMasterItem[] = DEFAULT_CHARGE_MASTER,
   isExportLut: boolean = false
-): { sacCode: string; gstRate: number } {
+): ResolvedChargeGst {
   const q = (descOrCode || '').toLowerCase();
   const matched = chargeMaster.find(
     m => q.includes(m.code.toLowerCase()) || q.includes(m.name.toLowerCase()) || q.includes(m.category.toLowerCase())
   );
   if (matched) {
-    const rate = isExportLut && matched.exportZeroRatedUnderLut ? 0 : matched.gstRate;
-    return { sacCode: matched.sacCode, gstRate: rate };
+    const treatment = matched.taxTreatment || 'taxable';
+    // zero-rated / exempt charges carry 0% GST; LUT export zero-rating also forces 0.
+    const rate = (treatment === 'zero_rated' || treatment === 'exempt' || (isExportLut && matched.exportZeroRatedUnderLut)) ? 0 : matched.gstRate;
+    return { sacCode: matched.sacCode, gstRate: rate, rcm: matched.rcm, itc: matched.itc, taxTreatment: treatment };
   }
   // Ocean freight / sea freight SAC 996511 is 0% on export under LUT, else 5%
   if (q.includes('ocean') || q.includes('freight') || q.includes('baf') || q.includes('lss') || q.includes('caf') || q.includes('isps')) {

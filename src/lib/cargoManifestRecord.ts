@@ -54,7 +54,11 @@ export function withManifestOverride(
   return list;
 }
 
-/** Slot operator as saved on the sailing; "Not set" when none was entered (never a made-up default). */
-export function manifestSlotOperator(sailing?: Pick<Sailing, 'slotOperatorName'> | null): string {
-  return String(sailing?.slotOperatorName || '').trim() || 'Not set';
+/**
+ * Slot operator as saved on the sailing. B18: when no distinct slot operator was entered we fall back to the
+ * sailing's carrier — the same `slotOperatorName || carrierName` rule the Sailing Hub uses — so the manifest and
+ * the hub never disagree (Maersk vs "NOT SET"). Still "Not set" when neither is entered (never a made-up default).
+ */
+export function manifestSlotOperator(sailing?: Partial<Pick<Sailing, 'slotOperatorName' | 'carrierName'>> | null): string {
+  return String(sailing?.slotOperatorName || '').trim() || String(sailing?.carrierName || '').trim() || 'Not set';
 }

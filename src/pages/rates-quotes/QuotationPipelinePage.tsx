@@ -27,6 +27,7 @@ import {
 import { daysBetween, getToday } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { quoteSigner } from '../../lib/quoteSigner';
+import { exportSailingOptions } from '../../lib/sailingKind';
 import {
   computeChargeFinancials,
   DEFAULT_FX_RATES,
@@ -48,6 +49,7 @@ import { resolveCompanyUsdRate } from '../../lib/companyFx';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { mailtoLink } from '../../lib/messagingAdapter';
 import { Modal } from '../../components/common/Modal';
 import {
   AlertCircle,
@@ -112,6 +114,7 @@ export const QuotationPipelinePage: React.FC = () => {
     showToast,
     currentUser,
     customPorts,
+    exchangeRates,
   } = useApp();
 
   const [activeTab, setActiveTab] = useState<'funnel' | 'analytics' | 'intake'>('funnel');
@@ -276,8 +279,8 @@ export const QuotationPipelinePage: React.FC = () => {
     setEmailModalQuote(quote);
   };
 
-  const handleConfirmEmailSend = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Fix 10 D11 / R-f: nothing is sent by the app. Open a ready mailto the user sends, and log the draft honestly.
+  const logQuoteEmail = (status: 'Draft' | 'Opened') => {
     if (!emailModalQuote) return;
     sendMessage({
       partyName: emailModalQuote.customerName,
@@ -285,14 +288,26 @@ export const QuotationPipelinePage: React.FC = () => {
       recipient: `${emailModalQuote.customerName} (${emailTo})`,
       shipmentId: emailModalQuote.quoteNumber,
       direction: 'Outbound',
-      status: 'Delivered',
-      body: `[${emailSubject}] ${emailBody}`,
-    });
+      status,
+      subject: emailSubject,
+      body: emailBody,
+      templateKey: 'email:quote',
+    } as any);
     if (emailModalQuote.stage === 'Quote Drafted') {
       updateSalesQuotation(emailModalQuote.id, { stage: 'Sent to Customer' });
     }
-    showToast('success', 'Quotation Emailed', `Dispatched ${emailModalQuote.quoteNumber} PDF summary to ${emailTo}.`);
+  };
+  const handleOpenQuoteEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailModalQuote) return;
+    window.open(mailtoLink({ to: emailTo, subject: emailSubject, body: emailBody }), '_blank');
+    logQuoteEmail('Opened');
+    showToast('info', 'Mail app opened', `Your email app opened with the ${emailModalQuote.quoteNumber} draft. Attach the PDF and send it yourself.`);
     setEmailModalQuote(null);
+  };
+  const handleCopyQuoteEmail = async () => {
+    try { await navigator.clipboard.writeText(`Subject: ${emailSubject}\n\n${emailBody}`); showToast('success', 'Copied', 'Subject and body copied.'); } catch { showToast('error', 'Copy failed', 'Select the text and copy it by hand.'); }
+    logQuoteEmail('Draft');
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -464,7 +479,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const winRate = totalQuotes > 0 ? Math.round((wonQuotes / (wonQuotes + lostQuotes || 1)) * 100) : 0;
   // Fix 9 E15: the KPI card counts only the quotes decided in the last 30 days
   const win30 = winRateLast30Days(salesQuotations, getToday());
-  const companyUsd = resolveCompanyUsdRate(invoices as any[]);
+  const companyUsd = resolveCompanyUsdRate(invoices as any[], exchangeRates);
   const totalPipelineValueUSD = salesQuotations
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
     .reduce((acc, q) => acc + q.offeredRateUSD * q.containerCount, 0);
@@ -520,8 +535,11 @@ export const QuotationPipelinePage: React.FC = () => {
     const fpodDisplay = resolvePortLabel(effectiveFpodCode);
     const offeredNum = Number(offeredRateUSD) || 0;
 
+    // B5: a new quote starts with ONLY the lines the user typed. The ocean-freight line appears only when an offered
+    // rate was entered, the origin-charges line only when origin charges were entered; there is no automatic Rs 4,500
+    // documentation fee and no invented charge.
     const initialLines = [
-      {
+      ...(offeredNum > 0 ? [{
         id: `ql-${Date.now()}-1`,
         code: 'OFT',
         description: `Ocean Freight (${polCode} → ${podCode})`,
@@ -532,8 +550,8 @@ export const QuotationPipelinePage: React.FC = () => {
         rate: offeredNum,
         amount: totalContainers * offeredNum,
         paymentTerm: 'Prepaid' as const,
-      },
-      {
+      }] : []),
+      ...(Number(originChargesINR) > 0 ? [{
         id: `ql-${Date.now()}-2`,
         code: 'THC-O',
         description: 'Origin Terminal Handling (Indian Port)',
@@ -544,21 +562,13 @@ export const QuotationPipelinePage: React.FC = () => {
         rate: Math.round(originChargesINR / totalContainers),
         amount: originChargesINR,
         paymentTerm: 'Prepaid' as const,
-      },
-      {
-        id: `ql-${Date.now()}-3`,
-        code: 'DOC',
-        description: 'Documentation & B/L Issuance Fee',
-        basis: 'Per BL' as const,
-        qty: 1,
-        currency: 'INR' as const,
-        buyRate: 0,
-        rate: 4500,
-        amount: 4500,
-        paymentTerm: 'Prepaid' as const,
-      },
+      }] : []),
     ];
-    const fin = computeChargeFinancials(initialLines, DEFAULT_FX_RATES);
+    // A5/D1: price the preview with the company USD rate (table/invoice); 0 when none so USD lines read "set FX rate".
+    const quoteFxRates = (companyUsd.source === 'table' || companyUsd.source === 'invoice') && companyUsd.rate > 1
+      ? { ...DEFAULT_FX_RATES, USD: companyUsd.rate }
+      : { ...DEFAULT_FX_RATES, USD: 0 };
+    const fin = computeChargeFinancials(initialLines, quoteFxRates);
 
     const newQ: SalesQuotation = {
       id: `quote-pipe-${Date.now()}`,
@@ -576,7 +586,8 @@ export const QuotationPipelinePage: React.FC = () => {
         phone: contactPhone,
       },
       consigneeId: consigneeMode === 'CRM' ? selectedConsigneeId : undefined,
-      consigneeName: consigneeName || 'TO ORDER',
+      // B5: no invented "TO ORDER" default — the consignee is blank until the user types one.
+      consigneeName: consigneeName || '',
       consigneeAddress,
       consigneeVatEori,
       notifyParty: notifySameAsConsignee ? 'Same as Consignee' : notifyPartyCustom || 'Same as Consignee',
@@ -599,7 +610,8 @@ export const QuotationPipelinePage: React.FC = () => {
       offeredRateUSD: offeredNum,
       marginINR: Number(marginINR) || fin.marginINR,
       validTill: formatDateStandard(validUntil),
-      requiredByDate: formatDateStandard(addDays(getSystemDate(), 10)),
+      // B5: no invented "required by today + 10 days" — left blank (the form has no such field to type one).
+      requiredByDate: '',
       salesPerson,
       stage: 'RFQ Received',
       ageDays: 0,
@@ -621,8 +633,9 @@ export const QuotationPipelinePage: React.FC = () => {
       originChargesINR,
       destinationChargesINR,
       termsConditions,
-      // Fix 9 E15: the company's own USD rate (from its invoices) when there is one
-      fxRates: companyUsd.source === 'invoice' ? { ...DEFAULT_FX_RATES, USD: companyUsd.rate } : DEFAULT_FX_RATES,
+      // Fix 10 A5/D1: the company's own USD rate (Exchange Rates table, else latest invoice); 0 when none is set
+      // so the quote shows "set FX rate" instead of a silent 84.25 default.
+      fxRates: quoteFxRates,
       chargeLines: initialLines,
       // P2: a new company's quote starts with NO carrier, free days or carrier rows: they are typed on the rate builder
       selectedCarrier: isNewTenantWorkspace() ? '' : 'Maersk',
@@ -1038,6 +1051,10 @@ export const QuotationPipelinePage: React.FC = () => {
                       <span className="text-[#A8A299] block text-[10px] uppercase">Est. Gross Margin</span>
                       {(() => {
                         const canon = getCanonicalQuoteTotals(detailQuote);
+                        // B5: with no buy rate typed the margin is unknown, not 100%.
+                        if (canon.buyMissing) {
+                          return <strong className="font-mono text-amber-400">Buy rate missing</strong>;
+                        }
                         return (
                           <strong className="font-mono text-[#E88B2A]">
                             ₹{canon.marginINR.toLocaleString('en-IN')} ({canon.marginPct}%)
@@ -1165,7 +1182,7 @@ export const QuotationPipelinePage: React.FC = () => {
             {showRateBuilder && (
               <QuoteRateBuilder
                 quote={detailQuote}
-                sailings={sailings}
+                sailings={exportSailingOptions(sailings, shipments)}
                 users={users}
                 currentUser={currentUser}
                 firmDetails={firmDetails}
@@ -2257,8 +2274,9 @@ export const QuotationPipelinePage: React.FC = () => {
 
       {/* Step 12: Email Dispatch Modal */}
       {emailModalQuote && (
-        <Modal isOpen={Boolean(emailModalQuote)} onClose={() => setEmailModalQuote(null)} title={`Send Quotation via Email — ${emailModalQuote.quoteNumber}`} maxWidth="lg">
-          <form onSubmit={handleConfirmEmailSend} className="space-y-3 text-xs">
+        <Modal isOpen={Boolean(emailModalQuote)} onClose={() => setEmailModalQuote(null)} title={`Email Quotation — ${emailModalQuote.quoteNumber}`} maxWidth="lg">
+          <form onSubmit={handleOpenQuoteEmail} className="space-y-3 text-xs">
+            <div className="rounded-lg border border-sky-800 bg-sky-950/30 text-sky-200 p-2 text-[11px]">Nothing is sent by the app. "Open in mail app" fills your email with this draft — attach the PDF and send it yourself.</div>
             <div>
               <label className="text-[#A8A299] block mb-1">Recipient Email *</label>
               <input
@@ -2297,10 +2315,18 @@ export const QuotationPipelinePage: React.FC = () => {
                 Cancel
               </button>
               <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold flex items-center gap-1.5"
+                type="button"
+                onClick={handleCopyQuoteEmail}
+                className="px-4 py-2 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold"
               >
-                <Send className="w-3.5 h-3.5" /> Dispatch Email &amp; PDF Summary
+                Copy text
+              </button>
+              <button
+                type="submit"
+                disabled={!emailTo.trim()}
+                className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Send className="w-3.5 h-3.5" /> Open in mail app
               </button>
             </div>
           </form>

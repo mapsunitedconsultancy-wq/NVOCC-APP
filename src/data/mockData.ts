@@ -44,8 +44,9 @@ export const FIRM_DETAILS = {
   // Fix 9 D19: company default credit days for invoices when the party has none (0 = due on receipt)
   defaultCreditDays: 0,
   imdgAmendment: '42-24',
-  lawJurisdiction:
-    'The Contract evidenced by or contained in this Bill of Lading shall be governed by the laws of India and any claim or dispute arising hereunder shall be subject to the exclusive jurisdiction of the Courts in Gujarat, India.',
+  // C9: no hardcoded "Courts in Gujarat" default — the print derives the clause from the company's own state
+  // (see lib/blLawJurisdiction.ts) until a company types its own in Settings > Branding.
+  lawJurisdiction: '',
   city: '',
   state: '',
   logoUrl: '',
@@ -59,6 +60,26 @@ export const FIRM_DETAILS = {
   // carries a visible "DRAFT - check before filing" mark until a customs
   // broker approves the format. Only Super Admin can switch it on.
   manifestFormatsApproved: false,
+  // Fix 10 D14: DG Shipping MTO (Multimodal Transport Operator) registration — printed on every HBL,
+  // warned 30 days before expiry, and blocks "Issue final HBL" once expired. Blank until the company enters it.
+  mtoRegistrationNumber: '',
+  mtoExpiryDate: '',
+  // Fix 10 D17: authorised signatory shown on HBL / DO / invoice / statement / quote prints. Blank until entered.
+  signatoryName: '',
+  signatoryDesignation: '',
+  // Fix 10 D4: when false (default) the Charge Master GST defaults (SAC, rate, RCM, ITC, treatment) carry a
+  // "DRAFT — confirm with your CA" mark. Only Super Admin switches it on after a CA has confirmed them.
+  gstDefaultsApproved: false,
+  // Fix 10 D3: Tally ledger-name mapping used by "Export for Tally". Blank entries fall back to sensible defaults.
+  tallyLedgers: {} as Partial<import('../lib/tallyExport').TallyLedgerMap>,
+  // Fix 10 D11: company "From" name and email signature used when building email drafts. Blank until entered.
+  emailFromName: '',
+  emailSignature: '',
+  // Fix 10 D9: GST e-invoice is off until the company switches it on and names its GSP. No API key is ever stored (R-f).
+  eInvoiceEnabled: false,
+  eInvoiceGspName: '',
+  // Fix 10 D6: live tracking is off until a provider is connected; this build never calls one (R-f).
+  trackingProviderName: '',
   bankAccounts: [] as BankAccount[]
 };
 

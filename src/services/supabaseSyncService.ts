@@ -33,6 +33,27 @@ export interface WorkspaceSnapshot {
   waTemplates?: any[];
   cargoManifests?: any[];
   waRules?: Record<string, boolean>;
+  // Fix 10 A2: the company firm profile (address, bank, UPI, logo/seal/letterhead/signature cloud URLs), shared by
+  // every login of the company instead of living in each user's metadata.
+  firmProfile?: Record<string, any>;
+  // Fix 10 A3: collections that were only in the browser before (LCL boxes, agent ledger, EGM filings, SRRs, rates,
+  // old quotes, WhatsApp opt-outs, quote lane templates) and the arrival-notice clauses.
+  consolidationBoxes?: any[];
+  agentTransactions?: any[];
+  egmFilings?: any[];
+  arrivalNoticeClauses?: string[];
+  srrs?: any[];
+  carrierRates?: any[];
+  oldQuotes?: any[];
+  waOptOuts?: any[];
+  quoteLaneTemplates?: any[];
+  // Fix 10 D1: company exchange-rate table (USD/EUR/... to INR by date and type)
+  exchangeRates?: any[];
+  // Fix 10 D20: planned empty-container repositioning moves
+  repositioningMoves?: any[];
+  openingBalances?: any[];
+  // Fix 10 A12: map a Customer login (by lowercased email) to the party id it may see on the portal
+  customerPartyLinks?: Record<string, string>;
   updatedAt?: string;
 }
 
