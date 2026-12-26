@@ -5,7 +5,8 @@ import { useApp } from '../../context/AppContext';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { extractShippingInstructionFromText } from '../../lib/siExtractor';
 import type { ShippingInstruction } from '../../types/v4Types';
-import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive } from 'lucide-react';
+import { Ship, FileText, MessageSquare, ExternalLink, Receipt, QrCode, Upload, CheckCircle2, Archive, Map as MapIcon } from 'lucide-react';
+import { JobTrackingMap } from '../shipments/JobTrackingMap';
 import { UpiQr } from '../../components/common/UpiQr';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
@@ -29,6 +30,7 @@ export const CustomerPortalPage: React.FC = () => {
   // F2: a Super Admin can preview the portal as any party that has at least one job (read-only)
   const isSuperAdmin = currentUser?.role === 'super_admin';
   const [viewAsName, setViewAsName] = useState('');
+  const [mapJobId, setMapJobId] = useState<string | null>(null);
   const ownName = portalCustomerName({
     isNewCompany: isNewTenantWorkspace(),
     demoName: 'Krishna Ceramics',
@@ -301,6 +303,14 @@ export const CustomerPortalPage: React.FC = () => {
                       </button>
                     )}
                     <button
+                      onClick={() => setMapJobId(prev => prev === s.id ? null : s.id)}
+                      data-portal-map-toggle
+                      className="flex items-center gap-1 px-3 py-1.5 rounded-lg bg-[#0F1D33] hover:bg-[#1D3251] text-[#A8A299] border border-[#26395A] font-semibold text-xs"
+                    >
+                      <MapIcon className="w-3.5 h-3.5" />
+                      {mapJobId === s.id ? 'Hide map' : 'Map'}
+                    </button>
+                    <button
                       onClick={() => {
                         setActiveView('public_tracking');
                         setViewParam(s.id);
@@ -312,6 +322,12 @@ export const CustomerPortalPage: React.FC = () => {
                     </button>
                   </div>
                 </div>
+
+                {mapJobId === s.id && (
+                  <div className="pt-2 border-t border-[#1C2D4A]" data-portal-map>
+                    <JobTrackingMap job={s as any} providerConnected={false} />
+                  </div>
+                )}
 
                 <div className="grid grid-cols-2 sm:grid-cols-4 gap-2 pt-2 border-t border-[#1C2D4A] text-[11px] font-mono">
                   <div><span className="font-sans text-[#6E6A64]">Container:</span> <strong className="text-[#F4EFE6]">{s.containers[0]?.containerNumber || 'TBD'}</strong></div>

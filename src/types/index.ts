@@ -374,6 +374,9 @@ export interface Shipment {
   transitDays: number;
   roe?: number;
   roeDate?: string;
+  /** Fix 10 D6: last known position of the vessel / box — typed by the user (lat/long or a port), with the date it was true.
+   *  Never filled by an API in this build (R-f): a tracking provider is "ready to switch on" only. */
+  lastKnownPosition?: { lat?: number; lng?: number; portCode?: string; portName?: string; asOf?: string; note?: string };
 
   // CFS, Gate-In, Deposit & Empty Return (G5 / S6 / AL3)
   cfsName?: string;

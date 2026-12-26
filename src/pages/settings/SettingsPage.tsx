@@ -2361,6 +2361,20 @@ export const SettingsPage: React.FC = () => {
             </div>
           </div>
 
+          {/* Fix 10 D6: live tracking — ready to switch on, never calls an API in this build (R-f) */}
+          <div data-tracking-settings className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h4 className="font-bold text-sm text-[#F4EFE6]">Live tracking (vessel &amp; container)</h4>
+                <p className="text-[11px] text-[#A8A299]">Name a provider here for later. Until one is connected, the job map shows the lane and the last position you type on the job — never a position from an API.</p>
+              </div>
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap bg-slate-800 text-slate-300 border-slate-600" data-tracking-status>Not connected</span>
+            </div>
+            <label className="block text-[10px] text-[#A8A299]">Provider name (optional)
+              <input type="text" data-tracking-provider value={(firmDetails as any).trackingProviderName || ''} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ trackingProviderName: e.target.value } as any)} placeholder="e.g. project44 / Marine Traffic / GoComet" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
+            </label>
+          </div>
+
           <div className="space-y-2">
             {buildIntegrationRows((firmDetails as any)?.integrationCredentials, getPrimaryBankAccount(firmDetails)?.upiId).map(conn => (
               <div key={conn.key} data-integration={conn.key} className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg flex items-center justify-between gap-3">

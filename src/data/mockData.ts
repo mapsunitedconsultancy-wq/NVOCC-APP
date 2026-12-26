@@ -78,6 +78,8 @@ export const FIRM_DETAILS = {
   // Fix 10 D9: GST e-invoice is off until the company switches it on and names its GSP. No API key is ever stored (R-f).
   eInvoiceEnabled: false,
   eInvoiceGspName: '',
+  // Fix 10 D6: live tracking is off until a provider is connected; this build never calls one (R-f).
+  trackingProviderName: '',
   bankAccounts: [] as BankAccount[]
 };
 

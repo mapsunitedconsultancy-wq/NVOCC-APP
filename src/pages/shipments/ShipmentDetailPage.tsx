@@ -11,6 +11,7 @@ import { sortAuditNewestFirst } from '../../lib/auditOrder';
 import React, { useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
+import { JobTrackingMap } from './JobTrackingMap';
 import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { useApp } from '../../context/AppContext';
 import { Shipment, ContainerItem, ChargeItem } from '../../types';
@@ -1504,6 +1505,35 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               Milestone Timeline & Port Gate Events
             </span>
             <span className="text-[#A8A299]">{shipment.events.length} Historical Events</span>
+          </div>
+
+          {/* Fix 10 D6: lane map + last known position (typed; no API) */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+            <JobTrackingMap job={shipment as any} providerConnected={false} />
+            <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-2" data-lkp-editor>
+              <span className="text-[10px] font-bold text-[#A8A299] uppercase block">Last known position (type what you know)</span>
+              <div className="grid grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#A8A299]">Port code
+                  <input type="text" data-lkp-port value={shipment.lastKnownPosition?.portCode || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, portCode: e.target.value.toUpperCase(), portName: e.target.value ? shipment.lastKnownPosition?.portName : undefined } } as any)} placeholder="e.g. LKCMB" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Port name
+                  <input type="text" data-lkp-portname value={shipment.lastKnownPosition?.portName || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, portName: e.target.value } } as any)} placeholder="e.g. Colombo" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Latitude
+                  <input type="number" data-lkp-lat value={typeof shipment.lastKnownPosition?.lat === 'number' ? shipment.lastKnownPosition.lat : ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, lat: e.target.value === '' ? undefined : Number(e.target.value) } } as any)} placeholder="e.g. 6.95" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Longitude
+                  <input type="number" data-lkp-lng value={typeof shipment.lastKnownPosition?.lng === 'number' ? shipment.lastKnownPosition.lng : ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, lng: e.target.value === '' ? undefined : Number(e.target.value) } } as any)} placeholder="e.g. 79.84" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6] font-mono" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">As of (date)
+                  <input type="date" data-lkp-asof value={shipment.lastKnownPosition?.asOf || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, asOf: e.target.value } } as any)} className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Note
+                  <input type="text" data-lkp-note value={shipment.lastKnownPosition?.note || ''} onChange={e => updateShipment(shipment.id, { lastKnownPosition: { ...shipment.lastKnownPosition, note: e.target.value } } as any)} placeholder="e.g. off Colombo, awaiting berth" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+                </label>
+              </div>
+              <p className="text-[10px] text-[#6E6A64]">Type a port (code or name) or a lat/long. Nothing is fetched from an API in this build — a live provider can be connected later in Settings → Integrations.</p>
+            </div>
           </div>
 
           {/* Quick Add Event */}
