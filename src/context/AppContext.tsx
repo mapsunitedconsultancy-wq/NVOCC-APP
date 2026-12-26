@@ -376,6 +376,8 @@ interface AppContextType {
 
   invoices: Invoice[];
   addInvoice: (invoice: Invoice) => void;
+  /** Fix 10 D9: patch an existing invoice (e.g. e-invoice IRN / Ack / QR typed back from the IRP portal). */
+  updateInvoice: (invoiceId: string, patch: Partial<Invoice>) => void;
   recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => string | null;
   reversePayment: (invoiceId: string, paymentId: string, reason: string) => boolean;
   cancelInvoice: (invoiceId: string, reason: string) => void;
@@ -3358,6 +3360,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (sid && String(c.shipmentId || '') !== sid) return c;
       return { ...c, ddBilledUpTo: upTo, ddInvoiceIds: ids };
     }));
+  };
+
+  const updateInvoice = (invoiceId: string, patch: Partial<Invoice>) => {
+    setInvoices(prev => prev.map(inv => (inv.id === invoiceId || inv.invoiceNumber === invoiceId ? { ...inv, ...patch } : inv)));
   };
 
   const addInvoice = (invoice: Invoice) => {
@@ -6490,6 +6496,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         deleteMBL,
         invoices,
         addInvoice,
+        updateInvoice,
         recordPayment,
         reversePayment,
         cancelInvoice,

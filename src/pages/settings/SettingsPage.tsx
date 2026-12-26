@@ -2339,6 +2339,26 @@ export const SettingsPage: React.FC = () => {
             Third-Party Port, Customs & Accounting Gateway Connectors
           </span>
 
+          {/* Fix 10 D9: GST e-invoice (IRP) settings — ready to switch on, no API key stored (R-f) */}
+          <div data-einvoice-settings className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <div>
+                <h4 className="font-bold text-sm text-[#F4EFE6]">GST e-invoice (IRP / IRN)</h4>
+                <p className="text-[11px] text-[#A8A299]">Turn on to show IRN / Ack / QR fields on invoices and download the IRP (INV-01) JSON. The app never files it — upload on the IRP portal and paste the IRN back.</p>
+              </div>
+              <span className="px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap bg-slate-800 text-slate-300 border-slate-600" data-einvoice-status>Not connected</span>
+            </div>
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <label className="flex items-center gap-2 text-[11px] text-[#F4EFE6]">
+                <input type="checkbox" data-einvoice-enabled checked={Boolean((firmDetails as any).eInvoiceEnabled)} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ eInvoiceEnabled: e.target.checked } as any)} />
+                Enable e-invoice for this company
+              </label>
+              <label className="block text-[10px] text-[#A8A299]">GSP / provider name (optional)
+                <input type="text" data-einvoice-gsp value={(firmDetails as any).eInvoiceGspName || ''} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ eInvoiceGspName: e.target.value } as any)} placeholder="e.g. ClearTax / Masters India" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
+              </label>
+            </div>
+          </div>
+
           <div className="space-y-2">
             {buildIntegrationRows((firmDetails as any)?.integrationCredentials, getPrimaryBankAccount(firmDetails)?.upiId).map(conn => (
               <div key={conn.key} data-integration={conn.key} className="p-3 bg-[#16263F] border border-[#26395A] rounded-lg flex items-center justify-between gap-3">

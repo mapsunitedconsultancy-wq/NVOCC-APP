@@ -726,6 +726,9 @@ export interface Invoice {
   termsConditions?: string[];
   irnNumber?: string;
   ackNumber?: string;
+  // Fix 10 D9: e-invoice acknowledgement details typed / pasted from the IRP portal (never generated — R-c). Printed with the QR when present.
+  ackDate?: string;
+  signedInvoiceQr?: string;
 
   amountPaid: number;
   balanceDue: number;

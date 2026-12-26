@@ -21,6 +21,7 @@ import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
 import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
+import { buildEInvoiceJson, eInvoiceFileName, EINVOICE_DRAFT_NOTE } from '../../lib/eInvoice';
 import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel, openToCreditINR } from '../../lib/creditNotes';
 import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
@@ -29,7 +30,7 @@ interface InvoicingPageProps {
 }
 
 export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }) => {
-  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills } = useApp();
+  const { invoices, recordPayment, reversePayment, cancelInvoice, createCreditNote, setActivePrintDoc, showToast, viewParam, setViewParam, setActiveView, firmDetails, currentUser, parties, chargeMaster, vendorBills, updateInvoice } = useApp();
   const bankAccounts = firmDetails?.bankAccounts || [];
   const perm = usePermission();
 
@@ -386,6 +387,43 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </button>
             </div>
           </div>
+
+          {/* Fix 10 D9: e-invoice (IRP) — typed-back IRN / Ack / QR and the INV-01 JSON download. Shown only when the company switched it on. */}
+          {(firmDetails as any)?.eInvoiceEnabled && exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Proforma' && (
+            <div data-einvoice-panel className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <span className="font-bold text-xs text-[#F4EFE6]">GST e-invoice (IRP / IRN)</span>
+                <span className="px-2 py-0.5 rounded text-[10px] font-bold border bg-slate-800 text-slate-300 border-slate-600">Not connected</span>
+              </div>
+              <div className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px] p-2">{EINVOICE_DRAFT_NOTE}</div>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                <label className="block text-[10px] text-[#A8A299]">IRN
+                  <input data-einvoice-irn value={exactInvoiceMatch.irnNumber || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { irnNumber: e.target.value })} placeholder="Paste the 64-char IRN from the IRP portal" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Ack No
+                  <input data-einvoice-ack value={exactInvoiceMatch.ackNumber || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { ackNumber: e.target.value })} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Ack Date
+                  <input type="date" data-einvoice-ackdate value={exactInvoiceMatch.ackDate || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { ackDate: e.target.value })} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Signed QR text
+                  <input data-einvoice-qr value={exactInvoiceMatch.signedInvoiceQr || ''} onChange={e => updateInvoice(exactInvoiceMatch.id, { signedInvoiceQr: e.target.value })} placeholder="Paste the signed QR string" className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs font-mono text-[#F4EFE6]" />
+                </label>
+              </div>
+              <button
+                data-einvoice-json
+                onClick={() => {
+                  const seller = { gstin: firmDetails?.gstin || '', legalName: firmDetails?.legalName || '', address: (firmDetails as any)?.address || '', location: (firmDetails as any)?.city || '', stateCode: (firmDetails?.gstin || '').slice(0, 2), pin: (firmDetails as any)?.pincode };
+                  const blob = new Blob([JSON.stringify(buildEInvoiceJson(exactInvoiceMatch, seller), null, 2)], { type: 'application/json' });
+                  const url = URL.createObjectURL(blob); const a = document.createElement('a'); a.href = url; a.download = eInvoiceFileName(exactInvoiceMatch); a.click(); URL.revokeObjectURL(url);
+                  showToast('success', 'e-invoice JSON downloaded', 'Upload it on the IRP offline tool, then paste the IRN / Ack / QR back here.');
+                }}
+                className="px-3 py-1.5 rounded bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold text-xs"
+              >
+                Download e-invoice JSON (INV-01)
+              </button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5">

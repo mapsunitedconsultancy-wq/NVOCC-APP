@@ -18,7 +18,7 @@ import { buildDgdFormatPdfDoc } from '../../lib/dgdPdf';
 import { stripRouteText } from '../../utils/invoiceUtils';
 import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { UpiQr } from './UpiQr';
+import { UpiQr, TextQr } from './UpiQr';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
 import { formatINR, formatINRFull, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
@@ -3159,6 +3159,12 @@ export const PrintModal: React.FC = () => {
                   {/* ── FOOTER: E-INVOICE IRN / QR & AUTHORISED SIGNATORY ── */}
                   <div className="border-t border-[#E5E0D8] pt-3 flex justify-between items-end">
                     <div className="flex items-center gap-2.5">
+                      {/* Fix 10 D9: the IRP signed-invoice QR, when the user has pasted it */}
+                      {data.signedInvoiceQr && (
+                        <div className="w-14 h-14 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0" data-einvoice-qr>
+                          <TextQr text={data.signedInvoiceQr} size={50} label="E-invoice signed QR" />
+                        </div>
+                      )}
                       {bankUpi && (
                         <div className="w-14 h-14 border border-[#111111] p-0.5 rounded-[2px] bg-white shrink-0" data-upi-qr>
                           <UpiQr upiId={bankUpi} payeeName={bankAcName} size={50} note={data.invoiceNumber} />

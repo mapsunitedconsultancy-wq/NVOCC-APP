@@ -75,6 +75,9 @@ export const FIRM_DETAILS = {
   // Fix 10 D11: company "From" name and email signature used when building email drafts. Blank until entered.
   emailFromName: '',
   emailSignature: '',
+  // Fix 10 D9: GST e-invoice is off until the company switches it on and names its GSP. No API key is ever stored (R-f).
+  eInvoiceEnabled: false,
+  eInvoiceGspName: '',
   bankAccounts: [] as BankAccount[]
 };
 
