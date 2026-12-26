@@ -2,7 +2,24 @@ import { DEMO_TENANT_KEY, getStoredWorkspaceOwner } from '../lib/tenantWorkspace
 import { supabase, isSupabaseConfigured, persistAuthSession, readStoredAuthSession } from './supabase';
 import { processImageFile } from '../utils/imageUtils';
 
+/** Older uploads (before fix 11) were in this bucket; they stay readable through their saved URL. */
 export const BRANDING_STORAGE_BUCKET = 'firm-branding';
+/** Fix 11 A10: branding images now live in the company's own files bucket (company policies already apply). */
+export const WORKSPACE_FILES_BUCKET = 'workspace-files';
+
+/** Fix 11 B10: this browser's copy of a branding image, keyed by its storage path (a new path replaces the copy). */
+const IMAGE_CACHE_PREFIX = 'maps_branding_img:';
+export function cacheBrandingImage(path: string, dataUrl: string): void {
+  if (!path || !dataUrl) return;
+  try { localStorage.setItem(IMAGE_CACHE_PREFIX + path, dataUrl); } catch { /* full: the image is still on the server */ }
+}
+export function cachedBrandingImage(path: string): string {
+  if (!path) return '';
+  try { return localStorage.getItem(IMAGE_CACHE_PREFIX + path) || ''; } catch { return ''; }
+}
+export function dropBrandingImage(path: string): void {
+  try { localStorage.removeItem(IMAGE_CACHE_PREFIX + path); } catch {}
+}
 
 export type BrandingAssetKind = 'logo' | 'seal' | 'letterhead' | 'signature';
 
@@ -339,141 +356,49 @@ export async function saveFirmIdentityToSupabase(firmPatch: Record<string, any>)
 }
 
 /**
- * Processes an uploaded branding image (logo, letterhead, seal, or signature),
- * caches a compact data URL locally for instant zero-CORS PDF capture, and
- * uploads to Supabase Storage bucket (`firm-branding`) + auth user metadata.
+ * Fix 11 A10 / B10: processes an uploaded branding image (logo, letterhead, seal or signature) and stores it in the
+ * company's own files bucket (workspace-files) under <workspaceKey>/branding/<kind>-<timestamp>.<ext> — the folder the
+ * company policies already protect. The storage PATH is what the company firm profile keeps (logoPath, letterheadPath,
+ * sealPath, signaturePath), so every login of the company loads the same image. A compact copy is cached in this
+ * browser keyed by that path, only for instant PDF capture. Nothing is written to the tenants row or a login's metadata.
  */
-export async function uploadBrandingAsset(
-  file: File,
-  kind: BrandingAssetKind,
-  tenantKeyArg = ''
-): Promise<BrandingUploadResult> {
-  // Each company stores its branding under its OWN key (never the shared "default-firm" folder of the demo company)
-  const ownerKey = getStoredWorkspaceOwner();
-  const tenantKey = tenantKeyArg || (ownerKey !== DEMO_TENANT_KEY ? ownerKey : 'default-firm');
+export async function uploadBrandingAsset(file: File, kind: BrandingAssetKind): Promise<BrandingUploadResult> {
+  const workspaceKey = getStoredWorkspaceOwner();
   const dataUrl = await processImageFile(file, kind === 'letterhead' ? 1400 : 900, 480, 0.88);
 
-  try {
-    localStorage.setItem(BRANDING_STORAGE_KEYS[kind], dataUrl);
-  } catch {
-    // Quota guard; in-memory state + Supabase URL still works
-  }
-
   if (!isSupabaseConfigured || !supabase) {
-    return {
-      assetUrl: dataUrl,
-      dataUrl,
-      storedInSupabase: false,
-      message: 'Saved locally (Supabase Storage disabled in offline mode).',
-    };
+    return { assetUrl: dataUrl, dataUrl, storedInSupabase: false, message: 'Not saved for your colleagues: the online workspace is not connected.' };
   }
-
+  if (!workspaceKey) {
+    return { assetUrl: dataUrl, dataUrl, storedInSupabase: false, message: 'The company workspace is not known yet. Refresh the page and try again.' };
+  }
   try {
-    const { data: sessionRes } = await supabase.auth.getSession();
-    const userId = sessionRes?.session?.user?.id || 'anonymous';
-    const safeTenant = tenantKey.toLowerCase().replace(/[^a-z0-9-_]/g, '-').slice(0, 32) || 'firm';
     const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
-    const storagePath = `${safeTenant}/${userId}/${kind}-${Date.now()}.${ext}`;
-
+    const safeKey = String(workspaceKey).trim().replace(/[^A-Za-z0-9._-]+/g, '_');
+    const storagePath = `${safeKey}/branding/${kind}-${Date.now()}.${ext}`;
     const uploadPayload = (file.type.includes('svg') || /\.svg$/i.test(file.name)) ? file : dataUrlToBlob(dataUrl);
     const { error: uploadErr } = await supabase.storage
-      .from(BRANDING_STORAGE_BUCKET)
-      .upload(storagePath, uploadPayload, {
-        cacheControl: '3600',
-        upsert: true,
-        contentType: uploadPayload.type || file.type || 'image/png',
-      });
-
+      .from(WORKSPACE_FILES_BUCKET)
+      .upload(storagePath, uploadPayload, { cacheControl: '3600', upsert: false, contentType: uploadPayload.type || file.type || 'image/png' });
     if (uploadErr) {
-      return {
-        assetUrl: dataUrl,
-        dataUrl,
-        storedInSupabase: false,
-        message: uploadErr.message,
-      };
+      return { assetUrl: dataUrl, dataUrl, storedInSupabase: false, message: uploadErr.message };
     }
-
-    const { data: publicUrlData } = supabase.storage
-      .from(BRANDING_STORAGE_BUCKET)
-      .getPublicUrl(storagePath);
-
-    let cloudUrl = publicUrlData?.publicUrl;
-
-    // Verify public read access; if bucket is private, fall back cleanly to a 1-year signed URL
-    if (cloudUrl) {
-      const publicOk = await verifyRemoteImageUrlReachable(cloudUrl);
-      if (!publicOk) {
-        const { data: signedData } = await supabase.storage
-          .from(BRANDING_STORAGE_BUCKET)
-          .createSignedUrl(storagePath, 60 * 60 * 24 * 365);
-        cloudUrl = signedData?.signedUrl || cloudUrl;
-      }
-    }
-
-    if (cloudUrl && (kind === 'logo' || kind === 'letterhead')) {
-      const column = kind === 'logo' ? 'logo_url' : 'letterhead_url';
-      try {
-        const logoUpdate = supabase
-          .from('tenants')
-          .update({ [column]: cloudUrl, updated_at: new Date().toISOString() });
-        // A company only ever updates its OWN tenant row
-        await (ownerKey !== DEMO_TENANT_KEY ? logoUpdate.eq('id', ownerKey) : logoUpdate.eq('code', tenantKey));
-      } catch {
-        // Non-blocking if tenant uses metadata
-      }
-    }
-
-    const metaKey =
-      kind === 'logo' ? 'logoUrl' :
-      kind === 'letterhead' ? 'letterheadUrl' :
-      kind === 'signature' ? 'signatureUrl' :
-      'sealUrl';
-    const pathKey = `${kind}StoragePath`;
-
-    await persistBrandingMetadataToSupabaseUser({
-      [metaKey]: cloudUrl || undefined,
-      [pathKey]: storagePath,
-    });
-
-    // Prefer dataUrl locally when available for zero-CORS, instant html2canvas PDF capture,
-    // while cloudUrl persists in Supabase Storage & user_metadata for cross-device hydration.
-    return {
-      assetUrl: dataUrl || cloudUrl || '',
-      dataUrl,
-      publicUrl: cloudUrl,
-      storagePath,
-      storedInSupabase: Boolean(cloudUrl),
-      message: cloudUrl ? `Synced to Supabase Storage (${BRANDING_STORAGE_BUCKET})` : undefined,
-    };
+    cacheBrandingImage(storagePath, dataUrl);
+    return { assetUrl: dataUrl, dataUrl, storagePath, storedInSupabase: true };
   } catch (err: any) {
-    return {
-      assetUrl: dataUrl,
-      dataUrl,
-      storedInSupabase: false,
-      message: err?.message || 'Supabase Storage upload unavailable; kept local asset.',
-    };
+    return { assetUrl: dataUrl, dataUrl, storedInSupabase: false, message: err?.message || 'The file could not be uploaded.' };
   }
 }
 
 /**
- * Clears a branding asset from localStorage, Supabase user metadata, and Supabase Storage.
+ * Clears a branding asset: the browser cache and the stored file (company files bucket; older uploads in firm-branding).
+ * The firm profile field is cleared by the caller (Settings), so every login stops showing it.
  */
 export async function removeBrandingAsset(kind: BrandingAssetKind, storagePath?: string): Promise<void> {
-  try {
-    localStorage.removeItem(BRANDING_STORAGE_KEYS[kind]);
-  } catch {}
-
-  const metaKey =
-    kind === 'logo' ? 'logoUrl' :
-    kind === 'letterhead' ? 'letterheadUrl' :
-    kind === 'signature' ? 'signatureUrl' :
-    'sealUrl';
-  const pathKey = `${kind}StoragePath`;
-  await persistBrandingMetadataToSupabaseUser({ [metaKey]: '', [pathKey]: '' });
-
+  try { localStorage.removeItem(BRANDING_STORAGE_KEYS[kind]); } catch {}
+  if (storagePath) dropBrandingImage(storagePath);
   if (isSupabaseConfigured && supabase && storagePath) {
-    try {
-      await supabase.storage.from(BRANDING_STORAGE_BUCKET).remove([storagePath]);
-    } catch {}
+    const bucket = storagePath.includes('/branding/') ? WORKSPACE_FILES_BUCKET : BRANDING_STORAGE_BUCKET;
+    try { await supabase.storage.from(bucket).remove([storagePath]); } catch {}
   }
 }

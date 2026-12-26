@@ -18,6 +18,12 @@ export interface PortalSlice {
   documents?: any[];
   arrivalNotices?: any[];
   deliveryOrders?: any[];
+  managedContainers?: any[];
+  sailings?: any[];
+  shippingInstructions?: any[];
+  parties?: any[];
+  shipmentIds?: string[];
+  tracking?: Record<string, any>;
   firmProfile?: any;
 }
 
@@ -31,6 +37,8 @@ export interface PublicTrackResult {
   pod?: string;
   etd?: string;
   eta?: string;
+  /** Fix 11 A7: the real arrival date (DD-MMM-YYYY), never the ETA */
+  arrivedDate?: string;
   milestones?: Array<{ title: string; date?: string; location?: string }>;
 }
 
@@ -44,8 +52,7 @@ function functionsBaseUrl(): string {
   return String(url).replace(/\/+$/, '') + '/functions/v1';
 }
 
-/** The signed-in Customer's own party slice (jobs, B/Ls, invoices, documents, DOs). */
-export async function fetchCustomerPortalSlice(): Promise<PortalSlice> {
+async function callPortal(action: string, extra: Record<string, unknown> = {}): Promise<any> {
   if (!isPortalApiAvailable() || !supabase) return { ok: false, error: 'The customer portal needs the online workspace.' };
   let token = '';
   try { const { data } = await supabase.auth.getSession(); token = data?.session?.access_token || ''; } catch { /* ignore */ }
@@ -54,14 +61,47 @@ export async function fetchCustomerPortalSlice(): Promise<PortalSlice> {
     const res = await fetch(`${functionsBaseUrl()}/customer-portal`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ action: 'portal' }),
+      body: JSON.stringify({ action, ...extra }),
     });
     const json = await res.json().catch(() => ({}));
-    if (!res.ok || json?.ok === false) return { ok: false, error: json?.error || `Portal request failed (HTTP ${res.status}).` };
+    if (!res.ok || json?.ok === false) return { ok: false, error: json?.error || `Portal request failed (HTTP ${res.status}).`, status: res.status };
     return { ok: true, ...json };
   } catch (err: any) {
     return { ok: false, error: err?.message || 'Network error contacting the portal endpoint.' };
   }
+}
+
+/** The signed-in Customer's own party slice (jobs, B/Ls, invoices, documents, DOs, containers, sailings, tracking). */
+export async function fetchCustomerPortalSlice(): Promise<PortalSlice> {
+  return callPortal('portal');
+}
+
+/**
+ * Fix 11 A8: a customer's file goes to the company's portal folder through a one-time signed upload link the server
+ * makes (a Customer login has no Storage access of its own).
+ */
+export async function uploadPortalFile(file: Blob & { name: string }, mimeType: string): Promise<{ ok: true; storagePath: string } | { ok: false; error: string }> {
+  const link = await callPortal('upload_url', { fileName: file.name, sizeBytes: file.size, mimeType });
+  if (!link.ok) return { ok: false, error: link.error };
+  try {
+    const { error } = await (supabase as any).storage.from('workspace-files').uploadToSignedUrl(link.storagePath, link.token, file, { contentType: mimeType });
+    if (error) return { ok: false, error: error.message };
+  } catch (e: any) {
+    return { ok: false, error: e?.message || 'network error' };
+  }
+  return { ok: true, storagePath: link.storagePath };
+}
+
+/** Fix 11 A8: the server adds the customer's document to the company workspace; ok only once it is saved there. */
+export async function submitPortalDocument(record: Record<string, unknown>): Promise<{ ok: true; record: any } | { ok: false; error: string }> {
+  const r = await callPortal('submit_document', { record });
+  return r.ok ? { ok: true, record: r.record } : { ok: false, error: r.error };
+}
+
+/** Fix 11 A8: the server numbers and saves the customer's shipping instruction; ok only once it is saved there. */
+export async function submitPortalShippingInstruction(record: Record<string, unknown>): Promise<{ ok: true; record: any } | { ok: false; error: string }> {
+  const r = await callPortal('submit_si', { record });
+  return r.ok ? { ok: true, record: r.record } : { ok: false, error: r.error };
 }
 
 /** Public tracking (B23): milestones only, for an outsider holding a per-job link token. No sign-in. */
@@ -90,7 +130,9 @@ export async function createOrGetTrackingToken(tenantKey: string, shipmentId: st
   try {
     const existing = await supabase.from('customer_portal_tokens').select('token').eq('tenant_id', tenantKey).eq('shipment_id', shipmentId).maybeSingle();
     if (existing.data?.token) return { ok: true, token: existing.data.token };
-    const token = (crypto as any)?.randomUUID ? crypto.randomUUID().replace(/-/g, '') : `${Date.now()}${Math.random().toString(36).slice(2)}`;
+    // R6: a real random token only (never Math.random)
+    if (!(globalThis.crypto as any)?.randomUUID) return { ok: false, error: 'This browser cannot make a secure tracking link. Use a current browser.' };
+    const token = crypto.randomUUID().replace(/-/g, '');
     const ins = await supabase.from('customer_portal_tokens').insert({ tenant_id: tenantKey, shipment_id: shipmentId, token }).select('token').maybeSingle();
     if (ins.error) return { ok: false, error: ins.error.message };
     return { ok: true, token: ins.data?.token || token };

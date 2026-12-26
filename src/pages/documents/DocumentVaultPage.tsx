@@ -6,6 +6,7 @@ import { Archive, Upload, Search, FileText, Eye, ArrowRight, RotateCcw, AlertTri
 import { Modal } from '../../components/common/Modal';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
+import { canEditModule } from '../../utils/rbac';
 import { usePermission } from '../../utils/usePermission';
 import { PORTAL_SOURCE, PORTAL_TAG, VAULT_CATEGORIES, appDocumentsForJob, filterVaultDocs, jobKeyFacts, vaultFileOf } from '../../lib/vaultDocs';
 import { readFileText, SCANNED_PDF_MESSAGE } from '../../lib/fileText';
@@ -42,6 +43,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
   const filterJob = liveJobs.find(j => j.id === jobFilter);
   const appDocs = appDocumentsForJob(filterJob, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });
   const canRemove = perm.can('doc.delete');
+  const canEditVault = canEditModule(currentUser?.role, 'vault');
 
   // Fix 10 D8: read the file's text (in the browser, nothing sent) and list the fields found.
   // A scan has no text, so we ask the user to type. No AI, no invented values.
@@ -246,6 +248,21 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
               </h3>
               <p className="font-mono text-[10px] text-zinc-400 mt-0.5">{doc.fileName}</p>
               <p className="text-[10px] text-[#A8A299] mt-0.5">{doc.shipmentId ? <>Job <span className="font-mono">{jobLabel(doc.shipmentId)}</span></> : 'Not linked to a job'}</p>
+              {/* Fix 11 A7: a staff document reaches the customer portal only when it is ticked here (customer uploads always show to that customer) */}
+              {doc.source !== PORTAL_SOURCE && doc.shipmentId && (
+                <label className="mt-1 flex items-center gap-1.5 text-[10px] text-[#A8A299]" title={canEditVault ? 'The customer on this job sees this document in their portal' : 'You can only view the vault'} data-vault-customer-visible>
+                  <input
+                    type="checkbox"
+                    checked={doc.customerVisible === true}
+                    disabled={!canEditVault}
+                    onChange={e => {
+                      updateDocument(doc.id, { customerVisible: e.target.checked });
+                      addAuditLog(e.target.checked ? 'Shown on customer portal' : 'Hidden from customer portal', 'Document Vault', doc.id, `${currentUser?.name || 'User'} ${e.target.checked ? 'showed' : 'hid'} ${doc.fileName} ${e.target.checked ? 'on' : 'from'} the customer portal.`);
+                    }}
+                  />
+                  Show on customer portal
+                </label>
+              )}
 
               {/* B20: the old fake machine-parse / extracted-data / retry UI is removed; D8 adds real reading in the viewer. */}
             </div>

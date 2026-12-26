@@ -43,7 +43,8 @@ export function resolveTenantKey(firm?: { tenantId?: string } | null): string {
 /** True for accounts that existed before the new-tenant rule (they stay on the demo workspace). */
 export function isLegacyAccount(authUser: any): boolean {
   const created = Date.parse(String(authUser?.created_at || ''));
-  if (isNaN(created)) return true; // cannot tell: never move an unknown account away from its data
+  // Fix 11 B11: a login whose creation date can't be read is NOT opened in the demo (Mapstesting) workspace
+  if (isNaN(created)) return false;
   return created < Date.parse(LEGACY_ACCOUNT_CUTOFF);
 }
 

@@ -28,3 +28,22 @@ do $$ begin
 end $$;
 reset role;
 \echo ok - A9 numbers 1, 2; fresh series after 7 = 8; never goes back; other company and customer refused
+-- A8: the portal function's server-only counter
+do $$ begin perform set_config('request.jwt.claims', public.test_claims('11111111-1111-1111-1111-111111111a02','ops@a.test','{"tenantId":"11111111-1111-1111-1111-111111111111","role":"operations"}'), false); end $$;
+set role authenticated;
+do $$ begin
+  begin
+    perform public.allocate_doc_number_service('11111111-1111-1111-1111-111111111111', 'SI', '26-27', 'TA');
+    raise exception 'A8: a browser login must not call the server-only counter';
+  exception when insufficient_privilege then null;
+  end;
+end $$;
+reset role;
+do $$ begin perform set_config('request.jwt.claims', '{"role":"service_role"}', false); end $$;
+set role service_role;
+do $$ begin
+  assert public.allocate_doc_number_service('11111111-1111-1111-1111-111111111111', 'SI', '26-27', 'TA', 4) = 5, 'A8: server counter starts after the snapshot''s highest SI';
+  assert public.allocate_doc_number_service('11111111-1111-1111-1111-111111111111', 'SI', '26-27', 'TA', 0) = 6, 'A8: server counter goes on';
+end $$;
+reset role;
+\echo ok - A8 server-only SI counter: refused for a browser login, 5 then 6 for the service role

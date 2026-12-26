@@ -37,7 +37,7 @@ import {
   saveBrandingTaglineToSupabase,
   saveFirmIdentityToSupabase,
   readCachedBrandingAsset,
-  BRANDING_STORAGE_BUCKET,
+  WORKSPACE_FILES_BUCKET,
   BrandingAssetKind,
 } from '../../services/brandingService';
 
@@ -72,6 +72,7 @@ export const SettingsPage: React.FC = () => {
     updateChargeMasterItem,
     users,
     refreshRoster,
+    retryUserSetup,
     createUserWithLogin,
     resetUserPassword,
     createLoginForUser,
@@ -258,38 +259,28 @@ export const SettingsPage: React.FC = () => {
   const handleBrandingUpload = async (file: File, kind: BrandingAssetKind) => {
     setUploadingAsset(kind);
     try {
-      const tenantKey = firmDetails.gstin || firmDetails.tradeName || 'maps-nvocc';
-      const res = await uploadBrandingAsset(file, kind, tenantKey);
-
+      // Fix 11 A10: the image goes to the company's own files folder (<workspace>/branding/); the firm profile keeps
+      // its path, so every login of the company shows and prints the same image.
+      const res = await uploadBrandingAsset(file, kind);
+      if (!res.storedInSupabase || !res.storagePath) {
+        showToast('error', 'Not saved', `The ${kind} was not saved for your company: ${res.message || 'upload failed'}. Try again.`);
+        return;
+      }
       if (kind === 'logo') {
-        setLogoPreview(res.assetUrl);
-        updateFirmDetails({
-          logoUrl: res.assetUrl,
-          logoStoragePath: res.storagePath || '',
-        });
+        setLogoPreview(res.dataUrl);
+        updateFirmDetails({ logoUrl: res.dataUrl, logoPath: res.storagePath });
       } else if (kind === 'letterhead') {
-        setLetterheadPreview(res.assetUrl);
-        updateFirmDetails({
-          letterheadUrl: res.assetUrl,
-          letterheadStoragePath: res.storagePath || '',
-        });
+        setLetterheadPreview(res.dataUrl);
+        updateFirmDetails({ letterheadUrl: res.dataUrl, letterheadPath: res.storagePath });
       } else if (kind === 'seal') {
-        setCompanySeal(res.assetUrl);
+        setCompanySeal(res.dataUrl);
+        updateFirmDetails({ sealPath: res.storagePath });
       } else if (kind === 'signature') {
-        setSignaturePreview(res.assetUrl);
-        updateFirmDetails({
-          signatureUrl: res.assetUrl,
-          signatureStoragePath: res.storagePath || '',
-        });
+        setSignaturePreview(res.dataUrl);
+        updateFirmDetails({ signatureUrl: res.dataUrl, signaturePath: res.storagePath });
       }
 
-      showToast(
-        'success',
-        res.storedInSupabase ? 'Uploaded to Supabase Storage' : 'Branding Asset Saved',
-        res.storedInSupabase
-          ? `${kind.toUpperCase()} synced to bucket "${BRANDING_STORAGE_BUCKET}" and applied to HBLs, Invoices & Delivery Orders.`
-          : `${kind.toUpperCase()} applied dynamically to HBLs, Invoices & Delivery Orders.${res.message ? ` (${res.message})` : ''}`
-      );
+      showToast('success', 'Branding image saved', `${kind.charAt(0).toUpperCase()}${kind.slice(1)} saved for your company. It shows on HBLs, invoices and delivery orders for every login once the company data is saved.`);
     } catch (err: any) {
       showToast('error', 'Upload Error', err?.message || `Could not process ${kind} file.`);
     } finally {
@@ -299,23 +290,24 @@ export const SettingsPage: React.FC = () => {
 
   const handleBrandingRemove = async (kind: BrandingAssetKind) => {
     if (kind === 'logo') {
-      await removeBrandingAsset('logo', firmDetails.logoStoragePath);
+      await removeBrandingAsset('logo', (firmDetails as any).logoPath || firmDetails.logoStoragePath);
       setLogoPreview(null);
-      updateFirmDetails({ logoUrl: '', logoStoragePath: '' });
+      updateFirmDetails({ logoUrl: '', logoStoragePath: '', logoPath: '' });
       showToast('info', 'Logo Removed', 'Prints now show your company name only.');
     } else if (kind === 'letterhead') {
-      await removeBrandingAsset('letterhead', firmDetails.letterheadStoragePath);
+      await removeBrandingAsset('letterhead', (firmDetails as any).letterheadPath || firmDetails.letterheadStoragePath);
       setLetterheadPreview(null);
-      updateFirmDetails({ letterheadUrl: '', letterheadStoragePath: '' });
+      updateFirmDetails({ letterheadUrl: '', letterheadStoragePath: '', letterheadPath: '' });
       showToast('info', 'Letterhead Removed', 'Restored clean header strip on PDFs.');
     } else if (kind === 'seal') {
-      await removeBrandingAsset('seal');
+      await removeBrandingAsset('seal', (firmDetails as any).sealPath);
       setCompanySeal(null);
+      updateFirmDetails({ sealPath: '' });
       showToast('info', 'Seal Reset', 'Seal removed. HBLs will print without a stamp until you upload one.');
     } else if (kind === 'signature') {
-      await removeBrandingAsset('signature', firmDetails.signatureStoragePath);
+      await removeBrandingAsset('signature', (firmDetails as any).signaturePath || firmDetails.signatureStoragePath);
       setSignaturePreview(null);
-      updateFirmDetails({ signatureUrl: '', signatureStoragePath: '' });
+      updateFirmDetails({ signatureUrl: '', signatureStoragePath: '', signaturePath: '' });
       showToast('info', 'Signature Removed', 'Cleared custom signatory image.');
     }
   };
@@ -850,13 +842,13 @@ export const SettingsPage: React.FC = () => {
                 Custom Firm Branding, Letterhead & Digital Signatures
               </span>
               <p className="text-[11px] text-[#A8A299]">
-                Uploaded assets sync to Supabase Storage bucket <code className="text-[#E88B2A] font-mono">{BRANDING_STORAGE_BUCKET}</code> and automatically render on generated HBLs, GST Tax Invoices, and Delivery Orders
+                Uploaded images are saved in your company files (<code className="text-[#E88B2A] font-mono">{WORKSPACE_FILES_BUCKET}</code>) and render on generated HBLs, GST Tax Invoices, and Delivery Orders
               </p>
             </div>
             <div className="flex items-center gap-2">
               <span className="px-2 py-0.5 rounded bg-sky-950 text-sky-300 font-mono text-[10px] border border-sky-800 flex items-center gap-1">
                 <Cloud className="w-3 h-3" />
-                Bucket: {BRANDING_STORAGE_BUCKET}
+                Folder: your company / branding
               </span>
               <span className="px-2 py-0.5 rounded bg-emerald-950 text-emerald-300 font-mono text-[10px] border border-emerald-800">
                 Active on HBL · Invoice · DO PDFs
@@ -871,7 +863,7 @@ export const SettingsPage: React.FC = () => {
                 Live PDF Letterhead Preview (HBL · Tax Invoice · Delivery Order)
               </span>
               <span className="text-[10px] font-mono font-semibold text-emerald-700">
-                {firmDetails.logoStoragePath ? '✓ Synced in Supabase Storage' : 'Ready for Dynamic PDF Render'}
+                {(firmDetails as any).logoPath ? '✓ Saved for your company' : firmDetails.logoUrl ? 'Only in this browser: upload again to share it' : 'No logo yet'}
               </span>
             </div>
 
@@ -1893,6 +1885,25 @@ export const SettingsPage: React.FC = () => {
                           className="ml-2 px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-amber-950 text-amber-300 border border-amber-800"
                         >
                           No login yet
+                        </span>
+                      )}
+                      {u.setupIncomplete && (
+                        <span className="ml-2 inline-flex items-center gap-1" data-user-setup-incomplete>
+                          <span
+                            title="The login exists but its company profile was not saved. Until it is, this person signs in with the least access (Customer)."
+                            className="px-1.5 py-0.5 rounded text-[9px] font-bold uppercase tracking-wide bg-rose-950 text-rose-300 border border-rose-800"
+                          >
+                            Setup incomplete
+                          </span>
+                          <button
+                            type="button"
+                            disabled={!isSuperAdmin}
+                            title={isSuperAdmin ? 'Save the company profile of this login again' : 'Needs Super Admin'}
+                            onClick={() => { retryUserSetup(u.id); }}
+                            className="px-1.5 py-0.5 rounded text-[9px] font-bold bg-[#16263F] text-[#F4EFE6] border border-[#26395A] disabled:opacity-40 disabled:cursor-not-allowed"
+                          >
+                            Retry
+                          </button>
                         </span>
                       )}
                     </td>

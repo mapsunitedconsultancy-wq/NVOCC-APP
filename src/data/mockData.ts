@@ -55,6 +55,12 @@ export const FIRM_DETAILS = {
   letterheadStoragePath: '',
   signatureUrl: '',
   signatureStoragePath: '',
+  // Fix 11 A10 / B10: the company's branding images, by path in the company files bucket (workspace-files). These
+  // are saved in the company firm profile, so every login of the company prints the same logo, seal and signature.
+  logoPath: '',
+  letterheadPath: '',
+  sealPath: '',
+  signaturePath: '',
   letterheadTagline: 'NVOCC · FREIGHT FORWARDER · LOGISTICS',
   // Round 11b: when false (default) every manifest print (VGM / EGM / IGM)
   // carries a visible "DRAFT - check before filing" mark until a customs

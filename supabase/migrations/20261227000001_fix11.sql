@@ -138,9 +138,10 @@ begin
     raise notice 'fix11 A1: permissive own-company rule added on tenant_workspace_state';
   end if;
   -- Own-company isolation is always AND-ed in, whatever permissive rule exists (a hand-made "true" rule included).
+  -- (A3: the same name and rule as round8, so re-running round8 later recreates it identically — one run = two runs)
   if not exists (select 1 from pg_policies where schemaname = 'public' and tablename = 'tenant_workspace_state'
                   and permissive = 'RESTRICTIVE' and policyname in ('round8_own_workspace_only', 'fix11_own_workspace_only')) then
-    create policy fix11_own_workspace_only on public.tenant_workspace_state
+    create policy round8_own_workspace_only on public.tenant_workspace_state
       as restrictive
       for all
       to authenticated
@@ -315,6 +316,68 @@ $$;
 
 revoke all on function public.allocate_doc_number(text, text, text, text, integer) from public, anon;
 grant execute on function public.allocate_doc_number(text, text, text, text, integer) to authenticated;
+
+-- A8: the customer-portal Edge Function (service role, no user session) numbers a shipping instruction a customer
+-- sends. Same counter, same rule; only the service role may call this one (never a browser login).
+create or replace function public.allocate_doc_number_service(
+  p_tenant_id text,
+  p_doc_type text,
+  p_fy text,
+  p_prefix text,
+  p_seed_max integer default 0
+)
+returns integer
+language plpgsql
+security definer
+set search_path = public
+as $$
+declare
+  n integer;
+begin
+  if coalesce(auth.role(), '') <> 'service_role' and current_user not in ('service_role', 'postgres') then
+    raise exception 'allocate_doc_number_service: server only.' using errcode = '42501';
+  end if;
+  if coalesce(btrim(p_tenant_id), '') = '' or coalesce(btrim(p_doc_type), '') = '' then
+    raise exception 'allocate_doc_number_service: company or document type missing.' using errcode = '22023';
+  end if;
+  insert into public.tenant_doc_counters as c (tenant_id, doc_type, fy, prefix, next_no, updated_at)
+  values (p_tenant_id, upper(btrim(p_doc_type)), coalesce(p_fy, ''), coalesce(p_prefix, ''), greatest(coalesce(p_seed_max, 0), 0) + 1, now())
+  on conflict (tenant_id, doc_type, fy, prefix)
+  do update set next_no = greatest(c.next_no, coalesce(p_seed_max, 0)) + 1, updated_at = now()
+  returning next_no into n;
+  return n;
+end;
+$$;
+
+revoke all on function public.allocate_doc_number_service(text, text, text, text, integer) from public, anon, authenticated;
+grant execute on function public.allocate_doc_number_service(text, text, text, text, integer) to service_role;
+
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+-- A3. One run = two runs. round8c adds its own-company rule to EVERY table with a tenant_id when it runs. Tables made
+--     after it (tracking links, audit log, number counters) only got that rule if round8c was run again later. Add the
+--     same restrictive rule here once, so the database is the same whether or not older files are re-run.
+-- ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
+do $$
+declare
+  t text;
+begin
+  if to_regprocedure('public.current_company_ids()') is null then
+    raise notice 'fix11 A3: current_company_ids() missing (round8c not run); skipped';
+    return;
+  end if;
+  foreach t in array array['customer_portal_tokens', 'tenant_audit_events', 'tenant_doc_counters'] loop
+    if to_regclass('public.' || t) is null then continue; end if;
+    if exists (select 1 from pg_policies where schemaname = 'public' and tablename = t and policyname = 'round8c_own_company_only') then
+      continue;
+    end if;
+    execute format('alter table public.%I enable row level security', t);
+    execute format(
+      'create policy round8c_own_company_only on public.%I as %s for all to authenticated using (tenant_id::text = any (public.current_company_ids())) with check (tenant_id::text = any (public.current_company_ids()))',
+      t,
+      case when exists (select 1 from pg_policies p where p.schemaname = 'public' and p.tablename = t and p.permissive = 'PERMISSIVE')
+           then 'restrictive' else 'permissive' end);
+  end loop;
+end $$;
 
 -- ═════════════════════════════════════════════════════════════════════════════════════════════════════════════
 -- B6. Invoice numbers on save: a NEW invoice may not reuse a stored number; /DN/ and /PF/ series accepted.

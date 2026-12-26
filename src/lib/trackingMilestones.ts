@@ -106,8 +106,17 @@ function containerAtOrPast(containers: Rec[], stages: string[]): boolean {
   return containers.some(c => stages.includes(up(c.currentStage)) || (c.stageHistory || []).some((h: Rec) => stages.includes(up(h.stage))));
 }
 
+/**
+ * Fix 11 A7: a timeline event that stays inside the company (quote, margin, buy cost, profit, internal notes). The
+ * tracking milestones and the customer portal both use this one rule, so an internal event never reaches a customer.
+ */
+export function isInternalTimelineEvent(e: Rec | null | undefined): boolean {
+  if (!e) return true;
+  return /quote|margin|buy cost|internal|profit/i.test(`${e.title || ''} ${e.description || ''}`);
+}
+
 function eventDate(job: Rec, re: RegExp): string {
-  const ev = (job.events || []).find((e: Rec) => re.test(String(e.title || '')) && !/quote|margin|buy cost|internal|profit/i.test(`${e.title} ${e.description || ''}`));
+  const ev = (job.events || []).find((e: Rec) => re.test(String(e.title || '')) && !isInternalTimelineEvent(e));
   return ev ? fmt(ev.timestamp) : '';
 }
 

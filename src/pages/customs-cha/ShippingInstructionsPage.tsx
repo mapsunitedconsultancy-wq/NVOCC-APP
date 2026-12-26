@@ -5,6 +5,9 @@ import { extractShippingInstructionFromText, SiExtractionResult } from '../../li
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
 import { blankTypedSi, buildTypedSi, typedSiProblems, type TypedSiInput } from '../../lib/siTyped';
 import { formatSystemTimestamp } from '../../utils/systemClock';
+
+/** Fix 11 A8 / R7: new SIs store an ISO time; older ones stored the text as shown. */
+const receivedText = (v: string | undefined) => (/^\d{4}-\d{2}-\d{2}T/.test(String(v || '')) ? formatSystemTimestamp(String(v)) : String(v || '—'));
 import { PortSelect } from '../../components/common/PortSelect';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { Modal } from '../../components/common/Modal';
@@ -498,7 +501,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                   </span>
                 </div>
                 <p className="text-xs text-[#A8A299]">
-                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong> ({selectedSi.senderContact}) &bull; Received: {selectedSi.receivedAt}
+                  From: <strong className="text-[#F4EFE6]">{selectedSi.senderName}</strong> ({selectedSi.senderContact}) &bull; Received: {receivedText(selectedSi.receivedAt)}
                 </p>
               </div>
             </div>
@@ -871,7 +874,7 @@ export const ShippingInstructionsPage: React.FC = () => {
                       </td>
 
                       <td className="p-3.5 font-mono text-[#A8A299]">
-                        {si.receivedAt}
+                        {receivedText(si.receivedAt)}
                       </td>
 
                       <td className="p-3.5">

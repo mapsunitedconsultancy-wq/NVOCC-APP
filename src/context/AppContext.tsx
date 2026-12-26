@@ -7,7 +7,7 @@ import { toStorableFirmProfile, mergeFirmProfileFromSnapshot } from '../lib/firm
 import { seedLclBoxes, type LclConsolidationBox } from '../lib/lclBoxes';
 import { type ExchangeRate } from '../lib/exchangeRates';
 import { type RepositioningMove } from '../lib/emptyPlanner';
-import { DEMO_TENANT_KEY, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
+import { DEMO_TENANT_KEY, clearWorkspaceBrowserData, getStoredWorkspaceOwner, isNewTenantWorkspace, isWorkspaceReloading, reconcileWorkspaceOwner, resolveTenantKey } from '../lib/tenantWorkspace';
 import {
   User,
   UserRole,
@@ -94,10 +94,11 @@ import {
   insertAuditEvents,
   loadWorkspaceState,
   saveWorkspaceStateChecked,
-  syncPartyToSupabase,
   WorkspaceSnapshot,
 } from '../services/supabaseSyncService';
-import { fetchCustomerPortalSlice } from '../services/customerPortalService';
+import { fetchCustomerPortalSlice, uploadPortalFile } from '../services/customerPortalService';
+import { customerWorkspaceFromSlice } from '../lib/customerPortalScope';
+import { setPortalUploader } from '../lib/fileStore';
 import { getAllPorts, registerCompanyPorts, validateNewPort, type NewPortInput, type PortEntry } from '../lib/portList';
 import {
   WorkspaceSyncTracker,
@@ -115,6 +116,7 @@ import {
   droppedListSaveMessage,
   DROPPED_LIST_SAVE_TITLE,
   overlayLocalChanges,
+  WORKSPACE_COLLECTION_KEYS,
   type AuditEventRow,
 } from '../lib/workspaceSync';
 import {
@@ -210,9 +212,9 @@ import {
   NewUserForm, AdminRole, isRealAuthId, rosterHasLogin, canCreateLoginForRoster, buildCreateLoginPayloadForRoster,
   describeLoginCreated, sanitizeSelfProfileUpdate, canChangeCompanySettings, validateEmailChange,
   canDeactivateUserBy, canDeleteUserBy, planRoleDelete, validateRoleName, sanitizeRolePermissions, roleDisplayName, displayUserName,
-  canRenameRole,
+  canRenameRole, buildRosterFromServer,
 } from '../lib/userAdmin';
-import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, isAdminApiAvailable } from '../services/adminUserService';
+import { adminCreateUser, adminResetPassword, adminUpdateRole, adminUpdateBranch, adminSetActive, adminUpdateEmail, adminDeleteUser, adminListIncomplete, adminRetryProfile, isAdminApiAvailable } from '../services/adminUserService';
 import { getViewForPath, getPathForView } from '../utils/router';
 import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '../lib/fileStore';
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
@@ -222,7 +224,7 @@ import { ddBilledUpTo, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoi
 import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { withManifestOverride, type CargoManifestRecord } from '../lib/cargoManifestRecord';
-import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, customerSaveAllowed, CUSTOMER_SAVE_BLOCKED_MESSAGE, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
+import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, isCustomerLogin, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
@@ -270,6 +272,8 @@ interface AppContextType {
   users: User[];
   /** R28: re-read Settings > Users from the company users table. */
   refreshRoster: () => Promise<void>;
+  /** Fix 11 A5: finish the setup of a login whose company profile row is missing. */
+  retryUserSetup: (userId: string) => Promise<UserAdminResult>;
   addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
   updateUser: (id: string, updates: Partial<User>) => void;
   /** Super Admin: create a real login (server-side) linked to this same company, then reveal the password once. */
@@ -413,6 +417,10 @@ interface AppContextType {
   setQuoteLaneTemplates: React.Dispatch<React.SetStateAction<any[]>>;
   customerPartyLinks: Record<string, string>;
   setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
+  /** Fix 11 A7: a Customer login's own party id, from the server portal slice ('' for staff or not linked). */
+  portalPartyId: string;
+  /** Fix 11 A8: read the latest company data (or a Customer's slice) now. */
+  refreshWorkspace: () => Promise<boolean>;
   exchangeRates: ExchangeRate[];
   addExchangeRates: (rows: ExchangeRate[]) => boolean;
   repositioningMoves: RepositioningMove[];
@@ -932,6 +940,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const appendAuditItem = useCallback((item: AuditLogItem, who?: { userId?: string; userRole?: string }) => {
     setAuditLogs(prev => (prev.some(l => l.id === item.id) ? prev : [item, ...prev]));
     if (!isSupabaseConfigured) return;
+    // Fix 11 A4/A8: a Customer login cannot write the company audit table; the portal function records its actions
+    if (isCustomerLogin(who?.userRole ?? currentUser?.role)) return;
     const row = auditItemToRow(item, {
       tenantId: getStoredWorkspaceOwner(),
       userId: who?.userId ?? currentUser?.id,
@@ -2837,7 +2847,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCommunications([]);
     setApprovalRequests([]);
     setParties(prev => prev.filter(p => !p.id?.startsWith('party-') && !p.isSelf && p.gstin !== '24AARCM6698J1ZK'));
-    setUsers(prev => prev.filter(u => !/@mapsfreight\.com$/i.test(u.email)));
+    loadRosterRef.current().catch(() => {}); // Fix 11 B2: the Users list is re-read from the database
     setAuditLogs(prev => prev.filter(l => !/^aud-[1-5]$/.test(l.id)));
     setNumberingConfig(prev => ({
       ...prev,
@@ -3985,7 +3995,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : p
       )
     );
-    syncPartyToSupabase(resolveTenantKey(firmDetailsRef.current as any), { ...duplicate, deleted_at: archivedAt }).catch(() => {});
 
     addAuditLog(
       'Merged Parties',
@@ -4045,16 +4054,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const deletedAt = new Date().toISOString();
     setParties(prev => prev.map(p => (p.id === id ? { ...p, deleted_at: deletedAt } : p)));
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        supabase
-          .from('parties')
-          .update({ deleted_at: deletedAt, updated_at: deletedAt })
-          .eq('tenant_id', OWNER_AT_MOUNT) // only THIS company's party, never another company's with the same code
-          .eq('party_code', target.code)
-          .then(() => {});
-      } catch {}
-    }
+    // Fix 11 A11: parties live in the company snapshot only (the old parties table was never read).
 
     addAuditLog('Archived Party', 'CRM', target.code, `Archived party ${target.name} on ${deletedAt.slice(0, 10)}`);
     showToast('warning', 'Party Archived', `${target.name} moved to Archived Parties.`);
@@ -4067,16 +4067,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     setParties(prev => prev.map(p => (p.id === id ? { ...p, deleted_at: null } : p)));
 
-    if (isSupabaseConfigured && supabase) {
-      try {
-        supabase
-          .from('parties')
-          .update({ deleted_at: null, updated_at: new Date().toISOString() })
-          .eq('tenant_id', OWNER_AT_MOUNT)
-          .eq('party_code', target.code)
-          .then(() => {});
-      } catch {}
-    }
 
     addAuditLog('Restored Party', 'CRM', target.code, `Restored archived party ${target.name}`);
     showToast('success', 'Party Restored', `${target.name} restored to active Party Master.`);
@@ -4967,7 +4957,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return { ok: false, error: res.error };
       }
       const roster = buildRosterUser(form as NewUserForm, res.data.id) as unknown as User;
+      // Fix 11 A5: the login was made but its company profile row was not written: say so, mark it, offer Retry
+      if (res.data.profileWarning) {
+        setUsers(prev => [{ ...roster, setupIncomplete: true }, ...prev.filter(u => u.email.toLowerCase() !== roster.email.toLowerCase())]);
+        addAuditLog('User Setup Incomplete', 'Users & Roles', roster.email, `The login for ${roster.name} was created but its company profile was not saved: ${res.data.profileWarning}`, undefined, undefined, res.auditEventId);
+        showToast('error', 'Setup incomplete', `${roster.name}'s login was created but the company profile was not saved (${res.data.profileWarning}). Open Settings > Users and press Retry.`);
+        loadRosterRef.current().catch(() => {});
+        return { ok: false, error: `Setup incomplete: ${res.data.profileWarning}`, password: form.password, loginCreated: true };
+      }
       setUsers(prev => [roster, ...prev.filter(u => u.email.toLowerCase() !== roster.email.toLowerCase())]);
+      loadRosterRef.current().catch(() => {}); // Fix 11 B2: re-read the Users list from the database
       addAuditLog('Created User Login', 'Users & Roles', roster.email, describeLoginCreated(currentUser.name, roster.role, roster.name, roster.email), undefined, `role: ${roster.role} | branch: ${roster.branch || 'Head Office'}`, res.auditEventId);
       showToast('success', 'Login Created', `${roster.name} can now sign in with ${roster.email}.`);
       return { ok: true, password: form.password, loginCreated: true };
@@ -5018,9 +5017,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     // The same person keeps their row; it now points at the real login id.
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, id: res.data!.id, status: 'active', lastLogin: 'Login created' } : u));
+    loadRosterRef.current().catch(() => {}); // Fix 11 B2: re-read the Users list from the database
     addAuditLog('Created User Login', 'Users & Roles', target.email, describeLoginCreated(currentUser.name, target.role, target.name, target.email), undefined, `role: ${target.role} | branch: ${target.branch || 'Head Office'}`, res.auditEventId);
     showToast('success', 'Login Created', `${target.name} can now sign in with ${target.email}.`);
     return { ok: true, password, loginCreated: true };
+  };
+
+  /** Fix 11 A5: write the missing company profile row of a "Setup incomplete" login (Super Admin only). */
+  const retryUserSetup = async (userId: string): Promise<UserAdminResult> => {
+    if (!canManageUsers(currentUser.role)) {
+      showToast('error', 'Not Allowed', 'Only a Super Admin can finish a user setup.');
+      return { ok: false, error: 'Only a Super Admin can finish a user setup.' };
+    }
+    const target = users.find(u => u.id === userId);
+    const res = await adminRetryProfile(userId);
+    if (!res.success) {
+      showToast('error', 'Setup still incomplete', res.error || 'The profile could not be saved.');
+      return { ok: false, error: res.error };
+    }
+    await loadRosterRef.current();
+    addAuditLog('Completed User Setup', 'Users & Roles', target?.email || userId, `${currentUser.name} completed the setup of ${target?.name || userId}`, undefined, undefined, res.auditEventId);
+    showToast('success', 'Setup complete', `${target?.name || 'The user'} can now use the app.`);
+    return { ok: true };
   };
 
   const resetUserPassword = async (userId: string, newPassword: string): Promise<UserAdminResult> => {
@@ -5086,6 +5104,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, email: check.email } : u));
+    loadRosterRef.current().catch(() => {}); // Fix 11 B2: re-read the Users list from the database
     addAuditLog('Changed User Email', 'Users & Roles', check.email, `${currentUser.name} changed the email of ${target.name} from ${target.email} to ${check.email}`, `email: ${target.email}`, `email: ${check.email}`, auditEventId);
     showToast('success', 'Email Updated', `${target.name} now signs in with ${check.email}.`);
     return { ok: true };
@@ -5117,6 +5136,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, role: role as UserRole } : u));
+    loadRosterRef.current().catch(() => {}); // Fix 11 B2: re-read the Users list from the database
     addAuditLog('Changed User Role', 'Users & Roles', target?.email || userId, `Role changed to ${role} by ${currentUser.name}`, `role: ${target?.role}`, `role: ${role}`, auditEventId);
     showToast('success', 'Role Updated', `${target?.name || 'User'} is now ${roleDisplayName(role, customRoles)}.`);
     return { ok: true };
@@ -5143,6 +5163,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, branch: clean } : u));
+    loadRosterRef.current().catch(() => {}); // Fix 11 B2: re-read the Users list from the database
     addAuditLog('Changed User Branch', 'Users & Roles', target?.email || userId, `Branch changed to ${clean} by ${currentUser.name}`, `branch: ${target?.branch || ''}`, `branch: ${clean}`, auditEventId);
     showToast('success', 'Branch Updated', `${target?.name || 'User'} is now at ${clean}.`);
     return { ok: true };
@@ -5172,6 +5193,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.map(u => u.id === userId ? { ...u, status: active ? 'active' : 'inactive' } : u));
+    loadRosterRef.current().catch(() => {}); // Fix 11 B2: re-read the Users list from the database
     addAuditLog(active ? 'Reactivated User' : 'Deactivated User', 'Users & Roles', target?.email || userId, `${active ? 'Reactivated' : 'Deactivated'} by ${currentUser.name}. ${active ? 'The user can sign in again.' : 'The user can no longer sign in.'}`, `status: ${target?.status}`, `status: ${active ? 'active' : 'inactive'}`, auditEventId);
     showToast(active ? 'success' : 'warning', active ? 'User Reactivated' : 'User Deactivated', `${target?.name || 'User'} ${active ? 'can sign in again.' : 'can no longer sign in.'}`);
     return { ok: true };
@@ -5200,6 +5222,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       auditEventId = res.auditEventId;
     }
     setUsers(prev => prev.filter(u => u.id !== userId));
+    loadRosterRef.current().catch(() => {}); // Fix 11 B2: re-read the Users list from the database
     addAuditLog('Deleted User', 'Users & Roles', target?.email || userId, `${currentUser.name} deleted the login of ${target?.name || userId} (${roleDisplayName(target?.role, customRoles)}). Records they created keep their name.`, `user: ${target?.name || ''} <${target?.email || ''}>`, undefined, auditEventId);
     showToast('warning', 'User Deleted', `${target?.name || 'The user'} can no longer sign in. Their past records keep their name.`);
     return { ok: true };
@@ -6166,25 +6189,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const workspaceLoadingRef = useRef(false);
+  // Fix 11 A7: the Customer login's own party (from the portal slice) and the portal error already shown
+  const [portalPartyId, setPortalPartyId] = useState('');
+  const portalErrorShownRef = useRef('');
+  const customerBrowserClearedRef = useRef(false);
   loadLatestWorkspaceRef.current = async (reason) => {
-    // Fix 10 D12: a Customer login may NOT read the company snapshot (RLS blocks tenant_workspace_state). It loads
-    // only its own party's slice from the customer-portal Edge Function, and never saves. Staff path is untouched.
-    if (currentUserRoleRef.current === 'customer') {
+    // Fix 10 D12 / Fix 11 A7: a Customer login may NOT read the company snapshot (RLS blocks tenant_workspace_state). It
+    // loads only its own party's slice from the customer-portal Edge Function and never saves the snapshot. Every list
+    // starts empty (never sample or staff data, never a copy left in this browser), then the slice is put on screen.
+    if (isCustomerLogin(currentUserRoleRef.current)) {
       workspaceLoadingRef.current = true;
       try {
-        const slice = await fetchCustomerPortalSlice();
-        if (slice.ok) {
-          if (Array.isArray(slice.shipments)) setShipments(slice.shipments as any);
-          if (Array.isArray(slice.hbls)) setHbls(slice.hbls as any);
-          if (Array.isArray(slice.mbls)) setMbls(slice.mbls as any);
-          if (Array.isArray(slice.invoices)) setInvoices(slice.invoices as any);
-          if (Array.isArray(slice.documents)) setDocuments(slice.documents as any);
-          if (Array.isArray(slice.arrivalNotices)) setArrivalNotices(slice.arrivalNotices as any);
-          if (Array.isArray(slice.deliveryOrders)) setDeliveryOrders(slice.deliveryOrders as any);
-          if (slice.firmProfile && typeof slice.firmProfile === 'object') setFirmDetails(prev => ({ ...prev, ...(slice.firmProfile as any) }));
+        if (!customerBrowserClearedRef.current) {
+          customerBrowserClearedRef.current = true;
+          clearWorkspaceBrowserData();
         }
-      } catch { /* the portal shows an empty state if the slice cannot be read */ }
-      finally { workspaceLoadingRef.current = false; }
+        setPortalUploader(uploadPortalFile);
+        const slice = await fetchCustomerPortalSlice();
+        applyWorkspaceSnapshot(customerWorkspaceFromSlice(slice.ok ? slice : {}, WORKSPACE_COLLECTION_KEYS) as any, true);
+        if (slice.ok) {
+          portalErrorShownRef.current = '';
+          setPortalPartyId(String(slice.partyId || ''));
+          if (slice.firmProfile && typeof slice.firmProfile === 'object') setFirmDetails(prev => ({ ...prev, ...(slice.firmProfile as any) }));
+        } else {
+          setPortalPartyId('');
+          // shown once per problem (the pull repeats every 45 s)
+          if (slice.error && portalErrorShownRef.current !== slice.error) {
+            portalErrorShownRef.current = slice.error;
+            showToast('error', 'Customer portal', slice.error);
+          }
+        }
+      } catch (e: any) {
+        showToast('error', 'Customer portal', e?.message || 'The portal could not be loaded.');
+      } finally { workspaceLoadingRef.current = false; }
       // A customer never writes the snapshot: mark loaded with no baseline so no save is ever attempted.
       syncTrackerRef.current.markLoaded(null, undefined, {});
       return true;
@@ -6259,36 +6296,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const owner = OWNER_AT_MOUNT;
     const rows = await fetchTenantUsers(owner);
     if (!rows || getStoredWorkspaceOwner() !== owner) return;
-    // Build the Users & Roles view strictly from public.users. Rows missing from the local snapshot (Operations Head,
-    // RAHUL, etc.) reappear. A row with a non-UUID id has no login; the UI shows "Create login" on it (Part 1.2).
-    const normalizeRole = (r: string | null | undefined): UserRole => {
-      if (r === 'super_admin' || r === 'operations' || r === 'finance' || r === 'sales' || r === 'customer') return r;
-      if (isCustomRoleId(r)) return r as UserRole; // D1: a company's own role is kept as it is
-      return 'operations';
-    };
-    const remote: User[] = rows.map((r: any) => ({
-      id: r.id || '',
-      name: displayUserName(r.name, r.role, r.email),
-      email: (r.email || '').toLowerCase(),
-      phone: r.phone || '',
-      role: normalizeRole(r.role),
-      avatar: r.avatar || (r.name || '').split(/\s+/).map((n: string) => n[0]).join('').slice(0, 2).toUpperCase() || 'TM',
-      title: r.title || '',
-      department: r.department || '',
-      branch: r.branch || '',
-      status: r.status === 'inactive' ? 'inactive' : 'active',
-      lastLogin: r.last_login || '',
-    }) as User);
-    setUsers(prev => {
-      const byEmail = new Map<string, User>();
-      for (const u of remote) if (u.email) byEmail.set(u.email, u);
-      for (const u of prev) {
-        if (!u.email || byEmail.has(u.email)) continue;
-        // Keep local rows that are not in the database yet (pending, offline-created)
-        byEmail.set(u.email, u);
-      }
-      return [...byEmail.values()];
-    });
+    // Fix 11 B2: the Users list comes ONLY from public.users (replaced, never merged with this browser's copy). A row
+    // with a non-UUID id has no login; the UI shows "Create login" on it (Part 1.2). A5: a Super Admin also sees the
+    // logins whose profile row is missing ("Setup incomplete", with Retry).
+    let incomplete: Array<{ id: string; email: string; name: string; role: string }> = [];
+    if (canManageUsers(currentUserRoleRef.current) && isAdminApiAvailable()) {
+      const res = await adminListIncomplete();
+      if (res.success && Array.isArray(res.data)) incomplete = res.data;
+    }
+    if (getStoredWorkspaceOwner() !== owner) return;
+    setUsers(buildRosterFromServer(rows as any[], incomplete, displayUserName) as unknown as User[]);
   };
 
   const loadFullAuditLog = useCallback(() => {
@@ -6333,8 +6350,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [workspaceEpoch]);
 
   const runWorkspaceSave = async () => {
-    // Fix 10 D12: a Customer login never writes the company snapshot (it only reads its own slice via the Edge Function).
-    if (currentUserRoleRef.current === 'customer') return;
+    // Fix 10 D12 / Fix 11 A8: a Customer login never writes the company snapshot (it reads its own slice and sends
+    // uploads / shipping instructions through the customer-portal Edge Function).
+    if (isCustomerLogin(currentUserRoleRef.current)) return;
     if (savingWorkspaceRef.current) { saveAgainRef.current = true; return; }
     savingWorkspaceRef.current = true;
     try {
@@ -6349,12 +6367,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         // than what this page showed, so the change is not written; the person is told and re-saves on the latest data.
         const ok = await loadLatestWorkspaceRef.current('stale');
         if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
-        return;
-      }
-      // Fix 9 (A7): a Customer login saves nothing except its own portal uploads / shipping instructions
-      if (tracker.loaded && !customerSaveAllowed(currentUser?.role, tracker.changedSince(sig))) {
-        showToast('error', 'Not saved', CUSTOMER_SAVE_BLOCKED_MESSAGE);
-        await loadLatestWorkspaceRef.current('stale');
         return;
       }
       if (tracker.decide(sig) !== 'save') return;
@@ -6579,6 +6591,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setViewParam,
         shipments,
         refreshRoster: () => loadRosterRef.current(),
+        retryUserSetup,
         addShipment,
         updateShipment,
         deleteShipment,
@@ -6628,6 +6641,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setQuoteLaneTemplates,
         customerPartyLinks,
         setCustomerPartyLinks,
+        portalPartyId,
+        refreshWorkspace: () => loadLatestWorkspaceRef.current('load'),
         exchangeRates,
         addExchangeRates,
         repositioningMoves,

@@ -21,9 +21,11 @@ import { PORTAL_SOURCE } from '../../lib/vaultDocs';
 import { deliveredThisFy, financialYearRange, portalInvoiceRows } from '../../lib/portalMoney';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { getNow } from '../../lib/time';
+import { isCustomerLogin } from '../../utils/rbac';
+import { submitPortalDocument, submitPortalShippingInstruction } from '../../services/customerPortalService';
 
 export const CustomerPortalPage: React.FC = () => {
-  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber, customerPartyLinks } = useApp();
+  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber, customerPartyLinks, portalPartyId, refreshWorkspace } = useApp();
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
@@ -43,14 +45,16 @@ export const CustomerPortalPage: React.FC = () => {
   const customerName = readOnlyPreview ? viewAsName : ownName;
   // Fix 10 A12: a real Customer login is tied to a party id (set in Settings > Users). Its records are scoped by
   // that id ONLY. A Super Admin preview ("view as") still resolves the chosen party by its exact name.
-  const linkedPartyId = String((customerPartyLinks || {})[String(currentUser?.email || '').toLowerCase()] || currentUser?.partyId || '').trim();
+  // Fix 11 A7: a Customer login's party comes from the server slice (portalPartyId); it is matched by that id ONLY.
+  const customerLogin = isCustomerLogin(currentUser);
+  const linkedPartyId = String(portalPartyId || (customerPartyLinks || {})[String(currentUser?.email || '').toLowerCase()] || currentUser?.partyId || '').trim();
   const customerPartyId = !isSuperAdmin ? linkedPartyId : '';
   const customerParty = customerPartyId
     ? parties.find(p => !p.deleted_at && p.id === customerPartyId)
-    : parties.find(p => !p.deleted_at && samePartyName(p.name, customerName));
+    : customerLogin ? undefined : parties.find(p => !p.deleted_at && samePartyName(p.name, customerName));
   const portalParty = { id: customerParty?.id, name: customerParty?.name || customerName };
-  // When the Customer login has a party id, match strictly by that id (never by name).
-  const matchByIdOnly = Boolean(customerPartyId && customerParty);
+  // A Customer login matches strictly by its party id (never by name); with no link it sees nothing.
+  const matchByIdOnly = customerLogin || Boolean(customerPartyId && customerParty);
   // the company's own profile line (address and GSTIN) when the portal is the company's own and the party has no details
   const profileName = String(firmDetails?.tradeName || firmDetails?.legalName || '').trim();
   const companyProfileLine = profileName && !readOnlyPreview
@@ -60,7 +64,7 @@ export const CustomerPortalPage: React.FC = () => {
   const customerShipments = isAdminCompanyOverview
     ? shipments.filter(s => !(s as any).deleted_at)
     : shipments.filter(s => !(s as any).deleted_at && (matchByIdOnly
-        ? recordMatchesPartyId([s.shipperId, s.consigneeId], customerPartyId)
+        ? recordMatchesPartyId([s.shipperId, s.consigneeId, (s as any).notifyPartyId, (s as any).billToPartyId], customerPartyId)
         : recordMatchesParty([s.shipperId, s.consigneeId], [s.shipperName, s.consigneeName], portalParty)));
   const customerInvoices = isAdminCompanyOverview
     ? invoices
@@ -103,7 +107,8 @@ export const CustomerPortalPage: React.FC = () => {
     ? `https://wa.me/${rawWaDigits.length === 10 ? `91${rawWaDigits}` : rawWaDigits}?text=${encodeURIComponent(`Hi ${firmDetails?.tradeName || firmDetails?.legalName || 'Operations'}, need assistance with our shipment.`)}`
     : '';
 
-  const handlePortalDocUpload = (e: React.FormEvent) => {
+  const [portalSending, setPortalSending] = useState(false);
+  const handlePortalDocUpload = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!uploadShipmentId) {
       showToast('error', 'Choose a shipment', 'Select the shipment this document belongs to.');
@@ -114,7 +119,7 @@ export const CustomerPortalPage: React.FC = () => {
       return;
     }
     const newDoc: DocumentItem = {
-      id: `doc-portal-${Date.now()}`,
+      id: crypto.randomUUID(),
       shipmentId: uploadShipmentId,
       title: uploadTitle.trim() || `Shipper ${uploadCategory} (${uploadShipmentId})`,
       category: uploadCategory,
@@ -124,21 +129,26 @@ export const CustomerPortalPage: React.FC = () => {
       // Fix 9 C11: the real file (Supabase Storage), tagged so the Vault shows "From customer portal"
       file: uploadFile,
       source: PORTAL_SOURCE,
-      uploadedAt: formatSystemTimestamp(),
+      uploadedAt: new Date().toISOString(),
       uploadedBy: `${customerName || 'Customer'} (Portal)`,
       status: 'Pending',
-      ocrExtracted: {
-        uploadedVia: 'Customer Self-Service Portal',
-        shipmentRef: uploadShipmentId,
-      },
     };
-    addDocument(newDoc);
+    // Fix 11 A8: a Customer login sends it to the company through the portal function; "Sent" only once it is saved
+    if (customerLogin) {
+      setPortalSending(true);
+      const res = await submitPortalDocument(newDoc as any);
+      setPortalSending(false);
+      if (!res.ok) { showToast('error', 'Not sent', res.error); return; }
+      await refreshWorkspace();
+    } else {
+      addDocument(newDoc);
+    }
     setUploadTitle('');
     setUploadFile(null);
     showToast('success', 'Document sent', `${newDoc.fileName} is with the operations desk for ${uploadShipmentId}.`);
   };
 
-  const handleSubmitSi = () => {
+  const handleSubmitSi = async () => {
     if (!siText.trim()) {
       showToast('error', 'Missing Information', 'Paste or type the shipping instruction details.');
       return;
@@ -160,20 +170,37 @@ export const CustomerPortalPage: React.FC = () => {
         ? report.containers.map(c => ({ containerNumber: c.containerNumber, sealNumber: c.sealNumber, sizeType: c.sizeType }))
         : undefined,
     };
-    // Fix 9 (B4): the SI number comes from the company series
-    const portalSiNo = allocateSeriesNumber('SI');
-    if (!portalSiNo) { showToast('error', 'Not sent', 'The company has not set its document prefix yet. Please contact the company.'); return; }
-    const si: ShippingInstruction = {
-      id: 'si-' + Date.now(),
-      siNumber: portalSiNo,
-      channel: 'Portal',
+    const siBody = {
       senderName: customerName || 'Customer',
       senderContact: siContact.trim(),
-      receivedAt: new Date().toLocaleTimeString('en-IN', { hour: '2-digit', minute: '2-digit' }),
-      status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
       rawContent: siText,
       parsingConfidence: report.overallConfidence,
       parsedData,
+    };
+    // Fix 11 A8: a Customer login sends the SI through the portal function, which numbers it from the company's server
+    // series and saves it; "Submitted" is shown only once it is saved there.
+    if (customerLogin) {
+      setPortalSending(true);
+      const res = await submitPortalShippingInstruction(siBody);
+      setPortalSending(false);
+      if (!res.ok) { showToast('error', 'Not sent', res.error); return; }
+      await refreshWorkspace();
+      setSiText('');
+      setSiContact('');
+      setShowSiForm(false);
+      showToast('success', 'Shipping Instruction Submitted', `${res.record?.siNumber || 'Your SI'} sent to the operations desk.`);
+      return;
+    }
+    // Fix 9 (B4): the SI number comes from the company series (staff preview of the portal)
+    const portalSiNo = allocateSeriesNumber('SI');
+    if (!portalSiNo) { showToast('error', 'Not sent', 'The company has not set its document prefix yet. Please contact the company.'); return; }
+    const si: ShippingInstruction = {
+      id: crypto.randomUUID(),
+      siNumber: portalSiNo,
+      channel: 'Portal',
+      ...siBody,
+      receivedAt: new Date().toISOString(),
+      status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
     };
     addShippingInstruction(si);
     setSiText('');

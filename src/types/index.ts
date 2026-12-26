@@ -1,4 +1,4 @@
-export type UserRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
+export type UserRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer' | `custom_${string}`;
 
 export interface User {
   id: string;
@@ -16,6 +16,8 @@ export interface User {
   onboardingCompleted?: boolean;
   // Fix 10 A12: a Customer login is tied to exactly one party; the portal scopes strictly by this id, never by name.
   partyId?: string;
+  /** Fix 11 A5: the login exists but its company profile row is missing ("Setup incomplete" + Retry in Settings > Users). */
+  setupIncomplete?: boolean;
 }
 
 export type ShipmentStatus = 
@@ -883,6 +885,10 @@ export interface DocumentItem {
   file?: import('../lib/fileStore').FileRef;
   /** 'customer_portal' when a customer uploaded it from the portal. */
   source?: string;
+  /** Fix 11 A7: the party (customer) that uploaded it from the portal. */
+  submittedByPartyId?: string;
+  /** Fix 11 A7: staff ticked "Show on customer portal" (only then a staff document reaches the customer). */
+  customerVisible?: boolean;
   /** Removed from the vault (the record stays, hidden; the file is removed from Storage). */
   deleted?: { at: string; by: string };
 }

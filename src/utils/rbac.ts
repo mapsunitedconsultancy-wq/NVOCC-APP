@@ -118,7 +118,7 @@ export interface CustomRoleDef {
 
 export const CUSTOM_ROLE_ID_PATTERN = /^custom_[a-z0-9_]{1,40}$/;
 
-export function isCustomRoleId(v: unknown): boolean {
+export function isCustomRoleId(v: unknown): v is `custom_${string}` {
   return typeof v === 'string' && CUSTOM_ROLE_ID_PATTERN.test(v);
 }
 
@@ -301,13 +301,14 @@ export function permissionButtonProps(user: UserLike, action: PermissionAction, 
   return why ? { disabled: true, title: why, 'data-perm': action } : { disabled: false, 'data-perm': action };
 }
 
-/** A Customer login writes nothing except its own portal uploads / SI (Fix 9 A7). */
-export const CUSTOMER_WRITABLE_COLLECTIONS = ['documents', 'shippingInstructions'] as const;
-export function customerSaveAllowed(role: string | null | undefined, changedCollections: string[]): boolean {
-  if (role !== 'customer') return true;
-  return changedCollections.every(k => (CUSTOMER_WRITABLE_COLLECTIONS as readonly string[]).includes(k));
+/**
+ * Fix 11 A7/A8: a Customer login reads its own slice from the customer-portal function and writes nothing to the
+ * company workspace itself (uploads and shipping instructions go through that function). This says which data path a
+ * login uses; it is not a permission check.
+ */
+export function isCustomerLogin(user: { role?: string | null } | string | null | undefined): boolean {
+  return (typeof user === 'string' ? user : String(user?.role || '')) === 'customer';
 }
-export const CUSTOMER_SAVE_BLOCKED_MESSAGE = 'A customer login can only upload documents and shipping instructions from the portal. Other changes are not saved.';
 
 /** Only known action ids are kept on a custom role, in the fixed order. */
 export function cleanRoleActions(actions: unknown): PermissionAction[] {

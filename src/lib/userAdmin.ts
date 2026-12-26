@@ -594,3 +594,63 @@ export function assignedPersonText(v: string | null | undefined): string {
   if (t.includes('@')) return nameFromEmail(t) || t;
   return t;
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+// Fix 11 B2 / A5: the Users list comes ONLY from the database (public.users, through the roster loader). The browser
+// copy is a cache that is replaced, never merged: a user removed by another admin, an old email or a sample user never
+// stays on screen. Logins whose profile row is missing ("Setup incomplete") come from the admin-users function.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────
+export interface RosterServerRow {
+  id?: string | null; name?: string | null; email?: string | null; phone?: string | null; role?: string | null;
+  avatar?: string | null; title?: string | null; department?: string | null; branch?: string | null; status?: string | null;
+  last_login?: string | null;
+}
+
+const FIXED_ROSTER_ROLES = ['super_admin', 'operations', 'finance', 'sales', 'customer'];
+const CUSTOM_ROSTER_ROLE = /^custom_[a-z0-9_]{1,40}$/;
+
+/** A role read from the database: one of the five fixed roles, a company custom role, else operations (shown as is). */
+export function rosterRole(r: string | null | undefined): string {
+  const v = String(r || '');
+  if (FIXED_ROSTER_ROLES.includes(v) || CUSTOM_ROSTER_ROLE.test(v)) return v;
+  return 'operations';
+}
+
+/** The Users list from the server rows (+ setup-incomplete logins). Local rows are not an input on purpose. */
+export function buildRosterFromServer(
+  rows: RosterServerRow[],
+  incomplete: Array<{ id: string; email: string; name: string; role: string }> = [],
+  displayName: (name: string | null | undefined, role: string | null | undefined, email: string | null | undefined) => string = n => String(n || ''),
+): Array<Record<string, any>> {
+  const out: Array<Record<string, any>> = [];
+  const seen = new Set<string>();
+  for (const r of rows || []) {
+    const email = String(r.email || '').toLowerCase();
+    const key = email || String(r.id || '');
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    out.push({
+      id: r.id || '',
+      name: displayName(r.name, r.role, r.email),
+      email,
+      phone: r.phone || '',
+      role: rosterRole(r.role),
+      avatar: r.avatar || String(r.name || '').split(/\s+/).map(n => n[0]).join('').slice(0, 2).toUpperCase() || 'TM',
+      title: r.title || '',
+      department: r.department || '',
+      branch: r.branch || '',
+      status: r.status === 'inactive' ? 'inactive' : 'active',
+      lastLogin: r.last_login || '',
+    });
+  }
+  for (const u of incomplete || []) {
+    const email = String(u.email || '').toLowerCase();
+    if (!email || seen.has(email)) continue;
+    seen.add(email);
+    out.push({
+      id: u.id, name: u.name || email, email, phone: '', role: rosterRole(u.role), avatar: String(u.name || email).slice(0, 2).toUpperCase(),
+      title: '', department: '', branch: '', status: 'active', lastLogin: '', setupIncomplete: true,
+    });
+  }
+  return out;
+}

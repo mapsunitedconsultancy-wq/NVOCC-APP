@@ -66,12 +66,14 @@ function workspaceKeyFor(authUser: any, usersRowTenantId?: string | null, demoTe
   const trusted = authUser?.app_metadata?.tenantId;
   if (trusted) return String(trusted);
   const created = Date.parse(String(authUser?.created_at || ''));
-  if (isNaN(created) || created < LEGACY_CUTOFF) return 'INMUN1';
+  // Fix 11 B11: a login whose creation date can't be read is NOT put in the demo company
+  if (isNaN(created)) return usersRowTenantId ? String(usersRowTenantId) : String(authUser?.id || '');
+  if (created < LEGACY_CUTOFF) return 'INMUN1';
   if (usersRowTenantId) {
     const t = String(usersRowTenantId);
     return t === DEFAULT_DEMO_TENANT_ID || (demoTenantId && t === String(demoTenantId)) ? 'INMUN1' : t;
   }
-  return authUser?.id ? String(authUser.id) : 'INMUN1';
+  return authUser?.id ? String(authUser.id) : '';
 }
 
 function initials(name: string): string {
@@ -142,7 +144,6 @@ Deno.serve(async (req: Request) => {
   const { data: demoTenant } = await admin.from('tenants').select('id').eq('code', 'INMUN1').maybeSingle();
   const callerWorkspaceKey = workspaceKeyFor(callerUser, callerRow?.tenant_id, demoTenant?.id);
   // The company profile is display data copied to the new login (its tenantId is overwritten with the trusted one).
-  const callerFirm = callerUser.user_metadata?.firm || null;
 
   let payload: any;
   try {
@@ -244,7 +245,7 @@ Deno.serve(async (req: Request) => {
           department: deptForRole(role),
           branch,
           tenantId: callerWorkspaceKey,
-          firm: callerFirm ? { ...callerFirm, tenantId: callerWorkspaceKey } : { tenantId: callerWorkspaceKey },
+          // Fix 11 B9: no firm copy here any more — the company firm profile lives only in the company workspace
           onboardingCompleted: true,
           created_by: callerUser.id,
         },
@@ -283,6 +284,66 @@ Deno.serve(async (req: Request) => {
         return json({ success: true, data: { id: created.user.id, email, role, branch, profileWarning: rowErr.message } });
       }
       return json({ success: true, data: { id: created.user.id, email, role, branch } });
+    }
+
+    // Fix 11 A5: logins of this company whose profile row is missing ("Setup incomplete" in Settings > Users), so every
+    // Super Admin sees the same list and can retry.
+    if (action === 'list_incomplete') {
+      const out: Array<{ id: string; email: string; name: string; role: string }> = [];
+      for (let page = 1; page <= 20; page++) {
+        const { data, error } = await admin.auth.admin.listUsers({ page, perPage: 1000 });
+        if (error) return json({ success: false, error: error.message }, 500);
+        const list = data?.users || [];
+        const mine = list.filter((u: any) => String(u.app_metadata?.tenantId || '') === String(callerWorkspaceKey));
+        if (mine.length) {
+          const { data: rows } = await admin.from('users').select('id').in('id', mine.map((u: any) => u.id));
+          const have = new Set((rows || []).map((r: any) => String(r.id)));
+          for (const u of mine) {
+            if (have.has(String(u.id))) continue;
+            out.push({ id: u.id, email: String(u.email || '').toLowerCase(), name: String(u.user_metadata?.full_name || u.email || ''), role: String(u.app_metadata?.role || '') });
+          }
+        }
+        if (list.length < 1000) break;
+      }
+      return json({ success: true, data: out });
+    }
+
+    // Fix 11 A5: the login exists but its company profile row could not be written ("Setup incomplete"). Write it again
+    // from the login's own trusted app_metadata (same company only).
+    if (action === 'retry_profile') {
+      const targetId = String(payload.userId || '');
+      if (!targetId) return json({ success: false, error: 'Missing user.' }, 400);
+      const { data: got, error: getErr } = await admin.auth.admin.getUserById(targetId);
+      const u = got?.user;
+      if (getErr || !u) return json({ success: false, error: 'That login was not found.' }, 404);
+      if (String(u.app_metadata?.tenantId || '') !== String(callerWorkspaceKey)) {
+        return json({ success: false, error: 'That login belongs to another company.' }, 403);
+      }
+      const role = isAllowedRole(u.app_metadata?.role) ? String(u.app_metadata?.role) : 'operations';
+      const name = String(u.user_metadata?.full_name || u.email || '').trim();
+      const email = String(u.email || '').toLowerCase();
+      await admin.from('users').delete().eq('tenant_id', callerTenantId).ilike('email', email).neq('id', u.id);
+      const { error: rowErr } = await admin.from('users').upsert({
+        id: u.id,
+        tenant_id: callerTenantId,
+        email,
+        name,
+        contact_person: name,
+        firm_name: callerRow?.firm_name || null,
+        company_name: callerRow?.company_name || null,
+        phone: String(u.user_metadata?.phone || '') || null,
+        gst_number: callerRow?.gst_number || null,
+        role,
+        title: String(u.user_metadata?.title || '') || titleForRole(role),
+        department: deptForRole(role),
+        branch: String(u.user_metadata?.branch || ''),
+        avatar: initials(name),
+        status: 'active',
+        last_login: null,
+      }, { onConflict: 'id' });
+      if (rowErr) return json({ success: false, error: `The profile row could not be written: ${rowErr.message}` }, 500);
+      await writeAudit('Completed User Setup', email, `${callerName} completed the setup of ${name} (${email})`, undefined, `role: ${role}`);
+      return json({ success: true, data: { id: u.id, email, role } });
     }
 
     if (action === 'reset_password') {

@@ -25,7 +25,8 @@ test('A12: the customer-party link map syncs to Supabase', () => {
 test('A12: the portal resolves the login party from the link map and matches by id only', () => {
   const page = read('../pages/customer-portal/CustomerPortalPage.tsx');
   assert.match(page, /customerPartyLinks \|\| \{\}/);
-  assert.match(page, /recordMatchesPartyId\(\[s\.shipperId, s\.consigneeId\], customerPartyId\)/);
+  // Fix 11 A7: shipper, consignee, notify or bill-to (same rule as the server slice)
+  assert.match(page, /recordMatchesPartyId\(\[s\.shipperId, s\.consigneeId, \(s as any\)\.notifyPartyId, \(s as any\)\.billToPartyId\], customerPartyId\)/);
   assert.match(page, /recordMatchesPartyId\(\[i\.billToPartyId\], customerPartyId\)/);
 });
 

@@ -719,10 +719,11 @@ test('C11: portal upload stores the real file (Storage) with the job id and the 
   assert.equal(vault.PORTAL_TAG, 'From customer portal');
 });
 
-test('C11: a Customer login may save its portal upload (documents) and nothing else', async () => {
-  const { customerSaveAllowed } = await import('../utils/rbac.ts');
-  assert.ok(customerSaveAllowed('customer', ['documents']));
-  assert.ok(!customerSaveAllowed('customer', ['documents', 'invoices']));
+test('C11 (fix 11 A8): a Customer login saves its portal upload through the portal function, never the snapshot', async () => {
+  const page = read('../pages/customer-portal/CustomerPortalPage.tsx');
+  assert.match(page, /submitPortalDocument\(/);
+  const rbac = await import('../utils/rbac.ts');
+  assert.equal((rbac as any).customerSaveAllowed, undefined);
 });
 
 // ───────────────────────────── C13 ─────────────────────────────

@@ -20,15 +20,16 @@ const snap = {
     { id: 'J3', referenceNo: 'MT-3', billToPartyId: 'P-TAPI' },
     { id: 'J4', referenceNo: 'MT-4', shipperId: 'P-TAPI', deleted_at: '2026-12-01' }, // deleted, excluded
   ],
-  hbls: [{ id: 'H1', shipmentId: 'J1' }, { id: 'H2', shipmentId: 'J2' }],
+  hbls: [{ id: 'H1', shipmentId: 'J1', hblNumber: 'HB-1' }, { id: 'H2', shipmentId: 'J2', hblNumber: 'HB-2' }],
   mbls: [{ id: 'M1', shipmentId: 'J1' }],
   invoices: [
     { id: 'I1', invoiceNumber: 'INV-1', billToPartyId: 'P-TAPI' },
     { id: 'I2', invoiceNumber: 'INV-2', billToPartyId: 'P-OTHER' },
     { id: 'I3', invoiceNumber: 'INV-3', shipmentId: 'J1' },           // by the customer's job
   ],
-  documents: [{ id: 'D1', shipmentId: 'J1' }, { id: 'D2', shipmentId: 'J2' }],
-  arrivalNotices: [{ id: 'AN1', shipmentId: 'J1' }],
+  // Fix 11 A7: a staff document reaches the customer only when marked visible; notices match by HBL number
+  documents: [{ id: 'D1', shipmentId: 'J1', customerVisible: true }, { id: 'D2', shipmentId: 'J2', customerVisible: true }, { id: 'D3', shipmentId: 'J1' }],
+  arrivalNotices: [{ id: 'AN1', hblNumber: 'HB-1' }],
   deliveryOrders: [{ id: 'DO1', shipmentId: 'J2' }],
   customerPartyLinks: { 'tapi@buyer.com': 'P-TAPI' },
 };
@@ -45,8 +46,9 @@ const s = scopeCustomerPortal({ partyId: 'P-TAPI', ...snap });
 ok('jobs J1 + J3 only (J2 other, J4 deleted)', s.shipments.map(j => j.id).sort().join(',') === 'J1,J3');
 ok('HBLs scoped to the jobs (H1 only)', s.hbls.map(h => h.id).join(',') === 'H1');
 ok('MBLs scoped (M1)', s.mbls.map(m => m.id).join(',') === 'M1');
-ok('invoices: own bill-to + own job, not others', s.invoices.map(i => i.id).sort().join(',') === 'I1,I3');
-ok('documents scoped (D1)', s.documents.map(d => d.id).join(',') === 'D1');
+// Fix 11 A7: invoices billed to this party only (I3 is on the customer's job but billed to nobody / someone else)
+ok('invoices: own bill-to only, not others on the same job', s.invoices.map(i => i.id).sort().join(',') === 'I1');
+ok('documents scoped (D1 visible; D3 not marked visible)', s.documents.map(d => d.id).join(',') === 'D1');
 ok('arrival notices scoped (AN1)', s.arrivalNotices.map(a => a.id).join(',') === 'AN1');
 ok('delivery orders NOT leaked (DO1 is for J2)', s.deliveryOrders.length === 0);
 
@@ -72,9 +74,9 @@ console.log('D12 — wiring (migration, edge function, client, no snapshot for c
 ok('ONE fix10 migration exists', /fix10_no_customer_snapshot/.test(read('supabase/migrations/20261226000001_fix10.sql')));
 ok('migration blocks customer from tenant_workspace_state', /tenant_workspace_state[\s\S]*current_user_role\(\) <> 'customer'/.test(read('supabase/migrations/20261226000001_fix10.sql')));
 ok('customer_portal_tokens table created', /create table if not exists public\.customer_portal_tokens/.test(read('supabase/migrations/20261226000001_fix10.sql')));
-ok('edge function exists with both paths', /action === 'track'/.test(read('supabase/functions/customer-portal/index.ts')) && /scopeCustomerPortal/.test(read('supabase/functions/customer-portal/index.ts')));
-ok('client loads slice for customer role only', /currentUserRoleRef.current === 'customer'/.test(read('src/context/AppContext.tsx')) && /fetchCustomerPortalSlice/.test(read('src/context/AppContext.tsx')));
-ok('customer never saves the snapshot', /currentUserRoleRef.current === 'customer'\) return;/.test(read('src/context/AppContext.tsx')));
+ok('edge function exists with both paths', /action === 'track'/.test(read('supabase/functions/customer-portal/index.ts')) && /buildCustomerPortalSlice/.test(read('supabase/functions/customer-portal/index.ts')));
+ok('client loads slice for customer role only', /isCustomerLogin\(currentUserRoleRef\.current\)/.test(read('src/context/AppContext.tsx')) && /fetchCustomerPortalSlice/.test(read('src/context/AppContext.tsx')));
+ok('customer never saves the snapshot', /if \(isCustomerLogin\(currentUserRoleRef\.current\)\) return;/.test(read('src/context/AppContext.tsx')));
 ok('public tracking page resolves a token for outsiders', /fetchPublicTracking/.test(read('src/pages/tracking/PublicTrackingPage.tsx')) && /data-public-track-remote/.test(read('src/pages/tracking/PublicTrackingPage.tsx')));
 
 console.log(`\nfix10-d12: ${passed} passed, ${failed} failed`);

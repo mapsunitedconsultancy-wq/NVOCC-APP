@@ -282,25 +282,3 @@ export async function fetchTenantUsers(tenantKey: string): Promise<any[] | null>
   }
 }
 
-/**
- * Upserts a Party record into Supabase `parties` when normalized columns/UUIDs match.
- */
-export async function syncPartyToSupabase(tenantId: string | undefined, party: any): Promise<void> {
-  if (!isSupabaseConfigured || !supabase || !party?.id) return;
-  try {
-    await supabase.from('parties').upsert({
-      id: party.id,
-      tenant_id: tenantId || getStoredWorkspaceOwner(),
-      name: party.name,
-      party_code: party.code,
-      legal_name: party.name,
-      gstin: party.gstin || null,
-      pan: party.pan || null,
-      iec: party.iec || null,
-      is_self: Boolean(party.isSelf),
-      deleted_at: party.deleted_at || null,
-    });
-  } catch {
-    // Workspace snapshot backup retains full party JSON
-  }
-}
