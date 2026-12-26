@@ -439,11 +439,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       quantity: newChargeQty,
       unitRate: newChargeAmount,
     };
-    const nextRev = shipment.totalRevenueINR + amountInINR;
+    // Fix 11 C8 (found in self-review): revenue and margin are worked out from the charges and invoices, never
+    // stored on the job
     updateShipment(shipment.id, {
       charges: [...shipment.charges, newChg],
-      totalRevenueINR: nextRev,
-      marginINR: nextRev - unifiedPnl.effectiveCostINR,
     });
     setNewChargeDesc('');
     setNewChargeAmount(0);

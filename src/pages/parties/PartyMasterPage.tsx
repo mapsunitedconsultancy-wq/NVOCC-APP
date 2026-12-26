@@ -3,6 +3,9 @@ import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText 
 import { demoSample } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
+import { isBillableInvoice } from '../../lib/moneyFacts';
+import { partyOutstandingINR } from '../../lib/creditHold';
+import { isOpenReceivable } from '../../lib/invoiceOverdue';
 import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
@@ -222,8 +225,10 @@ export const PartyMasterPage: React.FC = () => {
             inv.billToPartyName.toLowerCase() === detailParty.name.toLowerCase()
         );
         const detailBlockReason = perm.why('party.archive') || partyArchiveBlockReason(partyLinkCounts(detailParty, linkedShipments, invoices, vendorBills));
-        const totalBilledINR = linkedInvoices.reduce((s, inv) => s + (inv.grandTotal || 0), 0);
-        const outstandingINR = linkedInvoices.reduce((s, inv) => s + (inv.balanceDue || 0), 0);
+        // Fix 11 C8 (found in self-review): the shared rules (billable invoices only; outstanding = open receivables),
+        // the same figures as Invoicing, the Dashboard, credit hold and the portal
+        const totalBilledINR = linkedInvoices.filter(inv => isBillableInvoice(inv as any)).reduce((s, inv) => s + (inv.grandTotal || 0), 0);
+        const outstandingINR = partyOutstandingINR(detailParty as any, invoices as any);
 
         const today = getSystemDate();
         const todayMidnight = new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime();
@@ -235,7 +240,7 @@ export const PartyMasterPage: React.FC = () => {
           return Math.floor((todayMidnight - dueMidnight) / (1000 * 60 * 60 * 24));
         };
 
-        const openInvoices = linkedInvoices.filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Cancelled');
+        const openInvoices = linkedInvoices.filter(inv => isOpenReceivable(inv));
         const agingBuckets = {
           current: openInvoices.filter(inv => getDaysOverdue(inv.dueDate) <= 0),
           '0_30': openInvoices.filter(inv => {

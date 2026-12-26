@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
+import { isBillableInvoice } from '../../lib/moneyFacts';
+import { isOpenReceivable } from '../../lib/invoiceOverdue';
 import { CommunicationMessage } from '../../types';
 import { MessageSquare, Send, Mail, CheckCircle2, Search, Filter, Smartphone, Bot, Globe, Clock, Ban, BarChart3 } from 'lucide-react';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
@@ -46,8 +48,9 @@ export const CommunicationHubPage: React.FC = () => {
   const alertTemplates = effectiveTemplates(waTemplates);
   const previewJob = shipments.find(sh => sh.id === previewJobId);
   const previewInvoice = previewJob
-    ? invoices.find(i => i.shipmentId === previewJob.id && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note' && Number(i.balanceDue) > 0)
-      || invoices.find(i => i.shipmentId === previewJob.id && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note')
+    // Fix 11 C8 (found in self-review): the shared rules (a Draft or Proforma is never shown as the bill)
+    ? invoices.find(i => i.shipmentId === previewJob.id && isOpenReceivable(i))
+      || invoices.find(i => i.shipmentId === previewJob.id && isBillableInvoice(i as any))
     : undefined;
   const previewValues = placeholderValues(previewJob, previewInvoice);
 
@@ -106,7 +109,7 @@ export const CommunicationHubPage: React.FC = () => {
         ? `Delivery Order ${targetDo.doNumber} (${targetDo.status}): Valid till ${targetDo.validTillDate}. Download PDF via Customer Portal.`
         : 'No Delivery Orders currently on record.';
     } else if (upper.includes('UTR')) {
-      const openInv = invoices.find(i => i.balanceDue > 0) || invoices[0];
+      const openInv = invoices.find(i => isOpenReceivable(i));
       botReply = openInv
         ? `Payment reference logged against Invoice ${openInv.invoiceNumber}. Accounts desk notified for UTR settlement.`
         : 'No open invoices found.';

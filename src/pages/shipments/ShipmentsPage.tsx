@@ -12,7 +12,8 @@ import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, getShipmentStatusBadge } from '../../utils/formatters';
 import { shipmentDeleteBlockReason } from '../../lib/shipmentDelete';
 import { canViewFinancialMetrics, cannotReason } from '../../utils/rbac';
-import { getActiveTelemetry } from '../../lib/jobPnl';
+import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { makeRateFor } from '../../lib/moneyFacts';
 import { getToday, getVoyageDateFlags } from '../../lib/time';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
@@ -51,7 +52,10 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
   onOpenNewShipment,
   onSelectShipment
 }) => {
-  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations } = useApp();
+  const { shipments, sailings, deleteShipment, togglePinShipment, showToast, currentUser, viewParam, invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations, exchangeRates } = useApp();
+  // Fix 11 C8 (found in self-review): the CSV revenue is the job's invoiced revenue (computeJobPnl, as Reports), never a
+  // figure stored on the job
+  const rateFor = React.useMemo(() => makeRateFor(invoices as any[], exchangeRates as any[]), [invoices, exchangeRates]);
   const deleteContext = { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations };
   // A2: the status shown comes from the job's recorded events, the same on every screen
   const { trackingOf, carrierScacOf } = useJobTracking();
@@ -141,7 +145,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
         (s.containers || []).map(c => c.containerNumber).filter(Boolean).join('; '),
         formatDateStandard(s.etd),
         formatDateStandard(s.eta),
-        ...(showFinance ? [Number(s.totalRevenueINR || 0).toFixed(2)] : []),
+        ...(showFinance ? [Number(computeJobPnl(s, invoices, vendorBills, rateFor).invoicedRevenueINR || 0).toFixed(2)] : []),
       ];
     });
 

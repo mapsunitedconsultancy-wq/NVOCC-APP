@@ -6,6 +6,7 @@ import React, { useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { PLAIN_TEXT_INPUT_PROPS } from '../../utils/plainTextInput';
 import { useApp } from '../../context/AppContext';
+import { jobChargesPaid } from '../../lib/moneyFacts';
 import { Modal } from '../../components/common/Modal';
 import { DeliveryOrderItem } from '../../types';
 import { FileCheck, ArrowRight, ArrowLeft, Check, ShieldCheck, Printer, Boxes, Ship, MapPin, Building2, Calendar, AlertCircle } from 'lucide-react';
@@ -276,10 +277,9 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   const recordHblCleared = hbls.some(
     h => (h.shipmentId === gateJobId || (blNumber && h.hblNumber === blNumber)) && (h.status === 'Surrendered' || h.status === 'Telex Released')
   );
-  const jobInvoices = invoices.filter(
-    i => i.shipmentId === gateJobId && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma'
-  );
-  const recordPaymentCleared = jobInvoices.length > 0 && jobInvoices.every(i => (Number(i.balanceDue) || 0) <= 0);
+  // Fix 11 C8 (found in self-review): the one "job charges paid" rule (billable invoices only; a cancelled or draft
+  // invoice never blocks), the same as the arrival notice and the DO release gate
+  const recordPaymentCleared = Boolean(gateJobId) && jobChargesPaid(gateJobId, invoices as any[]);
   const hblGateCleared = hblSurrenderStatus !== 'Pending' || recordHblCleared;
   const paymentGateCleared = paymentCleared || recordPaymentCleared;
   const overrideTitle = canWaiveGate ? 'Finance / Super Admin: waive this gate (logged in the audit log)' : 'Finance or Super Admin only';
