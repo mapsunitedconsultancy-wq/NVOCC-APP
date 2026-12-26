@@ -162,7 +162,7 @@ export interface VendorBill {
   vendorId?: string;
   vendorName: string;
   vendorGstin?: string;
-  costCategory: 'Ocean Freight' | 'THC' | 'CFS' | 'Transport' | 'CHA' | 'Detention' | 'Agent FX' | 'Co-Load' | 'Documentation' | 'Misc';
+  costCategory: 'Ocean Freight' | 'THC' | 'CFS' | 'VGM' | 'Transport' | 'CHA' | 'Detention' | 'Agent FX' | 'Co-Load' | 'Documentation' | 'Misc';
   shipmentId: string;
   hblNumber?: string;
   containerNumber?: string;
@@ -180,13 +180,23 @@ export interface VendorBill {
   tdsRate?: number;
   tdsAmountINR?: number;
   netPayableINR: number;
-  status: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed';
+  status: 'Draft' | 'Pending Approval' | 'Approved' | 'Partially Paid' | 'Paid' | 'Disputed' | 'Cancelled';
   paidAmountINR: number;
   amountINR?: number;
   lineItems?: VendorBillLineItem[];
   isSeed?: boolean;
   paymentRef?: string;
   notes?: string;
+  /** Fix 11 F5 (all optional; old bills load as before): who booked and approved it, dispute / cancel reasons, and
+   *  one entry per payment (lib/vendorBills.ts) */
+  createdBy?: string;
+  createdById?: string;
+  approvedBy?: string;
+  approvedAt?: string;
+  disputeReason?: string;
+  cancelReason?: string;
+  slotPurchaseId?: string;
+  payments?: import('../lib/vendorBills').VendorPayment[];
 }
 
 export interface BankAccount {

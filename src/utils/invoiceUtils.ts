@@ -17,6 +17,8 @@ export const DEFAULT_CHARGE_MASTER: ChargeMasterItem[] = [
 export interface ResolvedChargeGst {
   sacCode: string;
   gstRate: number;
+  /** Fix 11 F2: true only when the rate came from the company's Charge Master (no keyword guess) */
+  found: boolean;
   // Fix 10 D4: GST treatment carried from the matched Charge Master line (undefined when matched by keyword only).
   rcm?: boolean;
   itc?: 'with' | 'without';
@@ -25,7 +27,7 @@ export interface ResolvedChargeGst {
 
 export function resolveChargeGstRate(
   descOrCode: string,
-  chargeMaster: ChargeMasterItem[] = DEFAULT_CHARGE_MASTER,
+  chargeMaster: ChargeMasterItem[] = [],
   isExportLut: boolean = false
 ): ResolvedChargeGst {
   const q = (descOrCode || '').toLowerCase();
@@ -36,22 +38,39 @@ export function resolveChargeGstRate(
     const treatment = matched.taxTreatment || 'taxable';
     // zero-rated / exempt charges carry 0% GST; LUT export zero-rating also forces 0.
     const rate = (treatment === 'zero_rated' || treatment === 'exempt' || (isExportLut && matched.exportZeroRatedUnderLut)) ? 0 : matched.gstRate;
-    return { sacCode: matched.sacCode, gstRate: rate, rcm: matched.rcm, itc: matched.itc, taxTreatment: treatment };
+    return { sacCode: matched.sacCode, gstRate: rate, rcm: matched.rcm, itc: matched.itc, taxTreatment: treatment, found: Boolean(String(matched.sacCode || '').trim()) };
   }
-  // Ocean freight / sea freight SAC 996511 is 0% on export under LUT, else 5%
-  if (q.includes('ocean') || q.includes('freight') || q.includes('baf') || q.includes('lss') || q.includes('caf') || q.includes('isps')) {
-    return { sacCode: '996511', gstRate: isExportLut ? 0 : 5 };
-  }
-  if (q.includes('transport') || q.includes('haulage') || q.includes('drayage') || q.includes('trucking')) {
-    return { sacCode: '996519', gstRate: 5 };
-  }
-  if (q.includes('thc') || q.includes('terminal') || q.includes('cfs') || q.includes('seal') || q.includes('vgm')) {
-    return { sacCode: '996719', gstRate: 18 };
-  }
-  if (q.includes('detention') || q.includes('demurrage')) {
-    return { sacCode: '996713', gstRate: 18 };
-  }
-  return { sacCode: '996799', gstRate: 18 };
+  // Fix 11 F2: no keyword guess (it gave every unknown charge a made-up SAC and 18% / 5%). A charge that is not in the
+  // company's Charge Master has no SAC and no rate: the invoice cannot be issued until it is added there.
+  return { sacCode: '', gstRate: 0, found: false };
+}
+
+/** Fix 11 F2: the message that blocks issuing an invoice line whose charge has no SAC / GST rate in the Charge Master. */
+export const chargeMasterMissingText = (charge: string) => `Set the SAC and GST rate for ${String(charge || 'this charge').trim()} in Charge Master`;
+
+/**
+ * Fix 11 F2: the Charge Master answer for an invoice line: by its charge name / code (resolveChargeGstRate), else by the
+ * SAC already on the line when it is one of the company's Charge Master SACs (e.g. a D&D line drafted from the clock).
+ */
+export function lineChargeGst(
+  line: Pick<InvoiceLineItem, 'description' | 'hsnSacCode'>,
+  chargeMaster: ChargeMasterItem[] = [],
+  isExportLut: boolean = false
+): ResolvedChargeGst {
+  const byName = resolveChargeGstRate(line.description || '', chargeMaster, isExportLut);
+  if (byName.found) return byName;
+  const sac = String(line.hsnSacCode || '').trim();
+  const bySac = sac ? (chargeMaster || []).find(m => String(m.sacCode || '').trim() === sac) : undefined;
+  if (bySac) return resolveChargeGstRate(bySac.code || bySac.name, [bySac], isExportLut);
+  return byName;
+}
+
+/** Fix 11 F2: the lines that block issue: a charge with no SAC / GST rate in the Charge Master. */
+export function invoiceChargeMasterProblems(lines: InvoiceLineItem[] = [], chargeMaster: ChargeMasterItem[] = [], isExportLut = false): string[] {
+  return (lines || [])
+    .filter(li => String(li.description || '').trim() && (Number(li.amount) || 0) !== 0)
+    .filter(li => !lineChargeGst(li, chargeMaster, isExportLut).found || !String(li.hsnSacCode || '').trim())
+    .map(li => chargeMasterMissingText(li.description));
 }
 
 /**
@@ -201,7 +220,7 @@ export interface GstOverrideValidationResult {
  */
 export function validateInvoiceGstOverrides(
   lineItems: InvoiceLineItem[],
-  chargeMaster: ChargeMasterItem[] = DEFAULT_CHARGE_MASTER,
+  chargeMaster: ChargeMasterItem[] = [],
   isExportLut: boolean = false,
   taxCalculationBasis: 'UNIFORM_18' | 'PER_LINE' = 'PER_LINE'
 ): GstOverrideValidationResult {
@@ -210,7 +229,9 @@ export function validateInvoiceGstOverrides(
 
   (lineItems || []).forEach((li, index) => {
     if (!String(li.description || '').trim()) return;
-    const expected = resolveChargeGstRate(li.description, chargeMaster, isExportLut);
+    const expected = lineChargeGst(li, chargeMaster, isExportLut);
+    // Fix 11 F2: a charge that is not in the Charge Master is reported by invoiceChargeMasterProblems (it blocks issue)
+    if (!expected.found) return;
     const actualRate =
       taxCalculationBasis === 'UNIFORM_18'
         ? isExportLut

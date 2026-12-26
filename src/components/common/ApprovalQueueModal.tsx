@@ -26,7 +26,10 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { approvalRequests, decideApprovalRequest, approveUserRequest, rejectUserRequest, vendorBills, updateVendorBill, currentUser, users, showToast, setActiveView } = useApp();
+  const { approvalRequests, decideApprovalRequest, approveUserRequest, rejectUserRequest, vendorBills, approveVendorBill, disputeVendorBill, currentUser, users, showToast, setActiveView } = useApp();
+  // Fix 11 F5: a dispute needs a reason
+  const [disputeFor, setDisputeFor] = useState<string | null>(null);
+  const [disputeText, setDisputeText] = useState('');
   // B7: when the company has no active Finance user, Super Admin may decide a "Requires FINANCE" request.
   const hasActiveFinanceUser = (users || []).some(u => u.role === 'finance' && u.status === 'active');
 
@@ -39,8 +42,8 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
 
   const relevantRequests = approvalRequests.filter(req => {
     if (filterRole === 'MINE') {
-      if (currentUser.role === 'super_admin') return true;
-      return req.requiredRole === currentUser.role;
+      // Fix 11 G2: "mine" = the requests this login may decide (the same rule as the Approve button)
+      return can(currentUser, 'approval.decide', { approverRole: req.requiredRole, hasActiveFinanceUser });
     }
     return true;
   });
@@ -56,8 +59,8 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
   };
 
   const handleUserRequest = async (req: ApprovalRequest, status: 'Approved' | 'Rejected') => {
-    if (currentUser.role !== 'super_admin') {
-      showToast('error', 'Super Admin Only', 'Only a Super Admin can decide a new-user request.');
+    if (!can(currentUser, 'users.manage')) {
+      showToast('error', 'Not allowed', cannotReason(currentUser, 'users.manage') || 'Only a user who manages users can decide a new-user request.');
       return;
     }
     if (status === 'Rejected') {
@@ -131,7 +134,7 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
           {/* Round 11c fix 2 (Part 2.4): vendor bills awaiting approval surface here so
               Finance / Super Admin can act on them from the same queue. */}
           {(() => {
-            const canActOnBill = currentUser.role === 'super_admin' || currentUser.role === 'finance';
+            const canActOnBill = can(currentUser, 'vendorBill.approve'); // Fix 11 F5 / G2
             const pendingBills = (vendorBills || []).filter(b => b.status === 'Pending Approval');
             if (pendingBills.length === 0) return null;
             return (
@@ -162,20 +165,14 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                         <div className="flex items-center gap-1.5 shrink-0">
                           <button
                             type="button"
-                            onClick={() => {
-                              updateVendorBill(b.id, { status: 'Approved' });
-                              showToast('success', `Bill ${b.billNumber} Approved`, `${b.vendorName} · ₹${(b.totalAmountINR || 0).toLocaleString('en-IN')}`);
-                            }}
+                            onClick={() => { approveVendorBill(b.id); }}
                             className="px-2.5 py-1 rounded text-[11px] font-bold bg-emerald-700 hover:bg-emerald-600 text-white"
                           >
                             Approve
                           </button>
                           <button
                             type="button"
-                            onClick={() => {
-                              updateVendorBill(b.id, { status: 'Disputed' });
-                              showToast('info', `Bill ${b.billNumber} Flagged`, 'Marked Disputed; follow up with the vendor.');
-                            }}
+                            onClick={() => { setDisputeFor(b.id); setDisputeText(''); }}
                             className="px-2.5 py-1 rounded text-[11px] font-bold bg-rose-800 hover:bg-rose-700 text-white"
                           >
                             Dispute
@@ -188,9 +185,15 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                             Open
                           </button>
                         </div>
-                      ) : (
-                        <span className="text-[10px] text-[#A8A299] shrink-0">Waiting on Finance</span>
-                      )}
+                      ) : null}
+                      {canActOnBill && disputeFor === b.id ? (
+                        <div className="flex items-center gap-1.5 w-full sm:w-auto" data-vb-dispute-box>
+                          <input value={disputeText} onChange={e => setDisputeText(e.target.value)} placeholder="What is wrong with this bill?" className="flex-1 min-w-[180px] bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]" />
+                          <button type="button" disabled={!disputeText.trim()} onClick={() => { if (disputeVendorBill(b.id, disputeText)) setDisputeFor(null); }} className="px-2.5 py-1 rounded text-[11px] font-bold bg-rose-800 text-white disabled:opacity-40">Mark disputed</button>
+                        </div>
+                      ) : !canActOnBill ? (
+                        <span className="text-[10px] text-[#A8A299] shrink-0" title={cannotReason(currentUser, 'vendorBill.approve') || undefined}>Waiting on Finance</span>
+                      ) : null}
                     </div>
                   ))}
                 </div>
@@ -271,7 +274,8 @@ export const ApprovalQueueModal: React.FC<ApprovalQueueModalProps> = ({
                       </button>
                       <button
                         onClick={() => handleUserRequest(req, 'Approved')}
-                        disabled={currentUser.role !== 'super_admin'}
+                        disabled={!can(currentUser, 'users.manage')}
+                        title={cannotReason(currentUser, 'users.manage') || undefined}
                         className="px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs transition-colors shadow-sm disabled:opacity-50"
                       >
                         Approve &amp; Create Login

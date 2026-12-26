@@ -2,10 +2,12 @@ import React, { useMemo, useRef, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../common/Modal';
 import { Upload, CheckCircle2, Link2 } from 'lucide-react';
-import { formatINR } from '../../utils/formatters';
+import { formatINRFull } from '../../utils/formatters';
 import { isOpenReceivable } from '../../lib/invoiceOverdue';
+import { bankLabelOf, duplicateUtrOf, invoiceMoney } from '../../lib/invoicePayments';
+import { getSystemDateISO } from '../../utils/systemClock';
 import {
-  guessColumnMap, parseBankTxns, suggestMatches, BANK_FIELDS,
+  guessColumnMap, parseBankTxns, paymentModeFromNarration, suggestMatches, BANK_FIELDS,
   type BankColumnMap, type BankMatch, type OpenInvoiceLite,
 } from '../../lib/bankMatch';
 import { csvToAoa } from '../../lib/excelImport';
@@ -15,7 +17,10 @@ import { csvToAoa } from '../../lib/excelImport';
  * match (records a receipt through the normal payment flow, with a TDS box). Unmatched rows stay listed.
  */
 export const BankMatchModal: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { invoices, recordPayment, showToast } = useApp();
+  const { invoices, recordPayment, showToast, firmDetails } = useApp();
+  // Fix 11 F4: the company bank account this statement is of (the receipts are recorded into it)
+  const banks = firmDetails?.bankAccounts || [];
+  const [bankId, setBankId] = useState<string>(() => banks.find(b => b.isPrimary)?.id || banks[0]?.id || '');
   const fileRef = useRef<HTMLInputElement | null>(null);
   const [header, setHeader] = useState<any[]>([]);
   const [aoa, setAoa] = useState<any[][]>([]);
@@ -26,7 +31,8 @@ export const BankMatchModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
 
   const openInvoices: OpenInvoiceLite[] = useMemo(() =>
     invoices.filter(i => isOpenReceivable(i as any)).map(i => ({
-      id: i.id, invoiceNumber: i.invoiceNumber, billToPartyName: i.billToPartyName || '', balanceDue: Number(i.balanceDue) || 0, invoiceDate: i.invoiceDate,
+      // Fix 11 C8 / F4: the open balance from invoiceMoney (TDS and credit notes netted) and the taxable value for TDS
+      id: i.id, invoiceNumber: i.invoiceNumber, billToPartyName: i.billToPartyName || '', balanceDue: invoiceMoney(i as any, invoices as any).balance, invoiceDate: i.invoiceDate, taxable: Number(i.subtotal) || 0,
     })), [invoices]);
 
   const matches: BankMatch[] = useMemo(() => {
@@ -56,15 +62,22 @@ export const BankMatchModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
     }
   };
 
+  // Fix 11 F4: a statement line whose UTR is already on a receipt is shown as recorded (uploading the same statement
+  // twice posts nothing twice; recordPayment refuses a duplicate UTR as well)
+  const alreadyRecorded = (m: BankMatch) => (m.txn.utr ? duplicateUtrOf(invoices as any[], m.txn.utr) : null);
+  const tdsFor = (m: BankMatch) => (tds[m.txn.rowNumber] !== undefined ? Number(tds[m.txn.rowNumber] || 0) || 0 : m.tdsINR || 0);
   const confirm = async (m: BankMatch) => {
     if (!m.invoiceId) return;
-    const t = Number(tds[m.txn.rowNumber] || 0) || 0;
-    const receiptNo = await recordPayment(m.invoiceId, m.txn.amount, 'Bank Transfer', m.txn.utr || m.txn.narration.slice(0, 24), {
-      receiptUtr: m.txn.utr || undefined, tdsDeductedINR: t > 0 ? t : undefined, note: `Matched from bank statement: ${m.txn.narration}`.slice(0, 120),
+    if (!m.txn.dateIso) { showToast('error', 'Date not read', `Row ${m.txn.rowNumber}: the statement date "${m.txn.date || ''}" could not be read. Check the Date column.`); return; }
+    if (m.txn.dateIso > getSystemDateISO()) { showToast('error', 'Date in the future', `Row ${m.txn.rowNumber}: the statement date is after today.`); return; }
+    const t = tdsFor(m);
+    const receiptNo = await recordPayment(m.invoiceId, m.txn.amount, paymentModeFromNarration(m.txn.narration), m.txn.utr || m.txn.narration.slice(0, 24), {
+      receiptUtr: m.txn.utr || undefined, tdsDeductedINR: t > 0 ? t : undefined, paymentDateIso: m.txn.dateIso, bankAccountId: bankId || undefined,
+      note: `Matched from bank statement: ${m.txn.narration}`.slice(0, 120),
     });
     if (receiptNo) {
       setDone(prev => ({ ...prev, [m.txn.rowNumber]: receiptNo }));
-      showToast('success', 'Receipt recorded', `${m.invoiceNumber}: ${formatINR(m.txn.amount)} (receipt ${receiptNo}).`);
+      showToast('success', 'Receipt recorded', `${m.invoiceNumber}: ${formatINRFull(m.txn.amount)} (receipt ${receiptNo}).`);
     }
   };
 
@@ -79,6 +92,15 @@ export const BankMatchModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
           </button>
           <input ref={fileRef} type="file" accept=".csv,text/csv,.xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" className="hidden" data-bank-file onChange={e => handleFile(e.target.files?.[0])} />
           {fileName && <span className="text-xs text-[#A8A299]">{fileName}</span>}
+          <label className="ml-auto text-[11px] text-[#A8A299]">Statement of
+            {banks.length === 0 ? (
+              <span className="ml-1 text-amber-300" data-bank-account-missing>no bank account in Settings &gt; Bank Accounts</span>
+            ) : (
+              <select data-bank-account value={bankId} onChange={e => setBankId(e.target.value)} className="ml-1 bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[#F4EFE6]">
+                {banks.map(b => <option key={b.id} value={b.id}>{bankLabelOf(b)}</option>)}
+              </select>
+            )}
+          </label>
         </div>
 
         {/* Column map */}
@@ -118,12 +140,13 @@ export const BankMatchModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
               </thead>
               <tbody>
                 {matches.map(m => {
-                  const receipt = done[m.txn.rowNumber];
+                  const dupe = alreadyRecorded(m);
+                  const receipt = done[m.txn.rowNumber] || (dupe ? `already recorded${dupe.receiptNo ? ` (${dupe.receiptNo})` : ''} on ${dupe.invoiceNumber}` : '');
                   return (
                     <tr key={m.txn.rowNumber} data-bank-row className="border-t border-[#1C2D4A]">
                       <td className="p-2 text-[#E6E1D6] whitespace-nowrap">{m.txn.date || '—'}</td>
                       <td className="p-2 text-[#A8A299] max-w-[220px] truncate" title={m.txn.narration}>{m.txn.narration || '—'}</td>
-                      <td className="p-2 text-right font-mono text-[#F4EFE6]">{formatINR(m.txn.amount)}</td>
+                      <td className="p-2 text-right font-mono text-[#F4EFE6]">{formatINRFull(m.txn.amount)}</td>
                       <td className="p-2 font-mono text-[#A8A299]">{m.txn.utr || '—'}</td>
                       <td className="p-2">
                         {m.invoiceNumber
@@ -132,7 +155,7 @@ export const BankMatchModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
                       </td>
                       <td className="p-2">
                         {m.invoiceId && !receipt && (
-                          <input type="number" data-bank-tds value={tds[m.txn.rowNumber] || ''} onChange={e => setTds(prev => ({ ...prev, [m.txn.rowNumber]: e.target.value }))} className="w-20 bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]" placeholder="0" />
+                          <input type="number" data-bank-tds value={tds[m.txn.rowNumber] ?? (m.tdsINR ? String(m.tdsINR) : '')} onChange={e => setTds(prev => ({ ...prev, [m.txn.rowNumber]: e.target.value }))} className="w-20 bg-[#16263F] border border-[#26395A] rounded px-1.5 py-0.5 text-[#F4EFE6]" placeholder="0" />
                         )}
                       </td>
                       <td className="p-2 text-right">

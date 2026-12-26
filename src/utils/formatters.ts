@@ -1,10 +1,11 @@
 import { ShipmentStatus } from '../types';
 
+// Fix 11 F4 / R7: money on screens is ₹ with Indian grouping AND paise (₹1,02,965.40). The old version dropped the
+// paise, so a ₹0.40 balance showed as ₹0 next to "Partially Paid".
 export function formatINR(amount: number): string {
-  if (isNaN(amount)) return '₹0';
-  return '₹' + amount.toLocaleString('en-IN', {
-    maximumFractionDigits: 0
-  });
+  const n = Number(amount);
+  if (!Number.isFinite(n)) return '₹0.00';
+  return '₹' + n.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 }
 
 /** "₹ 1,18,000.00": rupee sign, Indian grouping and two decimals (for printed money columns). */
@@ -47,8 +48,11 @@ export function numberToWordsINR(num: number): string {
   // (the old code read only the last 9 digits, so anything from 100 crore up was wrong or blank).
   if (!num || isNaN(num)) return 'Zero Rupees Only';
   const sign = num < 0 ? 'Minus ' : '';
-  let n = Math.floor(Math.abs(num));
-  if (n === 0) return 'Zero Rupees Only';
+  // Fix 11 F2: the paise are kept ("... Rupees and Forty Paise Only"); callers no longer round the amount first
+  const cents = Math.round(Math.abs(num) * 100);
+  let n = Math.floor(cents / 100);
+  const paise = cents % 100;
+  if (n === 0 && paise === 0) return 'Zero Rupees Only';
 
   const a = ['', 'One', 'Two', 'Three', 'Four', 'Five', 'Six', 'Seven', 'Eight', 'Nine', 'Ten', 'Eleven', 'Twelve', 'Thirteen', 'Fourteen', 'Fifteen', 'Sixteen', 'Seventeen', 'Eighteen', 'Nineteen'];
   const b = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seventy', 'Eighty', 'Ninety'];
@@ -80,7 +84,14 @@ export function numberToWordsINR(num: number): string {
     else parts.push(three(last3));
   }
 
-  return (sign + parts.join(' ').replace(/\s+/g, ' ').trim() + ' Rupees Only');
+  const rupees = parts.join(' ').replace(/\s+/g, ' ').trim() || 'Zero';
+  return sign + rupees + ' Rupees' + (paise > 0 ? ` and ${two(paise)} Paise` : '') + ' Only';
+}
+
+/** Fix 11 F2: "Indian Rupees One Thousand and Forty Paise Only" (the words printed on invoices; paise kept). */
+export function amountInWordsINR(num: number): string {
+  const w = numberToWordsINR(num);
+  return 'Indian Rupees ' + w.replace(/ Rupees and /, ' and ').replace(/ Rupees Only$/, ' Only');
 }
 
 export {

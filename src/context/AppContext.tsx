@@ -210,9 +210,7 @@ import {
 } from '../data/mockData';
 
 import {
-  executeShipmentCreationChain,
   executeHblIssueChain,
-  executeInvoiceCreationFromShipment,
   executePaymentReceivedChain,
   executeVesselDelayChain,
   AutomationResult
@@ -243,11 +241,12 @@ import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbe
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
 import { hblAmendRule, hblCancelBlockers, hblChanges, nextRevision } from '../lib/hblAmend';
 import { ddBilledUpTo, ddBilledUpToClock, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoice';
-import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
+import { findDuplicateVendorBill, vendorApproveProblem, vendorBillMoney, vendorDeleteProblem, vendorPaymentProblems, vendorPaymentsOf, vendorSelfApproval, withVendorPayments, type VendorPayment } from '../lib/vendorBills';
+import { bankLabelOf, duplicateUtrOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { withManifestOverride, type CargoManifestRecord } from '../lib/cargoManifestRecord';
 import { canAccessModule, canEditModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, isCustomerLogin, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
-import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
+import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, invoiceChargeMasterProblems, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
   writeFirmIdentityBackup,
@@ -422,7 +421,7 @@ interface AppContextType {
   issueDraftInvoice: (invoiceId: string) => Promise<boolean>;
   /** Fix 10 D9: patch an existing invoice (e.g. e-invoice IRN / Ack / QR typed back from the IRP portal). */
   updateInvoice: (invoiceId: string, patch: Partial<Invoice>) => boolean;
-  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => Promise<string | null>;
+  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string; tdsConfirmed?: boolean }) => Promise<string | null>;
   reversePayment: (invoiceId: string, paymentId: string, reason: string) => boolean;
   cancelInvoice: (invoiceId: string, reason: string) => void;
   createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string) => Promise<Invoice | null>;
@@ -627,10 +626,15 @@ interface AppContextType {
   deleteVgmDeclaration: (id: string) => void;
 
   vendorBills: VendorBill[];
-  addVendorBill: (bill: VendorBill) => void;
+  addVendorBill: (bill: VendorBill) => boolean;
   updateVendorBill: (id: string, updates: Partial<VendorBill>) => boolean;
-  recordVendorPayment: (id: string, amountINR: number, ref: string) => void;
-  deleteVendorBill: (id: string) => void;
+  /** Fix 11 F5: one payment (amount up to the balance, its own date, mode and UTR); returns false when refused */
+  recordVendorPayment: (id: string, amountINR: number, ref: string, meta?: { dateIso?: string; mode?: string; bankAccountId?: string; note?: string }) => boolean;
+  reverseVendorPayment: (id: string, paymentId: string, reason: string) => boolean;
+  approveVendorBill: (id: string) => boolean;
+  disputeVendorBill: (id: string, reason: string) => boolean;
+  cancelVendorBill: (id: string, reason: string) => boolean;
+  deleteVendorBill: (id: string) => boolean;
 
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
@@ -3770,6 +3774,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     }
+    // Fix 11 F2: every charge needs its SAC and GST rate in the Charge Master (no guessed rate) before it is issued
+    if (normalized.invoiceType !== 'Credit Note') {
+      const cmProblems = invoiceChargeMasterProblems(normalized.lineItems || [], chargeMaster, Boolean(normalized.isExport));
+      if (cmProblems.length > 0) {
+        showToast('error', 'Charge Master missing', `${cmProblems.join('; ')}.`);
+        addAuditLog('Blocked Invoice', 'Invoicing', normalized.invoiceNumber || '(new)', cmProblems.join('; '));
+        return null;
+      }
+    }
     if (normalized.invoiceType !== 'Credit Note') {
       const gstCheck = validateInvoiceGstOverrides(
         normalized.lineItems || [],
@@ -3878,14 +3891,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Fix 9 C13: each receipt is one entry in invoice.payments (receipt number from the company series); paid, TDS,
   // balance and status come from invoiceMoney (lib/invoicePayments.ts), the one function every screen uses.
-  const recordPayment = async (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }): Promise<string | null> => {
+  const recordPayment = async (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string; tdsConfirmed?: boolean }): Promise<string | null> => {
     const target = invoices.find(inv => inv.id === invoiceId);
     if (!target) return null;
     if (!requirePermission('invoice.recordPayment', target.invoiceNumber)) return null;
     const tds = Math.max(0, Number(meta?.tdsDeductedINR) || 0);
     const cash = Number(amount) || 0;
     const open = invoiceMoney(target as any, invoices as any).balance;
-    const problems = paymentProblems({ amount: cash, tds, open, date: meta?.paymentDateIso || getSystemDateISO(), mode, todayIso: getSystemDateISO() });
+    // Fix 11 F2 / F4: no receipt on a Draft / Proforma, never the same UTR twice, TDS over 10% only when confirmed
+    const problems = paymentProblems({
+      amount: cash, tds, open, date: meta?.paymentDateIso || getSystemDateISO(), mode, todayIso: getSystemDateISO(),
+      invoice: target as any,
+      duplicate: duplicateUtrOf(invoices as any[], (meta?.receiptUtr || ref || '').trim()),
+      tdsConfirmed: meta?.tdsConfirmed,
+    });
     if (problems.length > 0) {
       showToast('error', 'Payment not recorded', problems.join(' '));
       return null;
@@ -6073,16 +6092,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Fix 11 C8: the job's revenue / margin are no longer copied onto the job when a bill changes (they are derived).
 
-  const addVendorBill = (bill: VendorBill) => {
+  // Fix 11 F5: the same vendor + bill number is booked once; the booking user is recorded (approver must be someone else)
+  const addVendorBill = (bill: VendorBill): boolean => {
+    const dup = findDuplicateVendorBill(vendorBills as any[], bill as any);
+    if (dup) {
+      showToast('error', 'Bill already booked', `${bill.vendorName} bill ${bill.billNumber} is already booked${dup.shipmentId ? ` on ${dup.shipmentId}` : ''}. The same bill is not booked twice.`);
+      return false;
+    }
+    bill = { ...bill, id: bill.id || newRecordId('vb'), createdBy: bill.createdBy || currentUser.name, createdById: bill.createdById || String((currentUser as any).id || currentUser.email || currentUser.name || '') };
     setVendorBills(prev => {
       const updated = [bill, ...prev];
       return updated;
     });
     addAuditLog('Booked Vendor Bill', 'Payables', bill.billNumber, `Booked ${bill.costCategory} bill from ${bill.vendorName}: ₹${bill.totalAmountINR.toLocaleString('en-IN')} against ${bill.shipmentId}`);
     showToast('success', `Payable Booked (${bill.billNumber})`, `${bill.costCategory} ₹${bill.totalAmountINR.toLocaleString('en-IN')} linked to ${bill.shipmentId}. Margin recalculated.`);
+    return true;
   };
 
-  const updateVendorBill = (id: string, updates: Partial<VendorBill>) => {
+  const updateVendorBill = (id: string, updates: Partial<VendorBill>): boolean => {
+    // Fix 11 F5: status changes go through their own actions (approve / dispute / cancel / pay), with their checks
+    if ('status' in updates || 'paidAmountINR' in updates || 'payments' in updates) {
+      showToast('error', 'Not saved', 'Approve, dispute, cancel or pay a bill with its own button.');
+      return false;
+    }
+    if (!can(currentUser, 'vendorBill.pay') && !can(currentUser, 'vendorBill.approve')) { requirePermission('vendorBill.approve', id); return false; }
     setVendorBills(prev => {
       const updated = prev.map(b => b.id === id ? { ...b, ...updates } : b);
       const target = updated.find(b => b.id === id);
@@ -6096,29 +6129,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
       return updated;
     });
+    return true;
   };
 
-  const recordVendorPayment = (id: string, amountINR: number, ref: string) => {
-    if (!requirePermission('vendorBill.pay', id)) return;
-    setVendorBills(prev => prev.map(b => {
-      if (b.id !== id) return b;
-      const newPaid = (b.paidAmountINR || 0) + amountINR;
-      const status = newPaid >= b.netPayableINR ? 'Paid' : 'Partially Paid';
-      return { ...b, paidAmountINR: newPaid, status, paymentRef: ref };
-    }));
-    addAuditLog('Vendor Payment Released', 'Payables', id, `Paid ₹${amountINR.toLocaleString('en-IN')} (Ref: ${ref})`);
-    showToast('success', 'Vendor Payment Released', `₹${amountINR.toLocaleString('en-IN')} remitted (Ref: ${ref}).`);
+  // Fix 11 F5: each payment is one entry in bill.payments (amount up to the balance, its own date, mode, UTR, bank);
+  // paid / balance / status come from vendorBillMoney (lib/vendorBills.ts); Tally posts each payment on its own date
+  const recordVendorPayment = (id: string, amountINR: number, ref: string, meta?: { dateIso?: string; mode?: string; bankAccountId?: string; note?: string }): boolean => {
+    if (!requirePermission('vendorBill.pay', id)) return false;
+    const target = (liveStateRef.current.vendorBills as VendorBill[] || vendorBills).find(b => b.id === id);
+    if (!target) { showToast('error', 'Deleted by a colleague', DELETED_BY_COLLEAGUE_MESSAGE); return false; }
+    const date = meta?.dateIso || getSystemDateISO();
+    const mode = meta?.mode || 'NEFT';
+    const problems = vendorPaymentProblems({ bill: target, amount: amountINR, date, mode, utr: ref, todayIso: getSystemDateISO() });
+    if (problems.length > 0) { showToast('error', 'Payment not recorded', problems.join(' ')); return false; }
+    const bankAcc = (firmDetails?.bankAccounts || []).find(b => b.id === meta?.bankAccountId);
+    const payment: VendorPayment = {
+      id: newRecordId('vpay'), date, amount: Math.round(amountINR * 100) / 100, mode, utr: ref.trim(),
+      bankAccountId: bankAcc?.id, bankLabel: bankAcc ? bankLabelOf(bankAcc) : undefined, note: meta?.note?.trim() || undefined,
+      recordedBy: currentUser.name, recordedAt: new Date().toISOString(),
+    };
+    setVendorBills(prev => prev.map(b => (b.id === id ? withVendorPayments(b, [...vendorPaymentsOf(b), payment]) : b)));
+    const after = vendorBillMoney(withVendorPayments(target, [...vendorPaymentsOf(target), payment]));
+    addAuditLog('Vendor Payment Released', 'Payables', target.billNumber, `Paid ₹${payment.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} on ${formatDateStandard(new Date(`${date}T00:00:00`))} by ${mode} (UTR ${payment.utr}). Balance ₹${after.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}.`);
+    showToast('success', 'Vendor Payment Released', `₹${payment.amount.toLocaleString('en-IN', { minimumFractionDigits: 2 })} paid (Ref: ${payment.utr}). Balance ₹${after.balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}.`);
+    return true;
   };
 
-  const deleteVendorBill = (id: string) => {
-    if (!requirePermission('vendorBill.delete', id)) return;
-    addAuditLog('Deleted Vendor Bill', 'Payables', id, 'Deleted vendor bill', snapshotForAudit(vendorBills.find(b => b.id === id)), 'deleted');
-    setVendorBills(prev => {
-      const target = prev.find(b => b.id === id);
-      const updated = prev.filter(b => b.id !== id);
-      return updated;
-    });
-    showToast('warning', 'Vendor Bill Removed', `Deleted payable ${id} and recalculated shipment margin.`);
+  /** Fix 11 F5: a reversed vendor payment stays in the list, marked, and no longer counts (nothing is deleted). */
+  const reverseVendorPayment = (id: string, paymentId: string, reason: string): boolean => {
+    if (!requirePermission('vendorBill.pay', id)) return false;
+    const target = vendorBills.find(b => b.id === id);
+    if (!target) return false;
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why this payment is reversed (it is kept in the audit log).'); return false; }
+    const list = vendorPaymentsOf(target);
+    const p = list.find(x => x.id === paymentId);
+    if (!p || p.reversed) { showToast('error', 'Not reversed', 'That payment is not on this bill or was already reversed.'); return false; }
+    const reversed = { at: new Date().toISOString(), by: currentUser.name, reason: reason.trim() };
+    const nextList = list.map(x => (x.id === paymentId ? { ...x, reversed } : x));
+    setVendorBills(prev => prev.map(b => (b.id === id ? withVendorPayments(b, nextList) : b)));
+    addAuditLog('Reversed Vendor Payment', 'Payables', target.billNumber, `Payment of ₹${Number(p.amount).toLocaleString('en-IN')} (UTR ${p.utr || '—'}) reversed. Reason: ${reason.trim()}`);
+    showToast('warning', 'Payment reversed', `The payment no longer counts. Balance ₹${vendorBillMoney(withVendorPayments(target, nextList)).balance.toLocaleString('en-IN', { minimumFractionDigits: 2 })}.`);
+    return true;
+  };
+
+  /** Fix 11 F5: vendorBill.approve; the person who booked the bill cannot approve it unless they are the only approver. */
+  const vendorApproverCount = () => (users || []).filter(u => (u as any).isActive !== false && (u as any).status !== 'inactive' && can(u as any, 'vendorBill.approve')).length;
+  const approveVendorBill = (id: string): boolean => {
+    const target = vendorBills.find(b => b.id === id);
+    if (!target) { showToast('error', 'Deleted by a colleague', DELETED_BY_COLLEAGUE_MESSAGE); return false; }
+    const problem = vendorApproveProblem(target, currentUser, vendorApproverCount());
+    if (problem) { showToast('error', 'Not approved', problem); return false; }
+    const self = vendorSelfApproval(target, currentUser);
+    setVendorBills(prev => prev.map(b => (b.id === id ? { ...b, status: 'Approved', approvedBy: currentUser.name, approvedAt: new Date().toISOString(), disputeReason: undefined } : b)));
+    addAuditLog('Approved Vendor Bill', 'Payables', target.billNumber, `${target.vendorName} ₹${Number(target.netPayableINR || 0).toLocaleString('en-IN')} approved by ${currentUser.name}${self ? ' (the person who booked it; the company has only one approver)' : ''}.`);
+    showToast('success', 'Bill approved', `${target.billNumber} now counts as a cost on ${target.shipmentId}.`);
+    return true;
+  };
+  const disputeVendorBill = (id: string, reason: string): boolean => {
+    const target = vendorBills.find(b => b.id === id);
+    if (!target) return false;
+    if (!requirePermission('vendorBill.approve', target.billNumber)) return false;
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type what is wrong with this bill.'); return false; }
+    if (vendorBillMoney(target).paid > 0) { showToast('error', 'Not disputed', 'This bill has payments. Reverse them first.'); return false; }
+    setVendorBills(prev => prev.map(b => (b.id === id ? { ...b, status: 'Disputed', disputeReason: reason.trim() } : b)));
+    addAuditLog('Disputed Vendor Bill', 'Payables', target.billNumber, `Disputed by ${currentUser.name}: ${reason.trim()}`);
+    showToast('warning', 'Bill disputed', `${target.billNumber} is not counted as a cost until it is approved.`);
+    return true;
+  };
+  const cancelVendorBill = (id: string, reason: string): boolean => {
+    const target = vendorBills.find(b => b.id === id);
+    if (!target) return false;
+    if (!requirePermission('vendorBill.approve', target.billNumber)) return false;
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why this bill is cancelled.'); return false; }
+    if (vendorBillMoney(target).paid > 0) { showToast('error', 'Not cancelled', 'This bill has payments. Reverse them first.'); return false; }
+    setVendorBills(prev => prev.map(b => (b.id === id ? { ...b, status: 'Cancelled', cancelReason: reason.trim() } : b)));
+    addAuditLog('Cancelled Vendor Bill', 'Payables', target.billNumber, `Cancelled by ${currentUser.name}: ${reason.trim()}`);
+    showToast('warning', 'Bill cancelled', `${target.billNumber} no longer counts as a cost.`);
+    return true;
+  };
+
+  const deleteVendorBill = (id: string): boolean => {
+    if (!requirePermission('vendorBill.delete', id)) return false;
+    const target = vendorBills.find(b => b.id === id);
+    if (!target) return false;
+    // Fix 11 F5: an approved or paid bill is a cost on the job: it is cancelled with a reason, never deleted
+    const problem = vendorDeleteProblem(target);
+    if (problem) { showToast('error', 'Not deleted', problem); return false; }
+    addAuditLog('Deleted Vendor Bill', 'Payables', target.billNumber, 'Deleted vendor bill', snapshotForAudit(target), 'deleted');
+    setVendorBills(prev => prev.filter(b => b.id !== id));
+    showToast('warning', 'Vendor Bill Removed', `Deleted payable ${target.billNumber} and recalculated shipment margin.`);
+    return true;
   };
 
   const readPrefixUserSet = (): boolean => {
@@ -7524,7 +7624,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         vendorBills,
         addVendorBill,
         updateVendorBill: guardLive('vendorBills', updateVendorBill),
-        recordVendorPayment,
+        recordVendorPayment: guardLive('vendorBills', recordVendorPayment),
+        reverseVendorPayment: guardLive('vendorBills', reverseVendorPayment),
+        approveVendorBill: guardLive('vendorBills', approveVendorBill),
+        disputeVendorBill: guardLive('vendorBills', disputeVendorBill),
+        cancelVendorBill: guardLive('vendorBills', cancelVendorBill),
         deleteVendorBill,
         numberingConfig,
         updateNumberingConfig,

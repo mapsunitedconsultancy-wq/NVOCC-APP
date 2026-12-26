@@ -6,6 +6,7 @@
  */
 import { Invoice } from '../types';
 import { parseStandardDate } from '../utils/systemClock';
+import { lineGstINR, lineTaxableINR } from './moneyFacts';
 
 export const EINVOICE_DRAFT_NOTE = 'DRAFT — confirm this JSON against the current IRP (INV-01) / e-way bill schema with your CA before upload. The app never files it; upload it on the government portal yourself.';
 
@@ -45,10 +46,12 @@ export interface EInvoiceSeller {
 /** Build the IRP INV-01 e-invoice JSON object for one invoice. Figures come from the saved invoice (R-c). */
 export function buildEInvoiceJson(inv: Invoice, seller: EInvoiceSeller): any {
   const cgst = n2(inv.cgstAmount), sgst = n2(inv.sgstAmount), igst = n2(inv.igstAmount);
+  // Fix 11 F3: every figure is the SAVED one in INR (the line's INR value and its saved GST), never worked out again
+  const isIgst = igst > 0 && cgst + sgst === 0;
   const items = (inv.lineItems || []).map((li, i) => {
-    const taxable = n2((li as any).taxableAmountINR ?? li.amount);
+    const taxable = n2(lineTaxableINR(li as any, inv as any) ?? 0);
     const rate = Number(li.gstRate || 0);
-    const isIgst = igst > 0 && cgst + sgst === 0;
+    const tax = lineGstINR(li as any, inv as any);
     return {
       SlNo: String(i + 1),
       PrdDesc: String(li.description || '').slice(0, 300),
@@ -60,16 +63,17 @@ export function buildEInvoiceJson(inv: Invoice, seller: EInvoiceSeller): any {
       TotAmt: taxable,
       AssAmt: taxable,
       GstRt: rate,
-      IgstAmt: isIgst ? n2((taxable * rate) / 100) : 0,
-      CgstAmt: isIgst ? 0 : n2((taxable * rate) / 200),
-      SgstAmt: isIgst ? 0 : n2((taxable * rate) / 200),
-      TotItemVal: n2(li.totalAmount ?? taxable + (taxable * rate) / 100),
+      IgstAmt: isIgst ? n2(tax) : 0,
+      CgstAmt: isIgst ? 0 : n2(tax / 2),
+      SgstAmt: isIgst ? 0 : n2(tax - n2(tax / 2)),
+      TotItemVal: n2(taxable + tax),
     };
   });
   return {
     Version: '1.1',
-    TranDtls: { TaxSch: 'GST', SupTyp: inv.isExport ? 'EXPWOP' : 'B2B', RegRev: inv.isReverseCharge ? 'Y' : 'N' },
-    DocDtls: { Typ: inv.invoiceType === 'Credit Note' ? 'CRN' : 'INV', No: inv.invoiceNumber, Dt: govDate(inv.invoiceDate) },
+    // Fix 11 F3: an export with IGST is EXPWP (with payment), without IGST EXPWOP (under LUT); a debit note is DBN
+    TranDtls: { TaxSch: 'GST', SupTyp: inv.isExport ? (igst > 0 ? 'EXPWP' : 'EXPWOP') : 'B2B', RegRev: inv.isReverseCharge ? 'Y' : 'N' },
+    DocDtls: { Typ: inv.invoiceType === 'Credit Note' ? 'CRN' : inv.invoiceType === 'Debit Note' ? 'DBN' : 'INV', No: inv.invoiceNumber, Dt: govDate(inv.invoiceDate) },
     SellerDtls: {
       Gstin: seller.gstin, LglNm: seller.legalName, Addr1: String(seller.address || '').slice(0, 100),
       Loc: seller.location || '', Pin: Number(String(seller.pin || '').replace(/\D/g, '')) || undefined, Stcd: seller.stateCode,

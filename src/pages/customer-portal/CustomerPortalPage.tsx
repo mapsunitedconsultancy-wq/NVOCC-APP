@@ -283,7 +283,7 @@ export const CustomerPortalPage: React.FC = () => {
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Open Invoices</span>
-          <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1">{formatINR(Math.round(openBalanceTotal))}</p>
+          <p className="text-2xl font-bold font-mono text-[#F4EFE6] mt-1">{formatINR(openBalanceTotal)}</p>
           <p className={`text-[10px] mt-0.5 ${openBalanceTotal > 0 ? 'text-amber-400' : 'text-emerald-400'}`}>
             {openBalanceTotal > 0 ? `${portalRows.filter(r => r.state === 'due').length} pending payment` : 'Account in good credit standing'}
           </p>

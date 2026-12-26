@@ -20,7 +20,7 @@ import React, { useState, useRef, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
 import { UpiQr, TextQr } from './UpiQr';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
-import { formatINR, formatINRFull, formatUSD, numberToWordsINR } from '../../utils/formatters';
+import { formatINR, formatINRFull, formatUSD, amountInWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { firmImage } from '../../services/brandingService';
 import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
@@ -2657,12 +2657,14 @@ export const PrintModal: React.FC = () => {
                 .filter((it) => (it.currency || 'INR').toUpperCase() !== 'USD')
                 .reduce((acc, it) => acc + Number(it.amount ?? (Number(it.quantity || 0) * Number(it.rate || 0))), 0);
 
-              // TS3: Taxable Value MUST strictly equal sum of rendered charge lines (no unexplained residual amounts)
-              const usdSubtotal = Math.round(computedUsdSub * 100) / 100;
-              const usdInInrSubtotal = Math.round(computedUsdSub * fxRate * 100) / 100;
-              const inrSubtotal = Math.round(computedInrSub * 100) / 100;
+              // Fix 11 F2 / H4: a saved invoice prints the subtotals saved at issue (the same figures the screens show);
+              // the line sums are used only for an old invoice saved without them
+              const savedNum = (v: any) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
+              const usdSubtotal = savedNum(data.usdSubtotal) ?? Math.round(computedUsdSub * 100) / 100;
+              const usdInInrSubtotal = savedNum(data.usdInInrSubtotal) ?? Math.round(computedUsdSub * fxRate * 100) / 100;
+              const inrSubtotal = savedNum(data.inrSubtotal) ?? Math.round(computedInrSub * 100) / 100;
 
-              const taxableTotal = Math.round((usdInInrSubtotal + inrSubtotal) * 100) / 100;
+              const taxableTotal = savedNum(data.subtotal) ?? Math.round((usdInInrSubtotal + inrSubtotal) * 100) / 100;
               const cgstVal = Number(data.cgstAmount ?? data.cgstTotal ?? 0);
               const sgstVal = Number(data.sgstAmount ?? data.sgstTotal ?? 0);
               const igstVal = Number(data.igstAmount ?? data.igstTotal ?? 0);
@@ -2681,21 +2683,22 @@ export const PrintModal: React.FC = () => {
               const copyTitle = (data.copyLabel || 'ORIGINAL FOR RECIPIENT').toUpperCase();
               const isInvoiceDraft = data.status === 'Draft';
 
+              // Fix 11 F2: the bank saved on the invoice when it was issued; an old invoice saved without one uses the
+              // company's primary bank
+              const savedBank = String(data.bankAccountNumber || '').trim() ? data : null;
               const primaryBank = getPrimaryBankAccount(firmDetails);
-              const bankAcName = primaryBank?.accountName || firmDetails?.legalName || firmDetails?.tradeName || '—';
-              const bankAcNo = primaryBank?.accountNumber || '—';
-              const bankNameLabel = primaryBank ? `${primaryBank.bankName}${primaryBank.branch ? `, ${primaryBank.branch}` : ''}` : '—';
-              const bankIfsc = primaryBank?.ifsc || '—';
-              const bankSwift = primaryBank?.swift || '—';
-              const rawBankUpi = (primaryBank?.upiId || '').trim();
+              const bankAcName = (savedBank ? String(data.bankAccountName || '').trim() : '') || primaryBank?.accountName || firmDetails?.legalName || firmDetails?.tradeName || '—';
+              const bankAcNo = savedBank ? String(data.bankAccountNumber).trim() : primaryBank?.accountNumber || '—';
+              const bankNameLabel = savedBank ? (String(data.bankName || '').trim() || '—') : primaryBank ? `${primaryBank.bankName}${primaryBank.branch ? `, ${primaryBank.branch}` : ''}` : '—';
+              const bankIfsc = savedBank ? (String(data.bankIfsc || '').trim() || '—') : primaryBank?.ifsc || '—';
+              const bankSwift = savedBank ? (String(data.bankSwift || '').trim() || '—') : primaryBank?.swift || '—';
+              const rawBankUpi = (savedBank ? String(data.bankUpi || '') : primaryBank?.upiId || '').trim();
               const bankUpi = rawBankUpi && !/^(mapsfreight@hdfcbank|mapsfreight@icici)$/i.test(rawBankUpi) ? rawBankUpi : '';
 
               const hasValidIrn = Boolean(data.irnNumber && !String(data.irnNumber).startsWith('a7f3c21e'));
 
-              const rawWords = numberToWordsINR(Math.round(grandTotalVal));
-              const amountInWords = rawWords.startsWith('Indian ')
-                ? rawWords
-                : rawWords.replace(/^Rupees\s+/i, 'Indian Rupees ');
+              // Fix 11 F2: words from the saved grand total, paise kept
+              const amountInWords = amountInWordsINR(grandTotalVal);
 
               // P1: saved terms are a list of lines. They are joined by new lines (never String(array), which glued them with ".,")
               const savedTerms = Array.isArray(data.termsConditions)
@@ -3659,9 +3662,9 @@ export const PrintModal: React.FC = () => {
                         <td className="p-1.5 font-sans">{tx.date || '—'}</td>
                         <td className="p-1.5 font-sans">{tx.description || '—'}</td>
                         <td className="p-1.5">{tx.hblNo || '—'}</td>
-                        <td className="p-1.5 text-right font-bold text-rose-700">{tx.type === 'Debit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
-                        <td className="p-1.5 text-right font-bold text-emerald-700">{tx.type === 'Credit' ? Number(tx.amount || 0).toFixed(2) : '-'}</td>
-                        <td className="p-1.5 text-right">{Array.isArray(data.runningBalances) && Number.isFinite(data.runningBalances[txI]) ? Number(data.runningBalances[txI]).toFixed(2) : '—'}</td>
+                        <td className="p-1.5 text-right font-bold text-rose-700">{tx.type === 'Debit' ? Number(tx.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}</td>
+                        <td className="p-1.5 text-right font-bold text-emerald-700">{tx.type === 'Credit' ? Number(tx.amount || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '-'}</td>
+                        <td className="p-1.5 text-right">{Array.isArray(data.runningBalances) && Number.isFinite(data.runningBalances[txI]) ? Number(data.runningBalances[txI]).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—'}</td>
                         <td className="p-1.5 text-center font-sans font-bold">{tx.status || '—'}</td>
                       </tr>
                     ))}

@@ -1,13 +1,13 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import { quickAddRate } from '../../lib/invoiceQuickAdd';
-import { creditDaysFor, creditTermsText, dueDateFor } from '../../lib/invoiceDue';
+import { creditDaysFor, creditTermsText, dueDateFor, invoiceDefaultTerms } from '../../lib/invoiceDue';
 import { chargeMasterSac, linesMissingSac, resolveLineSac, SAC_MISSING } from '../../lib/sacCode';
 import { useApp } from '../../context/AppContext';
 import { usePermission } from '../../utils/usePermission';
 import { Modal } from '../../components/common/Modal';
 import { Invoice, InvoiceLineItem } from '../../types';
-import { numberToWordsINR, formatINR } from '../../utils/formatters';
-import { buildRouteChargeDescription, resolveChargeGstRate, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
+import { amountInWordsINR, formatINR } from '../../utils/formatters';
+import { buildRouteChargeDescription, chargeMasterMissingText, invoiceChargeMasterProblems, lineChargeGst, resolveChargeGstRate, validateInvoiceGstOverrides } from '../../utils/invoiceUtils';
 import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode, suggestTaxRegime, gstRegimeWarning } from '../../lib/gstCompliance';
 import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
@@ -29,13 +29,6 @@ interface CreateInvoiceModalProps {
   ddDraft?: DdInvoiceDraft | null;
 }
 
-const DEFAULT_TERMS = [
-  'Payment due within 14 days. Late payment attracts interest @ 18% p.a.',
-  'All disputes subject to the jurisdiction of the seller\'s registered office.',
-  'Freight in USD settled at RBI reference rate on invoice date.',
-  'Cargo released only upon full payment and valid BL.',
-  'E-invoice IRN & QR generated as per CBIC notification.'
-];
 
 const QUICK_CHARGE_PRESETS: Array<{
   label: string;
@@ -44,23 +37,24 @@ const QUICK_CHARGE_PRESETS: Array<{
   subDescription: string;
   currency: 'USD' | 'INR';
   rate: number;
-  gstRate: number;
   unit: string;
 }> = [
-  { label: '+ Ocean Freight (USD · 0% Export LUT)', hsnSacCode: '996511', description: 'Ocean Freight', subDescription: "FCL · Prepaid", currency: 'USD', rate: 0, gstRate: 0, unit: 'CNTR' },
-  { label: '+ BAF Surcharge (USD)', hsnSacCode: '996511', description: 'Bunker Adjustment Factor (BAF)', subDescription: 'Carrier surcharge', currency: 'USD', rate: 0, gstRate: 0, unit: 'CNTR' },
-  { label: '+ Origin THC (INR · 18%)', hsnSacCode: '996719', description: 'Terminal Handling Charge — Origin', subDescription: 'Port Terminal', currency: 'INR', rate: 0, gstRate: 18, unit: 'CNTR' },
-  { label: '+ Doc / BL Fee (INR · 18%)', hsnSacCode: '996719', description: 'Documentation Charges', subDescription: 'House BL issuance, manifest filing, LEO coordination', currency: 'INR', rate: 0, gstRate: 18, unit: 'BL' },
-  { label: '+ Seal Charges (INR · 18%)', hsnSacCode: '996719', description: 'Seal Charges', subDescription: 'Line seal + bolt seal', currency: 'INR', rate: 0, gstRate: 18, unit: 'SET' },
-  { label: '+ Inland Transport (INR · 18%)', hsnSacCode: '996791', description: 'Container Transportation', subDescription: 'Factory to Port CFS trailer movement', currency: 'INR', rate: 0, gstRate: 18, unit: 'TRIP' },
-  { label: '+ CFS Handling (INR · 18%)', hsnSacCode: '996713', description: 'CFS Handling & Stuffing', subDescription: 'CFS tariff handling charges', currency: 'INR', rate: 0, gstRate: 18, unit: 'CNTR' }
+  // Fix 11 F2: the SAC and GST % of a quick-add line come from the company's Charge Master (none is assumed here)
+  { label: '+ Ocean Freight (USD)', hsnSacCode: '', description: 'Ocean Freight', subDescription: "FCL · Prepaid", currency: 'USD', rate: 0, unit: 'CNTR' },
+  { label: '+ BAF Surcharge (USD)', hsnSacCode: '', description: 'Bunker Adjustment Factor (BAF)', subDescription: 'Carrier surcharge', currency: 'USD', rate: 0, unit: 'CNTR' },
+  { label: '+ Origin THC (INR)', hsnSacCode: '', description: 'Terminal Handling Charge — Origin', subDescription: 'Port Terminal', currency: 'INR', rate: 0, unit: 'CNTR' },
+  { label: '+ Doc / BL Fee (INR)', hsnSacCode: '', description: 'Documentation Charges', subDescription: 'House BL issuance, manifest filing, LEO coordination', currency: 'INR', rate: 0, unit: 'BL' },
+  { label: '+ Seal Charges (INR)', hsnSacCode: '', description: 'Seal Charges', subDescription: 'Line seal + bolt seal', currency: 'INR', rate: 0, unit: 'SET' },
+  { label: '+ Inland Transport (INR)', hsnSacCode: '', description: 'Container Transportation', subDescription: 'Factory to Port CFS trailer movement', currency: 'INR', rate: 0, unit: 'TRIP' },
+  { label: '+ CFS Handling (INR)', hsnSacCode: '', description: 'CFS Handling & Stuffing', subDescription: 'CFS tariff handling charges', currency: 'INR', rate: 0, unit: 'CNTR' }
 ];
 
 const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem => {
   const qty = partial?.quantity ?? 1;
   const rate = partial?.rate ?? 0;
   const amount = Number((qty * rate).toFixed(2));
-  const gstRate = partial?.gstRate ?? 18;
+  // Fix 11 F2: a new line has no GST % until its charge is found in the Charge Master
+  const gstRate = partial?.gstRate ?? 0;
   const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
   return {
     id: partial?.id || newRecordId('li'),
@@ -127,7 +121,6 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [gstRegimeTouched, setGstRegimeTouched] = useState(false);
   const [gstWarnConfirmed, setGstWarnConfirmed] = useState(false);
   const [gstOverrideReason, setGstOverrideReason] = useState('');
-  const [taxCalculationBasis, setTaxCalculationBasis] = useState<'UNIFORM_18' | 'PER_LINE'>('PER_LINE');
   // A5 / D1: the USD rate comes from Settings > Exchange Rates (company rate for the invoice date).
   // No silent 84.25 default — when the table has no rate the box stays empty (0) and the save is blocked.
   const [exchangeRate, setExchangeRate] = useState<number>(() => companyRateOn(exchangeRates, 'USD', getSystemDateISO(today)) || 0);
@@ -219,7 +212,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       unit: 'CNTR',
       rate: 0,
       currency: 'INR',
-      gstRate: 18
+      gstRate: 0
     })
   ]);
 
@@ -233,8 +226,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [bankUpi, setBankUpi] = useState(primaryBank?.upiId || '');
   // A5: the "freight in USD settled at RBI rate" term and exchange rate line appear only when a line is in foreign currency
   const defaultTermsText = (hasUsd: boolean) =>
-    DEFAULT_TERMS.filter(t => !t.includes('E-invoice IRN') && (hasUsd || !/freight in usd/i.test(t))).join('\n');
-  const [termsText, setTermsText] = useState(defaultTermsText(false));
+    invoiceDefaultTerms({ creditDays, usdRate: hasUsd ? Number(exchangeRate) || 0 : 0, rateDate: exchangeRateRefDate }).join('\n');
+  const [termsText, setTermsText] = useState(() => defaultTermsText(false));
   const [termsTouched, setTermsTouched] = useState(false);
   const [irnNumber, setIrnNumber] = useState('');
   const [ackNumber, setAckNumber] = useState('');
@@ -346,7 +339,6 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     if (defaults.shipToId && !shipToTouched && !shipToPartyName.trim()) applyShipToParty(defaults.shipToId, true);
     if (isExportJob) {
       setTaxRegime('EXPORT_LUT');
-      setTaxCalculationBasis('PER_LINE');
     }
 
     // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
@@ -422,11 +414,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setLineItems(prev => {
       const copy = [...prev];
       const item = { ...copy[idx], [field]: value };
+      // Fix 11 F2: a charge typed or picked is looked up in the Charge Master (its SAC and GST %); nothing is guessed
+      if (field === 'description') {
+        const cm = lineChargeGst({ description: String(value || ''), hsnSacCode: '' }, chargeMaster, taxRegime === 'EXPORT_LUT');
+        if (cm.found) {
+          item.gstRate = cm.gstRate;
+          if (!String(copy[idx].hsnSacCode || '').trim()) item.hsnSacCode = cm.sacCode;
+          item.rcm = cm.rcm; item.itc = cm.itc; item.taxTreatment = cm.taxTreatment;
+        }
+      }
       const qty = Math.max(0, Number(item.quantity) || 0);
       const rate = Math.max(0, Number(item.rate) || 0);
-      const gstRate = taxCalculationBasis === 'UNIFORM_18'
-        ? (taxRegime === 'EXPORT_LUT' ? 0 : 18)
-        : Math.max(0, Number(item.gstRate) || 0);
+      const gstRate = Math.max(0, Number(item.gstRate) || 0);
       const amount = Number((qty * rate).toFixed(2));
       const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
       copy[idx] = {
@@ -446,17 +445,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     const dynamicDesc = preset?.description || '';
     // Fix 9 E16: the rate comes from the job's charge, else the Charge Master, else it is left empty
     const quick = preset ? quickAddRate(dynamicDesc, shipments.find(s => s.id === shipmentJobNo.trim()), chargeMaster as any[]) : null;
+    const cmGst = preset ? lineChargeGst({ description: dynamicDesc, hsnSacCode: '' }, chargeMaster, taxRegime === 'EXPORT_LUT') : null;
     setLineItems(prev => [
       ...prev,
       buildInitialLine(
         preset
           ? {
-              hsnSacCode: preset.hsnSacCode,
+              hsnSacCode: cmGst?.found ? cmGst.sacCode : '',
               description: dynamicDesc,
               subDescription: preset.subDescription,
               currency: quick?.currency || preset.currency,
               rate: quick && quick.rate > 0 ? quick.rate : 0,
-              gstRate: resolveChargeGstRate(dynamicDesc, chargeMaster, taxRegime === 'EXPORT_LUT').gstRate,
+              gstRate: cmGst?.found ? cmGst.gstRate : 0,
               unit: preset.unit
             }
           : {
@@ -465,7 +465,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               subDescription: '',
               currency: 'INR',
               rate: 0,
-              gstRate: 18,
+              gstRate: 0,
               unit: 'Job'
             }
       )
@@ -493,19 +493,15 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     );
     const taxableValueINR = Number((usdInInrSubtotal + inrSubtotal).toFixed(2));
 
-    let totalTaxINR = 0;
-    if (taxCalculationBasis === 'UNIFORM_18') {
-      totalTaxINR = taxRegime === 'EXPORT_LUT' ? 0 : Number((taxableValueINR * 0.18).toFixed(2));
-    } else {
-      totalTaxINR = Number(
-        lineItems
-          .reduce((sum, l) => {
-            const lineInr = l.currency === 'USD' ? l.amount * safeFx : l.amount;
-            return sum + (lineInr * (l.gstRate || 0)) / 100;
-          }, 0)
-          .toFixed(2)
-      );
-    }
+    // Fix 11 F2: GST is always per line, at the line's Charge Master rate (the "flat 18% on everything" mode is removed)
+    const totalTaxINR = Number(
+      lineItems
+        .reduce((sum, l) => {
+          const lineInr = l.currency === 'USD' ? l.amount * safeFx : l.amount;
+          return sum + (lineInr * (l.gstRate || 0)) / 100;
+        }, 0)
+        .toFixed(2)
+    );
 
     // A1: a party outside India never gets CGST/SGST: its tax is IGST, or nothing where the lines are zero-rated
     const isInterStateSupply = billToForeign || taxRegime === 'INTER' || (taxRegime === 'EXPORT_LUT' && Boolean(billToStateCode) && billToStateCode !== firmStateCode);
@@ -531,7 +527,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       roundOff,
       grandTotal: finalTotal
     };
-  }, [lineItems, exchangeRate, taxRegime, taxCalculationBasis, autoRoundOff, billToForeign, billToStateCode, firmStateCode]);
+  }, [lineItems, exchangeRate, taxRegime, autoRoundOff, billToForeign, billToStateCode, firmStateCode]);
 
   // H4: a button looks selected only for the tax that is really charged ("LUT Export" only while no GST is charged)
   const shownRegime: 'INTRA' | 'INTER' | 'EXPORT_LUT' = totals.igstAmount > 0
@@ -542,7 +538,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
 
   useEffect(() => {
     if (!termsTouched) setTermsText(defaultTermsText(lineItems.some(l => l.currency === 'USD')));
-  }, [lineItems, termsTouched]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [lineItems, termsTouched, creditDays, exchangeRate, exchangeRateRefDate]);
 
   const currencyModeLabel = useMemo(() => {
     const hasUsd = lineItems.some(l => l.currency === 'USD');
@@ -601,11 +598,18 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       return;
     }
     if (invoiceType !== 'Credit Note') {
+      // Fix 11 F2: every charge needs its SAC and GST rate in the Charge Master before the invoice is issued
+      const cmProblems = invoiceChargeMasterProblems(lineItems, chargeMaster, taxRegime === 'EXPORT_LUT');
+      if (cmProblems.length > 0) {
+        setGstOverrideError(cmProblems[0]);
+        showToast('error', 'Charge Master missing', `${cmProblems.join('; ')}.`);
+        return;
+      }
       const { missingReasons } = validateInvoiceGstOverrides(
         lineItems,
         chargeMaster,
         taxRegime === 'EXPORT_LUT',
-        taxCalculationBasis
+        'PER_LINE'
       );
       if (missingReasons.length > 0) {
         const first = missingReasons[0];
@@ -726,7 +730,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       totalTax: totals.totalTax,
       roundOff: totals.roundOff,
       grandTotal: totals.grandTotal,
-      amountInWords: `Indian Rupees ${numberToWordsINR(Math.round(totals.grandTotal)).replace(/\s*Rupees Only$/, ' Only')}`,
+      amountInWords: amountInWordsINR(totals.grandTotal), // Fix 11 F2: paise kept
 
       bankAccountName: bankAccountName.trim(),
       bankAccountNumber: bankAccountNumber.trim(),
@@ -1255,8 +1259,16 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                     />
                     {(() => {
                       if (!item.description.trim()) return null;
-                      const expected = resolveChargeGstRate(item.description, chargeMaster, taxRegime === 'EXPORT_LUT');
-                      const actualRate = taxCalculationBasis === 'UNIFORM_18' ? (taxRegime === 'EXPORT_LUT' ? 0 : 18) : item.gstRate;
+                      const expected = lineChargeGst(item, chargeMaster, taxRegime === 'EXPORT_LUT');
+                      // Fix 11 F2: a charge missing from the Charge Master is named on the line (it blocks issue)
+                      if (!expected.found) {
+                        return (
+                          <div className="bg-rose-950/50 border border-rose-500/40 rounded px-2 py-1 text-[10px] text-rose-300 font-semibold" data-cm-missing>
+                            {chargeMasterMissingText(item.description)} before issuing.
+                          </div>
+                        );
+                      }
+                      const actualRate = item.gstRate;
                       if (actualRate === expected.gstRate) return null;
                       return (
                         <div className="flex flex-wrap items-center gap-1.5 bg-amber-950/50 border border-amber-500/40 rounded px-2 py-1">
@@ -1338,8 +1350,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   <div>
                     <label className="block text-[9px] text-[#A8A299] mb-0.5">GST %</label>
                     <select
-                      value={taxCalculationBasis === 'UNIFORM_18' ? (taxRegime === 'EXPORT_LUT' ? 0 : 18) : item.gstRate}
-                      disabled={taxCalculationBasis === 'UNIFORM_18'}
+                      value={item.gstRate}
                       onChange={e => updateLineItem(idx, 'gstRate', Number(e.target.value))}
                       className="w-full bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-1 font-mono text-[#F4EFE6] disabled:opacity-50"
                     >
@@ -1393,7 +1404,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   shownRegime === 'INTRA' ? 'bg-[#E88B2A] text-[#0A1628] border-[#E88B2A]' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
               >
-                CGST + SGST (9% + 9%)
+                CGST + SGST
               </button>
               <button
                 type="button"
@@ -1402,7 +1413,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   shownRegime === 'INTER' ? 'bg-sky-500 text-slate-950 border-sky-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
               >
-                IGST (18%)
+                IGST
               </button>
               <button
                 type="button"
@@ -1411,7 +1422,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                   shownRegime === 'EXPORT_LUT' ? 'bg-emerald-500 text-slate-950 border-emerald-400' : 'bg-[#16263F] text-[#A8A299] border-[#26395A]'
                 }`}
               >
-                LUT Export (0%)
+                LUT Export (no GST)
               </button>
             </div>
             {/* B1: a reason box, used when GST is charged on an overseas bill-to (clears the place-of-supply warning). */}
@@ -1429,17 +1440,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             )}
 
             <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
-              <div className="flex items-center gap-2">
-                <span className="text-[11px] text-[#A8A299]">Tax Basis:</span>
-                <select
-                  value={taxCalculationBasis}
-                  onChange={e => setTaxCalculationBasis(e.target.value as any)}
-                  className="bg-[#16263F] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
-                >
-                  <option value="UNIFORM_18">Flat 18% on All Taxable (PDF Standard)</option>
-                  <option value="PER_LINE">Per-Line GST %</option>
-                </select>
-              </div>
+              {/* Fix 11 F2: GST is per line at the Charge Master rate (the flat-18% basis is removed) */}
+              <span className="text-[11px] text-[#A8A299]">Tax basis: per-line GST % from the Charge Master</span>
 
               <label className="flex items-center gap-1.5 text-[11px] text-[#F4EFE6] cursor-pointer">
                 <input
@@ -1455,7 +1457,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             <div className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A]">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold block">Amount in Words Preview:</span>
               <span className="text-xs italic text-[#F4EFE6] font-medium block mt-0.5">
-                Indian Rupees {numberToWordsINR(Math.round(totals.grandTotal)).replace(/\s*Rupees Only$/, ' Only')}
+                {amountInWordsINR(totals.grandTotal)}
               </span>
             </div>
           </div>
@@ -1479,19 +1481,19 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
             </div>
             {totals.cgstAmount > 0 && (
               <div className="flex justify-between">
-                <span className="font-sans text-[#A8A299]">CGST @ 9%</span>
+                <span className="font-sans text-[#A8A299]">CGST</span>
                 <span className="text-[#F4EFE6]">₹ {totals.cgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
               </div>
             )}
             {totals.sgstAmount > 0 && (
               <div className="flex justify-between">
-                <span className="font-sans text-[#A8A299]">SGST @ 9%</span>
+                <span className="font-sans text-[#A8A299]">SGST</span>
                 <span className="text-[#F4EFE6]">₹ {totals.sgstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
               </div>
             )}
             {totals.igstAmount > 0 && (
               <div className="flex justify-between">
-                <span className="font-sans text-[#A8A299]">IGST @ 18%</span>
+                <span className="font-sans text-[#A8A299]">IGST</span>
                 <span className="text-[#F4EFE6]">₹ {totals.igstAmount.toLocaleString('en-IN', { minimumFractionDigits: 2 })}</span>
               </div>
             )}

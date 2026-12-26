@@ -3,7 +3,7 @@ import React, { useState, useMemo } from 'react';
 import { carrierMasterName } from '../../lib/carrierOptions';
 import { cfsDwellStats } from '../../lib/containerFleet';
 import { computeKpiRows, kpiCsvRows, KPI_CSV_HEADERS, KpiGroupBy, KpiRow } from '../../lib/kpiReport';
-import { makeRateFor, revenueForPeriod, monthRangeIso } from '../../lib/moneyFacts';
+import { isGstReportable, makeRateFor, revenueForPeriod, monthRangeIso } from '../../lib/moneyFacts';
 import { kpiQuoteRows } from '../../lib/quoteBooking';
 import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
@@ -16,6 +16,7 @@ import {
   resolveInvoiceBillTo,
   computeGstr1HsnSummary,
   computeGstr1DocSummary,
+  firmStateCodeOf,
 } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText, exportInfoFor, exportSectionViolations, invoiceReverseCharge } from '../../lib/gstr1Rows';
 import { normalizeCreditNotes } from '../../lib/creditNotes';
@@ -167,7 +168,8 @@ export const ReportsPage: React.FC = () => {
     ])
   ).sort().reverse();
 
-  const activeGstrInvoices = periodFilteredInvoices.filter(inv => inv.status !== 'Cancelled');
+  // Fix 11 F3: Drafts and Proformas never go into GSTR-1 (only issued invoices, debit notes and live credit notes)
+  const activeGstrInvoices = periodFilteredInvoices.filter(inv => isGstReportable(inv as any));
   // D6: an export-section invoice with CGST / SGST is listed in the validation banner and kept out of the sections and totals until fixed
   const exportViolations = exportSectionViolations(activeGstrInvoices, parties);
   const violationIds = new Set(exportViolations.map(v => v.id));
@@ -183,7 +185,7 @@ export const ReportsPage: React.FC = () => {
   const table6aExports = classifiedGstr.filter(r => r.cls.table === '6A');
   const table9bCreditNotes = classifiedGstr.filter(r => r.cls.table === '9B');
   const tableB2c = classifiedGstr.filter(r => r.cls.table === '5A' || r.cls.table === '7');
-  const hsnSummaryRows = computeGstr1HsnSummary(reportableInvoices, firmDetails?.gstin?.slice(0, 2) || '24', parties);
+  const hsnSummaryRows = computeGstr1HsnSummary(reportableInvoices, firmStateCodeOf(firmDetails), parties);
   const docSummaryRows = computeGstr1DocSummary(periodFilteredInvoices);
   const gstrIssues = validateGstr1Invoices(activeGstrInvoices, firmDetails, parties);
   const gstrErrors = gstrIssues.filter(i => i.severity === 'error');

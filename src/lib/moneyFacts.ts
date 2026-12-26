@@ -52,11 +52,33 @@ export function isLiveCreditNote(inv: Rec | null | undefined): boolean {
   return Boolean(inv) && isCreditNote(inv) && !isDeletedRecord(inv) && inv!.status !== 'Cancelled' && inv!.status !== 'Draft';
 }
 
+/** Fix 11 F3: a document that goes into GSTR-1 / the HSN and document summaries: a billable invoice or debit note, or a
+ * live credit note. Drafts, Proformas, cancelled and deleted documents never do. */
+export function isGstReportable(inv: Rec | null | undefined): boolean {
+  return isBillableInvoice(inv) || isLiveCreditNote(inv);
+}
+
 const isoOf = (v: unknown): string => {
   const d = parseManifestDate(String(v || ''));
   if (!d) return '';
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
 };
+
+/**
+ * Fix 11 F3: the GST of one invoice line in INR, from the figure SAVED on the line (what was printed). The invoice form
+ * saves a foreign-currency line's GST in that currency, so it is converted at the invoice's own rate. A line saved
+ * without its GST amount falls back to its INR taxable value x its rate.
+ */
+export function lineGstINR(line: Rec, inv: Rec, rateFor?: RateFor): number {
+  const rate = num(line?.gstRate);
+  const saved = Number(line?.gstAmount);
+  const hasSaved = Number.isFinite(saved) && (saved > 0 || rate === 0);
+  const ccy = String(line?.currency || 'INR').toUpperCase();
+  if (hasSaved && (ccy === 'INR' || !ccy)) return r2(saved);
+  if (hasSaved && ccy === 'USD' && num(inv?.exchangeRate) > 0) return r2(saved * num(inv.exchangeRate));
+  const taxable = lineTaxableINR(line, inv, rateFor) ?? 0;
+  return r2((taxable * rate) / 100);
+}
 
 /** Taxable value in INR of one invoice line, or null when its currency has no rate. */
 export function lineTaxableINR(line: Rec, inv: Rec, rateFor?: RateFor): number | null {

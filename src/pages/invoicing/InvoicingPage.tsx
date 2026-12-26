@@ -25,7 +25,7 @@ import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
 import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import { buildEInvoiceJson, eInvoiceFileName, EINVOICE_DRAFT_NOTE } from '../../lib/eInvoice';
 import { invoiceStatusWord, isFullyCredited, creditedLabel, creditStandingLabel, openToCreditINR } from '../../lib/creditNotes';
-import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
+import { PAYMENT_MODES, bankLabelOf, displayDate, duplicateUtrOf, tdsWarning, invoiceMoney, paymentLedgerCsv, paymentLedgerRows, paymentProblems, paymentsOf, type InvoicePayment } from '../../lib/invoicePayments';
 
 interface InvoicingPageProps {
   onOpenNewInvoice: () => void;
@@ -154,14 +154,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     setPayAmount(invoiceMoney(inv, invoices).balance);
     setPayDate(getSystemDateISO());
     setPayTds(0);
+    setPayTdsOk(false);
     setPayRef('');
     setPayNote('');
     setPayBankId(bankAccounts.find(b => b.isPrimary)?.id || bankAccounts[0]?.id || '');
   };
 
+  const [payTdsOk, setPayTdsOk] = useState(false);
   const payOpen = selectedInvoice ? invoiceMoney(selectedInvoice, invoices).balance : 0;
-  const payProblems = selectedInvoice ? paymentProblems({ amount: payAmount, tds: payTds, open: payOpen, date: payDate, mode: payMode, todayIso: getSystemDateISO() }) : [];
   const payDuplicate = selectedInvoice ? duplicateUtrOf(invoices, payRef) : null;
+  // Fix 11 F2 / F4: the same checks as the save (no receipt on a Draft / Proforma, duplicate UTR blocked, TDS > 10% confirmed)
+  const payTdsWarning = selectedInvoice ? tdsWarning(payTds, selectedInvoice as any) : '';
+  const payProblems = selectedInvoice ? paymentProblems({ amount: payAmount, tds: payTds, open: payOpen, date: payDate, mode: payMode, todayIso: getSystemDateISO(), invoice: selectedInvoice as any, duplicate: payDuplicate, tdsConfirmed: payTdsOk }) : [];
   const ledgerRows = paymentLedgerRows(invoices, { from: ledgerFrom, to: ledgerTo, mode: ledgerMode, bank: ledgerBank, party: ledgerParty });
   const ledgerAllRows = paymentLedgerRows(invoices);
   const ledgerReceived = ledgerRows.filter(r => !r.payment.reversed).reduce((sum, r) => sum + (Number(r.payment.amount) || 0), 0);
@@ -181,7 +185,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
     if (!selectedInvoice) return;
     // R14: more than the open balance is refused (the context checks it too); payment date and TDS are recorded
     if (payProblems.length > 0) return;
-    const receiptNo = await recordPayment(selectedInvoice.id, payAmount, payMode, payRef, { paymentDateIso: payDate, tdsDeductedINR: payTds, receiptUtr: payRef, bankAccountId: payBankId || undefined, note: payNote });
+    const receiptNo = await recordPayment(selectedInvoice.id, payAmount, payMode, payRef, { paymentDateIso: payDate, tdsDeductedINR: payTds, receiptUtr: payRef, bankAccountId: payBankId || undefined, note: payNote, tdsConfirmed: payTdsOk });
     if (!receiptNo) return;
     setSelectedInvoice(null);
     setPayTds(0);
@@ -453,10 +457,10 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-1.5 font-mono">
               <span className="text-[10px] font-sans font-bold uppercase tracking-wider text-[#E88B2A] block">Tax &amp; Balance Summary</span>
-              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Taxable Value:</span><span className="text-[#F4EFE6]">{formatINR(Math.round(exactInvoiceMatch.subtotal || 0))}</span></div>
-              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Total GST:</span><span className="text-amber-300">{formatINR(Math.round(exactInvoiceMatch.totalTax || 0))}</span></div>
-              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Grand Total:</span><span className="text-emerald-400 font-bold">{formatINR(Math.round(exactInvoiceMatch.grandTotal))}</span></div>
-              <div className="flex justify-between border-t border-[#1C2D4A] pt-1"><span className="text-[#A8A299] font-sans">Balance Due:</span><span className="text-rose-400 font-bold">{formatINR(Math.round(exactInvoiceMatch.balanceDue || 0))}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Taxable Value:</span><span className="text-[#F4EFE6]">{formatINR(exactInvoiceMatch.subtotal || 0)}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Total GST:</span><span className="text-amber-300">{formatINR(exactInvoiceMatch.totalTax || 0)}</span></div>
+              <div className="flex justify-between"><span className="text-[#A8A299] font-sans">Grand Total:</span><span className="text-emerald-400 font-bold">{formatINR(exactInvoiceMatch.grandTotal)}</span></div>
+              <div className="flex justify-between border-t border-[#1C2D4A] pt-1"><span className="text-[#A8A299] font-sans">Balance Due:</span><span className="text-rose-400 font-bold">{formatINR(exactInvoiceMatch.balanceDue || 0)}</span></div>
             </div>
           </div>
 
@@ -536,9 +540,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       <tr key={li.id || idx} className="hover:bg-[#16263F]/40">
                         <td className="p-2.5 font-sans text-[#F4EFE6]">{li.description}</td>
                         <td className="p-2.5 text-[#A8A299]">{sacText(li as any, chargeMaster)}</td>
-                        <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(Math.round(Number(derivedInrBase) || 0))}</td>
+                        <td className="p-2.5 text-right text-[#F4EFE6]">{formatINR(Number(derivedInrBase) || 0)}</td>
                         <td className="p-2.5 text-right text-amber-300">{gstPct}%</td>
-                        <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(Math.round(Number(derivedTotal) || 0))}</td>
+                        <td className="p-2.5 text-right font-bold text-emerald-400">{formatINR(Number(derivedTotal) || 0)}</td>
                       </tr>
                     );
                   })}
@@ -835,7 +839,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       <td className="p-3 font-sans font-semibold text-[#F4EFE6]">{inv.billToPartyName}</td>
                       <td className="p-3 font-bold text-[#E88B2A]">{inv.invoiceNumber}</td>
                       <td className="p-3 font-sans text-[#A8A299]">{formatDateStandard(inv.dueDate)}</td>
-                      <td className="p-3 text-right font-bold text-rose-300">{formatINR(Math.round(inv.balanceDue))}</td>
+                      <td className="p-3 text-right font-bold text-rose-300">{formatINR(inv.balanceDue)}</td>
                       <td className="p-3 font-sans">
                         <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase ${
                           invAging.daysOverdue > 30
@@ -935,7 +939,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       return null;
                     })()}
                   </td>
-                  <td className="p-3 text-right font-bold text-emerald-400">{formatINR(Math.round(inv.grandTotal))}</td>
+                  <td className="p-3 text-right font-bold text-emerald-400">{formatINR(inv.grandTotal)}</td>
                   <td className="p-3 font-sans">
                     <span
                       className={`inline-block px-2 py-0.5 rounded text-[10px] font-bold uppercase tracking-wider ${
@@ -1097,7 +1101,13 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6] font-mono"
               />
               {payDuplicate && (
-                <p className="text-amber-300 text-[11px] mt-1" data-pay-duplicate>This UTR / cheque number is already on {payDuplicate.invoiceNumber}{payDuplicate.receiptNo ? ` (receipt ${payDuplicate.receiptNo})` : ''}. Check it is not the same payment.</p>
+                <p className="text-rose-300 text-[11px] mt-1" data-pay-duplicate>This UTR / cheque number is already on {payDuplicate.invoiceNumber}{payDuplicate.receiptNo ? ` (receipt ${payDuplicate.receiptNo})` : ''}. The same payment can't be recorded twice.</p>
+              )}
+              {payTdsWarning && (
+                <label className="flex items-center gap-1.5 text-amber-300 text-[11px] mt-1" data-pay-tds-confirm>
+                  <input type="checkbox" checked={payTdsOk} onChange={e => setPayTdsOk(e.target.checked)} className="accent-[#E88B2A]" />
+                  TDS amount is correct (it is more than 10% of the taxable value)
+                </label>
               )}
             </div>
             <div>

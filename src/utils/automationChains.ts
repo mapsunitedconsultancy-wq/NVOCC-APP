@@ -318,77 +318,8 @@ export function executeHblIssueChain(
   };
 }
 
-/**
- * CHAIN 4: Invoice Creation Chain from Shipment
- */
-export function executeInvoiceCreationFromShipment(
-  shipment: Shipment,
-  user: string = 'Company Owner',
-  allocatedInvoiceNumber?: string,
-  numbering?: { prefix?: string }
-): { invoice: Invoice; actions: string[] } {
-  const now = getSystemDate();
-  // Round 11c fix 2 (Part 2.9): use the company's prefix for the invoice number fallback.
-  const fallbackPrefix = (numbering?.prefix || '').trim() || shipment.id.split('-')[0] || 'JOB';
-  const invoiceNumber = allocatedInvoiceNumber || `${fallbackPrefix}/${getCurrentFinancialYear(now)}/0001`;
-
-  const isIntrastate = shipment.shipperGstin?.startsWith('24');
-  const isExport = shipment.jobType === 'Export';
-  const gst = calculateGST(shipment.totalRevenueINR, '24', isIntrastate ? '24' : '27', isExport);
-
-  const invoice: Invoice = {
-    id: invoiceNumber,
-    invoiceNumber,
-    invoiceType: 'Tax Invoice',
-    invoiceDate: formatDateStandard(now),
-    dueDate: addDaysFormatted(now, 15),
-    shipmentId: shipment.id,
-    hblId: shipment.hblNo,
-    billToPartyId: shipment.shipperId,
-    billToPartyName: shipment.shipperName,
-    billToAddress: shipment.shipperAddress,
-    billToGstin: shipment.shipperGstin || '',
-    billToState: isIntrastate ? 'Gujarat' : 'Maharashtra',
-    billToStateCode: isIntrastate ? '24' : '27',
-    placeOfSupply: `${shipment.polName}, Gujarat`,
-    isExport,
-    isReverseCharge: false,
-    lineItems: shipment.charges.map((ch, i) => ({
-      id: `li-${i + 1}`,
-      hsnSacCode: '996511',
-      description: `${ch.chargeName} (${shipment.polCode} -> ${shipment.podCode})`,
-      quantity: 1,
-      unit: 'JOB',
-      rate: ch.amountInINR,
-      currency: 'INR',
-      amount: ch.amountInINR,
-      gstRate: gst.gstRate,
-      gstAmount: Math.round((ch.amountInINR * gst.gstRate) / 100),
-      totalAmount: Math.round(ch.amountInINR * (1 + gst.gstRate / 100))
-    })),
-    subtotal: shipment.totalRevenueINR,
-    cgstAmount: gst.cgst,
-    sgstAmount: gst.sgst,
-    igstAmount: gst.igst,
-    totalTax: gst.totalTax,
-    roundOff: 0,
-    grandTotal: gst.grandTotal,
-    amountInWords: `Rupees ${gst.grandTotal.toLocaleString('en-IN')} Only`,
-    amountPaid: 0,
-    balanceDue: gst.grandTotal,
-    status: 'Issued',
-    paymentTerms: '15 Days Net Credit'
-  };
-
-  const actions = [
-    `Invoice ${invoiceNumber} created from shipment charges`,
-    `GST calculated: ${isExport ? '0% Export with LUT' : isIntrastate ? '18% (9% CGST + 9% SGST)' : '18% IGST'}`,
-    `Bank details & UPI QR link embedded for instant collection`,
-    `Queued automated payment reminder sequence on Day 7, 15, and 30`
-  ];
-
-  return { invoice, actions };
-}
+// Fix 11 F2 / I1: executeInvoiceCreationFromShipment (state 24/27 hard-coded, SAC 996511 and 18% on every line,
+// cost lines billed, addInvoice checks skipped) is deleted. Invoices are made only through the invoice form.
 
 /**
  * CHAIN 5: Payment Received Chain

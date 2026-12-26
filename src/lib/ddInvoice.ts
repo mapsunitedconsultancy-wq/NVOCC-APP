@@ -250,7 +250,7 @@ export function ddInvoiceDraft(row: Rec, job: Rec | undefined, billing: DdBoxBil
       unit: 'day',
       rate: l.rate,
       currency: 'INR' as const,
-      gstRate: cm ? Number(cm.gstRate) : 18,
+      gstRate: cm ? Number(cm.gstRate) : 0, // Fix 11 F2: no assumed 18%; with no Charge Master line the invoice is blocked until it is added
     };
   });
   return {

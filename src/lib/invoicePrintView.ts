@@ -110,6 +110,8 @@ export function invoiceDocHeading(
   const type = String(inv?.invoiceType || '');
   const isCn = type === 'Credit Note';
   const isDn = type === 'Debit Note';
+  // Fix 11 F2: a Proforma is not a tax invoice; it prints its own heading (and has its own PROFORMA number series)
+  if (type === 'Proforma') return { title: 'Proforma Invoice', numberLabel: 'PROFORMA NO', dateLabel: 'PROFORMA DATE', againstLine: '', reason: '' };
   if (!isCn && !isDn) return { title: 'Tax Invoice', numberLabel: 'INVOICE NO', dateLabel: 'INVOICE DATE', againstLine: '', reason: '' };
   const key = String((isCn ? inv.creditNoteForInvoiceId : (inv.debitNoteForInvoiceId || inv.creditNoteForInvoiceId)) || '').trim();
   const orig = key ? (all || []).find(i => i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Debit Note' && (i.invoiceNumber === key || i.id === key)) : undefined;

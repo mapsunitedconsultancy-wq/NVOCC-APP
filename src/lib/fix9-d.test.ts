@@ -465,7 +465,8 @@ test('D23: agent ledger currency from its entries, running balance, "Paid to age
   const tx: any[] = [{ type: 'Debit', amount: 1000, currency: 'EUR' }, { type: 'Credit', amount: 400, currency: 'EUR' }, { type: 'Debit', amount: 50, currency: 'USD' }];
   assert.equal(al.ledgerCurrency(tx), 'EUR');
   assert.equal(al.ledgerCurrency([]), '');
-  assert.deepEqual(al.runningBalances(tx), [-1000, -600, -650]);
+  // Fix 11 F6: the running balance is per currency (the USD entry is not added to the EUR balance)
+  assert.deepEqual(al.runningBalances(tx), [-1000, -600, -50]);
   assert.equal(al.wireType('paid'), 'Debit');
   assert.equal(al.wireType('received'), 'Credit');
   const page = read('../pages/accounting/AgentAccountingPage.tsx');

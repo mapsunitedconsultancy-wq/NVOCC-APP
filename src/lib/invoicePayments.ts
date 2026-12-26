@@ -12,6 +12,7 @@
 import { creditedTotalINR } from './creditNotes';
 import { formatDateStandard } from '../utils/systemClock';
 import { toDate } from './portalMoney';
+import { isBillableInvoice } from './moneyFacts';
 
 type Rec = Record<string, any>;
 
@@ -149,6 +150,15 @@ export function displayDate(v?: string): string {
   return d ? formatDateStandard(d) : (v ? String(v) : '—');
 }
 
+/** Fix 11 F2: TDS is normally 1%, 2% or 10% of the taxable value; more than 10% is probably a typing mistake. */
+export function tdsWarning(tds: number, inv: Rec): string {
+  const taxable = num(inv?.subtotal);
+  const t = num(tds);
+  if (!(t > 0) || !(taxable > 0)) return '';
+  if (t <= taxable * 0.1 + 0.005) return '';
+  return `TDS: ₹${t.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} is more than 10% of the taxable value (₹${taxable.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}).`;
+}
+
 /** Another receipt in the company with the same UTR / cheque number (not reversed). */
 export function duplicateUtrOf(invoices: Rec[], utr: string, exceptPaymentId?: string): { invoiceNumber: string; receiptNo: string } | null {
   const key = String(utr || '').replace(/\s/g, '').toUpperCase();
@@ -163,10 +173,26 @@ export function duplicateUtrOf(invoices: Rec[], utr: string, exceptPaymentId?: s
 }
 
 /** Problems with a receipt before it is saved (one line each, with the field to fix). */
-export function paymentProblems(input: { amount: number; tds: number; open: number; date: string; mode: string; todayIso: string }): string[] {
+export function paymentProblems(input: {
+  amount: number; tds: number; open: number; date: string; mode: string; todayIso: string;
+  /** Fix 11 F2: the invoice the receipt is for; a Draft, Proforma, cancelled or deleted one takes no receipt */
+  invoice?: Rec | null;
+  /** Fix 11 F4: another live receipt with the same UTR / cheque number (the same payment is never recorded twice) */
+  duplicate?: { invoiceNumber: string; receiptNo: string } | null;
+  /** Fix 11 F2: TDS above 10% of the taxable value needs the user's confirmation */
+  tdsConfirmed?: boolean;
+}): string[] {
   const out: string[] = [];
   const amount = num(input.amount);
   const tds = num(input.tds);
+  if (input.invoice && !isBillableInvoice(input.invoice as any)) {
+    const t = String(input.invoice.invoiceType || '');
+    const what = input.invoice.status === 'Draft' ? 'a Draft' : t === 'Proforma' ? 'a Proforma' : t === 'Credit Note' ? 'a credit note' : 'a cancelled or deleted invoice';
+    out.push(`Invoice: this is ${what}. A payment can be recorded only on an issued tax invoice or debit note.`);
+  }
+  if (input.duplicate) out.push(`UTR / ref: already recorded on ${input.duplicate.invoiceNumber || 'another invoice'}${input.duplicate.receiptNo ? ` (receipt ${input.duplicate.receiptNo})` : ''}. The same payment is not recorded twice.`);
+  const tw = input.invoice ? tdsWarning(tds, input.invoice) : '';
+  if (tw && !input.tdsConfirmed) out.push(`${tw} Tick "TDS amount is correct" to record it.`);
   if (amount < 0 || tds < 0) out.push('Amount / TDS: cannot be negative.');
   if (!(amount > 0) && !(tds > 0)) out.push('Amount: enter the amount received (or the TDS amount).');
   if (amount + tds > num(input.open) + 0.005) out.push(`Amount: ₹${(amount + tds).toLocaleString('en-IN', { maximumFractionDigits: 2 })} is more than the open balance of ₹${num(input.open).toLocaleString('en-IN', { maximumFractionDigits: 2 })}.`);

@@ -1,12 +1,15 @@
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { billContainerCheck, FOREIGN_GST_HINT, isForeignBill, isForeignVendor, isLossMargin } from '../../lib/vendorBillChecks';
 import { payablesTotals } from '../../lib/payablesTotals';
+import { VENDOR_COST_HEADS, findDuplicateVendorBill, vendorApproveProblem, vendorBillMoney, vendorDeleteProblem, vendorPaymentProblems, vendorPaymentsOf } from '../../lib/vendorBills';
+import { PAYMENT_MODES, bankLabelOf, displayDate } from '../../lib/invoicePayments';
+import { can } from '../../utils/rbac';
 import { usePermission } from '../../utils/usePermission';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { VendorBill, VendorBillLineItem } from '../../types';
 import { Modal } from '../../components/common/Modal';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, formatINRFull } from '../../utils/formatters';
 import { formatDateStandard, getSystemDate, getSystemDateISO, addDays, addDaysFormatted } from '../../utils/systemClock';
 import { TDS_OPTIONS, TDS_DEFAULT_KEY, TDS_DRAFT_NOTE, tdsOption, tdsAmount } from '../../lib/tdsRates';
 import {
@@ -40,7 +43,13 @@ export const PayablesPage: React.FC = () => {
     addVendorBill,
     updateVendorBill,
     recordVendorPayment,
+    reverseVendorPayment,
+    approveVendorBill,
+    disputeVendorBill,
+    cancelVendorBill,
     deleteVendorBill,
+    currentUser,
+    users,
     shipments,
     invoices,
     exchangeRates,
@@ -79,7 +88,24 @@ export const PayablesPage: React.FC = () => {
   const [printBill, setPrintBill] = useState<VendorBill | null>(null);
   // Fix 9 (R-c): the bank reference is typed from the bank's advice, never made up
   const [payRef, setPayRef] = useState('');
+  // Fix 11 F5: a payment is any amount up to the balance, on its own date, mode and bank account
+  const [payAmt, setPayAmt] = useState(0);
+  const [payDate, setPayDate] = useState(getSystemDateISO());
+  const [payMode, setPayMode] = useState('NEFT');
+  const [payBankId, setPayBankId] = useState('');
+  const [reverseFor, setReverseFor] = useState<{ billId: string; paymentId: string } | null>(null);
+  const [reverseText, setReverseText] = useState('');
+  // Fix 11 F5: dispute / cancel need a reason
+  const [reasonFor, setReasonFor] = useState<{ billId: string; kind: 'dispute' | 'cancel' } | null>(null);
+  const [reasonText, setReasonText] = useState('');
   const perm = usePermission();
+  const approverCount = (users || []).filter(u => (u as any).status !== 'inactive' && can(u as any, 'vendorBill.approve')).length;
+  const openPay = (b: VendorBill) => {
+    setPayRef(''); setPayAmt(vendorBillMoney(b).balance); setPayDate(getSystemDateISO()); setPayMode('NEFT');
+    const banks = firmDetails?.bankAccounts || [];
+    setPayBankId(banks.find(x => x.isPrimary)?.id || banks[0]?.id || '');
+    setPayBill(b);
+  };
 
   // New Vendor Bill state (multi-line per charge head + stored Bill ROE vs Job ROE)
   const [billNumber, setBillNumber] = useState('');
@@ -198,8 +224,14 @@ export const PayablesPage: React.FC = () => {
             },
           ];
 
+    // Fix 11 F5: the same vendor + bill number is booked once
+    const dup = findDuplicateVendorBill(vendorBills as any[], { vendorId: selectedVendorId || undefined, vendorName: vendorName.trim(), vendorGstin: vendorGstin.trim(), billNumber: billNumber.trim().toUpperCase() });
+    if (dup) {
+      showToast('error', 'Bill already booked', `${vendorName.trim()} bill ${billNumber.trim().toUpperCase()} is already booked${dup.shipmentId ? ` on ${dup.shipmentId}` : ''}.`);
+      return;
+    }
     const newBill: VendorBill = {
-      id: `VB-${Date.now().toString().slice(-6)}`,
+      id: '', // Fix 11 B6: the context gives a new record id
       billNumber: billNumber.trim().toUpperCase(),
       vendorName: vendorName.trim(),
       vendorGstin: vendorGstin.trim() || undefined,
@@ -223,10 +255,11 @@ export const PayablesPage: React.FC = () => {
       tdsAmountINR,
       netPayableINR,
       status: 'Pending Approval',
-      paidAmountINR: 0
+      paidAmountINR: 0,
+      ...(selectedVendorId ? { vendorId: selectedVendorId } : {}),
     };
 
-    addVendorBill(newBill);
+    if (!addVendorBill(newBill)) return;
     setShowAddModal(false);
     setBillNumber('');
     setSelectedVendorId('');
@@ -392,7 +425,7 @@ export const PayablesPage: React.FC = () => {
               className="bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-1.5 text-[#F4EFE6] font-semibold"
             >
               <option value="ALL">All Cost Categories</option>
-              {['Ocean Freight', 'THC', 'CFS', 'Transport', 'CHA', 'Detention', 'Agent FX', 'Co-Load', 'Documentation', 'Misc'].map(cat => (
+              {VENDOR_COST_HEADS.map(cat => (
                 <option key={cat} value={cat}>{cat}</option>
               ))}
             </select>
@@ -472,20 +505,36 @@ export const PayablesPage: React.FC = () => {
                       </td>
                       <td className="p-3 text-right font-sans">
                         <div className="flex items-center justify-end gap-1.5">
+                          {(b.status === 'Pending Approval' || b.status === 'Draft' || b.status === 'Disputed') && (() => {
+                            // Fix 11 F5: vendorBill.approve, and not the person who booked it (unless the only approver)
+                            const why = vendorApproveProblem(b, currentUser, approverCount);
+                            return (
+                              <button
+                                onClick={() => approveVendorBill(b.id)}
+                                disabled={Boolean(why)}
+                                data-vb-approve
+                                className="flex items-center gap-1 px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
+                                title={why || 'Approve Vendor Bill for P&L Actual Cost'}
+                              >
+                                <Check className="w-3 h-3" /> Approve
+                              </button>
+                            );
+                          })()}
                           {(b.status === 'Pending Approval' || b.status === 'Draft') && (
                             <button
-                              onClick={() => updateVendorBill(b.id, { status: 'Approved' })}
-                              className="flex items-center gap-1 px-2 py-1 rounded bg-sky-600 hover:bg-sky-500 text-white font-bold text-[11px]"
-                              title="Approve Vendor Bill for P&L Actual Cost"
+                              {...perm.btn('vendorBill.approve')}
+                              onClick={() => { setReasonFor({ billId: b.id, kind: 'dispute' }); setReasonText(''); }}
+                              data-vb-dispute
+                              className="px-2 py-1 rounded bg-rose-900 hover:bg-rose-800 text-rose-100 font-bold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
                             >
-                              <Check className="w-3 h-3" /> Approve
+                              Dispute
                             </button>
                           )}
                           {/* B4: Pay is offered only AFTER approval (Approved / Partially Paid), never while Pending Approval or Draft. */}
                           {(b.status === 'Approved' || b.status === 'Partially Paid') && (
                             <button
                               {...perm.btn('vendorBill.pay')}
-                              onClick={() => { setPayRef(''); setPayBill(b); }}
+                              onClick={() => openPay(b)}
                               className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold text-[11px] disabled:opacity-40 disabled:cursor-not-allowed"
                             >
                               <CreditCard className="w-3 h-3" /> Pay
@@ -498,14 +547,33 @@ export const PayablesPage: React.FC = () => {
                           >
                             <Printer className="w-3.5 h-3.5" />
                           </button>
-                          <button
-                            onClick={() => deleteVendorBill(b.id)}
-                            className="p-1.5 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 disabled:opacity-40 disabled:cursor-not-allowed"
-                            title="Delete Bill"
-                            {...perm.btn('vendorBill.delete')}
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
+                          {b.status !== 'Cancelled' && vendorDeleteProblem(b) && (
+                            <button
+                              {...perm.btn('vendorBill.approve')}
+                              onClick={() => { setReasonFor({ billId: b.id, kind: 'cancel' }); setReasonText(''); }}
+                              data-vb-cancel
+                              className="px-2 py-1 rounded bg-[#16263F] text-rose-300 border border-rose-800 text-[11px] font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+                              title={vendorBillMoney(b).paid > 0 ? 'Reverse the payments first, then cancel' : perm.why('vendorBill.approve') || 'Cancel this bill (reason needed)'}
+                              disabled={!perm.can('vendorBill.approve') || vendorBillMoney(b).paid > 0}
+                            >
+                              Cancel
+                            </button>
+                          )}
+                          {(() => {
+                            // Fix 11 F5: an approved or paid bill is cancelled with a reason, never deleted
+                            const why = perm.why('vendorBill.delete') || vendorDeleteProblem(b);
+                            return (
+                              <button
+                                onClick={() => deleteVendorBill(b.id)}
+                                disabled={Boolean(why)}
+                                data-vb-delete
+                                className="p-1.5 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 disabled:opacity-40 disabled:cursor-not-allowed"
+                                title={why || 'Delete Bill'}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            );
+                          })()}
                         </div>
                       </td>
                     </tr>
@@ -632,7 +700,7 @@ export const PayablesPage: React.FC = () => {
                 onChange={e => setCostCategory(e.target.value as any)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
               >
-                {['Ocean Freight', 'THC', 'CFS', 'Transport', 'CHA', 'Detention', 'Agent FX', 'Co-Load', 'Documentation', 'Misc'].map(c => (
+                {VENDOR_COST_HEADS.map(c => (
                   <option key={c} value={c}>{c}</option>
                 ))}
               </select>
@@ -819,7 +887,7 @@ export const PayablesPage: React.FC = () => {
                       }
                       className="col-span-3 bg-[#0F1D33] border border-[#26395A] rounded px-2 py-1 text-[11px] text-[#F4EFE6]"
                     >
-                      {['Ocean Freight', 'THC', 'CFS', 'Transport', 'CHA', 'Detention', 'Agent FX', 'Co-Load', 'Documentation', 'Misc'].map(c => (
+                      {VENDOR_COST_HEADS.map(c => (
                         <option key={c} value={c}>{c}</option>
                       ))}
                     </select>
@@ -952,6 +1020,25 @@ export const PayablesPage: React.FC = () => {
         );
       })()}
 
+      {/* Fix 11 F5: dispute / cancel a vendor bill (reason kept in the audit log) */}
+      {reasonFor && (
+        <Modal isOpen={true} onClose={() => setReasonFor(null)} title={reasonFor.kind === 'dispute' ? 'Dispute vendor bill' : 'Cancel vendor bill'} maxWidth="md">
+          <div className="space-y-3 text-xs" data-vb-reason-modal>
+            <p className="text-[#A8A299]">{reasonFor.kind === 'dispute' ? 'A disputed bill is not counted as a cost until it is approved.' : 'A cancelled bill stays in the list, marked Cancelled, and no longer counts as a cost.'}</p>
+            <input value={reasonText} onChange={e => setReasonText(e.target.value)} placeholder="Reason (required)" className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+            <div className="flex justify-end">
+              <button
+                disabled={!reasonText.trim()}
+                onClick={() => { const ok = reasonFor.kind === 'dispute' ? disputeVendorBill(reasonFor.billId, reasonText) : cancelVendorBill(reasonFor.billId, reasonText); if (ok) setReasonFor(null); }}
+                className="px-4 py-2 rounded-lg bg-rose-700 hover:bg-rose-600 text-white font-bold disabled:opacity-40"
+              >
+                {reasonFor.kind === 'dispute' ? 'Mark disputed' : 'Cancel bill'}
+              </button>
+            </div>
+          </div>
+        </Modal>
+      )}
+
       {/* Release Payment Modal */}
       {payBill && (
         <Modal
@@ -971,10 +1058,53 @@ export const PayablesPage: React.FC = () => {
                 <span className="text-[#A8A299] font-sans">TDS Withheld ({payBill.tdsSection}):</span>
                 <span className="text-amber-400">-{formatINR(payBill.tdsAmountINR || 0)}</span>
               </div>
-              <div className="flex justify-between border-t border-[#26395A] pt-1 font-bold">
-                <span className="text-[#F4EFE6] font-sans">Net Amount to Remit:</span>
-                <span className="text-emerald-400 text-sm">{formatINR(payBill.netPayableINR - (payBill.paidAmountINR || 0))}</span>
+              <div className="flex justify-between">
+                <span className="text-[#A8A299] font-sans">Paid so far:</span>
+                <span className="text-[#F4EFE6]">{formatINRFull(vendorBillMoney(payBill).paid)}</span>
               </div>
+              <div className="flex justify-between border-t border-[#26395A] pt-1 font-bold">
+                <span className="text-[#F4EFE6] font-sans">Balance to Remit:</span>
+                <span className="text-emerald-400 text-sm">{formatINRFull(vendorBillMoney(payBill).balance)}</span>
+              </div>
+            </div>
+            {/* Fix 11 F5: payments made so far (reversible; nothing is deleted) */}
+            {vendorPaymentsOf(payBill).length > 0 && (
+              <div className="rounded-lg border border-[#26395A] divide-y divide-[#1C2D4A]" data-vb-payments>
+                {vendorPaymentsOf(payBill).map(p => (
+                  <div key={p.id} className={`p-2 flex flex-wrap items-center justify-between gap-2 ${p.reversed ? 'opacity-60 line-through' : ''}`}>
+                    <span className="font-mono">{p.legacy ? 'Old payment' : displayDate(p.date)} · {formatINRFull(p.amount)} · {p.mode || '—'} · UTR {p.utr || '—'}{p.bankLabel ? ` · ${p.bankLabel}` : ''}</span>
+                    {p.reversed ? <span className="text-rose-300 no-underline">Reversed: {p.reversed.reason}</span> : !p.legacy && (
+                      reverseFor?.paymentId === p.id ? (
+                        <span className="flex items-center gap-1">
+                          <input value={reverseText} onChange={e => setReverseText(e.target.value)} placeholder="Reason" className="bg-[#0F1D33] border border-[#26395A] rounded px-1.5 py-0.5 text-[11px] text-[#F4EFE6]" />
+                          <button type="button" disabled={!reverseText.trim()} onClick={() => { if (reverseVendorPayment(payBill.id, p.id, reverseText)) { setReverseFor(null); setPayBill(null); } }} className="px-2 py-0.5 rounded bg-rose-800 text-white text-[10px] font-bold disabled:opacity-40">Reverse</button>
+                        </span>
+                      ) : (
+                        <button type="button" {...perm.btn('vendorBill.pay')} onClick={() => { setReverseFor({ billId: payBill.id, paymentId: p.id }); setReverseText(''); }} className="px-2 py-0.5 rounded border border-rose-800 text-rose-300 text-[10px] font-bold disabled:opacity-40">Reverse…</button>
+                      )
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+            <div className="grid grid-cols-2 gap-2">
+              <label className="block text-[#A8A299] font-semibold">Amount paid (₹)
+                <input type="number" min={0} step="0.01" data-vb-pay-amount value={payAmt || ''} onChange={e => setPayAmt(Math.max(0, Number(e.target.value) || 0))} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" />
+              </label>
+              <label className="block text-[#A8A299] font-semibold">Payment date
+                <input type="date" data-vb-pay-date value={payDate} onChange={e => setPayDate(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+              </label>
+              <label className="block text-[#A8A299] font-semibold">Mode
+                <select value={payMode} onChange={e => setPayMode(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]">
+                  {PAYMENT_MODES.map(m => <option key={m} value={m}>{m}</option>)}
+                </select>
+              </label>
+              <label className="block text-[#A8A299] font-semibold">Paid from (bank)
+                <select value={payBankId} onChange={e => setPayBankId(e.target.value)} className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]">
+                  <option value="">Not set</option>
+                  {(firmDetails?.bankAccounts || []).map(b => <option key={b.id} value={b.id}>{bankLabelOf(b)}</option>)}
+                </select>
+              </label>
             </div>
             <div>
               <label className="block text-[#A8A299] font-semibold mb-1">Bank Payment UTR / Reference</label>
@@ -985,19 +1115,30 @@ export const PayablesPage: React.FC = () => {
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]"
               />
             </div>
-            <div className="flex justify-end gap-2">
-              <button
-                {...perm.btn('vendorBill.pay')}
-                onClick={() => {
-                  if (!payRef.trim()) { showToast('error', 'Bank reference needed', 'Type the UTR / cheque number from the bank advice.'); return; }
-                  recordVendorPayment(payBill.id, payBill.netPayableINR - (payBill.paidAmountINR || 0), payRef.trim());
-                  setPayBill(null);
-                }}
-                className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
-              >
-                Confirm Remittance
-              </button>
-            </div>
+            {(() => {
+              const problems = vendorPaymentProblems({ bill: payBill, amount: payAmt, date: payDate, mode: payMode, utr: payRef, todayIso: getSystemDateISO() });
+              return (
+                <>
+                  {problems.length > 0 && (
+                    <ul className="text-rose-300 bg-rose-950/40 border border-rose-700/40 rounded-lg p-2 space-y-0.5 list-disc pl-5" data-vb-pay-problems>
+                      {problems.map(pr => <li key={pr}>{pr}</li>)}
+                    </ul>
+                  )}
+                  <div className="flex justify-end gap-2">
+                    <button
+                      {...perm.btn('vendorBill.pay')}
+                      disabled={!perm.can('vendorBill.pay') || problems.length > 0}
+                      onClick={() => {
+                        if (recordVendorPayment(payBill.id, payAmt, payRef.trim(), { dateIso: payDate, mode: payMode, bankAccountId: payBankId || undefined })) setPayBill(null);
+                      }}
+                      className="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-slate-950 font-bold disabled:opacity-40 disabled:cursor-not-allowed"
+                    >
+                      Confirm Remittance
+                    </button>
+                  </div>
+                </>
+              );
+            })()}
           </div>
         </Modal>
       )}

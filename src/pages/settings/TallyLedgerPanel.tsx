@@ -16,6 +16,8 @@ const FIELDS: Array<{ key: keyof TallyLedgerMap; label: string }> = [
   { key: 'igstLedger', label: 'Output IGST ledger' },
   { key: 'roundOffLedger', label: 'Round-off ledger' },
   { key: 'bankLedger', label: 'Bank ledger (receipts / payments)' },
+  { key: 'inputGstLedger', label: 'Input GST ledger (vendor bills)' },
+  { key: 'tdsReceivable', label: 'TDS receivable (TDS customers deduct)' },
   { key: 'tds194C', label: 'TDS payable — 194C' },
   { key: 'tds194J', label: 'TDS payable — 194J' },
   { key: 'tds194I', label: 'TDS payable — 194I' },

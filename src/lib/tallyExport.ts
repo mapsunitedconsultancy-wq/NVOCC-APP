@@ -5,6 +5,9 @@
  */
 import { Invoice, VendorBill } from '../types';
 import { parseStandardDate } from '../utils/systemClock';
+import { paymentsOf } from './invoicePayments';
+import { vendorPaymentsOf } from './vendorBills';
+import { isBillableInvoice } from './moneyFacts';
 
 export interface TallyLedgerMap {
   salesLedger: string;
@@ -15,6 +18,10 @@ export interface TallyLedgerMap {
   igstLedger: string;
   roundOffLedger: string;
   bankLedger: string;
+  /** Fix 11 F4: input GST on vendor bills (its own ledger, written in the masters too) */
+  inputGstLedger: string;
+  /** Fix 11 F4: TDS a customer deducted from a receipt: TDS Receivable (an asset), never a TDS payable ledger */
+  tdsReceivable: string;
   // TDS payable ledger per section
   tds194C: string;
   tds194J: string;
@@ -32,6 +39,8 @@ export const DEFAULT_TALLY_LEDGERS: TallyLedgerMap = {
   igstLedger: 'Output IGST',
   roundOffLedger: 'Round Off',
   bankLedger: 'Bank Account',
+  inputGstLedger: 'Input GST',
+  tdsReceivable: 'TDS Receivable',
   tds194C: 'TDS Payable 194C',
   tds194J: 'TDS Payable 194J',
   tds194I: 'TDS Payable 194I',
@@ -64,6 +73,8 @@ export function tallyDate(display?: string): string {
 }
 
 function inDateRange(display: string | undefined, fromIso?: string, toIso?: string): boolean {
+  // Fix 11 F4: no date = not exported (the date parser reads a blank as "today")
+  if (!String(display || '').trim()) return false;
   const d = parseStandardDate(String(display || '').trim());
   if (!d || isNaN(d.getTime())) return false;
   if (fromIso) { const f = new Date(fromIso); if (!isNaN(f.getTime()) && d < new Date(f.getFullYear(), f.getMonth(), f.getDate())) return false; }
@@ -71,7 +82,11 @@ function inDateRange(display: string | undefined, fromIso?: string, toIso?: stri
   return true;
 }
 
-const isBillable = (inv: Invoice) => inv.status !== 'Cancelled' && inv.status !== 'Draft' && inv.invoiceType !== 'Proforma';
+// Fix 11 C8 / F2: the one "real bill" rule (no Draft, Proforma, cancelled or deleted document reaches Tally)
+const isBillable = (inv: Invoice) => isBillableInvoice(inv as any);
+// Fix 11 F4: only approved bills are purchases (not pending approval, disputed, cancelled or deleted)
+const isApprovedBill = (vb: VendorBill) => (vb.status === 'Approved' || vb.status === 'Partially Paid' || vb.status === 'Paid') && !(vb as any).deletedAt;
+const isoToDisplay = (iso: string) => String(iso || '').slice(0, 10);
 const tdsLedgerFor = (m: TallyLedgerMap, section?: string): string => {
   switch (section) {
     case '194C': return m.tds194C;
@@ -126,7 +141,7 @@ function purchaseVoucher(vb: VendorBill, m: TallyLedgerMap): string {
   const tds = Number(vb.tdsAmountINR || 0);
   const net = Number(vb.netPayableINR ?? (taxable + gst - tds));
   const entries: string[] = [ledgerEntry(m.purchaseLedger, true, taxable)];
-  if (gst > 0) entries.push(ledgerEntry('Input GST', true, gst));
+  if (gst > 0) entries.push(ledgerEntry(m.inputGstLedger, true, gst));
   if (tds > 0) entries.push(ledgerEntry(tdsLedgerFor(m, vb.tdsSection), false, tds));
   entries.push(ledgerEntry(vb.vendorName || 'Sundry Creditor', false, net));
   return `      <VOUCHER VCHTYPE="Purchase" ACTION="Create">
@@ -139,34 +154,62 @@ ${entries.join('\n')}
       </VOUCHER>`;
 }
 
-function receiptVoucher(inv: Invoice, m: TallyLedgerMap): string {
-  const date = tallyDate(inv.receiptDate);
-  const received = Number(inv.amountPaid || 0);
-  const tds = Number(inv.tdsDeductedINR || 0);
-  const entries: string[] = [ledgerEntry(inv.receiptBank || m.bankLedger, true, received)];
-  if (tds > 0) entries.push(ledgerEntry(m.tds194C, true, tds));
-  entries.push(ledgerEntry(inv.billToPartyName || 'Sundry Debtor', false, received + tds));
-  return `      <VOUCHER VCHTYPE="Receipt" ACTION="Create">
+/**
+ * Fix 11 F4: one Receipt voucher per receipt (its RCPT number and its own date; an old receipt saved before receipt
+ * numbers keeps its UTR / the invoice number). Bank = the mapped bank ledger; TDS the customer deducted = TDS
+ * Receivable. A reversed receipt also gets a reversal voucher on the day it was reversed.
+ */
+function receiptVouchers(inv: Invoice, m: TallyLedgerMap, opts: TallyExportOpts): string[] {
+  const out: string[] = [];
+  for (const p of paymentsOf(inv as any)) {
+    const received = Number(p.amount || 0);
+    const tds = Number(p.tds || 0);
+    if (received + tds <= 0) continue;
+    const no = p.receiptNo || p.utr || inv.invoiceNumber;
+    const party = inv.billToPartyName || 'Sundry Debtor';
+    const voucher = (date: string, number: string, reverse: boolean, narration: string) => {
+      const entries: string[] = [];
+      if (received > 0) entries.push(ledgerEntry(m.bankLedger, !reverse, received));
+      if (tds > 0) entries.push(ledgerEntry(m.tdsReceivable, !reverse, tds));
+      entries.push(ledgerEntry(party, reverse, received + tds));
+      return `      <VOUCHER VCHTYPE="${reverse ? 'Journal' : 'Receipt'}" ACTION="Create">
         <DATE>${date}</DATE>
-        <VOUCHERTYPENAME>Receipt</VOUCHERTYPENAME>
-        <VOUCHERNUMBER>${x(inv.receiptUtr || inv.invoiceNumber)}</VOUCHERNUMBER>
+        <VOUCHERTYPENAME>${reverse ? 'Journal' : 'Receipt'}</VOUCHERTYPENAME>
+        <VOUCHERNUMBER>${x(number)}</VOUCHERNUMBER>
+        <REFERENCE>${x(inv.invoiceNumber)}</REFERENCE>
+        <NARRATION>${x(narration)}</NARRATION>
 ${entries.join('\n')}
       </VOUCHER>`;
+    };
+    if (inDateRange(p.date, opts.fromIso, opts.toIso)) out.push(voucher(tallyDate(p.date), no, false, `Receipt against ${inv.invoiceNumber}${p.utr ? ` (UTR ${p.utr})` : ''}`));
+    if (p.reversed && inDateRange(isoToDisplay(p.reversed.at), opts.fromIso, opts.toIso)) {
+      out.push(voucher(tallyDate(isoToDisplay(p.reversed.at)), `${no}-REV`, true, `Reversal of receipt ${no}: ${p.reversed.reason}`));
+    }
+  }
+  return out;
 }
 
-function paymentVoucher(vb: VendorBill, m: TallyLedgerMap): string {
-  const date = tallyDate(vb.billDate);
-  const paid = Number(vb.paidAmountINR || 0);
-  const entries: string[] = [
-    ledgerEntry(vb.vendorName || 'Sundry Creditor', true, paid),
-    ledgerEntry(m.bankLedger, false, paid),
-  ];
-  return `      <VOUCHER VCHTYPE="Payment" ACTION="Create">
-        <DATE>${date}</DATE>
-        <VOUCHERTYPENAME>Payment</VOUCHERTYPENAME>
-        <VOUCHERNUMBER>${x(vb.paymentRef || vb.billNumber)}</VOUCHERNUMBER>
-${entries.join('\n')}
+/** Fix 11 F4: one Payment voucher per vendor payment, on the payment's own date (reversals as their own voucher). */
+function paymentVouchers(vb: VendorBill, m: TallyLedgerMap, opts: TallyExportOpts): string[] {
+  const out: string[] = [];
+  for (const p of vendorPaymentsOf(vb as any)) {
+    const paid = Number(p.amount || 0);
+    if (!(paid > 0)) continue;
+    // an old bill paid before payments were recorded has no payment date: its bill date is used (as before)
+    const date = p.legacy ? vb.billDate : p.date;
+    const no = p.utr || vb.paymentRef || vb.billNumber;
+    const voucher = (d: string, number: string, reverse: boolean, narration: string) => `      <VOUCHER VCHTYPE="${reverse ? 'Journal' : 'Payment'}" ACTION="Create">
+        <DATE>${d}</DATE>
+        <VOUCHERTYPENAME>${reverse ? 'Journal' : 'Payment'}</VOUCHERTYPENAME>
+        <VOUCHERNUMBER>${x(number)}</VOUCHERNUMBER>
+        <REFERENCE>${x(vb.billNumber)}</REFERENCE>
+        <NARRATION>${x(narration)}</NARRATION>
+${[ledgerEntry(vb.vendorName || 'Sundry Creditor', !reverse, paid), ledgerEntry(m.bankLedger, reverse, paid)].join('\n')}
       </VOUCHER>`;
+    if (inDateRange(date, opts.fromIso, opts.toIso)) out.push(voucher(tallyDate(date), no, false, `Payment of ${vb.billNumber}`));
+    if (p.reversed && inDateRange(isoToDisplay(p.reversed.at), opts.fromIso, opts.toIso)) out.push(voucher(tallyDate(isoToDisplay(p.reversed.at)), `${no}-REV`, true, `Reversal of payment ${no}: ${p.reversed.reason}`));
+  }
+  return out;
 }
 
 export interface TallyExportOpts {
@@ -180,9 +223,9 @@ export interface TallyExportOpts {
 export function buildTallyVouchersXml(invoices: Invoice[], vendorBills: VendorBill[], opts: TallyExportOpts = {}): string {
   const m = mergeTallyLedgers(opts.ledgers);
   const sales = (invoices || []).filter(i => isBillable(i) && i.invoiceType !== 'Credit Note' && inDateRange(i.invoiceDate, opts.fromIso, opts.toIso)).map(i => salesVoucher(i, m));
-  const purchases = (vendorBills || []).filter(v => v.status !== 'Draft' && inDateRange(v.billDate, opts.fromIso, opts.toIso)).map(v => purchaseVoucher(v, m));
-  const receipts = (invoices || []).filter(i => isBillable(i) && Number(i.amountPaid || 0) > 0 && i.receiptDate && inDateRange(i.receiptDate, opts.fromIso, opts.toIso)).map(i => receiptVoucher(i, m));
-  const payments = (vendorBills || []).filter(v => Number(v.paidAmountINR || 0) > 0 && inDateRange(v.billDate, opts.fromIso, opts.toIso)).map(v => paymentVoucher(v, m));
+  const purchases = (vendorBills || []).filter(v => isApprovedBill(v) && inDateRange(v.billDate, opts.fromIso, opts.toIso)).map(v => purchaseVoucher(v, m));
+  const receipts = (invoices || []).filter(i => isBillable(i)).flatMap(i => receiptVouchers(i, m, opts));
+  const payments = (vendorBills || []).filter(v => !(v as any).deletedAt).flatMap(v => paymentVouchers(v, m, opts));
   const vouchers = [...sales, ...purchases, ...receipts, ...payments].join('\n');
   return `<?xml version="1.0" encoding="UTF-8"?>
 <ENVELOPE>
@@ -226,6 +269,8 @@ export function buildTallyLedgerMastersXml(invoices: Invoice[], vendorBills: Ven
     ledger(m.igstLedger, 'Duties & Taxes'),
     ledger(m.roundOffLedger, 'Indirect Expenses'),
     ledger(m.bankLedger, 'Bank Accounts'),
+    ledger(m.inputGstLedger, 'Duties & Taxes'),
+    ledger(m.tdsReceivable, 'Current Assets'),
     ledger(m.tds194C, 'Duties & Taxes'), ledger(m.tds194J, 'Duties & Taxes'),
     ledger(m.tds194I, 'Duties & Taxes'), ledger(m.tds194H, 'Duties & Taxes'), ledger(m.tds195, 'Duties & Taxes'),
   ];
