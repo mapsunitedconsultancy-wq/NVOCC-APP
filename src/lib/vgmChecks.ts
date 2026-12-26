@@ -45,3 +45,51 @@ export function vgmCarrierAckPatch(typedRef: string, ackDateIso: string, by: str
     carrierAckMarkedBy: by,
   };
 }
+
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+// Fix 11 C7: ONE rule for "is the VGM of this box accepted?" and "which VGM is open for this box?".
+// A VGM counts for a box only when it is for THAT job and THAT box, is live (not deleted, not replaced by a newer one),
+// and is Acknowledged by the line or has a terminal acceptance recorded (isVgmAcknowledged). The newest such record wins.
+// A Draft, a Verified-but-not-sent, a Submitted (not acknowledged yet) or a Rejected VGM does not count. Gate-in,
+// loading, sailing, HBL issue, the job page and the tracker all call vgmAcceptedFor.
+// ─────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+type Rec = Record<string, any>;
+
+const box = (s: unknown) => String(s ?? '').replace(/\s+/g, '').toUpperCase();
+const isLive = (v: Rec | null | undefined) => Boolean(v) && !v!.deletedAt && !v!.deleted_at && !v!.replacedById;
+const when = (v: Rec) => String(v.terminalAcceptedAt || v.lineAckAt || v.submittedToLineAt || v.createdAt || '');
+
+/** The live VGM records of one box on one job, newest first. */
+export function vgmsForBox(jobId: string | undefined | null, containerNo: string, vgms: Rec[] = []): Rec[] {
+  const jid = String(jobId ?? '').trim();
+  const no = box(containerNo);
+  if (!jid || !no) return [];
+  return (vgms || [])
+    .filter(v => isLive(v) && String(v.shipmentId ?? '').trim() === jid && box(v.containerNumber) === no)
+    .sort((a, b) => when(b).localeCompare(when(a)));
+}
+
+/** The accepted VGM of this box on this job (the newest live one), or undefined. */
+export function vgmAcceptedFor(job: { id?: string } | string | null | undefined, containerNo: string, vgms: Rec[] = []): Rec | undefined {
+  const jid = typeof job === 'string' ? job : job?.id;
+  return vgmsForBox(jid, containerNo, vgms).find(v => isVgmAcknowledged(v));
+}
+
+/** Every box of the job that has a number but no accepted VGM. */
+export function boxesWithoutAcceptedVgm(job: Rec | null | undefined, vgms: Rec[] = []): string[] {
+  if (!job) return [];
+  return (job.containers || [])
+    .map((c: Rec) => box(c.containerNumber))
+    .filter((no: string) => no && !vgmAcceptedFor(job.id, no, vgms));
+}
+
+/** The open VGM (not rejected) already recorded for this job + box: a second one must replace it, not sit beside it. */
+export function openVgmFor(jobId: string | undefined | null, containerNo: string, vgms: Rec[] = []): Rec | undefined {
+  return vgmsForBox(jobId, containerNo, vgms).find(v => v.status !== 'Rejected');
+}
+
+/** True when the box number is one of the job's boxes. */
+export function boxIsOnJob(job: Rec | null | undefined, containerNo: string): boolean {
+  const no = box(containerNo);
+  return Boolean(no) && (job?.containers || []).some((c: Rec) => box(c.containerNumber) === no);
+}

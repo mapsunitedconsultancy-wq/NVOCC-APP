@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { ShippingInstruction } from '../../types/v4Types';
 import { extractShippingInstructionFromText, SiExtractionResult } from '../../lib/siExtractor';
@@ -43,7 +44,6 @@ export const ShippingInstructionsPage: React.FC = () => {
     shipments,
     showToast,
     setActiveView,
-    allocateSeriesNumber,
     addAuditLog,
   } = useApp();
 
@@ -240,7 +240,7 @@ export const ShippingInstructionsPage: React.FC = () => {
     setReviewErrors([]);
   };
 
-  const handleSaveReviewedHblDraft = (e: React.FormEvent) => {
+  const handleSaveReviewedHblDraft = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!draftReviewModal) return;
     const rawCntrTokens = draftReviewModal.containerLines
@@ -284,16 +284,18 @@ export const ShippingInstructionsPage: React.FC = () => {
       const line = draftReviewModal.siLines.find(l => l.containerNumber.toUpperCase() === code);
       return {
         containerNumber: code,
-        containerType: line?.sizeType || (draftReviewModal.equipmentSummary.includes('20') ? "20'GP" : "40'HC"),
+        // Fix 11 D7: the size is the SI line's own (else the job box's, filled in when converting); never guessed
+        containerType: line?.sizeType || '',
         sealNumber: line?.sealNumber || '',
-        grossWeightKg: line?.grossKg || (rawCntrTokens.length === 1 ? draftReviewModal.grossWeightKg : Math.round(draftReviewModal.grossWeightKg / rawCntrTokens.length)),
+        // Fix 11 D7: a box with no weight of its own gets its share of the SI total when converting (adds up exactly)
+        grossWeightKg: line?.grossKg || 0,
         packageCount: line?.packages ? String(line.packages) : '',
         packageDescription: line?.packageKind || '',
         volumeCbm: line?.cbm || 0,
       };
     });
 
-    const hblNo = convertSiToHblDraft(draftReviewModal.siId, {
+    const hblNo = await convertSiToHblDraft(draftReviewModal.siId, {
       shipmentId: draftReviewModal.shipmentId || undefined,
       mblNumber: draftReviewModal.mblNumber || undefined,
       shipperName: draftReviewModal.shipperName.trim(),
@@ -325,18 +327,16 @@ export const ShippingInstructionsPage: React.FC = () => {
     }
   };
 
-  const handleSaveManualSi = () => {
+  const handleSaveManualSi = async () => {
     if (!newSenderName.trim()) {
       showToast('error', 'Missing Information', 'Please provide the sender name.');
       return;
     }
-    const id = pendingSiId || 'si-' + Date.now();
-    // Fix 9 (B4): the SI number comes from the company series (<prefix>/SI/26-27/0001)
-    const siNo = allocateSeriesNumber('SI');
-    if (!siNo) return;
+    const id = pendingSiId || newRecordId('si');
+    // Fix 11 B6: the SI number comes from the server when it is saved (after the checks below)
     const base = {
       id,
-      siNumber: siNo,
+      siNumber: '',
       channel: newChannel,
       senderName: newSenderName.trim(),
       senderContact: newSenderContact || '',
@@ -369,7 +369,7 @@ export const ShippingInstructionsPage: React.FC = () => {
       } as ShippingInstruction;
       setExtractionReport(prev => ({ ...prev, [id]: report }));
     }
-    addShippingInstruction(newSi);
+    if (!(await addShippingInstruction(newSi))) return;
     setShowNewSiModal(false);
     setNewSenderName('');
     setNewSenderContact('');

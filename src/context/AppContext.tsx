@@ -1,7 +1,7 @@
 import { findDuplicateMbl, duplicateMblMessage } from '../lib/mblForm';
 import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
-import React, { createContext, useContext, useState, useEffect, useRef, useCallback } from 'react';
+import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
 import { toStorableFirmProfile, mergeFirmProfileFromSnapshot } from '../lib/firmProfile';
 import { seedLclBoxes, type LclConsolidationBox } from '../lib/lclBoxes';
@@ -60,12 +60,13 @@ import {
   parseStandardDate
 } from '../utils/systemClock';
 import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff, type CompanyDdDirection } from '../lib/ddTariffs';
-import { mirrorCreditNoteFields, normalizeCreditNotes, isFullyCredited, openToCreditINR } from '../lib/creditNotes';
+import { mirrorCreditNoteFields, creditNoteBase, normalizeCreditNotes, isFullyCredited, openToCreditINR } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
 import { blankContainerCount, containerNeededMessage, isBlankContainer } from '../lib/containerRequired';
-import { allocateVgmNumber } from '../lib/vgmNumbering';
+import { vgmNumberOf } from '../lib/vgmNumbering';
+import { openVgmFor, boxIsOnJob, vgmAcceptedFor } from '../lib/vgmChecks';
 import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
@@ -76,7 +77,9 @@ import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
 import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
 import { buildDoNumber, resolveDoSeriesBase } from '../lib/doJobPicker';
-import { buildIgmRecordFromLine, igmLineFromJob, jobsMissingFromIgm } from '../lib/igmLine';
+import { buildIgmRecordFromLine, igmLineFromJob, igmRecordFromJob, appendJobToIgm } from '../lib/igmLine';
+import { suggestedIgmJobs, suggestedSailingsFromJobs, type SuggestedSailing } from '../lib/autoSuggestions';
+import { sailingKey, sailingRecordKey, jobSailingKey, findJobSailing as findJobSailingShared } from '../lib/sailingKey';
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
@@ -88,7 +91,7 @@ import { reconcileImportJobStatus } from '../lib/importJobStatus';
 import { buildSeriesNumber, buildTypedSeriesNumber, cleanTypedPrefix, derivePrefixFromName, nextSeriesSeq, nextTypedSeq, normalizeNumberingForNewCompany, numberingPrefixMissing, pickSavedCompanyPrefix, seriesPrefix, validateCompanyPrefix, validateSeriesNumber } from '../lib/invoiceNumbering';
 import { getNow, getToday, isJobStatusBehindVoyage, validateCutoffsBeforeEtd } from '../lib/time';
 import {
-  allocateDocNumberRpc,
+  callAllocateDocNumber,
   fetchAuditEvents,
   fetchTenantUsers,
   insertAuditEvents,
@@ -116,9 +119,31 @@ import {
   droppedListSaveMessage,
   DROPPED_LIST_SAVE_TITLE,
   overlayLocalChanges,
+  SyncQueue,
+  splitLive,
+  captureRemovedRecords,
+  baselineIndexOf,
+  stripNewInlineFiles,
+  isLoadResultCurrent,
+  saveRetryDelayMs,
+  classifySaveError,
+  saveProblemText,
+  encodePendingNote,
+  decodePendingNote,
+  PENDING_SAVE_KEY,
+  DELETED_BY_COLLEAGUE_MESSAGE,
+  type Tombstones,
+  type BaselineIndex,
+  type SaveState,
+  type WorkspacePayload,
   WORKSPACE_COLLECTION_KEYS,
   type AuditEventRow,
 } from '../lib/workspaceSync';
+import { buildPartyLedgers } from '../lib/customerStatement';
+import { newRecordId } from '../lib/recordIds';
+import { splitSiBoxWeights, firmPlaceOfIssue } from '../lib/siToHbl';
+import { allocateNumber, planSeries, parseInvoiceSeriesNumber, NUMBER_OFFLINE_MESSAGE, NUMBER_PREFIX_MISSING_MESSAGE, SERIES_PREFIX_PATTERN, type AllocateRpc, type AllocateResult, type DocType } from '../lib/docNumbers';
+import { safeReadJson, safeReadList, safeReadObject, safeWriteJson, safeWriteText, onBrowserStorageFull, BROWSER_STORAGE_FULL_MESSAGE } from '../lib/safeStorage';
 import {
   EgmFiling,
   IgmRecord,
@@ -130,12 +155,6 @@ import {
   DangerousGoodsItem,
   ApprovalRule,
   ApprovalRequest,
-  LetterOfCredit,
-  MarineInsurancePolicy,
-  AdvanceFiling,
-  BlTemplate,
-  ContainerRepositioningJob,
-  EirRecord
 } from '../types/v4Types';
 import { validateGSTIN } from '../utils/validators';
 import {
@@ -148,17 +167,10 @@ import {
   MOCK_DG_SHIPMENTS,
   MOCK_APPROVAL_RULES,
   MOCK_APPROVAL_REQUESTS,
-  MOCK_LC_RECORDS,
-  MOCK_MARINE_POLICIES,
-  MOCK_ADVANCE_FILINGS,
-  MOCK_BL_TEMPLATES,
-  MOCK_REPOSITIONING_JOBS,
-  MOCK_EIR_RECORDS
 } from '../data/v4DemoData';
 import {
   MOCK_DELIVERY_ORDERS,
   MOCK_SRRS,
-  MOCK_EXPORT_MANIFESTS
 } from '../data/ebmsData';
 import {
   ManagedContainer,
@@ -167,7 +179,6 @@ import {
   CustomerLedger,
   MOCK_MANAGED_CONTAINERS,
   MOCK_CONTAINER_CONTROL_INVOICES,
-  MOCK_CUSTOMER_LEDGERS,
   fillWhatsAppTemplate,
   WHATSAPP_ALERT_TEMPLATES
 } from '../data/container-control';
@@ -224,7 +235,7 @@ import { ddBilledUpTo, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoi
 import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { withManifestOverride, type CargoManifestRecord } from '../lib/cargoManifestRecord';
-import { canAccessModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, isCustomerLogin, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
+import { canAccessModule, canEditModule, getDefaultViewForRole, setCustomRoleRegistry, isCustomRoleId, can, cleanRoleActions, cannotReason, PERMISSION_ACTION_LABELS, isCustomerLogin, type CustomRoleDef, type PermissionAction, type CanContext } from '../utils/rbac';
 import { backfillInvoicesList, computeUnifiedShipmentPnL, DEFAULT_CHARGE_MASTER, normalizeInvoiceRecord, validateInvoiceGstOverrides } from '../utils/invoiceUtils';
 import {
   readFirmIdentityBackup,
@@ -272,6 +283,9 @@ interface AppContextType {
   users: User[];
   /** R28: re-read Settings > Users from the company users table. */
   refreshRoster: () => Promise<void>;
+  /** Fix 11 B8: is the company data saved? ("Saved", "Saving…", "Not saved: <reason>") and the Retry action */
+  workspaceSaveState: SaveState;
+  retryWorkspaceSave: () => void;
   /** Fix 11 A5: finish the setup of a login whose company profile row is missing. */
   retryUserSetup: (userId: string) => Promise<UserAdminResult>;
   addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
@@ -318,7 +332,7 @@ interface AppContextType {
   removeCustomPort: (id: string) => void;
   chargeMaster: ChargeMasterItem[];
   addChargeMasterItem: (item: Omit<ChargeMasterItem, 'id'>) => void;
-  updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => void;
+  updateChargeMasterItem: (id: string, updates: Partial<ChargeMasterItem>) => boolean;
   deleteChargeMasterItem: (id: string) => void;
   /** Clears the signed-in company's own sample/business records. Needs a typed confirmation and a Super Admin. */
   wipeDemoSeedData: (confirmText?: string) => void;
@@ -336,7 +350,6 @@ interface AppContextType {
   logout: () => Promise<void>;
 
   // Automation & Interconnection Chains
-  createInvoiceFromShipment: (shipmentId: string) => Invoice | null;
   issueHbl: (hblId: string) => void;
   reportVesselDelay: (vesselName: string, delayDays: number, revisedEta: string) => void;
   automationHistory: AutomationResult[];
@@ -357,14 +370,14 @@ interface AppContextType {
 
   // Data & Mutators
   shipments: Shipment[];
-  addShipment: (shipment: Shipment, options?: { silent?: boolean }) => void;
-  updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => void;
+  addShipment: (shipment: Shipment, options?: { silent?: boolean }) => Promise<Shipment | null>;
+  updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => boolean;
   deleteShipment: (id: string) => void;
   togglePinShipment: (id: string) => void;
 
   hbls: HBL[];
-  addHBL: (hbl: HBL) => void;
-  updateHBL: (id: string, updates: Partial<HBL>) => void;
+  addHBL: (hbl: HBL, opts?: { polCode?: string; fpodCode?: string; silent?: boolean }) => Promise<HBL | null>;
+  updateHBL: (id: string, updates: Partial<HBL>) => boolean;
   amendHBL: (id: string, updates: Partial<HBL>, reason: string) => boolean;
   /** Fix 9 C15: a D&D invoice draft waiting to open in the Create Invoice form (not saved until the user saves it) */
   ddInvoiceDraft: DdInvoiceDraft | null;
@@ -375,23 +388,25 @@ interface AppContextType {
 
   mbls: MBL[];
   addMBL: (mbl: MBL, directorOverrideReason?: string) => void;
-  updateMBL: (id: string, updates: Partial<MBL>) => void;
+  updateMBL: (id: string, updates: Partial<MBL>) => boolean;
   editMBL: (id: string, updates: Partial<MBL>, reason?: string, directorOverrideReason?: string) => boolean;
   cancelMBL: (id: string, reason: string) => boolean;
   deleteMBL: (id: string) => void;
 
   invoices: Invoice[];
-  addInvoice: (invoice: Invoice) => void;
+  addInvoice: (invoice: Invoice, opts?: { allocateNumber?: boolean }) => Promise<Invoice | null>;
+  /** Fix 11 B6: give a numberless Draft its number from the server and issue it */
+  issueDraftInvoice: (invoiceId: string) => Promise<boolean>;
   /** Fix 10 D9: patch an existing invoice (e.g. e-invoice IRN / Ack / QR typed back from the IRP portal). */
-  updateInvoice: (invoiceId: string, patch: Partial<Invoice>) => void;
-  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => string | null;
+  updateInvoice: (invoiceId: string, patch: Partial<Invoice>) => boolean;
+  recordPayment: (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }) => Promise<string | null>;
   reversePayment: (invoiceId: string, paymentId: string, reason: string) => boolean;
   cancelInvoice: (invoiceId: string, reason: string) => void;
-  createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string) => Invoice | null;
+  createCreditNote: (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string) => Promise<Invoice | null>;
 
   parties: Party[];
   addParty: (party: Party) => void;
-  updateParty: (id: string, updates: Partial<Party>) => void;
+  updateParty: (id: string, updates: Partial<Party>) => boolean;
   mergeParties: (survivorId: string, duplicateId: string) => void;
   getLinkedShipmentsForParty: (partyOrId: Party | string) => Shipment[];
   softDeleteParty: (id: string) => { success: boolean; linkedShipments: Shipment[] };
@@ -402,7 +417,7 @@ interface AppContextType {
 
   quotations: Quotation[];
   addQuotation: (quote: Quotation) => void;
-  updateQuoteStatus: (id: string, status: Quotation['status']) => void;
+  updateQuoteStatus: (id: string, status: Quotation['status']) => boolean;
 
   agentTransactions: AgentTransaction[];
   addAgentTransaction: (tx: AgentTransaction) => void;
@@ -432,7 +447,7 @@ interface AppContextType {
 
   documents: DocumentItem[];
   addDocument: (doc: DocumentItem) => void;
-  updateDocument: (id: string, updates: Partial<DocumentItem>) => void;
+  updateDocument: (id: string, updates: Partial<DocumentItem>) => boolean;
   removeDocument: (id: string) => Promise<boolean>;
 
   communications: CommunicationMessage[];
@@ -457,15 +472,13 @@ interface AppContextType {
   // Delivery Orders, SRRs, Manifests
   deliveryOrders: DeliveryOrderItem[];
   /** Both return false when the release rules block the change (see src/lib/doRelease.ts). */
-  addDeliveryOrder: (doItem: DeliveryOrderItem) => boolean;
+  addDeliveryOrder: (doItem: DeliveryOrderItem) => Promise<DeliveryOrderItem | null>;
   updateDeliveryOrder: (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }) => boolean;
   /** Mark Released / Mark Paid / Pass All Gates: refused here for anyone but Finance or Super Admin; allowed presses are audit-logged. */
   requestDoGateOverride: (gate: string, jobRef: string) => boolean;
   srrs: SpecialRateRequest[];
   addSrr: (srr: SpecialRateRequest) => void;
-  updateSrr: (id: string, updates: Partial<SpecialRateRequest>) => void;
-  exportManifests: ExportManifest[];
-  addExportManifest: (manifest: ExportManifest) => void;
+  updateSrr: (id: string, updates: Partial<SpecialRateRequest>) => boolean;
 
   // Container Control & D&D Engine (Module 16)
   managedContainers: ManagedContainer[];
@@ -488,18 +501,18 @@ interface AppContextType {
   egmFilings: EgmFiling[];
   setEgmFilings: React.Dispatch<React.SetStateAction<EgmFiling[]>>;
   addEgmFiling: (filing: EgmFiling) => void;
-  updateEgmFiling: (id: string, updates: Partial<EgmFiling>) => void;
+  updateEgmFiling: (id: string, updates: Partial<EgmFiling>) => boolean;
   fileEgmWithIem: (id: string, iemNumber: string) => void;
 
   igmRecords: IgmRecord[];
-  addIgmRecord: (record: IgmRecord) => void;
-  updateIgmConsignment: (igmId: string, consignmentId: string, patch: Partial<IgmConsignment>) => void;
+  addIgmRecord: (record: IgmRecord) => Promise<IgmRecord | null>;
+  updateIgmConsignment: (igmId: string, consignmentId: string, patch: Partial<IgmConsignment>) => boolean;
   setIgmFile: (igmId: string, file: FileRef | null) => void;
   sendIgmArrivalNotices: (igmId: string) => void;
 
   shippingInstructions: ShippingInstruction[];
-  addShippingInstruction: (si: ShippingInstruction) => void;
-  updateShippingInstruction: (id: string, updates: Partial<ShippingInstruction>) => void;
+  addShippingInstruction: (si: ShippingInstruction) => Promise<ShippingInstruction | null>;
+  updateShippingInstruction: (id: string, updates: Partial<ShippingInstruction>) => boolean;
   convertSiToHblDraft: (siId: string, overrides?: {
     shipmentId?: string;
     mblNumber?: string;
@@ -533,15 +546,15 @@ interface AppContextType {
     placeOfReceipt?: string;
     placeOfDelivery?: string;
     measurementCbm?: number;
-  }) => string | null;
+  }) => Promise<string | null>;
 
   salesQuotations: SalesQuotation[];
   addSalesQuotation: (q: SalesQuotation) => void;
-  updateSalesQuotation: (id: string, updates: Partial<SalesQuotation>) => void;
+  updateSalesQuotation: (id: string, updates: Partial<SalesQuotation>) => boolean;
 
   chaJobs: ChaJob[];
   addChaJob: (job: ChaJob) => void;
-  updateChaJob: (id: string, updates: Partial<ChaJob>) => void;
+  updateChaJob: (id: string, updates: Partial<ChaJob>) => boolean;
 
   truckingTrips: TruckingTrip[];
   /** Fix 9 (A9): the company's own branch offices (synced) */
@@ -559,37 +572,19 @@ interface AppContextType {
   updateBranchOffice: (id: string, updates: Partial<Omit<BranchOffice, 'id' | 'createdAt' | 'createdBy'>>) => { ok: boolean; errors: string[]; warnings: string[] };
   /** B27: deactivate / reactivate a branch without deleting it. */
   setBranchOfficeActive: (id: string, active: boolean) => void;
-  addTruckingTrip: (trip: TruckingTrip) => void;
-  updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => void;
+  addTruckingTrip: (trip: TruckingTrip) => Promise<TruckingTrip | null>;
+  updateTruckingTrip: (id: string, updates: Partial<TruckingTrip>) => boolean;
   advanceTruckingTrip: (id: string, step: { status: TruckingTrip['status']; at?: string; receiverName?: string; podFile?: FileRef; reason?: string }) => boolean;
   setTripPod: (id: string, podFile: FileRef) => void;
 
   dgShipments: DangerousGoodsItem[];
-  addDgShipment: (item: DangerousGoodsItem) => void;
-  updateDgShipment: (id: string, updates: Partial<DangerousGoodsItem>) => void;
+  addDgShipment: (item: DangerousGoodsItem) => Promise<DangerousGoodsItem | null>;
+  updateDgShipment: (id: string, updates: Partial<DangerousGoodsItem>) => boolean;
 
   approvalRequests: ApprovalRequest[];
   createApprovalRequest: (req: Omit<ApprovalRequest, 'id' | 'requestedAt' | 'status'>) => void;
   decideApprovalRequest: (id: string, status: 'Approved' | 'Rejected', decisionNotes: string) => void;
   approvalRules: ApprovalRule[];
-
-  lcRecords: LetterOfCredit[];
-  addLcRecord: (lc: LetterOfCredit) => void;
-
-  marinePolicies: MarineInsurancePolicy[];
-  addMarinePolicy: (p: MarineInsurancePolicy) => void;
-
-  advanceFilings: AdvanceFiling[];
-  addAdvanceFiling: (f: AdvanceFiling) => void;
-
-  blTemplates: BlTemplate[];
-  addBlTemplate: (t: BlTemplate) => void;
-
-  repositioningJobs: ContainerRepositioningJob[];
-  addRepositioningJob: (j: ContainerRepositioningJob) => void;
-
-  eirRecords: EirRecord[];
-  addEirRecord: (e: EirRecord) => void;
 
   density: 'dense' | 'comfortable';
   toggleDensity: () => void;
@@ -598,36 +593,45 @@ interface AppContextType {
 
   // Phase 2 Modules: SOLAS VGM, Vendor Payables, Configurable Document Numbering
   vgmDeclarations: VgmDeclaration[];
-  addVgmDeclaration: (vgm: VgmDeclaration) => void;
-  updateVgmDeclaration: (id: string, updates: Partial<VgmDeclaration>) => void;
+  addVgmDeclaration: (vgm: VgmDeclaration, opts?: { replaceExisting?: boolean }) => Promise<VgmDeclaration | null>;
+  updateVgmDeclaration: (id: string, updates: Partial<VgmDeclaration>) => boolean;
   deleteVgmDeclaration: (id: string) => void;
 
   vendorBills: VendorBill[];
   addVendorBill: (bill: VendorBill) => void;
-  updateVendorBill: (id: string, updates: Partial<VendorBill>) => void;
+  updateVendorBill: (id: string, updates: Partial<VendorBill>) => boolean;
   recordVendorPayment: (id: string, amountINR: number, ref: string) => void;
   deleteVendorBill: (id: string) => void;
 
   numberingConfig: DocumentNumberingConfig;
   updateNumberingConfig: (updates: Partial<DocumentNumberingConfig>) => void;
-  allocateNextDocNumber: (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string; docDate?: string }) => string;
-  /** Fix 9 (B4): SI / LR / trip / receipt number from the company series ('' when no prefix is set yet) */
-  allocateSeriesNumber: (kind: 'SI' | 'LR' | 'TRIP' | 'RCPT') => string;
+  /**
+   * Fix 11 B6: the next number of a series, from the company's server counter, in the series of the document's own
+   * date. Call it only after every check of the save passed. { ok:false, offline:true } when the server can't be
+   * reached: never numbered in the browser.
+   */
+  requestDocNumber: (docType: DocType, docDate?: string | null, opts?: { polCode?: string; fpodCode?: string; alsoUsed?: string[] }) => Promise<AllocateResult>;
+  /** A hint only: the next number if nobody else issues first (the saved number always comes from requestDocNumber). */
+  previewDocNumber: (docType: DocType, docDate?: string | null, opts?: { polCode?: string; fpodCode?: string }) => string;
   /** New company with no numbering prefix yet: asks for it once. Returns false when it is still missing (nothing should be numbered). */
   ensureNumberingPrefix: () => boolean;
   getCompanyPrefix: () => string;
-  peekNextDocNumber: (docType: 'INVOICE' | 'CN', docDate?: string) => string;
+  /** Fix 11 B12: import jobs not on an IGM yet, and voyages typed on jobs that the Sailing Hub doesn't list yet */
+  suggestedIgmJobs: Shipment[];
+  addSuggestedIgmLine: (jobId: string) => Promise<boolean>;
+  suggestedSailings: SuggestedSailing[];
+  addSuggestedSailing: (key: string) => boolean;
 
   // Phase 3 Modules: Sailing Hub, TDR, Import Arrival Notice, Cargo Manifest
   sailings: Sailing[];
   selectedSailingId: string;
   setSelectedSailingId: (id: string) => void;
-  addSailing: (s: Sailing) => void;
-  updateSailing: (id: string, updates: Partial<Sailing>) => void;
+  addSailing: (s: Sailing) => boolean;
+  updateSailing: (id: string, updates: Partial<Sailing>) => boolean;
 
   arrivalNotices: ArrivalNoticeRecord[];
   addArrivalNotice: (an: ArrivalNoticeRecord) => void;
-  updateArrivalNotice: (id: string, updates: Partial<ArrivalNoticeRecord>) => void;
+  updateArrivalNotice: (id: string, updates: Partial<ArrivalNoticeRecord>) => boolean;
   dispatchArrivalNotice: (id: string, channel: 'Email' | 'WhatsApp', recipient: string) => void;
 
   arrivalNoticeClauses: string[];
@@ -695,7 +699,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    try { localStorage.setItem('maps_users_v1', JSON.stringify(users)); } catch {}
+    safeWriteJson('maps_users_v1', users);
   }, [users]);
 
   // D1: this company's own roles. Loaded from the saved company workspace (so every user of the company gets the same
@@ -712,7 +716,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   setCustomRoleRegistry(customRoles);
   useEffect(() => {
-    try { localStorage.setItem('maps_custom_roles_v1', JSON.stringify(customRoles)); } catch {}
+    safeWriteJson('maps_custom_roles_v1', customRoles);
   }, [customRoles]);
 
   // B4: the company's own D&D tariffs. Saved with the company workspace; the browser copy only lets a reload show them straight away.
@@ -728,7 +732,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   setCompanyDdTariffs(ddTariffs);
   useEffect(() => {
-    try { localStorage.setItem('maps_dd_tariffs_v1', JSON.stringify(ddTariffs)); } catch {}
+    safeWriteJson('maps_dd_tariffs_v1', ddTariffs);
   }, [ddTariffs]);
 
   const [chargeMaster, setChargeMaster] = useState<ChargeMasterItem[]>(() => {
@@ -736,11 +740,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const saved = localStorage.getItem('maps_charge_master_v1');
       if (saved) return JSON.parse(saved);
     } catch {}
-    return DEFAULT_CHARGE_MASTER;
+    // Fix 11 B11: the sample charge list (with example rates) is for the demo company only; a new company starts
+    // with its own empty Charge Master (no rate, SAC or GST % is assumed for it)
+    return seed(DEFAULT_CHARGE_MASTER);
   });
 
   useEffect(() => {
-    try { localStorage.setItem('maps_charge_master_v1', JSON.stringify(chargeMaster)); } catch {}
+    safeWriteJson('maps_charge_master_v1', chargeMaster);
   }, [chargeMaster]);
 
   // Ports, ICDs and CFS this company added itself (Settings > Ports). Kept per company, saved with the workspace.
@@ -753,7 +759,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
   registerCompanyPorts(customPorts);
   useEffect(() => {
-    try { localStorage.setItem('maps_custom_ports', JSON.stringify(customPorts)); } catch {}
+    safeWriteJson('maps_custom_ports', customPorts);
   }, [customPorts]);
   const [currentUser, setCurrentUser] = useState<User>(() => {
     const savedUser = localStorage.getItem('maps_current_user');
@@ -787,6 +793,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const currentUserRoleRef = useRef<UserRole>(currentUser.role);
+  /** Fix 11 B11: logout runs the queued save through this (set once runWorkspaceSave exists) */
+  const runWorkspaceSaveRef = useRef<() => Promise<void>>(async () => {});
+  /** Fix 11 B11: true once the person chose to sign out (the "unsaved changes" warning is not shown again) */
+  const leavingRef = useRef(false);
   useEffect(() => {
     currentUserRoleRef.current = currentUser.role;
   }, [currentUser.role]);
@@ -834,7 +844,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    try { localStorage.setItem('maps_audit', JSON.stringify(auditLogs)); } catch {}
+    safeWriteJson('maps_audit', auditLogs);
   }, [auditLogs]);
 
   const formatAuditDiff = (prevObj: Record<string, any> | undefined, updates: Record<string, any>) => {
@@ -917,7 +927,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   })());
   const auditFlushingRef = useRef(false);
   const savePendingAudit = () => {
-    try { localStorage.setItem('maps_audit_pending', JSON.stringify(auditPendingRef.current)); } catch {}
+    safeWriteJson('maps_audit_pending', auditPendingRef.current);
   };
   const flushPendingAudit = useCallback(async () => {
     if (!isSupabaseConfigured || auditFlushingRef.current) return;
@@ -1195,7 +1205,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     setCurrentUser(prev => {
       const updated = { ...prev, ...updates };
-      localStorage.setItem('maps_current_user', JSON.stringify(updated));
+      safeWriteJson('maps_current_user', updated);
       return updated;
     });
     showToast('success', 'Profile Updated', 'Account settings and preferences saved successfully.');
@@ -1239,7 +1249,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const updated = buildUserForRole(prev, role);
       try {
         localStorage.setItem('maps_user_role', role);
-        localStorage.setItem('maps_current_user', JSON.stringify(updated));
+        safeWriteJson('maps_current_user', updated);
         if (updated.onboardingCompleted) {
           localStorage.setItem('maps_onboarding_completed', 'true');
         }
@@ -1358,7 +1368,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(prev => {
       const updated = { ...prev, companySeal: seal || undefined };
       try {
-        localStorage.setItem('maps_current_user', JSON.stringify(updated));
+        safeWriteJson('maps_current_user', updated);
       } catch {
         // quota safety
       }
@@ -1482,7 +1492,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         letterheadUrl: merged.letterheadUrl?.startsWith('data:') ? '' : (merged.letterheadUrl || ''),
         signatureUrl: merged.signatureUrl?.startsWith('data:') ? '' : (merged.signatureUrl || ''),
       };
-      localStorage.setItem('maps_firm_details', JSON.stringify(storable));
+      safeWriteJson('maps_firm_details', storable);
     } catch {}
   };
 
@@ -1641,7 +1651,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           localStorage.setItem('maps_authenticated_role', formatted.role);
           localStorage.setItem('maps_user_role', formatted.role);
-          localStorage.setItem('maps_current_user', JSON.stringify(formatted));
+          safeWriteJson('maps_current_user', formatted);
           if ((formatted as any).onboardingCompleted) {
             localStorage.setItem('maps_onboarding_completed', 'true');
           }
@@ -1655,6 +1665,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const logout = async () => {
+    // Fix 11 B11: first save what is not saved yet (the person is asked before anything unsaved is dropped), then this
+    // company's data is removed from the browser and the page starts clean, so the next login on this browser (another
+    // company, or a Customer) never sees it, on screen or in the browser store.
+    if (isAuthenticatedRef.current && !isCustomerLogin(currentUserRoleRef.current)) {
+      try { await Promise.race([runWorkspaceSaveRef.current(), new Promise(r => setTimeout(r, 10000))]); } catch {}
+      if (saveStateRef.current.state !== 'saved'
+        && !window.confirm("Some changes are not saved to the server yet. If you sign out now they are lost.\n\nSign out anyway?")) return;
+    }
+    leavingRef.current = true;
     setIsPasswordRecovery(false);
     try {
       await signOutUser();
@@ -1671,9 +1690,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try {
       sessionStorage.clear();
     } catch {}
+    clearWorkspaceBrowserData();
     setActiveViewState('login');
     if (typeof window !== 'undefined') {
       window.history.replaceState({ view: 'login' }, '', '/login');
+      // a fresh page: nothing of this company stays in memory either
+      window.location.replace('/login');
+      return;
     }
     showToast('info', 'Signed Out', 'You have been securely signed out of your workspace.');
   };
@@ -1756,7 +1779,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentUserRoleRef.current = effectiveUser.role;
         setCurrentUser(effectiveUser);
         try {
-          localStorage.setItem('maps_current_user', JSON.stringify(effectiveUser));
+          safeWriteJson('maps_current_user', effectiveUser);
           if ((formatted as any).onboardingCompleted) {
             localStorage.setItem('maps_onboarding_completed', 'true');
           }
@@ -1885,9 +1908,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   // Domain Datasets with local storage persistence fallback
+  // Fix 11 B5: deleted records are kept (with deletedAt / deletedBy) outside the on-screen lists and saved with the
+  // snapshot, so a delete reaches every browser and merges like any other change. Nothing is ever removed for good.
+  const [deletedRecords, setDeletedRecords] = useState<Tombstones>(() => safeReadObject<Tombstones>('maps_deleted_records_v1', {}));
+  const deletedRecordsRef = useRef<Tombstones>(deletedRecords);
+  deletedRecordsRef.current = deletedRecords;
+  useEffect(() => { safeWriteJson('maps_deleted_records_v1', deletedRecords); }, [deletedRecords]);
   const [shipments, setShipments] = useState<Shipment[]>(() => {
-    const local = localStorage.getItem('maps_shipments');
-    return local ? JSON.parse(local) : seed(MOCK_SHIPMENTS);
+    return safeReadList('maps_shipments', seed(MOCK_SHIPMENTS));
   });
 
   const [hbls, setHbls] = useState<HBL[]>(() => {
@@ -1979,26 +2007,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [invoices]);
 
   const [parties, setParties] = useState<Party[]>(() => {
-    const local = localStorage.getItem('maps_parties');
-    const base: Party[] = local ? JSON.parse(local) : seed(MOCK_PARTIES);
+    const base: Party[] = safeReadList<Party>('maps_parties', seed(MOCK_PARTIES));
     const existingIds = new Set(base.map(p => p.id));
     const additions = seed(EXTRA_PARTIES_B8).filter(ep => !existingIds.has(ep.id));
     return [...base, ...additions];
   });
 
   const [carrierRates, setCarrierRates] = useState<CarrierRate[]>(() => {
-    const local = localStorage.getItem('maps_rates');
-    return local ? JSON.parse(local) : seed(MOCK_CARRIER_RATES);
+    return safeReadList('maps_rates', seed(MOCK_CARRIER_RATES));
   });
 
   const [quotations, setQuotations] = useState<Quotation[]>(() => {
-    const local = localStorage.getItem('maps_quotes');
-    return local ? JSON.parse(local) : seed(MOCK_QUOTATIONS);
+    return safeReadList('maps_quotes', seed(MOCK_QUOTATIONS));
   });
 
   const [agentTransactions, setAgentTransactions] = useState<AgentTransaction[]>(() => {
-    const local = localStorage.getItem('maps_agent_tx');
-    return local ? JSON.parse(local) : seed(MOCK_AGENT_TRANSACTIONS);
+    return safeReadList('maps_agent_tx', seed(MOCK_AGENT_TRANSACTIONS));
   });
 
   // Fix 10 A3: LCL consolidation boxes (moved out of ConsolidationPage so they reach a second browser)
@@ -2013,7 +2037,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return seedLclBoxes(NEW_TENANT);
   });
   useEffect(() => {
-    try { localStorage.setItem('maps_nvocc_lcl_boxes_v1', JSON.stringify(consolidationBoxes)); } catch { /* ignore */ }
+    try { safeWriteJson('maps_nvocc_lcl_boxes_v1', consolidationBoxes); } catch { /* ignore */ }
   }, [consolidationBoxes]);
 
   // Fix 10 A3: WhatsApp opt-out list (moved out of the Communication Hub / preview modal so it is one list per company)
@@ -2025,7 +2049,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   });
   useEffect(() => {
-    try { localStorage.setItem('maps_wa_optouts', JSON.stringify(waOptOuts)); } catch { /* ignore */ }
+    try { safeWriteJson('maps_wa_optouts', waOptOuts); } catch { /* ignore */ }
   }, [waOptOuts]);
 
   // Fix 10 A3: quote lane templates saved by the company (moved out of QuoteRateBuilder so every user shares them)
@@ -2037,7 +2061,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   });
   useEffect(() => {
-    try { localStorage.setItem('maps_quote_lane_templates_v1', JSON.stringify(quoteLaneTemplates)); } catch { /* ignore */ }
+    try { safeWriteJson('maps_quote_lane_templates_v1', quoteLaneTemplates); } catch { /* ignore */ }
   }, [quoteLaneTemplates]);
 
   // Fix 10 D1: company exchange-rate table (Settings > Exchange Rates). Typed by Finance / Super Admin; no API.
@@ -2049,7 +2073,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   });
   useEffect(() => {
-    try { localStorage.setItem('maps_exchange_rates_v1', JSON.stringify(exchangeRates)); } catch { /* ignore */ }
+    try { safeWriteJson('maps_exchange_rates_v1', exchangeRates); } catch { /* ignore */ }
   }, [exchangeRates]);
 
   // Fix 10 D20: planned empty-container repositioning moves (synced)
@@ -2061,7 +2085,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   });
   useEffect(() => {
-    try { localStorage.setItem('maps_repositioning_moves_v1', JSON.stringify(repositioningMoves)); } catch { /* ignore */ }
+    try { safeWriteJson('maps_repositioning_moves_v1', repositioningMoves); } catch { /* ignore */ }
   }, [repositioningMoves]);
 
   // Fix 10 D10: imported opening balances (carried-forward receivables), synced
@@ -2073,7 +2097,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return [];
   });
   useEffect(() => {
-    try { localStorage.setItem('maps_opening_balances_v1', JSON.stringify(openingBalances)); } catch { /* ignore */ }
+    try { safeWriteJson('maps_opening_balances_v1', openingBalances); } catch { /* ignore */ }
   }, [openingBalances]);
 
   // B5 + Fix 10 A5: keep the D&D / Agent Accounting fallback rate in step with the Exchange Rates table (then invoices).
@@ -2179,17 +2203,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return {};
   });
   useEffect(() => {
-    try { localStorage.setItem('maps_customer_party_links_v1', JSON.stringify(customerPartyLinks)); } catch { /* ignore */ }
+    try { safeWriteJson('maps_customer_party_links_v1', customerPartyLinks); } catch { /* ignore */ }
   }, [customerPartyLinks]);
 
   const [documents, setDocuments] = useState<DocumentItem[]>(() => {
-    const local = localStorage.getItem('maps_docs');
-    return local ? JSON.parse(local) : seed(MOCK_DOCUMENTS);
+    return safeReadList('maps_docs', seed(MOCK_DOCUMENTS));
   });
 
   const [communications, setCommunications] = useState<CommunicationMessage[]>(() => {
-    const local = localStorage.getItem('maps_comms');
-    return local ? JSON.parse(local) : seed(MOCK_COMMUNICATIONS);
+    return safeReadList('maps_comms', seed(MOCK_COMMUNICATIONS));
   });
 
   // Container Control State (Module 16) — always re-evaluate live via single canonical computeDnD
@@ -2217,18 +2239,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [containerControlInvoices, setContainerControlInvoices] = useState<ContainerControlInvoice[]>(() => {
-    const local = localStorage.getItem('maps_cc_invoices');
-    return local ? JSON.parse(local) : seed(MOCK_CONTAINER_CONTROL_INVOICES);
+    return safeReadList('maps_cc_invoices', seed(MOCK_CONTAINER_CONTROL_INVOICES));
   });
 
-  const [customerLedgers, setCustomerLedgers] = useState<CustomerLedger[]>(seed(MOCK_CUSTOMER_LEDGERS));
 
   useEffect(() => {
-    localStorage.setItem('maps_managed_containers_v2', JSON.stringify(managedContainers));
+    safeWriteJson('maps_managed_containers_v2', managedContainers);
   }, [managedContainers]);
 
   useEffect(() => {
-    localStorage.setItem('maps_cc_invoices', JSON.stringify(containerControlInvoices));
+    safeWriteJson('maps_cc_invoices', containerControlInvoices);
   }, [containerControlInvoices]);
 
   // Delivery Orders, SRRs, Export Manifests State
@@ -2255,26 +2275,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   const [srrs, setSrrs] = useState<SpecialRateRequest[]>(() => {
-    const local = localStorage.getItem('maps_srrs');
-    return local ? JSON.parse(local) : seed(MOCK_SRRS);
+    return safeReadList('maps_srrs', seed(MOCK_SRRS));
   });
 
-  const [exportManifests, setExportManifests] = useState<ExportManifest[]>(() => {
-    const local = localStorage.getItem('maps_manifests');
-    return local ? JSON.parse(local) : seed(MOCK_EXPORT_MANIFESTS);
-  });
 
   useEffect(() => {
-    try { localStorage.setItem('maps_delivery_orders', JSON.stringify(deliveryOrders)); } catch {}
+    safeWriteJson('maps_delivery_orders', deliveryOrders);
   }, [deliveryOrders]);
 
   useEffect(() => {
-    try { localStorage.setItem('maps_srrs', JSON.stringify(srrs)); } catch {}
+    safeWriteJson('maps_srrs', srrs);
   }, [srrs]);
 
-  useEffect(() => {
-    try { localStorage.setItem('maps_manifests', JSON.stringify(exportManifests)); } catch {}
-  }, [exportManifests]);
 
   // DO release rules live here (the data layer), so no screen can skip them by hiding or showing a button.
   // A release without proof of HBL surrender / payment is a waiver: Finance or Super Admin only, always audit-logged.
@@ -2332,9 +2344,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
-  const addDeliveryOrder = (doItem: DeliveryOrderItem): boolean => {
-    if (!requirePermission('do.release', doItem.doNumber)) return false;
-    if (!guardDoRelease(doItem, undefined)) return false;
+  /** Fix 11 B6: the DO number comes from the server after every release check passed; the id is a UUID. */
+  const addDeliveryOrder = async (input: DeliveryOrderItem): Promise<DeliveryOrderItem | null> => {
+    let doItem = input;
+    if (!requirePermission('do.release', doItem.doNumber)) return null;
+    if (!guardDoRelease(doItem, undefined)) return null;
+    const typed = String(doItem.doNumber || '').trim();
+    if (typed && usedNumbersOf('DO').some(n => n.toUpperCase() === typed.toUpperCase())) {
+      showToast('error', 'DO number already used', `${typed} is already used. Leave the number empty and the server gives the next one.`);
+      return null;
+    }
+    if (!typed) {
+      const n = await requestDocNumber('DO', getSystemDateISO());
+      if (!n.ok) { showToast('error', 'DO not issued', n.offline ? "Couldn't get a DO number from the server. Nothing was issued; try again when you're online." : n.error); return null; }
+      doItem = { ...doItem, doNumber: n.number };
+    }
+    if (!doItem.id || /^do-\d+$/.test(doItem.id)) doItem = { ...doItem, id: newRecordId('do') };
     setDeliveryOrders(prev => [doItem, ...prev]);
     // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
     if (doItem.shipmentId) {
@@ -2346,7 +2371,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
     showToast('success', `DO ${doItem.doNumber} Issued`, 'Delivery Order ready for CFS release.');
-    return true;
+    return doItem;
   };
 
   // C5: an import job follows its Delivery Order (issued -> "DO Issued", delivered -> "Delivered"), also for a DO saved without a job link
@@ -2393,11 +2418,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', `SRR Updated`, 'Rate request status updated.');
   };
 
-  const addExportManifest = (manifest: ExportManifest) => {
-    setExportManifests(prev => [manifest, ...prev]);
-    addAuditLog('Created Manifest', 'Export Manifest', manifest.manifestNumber, `Vessel manifest generated for ${manifest.vesselName}`);
-    showToast('success', `Manifest ${manifest.manifestNumber} Generated`, 'Ready for APSEZ/Customs lodging.');
-  };
 
   /** C4 & Item 2: an EIR is saved on the container (`eirLog`), and moves stage forward when applicable without duplicates. */
   const recordContainerEir = (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string }): boolean => {
@@ -2677,7 +2697,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ],
       daysAtStage: 1,
       freeTimeDays: freeDays,
-      freeTimeDaysManual: true,
+      freeTimeDaysManual: Number(containerData.freeTimeDays) > 0,
       freeTimeStart: nowLocalStr,
       freeTimeEnd: freeEndLocalStr,
       freeTimeHoursRemaining: freeDays * 24,
@@ -2701,7 +2721,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       ...containerData,
     };
     newCntr.freeTimeDays = freeDays;
-    newCntr.freeTimeDaysManual = true;
+    // Fix 11 (R12 free-days order): only days TYPED on the box count as "typed on container"; otherwise the booking /
+    // company rate / line default decides (the box shows the days that chain gives)
+    newCntr.freeTimeDaysManual = Number(containerData.freeTimeDays) > 0;
     // Rates / risk straight from the one D&D calculation
     {
       const dd = computeDnD(linkedJob.id, { shipments, managedContainers: [newCntr] });
@@ -2796,15 +2818,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Persist all modules across browser reloads (NP1, TS5, CHA3, DG7, DV1, SI3)
-  useEffect(() => { try { localStorage.setItem('maps_shipments', JSON.stringify(shipments)); } catch {} }, [shipments]);
-  useEffect(() => { try { localStorage.setItem('maps_hbls', JSON.stringify(hbls)); } catch {} }, [hbls]);
-  useEffect(() => { try { localStorage.setItem('maps_invoices_v3', JSON.stringify(invoices)); } catch {} }, [invoices]);
-  useEffect(() => { try { localStorage.setItem('maps_mbls', JSON.stringify(mbls)); } catch {} }, [mbls]);
-  useEffect(() => { try { localStorage.setItem('maps_rates', JSON.stringify(carrierRates)); } catch {} }, [carrierRates]);
-  useEffect(() => { try { localStorage.setItem('maps_quotes', JSON.stringify(quotations)); } catch {} }, [quotations]);
-  useEffect(() => { try { localStorage.setItem('maps_agent_tx', JSON.stringify(agentTransactions)); } catch {} }, [agentTransactions]);
-  useEffect(() => { try { localStorage.setItem('maps_docs', JSON.stringify(documents)); } catch {} }, [documents]);
-  useEffect(() => { try { localStorage.setItem('maps_comms', JSON.stringify(communications)); } catch {} }, [communications]);
+  useEffect(() => { safeWriteJson('maps_shipments', shipments); }, [shipments]);
+  useEffect(() => { safeWriteJson('maps_hbls', hbls); }, [hbls]);
+  useEffect(() => { safeWriteJson('maps_invoices_v3', invoices); }, [invoices]);
+  useEffect(() => { safeWriteJson('maps_mbls', mbls); }, [mbls]);
+  useEffect(() => { safeWriteJson('maps_rates', carrierRates); }, [carrierRates]);
+  useEffect(() => { safeWriteJson('maps_quotes', quotations); }, [quotations]);
+  useEffect(() => { safeWriteJson('maps_agent_tx', agentTransactions); }, [agentTransactions]);
+  useEffect(() => { safeWriteJson('maps_docs', documents); }, [documents]);
+  useEffect(() => { safeWriteJson('maps_comms', communications); }, [communications]);
 
   const wipeDemoSeedData = (confirmText?: string) => {
     // Checked here as well as on the Settings screen. The wipe is for the demo company's sample data only:
@@ -2864,11 +2886,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   // Actions
   // G5 & I4: Bookings save strictly what the operator entered without inventing gate-in/LEO/SB/vault docs or auto-raising tax invoices
-  const addShipment = (shipment: Shipment, options?: { silent?: boolean }) => {
+  /**
+   * Fix 11 B6: every check runs first; the job number then comes from the server (the job's id IS its job number,
+   * as the whole app shows and links jobs by it; a server number is never handed out twice, so two people's jobs can
+   * never share an id). C4: the job is linked to its sailing (sailingId) when one matches.
+   */
+  const addShipment = async (input: Shipment, options?: { silent?: boolean }): Promise<Shipment | null> => {
+    let shipment = input;
     const sealCheck = findSealConflicts(shipment.containers || [], shipment.id, shipments);
     if (sealCheck.hasConflict) {
       showToast('error', 'Duplicate Seal Number', sealCheck.message);
-      return;
+      return null;
     }
     for (const c of shipment.containers || []) {
       // Round 11c fix 4 (H1): the container number is not known at booking; a typed one is still checked.
@@ -2876,12 +2904,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const iso = validateContainerNo(c.containerNumber);
       if (!iso.valid) {
         showToast('error', 'Invalid ISO 6346 Container', `${c.containerNumber}: ${iso.message}`);
-        return;
+        return null;
       }
       const dup = findActiveContainerConflicts(c.containerNumber, shipment.id, shipments, mbls);
       if (dup.hasConflict) {
         showToast('error', 'Duplicate Container Across Open Jobs', dup.message);
-        return;
+        return null;
       }
     }
     if ((shipment.containers || []).length > 0 && Number(shipment.grossWeight) > 0) {
@@ -2893,13 +2921,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       );
       if (!cap.valid && cap.error) {
         showToast('error', 'Container Max Payload Exceeded', cap.error);
-        return;
+        return null;
       }
     }
     const cutoffViolations = validateCutoffsBeforeEtd(shipment.etd, shipment);
     if (cutoffViolations.length > 0) {
       showToast('error', 'Cutoff After Sailing ETD Blocked (G1)', cutoffViolations[0]);
-      return;
+      return null;
+    }
+    if (!String(shipment.id || '').trim()) {
+      const n = await requestDocNumber('JOB', getSystemDateISO());
+      if (!n.ok) {
+        showToast('error', 'Booking not saved', n.offline ? "Couldn't get a job number from the server. Nothing was saved; try again when you're online." : n.error);
+        return null;
+      }
+      shipment = { ...shipment, id: n.number };
+    }
+    if (!(shipment as any).sailingId) {
+      const sl = findJobSailingShared(shipment as any, liveStateRef.current.sailings as any[] || sailings as any[]);
+      if (sl) shipment = { ...shipment, sailingId: sl.id } as Shipment;
     }
     const syncedBase = syncShipmentWithSailing(shipment, sailings);
     const synced = isJobStatusBehindVoyage(syncedBase, sailings)
@@ -2916,6 +2956,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setShipments(prev => [enrichedShipment, ...prev]);
     addAuditLog('Created Booking', 'Shipments', shipment.id, `${shipment.shipperName} · ${shipment.polCode} → ${shipment.podCode} (${shipment.containers.length} ctr)`);
     if (!options?.silent) showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved.');
+    return enrichedShipment;
   };
 
   const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => {
@@ -3059,40 +3100,63 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('info', s?.isPinned ? `Unpinned ${id}` : `Pinned ${id}`, 'Dashboard priority view updated.');
   };
 
-  const addHBL = (hbl: HBL) => {
+  /**
+   * Fix 11 B6: every check runs first; the HBL number then comes from the server (the operational series is numbered
+   * at creation). A number typed by hand is kept when nobody used it. New HBLs get a UUID id.
+   */
+  const addHBL = async (input: HBL, opts?: { polCode?: string; fpodCode?: string; silent?: boolean }): Promise<HBL | null> => {
+    let hbl = input;
     if (isSamePort(hbl.portOfLoading, hbl.portOfDischarge)) {
       showToast('error', 'Same Port of Loading and Discharge', samePortMessage(hbl.portOfLoading));
       addAuditLog('Blocked HBL Save', 'HBL', hbl.hblNumber, `Refused: ${hbl.portOfLoading} to ${hbl.portOfDischarge}`);
-      return;
+      return null;
     }
     const hblSealCheck = findSealConflicts(hbl.containers || [], hbl.shipmentId, shipments);
     if (hblSealCheck.hasConflict) {
       showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
-      return;
+      return null;
     }
     // H1: a DRAFT HBL may still have no container number; issuing it (any status after Draft) needs one.
     if (hbl.status && hbl.status !== 'Draft' && hbl.status !== 'Cancelled' && blankContainerCount(hbl.containers) > 0) {
       showToast('error', 'Container Number Needed', containerNeededMessage('HBL issue', blankContainerCount(hbl.containers)));
-      return;
+      return null;
     }
     for (const c of hbl.containers || []) {
       if (!isBlankContainer(c.containerNumber)) {
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
           showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
-          return;
+          return null;
         }
       }
       if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
         showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber || 'Container'}: Net weight cannot exceed gross weight.`);
-        return;
+        return null;
       }
-      const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
-      if (!cap.valid && cap.error) {
-        showToast('error', 'HBL Container Payload Exceeded', cap.error);
-        return;
+      if (c.containerType) {
+        const cap = validateContainerLoadCapacity(c.containerType, 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
+        if (!cap.valid && cap.error) {
+          showToast('error', 'HBL Container Payload Exceeded', cap.error);
+          return null;
+        }
       }
     }
+    // a number typed by hand must not be used already (deleted HBLs included)
+    const typedNo = String(hbl.hblNumber || '').trim();
+    if (typedNo && usedNumbersOf('HBL').some(n => n.toUpperCase() === typedNo.toUpperCase())
+        && !(liveStateRef.current.hbls as HBL[] || []).some(h => h.id === hbl.id)) {
+      showToast('error', 'HBL number already used', `${typedNo} is already used. Leave the number empty and the server gives the next one.`);
+      return null;
+    }
+    if (!typedNo) {
+      const num = await requestDocNumber('HBL', getSystemDateISO(), { polCode: opts?.polCode || hbl.polCode, fpodCode: opts?.fpodCode || hbl.podCode });
+      if (!num.ok) {
+        showToast('error', 'HBL not saved', num.offline ? "Couldn't get an HBL number from the server. Nothing was saved; try again when you're online." : num.error);
+        return null;
+      }
+      hbl = { ...hbl, hblNumber: num.number };
+    }
+    if (!hbl.id || hbl.id === hbl.hblNumber || hbl.id === typedNo) hbl = { ...hbl, id: newRecordId() };
     setHbls(prev => {
       const exists = prev.some(h => h.id === hbl.id || h.hblNumber === hbl.hblNumber);
       if (exists) {
@@ -3102,11 +3166,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
     // MBL2: keep the parent MBL's HBL list in step with this HBL
     setMbls(prev => applyHblParent(prev, hbl.hblNumber, hbl.mblNumber));
-    // update linked shipment's hblNo if not set
+    // Fix 11 D9: the job's own HBL number is set only when the job has none yet (a job with several HBLs keeps its
+    // first; every screen finds a job's HBLs by hbl.shipmentId through hblsOfJob)
     if (hbl.shipmentId) {
       // The free days written on the HBL are the free days of the job (Container Control, DO and arrival notice read the job)
       const hblFree = Number(hbl.freeDaysQty);
-      updateShipment(hbl.shipmentId, { hblNo: hbl.hblNumber, ...(hblFree > 0 ? { freeDaysQty: hblFree } : {}) });
+      const job = (liveStateRef.current.shipments as Shipment[] || []).find(j => j.id === hbl.shipmentId);
+      const patch: Partial<Shipment> = { ...(!job?.hblNo ? { hblNo: hbl.hblNumber } : {}), ...(hblFree > 0 ? { freeDaysQty: hblFree } : {}) };
+      if (Object.keys(patch).length > 0) updateShipment(hbl.shipmentId, patch);
     }
     // BRD2: warn (does not block) when another open HBL has the same shipper, weight, vessel and MBL
     const twin = findDuplicateOpenHbl(hbl, hbls);
@@ -3115,56 +3182,57 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       addAuditLog('Possible Duplicate HBL', 'HBL', hbl.hblNumber, `Same shipper, weight, vessel and MBL as ${twin.hblNumber}`);
     }
     addAuditLog('Created HBL', 'HBL', hbl.hblNumber, `Generated House B/L for ${hbl.shipperName}`);
-    showToast('success', `HBL ${hbl.hblNumber} Created`, '3 Originals ready for issuance and print.');
+    if (!opts?.silent) showToast('success', `HBL ${hbl.hblNumber} Created`, `${hbl.status === 'Draft' ? 'Draft saved' : 'Saved'}.`);
+    return hbl;
   };
 
-  const updateHBL = (id: string, updates: Partial<HBL>) => {
+  const updateHBL = (id: string, updates: Partial<HBL>): boolean => {
     const existing = hbls.find(h => h.id === id);
     if (existing && (updates.portOfLoading !== undefined || updates.portOfDischarge !== undefined)) {
       const pol = updates.portOfLoading ?? existing.portOfLoading;
       const pod = updates.portOfDischarge ?? existing.portOfDischarge;
       if (isSamePort(pol, pod)) {
         showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
-        return;
+        return false;
       }
     }
     // Fix 9 (A7): issuing an HBL final is for Operations / Super Admin (or a role ticked for it)
     if (existing && existing.status === 'Draft' && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
-      if (!requirePermission('hbl.issueFinal', existing.hblNumber)) return;
+      if (!requirePermission('hbl.issueFinal', existing.hblNumber)) return false;
     }
     if (existing && updates.status === 'Cancelled' && existing.status !== 'Cancelled') {
-      if (!requirePermission('hbl.cancel', existing.hblNumber)) return;
+      if (!requirePermission('hbl.cancel', existing.hblNumber)) return false;
     }
     // H1: moving a DRAFT HBL on to Issued (final) is where a container number is really needed.
     if (existing && (existing.status === 'Draft') && updates.status && updates.status !== 'Draft' && updates.status !== 'Cancelled') {
       const nextHblContainers = updates.containers || existing.containers || [];
       if (blankContainerCount(nextHblContainers) > 0) {
         showToast('error', 'Container Number Needed', containerNeededMessage('HBL issue', blankContainerCount(nextHblContainers)));
-        return;
+        return false;
       }
     }
     if (updates.containers) {
       const hblSealCheck = findSealConflicts(updates.containers, existing?.shipmentId, shipments, existing?.containers || []);
       if (hblSealCheck.hasConflict) {
         showToast('error', 'Duplicate Seal Number', hblSealCheck.message);
-        return;
+        return false;
       }
       for (const c of updates.containers) {
         if (!isBlankContainer(c.containerNumber)) {
           const iso = validateContainerNo(c.containerNumber);
           if (!iso.valid) {
             showToast('error', 'Invalid HBL Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
-            return;
+            return false;
           }
         }
         if ((Number(c.netWeightKg) || 0) > (Number(c.grossWeightKg) || 0)) {
           showToast('error', 'Net Weight Exceeds Gross', `${c.containerNumber || 'Container'}: Net weight cannot exceed gross weight.`);
-          return;
+          return false;
         }
         const cap = validateContainerLoadCapacity(c.containerType || "40'HC", 1, Number(c.grossWeightKg) || 0, Number(c.volumeCbm) || undefined);
         if (!cap.valid && cap.error) {
           showToast('error', 'HBL Container Payload Exceeded', cap.error);
-          return;
+          return false;
         }
       }
     }
@@ -3193,6 +3261,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       diff.newValue
     );
     showToast('info', `HBL ${existing?.hblNumber || id} Updated`, 'Status updated.');
+    return true;
   };
 
   // Fix 9 C14: amend an issued HBL (reason required; a revision with old -> new is saved). After surrender / telex only a
@@ -3454,32 +3523,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setInvoices(prev => prev.map(inv => (inv.id === invoiceId || inv.invoiceNumber === invoiceId ? { ...inv, ...patch } : inv)));
   };
 
-  const addInvoice = (invoice: Invoice) => {
-    const normalized = normalizeInvoiceRecord(invoice);
+  /**
+   * Fix 11 B6: every check runs first; only when all pass does the invoice get its number from the server (a blocked
+   * save uses up no number). `allocateNumber` false keeps a number typed by hand (it must belong to the series of the
+   * invoice's OWN date and never be used before). Offline: saved as Draft with no number, issued later.
+   * New invoices get a UUID id; the number lives only in invoiceNumber.
+   */
+  const addInvoice = async (invoice: Invoice, opts?: { allocateNumber?: boolean }): Promise<Invoice | null> => {
+    let normalized = normalizeInvoiceRecord(invoice);
+    const allocate = Boolean(opts?.allocateNumber) || !String(normalized.invoiceNumber || '').trim();
+    if (!normalized.id || (allocate && normalized.id === normalized.invoiceNumber)) normalized = { ...normalized, id: newRecordId() };
     // Fix 9 C15: a D&D invoice needs dd.createInvoice, and never bills a day that is already billed
     if (normalized.ddContainerNumber) {
-      if (!requirePermission('dd.createInvoice', normalized.ddContainerNumber)) return;
+      if (!requirePermission('dd.createInvoice', normalized.ddContainerNumber)) return null;
       const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber, normalized.shipmentId);
       if (upTo && normalized.ddFrom && String(normalized.ddFrom).slice(0, 10) <= upTo) {
         const msg = `${normalized.ddContainerNumber} is already billed up to ${formatDateStandard(upTo)}. Open Create D&D invoice again for the days after that.`;
         showToast('error', 'D&D days already billed', msg);
         addAuditLog('Blocked D&D Invoice', 'Invoicing', normalized.invoiceNumber, msg);
-        return;
+        return null;
       }
     }
     // Fix 9 (A7): a draft may be saved by anyone who can open Invoicing; issuing needs Finance / Super Admin
-    if (normalized.status !== 'Draft' && normalized.invoiceType !== 'Credit Note' && !requirePermission('invoice.issue', normalized.invoiceNumber)) return;
-    if (normalized.invoiceType === 'Credit Note' && !requirePermission('creditNote.create', normalized.invoiceNumber)) return;
-    // I5: number must be in this financial year's series (credit notes in their own series) and never used before
-    {
-      const isCn = normalized.invoiceType === 'Credit Note';
-      const usedNumbers = invoices.map(i => i.invoiceNumber);
-      const errCurrent = validateSeriesNumber(normalized.invoiceNumber, { prefix: numberingConfig.invoicePrefix, fy: getCurrentFinancialYear(), isCreditNote: isCn }, usedNumbers);
-      const errDateFy = validateSeriesNumber(normalized.invoiceNumber, { prefix: numberingConfig.invoicePrefix, fy: getCurrentFinancialYear(normalized.invoiceDate), isCreditNote: isCn }, usedNumbers);
-      if (errCurrent && errDateFy) {
-        showToast('error', 'Invoice Number Not Accepted', errCurrent);
-        addAuditLog('Blocked Invoice Number', 'Invoicing', normalized.invoiceNumber || '(blank)', errCurrent);
-        return;
+    if (normalized.status !== 'Draft' && normalized.invoiceType !== 'Credit Note' && !requirePermission('invoice.issue', normalized.invoiceNumber)) return null;
+    if (normalized.invoiceType === 'Credit Note' && !requirePermission('creditNote.create', normalized.invoiceNumber)) return null;
+    // I5 / Fix 11 B6: a number typed by hand must be in the series of the invoice's OWN financial year (not today's),
+    // in its own series (credit / debit notes, proforma), and never used before (deleted invoices included).
+    if (!allocate) {
+      const kind = invoiceDocType(normalized);
+      const usedNumbers = usedNumbersOf(kind);
+      const typed = String(normalized.invoiceNumber || '').trim();
+      const fy = getCurrentFinancialYear(normalized.invoiceDate);
+      let err: string | null = null;
+      if (kind === 'INVOICE' || kind === 'CREDIT_NOTE') {
+        err = validateSeriesNumber(typed, { prefix: numberingConfig.invoicePrefix, fy, isCreditNote: kind === 'CREDIT_NOTE' }, usedNumbers);
+      } else {
+        const p = parseInvoiceSeriesNumber(typed);
+        const want = kind === 'DEBIT_NOTE' ? 'DN' : 'PF';
+        if (!p || p.fy !== fy || p.kind !== want) err = `Number ${typed} is not in the ${kind === 'DEBIT_NOTE' ? 'debit note' : 'proforma'} series of ${fy}. Leave the number empty and the server gives the next one.`;
+        else if (usedNumbers.some(n => n.toUpperCase() === typed.toUpperCase())) err = `Number ${typed} has already been used. Each number can be used only once.`;
+      }
+      if (err) {
+        showToast('error', 'Invoice Number Not Accepted', err);
+        addAuditLog('Blocked Invoice Number', 'Invoicing', typed || '(blank)', err);
+        return null;
       }
     }
     if (normalized.invoiceType !== 'Credit Note') {
@@ -3496,7 +3583,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           'GST Override Reason Required',
           `Line "${first.description}" uses ${first.actualRate}% GST (Charge Master expects ${first.expectedRate}%). Enter an override reason.`
         );
-        return;
+        return null;
       }
       if (gstCheck.approvedOverrides.length > 0) {
         const overrideSummary = gstCheck.approvedOverrides
@@ -3515,7 +3602,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           const msg = `Blocked issuing ${normalized.invoiceNumber}: Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%). A Director must enter an override reason, or raise a Credit Note first.`;
           addAuditLog('Blocked Over-Billing >105%', 'Invoicing', normalized.invoiceNumber, msg);
           showToast('error', `Issuing Blocked on ${linkedJob.id} (>105%)`, msg);
-          return;
+          return null;
         }
         addAuditLog(
           'Director Override (>105% Revenue)',
@@ -3527,16 +3614,51 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
       }
     }
-    const nextInvoices = [normalized, ...invoices];
-    setInvoices(nextInvoices);
+    // Fix 11 B6: every check passed: only now is a number taken from the server
+    if (allocate) {
+      const res = await requestDocNumber(invoiceDocType(normalized), normalized.invoiceDate);
+      if (!res.ok && !res.offline) {
+        showToast('error', 'Not saved', res.error);
+        return null;
+      }
+      if (!res.ok) {
+        normalized = { ...normalized, invoiceNumber: '', status: 'Draft' };
+        showToast('warning', 'Saved as Draft', NUMBER_OFFLINE_MESSAGE);
+        addAuditLog('Saved Invoice as Draft (no number)', 'Invoicing', normalized.id, NUMBER_OFFLINE_MESSAGE);
+      } else {
+        normalized = { ...normalized, invoiceNumber: res.number };
+      }
+    }
+    const nextInvoices = [normalized, ...(liveStateRef.current.invoices as Invoice[] || invoices)];
+    setInvoices(prev => [normalized, ...prev.filter(i => i.id !== normalized.id)]);
+    if (normalized.status === 'Draft' && !normalized.invoiceNumber) return normalized;
     if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber, normalized.shipmentId);
     addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${normalized.ddFrom} to ${normalized.ddTo})` : ''}`);
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
+    return normalized;
+  };
+
+  /** Fix 11 B6: a Draft saved without a number (the server could not be reached) gets its number when it is issued. */
+  const issueDraftInvoice = async (invoiceId: string): Promise<boolean> => {
+    const inv = (liveStateRef.current.invoices as Invoice[] || []).find(i => i.id === invoiceId);
+    if (!inv) { showToast('error', 'Deleted by a colleague', DELETED_BY_COLLEAGUE_MESSAGE); return false; }
+    if (inv.status !== 'Draft') return true;
+    if (!requirePermission(inv.invoiceType === 'Credit Note' ? 'creditNote.create' : 'invoice.issue', inv.invoiceNumber || inv.id)) return false;
+    let number = String(inv.invoiceNumber || '').trim();
+    if (!number) {
+      const res = await requestDocNumber(invoiceDocType(inv), inv.invoiceDate);
+      if (!res.ok) { showToast(res.offline ? 'warning' : 'error', 'Not issued', res.error); return false; }
+      number = res.number;
+    }
+    setInvoices(prev => prev.map(i => (i.id === invoiceId ? { ...i, invoiceNumber: number, status: 'Issued' } : i)));
+    addAuditLog('Issued Draft Invoice', 'Invoicing', number, `Draft ${inv.id} issued as ${number}`);
+    showToast('success', `Invoice ${number} issued`, 'The number came from your company series.');
+    return true;
   };
 
   // Fix 9 C13: each receipt is one entry in invoice.payments (receipt number from the company series); paid, TDS,
   // balance and status come from invoiceMoney (lib/invoicePayments.ts), the one function every screen uses.
-  const recordPayment = (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }): string | null => {
+  const recordPayment = async (invoiceId: string, amount: number, mode: string, ref: string, meta?: { receiptDate?: string; receiptUtr?: string; receiptBank?: string; tdsDeductedINR?: number; paymentDateIso?: string; bankAccountId?: string; note?: string }): Promise<string | null> => {
     const target = invoices.find(inv => inv.id === invoiceId);
     if (!target) return null;
     if (!requirePermission('invoice.recordPayment', target.invoiceNumber)) return null;
@@ -3548,14 +3670,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Payment not recorded', problems.join(' '));
       return null;
     }
-    const receiptNo = allocateSeriesNumber('RCPT');
-    if (!receiptNo) {
-      showToast('error', 'Payment not recorded', 'Set the company number prefix in Settings > Numbering first, so the receipt gets its number.');
+    // Fix 11 B6: the receipt number comes from the server, in the series of the receipt's own date; a receipt is never
+    // recorded without one (offline: nothing is recorded and the person is told, the form keeps what was typed).
+    const receiptRes = await requestDocNumber('RECEIPT', meta?.paymentDateIso || getSystemDateISO());
+    if (!receiptRes.ok) {
+      showToast('error', 'Payment not recorded', receiptRes.offline ? "Couldn't get a receipt number from the server. Nothing was recorded; try again when you're online." : receiptRes.error);
       return null;
     }
+    const receiptNo = receiptRes.number;
     const bankAcc = (firmDetails?.bankAccounts || []).find(b => b.id === meta?.bankAccountId);
     const payment: InvoicePayment = {
-      id: `pay-${Date.now()}`,
+      id: newRecordId('pay'),
       receiptNo,
       date: meta?.paymentDateIso || getSystemDateISO(),
       amount: cash,
@@ -3630,7 +3755,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('warning', `Invoice ${target.invoiceNumber} Cancelled`, reason.trim());
   };
 
-  const createCreditNote = (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string): Invoice | null => {
+  const createCreditNote = async (invoiceId: string, creditAmountINR: number, reason: string, creditDateIso?: string): Promise<Invoice | null> => {
     const orig = invoices.find(i => i.id === invoiceId || i.invoiceNumber === invoiceId);
     if (!orig || creditAmountINR <= 0) return null;
     if (!requirePermission('creditNote.create', orig.invoiceNumber)) return null;
@@ -3675,17 +3800,25 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         return null;
       }
     }
-    if (!ensureNumberingPrefix()) return null;
-    const cnNumber = allocateNextDocNumber('CN');
+    // Fix 11 B6: the credit note number comes from the server, in the series of the credit note's OWN date (and only
+    // after every check above passed); offline, nothing is issued (a credit note changes what is owed).
+    const cnDateIso = creditDateIso || getSystemDateISO();
+    const cnRes = await requestDocNumber('CREDIT_NOTE', cnDateIso);
+    if (!cnRes.ok) {
+      showToast('error', 'Credit note not issued', cnRes.offline ? "Couldn't get a credit note number from the server. Nothing was issued; try again when you're online." : cnRes.error);
+      return null;
+    }
+    const cnNumber = cnRes.number;
     // D4: the credit note reverses the same lines, taxable value and tax heads as the invoice (in full, or in the same proportion)
     const mirrored = mirrorCreditNoteFields(orig as any, creditAmountINR, reason, String(Date.now()));
+    // Fix 11 D16: built from a named list of fields: no receipts, no TDS, no IRN / ack, no D&D days of the invoice
     const cn: Invoice = {
-      ...orig,
-      id: cnNumber,
+      ...(creditNoteBase(orig as any) as any),
+      id: newRecordId(),
       invoiceNumber: cnNumber,
       invoiceType: 'Credit Note',
-      invoiceDate: formatDateStandard(creditDateIso ? new Date(`${creditDateIso}T00:00:00`) : getSystemDate()),
-      dueDate: formatDateStandard(creditDateIso ? new Date(`${creditDateIso}T00:00:00`) : getSystemDate()),
+      invoiceDate: formatDateStandard(new Date(`${cnDateIso}T00:00:00`)),
+      dueDate: formatDateStandard(new Date(`${cnDateIso}T00:00:00`)),
       creditNoteForInvoiceId: orig.invoiceNumber,
       lineItems: mirrored.lineItems as any,
       subtotal: mirrored.subtotal,
@@ -3712,38 +3845,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return cn;
   };
 
-  const createInvoiceFromShipment = (shipmentId: string): Invoice | null => {
-    const shipment = shipments.find(s => s.id === shipmentId);
-    if (!shipment) {
-      showToast('error', 'Shipment Not Found', `Cannot create invoice for ${shipmentId}`);
-      return null;
-    }
-    if (!ensureNumberingPrefix()) return null;
-    const nextInvNo = allocateNextDocNumber('INVOICE');
-    const { invoice, actions } = executeInvoiceCreationFromShipment(shipment, currentUser.name, nextInvNo);
-    setInvoices(prev => [invoice, ...prev]);
-    const timestamp = formatSystemTimestamp();
-    const audit: AuditLogItem = {
-      id: 'aud-inv-' + Date.now(),
-      timestamp,
-      user: currentUser.name,
-      action: 'Invoice Created from Shipment',
-      module: 'Invoicing',
-      entityId: invoice.invoiceNumber,
-      details: actions.join(' | ')
-    };
-    appendAuditItem(audit);
-    const autoResult: AutomationResult = {
-      chainName: 'Invoice Creation Chain',
-      triggeredAt: timestamp,
-      actionsExecuted: actions,
-      createdInvoice: invoice,
-      auditLog: audit
-    };
-    setAutomationHistory(prev => [autoResult, ...prev]);
-    showToast('success', `Invoice Auto-Generated (${invoice.invoiceNumber})`, `Chain completed: GST computed, UPI QR inserted, 4 linked actions.`);
-    return invoice;
-  };
+
 
   const issueHbl = (hblId: string) => {
     const hbl = hbls.find(h => h.id === hblId || h.hblNumber === hblId);
@@ -4074,7 +4176,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   useEffect(() => {
     try {
-      localStorage.setItem('maps_parties', JSON.stringify(parties));
+      safeWriteJson('maps_parties', parties);
     } catch {}
   }, [parties]);
 
@@ -4165,13 +4267,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [egmFilings, setEgmFilings] = useState<EgmFiling[]>(() => {
-    const local = localStorage.getItem('maps_egm_filings');
-    return local ? JSON.parse(local) : seed(MOCK_EGM_FILINGS);
+    return safeReadList('maps_egm_filings', seed(MOCK_EGM_FILINGS));
   });
 
   useEffect(() => {
     try {
-      localStorage.setItem('maps_egm_filings', JSON.stringify(egmFilings));
+      safeWriteJson('maps_egm_filings', egmFilings);
     } catch {}
   }, [egmFilings]);
 
@@ -4201,40 +4302,59 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [igmRecords, setIgmRecords] = useState<IgmRecord[]>(() => {
-    const local = localStorage.getItem('maps_igm_records');
-    return local ? JSON.parse(local) : seed(MOCK_IGM_RECORDS);
+    return safeReadList('maps_igm_records', seed(MOCK_IGM_RECORDS));
   });
 
-  // R15: a saved import job is listed in the IGM automatically (once); removing the line later keeps it removed
-  useEffect(() => {
-    let listed: Set<string>;
-    try { listed = new Set<string>(JSON.parse(localStorage.getItem('maps_igm_autolisted') || '[]')); } catch { listed = new Set<string>(); }
-    const todo = jobsMissingFromIgm(shipments as any[], hbls as any[], igmRecords, listed);
-    if (todo.length === 0) return;
-    const fresh: IgmRecord[] = [];
-    for (const job of todo as any[]) {
-      const line = igmLineFromJob(job, hbls as any[]);
-      const matched = evaluateIgmConsignmentMatch({ mblNumber: line.mblNumber, hblNumber: line.hblNumber, containerNumber: line.containerNumber }, mbls, hbls as any[]).matched;
-      // Fix 9 C5: each new IGM gets the next number of the company IGM series
-      const igmNumber = allocateSeriesNumber('IGM', fresh.map(r => r.igmNumber || ''));
-      fresh.push({ ...buildIgmRecordFromLine(line, { id: `igm-job-${job.id}`, lineMatched: matched }), sourceJobId: job.id, ...(igmNumber ? { igmNumber } : {}) });
-      listed.add(job.id);
+  // Fix 11 B12 / E1: import jobs not on an IGM yet are SUGGESTED (worked out from the jobs, the same in every browser).
+  // Nothing is created when a page loads: "Add" puts the job's boxes (one line per box) on the IGM of its vessel /
+  // voyage, or on a new IGM numbered by the server.
+  const suggestedIgmJobList = useMemo(
+    () => suggestedIgmJobs(shipments as any[], hbls as any[], igmRecords, (deletedRecords.igmRecords || []) as any[]),
+    [shipments, hbls, igmRecords, deletedRecords],
+  );
+  const addSuggestedIgmLine = async (jobId: string): Promise<boolean> => {
+    const job = (liveStateRef.current.shipments as Shipment[] || []).find(j => j.id === jobId);
+    if (!job) { showToast('error', 'Deleted by a colleague', DELETED_BY_COLLEAGUE_MESSAGE); return false; }
+    if (!canEditModule(currentUser.role, 'import_manifest')) {
+      showToast('error', 'Not allowed', 'Your role cannot edit the import manifest (IGM).');
+      return false;
     }
-    try { localStorage.setItem('maps_igm_autolisted', JSON.stringify([...listed])); } catch {}
-    setIgmRecords(prev => [...fresh, ...prev]);
-    addAuditLog('Listed import job(s) in IGM', 'IGM', fresh[0].vesselVoyage || fresh[0].id, `${fresh.length} import job(s) added to the IGM list automatically.`);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shipments, hbls, igmRecords]);
+    const allIgm = liveStateRef.current.igmRecords as IgmRecord[] || [];
+    const line = igmLineFromJob(job as any, hbls as any[]);
+    const matched = evaluateIgmConsignmentMatch({ mblNumber: line.mblNumber, hblNumber: line.hblNumber, containerNumber: line.containerNumber }, mbls, hbls as any[]).matched;
+    const key = jobSailingKey(job);
+    const existing = key ? allIgm.find(r => sailingKey(r.vesselName, r.voyageNumber) === key) : undefined;
+    if (existing) {
+      setIgmRecords(prev => prev.map(r => (r.id === existing.id
+        ? { ...appendJobToIgm(r, job as any, hbls as any[], newRecordId('c'), matched), sourceJobIds: [...((r as any).sourceJobIds || (r.sourceJobId ? [r.sourceJobId] : [])), job.id] } as IgmRecord
+        : r)));
+      addAuditLog('Added import job to IGM', 'IGM', existing.igmNumber || existing.vesselVoyage || existing.id, `${job.id}: ${(job.containers || []).length || 1} line(s) added to ${existing.vesselVoyage}.`);
+      showToast('success', 'Added to IGM', `${job.id} added to ${existing.vesselVoyage}.`);
+      return true;
+    }
+    const num = await requestDocNumber('IGM', getSystemDateISO());
+    if (!num.ok) { showToast('error', 'Not added', num.offline ? "Couldn't get an IGM number from the server. Nothing was added; try again when you're online." : num.error); return false; }
+    const id = newRecordId('igm');
+    const rec: IgmRecord = { ...igmRecordFromJob(job as any, hbls as any[], { id, lineMatched: matched }), sourceJobId: job.id, sourceJobIds: [job.id], igmNumber: num.number } as IgmRecord;
+    setIgmRecords(prev => [rec, ...prev]);
+    addAuditLog('Listed import job in IGM', 'IGM', num.number, `${job.id} added to a new IGM ${rec.vesselVoyage} with ${rec.consignments.length} line(s).`);
+    showToast('success', 'IGM added', `${num.number} for ${rec.vesselVoyage}.`);
+    return true;
+  };
 
-  const addIgmRecord = (record: IgmRecord) => {
-    if (blockBadContainers(record, 'Import manifest')) return;
+  const addIgmRecord = async (record: IgmRecord): Promise<IgmRecord | null> => {
+    if (blockBadContainers(record, 'Import manifest')) return null;
+    // Fix 11 B6: the IGM number comes from the server (never a browser counter)
     if (!record.igmNumber) {
-      const igmNumber = allocateSeriesNumber('IGM');
-      if (igmNumber) record = { ...record, igmNumber };
+      const num = await requestDocNumber('IGM', getSystemDateISO());
+      if (!num.ok) { showToast('error', 'IGM not saved', num.offline ? "Couldn't get an IGM number from the server. Nothing was saved; try again when you're online." : num.error); return null; }
+      record = { ...record, igmNumber: num.number };
     }
+    if (!record.id || /^igm-\d+$/.test(record.id)) record = { ...record, id: newRecordId('igm') };
     setIgmRecords(prev => [record, ...prev]);
     addAuditLog('Uploaded Inward Manifest (IGM)', 'IGM', record.vesselVoyage || record.id, `IGM added for ${record.vesselVoyage || 'vessel'} with ${record.hblCount} HBL(s)`);
     showToast('success', 'Inward Manifest Added', `${record.vesselVoyage} added with ${record.hblCount} HBLs.`);
+    return record;
   };
 
   // Fix 9 C5: edit the particulars of one IGM line (cargo movement, nature of cargo, packages, marks ...), with an audit row.
@@ -4374,11 +4494,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return seed(MOCK_SHIPPING_INSTRUCTIONS).map(hydrateAndAutoParseSi);
   });
 
-  const addShippingInstruction = (si: ShippingInstruction) => {
+  /** Fix 11 B6: a new SI gets its number from the server (operational series: at creation) and a UUID id. */
+  const addShippingInstruction = async (input: ShippingInstruction): Promise<ShippingInstruction | null> => {
+    let si = input;
+    if (!String(si.siNumber || '').trim()) {
+      const num = await requestDocNumber('SI', getSystemDateISO());
+      if (!num.ok) { showToast('error', 'Shipping instruction not saved', num.offline ? "Couldn't get an SI number from the server. Nothing was saved; try again when you're online." : num.error); return null; }
+      si = { ...si, siNumber: num.number };
+    }
+    if (!si.id || si.id === si.siNumber) si = { ...si, id: newRecordId('si') };
     const autoParsed = hydrateAndAutoParseSi(si);
     setShippingInstructions(prev => [autoParsed, ...prev]);
     addAuditLog('Ingested Shipping Instruction', 'SI', autoParsed.id, `SI received via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% auto-parsed)`);
-    showToast('success', 'Shipping Instruction Received', `Logged via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% auto-parsed)`);
+    showToast('success', 'Shipping Instruction Received', `${autoParsed.siNumber} logged via ${si.channel} from ${si.senderName} (${autoParsed.parsingConfidence}% read from the text)`);
+    return autoParsed;
   };
 
   const updateShippingInstruction = (id: string, updates: Partial<ShippingInstruction>) => {
@@ -4386,7 +4515,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Updated Shipping Instruction', 'SI', id, `Updated SI fields: ${Object.keys(updates).join(', ')}`);
   };
 
-  const convertSiToHblDraft = (
+  const convertSiToHblDraft = async (
     siId: string,
     overrides?: {
       shipmentId?: string;
@@ -4423,7 +4552,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       placeOfDelivery?: string;
       measurementCbm?: number;
     }
-  ): string | null => {
+  ): Promise<string | null> => {
     const si = shippingInstructions.find(s => s.id === siId);
     if (!si) return null;
     if (si.status === 'Converted to HBL Draft' && (si.matchedHblNumber || si.convertedHblNo)) {
@@ -4438,22 +4567,31 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // no invented INMUN / AEJEA default. generateIndustryHblNumber keeps a neutral last-resort only if both are unknown.
     const podCode = resolvePortLocode(finalPod, linkedShip?.podCode);
     const polCode = resolvePortLocode(finalPol, linkedShip?.polCode);
-    if (!ensureNumberingPrefix()) return null;
-    const hblNo = allocateNextDocNumber('HBL', { polCode, fpodCode: podCode });
-
-    const finalContainers =
+    // Fix 11 D7: the box type comes from the SI line, else the job's own box (blank when neither says)
+    const jobBoxes = (linkedShip?.containers || []) as any[];
+    const jobBoxType = (no: string, i: number) => {
+      const byNo = jobBoxes.find(b => String(b.containerNumber || '').toUpperCase() === String(no || '').toUpperCase());
+      return String((byNo || jobBoxes[i] || {}).equipmentType || '').trim();
+    };
+    const rawContainers =
       overrides?.containers && overrides.containers.length > 0
         ? overrides.containers
         : (si.parsedData.containers || []).map(c => ({
             containerNumber: c.containerNumber,
-            containerType: c.sizeType || "20'GP",
+            containerType: c.sizeType || '',
             sealNumber: c.sealNumber || '',
-            grossWeightKg: overrides?.grossWeightKg || si.parsedData.grossWeightKg || 0,
+            grossWeightKg: Number((c as any).grossWeightKg) || 0,
           }));
+    // Fix 11 D7: the HBL adds up to the SI total: per-box weights when the SI has them, else the total shared out
+    const siTotalKg = Number(overrides?.grossWeightKg ?? si.parsedData.grossWeightKg ?? 0) || 0;
+    const weights = splitSiBoxWeights(rawContainers, siTotalKg);
+    const finalContainers = rawContainers.map((c, i) => ({ ...c, containerType: c.containerType || jobBoxType(c.containerNumber, i), grossWeightKg: weights[i] }));
+    // Fix 11 D7: one HBL per job: a Draft HBL the booking already made is filled in, not a second one created
+    const existingDraft = shipId ? (liveStateRef.current.hbls as HBL[] || []).find(h => h.shipmentId === shipId && h.status === 'Draft') : undefined;
 
     const newHbl: HBL = {
-      id: hblNo,
-      hblNumber: hblNo,
+      id: existingDraft?.id || '',
+      hblNumber: existingDraft?.hblNumber || '',
       shipmentId: shipId,
       mblNumber: overrides?.mblNumber || linkedShip?.mblNo || '',
       shipperName: overrides?.shipperName || si.parsedData.shipperName || '',
@@ -4482,12 +4620,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       usesOfProduct: (overrides?.usesOfProduct || si.parsedData.usesOfProduct || resolveUsesOfProduct('', overrides?.hsCodes || si.parsedData.hsCode).toUpperCase()) || undefined,
       grossWeightKg: overrides?.grossWeightKg ?? si.parsedData.grossWeightKg ?? 0,
       measurementCbm: overrides?.measurementCbm || si.parsedData.volumeCbm || 0,
-      freightPayableAt: finalPol || 'Mundra, India',
+      // Fix 11 D7: freight payable at the job's port of loading (never a fixed town)
+      freightPayableAt: linkedShip?.polName || finalPol || '',
       freightTerm: overrides?.freightTerm || si.parsedData.freightTerms || 'Prepaid',
       freightCharges: [],
       totalFreightUSD: 0,
       numberOfOriginals: overrides?.numberOfOriginals || si.parsedData.originalBls || 3,
-      placeOfIssue: 'Gandhidham, Gujarat',
+      // Fix 11 D7: the company's own city, as on every other HBL
+      placeOfIssue: firmPlaceOfIssue(firmDetails as any),
       dateOfIssue: formatDateStandard(getSystemDate()),
       status: 'Draft',
       shippersLoadCountSeal: true,
@@ -4497,7 +4637,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       signatoryName: '',
       containers: finalContainers.map(c => ({
         containerNumber: c.containerNumber,
-        containerType: c.containerType || "20'GP",
+        containerType: c.containerType || '',
         sealNumber: c.sealNumber || '',
         packageCount: (c as any).packageCount || '',
         packageDescription: (c as any).packageDescription || '',
@@ -4507,7 +4647,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }))
     };
 
-    setHbls(prev => [newHbl, ...prev]);
+    let hblNo = '';
+    if (existingDraft) {
+      const { id: _id, hblNumber: _no, ...fields } = newHbl;
+      if (!updateHBL(existingDraft.id, fields)) return null;
+      hblNo = existingDraft.hblNumber;
+    } else {
+      const created = await addHBL(newHbl, { polCode, fpodCode: podCode, silent: true });
+      if (!created) return null;
+      hblNo = created.hblNumber;
+    }
+    // Fix 11 D7: the SI's box numbers and seals fill the job's boxes that are still blank (never overwrite a typed one)
+    if (linkedShip && finalContainers.length > 0) {
+      const boxes = [...((linkedShip.containers || []) as any[])];
+      let changed = false;
+      finalContainers.forEach((c, i) => {
+        const no = String(c.containerNumber || '').trim().toUpperCase();
+        if (!no || boxes.some(b => String(b.containerNumber || '').toUpperCase() === no)) return;
+        const slot = boxes.findIndex(b => !String(b.containerNumber || '').trim());
+        if (slot >= 0) { boxes[slot] = { ...boxes[slot], containerNumber: no, sealNumber: boxes[slot].sealNumber || c.sealNumber || '' }; changed = true; }
+        else if (i >= boxes.length) { /* more SI boxes than job boxes: the job keeps its own list; shown on the HBL */ }
+      });
+      if (changed) updateShipment(linkedShip.id, { containers: boxes } as any);
+    }
     setShippingInstructions(prev => prev.map(s => s.id === siId ? {
       ...s,
       status: 'Converted to HBL Draft',
@@ -4516,8 +4678,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       matchedShipmentId: shipId || s.matchedShipmentId,
     } : s));
 
-    addAuditLog('Created HBL Draft from SI', 'House B/L', hblNo, `Converted ${si.siNumber} into Draft HBL ${hblNo}${shipId ? ` (Booking ${shipId})` : ''}`);
-    showToast('success', 'HBL Draft Saved', `Created Draft HBL ${hblNo} from reviewed SI fields.`);
+    addAuditLog('Created HBL Draft from SI', 'House B/L', hblNo, `${existingDraft ? 'Filled in' : 'Converted'} ${si.siNumber} into Draft HBL ${hblNo}${shipId ? ` (Booking ${shipId})` : ''}`);
+    showToast('success', 'HBL Draft Saved', `${existingDraft ? 'Filled in the job\'s Draft HBL' : 'Created Draft HBL'} ${hblNo} from reviewed SI fields.`);
     return hblNo;
   };
 
@@ -4644,22 +4806,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return Array.isArray(parsed) ? parsed : [];
     } catch { return []; }
   });
-  useEffect(() => { try { localStorage.setItem('maps_branch_offices_v1', JSON.stringify(branchOffices)); } catch {} }, [branchOffices]);
+  useEffect(() => { safeWriteJson('maps_branch_offices_v1', branchOffices); }, [branchOffices]);
 
   // Fix 9 C10: the company's message templates (empty until the first edit = the built-ins) and the rules' on/off
   const [waTemplates, setWaTemplates] = useState<WaTemplate[]>(() => {
     try { const raw = localStorage.getItem('maps_wa_templates_v1'); const p = raw ? JSON.parse(raw) : []; return Array.isArray(p) ? p : []; } catch { return []; }
   });
-  useEffect(() => { try { localStorage.setItem('maps_wa_templates_v1', JSON.stringify(waTemplates)); } catch {} }, [waTemplates]);
+  useEffect(() => { safeWriteJson('maps_wa_templates_v1', waTemplates); }, [waTemplates]);
   const [waRules, setWaRules] = useState<Record<string, boolean>>(() => {
     try { const raw = localStorage.getItem('maps_wa_rules_v1'); const p = raw ? JSON.parse(raw) : {}; return p && typeof p === 'object' && !Array.isArray(p) ? p : {}; } catch { return {}; }
   });
-  useEffect(() => { try { localStorage.setItem('maps_wa_rules_v1', JSON.stringify(waRules)); } catch {} }, [waRules]);
+  useEffect(() => { safeWriteJson('maps_wa_rules_v1', waRules); }, [waRules]);
   // Fix 9 D9: Cargo Manifest overrides are saved on a manifest record per voyage (synced), not in page state
   const [cargoManifests, setCargoManifests] = useState<CargoManifestRecord[]>(() => {
     try { const raw = localStorage.getItem('maps_cargo_manifests_v1'); const p = raw ? JSON.parse(raw) : []; return Array.isArray(p) ? p : []; } catch { return []; }
   });
-  useEffect(() => { try { localStorage.setItem('maps_cargo_manifests_v1', JSON.stringify(cargoManifests)); } catch {} }, [cargoManifests]);
+  useEffect(() => { safeWriteJson('maps_cargo_manifests_v1', cargoManifests); }, [cargoManifests]);
   const saveManifestOverride = (vessel: string, voyage: string, rowKey: string, text: string | null, reason: string, oldText = ''): boolean => {
     // Existing limit kept: only a Super Admin changes the manifested cargo text, always with a reason
     if (currentUser?.role !== 'super_admin') {
@@ -4746,14 +4908,28 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [truckingTrips, setTruckingTrips] = useState<TruckingTrip[]>(() => {
-    const local = localStorage.getItem('maps_trucking_trips');
-    return local ? JSON.parse(local) : seed(MOCK_TRUCKING_TRIPS);
+    return safeReadList('maps_trucking_trips', seed(MOCK_TRUCKING_TRIPS));
   });
 
-  const addTruckingTrip = (trip: TruckingTrip) => {
+  /** Fix 11 B6: trip and LR numbers come from the server (operational series: at creation); the id is a UUID. */
+  const addTruckingTrip = async (input: TruckingTrip): Promise<TruckingTrip | null> => {
+    let trip = input;
+    const date = getSystemDateISO();
+    if (!String(trip.tripNumber || '').trim()) {
+      const n = await requestDocNumber('TRIP', date);
+      if (!n.ok) { showToast('error', 'Trip not saved', n.offline ? "Couldn't get a trip number from the server. Nothing was saved; try again when you're online." : n.error); return null; }
+      trip = { ...trip, tripNumber: n.number };
+    }
+    if (!String(trip.lrNumber || '').trim()) {
+      const n = await requestDocNumber('LR', date);
+      if (!n.ok) { showToast('error', 'Trip not saved', n.offline ? "Couldn't get an LR number from the server. Nothing was saved; try again when you're online." : n.error); return null; }
+      trip = { ...trip, lrNumber: n.number };
+    }
+    if (!trip.id || /^trip-\d+$/.test(trip.id)) trip = { ...trip, id: newRecordId('trip') };
     setTruckingTrips(prev => [trip, ...prev]);
     addAuditLog('Created Trucking Trip', 'Trucking', trip.tripNumber, `Trip ${trip.tripNumber} · LR ${trip.lrNumber || '—'} · ${trip.tripType} · ${trip.containerNumber} · ${trip.origin} → ${trip.destination} · ${trip.transporterName}`, '', trip.status);
     showToast('success', 'Trucking Trip Assigned', `Trip ${trip.tripNumber} to ${trip.transporterName}`);
+    return trip;
   };
 
   /**
@@ -4836,18 +5012,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const [dgShipments, setDgShipments] = useState<DangerousGoodsItem[]>(() => {
-    const local = localStorage.getItem('maps_dg_shipments');
-    return local ? JSON.parse(local) : seed(MOCK_DG_SHIPMENTS);
+    return safeReadList('maps_dg_shipments', seed(MOCK_DG_SHIPMENTS));
   });
 
-  const addDgShipment = (item: DangerousGoodsItem) => {
-    if (blockBadContainers(item, 'Dangerous goods')) return;
+  /** Fix 11 B6: the DGD number comes from the server when the declaration is created, and is saved on it. */
+  const addDgShipment = async (input: DangerousGoodsItem): Promise<DangerousGoodsItem | null> => {
+    let item = input;
+    if (blockBadContainers(item, 'Dangerous goods')) return null;
+    if (!String((item as any).declarationNumber || '').trim()) {
+      const n = await requestDocNumber('DGD', getSystemDateISO());
+      if (!n.ok) { showToast('error', 'DG declaration not saved', n.offline ? "Couldn't get a DGD number from the server. Nothing was saved; try again when you're online." : n.error); return null; }
+      item = { ...item, declarationNumber: n.number } as DangerousGoodsItem;
+    }
+    if (!item.id || /^dg-\d+$/.test(item.id)) item = { ...item, id: newRecordId('dg') };
     setDgShipments(prev => [item, ...prev]);
     const unRaw = String(item.unNumber || '').trim().toUpperCase();
     const unLabel = !unRaw ? 'DG record' : unRaw.startsWith('UN') ? unRaw : `UN${unRaw}`;
     // Round 11c fix 2 (Part 2.1): record DG declaration create event in the audit log.
     addAuditLog('Created DG Declaration', 'Dangerous Goods', item.id || unLabel, `Added DG ${unLabel} (${item.properShippingName || ''}) for HBL ${item.hblNumber || '—'}`);
     showToast('warning', 'Dangerous Goods Manifested', `${unLabel}${item.properShippingName ? ` (${item.properShippingName})` : ''} recorded.`);
+    return item;
   };
 
   const updateDgShipment = (id: string, updates: Partial<DangerousGoodsItem>) => {
@@ -4877,13 +5061,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       : [];
   });
 
-  useEffect(() => { try { localStorage.setItem('maps_igm_records', JSON.stringify(igmRecords)); } catch {} }, [igmRecords]);
-  useEffect(() => { try { localStorage.setItem('maps_shipping_instructions', JSON.stringify(shippingInstructions)); } catch {} }, [shippingInstructions]);
-  useEffect(() => { try { localStorage.setItem('maps_sales_quotations', JSON.stringify(salesQuotations)); } catch {} }, [salesQuotations]);
-  useEffect(() => { try { localStorage.setItem('maps_cha_jobs', JSON.stringify(chaJobs)); } catch {} }, [chaJobs]);
-  useEffect(() => { try { localStorage.setItem('maps_trucking_trips', JSON.stringify(truckingTrips)); } catch {} }, [truckingTrips]);
-  useEffect(() => { try { localStorage.setItem('maps_dg_shipments', JSON.stringify(dgShipments)); } catch {} }, [dgShipments]);
-  useEffect(() => { try { localStorage.setItem('maps_approval_requests', JSON.stringify(approvalRequests)); } catch {} }, [approvalRequests]);
+  useEffect(() => { safeWriteJson('maps_igm_records', igmRecords); }, [igmRecords]);
+  useEffect(() => { safeWriteJson('maps_shipping_instructions', shippingInstructions); }, [shippingInstructions]);
+  useEffect(() => { safeWriteJson('maps_sales_quotations', salesQuotations); }, [salesQuotations]);
+  useEffect(() => { safeWriteJson('maps_cha_jobs', chaJobs); }, [chaJobs]);
+  useEffect(() => { safeWriteJson('maps_trucking_trips', truckingTrips); }, [truckingTrips]);
+  useEffect(() => { safeWriteJson('maps_dg_shipments', dgShipments); }, [dgShipments]);
+  useEffect(() => { safeWriteJson('maps_approval_requests', approvalRequests); }, [approvalRequests]);
 
   const [approvalRules] = useState<ApprovalRule[]>(MOCK_APPROVAL_RULES);
 
@@ -5426,42 +5610,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     decideApprovalRequest(requestId, 'Rejected', reason.trim() || 'Rejected by Super Admin.');
   };
 
-  const [lcRecords, setLcRecords] = useState<LetterOfCredit[]>(seed(MOCK_LC_RECORDS));
-  const addLcRecord = (lc: LetterOfCredit) => {
-    setLcRecords(prev => [lc, ...prev]);
-    showToast('success', 'Letter of Credit Registered', `LC ${lc.lcNumber} recorded.`);
-  };
-
-  const [marinePolicies, setMarinePolicies] = useState<MarineInsurancePolicy[]>(seed(MOCK_MARINE_POLICIES));
-  const addMarinePolicy = (p: MarineInsurancePolicy) => {
-    setMarinePolicies(prev => [p, ...prev]);
-    showToast('success', 'Marine Insurance Bound', `Policy ${p.policyNumber} created.`);
-  };
-
-  const [advanceFilings, setAdvanceFilings] = useState<AdvanceFiling[]>(seed(MOCK_ADVANCE_FILINGS));
-  const addAdvanceFiling = (f: AdvanceFiling) => {
-    setAdvanceFilings(prev => [f, ...prev]);
-    showToast('success', 'Advance Filing Lodged', `${f.country} filing submitted.`);
-  };
-
-  const [blTemplates, setBlTemplates] = useState<BlTemplate[]>(seed(MOCK_BL_TEMPLATES));
-  const addBlTemplate = (t: BlTemplate) => {
-    setBlTemplates(prev => [t, ...prev]);
-    showToast('success', 'BL Template Saved', `${t.name} created.`);
-  };
-
-  const [repositioningJobs, setRepositioningJobs] = useState<ContainerRepositioningJob[]>(seed(MOCK_REPOSITIONING_JOBS));
-  const addRepositioningJob = (j: ContainerRepositioningJob) => {
-    setRepositioningJobs(prev => [j, ...prev]);
-    showToast('success', 'Repositioning Job Scheduled', `${j.containerCount} containers from ${j.fromDepot}`);
-  };
-
-  const [eirRecords, setEirRecords] = useState<EirRecord[]>(seed(MOCK_EIR_RECORDS));
-  const addEirRecord = (e: EirRecord) => {
-    setEirRecords(prev => [e, ...prev]);
-    showToast('success', 'EIR Created & Signed', `${e.eirType} for ${e.containerNumber}`);
-  };
-
   const rollShipment = (shipmentId: string, reason: string, newVessel: string, newEtd: string, newEta: string) => {
     setShipments(prev => prev.map(s => {
       if (s.id !== shipmentId) return s;
@@ -5519,34 +5667,53 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    try { localStorage.setItem('maps_vgm_declarations', JSON.stringify(vgmDeclarations)); } catch {}
+    safeWriteJson('maps_vgm_declarations', vgmDeclarations);
   }, [vgmDeclarations]);
 
-  const addVgmDeclaration = (vgm: VgmDeclaration) => {
+  /**
+   * Fix 11 D3 / B6: one open VGM per job + box (a second one REPLACES the first when the person says so; the old one is
+   * kept, marked replacedById, and no longer counts); the number comes from the server after every check; UUID id.
+   */
+  const addVgmDeclaration = async (vgm: VgmDeclaration, opts?: { replaceExisting?: boolean }): Promise<VgmDeclaration | null> => {
     if (isBlankContainer(vgm.containerNumber)) {
       showToast('error', 'Container Number Needed', containerNeededMessage('VGM'));
-      return;
+      return null;
     }
     const iso = validateContainerNo(vgm.containerNumber);
     if (!iso.valid) {
       showToast('error', 'Invalid VGM Container ISO 6346', `${vgm.containerNumber}: ${iso.message}`);
-      return;
+      return null;
     }
-    const cap = validateContainerLoadCapacity(vgm.equipmentType || "40'HC", 1, Number(vgm.cargoWeightKg) || 0);
-    if (!cap.valid && cap.error) {
-      showToast('error', 'VGM Max Payload Exceeded', cap.error);
-      return;
+    if (vgm.equipmentType) {
+      const cap = validateContainerLoadCapacity(vgm.equipmentType, 1, Number(vgm.cargoWeightKg) || 0);
+      if (!cap.valid && cap.error) {
+        showToast('error', 'VGM Max Payload Exceeded', cap.error);
+        return null;
+      }
     }
-    // H3: a new VGM gets the company's own series number (PREFIX/VGM/26-27/0001), the same number everywhere.
-    let vgmRecord = vgm;
+    const allVgms = liveStateRef.current.vgmDeclarations as VgmDeclaration[] || vgmDeclarations;
+    const open = openVgmFor(vgm.shipmentId, vgm.containerNumber, allVgms as any[]);
+    if (open && !opts?.replaceExisting) {
+      showToast('error', 'VGM already recorded', `${vgmNumberOf(open as any)} is already open for ${vgm.containerNumber} on this job. Replace it (the old one is kept and no longer counts) or edit it.`);
+      return null;
+    }
+    const job = (liveStateRef.current.shipments as Shipment[] || []).find(j => j.id === vgm.shipmentId);
+    if (job && !boxIsOnJob(job, vgm.containerNumber)) {
+      showToast('warning', 'Box not on the job', `${vgm.containerNumber} is not one of the boxes of ${job.id}. Check the number, or add the box to the job.`);
+    }
+    // H3 / Fix 11 B6: a new VGM gets the company's own series number from the server (PREFIX/VGM/26-27/0001)
+    let vgmRecord: VgmDeclaration = { ...vgm, id: !vgm.id || /^VGM-\d{4}-\d+$/.test(vgm.id) ? newRecordId('vgm') : vgm.id };
     if (!(vgm.vgmNumber || '').trim()) {
-      if (!ensureNumberingPrefix()) return;
-      const vgmNo = allocateVgmNumber(vgmDeclarations, getCompanyPrefix(), getCurrentFinancialYear());
-      if (vgmNo) vgmRecord = { ...vgm, vgmNumber: vgmNo };
+      const n = await requestDocNumber('VGM', getSystemDateISO());
+      if (!n.ok) { showToast('error', 'VGM not saved', n.offline ? "Couldn't get a VGM number from the server. Nothing was saved; try again when you're online." : n.error); return null; }
+      vgmRecord = { ...vgmRecord, vgmNumber: n.number };
     }
-    setVgmDeclarations(prev => [vgmRecord, ...prev]);
+    const replacedAt = new Date().toISOString();
+    setVgmDeclarations(prev => [vgmRecord, ...prev.map(v => (open && v.id === open.id ? { ...v, replacedById: vgmRecord.id, replacedAt } : v))]);
+    if (open) addAuditLog('Replaced VGM', 'SOLAS VGM', vgmNumberOf(open as any), `${vgmNumberOf(open as any)} replaced by ${vgmRecord.vgmNumber} for ${vgm.containerNumber}`);
     addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString()} KG (Tare: ${vgm.tareWeightKg} KG)`);
-    showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString()} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
+    showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString('en-IN')} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
+    return vgmRecord;
   };
 
   const updateVgmDeclaration = (id: string, updates: Partial<VgmDeclaration>) => {
@@ -5572,7 +5739,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    try { localStorage.setItem('maps_vendor_bills', JSON.stringify(vendorBills)); } catch {}
+    safeWriteJson('maps_vendor_bills', vendorBills);
   }, [vendorBills]);
 
   const syncShipmentMarginFromBills = (shipmentId: string, billsList: VendorBill[]) => {
@@ -5681,7 +5848,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [firmDetails.tradeName, firmDetails.legalName]);
 
   useEffect(() => {
-    try { localStorage.setItem('maps_numbering_config', JSON.stringify(numberingConfig)); } catch {}
+    safeWriteJson('maps_numbering_config', numberingConfig);
   }, [numberingConfig]);
 
   const updateNumberingConfig = (updates: Partial<DocumentNumberingConfig>) => {
@@ -5692,23 +5859,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setNumberingConfig(prev => ({ ...prev, ...updates }));
     addAuditLog('Updated Numbering Series', 'Settings', 'DOC-NUM', `Updated series config: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
     showToast('success', 'Numbering Series Updated', 'Next generated documents will use your new custom series.');
-  };
-
-  // Next free number in the series (numbers already used - even by cancelled invoices - are never handed out again)
-  // C11: the financial year follows the document date when given, so a backdated invoice lands in that year's series.
-  const peekSeq = (isCn: boolean, prefixOverride?: string, fy: string = getCurrentFinancialYear()): number =>
-    nextSeriesSeq(
-      invoices.map(i => i.invoiceNumber),
-      prefixOverride ?? numberingConfig.invoicePrefix,
-      fy,
-      isCn,
-      isCn ? numberingConfig.cnNextSeq : numberingConfig.invoiceNextSeq,
-      isCn ? numberingConfig.cnSeqFy : numberingConfig.invoiceSeqFy
-    );
-
-  const peekNextDocNumber = (docType: 'INVOICE' | 'CN', docDate?: string): string => {
-    const fy = getCurrentFinancialYear(docDate);
-    return NEW_TENANT && !effectiveNumberingConfig().invoicePrefix.trim() ? '' : buildSeriesNumber(numberingConfig.invoicePrefix, fy, peekSeq(docType === 'CN', undefined, fy), docType === 'CN');
   };
 
   // Prefix the user has just typed when asked (state updates are not visible until the next render)
@@ -5774,78 +5924,76 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   /**
-   * Fix 9 (B4): SI, LR, trip and payment-receipt numbers from the company series (<prefix>/SI/26-27/0001), restarting each
-   * financial year. Returns '' when the company has no prefix yet (the person is asked to set it first).
+   * Fix 11 B6: every document number comes from the company's server counter (allocate_doc_number). The numbers
+   * already used in this workspace (live AND deleted records: a number is never handed out twice) seed the counter, so
+   * the first server number continues after them. Nothing is numbered in the browser.
    */
-  const allocateSeriesNumber = (kind: ExtraSeriesKind, alsoUsed: string[] = []): string => {
-    if (NEW_TENANT && !ensureNumberingPrefix()) return '';
-    const fy = getCurrentFinancialYear();
-    const used: string[] = [...alsoUsed, ...(
-      kind === 'IGM' ? igmRecords.map(r => r.igmNumber || '')
-      : kind === 'SI' ? shippingInstructions.map(si => si.siNumber)
-      : kind === 'LR' ? truckingTrips.map(t => t.lrNumber)
-      : kind === 'TRIP' ? truckingTrips.map(t => t.tripNumber)
-      : invoices.flatMap(inv => ((inv as any).payments || []).map((p: any) => p?.receiptNo || '')))];
-    const res = nextExtraSeriesNumber(kind, effectiveNumberingConfig() as any, used.filter(Boolean), fy, !NEW_TENANT);
-    if (!res.prefix && NEW_TENANT) return '';
-    setNumberingConfig(prev => ({ ...prev, ...res.patch }));
-    return res.number;
+  const usedNumbersOf = (docType: DocType): string[] => {
+    const st = liveStateRef.current;
+    const dead = deletedRecordsRef.current;
+    const all = (key: string): any[] => [...(Array.isArray(st[key]) ? st[key] : []), ...(dead[key] || [])];
+    const nums = (() => {
+      switch (docType) {
+        case 'INVOICE': case 'CREDIT_NOTE': case 'DEBIT_NOTE': case 'PROFORMA':
+          return all('invoices').map(i => i?.invoiceNumber);
+        case 'RECEIPT': return all('invoices').flatMap(inv => ((inv as any)?.payments || []).map((p: any) => p?.receiptNo));
+        case 'QUOTE': return [...all('salesQuotations').map(q => q?.quoteNumber), ...all('oldQuotes').map(q => q?.quoteNumber || q?.id)];
+        case 'JOB': return all('shipments').map(j => j?.jobNumber || j?.id);
+        case 'HBL': return all('hbls').map(h => h?.hblNumber);
+        case 'DO': return all('deliveryOrders').map(d => d?.doNumber);
+        case 'SI': return all('shippingInstructions').map(x => x?.siNumber);
+        case 'LR': return all('truckingTrips').map(t => t?.lrNumber);
+        case 'TRIP': return all('truckingTrips').map(t => t?.tripNumber);
+        case 'VGM': return all('vgmDeclarations').map(v => v?.vgmNumber);
+        case 'DGD': return all('dgShipments').map(d => d?.declarationNumber);
+        case 'EGM': return all('egmFilings').map(f => f?.egmNumber || f?.egmNo);
+        case 'IGM': return all('igmRecords').map(r => r?.igmNumber);
+        default: return [];
+      }
+    })();
+    return nums.map(n => String(n || '').trim()).filter(Boolean);
   };
 
-  const allocateNextDocNumber = (docType: 'HBL' | 'INVOICE' | 'CN' | 'QUOTE' | 'DO', opts?: { polCode?: string; fpodCode?: string; docDate?: string }): string => {
-    // C11: an invoice / credit note takes the financial year of its own date, not always today's.
-    const fy = (docType === 'INVOICE' || docType === 'CN') && opts?.docDate ? getCurrentFinancialYear(opts.docDate) : getCurrentFinancialYear();
-    const yr = String(new Date().getFullYear()).slice(-2);
-    const cfg = effectiveNumberingConfig();
-    if (docType === 'HBL') {
-      const seq = cfg.hblNextSeq;
-      const num = generateIndustryHblNumber({
-        prefix: cfg.hblPrefix,
-        polCode: opts?.polCode || 'INMUN',
-        fpodCode: opts?.fpodCode || 'AEJEA',
-        yearTwoDigit: yr,
-        serial: seq,
-        serialWidth: cfg.hblSerialWidth,
-        mode: cfg.hblFormatMode
-      });
-      setNumberingConfig(prev => ({ ...prev, hblNextSeq: prev.hblNextSeq + 1 }));
-      return num;
-    }
-    if (docType === 'INVOICE' || docType === 'CN') {
-      // I5: one series per financial year per tenant; credit notes have their own series. Same function as the preview.
-      const isCn = docType === 'CN';
-      const prefix = seriesPrefix(cfg.invoicePrefix);
-      const seq = peekSeq(isCn, prefix, fy);
-      setNumberingConfig(prev => (isCn
-        ? { ...prev, cnNextSeq: seq + 1, cnSeqFy: fy }
-        : { ...prev, invoiceNextSeq: seq + 1, invoiceSeqFy: fy }));
-      allocateDocNumberRpc(resolveTenantKey(firmDetailsRef.current as any), isCn ? 'CREDIT_NOTE' : 'INVOICE', fy, prefix).catch(() => {});
-      return buildSeriesNumber(prefix, fy, seq, isCn);
-    }
-    if (docType === 'QUOTE') {
-      if (!NEW_TENANT) {
-        const seq = cfg.quoteNextSeq;
-        const prefix = cfg.quotePrefix.replace(/\/+$/, '') || 'DOC';
-        setNumberingConfig(prev => ({ ...prev, quoteNextSeq: prev.quoteNextSeq + 1 }));
-        return `${prefix}/QTN/${fy}/${String(seq).padStart(3, '0')}`;
-      }
-      // R6: one quotation series per financial year, MT/QTN/26-27/0001 (prefix saved in Settings, never from the name)
-      const prefix = (cfg.quotePrefix || '').replace(/\/+$/, '').trim() || pickSavedCompanyPrefix(cfg);
-      const seq = nextTypedSeq(salesQuotations.map(q => q.quoteNumber), 'QTN', prefix, fy, cfg.quoteNextSeq, cfg.quoteSeqFy);
-      setNumberingConfig(prev => ({ ...prev, quoteNextSeq: seq + 1, quoteSeqFy: fy }));
-      return buildTypedSeriesNumber('QTN', prefix, fy, seq);
-    }
-    if (!NEW_TENANT) {
-      const seq = cfg.doNextSeq;
-      setNumberingConfig(prev => ({ ...prev, doNextSeq: prev.doNextSeq + 1 }));
-      return buildDoNumber(cfg, false, seq);
-    }
-    // R6: one DO series per financial year, MT/DO/26-27/0001
-    const doBase = resolveDoSeriesBase(cfg);
-    const doSeq = nextTypedSeq(deliveryOrders.map(d => d.doNumber), 'DO', doBase, fy, cfg.doNextSeq, cfg.doSeqFy);
-    setNumberingConfig(prev => ({ ...prev, doNextSeq: doSeq + 1, doSeqFy: fy }));
-    return buildDoNumber(cfg, true, doSeq, { fy });
+  const numberRpc: AllocateRpc = async args => {
+    // The demo sandbox (no account, nothing leaves this browser and nothing is shared) continues after the highest
+    // number it holds. Every real company asks its server counter.
+    if (typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true') return Math.max(0, Number(args.p_seed_max) || 0) + 1;
+    return callAllocateDocNumber(args);
   };
+
+  /** The next number of a series from the server, or { ok:false } (offline: the caller saves a Draft with no number). */
+  const requestDocNumber = async (
+    docType: DocType,
+    docDate?: string | null,
+    opts?: { polCode?: string; fpodCode?: string; alsoUsed?: string[] },
+  ): Promise<AllocateResult> => {
+    if (NEW_TENANT && !ensureNumberingPrefix()) return { ok: false, error: NUMBER_PREFIX_MISSING_MESSAGE, offline: false };
+    return allocateNumber(docType, docDate || getSystemDateISO(), {
+      cfg: effectiveNumberingConfig() as any,
+      legacy: !NEW_TENANT,
+      used: [...usedNumbersOf(docType), ...(opts?.alsoUsed || [])],
+      polCode: opts?.polCode,
+      fpodCode: opts?.fpodCode,
+      tenantKey: OWNER_AT_MOUNT,
+      rpc: numberRpc,
+      today: getSystemDate(),
+    });
+  };
+
+  /** A hint only ("next number, if nobody else issues first"); the saved number always comes from requestDocNumber. */
+  const previewDocNumber = (docType: DocType, docDate?: string | null, opts?: { polCode?: string; fpodCode?: string }): string => {
+    const plan = planSeries(docType, docDate || getSystemDateISO(), {
+      cfg: effectiveNumberingConfig() as any, legacy: !NEW_TENANT, used: usedNumbersOf(docType), polCode: opts?.polCode, fpodCode: opts?.fpodCode,
+    }, getSystemDate());
+    return plan.ok ? plan.format(plan.seedMax + 1) : '';
+  };
+
+  /** The number series of an invoice-type document. */
+  const invoiceDocType = (inv: { invoiceType?: string }): DocType =>
+    inv.invoiceType === 'Credit Note' ? 'CREDIT_NOTE'
+      : inv.invoiceType === 'Debit Note' ? 'DEBIT_NOTE'
+        : inv.invoiceType === 'Proforma' ? 'PROFORMA'
+          : 'INVOICE';
 
   // ══════════════════════════════════════════════════════════════════════════
   // PHASE 3 STATE: SAILING HUB, TDR, IMPORT ARRIVAL NOTICE, CARGO MANIFEST
@@ -5870,7 +6018,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const [selectedSailingId, setSelectedSailingId] = useState<string>(seed(MOCK_SAILINGS)[0]?.id || '');
 
   useEffect(() => {
-    try { localStorage.setItem('maps_sailings', JSON.stringify(sailings)); } catch {}
+    safeWriteJson('maps_sailings', sailings);
     if (!sailings || sailings.length === 0) return;
 
     setShipments(prev => {
@@ -5923,68 +6071,45 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     });
   }, [sailings]);
 
-  // R21: a vessel / voyage typed on a booking or job is listed in the Sailing Hub (once); a sailing deleted later stays deleted
-  useEffect(() => {
-    const normV = (v?: string) => String(v || '').trim().toUpperCase().replace(/\s+/g, ' ');
-    const normY = (v?: string) => String(v || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-    let listed: Set<string>;
-    try { listed = new Set<string>(JSON.parse(localStorage.getItem('maps_sailing_autolisted') || '[]')); } catch { listed = new Set<string>(); }
-    const have = new Set(sailings.map(sl => `${normV(sl.vesselName)}|${normY(sl.voyageNo)}`));
-    const fresh: Sailing[] = [];
-    for (const j of shipments as any[]) {
-      if (j.deleted_at || j.status === 'cancelled') continue;
-      const key = `${normV(j.vesselName)}|${normY(j.voyageNumber)}`;
-      if (!normV(j.vesselName) || !normY(j.voyageNumber) || have.has(key) || listed.has(key)) continue;
-      // H7: an import voyage loads at the overseas origin, never at the Indian discharge port (no Mundra to Mundra)
-      const legRoute = resolveJobRoute(j);
-      const legPolCode = legRoute.isImport ? (legRoute.originMissing ? '' : legRoute.polCode) : String(j.polCode || j.originPortCode || '').trim();
-      const legPolName = legRoute.isImport ? (legRoute.originMissing ? '' : legRoute.polName) : String(j.polName || j.originPortName || '').trim();
-      const legPodCode = legRoute.isImport ? legRoute.podCode : String(j.podCode || '').trim();
-      const legPodName = legRoute.isImport ? legRoute.podName : String(j.podName || '').trim();
-      if (isSameLegSailing({ polCode: legPolCode, polName: legPolName, podCode: legPodCode, podName: legPodName })) continue;
-      have.add(key);
-      listed.add(key);
-      fresh.push({
-        id: `sail-job-${normY(j.vesselName).slice(0, 12)}-${normY(j.voyageNumber)}`,
-        vesselName: String(j.vesselName).trim(),
-        voyageNo: String(j.voyageNumber).trim(),
-        carrierName: String(j.carrierName || '').trim(),
-        slotOperatorName: '',
-        polCode: legPolCode,
-        polName: legPolName,
-        podCode: legPodCode,
-        podName: legPodName,
-        etd: String(j.etd || '').trim(),
-        eta: String(j.eta || '').trim(),
-        docCutoff: String(j.docCutoff || '').trim(),
-        vgmCutoff: String(j.vgmCutoff || '').trim(),
-        cyCutoff: String(j.cyCutoff || '').trim(),
-        customsCutoff: '',
-        status: 'OPEN',
-        hblIds: [],
-      });
-    }
-    if (fresh.length === 0) return;
-    try { localStorage.setItem('maps_sailing_autolisted', JSON.stringify([...listed])); } catch {}
-    setSailings(prev => [...fresh, ...prev]);
-    addAuditLog('Listed job voyage(s) in Sailing Hub', 'Sailing Hub', fresh[0].id, `${fresh.length} voyage(s) from bookings / jobs added to the Sailing Hub.`);
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [shipments, sailings]);
+  // Fix 11 B12: a vessel / voyage typed on a job that the Sailing Hub does not list is SUGGESTED (worked out from the
+  // jobs, the same in every browser); "Add" saves it and links those jobs to it (sailingId, C4). A sailing that was
+  // deleted is not suggested again.
+  const suggestedSailingList = useMemo(
+    () => suggestedSailingsFromJobs(shipments as any[], sailings as any[], (deletedRecords.sailings || []) as any[]),
+    [shipments, sailings, deletedRecords],
+  );
+  const addSuggestedSailing = (key: string): boolean => {
+    const sug = suggestedSailingList.find(x => x.key === key);
+    if (!sug) return false;
+    const id = newRecordId('sail');
+    if (!addSailing({ ...sug.draft, id } as Sailing)) return false;
+    const ids = new Set(sug.jobIds);
+    setShipments(prev => prev.map(j => (ids.has(j.id) && !(j as any).sailingId ? { ...j, sailingId: id } as Shipment : j)));
+    return true;
+  };
 
-  const addSailing = (s: Sailing) => {
+  const addSailing = (s: Sailing): boolean => {
     // H7: a sailing never loads and discharges at the same port
     if (isSameLegSailing(s)) {
       showToast('error', 'Same Port of Loading and Discharge', samePortMessage(s.polName || s.polCode));
-      return;
+      return false;
     }
     const sailingCutoffErrors = validateCutoffsBeforeEtd(s.etd, { cyCutoff: s.cyCutoff, vgmCutoff: s.vgmCutoff, docCutoff: s.docCutoff });
     if (sailingCutoffErrors.length > 0) {
       showToast('error', 'Cutoff Cannot Exceed ETD (G1)', sailingCutoffErrors[0]);
-      return;
+      return false;
     }
-    setSailings(prev => [s, ...prev]);
-    addAuditLog('Created Sailing', 'Sailing Hub', s.id, `${s.vesselName} - ${s.voyageNo} (${s.polCode} -> ${s.podCode})`);
-    showToast('success', `Sailing Added (${s.vesselName})`, `Voyage ${s.voyageNo} registered in Sailing Hub.`);
+    // Fix 11 C4: one sailing per vessel + voyage (the same key every screen uses)
+    const key = sailingRecordKey(s);
+    if (key && (liveStateRef.current.sailings as Sailing[] || []).some(x => x.id !== s.id && sailingRecordKey(x) === key)) {
+      showToast('error', 'Sailing already listed', `${s.vesselName} ${s.voyageNo} is already in the Sailing Hub.`);
+      return false;
+    }
+    const rec = !s.id || /^sail-\d+$/.test(String(s.id)) ? { ...s, id: newRecordId('sail') } : s;
+    setSailings(prev => [rec, ...prev]);
+    addAuditLog('Created Sailing', 'Sailing Hub', rec.id, `${rec.vesselName} - ${rec.voyageNo} (${rec.polCode} -> ${rec.podCode})`);
+    showToast('success', `Sailing Added (${rec.vesselName})`, `Voyage ${rec.voyageNo} registered in Sailing Hub.`);
+    return true;
   };
 
   const updateSailing = (id: string, updates: Partial<Sailing>) => {
@@ -6018,7 +6143,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   useEffect(() => {
-    try { localStorage.setItem('maps_arrival_notices', JSON.stringify(arrivalNotices)); } catch {}
+    safeWriteJson('maps_arrival_notices', arrivalNotices);
   }, [arrivalNotices]);
 
   const addArrivalNotice = (an: ArrivalNoticeRecord) => {
@@ -6079,7 +6204,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateArrivalNoticeClauses = (clauses: string[]) => {
     setArrivalNoticeClauses(clauses);
-    try { localStorage.setItem('maps_an_clauses', JSON.stringify(clauses)); } catch {}
+    safeWriteJson('maps_an_clauses', clauses);
     showToast('success', 'Arrival Notice Clauses Saved', 'Legal notice paragraphs updated for all future notices.');
   };
 
@@ -6091,9 +6216,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   //   - the audit log is not part of this snapshot (it is in its own insert-only table).
   // ══════════════════════════════════════════════════════════════════════════
   const syncTrackerRef = useRef(new WorkspaceSyncTracker());
+  // Fix 11 B7: loads and saves run one at a time, in order (a pull can never undo a save)
+  const syncQueueRef = useRef(new SyncQueue());
   const [workspaceEpoch, setWorkspaceEpoch] = useState(0);
   const savingWorkspaceRef = useRef(false);
-  const saveAgainRef = useRef(false);
+  const saveWaitingRef = useRef(false);
+  // Fix 11 B4: a merged copy (this browser's work laid on the latest server copy) is saved right after it is on screen
+  const saveAfterApplyRef = useRef(false);
+  const prevListsRef = useRef<Record<string, any> | null>(null);
+  const currentUserNameRef = useRef(currentUser.name);
+  currentUserNameRef.current = currentUser.name;
+  // Fix 11 B8: what the header pill shows ("Saved", "Saving…", "Not saved: <reason> — Retry")
+  const [workspaceSaveState, setWorkspaceSaveState] = useState<SaveState>({ state: 'saved' });
+  const saveStateRef = useRef<SaveState>(workspaceSaveState);
+  saveStateRef.current = workspaceSaveState;
+  const saveAttemptRef = useRef(0);
+  const retryTimerRef = useRef<number | null>(null);
   const liveStateRef = useRef<Record<string, any>>({});
   liveStateRef.current = {
     shipments, hbls, mbls, invoices, vendorBills, salesQuotations, parties, managedContainers, vgmDeclarations,
@@ -6107,57 +6245,98 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     oldQuotes: quotations, waOptOuts, quoteLaneTemplates,
     // Fix 10 A12: Customer-login → party-id map; D1: exchange rates; D20: repositioning moves
     customerPartyLinks, exchangeRates, repositioningMoves, openingBalances,
+    // Fix 11 B1: Container Control invoices
+    containerControlInvoices,
   };
 
-  /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
-  const applyWorkspaceSnapshot = (snap: WorkspaceSnapshot, replaceEmpty: boolean) => {
-    const take = (v: any) => Array.isArray(v) && (replaceEmpty || v.length > 0);
-    if (take(snap.shipments)) setShipments(snap.shipments!);
-    if (take(snap.hbls)) setHbls(snap.hbls!);
-    if (take(snap.mbls)) setMbls(snap.mbls!);
-    if (take(snap.invoices)) setInvoices(backfillInvoicesList(snap.invoices!));
-    if (take(snap.vendorBills)) setVendorBills(snap.vendorBills!);
-    if (take(snap.salesQuotations)) setSalesQuotations(snap.salesQuotations!);
-    if (take(snap.parties)) setParties(snap.parties!);
-    if (take(snap.managedContainers)) setManagedContainers(snap.managedContainers!);
-    if (take(snap.vgmDeclarations)) setVgmDeclarations(snap.vgmDeclarations!);
-    if (take(snap.dgShipments)) setDgShipments(snap.dgShipments!);
-    if (take(snap.chaJobs)) setChaJobs(snap.chaJobs!);
-    if (take(snap.igmRecords)) setIgmRecords(snap.igmRecords!);
-    if (take(snap.shippingInstructions)) setShippingInstructions(snap.shippingInstructions!);
-    if (take(snap.deliveryOrders)) setDeliveryOrders(snap.deliveryOrders!);
-    if (take(snap.arrivalNotices)) setArrivalNotices(snap.arrivalNotices!);
-    if (Array.isArray(snap.approvalRequests)) setApprovalRequests(snap.approvalRequests);
-    if (take(snap.sailings)) setSailings(snap.sailings!);
-    if (take(snap.documents)) setDocuments(snap.documents!);
-    if (take(snap.chargeMaster)) setChargeMaster(snap.chargeMaster!);
-    if (take(snap.customPorts)) setCustomPorts(snap.customPorts!);
-    if (Array.isArray(snap.communications) && snap.communications.length > 0) setCommunications(snap.communications);
-    if (Array.isArray(snap.ddTariffs)) setDdTariffs(snap.ddTariffs.filter((t: any) => t && t.id && Array.isArray(t.slabs)));
-    if (Array.isArray(snap.customRoles)) setCustomRoles(snap.customRoles.filter((r: any) => r && isCustomRoleId(r.id)));
-    if (take(snap.truckingTrips)) setTruckingTrips(snap.truckingTrips!);
-    if (take(snap.branchOffices)) setBranchOffices(snap.branchOffices!);
-    if (take(snap.waTemplates)) setWaTemplates(snap.waTemplates!);
-    if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
-    if (take(snap.cargoManifests)) setCargoManifests(snap.cargoManifests!);
-    // Fix 10 A3: collections lifted into the snapshot
-    if (take(snap.consolidationBoxes)) setConsolidationBoxes(snap.consolidationBoxes!);
-    if (take(snap.agentTransactions)) setAgentTransactions(snap.agentTransactions!);
-    if (take(snap.egmFilings)) setEgmFilings(snap.egmFilings!);
-    if (take(snap.srrs)) setSrrs(snap.srrs!);
-    if (take(snap.carrierRates)) setCarrierRates(snap.carrierRates!);
-    if (take(snap.oldQuotes)) setQuotations(snap.oldQuotes!);
-    if (Array.isArray(snap.waOptOuts)) setWaOptOuts(snap.waOptOuts.map((x: any) => String(x)));
-    if (take(snap.quoteLaneTemplates)) setQuoteLaneTemplates(snap.quoteLaneTemplates!);
-    if (Array.isArray(snap.arrivalNoticeClauses) && snap.arrivalNoticeClauses.length > 0) {
-      setArrivalNoticeClauses(snap.arrivalNoticeClauses.map((x: any) => String(x)));
+  // The fingerprint of a baseline is worked out once per baseline (it is used by every save and pull).
+  const baselineIndexCacheRef = useRef(new WeakMap<object, BaselineIndex>());
+  const baselineIndexFor = (p: Record<string, any> | null | undefined): BaselineIndex | null => {
+    if (!p) return null;
+    const cache = baselineIndexCacheRef.current;
+    let idx = cache.get(p);
+    if (!idx) { idx = baselineIndexOf(p)!; cache.set(p, idx); }
+    return idx;
+  };
+  const strippedLoggedRef = useRef(new Set<string>());
+  /**
+   * The one payload this browser would save now: on-screen lists + deleted records (B5), with any new inline file
+   * (base64 longer than 1 KB) left out (B14). Every save, every pull check and every fingerprint uses this.
+   */
+  const currentWorkspacePayload = (): WorkspacePayload => {
+    const raw = buildWorkspacePayload(liveStateRef.current, deletedRecordsRef.current);
+    const res = stripNewInlineFiles(raw as any, baselineIndexFor(syncTrackerRef.current.lastKnownPayload));
+    const fresh = res.stripped.filter(x => !strippedLoggedRef.current.has(x));
+    if (fresh.length > 0) {
+      fresh.forEach(x => strippedLoggedRef.current.add(x));
+      console.warn('[workspace] inline files kept out of the company snapshot (files belong in company storage):', fresh.slice(0, 10));
     }
+    return res.payload as WorkspacePayload;
+  };
+
+  /**
+   * Put a saved company workspace on screen. Fix 11 B8: a list the server copy holds always replaces this browser's
+   * copy, an empty list included (work not saved yet was merged in before this is called). A list the server copy does
+   * not have at all is left as it is. B5: deleted records go to the deleted-records store, never on screen.
+   */
+  const applyWorkspaceSnapshot = (snap: WorkspaceSnapshot, replaceEmpty: boolean) => {
+    void replaceEmpty;
+    const applied: Record<string, any> = {};
+    const dead: Tombstones = {};
+    const L = <T,>(key: string, value: any, set: (next: T[]) => void, map?: (list: any[]) => T[]) => {
+      if (!Array.isArray(value)) return;
+      const parts = splitLive(value);
+      const next = (map ? map(parts.live) : parts.live) as T[];
+      if (parts.deleted.length > 0) dead[key] = parts.deleted;
+      applied[key] = next;
+      set(next);
+    };
+    L('shipments', snap.shipments, setShipments);
+    L('hbls', snap.hbls, setHbls);
+    L('mbls', snap.mbls, setMbls);
+    L('invoices', snap.invoices, setInvoices, l => backfillInvoicesList(l));
+    L('vendorBills', snap.vendorBills, setVendorBills);
+    L('salesQuotations', snap.salesQuotations, setSalesQuotations);
+    L('parties', snap.parties, setParties);
+    L('managedContainers', snap.managedContainers, setManagedContainers);
+    L('vgmDeclarations', snap.vgmDeclarations, setVgmDeclarations);
+    L('dgShipments', snap.dgShipments, setDgShipments);
+    L('chaJobs', snap.chaJobs, setChaJobs);
+    L('igmRecords', snap.igmRecords, setIgmRecords);
+    L('shippingInstructions', snap.shippingInstructions, setShippingInstructions);
+    L('deliveryOrders', snap.deliveryOrders, setDeliveryOrders);
+    L('arrivalNotices', snap.arrivalNotices, setArrivalNotices);
+    L('approvalRequests', snap.approvalRequests, setApprovalRequests);
+    L('sailings', snap.sailings, setSailings);
+    L('documents', snap.documents, setDocuments);
+    L('chargeMaster', snap.chargeMaster, setChargeMaster);
+    L('customPorts', snap.customPorts, setCustomPorts);
+    L('communications', snap.communications, setCommunications);
+    L('ddTariffs', snap.ddTariffs, setDdTariffs, l => l.filter((t: any) => t && t.id && Array.isArray(t.slabs)));
+    L('customRoles', snap.customRoles, setCustomRoles, l => l.filter((r: any) => r && isCustomRoleId(r.id)));
+    L('truckingTrips', snap.truckingTrips, setTruckingTrips);
+    L('branchOffices', snap.branchOffices, setBranchOffices);
+    L('waTemplates', snap.waTemplates, setWaTemplates);
+    L('cargoManifests', snap.cargoManifests, setCargoManifests);
+    // Fix 10 A3: collections lifted into the snapshot
+    L('consolidationBoxes', snap.consolidationBoxes, setConsolidationBoxes);
+    L('agentTransactions', snap.agentTransactions, setAgentTransactions);
+    L('egmFilings', snap.egmFilings, setEgmFilings);
+    L('srrs', snap.srrs, setSrrs);
+    L('carrierRates', snap.carrierRates, setCarrierRates);
+    L('oldQuotes', snap.oldQuotes, setQuotations);
+    L('waOptOuts', snap.waOptOuts, setWaOptOuts, l => l.map((x: any) => String(x)));
+    L('quoteLaneTemplates', snap.quoteLaneTemplates, setQuoteLaneTemplates);
+    L('arrivalNoticeClauses', snap.arrivalNoticeClauses, setArrivalNoticeClauses, l => l.map((x: any) => String(x)));
+    L('exchangeRates', snap.exchangeRates, setExchangeRates);
+    L('repositioningMoves', snap.repositioningMoves, setRepositioningMoves);
+    L('openingBalances', snap.openingBalances, setOpeningBalances);
+    // Fix 11 B1: Container Control invoices
+    L('containerControlInvoices', snap.containerControlInvoices, setContainerControlInvoices);
+    if (snap.waRules && typeof snap.waRules === 'object' && !Array.isArray(snap.waRules)) setWaRules(snap.waRules);
     if (snap.customerPartyLinks && typeof snap.customerPartyLinks === 'object' && !Array.isArray(snap.customerPartyLinks)) {
       setCustomerPartyLinks(snap.customerPartyLinks);
     }
-    if (take(snap.exchangeRates)) setExchangeRates(snap.exchangeRates!);
-    if (take(snap.repositioningMoves)) setRepositioningMoves(snap.repositioningMoves!);
-    if (take(snap.openingBalances)) setOpeningBalances(snap.openingBalances!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -6166,6 +6345,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           : merged;
       });
     }
+    // B5: the deleted records of every list the server copy holds come from that copy (a merged copy already carries
+    // this browser's own deletes); lists it does not hold keep this browser's deleted records.
+    const nextDead: Tombstones = { ...deletedRecordsRef.current };
+    for (const key of Object.keys(applied)) { if (dead[key]) nextDead[key] = dead[key]; else delete nextDead[key]; }
+    deletedRecordsRef.current = nextDead;
+    setDeletedRecords(nextDead);
+    // what is on screen now is the starting point for spotting a removed record (not a delete by this person)
+    prevListsRef.current = { ...(prevListsRef.current || liveStateRef.current), ...applied };
     // Fix 10 A2: the company firm profile comes from the snapshot and wins for every shared field. The local base64
     // image caches (logo/letterhead/signature/seal) are kept for zero-CORS PDF capture. When the snapshot carries no
     // profile yet, nothing overwrites what the browser already loaded from the user's metadata (so the first save by
@@ -6188,12 +6375,50 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  // Fix 11 B1: Container Control's Party Ledger is computed from real invoices, receipts and opening balances
+  const customerLedgers = useMemo<CustomerLedger[]>(
+    () => buildPartyLedgers(parties as any, invoices as any, getSystemDate(), openingBalances as any) as unknown as CustomerLedger[],
+    [parties, invoices, openingBalances],
+  );
+
+  /** A readable name for a record in a message ("Invoice MT/24-25/0003", "Party ACME"). */
+  const recordLabel = (key: string, rec: any): string => {
+    const r = rec || {};
+    const ref = r.invoiceNumber || r.hblNumber || r.mblNumber || r.jobNumber || r.shipmentNumber || r.quoteNumber || r.doNumber
+      || r.vgmNumber || r.siNumber || r.billNo || r.billNumber || r.name || r.partyName || r.containerNumber || r.title || r.id || '';
+    const what: Record<string, string> = {
+      shipments: 'Job', invoices: 'Invoice', hbls: 'HBL', mbls: 'MBL', parties: 'Party', vendorBills: 'Vendor bill',
+      salesQuotations: 'Quote', deliveryOrders: 'DO', vgmDeclarations: 'VGM', sailings: 'Sailing', documents: 'Document',
+    };
+    return `${what[key] || key} ${ref}`.trim();
+  };
+
+  // Fix 11 B8: the "not saved yet" note kept in the browser, so work is merged (not thrown away) after a reload
+  const pendingNoteKeyRef = useRef('');
+  const writePendingNote = () => {
+    const t = syncTrackerRef.current;
+    const tag = `${t.baseVersion ?? 'none'}`;
+    if (pendingNoteKeyRef.current === tag) return;
+    pendingNoteKeyRef.current = tag;
+    const idx = baselineIndexOf(t.lastKnownPayload, false);
+    safeWriteText(PENDING_SAVE_KEY, encodePendingNote({ owner: OWNER_AT_MOUNT, baseVersion: t.baseVersion, index: idx, at: new Date().toISOString() }));
+  };
+  const clearPendingNote = () => {
+    pendingNoteKeyRef.current = '';
+    try { localStorage.removeItem(PENDING_SAVE_KEY); } catch {}
+  };
+  const readPendingNote = () => {
+    try { return decodePendingNote(localStorage.getItem(PENDING_SAVE_KEY), OWNER_AT_MOUNT); } catch { return null; }
+  };
+
   const workspaceLoadingRef = useRef(false);
   // Fix 11 A7: the Customer login's own party (from the portal slice) and the portal error already shown
   const [portalPartyId, setPortalPartyId] = useState('');
   const portalErrorShownRef = useRef('');
   const customerBrowserClearedRef = useRef(false);
-  loadLatestWorkspaceRef.current = async (reason) => {
+  const loadAttemptRef = useRef(0);
+  /** Loads the latest company copy. Run it through the queue (loadLatestWorkspaceRef), except from inside a save. */
+  const loadWorkspaceNow = async (reason: 'load' | 'stale'): Promise<boolean> => {
     // Fix 10 D12 / Fix 11 A7: a Customer login may NOT read the company snapshot (RLS blocks tenant_workspace_state). It
     // loads only its own party's slice from the customer-portal Edge Function and never saves the snapshot. Every list
     // starts empty (never sample or staff data, never a copy left in this browser), then the slice is put on screen.
@@ -6226,6 +6451,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       syncTrackerRef.current.markLoaded(null, undefined, {});
       return true;
     }
+    const tracker = syncTrackerRef.current;
     workspaceLoadingRef.current = true;
     let res: Awaited<ReturnType<typeof loadWorkspaceState>>;
     try {
@@ -6234,7 +6460,27 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       workspaceLoadingRef.current = false;
     }
     if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return false;
-    if (res.status === 'error') return false; // cannot read: this page will not save (it does not know the latest version)
+    if (res.status === 'error') {
+      // cannot read: this page will not save (it does not know the latest version). Fix 11 B8: say so and try again.
+      const kind = classifySaveError(res.message, res.code);
+      if (!tracker.loaded) {
+        const wait = saveRetryDelayMs(loadAttemptRef.current++);
+        setWorkspaceSaveState({ state: 'unsaved', kind: kind === 'validation' ? 'network' : kind, reason: `couldn't load the company data (${saveProblemText(kind === 'validation' ? 'network' : kind, res.message)})`, retryAt: Date.now() + wait });
+        if (retryTimerRef.current) window.clearTimeout(retryTimerRef.current);
+        retryTimerRef.current = window.setTimeout(() => { loadLatestWorkspaceRef.current('load').catch(() => {}); }, wait);
+      }
+      return false;
+    }
+    loadAttemptRef.current = 0;
+    // Fix 11 B7: a result older than the copy this browser already has (or has just saved) is never applied
+    if (res.status === 'ok' && !isLoadResultCurrent(res.version, tracker.baseVersion) && tracker.loaded) return true;
+    // Nothing new on the server and nothing changed here: nothing to put on screen (the 45 s pull stays cheap)
+    if (reason === 'stale' && res.status === 'ok' && tracker.loaded && res.version === tracker.baseVersion
+        && tracker.changedSince(workspaceSignature(currentWorkspacePayload())).length === 0) {
+      return true;
+    }
+    // Fix 11 B8: work this browser could not save before it was closed (or went offline) is merged, never dropped
+    const pendingNote = reason === 'load' ? readPendingNote() : null;
     // Fix 10 A1: the save baseline (used by the drop guard) MUST be built from the SAME snapshot that reaches the screen.
     // The old code built it from the raw (unstripped) row, so hidden demo records (e.g. the 4 demo VGMs in Mapstesting)
     // sat in the baseline but never on screen. The guard then saw "list went from N to 0" and refused every save.
@@ -6243,23 +6489,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // the merged result back (otherwise the re-added records would never reach Supabase).
     let baselineSnap: WorkspaceSnapshot | null = null;
     let a4Conflicts: string[] = [];
+    let deletedHere: string[] = [];
     let a4ReAdded = 0;
+    let mergedChanged = false;
     if (res.status === 'ok') {
       // A new company never loads built-in demo records, even if some were saved into its row earlier
       let snap = OWNER_AT_MOUNT === DEMO_TENANT_KEY ? res.snapshot : stripDemoRecordsFromSnapshot(res.snapshot);
       baselineSnap = snap;
-      // Fix 10 A4: on a stale reload (a save collided, or the periodic pull ran), lay THIS browser's own changed
-      // records back on top of the latest server copy so a colleague's save AND this browser's un-saved records both
-      // survive. A plain 'load' (first mount) keeps the server copy as-is.
-      if (reason === 'stale' && syncTrackerRef.current.lastKnownPayload) {
-        const localPayload = buildWorkspacePayload(liveStateRef.current);
-        const overlay = overlayLocalChanges(syncTrackerRef.current.lastKnownPayload, snap as any, localPayload as any);
+      // Fix 10 A4 / Fix 11 B3: on a stale reload (a save collided, or the periodic pull ran), lay THIS browser's own
+      // changes back on top of the latest server copy so a colleague's save AND this browser's un-saved work both
+      // survive. On a first load, the same happens for work a pending note says was not saved yet (B8).
+      const overlayBase = reason === 'stale' ? syncTrackerRef.current.lastKnownPayload : (pendingNote ? (pendingNote.index as any) : null);
+      if (overlayBase) {
+        const localPayload = currentWorkspacePayload();
+        const overlay = reason === 'stale'
+          ? overlayLocalChanges(syncTrackerRef.current.lastKnownPayload, snap as any, localPayload as any)
+          : overlayLocalChanges(overlayBase, snap as any, localPayload as any);
         snap = overlay.merged as WorkspaceSnapshot;
         a4Conflicts = overlay.conflicts;
+        deletedHere = overlay.deletedByColleague;
         a4ReAdded = overlay.reAdded;
+        mergedChanged = overlay.changed;
       }
       appliedSnap = snap;
-      applyWorkspaceSnapshot(snap, reason === 'stale');
+      applyWorkspaceSnapshot(snap, true);
       // Audit rows that older versions kept inside the snapshot are copied once into the audit table (never lost).
       const legacy = (res.snapshot as any).auditLogs;
       if (Array.isArray(legacy) && legacy.length > 0) {
@@ -6277,10 +6530,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           }
         } catch {}
       }
+    } else if (pendingNote) {
+      // the company has no saved copy yet, and this browser holds work that was never saved: keep it and save it
+      mergedChanged = true;
     }
     const basePayload = res.status === 'ok' ? buildWorkspacePayload((baselineSnap ?? appliedSnap ?? res.snapshot) as any) : {};
-    syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null, undefined, basePayload);
+    if (mergedChanged) {
+      // Fix 11 B4: the server copy is the starting point, the person is still active, and the merged result is saved
+      // as soon as it is on screen (see the effect on workspaceEpoch).
+      syncTrackerRef.current.markMerged(res.status === 'ok' ? res.version : null, workspaceSignature(basePayload), basePayload);
+      saveAfterApplyRef.current = true;
+    } else {
+      syncTrackerRef.current.markLoaded(res.status === 'ok' ? res.version : null, undefined, basePayload);
+      if (pendingNote) clearPendingNote();
+    }
     setWorkspaceEpoch(e => e + 1); // after React has applied the data, the effect below takes it as the starting point
+    if (!mergedChanged && saveStateRef.current.state !== 'saved' && navigator.onLine !== false) setWorkspaceSaveState({ state: 'saved' });
     // Fix 10 A4: tell the person what the overlay did. New records are kept silently (they just appear); a record changed
     // on both sides is a real conflict they should re-check.
     if (a4ReAdded > 0 && a4Conflicts.length === 0) {
@@ -6289,8 +6554,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (a4Conflicts.length > 0) {
       showToast('warning', 'Please re-check your changes', `Your change to ${a4Conflicts.length} record(s) was kept over a colleague's edit — please check: ${a4Conflicts.slice(0, 5).join(', ')}.`);
     }
+    // Fix 11 B5: a record edited here but deleted by a colleague stays deleted
+    if (deletedHere.length > 0) {
+      const byKey = (ref: string) => {
+        const [key, id] = [ref.slice(0, ref.indexOf(':')), ref.slice(ref.indexOf(':') + 1)];
+        const rec = ((appliedSnap as any)?.[key] || []).find((r: any) => String(r?.id) === id);
+        return recordLabel(key, rec || { id });
+      };
+      const names = deletedHere.slice(0, 5).map(byKey);
+      showToast('warning', 'Deleted by a colleague', names.length === 1
+        ? `${names[0]} was deleted by a colleague; your change was not saved.`
+        : `${names.join(', ')} were deleted by a colleague; your changes to them were not saved.`);
+    }
     return true;
   };
+  loadLatestWorkspaceRef.current = (reason) => syncQueueRef.current.run(() => loadWorkspaceNow(reason));
 
   loadRosterRef.current = async () => {
     const owner = OWNER_AT_MOUNT;
@@ -6343,33 +6621,47 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return () => events.forEach(e => document.removeEventListener(e, note, true));
   }, []);
 
-  // After a load (or a refused save) the data on screen is the new starting point: nothing is saved for it.
+  // After a load (or a refused save) the data on screen is the new starting point: nothing is saved for it. Fix 11 B4:
+  // when the load laid this browser's own work on top of the server copy, that merged copy IS a change and is saved now.
   useEffect(() => {
     if (workspaceEpoch === 0) return;
-    syncTrackerRef.current.adopt(workspaceSignature(buildWorkspacePayload(liveStateRef.current)));
+    const tracker = syncTrackerRef.current;
+    if (tracker.needsAdopt) tracker.adopt(workspaceSignature(currentWorkspacePayload()));
+    if (saveAfterApplyRef.current) {
+      saveAfterApplyRef.current = false;
+      runWorkspaceSave().catch(() => {});
+    }
   }, [workspaceEpoch]);
 
-  const runWorkspaceSave = async () => {
-    // Fix 10 D12 / Fix 11 A8: a Customer login never writes the company snapshot (it reads its own slice and sends
-    // uploads / shipping instructions through the customer-portal Edge Function).
+  const clearRetryTimer = () => {
+    if (retryTimerRef.current) { window.clearTimeout(retryTimerRef.current); retryTimerRef.current = null; }
+  };
+
+  /** One save of the company workspace. Runs inside the queue (never at the same time as a load or another save). */
+  const saveWorkspaceNow = async () => {
     if (isCustomerLogin(currentUserRoleRef.current)) return;
-    if (savingWorkspaceRef.current) { saveAgainRef.current = true; return; }
     savingWorkspaceRef.current = true;
     try {
       if (isWorkspaceReloading() || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
       const tracker = syncTrackerRef.current;
-      const payload = buildWorkspacePayload(liveStateRef.current);
+      const payload = currentWorkspacePayload();
       const sig = workspaceSignature(payload);
       if (!tracker.loaded) {
         // The first read is still on its way, or nobody has touched the page yet: nothing to do.
         if (workspaceLoadingRef.current || !tracker.userActive) return;
-        // Never saved blind: the latest copy (and its version) must be known first. If it can be read now, it is newer
-        // than what this page showed, so the change is not written; the person is told and re-saves on the latest data.
-        const ok = await loadLatestWorkspaceRef.current('stale');
-        if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
+        // Never saved blind: the latest copy (and its version) must be known first. Fix 11 B8: the work is merged on
+        // top of it (pending note) and saved, instead of being dropped.
+        writePendingNote();
+        await loadWorkspaceNow('load');
         return;
       }
-      if (tracker.decide(sig) !== 'save') return;
+      if (tracker.decide(sig) !== 'save') {
+        if (saveStateRef.current.state !== 'unsaved' || saveStateRef.current.kind === 'stale') {
+          clearPendingNote();
+          setWorkspaceSaveState({ state: 'saved' });
+        }
+        return;
+      }
       // Round 11c fix 2 (Part 1.3): refuse a save that would empty a non-empty list, unless the person deleted each
       // item in this session, or explicit paths flagged this save as an intentional wipe (Wipe Sample Demo Data).
       if (!tracker.allowNextDrop) {
@@ -6398,55 +6690,96 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             flushPendingAudit().catch(() => {});
           } catch {}
           showToast('error', DROPPED_LIST_SAVE_TITLE, droppedListSaveMessage(dropped));
-          const ok = await loadLatestWorkspaceRef.current('stale');
-          if (!ok) return;
+          setWorkspaceSaveState({ state: 'unsaved', kind: 'validation', reason: droppedListSaveMessage(dropped) });
+          await loadWorkspaceNow('stale');
           return;
         }
+      }
+      writePendingNote();
+      setWorkspaceSaveState({ state: 'saving' });
+      if (typeof navigator !== 'undefined' && navigator.onLine === false) {
+        setWorkspaceSaveState({ state: 'unsaved', kind: 'offline', reason: saveProblemText('offline') });
+        return; // the 'online' event saves it
       }
       const res = await saveWorkspaceStateChecked(OWNER_AT_MOUNT, payload as WorkspaceSnapshot, tracker.baseVersion);
       if (res.ok) {
         tracker.markSaved(res.version, sig, payload as any);
+        saveAttemptRef.current = 0;
+        clearRetryTimer();
+        clearPendingNote();
+        // more changes may have arrived while the save was on its way: the save timer picks them up
+        setWorkspaceSaveState({ state: 'saved' });
       } else if (res.reason === 'stale') {
-        // Round 11c fix 2 (Part 1.4): a refused save is logged as "refused", not as a successful save.
-        try {
-          const refusedEvent: AuditEventRow = {
-            tenant_id: OWNER_AT_MOUNT,
-            event_id: newAuditEventId(),
-            occurred_at: new Date().toISOString(),
-            ts_label: formatSystemTimestamp(new Date().toISOString()),
-            user_name: currentUser?.name || 'System',
-            user_id: currentUser?.id || null,
-            user_role: currentUser?.role || null,
-            action: 'Save refused: older copy',
-            module: 'Data Safety',
-            entity_id: null,
-            details: 'Save refused by server because this copy was based on an older version. Latest data reloaded.',
-            old_value: null,
-            new_value: null,
-            source: 'guard',
-          };
-          auditPendingRef.current = enqueueAuditRows(auditPendingRef.current, [refusedEvent]);
-          savePendingAudit();
-          setAuditLogs(prev => mergeAuditRows(prev, [auditRowToItem(refusedEvent, iso => formatSystemTimestamp(iso))]));
-          flushPendingAudit().catch(() => {});
-        } catch {}
-        const ok = await loadLatestWorkspaceRef.current('stale');
-        if (ok) showToast('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE);
+        // Fix 11 B3/B4: two people saving at the same moment is normal, not a refusal: no "Save refused" row is
+        // written (the round 11c audit row is gone).
+        // Fix 11 B3/B4: the latest copy is loaded, this browser's work laid on top, and that merged copy saved again
+        // (no "please save again": nothing typed is lost).
+        await loadWorkspaceNow('stale');
+      } else {
+        // Fix 11 B8: never silent. A network problem is retried (2 s, 5 s, 15 s, 30 s, then every 60 s); a refusal of
+        // the data itself (e.g. the invoice-number rule) is shown and not retried; the data stays on screen.
+        const kind = classifySaveError(res.message, res.code);
+        const reason = saveProblemText(kind, res.message);
+        if (kind === 'network') {
+          const wait = saveRetryDelayMs(saveAttemptRef.current++);
+          setWorkspaceSaveState({ state: 'unsaved', kind, reason, retryAt: Date.now() + wait });
+          clearRetryTimer();
+          retryTimerRef.current = window.setTimeout(() => { retryTimerRef.current = null; runWorkspaceSave().catch(() => {}); }, wait);
+        } else {
+          setWorkspaceSaveState({ state: 'unsaved', kind, reason });
+          if (saveAttemptRef.current === 0) showToast('error', 'Not saved', reason);
+          saveAttemptRef.current += 1;
+        }
       }
     } finally {
       savingWorkspaceRef.current = false;
-      if (saveAgainRef.current) {
-        saveAgainRef.current = false;
-        window.setTimeout(() => { runWorkspaceSave().catch(() => {}); }, 250);
-      }
     }
+  };
+
+  /** Ask for a save. One waiting save is enough: it reads the latest state when its turn comes. */
+  const runWorkspaceSave = (): Promise<void> => {
+    if (isCustomerLogin(currentUserRoleRef.current)) return Promise.resolve();
+    if (saveWaitingRef.current) return Promise.resolve();
+    saveWaitingRef.current = true;
+    return syncQueueRef.current.run(async () => {
+      saveWaitingRef.current = false;
+      await saveWorkspaceNow();
+    });
+  };
+  runWorkspaceSaveRef.current = runWorkspaceSave;
+
+  /** The header's "Retry" (and the browser coming back online): save now, or load first if the load had failed. */
+  const retryWorkspaceSave = () => {
+    clearRetryTimer();
+    saveAttemptRef.current = 0;
+    if (!syncTrackerRef.current.loaded) { loadLatestWorkspaceRef.current('load').catch(() => {}); return; }
+    runWorkspaceSave().catch(() => {});
   };
 
   // Debounced save of the company workspace (`tenant_workspace_state`), guarded as described above.
   useEffect(() => {
+    // Fix 11 B5: a record that left an on-screen list (through any delete path, a screen's own list setter included)
+    // is kept as a deleted record (deletedAt / deletedBy) and saved, never removed for good.
+    const cur = liveStateRef.current;
+    const prev = prevListsRef.current;
+    prevListsRef.current = { ...cur };
+    if (prev && syncTrackerRef.current.loaded && !isCustomerLogin(currentUserRoleRef.current)) {
+      const cap = captureRemovedRecords(prev, cur, deletedRecordsRef.current, currentUserNameRef.current || 'Unknown user', new Date().toISOString());
+      if (cap.added > 0) {
+        deletedRecordsRef.current = cap.tombstones;
+        setDeletedRecords(cap.tombstones);
+      }
+    }
     if (!isAuthenticated || !isSupabaseConfigured || !supabase) return;
     const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
     if (isDemo || isWorkspaceReloading()) return;
+    // Fix 11 B8: something the person changed is waiting to be saved: say "Saving…" and note it in the browser
+    const tracker = syncTrackerRef.current;
+    if (tracker.loaded && tracker.userActive && !isCustomerLogin(currentUserRoleRef.current)
+        && tracker.changedSince(workspaceSignature(currentWorkspacePayload())).length > 0) {
+      writePendingNote();
+      if (saveStateRef.current.state === 'saved') setWorkspaceSaveState({ state: 'saving' });
+    }
     const timer = window.setTimeout(() => {
       runWorkspaceSave().catch(() => {});
     }, 1500);
@@ -6497,6 +6830,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     exchangeRates,
     repositioningMoves,
     openingBalances,
+    containerControlInvoices,
+    deletedRecords,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6504,17 +6839,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   // colleague's changes appear without a reload. "Idle" = nothing un-saved in this browser (no form mid-edit); the
   // pull is skipped otherwise and the normal save (with its stale-merge) carries this browser's work. The pull routes
   // through loadLatestWorkspaceRef('stale'), which overlays any local records, so it can never lose work.
+  // Fix 11 B7: the pull never runs in a hidden tab (no download every 45 s for nobody); it runs at once when the tab
+  // becomes visible again and when the browser comes back online. Every pull also refreshes the Users list (B2).
   useEffect(() => {
     if (!isAuthenticated || !isSupabaseConfigured) return;
     const isDemo = typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true';
     let last = 0;
     const pullWorkspaceIfIdle = () => {
       if (isDemo || isWorkspaceReloading()) return;
-      if (savingWorkspaceRef.current || workspaceLoadingRef.current) return;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (savingWorkspaceRef.current || workspaceLoadingRef.current || syncQueueRef.current.busy) return;
       const tracker = syncTrackerRef.current;
       if (!tracker.loaded || getStoredWorkspaceOwner() !== OWNER_AT_MOUNT) return;
+      if (!isCustomerLogin(currentUserRoleRef.current)) loadRosterRef.current().catch(() => {});
       // only when the page is quiescent — no un-saved local edits (R: never interrupt an open form)
-      const sig = workspaceSignature(buildWorkspacePayload(liveStateRef.current));
+      const sig = workspaceSignature(currentWorkspacePayload());
       if (tracker.changedSince(sig).length > 0) return;
       loadLatestWorkspaceRef.current('stale').catch(() => {});
     };
@@ -6524,15 +6863,75 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       loadAuditLogRef.current().catch(() => {});
       pullWorkspaceIfIdle();
     };
+    const onVisible = () => {
+      if (document.visibilityState !== 'visible') return;
+      last = Date.now();
+      loadAuditLogRef.current().catch(() => {});
+      pullWorkspaceIfIdle();
+    };
+    const onOnline = () => {
+      retryWorkspaceSave();
+      pullWorkspaceIfIdle();
+    };
+    const onOffline = () => {
+      if (saveStateRef.current.state !== 'saved') setWorkspaceSaveState({ state: 'unsaved', kind: 'offline', reason: saveProblemText('offline') });
+    };
     window.addEventListener('focus', onFocus);
-    document.addEventListener('visibilitychange', onFocus);
+    document.addEventListener('visibilitychange', onVisible);
+    window.addEventListener('online', onOnline);
+    window.addEventListener('offline', onOffline);
     const interval = window.setInterval(pullWorkspaceIfIdle, 45_000);
     return () => {
       window.removeEventListener('focus', onFocus);
-      document.removeEventListener('visibilitychange', onFocus);
+      document.removeEventListener('visibilitychange', onVisible);
+      window.removeEventListener('online', onOnline);
+      window.removeEventListener('offline', onOffline);
       window.clearInterval(interval);
     };
   }, [isAuthenticated]);
+
+  // Fix 11 B8: closing or reloading the tab while something is not saved yet asks first
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (leavingRef.current || saveStateRef.current.state === 'saved' || isCustomerLogin(currentUserRoleRef.current)) return;
+      e.preventDefault();
+      e.returnValue = '';
+      return '';
+    };
+    window.addEventListener('beforeunload', onBeforeUnload);
+    return () => window.removeEventListener('beforeunload', onBeforeUnload);
+  }, []);
+
+  // Fix 11 B13: a full browser store is reported once (the company data itself is safe on the server)
+  useEffect(() => {
+    let shown = false;
+    return onBrowserStorageFull(() => {
+      if (shown) return;
+      shown = true;
+      showToast('warning', 'Browser storage full', BROWSER_STORAGE_FULL_MESSAGE);
+    });
+  }, []);
+  /**
+   * Fix 11 B5: an edit is saved only to a record that is still live. When a colleague deleted it (the delete reached
+   * this browser through a pull), the person is told and nothing is changed. Old records whose id is their document
+   * number are found by either.
+   */
+  const liveRecordOrRefuse = (key: string, id: string): boolean => {
+    const want = String(id ?? '');
+    const hit = (r: any) => r && (String(r.id) === want || [r.invoiceNumber, r.hblNumber, r.mblNumber, r.srrNumber, r.quoteNumber, r.doNumber]
+      .some(v => v != null && String(v) === want));
+    const list = key === 'oldQuotes' ? quotations : liveStateRef.current[key];
+    if (Array.isArray(list) && list.some(hit)) return true;
+    // not on screen yet (made a moment ago in the same action) is not a delete: only a deleted record is refused
+    if (!(deletedRecordsRef.current[key] || []).some(hit)) return true;
+    showToast('error', 'Deleted by a colleague', DELETED_BY_COLLEAGUE_MESSAGE);
+    return false;
+  };
+  const guardLive = (key: string, fn: (...args: any[]) => any): any => (id: string, ...rest: any[]) => {
+    if (!liveRecordOrRefuse(key, id)) return false;
+    const r = fn(id, ...rest);
+    return r === undefined ? true : r;
+  };
 
   return (
     <AppContext.Provider
@@ -6569,7 +6968,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         removeCustomPort,
         chargeMaster,
         addChargeMasterItem,
-        updateChargeMasterItem,
+        updateChargeMasterItem: guardLive('chargeMaster', updateChargeMasterItem),
         deleteChargeMasterItem,
         wipeDemoSeedData,
         companySeal,
@@ -6591,14 +6990,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         setViewParam,
         shipments,
         refreshRoster: () => loadRosterRef.current(),
+        workspaceSaveState,
+        retryWorkspaceSave,
         retryUserSetup,
         addShipment,
-        updateShipment,
+        updateShipment: guardLive('shipments', updateShipment),
         deleteShipment,
         togglePinShipment,
         hbls,
         addHBL,
-        updateHBL,
+        updateHBL: guardLive('hbls', updateHBL),
         amendHBL,
         cancelHBL,
         ddInvoiceDraft,
@@ -6607,20 +7008,21 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         closeDdInvoice,
         mbls,
         addMBL,
-        updateMBL,
+        updateMBL: guardLive('mbls', updateMBL),
         editMBL,
         cancelMBL,
         deleteMBL,
         invoices,
         addInvoice,
-        updateInvoice,
+        issueDraftInvoice,
+        updateInvoice: guardLive('invoices', updateInvoice),
         recordPayment,
         reversePayment,
         cancelInvoice,
         createCreditNote,
         parties,
         addParty,
-        updateParty,
+        updateParty: guardLive('parties', updateParty),
         mergeParties,
         getLinkedShipmentsForParty,
         softDeleteParty,
@@ -6629,7 +7031,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         addCarrierRate,
         quotations,
         addQuotation,
-        updateQuoteStatus,
+        updateQuoteStatus: guardLive('oldQuotes', updateQuoteStatus),
         agentTransactions,
         addAgentTransaction,
         reconcileTransaction,
@@ -6653,7 +7055,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         documents,
         addDocument,
         removeDocument,
-        updateDocument,
+        updateDocument: guardLive('documents', updateDocument),
         communications,
         sendMessage,
         auditLogs,
@@ -6667,7 +7069,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         quoteToBookingDraft,
         setQuoteToBookingDraft,
         openBookingFromQuote,
-        createInvoiceFromShipment,
         issueHbl,
         reportVesselDelay,
         automationHistory,
@@ -6682,35 +7083,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         customerLedgers,
         deliveryOrders,
         addDeliveryOrder,
-        updateDeliveryOrder,
+        updateDeliveryOrder: guardLive('deliveryOrders', updateDeliveryOrder),
         requestDoGateOverride,
         srrs,
         addSrr,
-        updateSrr,
-        exportManifests,
-        addExportManifest,
+        updateSrr: guardLive('srrs', updateSrr),
         density,
         toggleDensity,
         egmFilings,
         setEgmFilings,
         addEgmFiling,
-        updateEgmFiling,
+        updateEgmFiling: guardLive('egmFilings', updateEgmFiling),
         fileEgmWithIem,
         igmRecords,
         addIgmRecord,
-        updateIgmConsignment,
+        updateIgmConsignment: guardLive('igmRecords', updateIgmConsignment),
         setIgmFile,
         sendIgmArrivalNotices,
         shippingInstructions,
         addShippingInstruction,
-        updateShippingInstruction,
+        updateShippingInstruction: guardLive('shippingInstructions', updateShippingInstruction),
         convertSiToHblDraft,
         salesQuotations,
         addSalesQuotation,
-        updateSalesQuotation,
+        updateSalesQuotation: guardLive('salesQuotations', updateSalesQuotation),
         chaJobs,
         addChaJob,
-        updateChaJob,
+        updateChaJob: guardLive('chaJobs', updateChaJob),
         truckingTrips,
         branchOffices,
         waTemplates,
@@ -6724,53 +7123,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updateBranchOffice,
         setBranchOfficeActive,
         addTruckingTrip,
-        updateTruckingTrip,
+        updateTruckingTrip: guardLive('truckingTrips', updateTruckingTrip),
         advanceTruckingTrip,
         setTripPod,
         dgShipments,
         addDgShipment,
-        updateDgShipment,
+        updateDgShipment: guardLive('dgShipments', updateDgShipment),
         approvalRequests,
         createApprovalRequest,
         decideApprovalRequest,
         approvalRules,
-        lcRecords,
-        addLcRecord,
-        marinePolicies,
-        addMarinePolicy,
-        advanceFilings,
-        addAdvanceFiling,
-        blTemplates,
-        addBlTemplate,
-        repositioningJobs,
-        addRepositioningJob,
-        eirRecords,
-        addEirRecord,
         rollShipment,
         vgmDeclarations,
         addVgmDeclaration,
-        updateVgmDeclaration,
+        updateVgmDeclaration: guardLive('vgmDeclarations', updateVgmDeclaration),
         deleteVgmDeclaration,
         vendorBills,
         addVendorBill,
-        updateVendorBill,
+        updateVendorBill: guardLive('vendorBills', updateVendorBill),
         recordVendorPayment,
         deleteVendorBill,
         numberingConfig,
         updateNumberingConfig,
-        allocateNextDocNumber,
-        allocateSeriesNumber,
+        requestDocNumber,
+        previewDocNumber,
         ensureNumberingPrefix,
         getCompanyPrefix,
-        peekNextDocNumber,
+        suggestedIgmJobs: suggestedIgmJobList as Shipment[],
+        addSuggestedIgmLine,
+        suggestedSailings: suggestedSailingList,
+        addSuggestedSailing,
         sailings,
         selectedSailingId,
         setSelectedSailingId,
         addSailing,
-        updateSailing,
+        updateSailing: guardLive('sailings', updateSailing),
         arrivalNotices,
         addArrivalNotice,
-        updateArrivalNotice,
+        updateArrivalNotice: guardLive('arrivalNotices', updateArrivalNotice),
         dispatchArrivalNotice,
         arrivalNoticeClauses,
         updateArrivalNoticeClauses

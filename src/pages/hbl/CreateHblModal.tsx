@@ -48,7 +48,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     currentUser,
     firmDetails,
     numberingConfig,
-    allocateNextDocNumber,
+    previewDocNumber,
     ensureNumberingPrefix,
     addAuditLog,
     setActivePrintDoc,
@@ -103,18 +103,12 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const hasHblPrefix = Boolean((numberingConfig.hblPrefix || '').trim());
   // Round 11c fix 2 (Part 2.3): the HBL number is built only after a POD is chosen (the industry format needs it).
   // A blank POD leaves the number empty; it fills in once the POD is set.
+  // Fix 11 B6: a hint only (the next number if nobody else issues first); the server gives the real number on save
   const [hblNumber, setHblNumber] = useState(() => {
     if (!hasHblPrefix) return '';
     const effectivePod = shipment?.fpodCode || shipment?.podCode || '';
     if (!effectivePod) return '';
-    return generateIndustryHblNumber({
-      prefix: numberingConfig.hblPrefix,
-      polCode: shipment?.polCode || '',
-      fpodCode: effectivePod,
-      serial: numberingConfig.hblNextSeq,
-      serialWidth: numberingConfig.hblSerialWidth,
-      mode: numberingConfig.hblFormatMode
-    });
+    return previewDocNumber('HBL', null, { polCode: shipment?.polCode || '', fpodCode: effectivePod });
   });
 
   // Step 2: Multi-Container Array (B-1)
@@ -263,14 +257,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
         if (!hasHblPrefix) return '';
         const effectivePod = selected.fpodCode || selected.podCode || '';
         if (!effectivePod) return '';
-        return generateIndustryHblNumber({
-          prefix: numberingConfig.hblPrefix,
-          polCode: selected.polCode || '',
-          fpodCode: effectivePod,
-          serial: numberingConfig.hblNextSeq,
-          serialWidth: numberingConfig.hblSerialWidth,
-          mode: numberingConfig.hblFormatMode
-        });
+        return previewDocNumber('HBL', null, { polCode: selected.polCode || '', fpodCode: effectivePod });
       })());
 
       if (selected.containers && selected.containers.length > 0) {
@@ -396,7 +383,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     if (jump.problem) showToast('error', 'Complete this step first', jump.problem);
   };
 
-  const handleIssue = (shouldPrint = false, asDraft = false) => {
+  const handleIssue = async (shouldPrint = false, asDraft = false) => {
     if (!asDraft && !perm.can('hbl.issueFinal')) { showToast('error', 'Not allowed for your role', `Issue HBL final: ${perm.why('hbl.issueFinal')}.`); return; }
     if (creationMode === 'shipment' && !shipment) {
       showToast('error', 'Select the Booking', 'Choose the parent booking this HBL belongs to, or switch to a direct HBL.');
@@ -480,18 +467,10 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       showToast('warning', 'No MBL Linked Yet', 'This HBL is issued without a parent MBL. Link the MBL when the carrier gives it.');
     }
 
-    // Consume sequence number from configurable numbering engine
-    const finalHblNo = hblNumber.trim() || allocateNextDocNumber('HBL', { polCode, fpodCode });
-    if (hblNumber === generateIndustryHblNumber({
-      prefix: numberingConfig.hblPrefix,
-      polCode,
-      fpodCode,
-      serial: numberingConfig.hblNextSeq,
-      serialWidth: numberingConfig.hblSerialWidth,
-      mode: numberingConfig.hblFormatMode
-    })) {
-      allocateNextDocNumber('HBL', { polCode, fpodCode });
-    }
+    // Fix 11 B6: the number shown is only a hint: when it was not changed by hand the server gives the number when
+    // the HBL is saved (after every check passed). A number typed by hand is kept and checked for re-use.
+    const hintNo = previewDocNumber('HBL', null, { polCode, fpodCode });
+    const typedHblNo = hblNumber.trim() && hblNumber.trim() !== hintNo ? hblNumber.trim() : '';
 
     const hsList = hsCodesInput.split(',').map(s => s.trim()).filter(Boolean);
     const carrierUpper = (firmDetails?.legalName || firmDetails?.tradeName || '').toUpperCase();
@@ -500,8 +479,8 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       : undefined;
 
     const newHbl: HBL = {
-      id: finalHblNo,
-      hblNumber: finalHblNo,
+      id: '',
+      hblNumber: typedHblNo,
       shipmentId: creationMode === 'shipment' ? (shipment?.id || 'SHIP-DIRECT') : `DIRECT-${Date.now().toString().slice(-6)}`,
       mblNumber: parentMblNumber,
       shipperName: shipperName.toUpperCase(),
@@ -575,7 +554,9 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
       signatoryName: asDraft ? '' : currentUser.name
     };
 
-    addHBL(newHbl);
+    const saved = await addHBL(newHbl, { polCode, fpodCode, silent: true });
+    if (!saved) return;
+    const finalHblNo = saved.hblNumber;
     if (shipment) {
       const diffs: string[] = [];
       if (shipperName.toUpperCase() !== shipment.shipperName.toUpperCase()) diffs.push(`shipper: ${shipment.shipperName} -> ${shipperName}`);
@@ -587,7 +568,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     onClose();
 
     if (shouldPrint) {
-      setActivePrintDoc({ type: 'HBL', data: newHbl });
+      setActivePrintDoc({ type: 'HBL', data: saved });
     }
   };
   const grossWeightKgChange = (a: number, b: number) => Math.abs(a - (b || 0)) > 1;

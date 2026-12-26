@@ -11,7 +11,7 @@ import { doMblNumber, buildDoPrintView, containerSummary } from '../../lib/doFor
 import { demoSample } from '../../lib/tenantWorkspace';
 import { findIgmForNotice } from '../../lib/arrivalNoticeRules';
 import { isImportJob } from '../../lib/importRoute';
-import { dgdNumberFor, nextDgdNumber } from '../../lib/dgdNumber';
+import { dgdNumberFor } from '../../lib/dgdNumber';
 import { DgdPrint } from './prints/DgdPrint';
 import { buildBlankDgdModel, buildDgdPrintModel } from '../../lib/dgdModel';
 import { buildDgdFormatPdfDoc } from '../../lib/dgdPdf';

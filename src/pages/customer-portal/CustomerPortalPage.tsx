@@ -25,7 +25,7 @@ import { isCustomerLogin } from '../../utils/rbac';
 import { submitPortalDocument, submitPortalShippingInstruction } from '../../services/customerPortalService';
 
 export const CustomerPortalPage: React.FC = () => {
-  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, allocateSeriesNumber, customerPartyLinks, portalPartyId, refreshWorkspace } = useApp();
+  const { shipments, hbls, invoices, documents, addDocument, addShippingInstruction, shippingInstructions, parties, currentUser, firmDetails, showToast, setActivePrintDoc, setActiveView, setViewParam, customerPartyLinks, portalPartyId, refreshWorkspace } = useApp();
 
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
@@ -191,22 +191,21 @@ export const CustomerPortalPage: React.FC = () => {
       showToast('success', 'Shipping Instruction Submitted', `${res.record?.siNumber || 'Your SI'} sent to the operations desk.`);
       return;
     }
-    // Fix 9 (B4): the SI number comes from the company series (staff preview of the portal)
-    const portalSiNo = allocateSeriesNumber('SI');
-    if (!portalSiNo) { showToast('error', 'Not sent', 'The company has not set its document prefix yet. Please contact the company.'); return; }
+    // Fix 11 B6: the SI number comes from the server (staff preview of the portal)
     const si: ShippingInstruction = {
       id: crypto.randomUUID(),
-      siNumber: portalSiNo,
+      siNumber: '',
       channel: 'Portal',
       ...siBody,
       receivedAt: new Date().toISOString(),
       status: report.overallConfidence >= 50 ? 'Parsed' : 'New',
     };
-    addShippingInstruction(si);
+    const saved = await addShippingInstruction(si);
+    if (!saved) return;
     setSiText('');
     setSiContact('');
     setShowSiForm(false);
-    showToast('success', 'Shipping Instruction Submitted', `${si.siNumber} sent to the operations desk.`);
+    showToast('success', 'Shipping Instruction Submitted', `${saved.siNumber} sent to the operations desk.`);
   };
 
   return (

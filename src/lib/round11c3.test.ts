@@ -274,10 +274,11 @@ test('P6: IGM / EGM / VGM numbers use the company\'s saved prefix', async () => 
 test('P9: the DG declaration prints a document number, never "dg-<timestamp>"', async () => {
   const d = await import('./dgdNumber.ts');
   const all = [{ id: 'dg-1797331963267' }, { id: 'dg-1797331999999' }];
-  assert.equal(d.dgdNumberFor(all[0], all, 'MT', '26-27'), 'MT/DGD/26-27/0001');
-  assert.equal(d.dgdNumberFor(all[1], all, 'MT', '26-27'), 'MT/DGD/26-27/0002');
+  // Fix 11 B6: a number made from the record's place in the list changed after a delete, so it is no longer printed;
+  // the number given by the server and saved on the declaration is printed, an old unnumbered one says so.
+  assert.equal(d.dgdNumberFor(all[0], all, 'MT', '26-27'), 'Not numbered');
   assert.equal(d.dgdNumberFor({ id: 'x', declarationNumber: 'MT/DGD/26-27/0009' }, all, 'MT', '26-27'), 'MT/DGD/26-27/0009');
-  assert.equal(d.nextDgdNumber(all, 'MT', '26-27'), 'MT/DGD/26-27/0003');
+  assert.ok(!('nextDgdNumber' in d), 'no browser DGD counter');
   assert.ok(!/dg-\d+/.test(d.dgdNumberFor(all[0], all, '', '26-27')));
   assert.match(read('../components/common/PrintModal.tsx'), /dgdNumberFor\(data/);
 });

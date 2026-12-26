@@ -559,7 +559,6 @@ export const CommunicationHubPage: React.FC = () => {
                   if (!val) return;
                   setOptOutNumbers(prev => {
                     const next = prev.includes(val) ? prev : [...prev, val];
-                    try { localStorage.setItem('maps_wa_optouts', JSON.stringify(next)); } catch {}
                     return next;
                   });
                   setNewOptOutInput('');
@@ -579,7 +578,6 @@ export const CommunicationHubPage: React.FC = () => {
                     onClick={() => {
                       setOptOutNumbers(prev => {
                         const next = prev.filter(n => n !== num);
-                        try { localStorage.setItem('maps_wa_optouts', JSON.stringify(next)); } catch {}
                         return next;
                       });
                     }}

@@ -29,6 +29,8 @@ export interface EgmFilingModuleProps {
   onToast?: (type: 'success' | 'error' | 'warning' | 'info', title: string, desc?: string) => void;
   onDownloadPackage?: () => void;
   onFilingsChange?: (filings: EgmFiling[]) => void;
+  /** Fix 11 B6: gets the EGM number from the server */
+  requestNumber?: (docDateIso: string) => Promise<{ ok: true; number: string } | { ok: false; error: string; offline?: boolean }>;
   onPrintEgm?: (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => void;
   /** The company's own HBLs / jobs / VGMs. Manifest lines are built from these, never typed in. */
   lineSource?: EgmLineSource;
@@ -45,6 +47,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
   onToast,
   onDownloadPackage,
   onFilingsChange,
+  requestNumber,
   onPrintEgm,
   lineSource,
   focusVoyage,
@@ -83,7 +86,8 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
     sailings,
     currentUser,
     onToast,
-    onFilingsChange
+    onFilingsChange,
+    requestNumber
   });
 
   // G6: open on the voyage the person came from: its filing when there is one, else the list narrowed to that vessel
@@ -284,8 +288,8 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
         lineSource={lineSource}
         sailings={sailings}
         onClose={() => setShowNewManifestModal(false)}
-        onSubmit={payload => {
-          const created = addNewManifest(payload);
+        onSubmit={async payload => {
+          const created = await addNewManifest(payload);
           if (!created) return; // refused (e.g. future sailed date): keep the form open
           setShowNewManifestModal(false);
           setSelectedFilingId(created.id);

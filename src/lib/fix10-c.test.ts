@@ -38,11 +38,12 @@ check('FY of a backdated 20-Mar-2027', getCurrentFinancialYear('20-Mar-2027'), '
 check('series number uses the date FY', buildSeriesNumber('MT', getCurrentFinancialYear('20-Mar-2027'), 1, false), 'MT/26-27/0001');
 check('next FY invoice jumps to the new year series', buildSeriesNumber('MT', getCurrentFinancialYear('05-Apr-2027'), 1, false), 'MT/27-28/0001');
 const ctx = read('src/context/AppContext.tsx');
-ok('allocateNextDocNumber derives fy from docDate', /opts\?\.docDate \? getCurrentFinancialYear\(opts\.docDate\)/.test(ctx));
-ok('peekNextDocNumber takes a doc date', /peekNextDocNumber = \(docType: 'INVOICE' \| 'CN', docDate\?: string\)/.test(ctx));
+// Fix 11 B6: numbers come from the server; the FY still comes from the document's own date
+ok('addInvoice asks the server for a number in the invoice date FY', /requestDocNumber\(invoiceDocType\(normalized\), normalized\.invoiceDate\)/.test(ctx));
+ok('requestDocNumber takes the document date', /const requestDocNumber = async \(\s*docType: DocType,\s*docDate\?: string \| null/.test(ctx));
 const modal = read('src/pages/invoicing/CreateInvoiceModal.tsx');
-ok('CreateInvoiceModal previews with the invoice date', /peekNextDocNumber\([^)]*, invoiceDate\)/.test(modal));
-ok('CreateInvoiceModal allocates with the invoice date', /allocateNextDocNumber\(docAllocType, \{ docDate: invoiceDate \}\)/.test(modal));
+ok('CreateInvoiceModal previews with the invoice date', /previewDocNumber\(invoiceSeries, invoiceDate\)/.test(modal));
+ok('CreateInvoiceModal lets addInvoice take the number', /addInvoice\(newInvoice, \{ allocateNumber: useServerNumber \}\)/.test(modal));
 
 console.log(`\nfix10-c: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

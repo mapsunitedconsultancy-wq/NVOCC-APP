@@ -7,7 +7,7 @@ import { formatCarrierLabel } from '../../lib/carrierLabel';
 import { resolveJobPrefix } from '../../lib/manifestDocs';
 import { useApp } from '../../context/AppContext';
 import { Modal } from '../../components/common/Modal';
-import { Shipment, ContainerItem, ChargeItem, Incoterm } from '../../types';
+import { Shipment, ContainerItem, ChargeItem, Incoterm, HBL } from '../../types';
 import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
 import { CHARGE_BASES, basisText, lineAmount, normalizeBasis, quantityForBasis, type ChargeBasis, type ChargeJobFacts } from '../../lib/chargeBasis';
@@ -47,7 +47,7 @@ interface CreateShipmentModalProps {
 }
 
 export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen, onClose, initialQuote }) => {
-  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates } = useApp();
+  const { addShipment, addHBL, shipments, mbls, updateSalesQuotation, parties, currentUser, showToast, addParty, addAuditLog, createApprovalRequest, setActiveView, setViewParam, firmDetails, ensureNumberingPrefix, getCompanyPrefix, customPorts, numberingConfig, sailings, invoices, chargeMaster, exchangeRates } = useApp();
   const portFor = (code: string): PortEntry | null => findPort(code, getAllPorts(customPorts));
   const homePort = companyHomePort(firmDetails as any, getAllPorts(customPorts));
 
@@ -438,7 +438,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
   const availableCredit = creditPos.available;
   const isCreditBreached = creditPos.overLimit;
 
-  const handleSave = () => {
+  const handleSave = async () => {
     // Nothing can be finished with a required step empty: run every step's checks first.
     const failingBeforeSave = firstFailingStep(7);
     if (failingBeforeSave) {
@@ -449,23 +449,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
     // A4: the first document a new company creates asks once for the company's short prefix (job numbers use it too)
     if (!ensureNumberingPrefix()) return;
-    const livePrefix = isNewCompany ? (getCompanyPrefix() || jobPrefix) : jobPrefix;
-    const yy = String(getSystemDate().getFullYear()).slice(-2);
-    // B26 / R-c: job numbers run on the company series (PREFIX-YYnnnn), never Math.random(). The next number is one
-    // past the highest existing job for this prefix and year, so existing job numbers are kept and never reused.
-    const jobPrefixPart = `${livePrefix}-${yy}`;
-    const existingJobSeqs = shipments
-      .map(sh => sh.id)
-      .filter(id => id.startsWith(jobPrefixPart))
-      .map(id => parseInt(id.slice(jobPrefixPart.length), 10))
-      .filter(n => Number.isFinite(n));
-    let seqNum = (existingJobSeqs.length ? Math.max(...existingJobSeqs) : 0) + 1;
-    let newId = `${jobPrefixPart}${String(seqNum).padStart(4, '0')}`;
-    while (shipments.some(sh => sh.id === newId)) {
-      seqNum += 1;
-      newId = `${jobPrefixPart}${String(seqNum).padStart(4, '0')}`;
-    }
-    const nextSeq = newId.slice(-4);
+    // Fix 11 B6: the job number (and the draft HBL number) come from the server when the booking is saved, after
+    // every check below passed (never counted in the browser, never reused).
 
     const shipper = parties.find(p => p.id === selectedShipperId);
     const consignee = parties.find(p => p.id === selectedConsigneeId);
@@ -598,15 +583,13 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       ? parties.find(p => p.id === notifyPartyMode)
       : undefined;
 
-    if (createHblDraft && !ensureNumberingPrefix()) return;
-    const generatedHblNo = createHblDraft ? allocateNextDocNumber('HBL', { polCode: pol.code, fpodCode: fpod.code }) : undefined;
-
     const newShipment: Shipment = {
-      id: newId,
-      referenceNo: referenceNo || `PO-${nextSeq}`,
-      bookingNo: bookingNo || `${carrier.code}-BKG-${nextSeq}`,
+      id: '',
+      // R6: the customer's reference and the carrier's booking number are only what was typed (never made up)
+      referenceNo: referenceNo || '',
+      bookingNo: bookingNo || '',
       mblNo: '',
-      hblNo: generatedHblNo,
+      hblNo: undefined,
       jobType,
       mode,
       serviceType,
@@ -708,15 +691,17 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
       isPinned: true
     };
 
-    addShipment(newShipment, { silent: Boolean(initialQuote) });
+    const savedJob = await addShipment(newShipment, { silent: Boolean(initialQuote) });
+    if (!savedJob) return;
+    const newId = savedJob.id;
     // G3: on an import the origin agent is the overseas one, so no "destination agent" warning
     if (!resolvedAgentName && jobType !== 'Import') {
       showToast('warning', 'Destination Agent Not Set', 'No overseas agent was chosen for this job, so none will print. Add one in Party Master before issuing the HBL.');
     }
-    if (generatedHblNo) {
-      addHBL({
-        id: generatedHblNo,
-        hblNumber: generatedHblNo,
+    if (createHblDraft) {
+      await addHBL({
+        id: '',
+        hblNumber: '',
         shipmentId: newId,
         mblNumber: '',
         shipperName: shipper.name,
@@ -739,6 +724,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
         containerAndSeals: mappedContainers.filter(c => c.containerNumber).map(c => `${c.containerNumber}${c.sealNumber ? ` / Seal: ${c.sealNumber}` : ''}`).join('\n'),
         packageCountAndType: formatPackages(packagesCount, packageType),
         cargoDescription: cargoDesc,
+        // Fix 11 D9: the HBL carries the cargo class and HS codes of the booking (the DG readiness check reads them)
+        commodityClass: isHazardous ? 'HAZARDOUS' : 'GENERAL',
+        hsCodes: hsCode.trim() ? [hsCode.trim()] : undefined,
         grossWeightKg: grossWeight,
         netWeightKg: 0,
         measurementCbm: volumeCbm,
@@ -771,7 +759,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
           netWeightKg: 0,
           volumeCbm: Math.round((volumeCbm / Math.max(1, mappedContainers.length)) * 10) / 10,
         })),
-      });
+      } as HBL, { polCode: pol.code, fpodCode: fpod.code, silent: true });
     }
     if (initialQuote) {
       updateSalesQuotation(initialQuote.id, { bookingCreatedId: newId });

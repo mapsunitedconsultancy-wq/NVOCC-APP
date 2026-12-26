@@ -235,12 +235,12 @@ test('item 6: with proof anyone can release; an approved waiver or an already-re
 test('item 6: the data layer applies the rule and writes the audit rows with name and role', () => {
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /const guardDoRelease = /);
-  assert.match(ctx, /if \(!guardDoRelease\(doItem, undefined\)\) return false;/);
+  assert.match(ctx, /if \(!guardDoRelease\(doItem, undefined\)\) return null;/); // Fix 11 B6: addDeliveryOrder returns the saved DO or null
   assert.match(ctx, /guardDoRelease\(\{ \.\.\.existing, \.\.\.updates \}, existing, options\?\.approvedByRequest\)/);
   assert.match(ctx, /'DO_RELEASE_WAIVER'[\s\S]{0,200}\$\{currentUser\.name\} \(\$\{currentUser\.role\}\)/);
   assert.match(ctx, /'DO_RELEASE_BLOCKED'/);
   // the screens stop when the data layer says no
-  assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /if \(!addDeliveryOrder\(newDo\)\) return;/);
+  assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /const saved = await addDeliveryOrder\(newDo\);\s*if \(!saved\) return;/);
   assert.match(read('../pages/delivery-orders/DeliveryOrderPage.tsx'), /if \(!released\) return;/);
   // the buttons on the modal go through the data layer (Round 11 fix 1, A3), which logs with name and role
   const modal = read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx');

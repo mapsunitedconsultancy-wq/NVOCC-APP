@@ -40,6 +40,8 @@ export interface EgmConsignmentDetail {
 
 export interface EgmFiling {
   id: string;
+  /** Fix 11 B6: the company's own EGM number (PREFIX/EGM/26-27/0001), given by the server when the manifest is made */
+  egmNumber?: string;
   vesselVoyage: string;
   vesselName: string;
   voyageNumber: string;

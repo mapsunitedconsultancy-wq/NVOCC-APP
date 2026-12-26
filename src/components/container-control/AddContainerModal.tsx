@@ -3,6 +3,7 @@ import { useApp } from '../../context/AppContext';
 import { validateISO6346 } from '../../utils/formatters';
 import { findActiveContainerConflicts, validateContainerLoadCapacity } from '../../lib/iso6346';
 import { CFS_TARIFF_MASTER } from '../../data/container-control';
+import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { computeDnD } from '../../lib/ddTariffs';
 import { X, Boxes, ShieldCheck, AlertCircle, Plus, Check } from 'lucide-react';
 
@@ -22,8 +23,12 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
   const [cargoType, setCargoType] = useState<any>('General Cargo');
   const [direction, setDirection] = useState<'Import' | 'Export'>('Import');
   const [currentStage, setCurrentStage] = useState<any>('AT CFS');
-  const [cfsId, setCfsId] = useState('cfs-allcargo-mun');
-  const [freeTimeDays, setFreeTimeDays] = useState(7);
+  // Fix 11 B11 / R6: the sample CFS list is for the demo company only; a real company types its CFS. Free days are
+  // blank unless typed (then the booking / company rate / line default decides).
+  const cfsSamples = isNewTenantWorkspace() ? [] : CFS_TARIFF_MASTER;
+  const [cfsId, setCfsId] = useState(cfsSamples[0]?.id || '');
+  const [cfsTyped, setCfsTyped] = useState('');
+  const [freeTimeDays, setFreeTimeDays] = useState<number | ''>('');
   const [sealNumber, setSealNumber] = useState('');
   const [grossWeightKg, setGrossWeightKg] = useState<number>(0);
 
@@ -70,7 +75,7 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
       return;
     }
 
-    const selectedCfs = CFS_TARIFF_MASTER.find(c => c.id === cfsId) || CFS_TARIFF_MASTER[0];
+    const selectedCfs = cfsSamples.find(c => c.id === cfsId) || { name: cfsTyped.trim(), location: '' };
 
     addContainer({
       containerNumber: containerNumber.trim().toUpperCase(),
@@ -86,9 +91,10 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
       currentStage,
       cfsName: selectedCfs.name,
       cfsLocation: selectedCfs.location,
-      freeTimeDays,
-      grossWeightKg: Number(grossWeightKg) || 24000,
-      vgmWeightKg: Number(grossWeightKg) || 24000
+      freeTimeDays: freeTimeDays === '' ? 0 : Number(freeTimeDays),
+      // R6: no weight is assumed; a VGM weight comes only from the VGM declaration
+      grossWeightKg: Number(grossWeightKg) || 0,
+      vgmWeightKg: 0
     });
 
     onClose();
@@ -259,17 +265,26 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
               <label className="text-[10px] font-bold text-[#A8A299] uppercase tracking-wider block mb-1">
                 CFS Location:
               </label>
+              {cfsSamples.length > 0 ? (
               <select
                 value={cfsId}
                 onChange={e => setCfsId(e.target.value)}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6]"
               >
-                {CFS_TARIFF_MASTER.map(c => (
+                {cfsSamples.map(c => (
                   <option key={c.id} value={c.id}>
                     {c.name}
                   </option>
                 ))}
               </select>
+              ) : (
+              <input
+                value={cfsTyped}
+                onChange={e => setCfsTyped(e.target.value)}
+                placeholder="CFS name (as on the DO)"
+                className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6]"
+              />
+              )}
             </div>
 
             <div>
@@ -279,7 +294,8 @@ export const AddContainerModal: React.FC<AddContainerModalProps> = ({ isOpen, on
               <input
                 type="number"
                 value={freeTimeDays}
-                onChange={e => setFreeTimeDays(Number(e.target.value))}
+                placeholder="From booking"
+                onChange={e => setFreeTimeDays(e.target.value === '' ? '' : Number(e.target.value))}
                 min={1}
                 max={30}
                 className="w-full bg-[#16263F] border border-[#26395A] rounded-lg px-3 py-2 text-xs text-[#F4EFE6] font-mono"

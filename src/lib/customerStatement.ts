@@ -205,3 +205,50 @@ export function fyIsoRange(today: Date): { from: string; to: string } {
   const y = today.getMonth() < 3 ? today.getFullYear() - 1 : today.getFullYear();
   return { from: `${y}-04-01`, to: `${y + 1}-03-31` };
 }
+
+/**
+ * Fix 11 B1: the Container Control "Party Ledger" is computed from the company's own invoices, receipts, credit notes
+ * and opening balances (the statement rules above), never from sample data. One ledger per party that has any of them.
+ * Ageing buckets are counted from days past due of what is open today.
+ */
+export interface PartyLedgerView {
+  customerId: string;
+  customerName: string;
+  gstin: string;
+  openingBalance: number;
+  closingBalance: number;
+  aging: { current: number; days16to30: number; days31to60: number; days61to90: number; days90plus: number };
+  entries: Array<{ id: string; date: string; description: string; refNo: string; debit: number; credit: number; runningBalance: number }>;
+}
+export function buildPartyLedgers(
+  parties: Array<{ id?: string; name?: string; gstin?: string; deleted_at?: string | null }>,
+  invoices: Rec[],
+  today: Date,
+  openingEntries?: OpeningEntry[],
+): PartyLedgerView[] {
+  const out: PartyLedgerView[] = [];
+  const todayIso = iso(today);
+  for (const p of parties || []) {
+    if (!p || !p.name || p.deleted_at) continue;
+    const party = { id: p.id, name: String(p.name) };
+    if (partyInvoices(invoices, party).length === 0 && !openingAsInvoices(openingEntries, party).length) continue;
+    const st = buildStatement(invoices, party, { from: '0000-01-01', to: todayIso }, today, openingEntries);
+    const aging = { current: 0, days16to30: 0, days31to60: 0, days61to90: 0, days90plus: 0 };
+    for (const o of st.openInvoices) {
+      const d = o.daysPastDue;
+      if (d > 90) aging.days90plus += o.balance; else if (d > 60) aging.days61to90 += o.balance;
+      else if (d > 30) aging.days31to60 += o.balance; else if (d > 15) aging.days16to30 += o.balance; else aging.current += o.balance;
+    }
+    (Object.keys(aging) as Array<keyof typeof aging>).forEach(k => { aging[k] = r2(aging[k]); });
+    out.push({
+      customerId: String(p.id || p.name),
+      customerName: String(p.name),
+      gstin: String(p.gstin || ''),
+      openingBalance: st.opening,
+      closingBalance: st.closing,
+      aging,
+      entries: st.rows.map((r, i) => ({ id: `${p.id || p.name}-${i}`, date: r.date, description: [r.kind, r.detail].filter(Boolean).join(' · '), refNo: r.ref, debit: r.debit, credit: r.credit, runningBalance: r.balance })),
+    });
+  }
+  return out.sort((a, b) => b.closingBalance - a.closingBalance);
+}

@@ -12,28 +12,13 @@ export function buildDgdNumber(prefix: string | undefined, seq: number, fy: stri
   return `${p ? `${p}/` : ''}DGD/${fy}/${String(Math.max(1, Math.floor(seq))).padStart(4, '0')}`;
 }
 
-const stamp = (id: unknown): number => {
-  const m = /(\d{6,})/.exec(String(id || ''));
-  return m ? Number(m[1]) : 0;
-};
-
-/** The number printed for one declaration. `all` is every declaration of the company. */
-export function dgdNumberFor(item: Rec | null | undefined, all: Rec[] = [], prefix = '', fy: string = getCurrentFinancialYear()): string {
+/**
+ * The number printed for one declaration: the number saved on it (Fix 11 B6: given by the server when it was created).
+ * An older declaration saved without a number prints "Not numbered" (a number worked out from its place in the list
+ * changed after a delete, so it is no longer used).
+ */
+export function dgdNumberFor(item: Rec | null | undefined, _all: Rec[] = [], _prefix = '', _fy: string = getCurrentFinancialYear()): string {
   if (!item) return '—';
   const saved = String(item.declarationNumber || '').trim();
-  if (saved) return saved;
-  const ordered = [...(all || [])].sort((a, b) => stamp(a.id) - stamp(b.id));
-  const idx = ordered.findIndex(d => d.id === item.id);
-  return buildDgdNumber(prefix, idx >= 0 ? idx + 1 : ordered.length + 1, fy);
-}
-
-/** The next number for a new declaration: one more than the highest number already used in this financial year. */
-export function nextDgdNumber(all: Rec[] = [], prefix = '', fy: string = getCurrentFinancialYear()): string {
-  let max = 0;
-  for (const d of all || []) {
-    const m = new RegExp(`DGD/${fy}/(\\d+)$`).exec(String(d.declarationNumber || ''));
-    if (m) max = Math.max(max, Number(m[1]));
-  }
-  const count = (all || []).length;
-  return buildDgdNumber(prefix, Math.max(max, count) + 1, fy);
+  return saved || 'Not numbered';
 }

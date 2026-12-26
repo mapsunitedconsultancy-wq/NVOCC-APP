@@ -14,7 +14,8 @@ import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
 import { csnDueBadge } from '../../lib/csnPack';
-import { getCurrentFinancialYear, getSystemDate, parseStandardDate } from '../../utils/systemClock';
+import { formatDateStandard, getCurrentFinancialYear, getSystemDate, parseStandardDate } from '../../utils/systemClock';
+import { moduleEditButtonProps } from '../../utils/rbac';
 import { evaluateIgmConsignmentMatch, extractIgmDraftFromText, IgmParsedDraft } from '../../lib/siExtractor';
 import { validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { cleanIgmAgent, cleanIgmRecordText, resolveIgmHeader } from '../../lib/igmHeader';
@@ -46,7 +47,7 @@ import {
 const lineIgmShown = (n?: string) => (/^PENDING-IGM-NO$/i.test((n || '').trim()) ? '' : (n || '').trim());
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig } = useApp();
+  const { igmRecords, addIgmRecord, suggestedIgmJobs, addSuggestedIgmLine, currentUser, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig } = useApp();
   // Fix 9 C5: the carrier's IGM file (Storage) and the lines read from a CSV / Excel file
   const [pendingIgmId, setPendingIgmId] = useState(() => `igm-${Date.now()}`);
   const [pendingIgmFile, setPendingIgmFile] = useState<FileRef | null>(null);
@@ -175,7 +176,7 @@ export const ImportManifestPage: React.FC = () => {
   };
 
   // Step 2 (IGM2): Explicit operator Confirm creates & persists IGM record after ISO + duplicate checks
-  const handleConfirmCreateIgm = () => {
+  const handleConfirmCreateIgm = async () => {
     if (!parsedDraft) return;
 
     const badCntrs = parsedDraft.containers.filter(c => !validateContainerNo(c.containerNumber).valid);
@@ -270,8 +271,9 @@ export const ImportManifestPage: React.FC = () => {
       newIgm.consignments.push(lineToConsignment({ ...draftLine, containerNumber: c.containerNumber }, `${Date.now()}-${i + 2}`, lineMatched));
     });
     if (pendingIgmFile) newIgm.attachedFile = pendingIgmFile;
-    addIgmRecord(newIgm);
-    setSelectedIgm(newIgm);
+    const savedIgm = await addIgmRecord(newIgm);
+    if (!savedIgm) return;
+    setSelectedIgm(savedIgm);
     resetPendingFile();
     setParsedDraft(null);
     setActiveTab('vessels');
@@ -297,7 +299,7 @@ export const ImportManifestPage: React.FC = () => {
   };
   const setLine = (patch: Partial<IgmLineInput>) => setManualLine(prev => ({ ...prev, ...patch }));
 
-  const handleSaveManualLine = () => {
+  const handleSaveManualLine = async () => {
     const line: IgmLineInput = {
       ...manualLine,
       lineIgmNumber: manualIgmNumber.trim() || manualLine.lineIgmNumber,
@@ -339,9 +341,10 @@ export const ImportManifestPage: React.FC = () => {
       hbls
     );
     const rec: IgmRecord = { ...buildIgmRecordFromLine(line, { id: 'igm-' + Date.now(), lineMatched: lineCheck.matched }), ...(pendingIgmFile ? { attachedFile: pendingIgmFile } : {}) };
-    addIgmRecord(rec);
+    const savedRec = await addIgmRecord(rec);
+    if (!savedRec) return;
     resetPendingFile();
-    setSelectedIgm(rec);
+    setSelectedIgm(savedRec);
     setManualLine(blankIgmLine());
     setManualIgmNumber('');
     setManualIgmDate('');
@@ -379,11 +382,12 @@ export const ImportManifestPage: React.FC = () => {
     }
   };
 
-  const saveFileLines = () => {
+  const saveFileLines = async () => {
     const usable = fileLines.filter(l => l.problems.length === 0);
     if (usable.length === 0) { showToast('error', 'No line can be saved', 'Every line read from the file is missing the vessel, HBL / MBL or consignee.'); return; }
     let first: IgmRecord | null = null;
-    groupIgmFileLines(usable).forEach((group, gi) => {
+    // Fix 11 B6: one at a time, so each IGM gets its own server number
+    for (const [gi, group] of groupIgmFileLines(usable).entries()) {
       const seed = `${Date.now()}-${gi}`;
       const matchOf = (l: IgmFileLine) => evaluateIgmConsignmentMatch({ mblNumber: l.line.mblNumber, hblNumber: l.line.hblNumber, containerNumber: l.line.containerNumber }, mbls, hbls).matched;
       const head = { ...group[0].line, lineIgmNumber: manualIgmNumber.trim(), lineIgmDate: manualIgmDate.trim(), originPortCode: pastedOrigin.code, originPortName: pastedOrigin.name };
@@ -391,9 +395,10 @@ export const ImportManifestPage: React.FC = () => {
       rec.consignments = group.map((l, i) => ({ ...lineToConsignment(l.line, `${seed}-${i + 1}`, matchOf(l)), ...l.extra }));
       rec.hblCount = new Set(group.map(l => l.line.hblNumber || l.line.mblNumber)).size;
       if (gi === 0 && pendingIgmFile) rec.attachedFile = pendingIgmFile;
-      addIgmRecord(rec);
-      if (!first) first = rec;
-    });
+      const savedRec = await addIgmRecord(rec);
+      if (!savedRec) break;
+      if (!first) first = savedRec;
+    }
     const skipped = fileLines.length - usable.length;
     if (skipped > 0) showToast('warning', `${skipped} line(s) not saved`, 'They are missing the vessel, HBL / MBL or consignee. Add them by hand.');
     if (first) setSelectedIgm(first);
@@ -1301,6 +1306,23 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
               />
             </div>
           </div>
+
+          {/* Fix 11 B12: import jobs not yet on an IGM are SUGGESTED here; nothing is created until "Add" is clicked */}
+          {suggestedIgmJobs.length > 0 && (
+            <div data-igm-suggested className="bg-[#0F1D33] border border-dashed border-[#26395A] rounded-xl p-3 space-y-2">
+              <p className="text-[11px] font-bold text-[#F4EFE6]">Suggested from import jobs ({suggestedIgmJobs.length}) <span className="font-normal text-[#A8A299]">— not on an IGM yet. Add puts every box of the job on the IGM of its vessel and voyage.</span></p>
+              {suggestedIgmJobs.map(job => (
+                <div key={job.id} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-[#1C2D4A] pt-2">
+                  <span className="text-[#F4EFE6]">
+                    <span className="font-mono font-bold">{job.id}</span> · {job.vesselName || '—'} {job.voyageNumber || ''} · {(job.containers || []).length || 1} box(es) · ETA {job.eta ? formatDateStandard(job.eta) : '—'}
+                    <span className="ml-2 px-1.5 py-0.5 rounded bg-[#1C2D4A] text-[10px] text-[#A8A299]">Suggested</span>
+                  </span>
+                  <button type="button" {...moduleEditButtonProps(currentUser, 'import_manifest', 'the import manifest (IGM)')} onClick={() => { void addSuggestedIgmLine(job.id); }}
+                    className="px-2.5 py-1 rounded border border-[#E88B2A]/50 text-[#E88B2A] font-bold hover:bg-[#E88B2A]/10 disabled:opacity-40 disabled:cursor-not-allowed">Add</button>
+                </div>
+              ))}
+            </div>
+          )}
 
           <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl overflow-hidden shadow-sm">
             <div className="overflow-x-auto">

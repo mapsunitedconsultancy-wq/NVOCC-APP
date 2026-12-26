@@ -56,10 +56,10 @@ export const BankMatchModal: React.FC<{ onClose: () => void }> = ({ onClose }) =
     }
   };
 
-  const confirm = (m: BankMatch) => {
+  const confirm = async (m: BankMatch) => {
     if (!m.invoiceId) return;
     const t = Number(tds[m.txn.rowNumber] || 0) || 0;
-    const receiptNo = recordPayment(m.invoiceId, m.txn.amount, 'Bank Transfer', m.txn.utr || m.txn.narration.slice(0, 24), {
+    const receiptNo = await recordPayment(m.invoiceId, m.txn.amount, 'Bank Transfer', m.txn.utr || m.txn.narration.slice(0, 24), {
       receiptUtr: m.txn.utr || undefined, tdsDeductedINR: t > 0 ? t : undefined, note: `Matched from bank statement: ${m.txn.narration}`.slice(0, 120),
     });
     if (receiptNo) {

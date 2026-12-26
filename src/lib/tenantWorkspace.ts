@@ -71,7 +71,7 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_agent_tx', 'maps_an_clauses', 'maps_approval_requests', 'maps_arrival_notices', 'maps_audit', 'maps_audit_pending',
   'maps_cc_invoices', 'maps_cha_jobs', 'maps_charge_master_v1', 'maps_comms', 'maps_custom_ports', 'maps_custom_roles_v1', 'maps_dd_tariffs_v1', 'maps_delivery_orders',
   'maps_dg_shipments', 'maps_docs', 'maps_egm_filings', 'maps_hbls', 'maps_igm_records', 'maps_invoices_v3',
-  'maps_managed_containers_v2', 'maps_manifests', 'maps_mbls', 'maps_numbering_config', 'maps_numbering_prefix_set', 'maps_nvocc_lcl_boxes_v1',
+  'maps_managed_containers_v2', 'maps_mbls', 'maps_numbering_config', 'maps_numbering_prefix_set', 'maps_nvocc_lcl_boxes_v1',
   'maps_parties', 'maps_quotes', 'maps_rates', 'maps_sailings', 'maps_sales_quotations', 'maps_shipments',
   'maps_shipping_instructions', 'maps_srrs', 'maps_trucking_trips', 'maps_users_v1', 'maps_vendor_bills',
   'maps_vgm_declarations', 'maps_wa_optouts', 'maps_company_seal', 'maps_firm_logo', 'maps_firm_letterhead',
@@ -83,24 +83,42 @@ export const WORKSPACE_DATA_KEYS = [
   'maps_cargo_manifests_v1',
   // Fix 10 A3 / D1 / A12: lane templates, exchange rates and customer-party links now sync
   'maps_quote_lane_templates_v1', 'maps_exchange_rates_v1', 'maps_customer_party_links_v1',
+  // Fix 11 B11: opening balances and repositioning moves (synced, were missing here), the deleted-records list (B5),
+  // the "not saved yet" note (B8) and this browser's integration drafts log
+  'maps_opening_balances_v1', 'maps_repositioning_moves_v1', 'maps_deleted_records_v1', 'maps_ws_pending_v1',
+  'maps_integration_logs',
 ];
 
 /**
- * Fix 10 A3: the subset of WORKSPACE_DATA_KEYS whose content is safely recoverable from Supabase (the synced
- * snapshot collections, the audit table, and the firm profile). purgeForeignWorkspaceData clears ONLY these, so a
- * foreign-data purge can never lose a local-only setting that has no copy in the cloud.
+ * Fix 11 B1/B11: settings of THIS DEVICE (not company data): theme, density, display preferences, notification
+ * toggles and the page to open after sign-in. They are never synced and never cleared when the company changes.
  */
-export const SUPABASE_BACKED_DATA_KEYS = [
-  'maps_agent_tx', 'maps_an_clauses', 'maps_approval_requests', 'maps_arrival_notices', 'maps_audit', 'maps_audit_pending',
-  'maps_cc_invoices', 'maps_cha_jobs', 'maps_charge_master_v1', 'maps_comms', 'maps_custom_ports', 'maps_custom_roles_v1',
-  'maps_dd_tariffs_v1', 'maps_delivery_orders', 'maps_dg_shipments', 'maps_docs', 'maps_egm_filings', 'maps_hbls',
-  'maps_igm_records', 'maps_invoices_v3', 'maps_managed_containers_v2', 'maps_manifests', 'maps_mbls',
-  'maps_numbering_config', 'maps_nvocc_lcl_boxes_v1', 'maps_parties', 'maps_quotes', 'maps_rates', 'maps_sailings',
-  'maps_sales_quotations', 'maps_shipments', 'maps_shipping_instructions', 'maps_srrs', 'maps_trucking_trips',
-  'maps_vendor_bills', 'maps_vgm_declarations', 'maps_wa_optouts', 'maps_branch_offices_v1', 'maps_wa_templates_v1',
-  'maps_wa_rules_v1', 'maps_cargo_manifests_v1', 'maps_quote_lane_templates_v1', 'maps_exchange_rates_v1',
-  'maps_customer_party_links_v1', 'maps_firm_details', 'maps_firm_identity',
+export const DEVICE_ONLY_KEYS = [
+  'maps_theme', 'maps_density', 'maps_pref_currency', 'maps_pref_date_format', 'maps_pref_port',
+  'maps_muted_notif_cats', 'maps_notif_digest', 'maps_intended_route',
 ];
+
+/**
+ * Fix 11 B1: keys of the sign-in itself (the login, its session and the workspace it opens), cleared by sign-out,
+ * plus the IndexedDB name and image-cache prefixes. Not company records.
+ */
+export const LOGIN_SESSION_KEYS = [
+  'maps_current_user', 'maps_authenticated_role', 'maps_user_role', 'maps_supabase_session', 'maps_demo_mode',
+  'maps_onboarding_completed', 'maps_staged_reg', 'maps_password_recovery', 'maps_local_credentials',
+  'maps_workspace_owner', 'maps_workspace_data_owner', 'maps_audit_migrated_', 'maps_nvocc_firm_db',
+  'maps_branding_img', 'maps_img_cache',
+  // a value written into the sign-up record ("registered_via"), not a browser key
+  'maps_nvocc_pro_portal',
+];
+
+/** Keys an older version of the app wrote and no longer uses: only removed (company data of another company). */
+export const RETIRED_COMPANY_KEYS = ['maps_manifests', 'maps_igm_autolisted', 'maps_sailing_autolisted'];
+
+/**
+ * Fix 11 B11: the purge list = every company key (nothing of another company may stay). Every company key is either
+ * synced to Supabase (so the next load brings this company's own copy back) or a cache of it.
+ */
+export const SUPABASE_BACKED_DATA_KEYS = [...WORKSPACE_DATA_KEYS, ...RETIRED_COMPANY_KEYS];
 
 /** Stamp saved next to the workspace data: which company this browser data belongs to. */
 export const WORKSPACE_DATA_STAMP_KEY = 'maps_workspace_data_owner';
@@ -135,7 +153,9 @@ export function installWorkspaceWriteGuard(): void {
 /** Remove the saved company data from this browser only (nothing in the database is touched). */
 export function clearWorkspaceBrowserData(): void {
   if (!isBrowser) return;
-  try { WORKSPACE_DATA_KEYS.forEach(k => localStorage.removeItem(k)); } catch {}
+  try { [...WORKSPACE_DATA_KEYS, ...RETIRED_COMPANY_KEYS].forEach(k => localStorage.removeItem(k)); } catch {}
+  // Fix 11 B10/B11: the cached company images too (they are fetched again by storage path)
+  try { Object.keys(localStorage).filter(k => k.startsWith('maps_branding_img:') || k.startsWith('maps_img_cache:')).forEach(k => localStorage.removeItem(k)); } catch {}
   try { sessionStorage.removeItem('maps_firm_identity'); } catch {}
   try { window.indexedDB?.deleteDatabase(FIRM_IDB_NAME); } catch {}
 }
@@ -152,9 +172,8 @@ export function purgeForeignWorkspaceData(): boolean {
   let stamp: string | null = null;
   try { stamp = localStorage.getItem(WORKSPACE_DATA_STAMP_KEY); } catch {}
   if (stamp === owner) return false;
-  // Fix 10 A3: clear only the keys whose data lives in Supabase, so a foreign-data purge never destroys a local-only
-  // value that has no cloud copy. The business collections are all synced, so cross-company contamination is still
-  // removed; the stamp is reset so the next load repopulates from this company's snapshot.
+  // Fix 11 B11: every company key is cleared (each is synced to Supabase or a cache of it), so another company's
+  // receivables, users or images can never show here; the stamp is reset so the next load brings this company's copy.
   try { SUPABASE_BACKED_DATA_KEYS.forEach(k => localStorage.removeItem(k)); } catch {}
   try { sessionStorage.removeItem('maps_firm_identity'); } catch {}
   try { localStorage.setItem(WORKSPACE_DATA_STAMP_KEY, owner); } catch {}

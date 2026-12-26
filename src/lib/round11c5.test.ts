@@ -580,7 +580,10 @@ test('G8: a refused save reads in plain words and the row is kept', () => {
   assert.equal(aw.plainAuditAction('Save refused: older copy'), 'Save blocked');
   assert.match(aw.plainAuditDetails('Save refused: older copy', 'x'), /Save blocked: someone else changed this record first/);
   assert.equal(aw.plainAuditDetails('Created job', 'Created MT-1'), 'Created MT-1');
-  assert.ok(read('../context/AppContext.tsx').includes("action: 'Save refused: older copy'"));
+  // Fix 11 B3/B4: an older-copy save is merged and saved again by itself, so it is no longer written to the audit log
+  // as a refusal (old rows still read in plain words above). A save that would drop a whole list is still logged.
+  assert.ok(!read('../context/AppContext.tsx').includes("action: 'Save refused: older copy'"));
+  assert.ok(read('../context/AppContext.tsx').includes("action: 'Save refused: would drop lists'"));
 });
 
 test('G9: the payment mode defaults to SWIFT / Wire for a foreign party, else RTGS / NEFT', () => {

@@ -86,7 +86,8 @@ check('print prefers saved roundOff', /data\.roundOff !== undefined && data\.rou
 console.log('B26 — job numbers from the company series, not Math.random (wiring)');
 const shipSrc = readFileSync(join(process.cwd(), 'src/pages/shipments/CreateShipmentModal.tsx'), 'utf8');
 check('no Math.random in job id', !/newId = `\$\{livePrefix\}-\$\{yy\}\$\{Math\.floor\(1000 \+ Math\.random/.test(shipSrc));
-check('deterministic job seq from existing', /existingJobSeqs/.test(shipSrc));
+// Fix 11 B6: the job number comes from the server series (seeded with the highest job number already used)
+check('job number from the server series, after the checks', /requestDocNumber\('JOB'/.test(readFileSync(join(process.cwd(), 'src/context/AppContext.tsx'), 'utf8')) && !/Math\.random/.test(shipSrc));
 
 console.log('B25 — no carrier preselected (wiring)');
 check('carrier default is empty', /useState\(''\); \/\/ B25: no carrier preselected/.test(shipSrc));

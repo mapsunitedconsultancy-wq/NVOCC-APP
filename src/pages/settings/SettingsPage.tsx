@@ -27,6 +27,7 @@ import { BranchForm } from './BranchForm';
 import { usePermission } from '../../utils/usePermission';
 import { lawJurisdictionClause } from '../../lib/blLawJurisdiction';
 import { cleanDocPrefixInput, suggestDocPrefix } from '../../lib/manifestDocs';
+import { SERIES_PREFIX_PATTERN } from '../../lib/docNumbers';
 import { stripDoSuffix, validateCompanyPrefix, EXTRA_SERIES_FIELDS, extraSeriesPrefix, type ExtraSeriesKind } from '../../lib/invoiceNumbering';
 import { generateIndustryHblNumber } from '../../utils/equipmentMaster';
 import { buildIntegrationRows } from '../../lib/integrationStatus';
@@ -109,8 +110,17 @@ export const SettingsPage: React.FC = () => {
       ? { pol: String(job.polCode), pod: String(job.fpodCode || job.podCode), isExample: false }
       : { pol: 'INMUN', pod: 'AEJEA', isExample: true };
   })();
-  // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name)
-  useEffect(() => { setNumForm(numberingConfig); }, [numberingConfig]);
+  // Keep the form in step when the saved numbering changes (e.g. prefix filled in from the company name).
+  // Fix 11 B9: never while the person is typing: a colleague's change then shows "reload values?" instead.
+  const [numFormBase, setNumFormBase] = useState(numberingConfig);
+  const numFormDirty = JSON.stringify(numForm) !== JSON.stringify(numFormBase);
+  const [numServerChanged, setNumServerChanged] = useState(false);
+  useEffect(() => {
+    if (JSON.stringify(numberingConfig) === JSON.stringify(numFormBase)) return;
+    if (!numFormDirty) { setNumForm(numberingConfig); setNumFormBase(numberingConfig); setNumServerChanged(false); }
+    else setNumServerChanged(true);
+  }, [numberingConfig]); // eslint-disable-line react-hooks/exhaustive-deps
+  const reloadNumForm = () => { setNumForm(numberingConfig); setNumFormBase(numberingConfig); setNumServerChanged(false); };
   const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
   const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
   const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
@@ -2091,10 +2101,19 @@ export const SettingsPage: React.FC = () => {
       {/* TAB 3: NUMBERING (Editable A-06 & B-7) */}
       {activeTab === 'numbering' && (
         <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4">
+          {numServerChanged && (
+            <div data-colleague-changed="numbering" className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-amber-500/40 bg-amber-500/10 px-3 py-2 text-xs text-amber-200">
+              <span>A colleague changed these numbering rules while you were typing. Reload their values? (Your unsaved changes here will be replaced.)</span>
+              <button type="button" onClick={reloadNumForm} className="px-2.5 py-1 rounded border border-amber-400/50 font-bold hover:bg-amber-500/20">Reload values</button>
+            </div>
+          )}
           <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A]">
             <div>
               <span className="font-bold text-sm text-[#F4EFE6] block">
                 Configurable Document Numbering Series (Active FY {getCurrentFinancialYear()})
+              </span>
+              <span data-numbers-from-server className="font-sans text-[10px] text-[#A8A299] block mt-0.5">
+                Numbers are given by the server when a document is saved, so two people never get the same number. The counters below are the lowest number to use.
               </span>
               <span className="text-[11px] text-[#A8A299]">
                 Customize tenant prefixes, serial widths, and Indian Financial Year (Apr–Mar) rolling counters
@@ -2133,7 +2152,7 @@ export const SettingsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next Counter</label>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1" title="The lowest number to use. The server gives the next free number, never lower than this and never one already used.">Next Counter</label>
                   <input
                     type="number"
                     min={1}
@@ -2173,7 +2192,7 @@ export const SettingsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next Seq</label>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1" title="The lowest number to use. The server gives the next free number, never lower than this and never one already used.">Next Seq</label>
                   <input
                     type="number"
                     min={1}
@@ -2212,7 +2231,7 @@ export const SettingsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next Quote #</label>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1" title="The lowest number to use. The server gives the next free number, never lower than this and never one already used.">Next Quote #</label>
                   <input
                     type="number"
                     min={1}
@@ -2235,7 +2254,7 @@ export const SettingsPage: React.FC = () => {
                   />
                 </div>
                 <div>
-                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1">Next DO #</label>
+                  <label className="font-sans text-[10px] text-[#A8A299] block mb-1" title="The lowest number to use. The server gives the next free number, never lower than this and never one already used.">Next DO #</label>
                   <input
                     type="number"
                     min={1}
@@ -2320,13 +2339,17 @@ export const SettingsPage: React.FC = () => {
                   ['Delivery Order', stripDoSuffix(numForm.doPrefix), stripDoSuffix(numberingConfig.doPrefix)],
                   ['Document', numForm.docPrefix || '', numberingConfig.docPrefix || ''],
                 ];
+                // Fix 11 B6: the CLEANED prefix is saved (the one that was checked), and it must match the same pattern the
+                // database invoice-number rule uses (SERIES_PREFIX_PATTERN), so a prefix like "MT-1" can never block saving.
+                const cleaned: Record<string, string> = {};
                 for (const [label, now, before] of changedPrefixes) {
                   if (!(now || '').trim() || (now || '').trim().toUpperCase() === (before || '').trim().toUpperCase()) continue;
                   const chk = validateCompanyPrefix(now, !isNewTenantWorkspace());
-                  if (!chk.ok) {
-                    showToast('error', `${label} Prefix Not Usable`, chk.message);
+                  if (!chk.ok || !SERIES_PREFIX_PATTERN.test(chk.prefix)) {
+                    showToast('error', `${label} Prefix Not Usable`, chk.message || 'Use letters and numbers only (no dash, slash or space).');
                     return;
                   }
+                  cleaned[label] = chk.prefix;
                 }
                 const typedDoc = (numForm.docPrefix || '').trim();
                 const cleanDoc = cleanDocPrefixInput(typedDoc, !isNewTenantWorkspace());
@@ -2334,7 +2357,19 @@ export const SettingsPage: React.FC = () => {
                   showToast('error', 'Document Prefix Not Usable', 'Use 2 to 6 letters or numbers. MAPS and LANDO are reserved for the demo company.');
                   return;
                 }
-                updateNumberingConfig({ ...numForm, docPrefix: cleanDoc });
+                const next = {
+                  ...numForm,
+                  ...(cleaned['HBL'] ? { hblPrefix: cleaned['HBL'] } : {}),
+                  ...(cleaned['Invoice'] ? { invoicePrefix: cleaned['Invoice'] } : {}),
+                  ...(cleaned['Quote'] ? { quotePrefix: cleaned['Quote'] } : {}),
+                  // the DO series is stored as <prefix>DO (e.g. MTDO), as before
+                  ...(cleaned['Delivery Order'] ? { doPrefix: `${cleaned['Delivery Order']}DO` } : {}),
+                  docPrefix: cleanDoc,
+                };
+                updateNumberingConfig(next);
+                setNumForm(next);
+                setNumFormBase(next);
+                setNumServerChanged(false);
               }}
               className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] font-bold text-xs shadow-md"
             >

@@ -139,6 +139,11 @@ export interface VgmDeclaration {
   terminalAcceptedBy?: string;
   vgmCutoff?: string;
   status: 'Draft' | 'Verified' | 'Submitted to Line' | 'Acknowledged' | 'Rejected';
+  /** Fix 11 D3: a newer VGM of the same job + box replaced this one (it no longer counts anywhere) */
+  replacedById?: string;
+  replacedAt?: string;
+  /** Fix 11 D3: why the line rejected it */
+  rejectedReason?: string;
 }
 
 export interface VendorBillLineItem {

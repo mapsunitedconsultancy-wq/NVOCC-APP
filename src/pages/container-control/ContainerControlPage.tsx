@@ -113,6 +113,12 @@ export const ContainerControlPage: React.FC = () => {
   const [stageFilter, setStageFilter] = useState<string>('ALL');
   const [riskFilter, setRiskFilter] = useState<'ALL' | 'Safe' | 'Watch' | 'Critical' | 'Overdue'>('ALL');
   const [cfsFilter, setCfsFilter] = useState<string>('ALL');
+  // Fix 11 B11: the CFS filter lists the company's own CFS names (from its boxes); the demo company also sees the samples
+  const cfsFilterNames = useMemo(() => {
+    const own = (managedContainers || []).map(c => String(c.cfsName || '').trim()).filter(Boolean);
+    const samples = isNewTenantWorkspace() ? [] : CFS_TARIFF_MASTER.map(c => c.name);
+    return [...new Set([...samples, ...own])];
+  }, [managedContainers]);
   const [carrierFilter, setCarrierFilter] = useState<string>('ALL');
 
   // Multi-selection for bulk actions
@@ -136,7 +142,9 @@ export const ContainerControlPage: React.FC = () => {
 
   // Sub-Module 4: CFS Calculator State (5 steps)
   const [cfsStep, setCfsStep] = useState<number>(1);
-  const [selectedCfsId, setSelectedCfsId] = useState<string>('cfs-allcargo-mun');
+  // Fix 11 B11: the sample CFS tariffs are shown to the demo company only, labelled "Examples (not used)"
+  const cfsSamples = isNewTenantWorkspace() ? [] : CFS_TARIFF_MASTER;
+  const [selectedCfsId, setSelectedCfsId] = useState<string>(cfsSamples[0]?.id || '');
   // Round 11c fix 2 (Part 2.5): track the job to save the CFS estimate to;
   // default to the first active shipment but let the user pick any shipment.
   const [selectedCfsJobId, setSelectedCfsJobId] = useState<string>('');
@@ -704,9 +712,9 @@ export const ContainerControlPage: React.FC = () => {
                 onChange={e => setCfsFilter(e.target.value)}
                 className="bg-[#16263F] border border-[#26395A] rounded-lg px-2.5 py-1 text-xs text-[#F4EFE6] font-semibold"
               >
-                <option value="ALL">CFS Yard: All 12 CFSs</option>
-                {CFS_TARIFF_MASTER.map(c => (
-                  <option key={c.id} value={c.name}>{c.name}</option>
+                <option value="ALL">CFS Yard: All</option>
+                {cfsFilterNames.map(name => (
+                  <option key={name} value={name}>{name}</option>
                 ))}
               </select>
 
@@ -1188,7 +1196,7 @@ export const ContainerControlPage: React.FC = () => {
             const groups = new Map<string, { label: string; master?: (typeof CFS_TARIFF_MASTER)[number]; boxes: ManagedContainer[] }>();
             for (const c of atCfs) {
               const raw = (c.cfsName || '').trim();
-              const master = raw ? CFS_TARIFF_MASTER.find(m => norm(raw).includes(norm(m.name)) || norm(m.name).includes(norm(raw))) : undefined;
+              const master = raw ? cfsSamples.find(m => norm(raw).includes(norm(m.name)) || norm(m.name).includes(norm(raw))) : undefined;
               const label = master ? master.name : (raw || 'CFS name not set');
               const g = groups.get(label) || { label, master, boxes: [] };
               g.boxes.push(c);
@@ -1461,7 +1469,12 @@ export const ContainerControlPage: React.FC = () => {
       {/* ══════════════════════════════════════════════════════════════════════════
          SUB-MODULE 4: CFS CHARGE CALCULATOR (THE BIG ONE)
          ══════════════════════════════════════════════════════════════════════════ */}
-      {activeTab === 'cfs' && (
+      {activeTab === 'cfs' && cfsSamples.length === 0 && (
+        <div data-cfs-no-samples className="p-8 text-center text-xs text-[#A8A299] border border-dashed border-[#26395A] rounded-xl bg-[#0F1D33]">
+          No CFS tariff is set for your company. The sample CFS rates are not shown here (they are not any company's real tariff).
+        </div>
+      )}
+      {activeTab === 'cfs' && cfsSamples.length > 0 && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
           {/* Left 2 Cols: 5-Step Workflow UI */}
           <div className="lg:col-span-2 space-y-4">
@@ -1500,7 +1513,7 @@ export const ContainerControlPage: React.FC = () => {
               {/* Step 1: Pick CFS (12 CFS Grid) */}
               <div className="space-y-2">
                 <label className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center justify-between">
-                  <span>Step 1: Pick Container Freight Station (Sample rates — set your own)</span>
+                  <span>Step 1: Pick Container Freight Station (Examples (not used))</span>
                   <span className="text-[10px] text-[#E88B2A] font-mono">
                     Selected: {CFS_TARIFF_MASTER.find(c => c.id === selectedCfsId)?.name}
                   </span>
@@ -1511,7 +1524,7 @@ export const ContainerControlPage: React.FC = () => {
                   Sample rates — set your own. These example rates are for calculator previews only; they are not the real tariff of any company named here and not your billed rates.
                 </p>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-2">
-                  {CFS_TARIFF_MASTER.map(cfs => {
+                  {cfsSamples.map(cfs => {
                     const isSelected = selectedCfsId === cfs.id;
                     return (
                       <button

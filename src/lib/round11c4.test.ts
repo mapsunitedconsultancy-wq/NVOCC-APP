@@ -180,7 +180,9 @@ test('A4: job, quote, HBL, invoice, DO and the document series use the one prefi
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /docPrefix: \(prev\.docPrefix \|\| ''\)\.trim\(\) \? prev\.docPrefix : typed/);
   const job = read('../pages/shipments/CreateShipmentModal.tsx');
-  assert.match(job, /ensureNumberingPrefix\(\)\) return;\s*\n\s*const livePrefix/);
+  // Fix 11 B6: the first booking asks for the prefix; the job number then comes from the server on save
+  assert.match(job, /if \(!ensureNumberingPrefix\(\)\) return;/);
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('JOB'/);
   const settings = read('../pages/settings/SettingsPage.tsx');
   assert.doesNotMatch(settings, /demoSample\('MUNJEA', 'POLPOD'\)/, 'the HBL preview shows real port codes');
   assert.match(settings, /generateIndustryHblNumber\(\{/);
@@ -808,7 +810,8 @@ test('H3: one VGM number (the company series) everywhere; "transmitted" only whe
   assert.match(print, /m\.stage === 'sent'/);
   assert.doesNotMatch(print, /m\.isAcknowledged \? \(\s*<DocBanner\s+tone="green"\s+title="✓ VGM TRANSMITTED/);
   assert.match(read('../pages/vgm/VgmPage.tsx'), /vgmNumberOf\(ackAsk\.vgm\)/);
-  assert.match(read('../context/AppContext.tsx'), /allocateVgmNumber\(vgmDeclarations/);
+  // Fix 11 B6: the VGM number comes from the server series when the VGM is saved
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('VGM'/);
 });
 
 test('H7: an import only sees inbound sailings, no export cutoffs and import charge lines; no same-port sailing is listed', () => {
@@ -837,8 +840,8 @@ test('H7: an import only sees inbound sailings, no export cutoffs and import cha
   assert.match(cs, /cyCutoff: jobType === 'Import' \? '' : cyCutoff/);
   assert.match(read('../pages/sailing-hub/SailingHubPage.tsx'), /visibleSailings\(allSailings\)/);
   assert.match(read('../context/AppContext.tsx'), /isSameLegSailing\(s\)/);
-  // an auto-listed import voyage loads at the overseas origin, not at the Indian discharge port
-  assert.match(read('../context/AppContext.tsx'), /legRoute\.isImport \? \(legRoute\.originMissing/);
+  // a suggested import voyage loads at the overseas origin, not at the Indian discharge port (Fix 11 B12: suggested, not auto-made)
+  assert.match(read('./autoSuggestions.ts'), /legRoute\.isImport \? \(legRoute\.originMissing/);
 });
 
 test('H8: issuing an HBL uses the app\'s own dialog and warns (never blocks) on a missing MBL or VGM', () => {

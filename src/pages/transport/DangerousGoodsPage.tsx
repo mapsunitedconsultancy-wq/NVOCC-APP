@@ -18,7 +18,6 @@ import {
 import { getPortDisplayName } from '../../utils/portUtils';
 import { CONTAINER_TYPES, validateContainerLoadCapacity, validateContainerNo } from '../../lib/iso6346';
 import { formatLocalDateTimeISO } from '../../lib/time';
-import { nextDgdNumber } from '../../lib/dgdNumber';
 import { resolveDocPrefix } from '../../lib/manifestDocs';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
@@ -247,7 +246,7 @@ export const DangerousGoodsPage: React.FC = () => {
     setSegregationResult(res.message);
   };
 
-  const handleCreateDgd = (e: React.FormEvent) => {
+  const handleCreateDgd = async (e: React.FormEvent) => {
     e.preventDefault();
     const cleanUn = unNumber.trim().toUpperCase();
     if (!/^UN\d{4}$/.test(cleanUn)) {
@@ -317,8 +316,9 @@ export const DangerousGoodsPage: React.FC = () => {
       return;
     }
     const newDg: DangerousGoodsItem = {
-      id: 'dg-' + Date.now(),
-      declarationNumber: nextDgdNumber(dgShipments, docPrefixForDgd),
+      // Fix 11 B6: the DGD number comes from the server when it is saved, and stays on the record
+      id: '',
+      declarationNumber: '',
       shipmentId: linkedShip?.id || linkedHbl?.shipmentId || '',
       hblNumber: linkedHbl?.hblNumber || hblNumber.trim(),
       containerNumber: containerNumber.trim().toUpperCase() || undefined,
@@ -349,7 +349,8 @@ export const DangerousGoodsPage: React.FC = () => {
       ...(packerName.trim() ? { packerName: packerName.trim() } : {}),
       ...(packerPlaceDate.trim() ? { packerPlaceDate: packerPlaceDate.trim() } : {}),
     };
-    addDgShipment(newDg);
+    const savedDg = await addDgShipment(newDg);
+    if (!savedDg) return;
     setSegGroup('');
     setControlTemp('');
     setEmergencyTemp('');

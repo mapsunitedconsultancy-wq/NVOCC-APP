@@ -1,4 +1,5 @@
 import { quoteHasBooking } from '../../lib/quoteBooking';
+import { newRecordId } from '../../lib/recordIds';
 import { quoteDeskOptions } from '../../lib/quoteDesks';
 import { dgStubFromQuote, dgStubToastText } from '../../lib/dgForm';
 import React, { useEffect, useMemo, useState } from 'react';
@@ -105,7 +106,7 @@ export const QuotationPipelinePage: React.FC = () => {
     sailings,
     users,
     firmDetails,
-    allocateNextDocNumber,
+    requestDocNumber,
     ensureNumberingPrefix,
     addDgShipment,
     openBookingFromQuote,
@@ -488,7 +489,7 @@ export const QuotationPipelinePage: React.FC = () => {
     .filter(q => q.stage !== 'Lost' && q.stage !== 'Expired')
     .reduce((acc, q) => acc + (getCanonicalQuoteTotals(q).totalSellINR || 0), 0);
 
-  const handleCreateRfq = (e: React.FormEvent) => {
+  const handleCreateRfq = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!customerName.trim() || !polCode.trim() || !podCode.trim() || !commodity.trim()) {
       const err = 'Shipper Name, POL, POD, and Commodity are required to create an RFQ.';
@@ -527,8 +528,15 @@ export const QuotationPipelinePage: React.FC = () => {
       equipmentRows.reduce((sum, r) => sum + (Number(r.qty) || 0), 0)
     );
     const primaryEq = equipmentRows[0]?.containerType || "40'HC";
+    // A4: a new company is asked for its prefix first.
     if (!ensureNumberingPrefix()) return;
-    const allocatedQuoteNumber = allocateNextDocNumber('QUOTE');
+    // Fix 11 B6: the quote number comes from the server, only after every check above passed
+    const quoteNo = await requestDocNumber('QUOTE', getSystemDateISO());
+    if (!quoteNo.ok) {
+      showToast('error', 'Quote not saved', quoteNo.offline ? "Couldn't get a quote number from the server. Nothing was saved; try again when you're online." : quoteNo.error);
+      return;
+    }
+    const allocatedQuoteNumber = quoteNo.number;
     const polDisplay = resolvePortLabel(polCode);
     const podDisplay = resolvePortLabel(podCode);
     const effectiveFpodCode = fpodSameAsPod ? podCode : fpodCode;
@@ -571,7 +579,7 @@ export const QuotationPipelinePage: React.FC = () => {
     const fin = computeChargeFinancials(initialLines, quoteFxRates);
 
     const newQ: SalesQuotation = {
-      id: `quote-pipe-${Date.now()}`,
+      id: newRecordId('quote'),
       quoteNumber: allocatedQuoteNumber,
       issueDate: formatDateStandard(issueDate),
       customerId: selectedShipperId || `p-${Date.now()}`,
@@ -656,7 +664,7 @@ export const QuotationPipelinePage: React.FC = () => {
     if (rfqHazardous) {
       // Fix 9 (A3): only what was typed is copied; every other DG field stays blank until the DG desk fills it
       const stub = dgStubFromQuote({
-        id: `dg-q-${Date.now()}`,
+        id: newRecordId('dg-q'),
         quoteNumber: allocatedQuoteNumber,
         unNumber: rfqUnNumber,
         dgClass: rfqDgClass,

@@ -89,7 +89,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, allocateNextDocNumber, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
+  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
   const perm = usePermission();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
@@ -330,7 +330,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     paymentGateCleared,
   });
 
-  const handleIssueDO = () => {
+  const handleIssueDO = async () => {
     if (!issueReadiness.formComplete) {
       showToast('error', 'Delivery Order Incomplete', `Still needed: ${issueReadiness.missing.filter(m => !m.startsWith('Gate')).join(', ')}.`);
       return;
@@ -351,12 +351,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
       return;
     }
 
-    // A blank DO number is taken from the company's own numbering series
+    // A blank DO number is taken from the company's own series, from the server, when the DO is saved (Fix 11 B6)
     if (!doNumber.trim() && !ensureNumberingPrefix()) return;
-    const finalDoNumber = doNumber.trim() || allocateNextDocNumber('DO');
     const newDo: DeliveryOrderItem = {
-      id: `do-${Date.now()}`,
-      doNumber: finalDoNumber,
+      id: '',
+      doNumber: doNumber.trim(),
       doDate,
       shipmentId: selectedShipmentId,
       mblNumber: mblNumber.trim() || linkedMblNumber(importJobs.find(j => j.id === selectedShipmentId), mbls as any[], hbls as any[]),
@@ -392,11 +391,12 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     };
 
     // The data layer re-checks the release rules (Finance / Super Admin only for a waiver) and logs it
-    if (!addDeliveryOrder(newDo)) return;
-    showToast('success', `Delivery Order ${finalDoNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
+    const saved = await addDeliveryOrder(newDo);
+    if (!saved) return;
+    showToast('success', `Delivery Order ${saved.doNumber} Issued!`, 'All gates verified (Telex Released + Charges Paid).');
     onClose();
     // Open immediately in PrintModal so user can download PDF
-    setActivePrintDoc({ type: 'DO', data: newDo });
+    setActivePrintDoc({ type: 'DO', data: saved });
   };
 
   return (

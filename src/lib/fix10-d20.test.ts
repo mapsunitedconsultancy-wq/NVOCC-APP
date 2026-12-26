@@ -57,7 +57,7 @@ ok('repositioningMoves is a synced collection', (WORKSPACE_COLLECTION_KEYS as re
 ok('repositioningMoves is drop-guarded', (LIST_DROP_GUARD_KEYS as readonly string[]).includes('repositioningMoves'));
 const ctx = read('src/context/AppContext.tsx');
 ok('AppContext exposes addRepositioningMove', /addRepositioningMove/.test(ctx));
-ok('AppContext applies the snapshot key', /setRepositioningMoves\(snap\.repositioningMoves/.test(ctx));
+ok('AppContext applies the snapshot key', /setRepositioningMoves\(snap\.repositioningMoves|L\('repositioningMoves', snap\.repositioningMoves, setRepositioningMoves/.test(ctx));
 ok('snapshot type carries repositioningMoves', /repositioningMoves\?: any\[\]/.test(read('src/services/supabaseSyncService.ts')));
 ok('Empty stock panel has a Planner view', /data-empty-planner/.test(read('src/components/container-control/EmptyStockPanel.tsx')));
 

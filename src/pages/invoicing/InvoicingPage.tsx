@@ -176,11 +176,11 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   };
   const printReceipt = (inv: Invoice, payment: InvoicePayment) => setActivePrintDoc({ type: 'RECEIPT', data: { invoice: inv, payment, all: invoices } } as any);
 
-  const handleConfirmPayment = () => {
+  const handleConfirmPayment = async () => {
     if (!selectedInvoice) return;
     // R14: more than the open balance is refused (the context checks it too); payment date and TDS are recorded
     if (payProblems.length > 0) return;
-    const receiptNo = recordPayment(selectedInvoice.id, payAmount, payMode, payRef, { paymentDateIso: payDate, tdsDeductedINR: payTds, receiptUtr: payRef, bankAccountId: payBankId || undefined, note: payNote });
+    const receiptNo = await recordPayment(selectedInvoice.id, payAmount, payMode, payRef, { paymentDateIso: payDate, tdsDeductedINR: payTds, receiptUtr: payRef, bankAccountId: payBankId || undefined, note: payNote });
     if (!receiptNo) return;
     setSelectedInvoice(null);
     setPayTds(0);
@@ -210,7 +210,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   };
 
   const cnOpenToCredit = cnTarget ? openToCreditINR(cnTarget, invoices) : 0;
-  const handleConfirmCn = () => {
+  const handleConfirmCn = async () => {
     if (!cnTarget) return;
     if (!cnReason.trim()) {
       showToast('error', 'Reason Required', 'Enter why this credit note is being issued.');
@@ -220,7 +220,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
       showToast('error', 'Check the amount', `Enter an amount between ₹1 and ₹${cnOpenToCredit.toLocaleString('en-IN')} (still open to credit).`);
       return;
     }
-    const created = createCreditNote(cnTarget.id, cnAmount, cnReason.trim(), cnDate);
+    const created = await createCreditNote(cnTarget.id, cnAmount, cnReason.trim(), cnDate);
     if (created) {
       setCnTarget(null);
       setCnReason('');

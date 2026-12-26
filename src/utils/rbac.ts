@@ -191,6 +191,9 @@ export const PERMISSION_ACTIONS = [
   'tally.edit',
   // Fix 10 D10: import records from a spreadsheet (Operations, Finance or Super Admin)
   'data.import',
+  // Fix 11 G1: move a job's status back (with a reason), edit VGM status, extend a DO, approve a vendor bill,
+  // release a credit hold
+  'job.status.revert', 'vgm.edit', 'do.extend', 'vendorBill.approve', 'credit.release',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -223,6 +226,11 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'tally.edit': 'Edit the Tally ledger mapping',
   'data.import': 'Import records from a spreadsheet',
   'slot.edit': 'Record a slot / co-loading purchase',
+  'job.status.revert': "Move a job's status back (with a reason)",
+  'vgm.edit': 'Change a VGM status (sent to line, rejected)',
+  'do.extend': "Extend a Delivery Order's validity",
+  'vendorBill.approve': 'Approve or dispute a vendor bill',
+  'credit.release': 'Release a credit hold',
 };
 
 type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
@@ -230,8 +238,8 @@ type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer'
 /** Default actions per fixed role (approval.decide is decided per request, see can()). */
 export const FIXED_ROLE_ACTIONS: Record<FixedRole, readonly PermissionAction[]> = {
   super_admin: PERMISSION_ACTIONS,
-  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit', 'data.import'],
-  operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide', 'slot.edit', 'data.import'],
+  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit', 'data.import', 'vendorBill.approve', 'credit.release', 'do.extend'],
+  operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide', 'slot.edit', 'data.import', 'vgm.edit', 'job.status.revert'],
   sales: [],
   customer: [],
 };
@@ -293,6 +301,14 @@ export function cannotReason(user: UserLike, action: PermissionAction, ctx: CanC
   if (can(user, action, ctx)) return '';
   if (action === 'approval.decide' && String(ctx.approverRole || '').toLowerCase() === 'finance') return 'Finance approval needed';
   return `Needs ${rolesAllowedText(action, ctx)}`;
+}
+
+/**
+ * Fix 11 R13: props for a button that edits a module (the module rights ticked on the role): disabled with the reason
+ * when the role may not edit it, never hidden.
+ */
+export function moduleEditButtonProps(user: UserLike, moduleId: string, label = 'this page'): { disabled: boolean; title?: string } {
+  return canEditModule(roleOf(user), moduleId) ? { disabled: false } : { disabled: true, title: `Your role cannot edit ${label}` };
 }
 
 /** Props for a button that runs an action: shown disabled with the reason when not allowed (never hidden). */

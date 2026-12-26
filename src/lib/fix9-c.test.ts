@@ -210,7 +210,8 @@ test('C3: status words (old Unparsed shows as New), "<n> to review" badge, "Fiel
 
 test('C3: SI number from the company series; Convert to HBL draft carries the new fields; SIs sync', async () => {
   const page = read('../pages/customs-cha/ShippingInstructionsPage.tsx');
-  assert.match(page, /allocateSeriesNumber\('SI'\)/);
+  // Fix 11 B6: the SI number comes from the server when the SI is saved (addShippingInstruction asks for it)
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('SI'/);
   assert.match(page, /marksAndNumbers: draftReviewModal\.marksAndNumbers/);
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /marksAndNumbers: overrides\?\.marksAndNumbers \?\? si\.parsedData\.marksAndNumbers/);
@@ -344,7 +345,8 @@ test('C5: an IGM CSV / Excel file is read into lines by the paste reader; a PDF 
   assert.match(page, /<FileUploadField[\s\S]*module="igm"/);
   assert.match(page, /data-igm-csv/);
   assert.match(page, /allocateSeriesNumber|igmNumber/);
-  assert.match(read('../context/AppContext.tsx'), /allocateSeriesNumber\('IGM'/);
+  // Fix 11 B6: the IGM number comes from the server series
+  assert.match(read('../context/AppContext.tsx'), /requestDocNumber\('IGM'/);
 });
 
 test('C5: inbound list keeps an ETA-passed vessel with no arrival, labelled; future-only rule stays for the rest', async () => {
@@ -525,8 +527,11 @@ test('C8: duplicate leg warns; steps record a time each; delayed resumes the ste
 test('C8: trip and LR numbers from the series; no prefill, no random, no invented transporter or fuel surcharge', () => {
   const page = read('../pages/transport/TruckingJobsPage.tsx');
   const create = page.slice(page.indexOf('const handleCreateTrip'), page.indexOf('const nowLocal'));
-  assert.match(create, /allocateSeriesNumber\('TRIP'\)/);
-  assert.match(create, /allocateSeriesNumber\('LR'\)/);
+  // Fix 11 B6: trip and LR numbers come from the server series when addTruckingTrip saves (not in the form)
+  const ctxSrc = read('../context/AppContext.tsx');
+  assert.match(ctxSrc, /requestDocNumber\('TRIP'/);
+  assert.match(ctxSrc, /requestDocNumber\('LR'/);
+  assert.doesNotMatch(create, /allocateSeriesNumber/);
   assert.doesNotMatch(create, /Math\.random|'tr-' \+ Date\.now\(\)|fuelSurchargeINR: 1200|Dispatched for direct port loading/);
   assert.match(create, /shipmentId: tripShipmentId/);
   assert.doesNotMatch(page, /demoSample\(/, 'the trip form starts empty');
@@ -797,7 +802,7 @@ test('C13: AppContext records through the series and the shared function; revers
   const ctx = read('../context/AppContext.tsx');
   const rec = ctx.slice(ctx.indexOf('const recordPayment = '), ctx.indexOf('const reversePayment = '));
   assert.match(rec, /requirePermission\('invoice\.recordPayment'/);
-  assert.match(rec, /allocateSeriesNumber\('RCPT'\)/);
+  assert.match(rec, /requestDocNumber\('RECEIPT'/); // Fix 11 B6: the receipt number from the server series
   assert.match(rec, /withPayments\(/);
   assert.match(rec, /bankAccountId: bankAcc\?\.id/);
   const rev = ctx.slice(ctx.indexOf('const reversePayment = '), ctx.indexOf('const cancelInvoice = '));

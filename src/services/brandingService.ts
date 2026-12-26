@@ -1,3 +1,4 @@
+import { safeWriteText } from '../lib/safeStorage';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
 import { supabase, isSupabaseConfigured, persistAuthSession, readStoredAuthSession } from './supabase';
 import { processImageFile } from '../utils/imageUtils';
@@ -208,40 +209,9 @@ export function writeFirmIdentityBackup(identity: Record<string, any>): boolean 
     sessionSaved = true;
   } catch {}
 
-  try {
-    window.localStorage.setItem(FIRM_IDENTITY_STORAGE_KEY, serialized);
-    localSaved = true;
-  } catch {
-    // Recover from full localStorage quota by evicting non-critical / regeneratable caches
-    const evictableKeys = [
-      'maps_audit',
-      'maps_audit_logs',
-      'maps_comms',
-      'maps_communications',
-      'maps_firm_identity_tmp',
-      'maps_managed_containers_v2',
-      'maps_sales_quotations',
-      'maps_igm_records',
-      'maps_shipping_instructions',
-      'maps_cha_jobs',
-      'maps_trucking_trips',
-      'maps_dg_shipments',
-      'maps_vendor_bills',
-      'maps_vgm_declarations',
-      'maps_sailings',
-      'maps_arrival_notices',
-      'maps_docs',
-      'maps_firm_details',
-    ];
-    for (const key of evictableKeys) {
-      try {
-        window.localStorage.removeItem(key);
-        window.localStorage.setItem(FIRM_IDENTITY_STORAGE_KEY, serialized);
-        localSaved = true;
-        break;
-      } catch {}
-    }
-  }
+  // Fix 11 B13: a full browser store never deletes business lists to make room (they may not be saved yet). Only the
+  // image caches are dropped (they are fetched again from the company files), then the write is tried once more.
+  localSaved = safeWriteText(FIRM_IDENTITY_STORAGE_KEY, serialized);
 
   return localSaved || sessionSaved;
 }

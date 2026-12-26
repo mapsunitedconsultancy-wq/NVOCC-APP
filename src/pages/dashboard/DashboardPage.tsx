@@ -83,8 +83,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     sailings,
     invoices,
     vendorBills,
-    lcRecords,
-    marinePolicies,
     managedContainers,
     auditLogs,
     setActiveView,
@@ -296,43 +294,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   // Vessel ETA Tracker: import arrivals (or, when there is no import job, upcoming export sailings), sorted by date
   const vesselTracker = buildVesselTracker(shipments, getToday(), 6, { carrierOf: j => jobCarrierName(j, mbls as any[], hbls as any[], sailings as any[]), statusOf: j => trackingOf(j).statusLabel });
 
-  // Live Expiry Alerts derived from Insurance Policies & LCs (no demo placeholders)
-  const todayIso = getToday();
-  const expiryAlerts = [
-    ...marinePolicies
-      .filter(p => p.status === 'Active' && Boolean(p.issueDate))
-      .map(p => {
-        const linkedJob = shipments.find(s => s.id === p.shipmentId);
-        const daysSinceIssue = daysBetween(p.issueDate, todayIso);
-        const daysLeft = 365 - daysSinceIssue;
-        return {
-          type: 'Cargo Insurance',
-          title: `${p.insurer || 'Marine Policy'} #${p.policyNumber}`,
-          shipmentId: p.shipmentId || 'Open Policy',
-          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago` : `in ${daysLeft}d (${formatDashDate(p.issueDate)} + 1y)`,
-          daysLeft,
-          risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
-          party: linkedJob?.shipperName || p.insurer || 'Policy Holder',
-        };
-      })
-      .filter(item => item.daysLeft <= 14),
-    ...lcRecords
-      .filter(lc => lc.status !== 'Realized' && Boolean(lc.expiryDate))
-      .map(lc => {
-        const linkedJob = shipments.find(s => s.id === lc.shipmentId);
-        const daysLeft = daysBetween(todayIso, lc.expiryDate);
-        return {
-          type: 'Letter of Credit (LC)',
-          title: `LC #${lc.lcNumber} (${lc.issuingBank || 'Bank'})`,
-          shipmentId: lc.shipmentId || 'Unlinked',
-          expiry: daysLeft < 0 ? `Expired ${Math.abs(daysLeft)}d ago (${formatDashDate(lc.expiryDate)})` : `in ${daysLeft}d (${formatDashDate(lc.expiryDate)})`,
-          daysLeft,
-          risk: daysLeft <= 4 ? 'Critical' : 'Urgent',
-          party: linkedJob?.shipperName || lc.issuingBank || 'LC Applicant',
-        };
-      })
-      .filter(item => item.daysLeft <= 14),
-  ].sort((a, b) => a.daysLeft - b.daysLeft);
 
   // B14: one shared predicate (isBehindVoyageJob) for "pre-sail on a departed voyage" — Dashboard and Intelligence agree.
   const behindVoyageJobs = activeShipmentsList.filter(s => isBehindVoyageJob(s, sailings));
@@ -1192,52 +1153,6 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               </div>
             </div>
           </div>
-          {/* Item 14: Expiry Alerts for Insurance / LC */}
-          <div data-dash-card="expiry" className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 shadow-sm">
-          <div>
-            <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-[#1C2D4A] mb-3">
-              <span className="text-xs font-bold text-[#F4EFE6] uppercase tracking-wider flex items-center gap-1.5">
-                <ShieldCheck className="w-4 h-4 text-amber-400 shrink-0" />
-                <span>Insurance & LC Expiry Alerts</span>
-              </span>
-              <span className="text-[10px] text-amber-400 font-mono font-bold shrink-0">Action Required</span>
-            </div>
-
-            <div className="space-y-3">
-              {expiryAlerts.length === 0 ? (
-                <div className="p-4 rounded-lg bg-[#16263F] border border-[#26395A] text-center text-xs text-[#A8A299]">
-                  No LCs or marine insurance policies expiring within 14 days.
-                </div>
-              ) : (
-                expiryAlerts.map((alert, idx) => (
-                  <div key={idx} className="p-2.5 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 text-xs">
-                    <div className="flex flex-wrap items-center justify-between gap-1">
-                      <span className="text-[10px] font-bold px-1.5 py-0.2 rounded bg-amber-950 text-amber-300 border border-amber-800 uppercase">
-                        {alert.type}
-                      </span>
-                      <span className="font-mono text-rose-400 font-bold text-[10px]">
-                        {/^Expired/.test(alert.expiry) ? alert.expiry : `Expires ${alert.expiry}`}
-                      </span>
-                    </div>
-                    <h4 className="font-semibold text-[#F4EFE6] text-[11px] break-words">{alert.title}</h4>
-                    <p className="text-[10px] text-[#A8A299] line-clamp-1">{alert.party}</p>
-                    <div className="pt-1 flex flex-wrap items-center justify-between gap-1 text-[10px]">
-                      <span className="font-mono text-[#E88B2A]">{alert.shipmentId}</span>
-                      {alert.shipmentId && alert.shipmentId !== 'Open Policy' && alert.shipmentId !== 'Unlinked' && (
-                        <button
-                          onClick={() => { setActiveView('shipments'); setViewParam(alert.shipmentId); }}
-                          className="px-2 py-1 rounded bg-[#0F1D33] hover:bg-[#1D3251] text-sky-400 hover:text-sky-300 border border-sky-700/50 font-semibold transition-colors"
-                        >
-                          Open job →
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                ))
-              )}
-            </div>
-          </div>
-        </div>
         </div>
       </div>
 

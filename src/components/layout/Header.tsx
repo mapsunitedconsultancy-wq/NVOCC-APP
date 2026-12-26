@@ -29,7 +29,7 @@ import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { buildAlerts } from '../../lib/alertsView';
 import { getToday } from '../../lib/time';
 import { getSystemDate, formatDateStandard, formatSystemTime } from '../../utils/systemClock';
-import { canAccessModule } from '../../utils/rbac';
+import { canAccessModule, isCustomerLogin } from '../../utils/rbac';
 import { personDisplayName, roleText } from '../../lib/userAdmin';
 
 interface HeaderProps {
@@ -72,7 +72,9 @@ export const Header: React.FC<HeaderProps> = ({
     setActiveView,
     setViewParam,
     logout,
-    customRoles
+    customRoles,
+    workspaceSaveState,
+    retryWorkspaceSave
   } = useApp();
 
   // The dot on the bell shows only when there is a real alert to read
@@ -194,7 +196,7 @@ export const Header: React.FC<HeaderProps> = ({
       {/* Right Controls: Role Switcher, Quick Actions, Alerts, Theme, User */}
       <div className="flex items-center gap-1.5 sm:gap-2 min-w-0 shrink-0">
         {/* Fast Action Buttons (Desktop) — strictly filtered by active role */}
-        {currentUser.role !== 'customer' && (
+        {!isCustomerLogin(currentUser) && (
         <div className="hidden lg:flex items-center gap-1.5 mr-1">
           {canAccessModule(currentUser.role, 'shipments') && (
             <button
@@ -299,6 +301,30 @@ export const Header: React.FC<HeaderProps> = ({
             </div>
           )}
         </div>
+        )}
+
+        {/* Fix 11 B8: is the company data saved? Never silent. */}
+        {!isCustomerLogin(currentUser) && (
+          workspaceSaveState.state === 'unsaved' ? (
+            <button
+              type="button"
+              data-save-pill="unsaved"
+              onClick={retryWorkspaceSave}
+              title={`Not saved: ${workspaceSaveState.reason}. Click to try again now.`}
+              className="flex items-center gap-1 px-2 py-1 text-[10px] font-semibold rounded-lg bg-rose-950 border border-rose-700 text-rose-200 max-w-[16rem]"
+            >
+              <span className="truncate">Not saved: {workspaceSaveState.reason}</span>
+              <span className="shrink-0 underline">— Retry</span>
+            </button>
+          ) : (
+            <span
+              data-save-pill={workspaceSaveState.state}
+              title={workspaceSaveState.state === 'saving' ? 'Your changes are being saved for your company' : 'Everything is saved for your company'}
+              className={`hidden sm:inline-flex items-center px-2 py-1 text-[10px] font-semibold rounded-lg border ${workspaceSaveState.state === 'saving' ? 'bg-[#16263F] border-[#26395A] text-amber-300' : 'bg-[#16263F] border-[#26395A] text-emerald-300'}`}
+            >
+              {workspaceSaveState.state === 'saving' ? 'Saving…' : 'Saved'}
+            </span>
+          )
         )}
 
         {/* Unified Approvals Queue Gatekeeper (Super Admin / Operations / Finance only) */}

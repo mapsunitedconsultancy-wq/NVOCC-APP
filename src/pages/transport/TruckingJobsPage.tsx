@@ -32,7 +32,7 @@ import {
 export const TruckingJobsPage: React.FC = () => {
   // Sample transporter rate cards belong to the demo company only
   const transporterRates = demoOnly(MOCK_TRANSPORTER_RATES);
-  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast, allocateSeriesNumber, shipments, parties, currentUser, advanceTruckingTrip, setTripPod, setActivePrintDoc, firmDetails } = useApp();
+  const { truckingTrips, addTruckingTrip, updateTruckingTrip, showToast, shipments, parties, currentUser, advanceTruckingTrip, setTripPod, setActivePrintDoc, firmDetails } = useApp();
 
   const [activeTab, setActiveTab] = useState<'trips' | 'rate_cards' | 'new_trip'>('trips');
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,7 +89,7 @@ export const TruckingJobsPage: React.FC = () => {
     setTripProblems([]); setDupConfirmedFor('');
   };
 
-  const handleCreateTrip = (e: React.FormEvent) => {
+  const handleCreateTrip = async (e: React.FormEvent) => {
     e.preventDefault();
     const problems = tripFormProblems({ shipmentId: tripShipmentId, containerNumber, transporterName, truckNumber, origin, destination, scheduledPickup });
     setTripProblems(problems);
@@ -100,13 +100,10 @@ export const TruckingJobsPage: React.FC = () => {
       setDupConfirmedFor(dupKey);
       return;
     }
-    // Fix 9 (B4): trip and LR numbers from the company series (never random)
-    const tripNo = allocateSeriesNumber('TRIP');
-    if (!tripNo) return;
-    const lrNo = allocateSeriesNumber('LR');
+    // Fix 11 B6: trip and LR numbers come from the server when the trip is saved (never random, never a browser counter)
     const newTrip: TruckingTrip = {
-      id: 'trip-' + Date.now(),
-      tripNumber: tripNo,
+      id: '',
+      tripNumber: '',
       shipmentId: tripShipmentId,
       containerNumber: containerNumber.trim().toUpperCase(),
       tripType,
@@ -114,7 +111,7 @@ export const TruckingJobsPage: React.FC = () => {
       destination: destination.trim(),
       transporterId,
       transporterName: transporterName.trim(),
-      lrNumber: lrNo,
+      lrNumber: '',
       truckNumber: truckNumber.trim().toUpperCase(),
       driverName: driverName.trim(),
       driverPhone: driverPhone.trim(),
@@ -124,7 +121,7 @@ export const TruckingJobsPage: React.FC = () => {
       fuelSurchargeINR: Number(fuelSurchargeINR) || 0,
       detentionChargeINR: 0,
     };
-    addTruckingTrip(newTrip);
+    if (!(await addTruckingTrip(newTrip))) return;
     resetTripForm();
     setActiveTab('trips');
   };

@@ -126,11 +126,13 @@ test('A1(b): the version rule is also enforced inside the database', () => {
   assert.match(sql, /before update on public\.tenant_workspace_state/);
 });
 
-test('A1(b): the app reloads the latest data and shows the exact message when a save is refused', () => {
+test('A1(b): the app reloads the latest data when a save is refused (fix 11: and saves the merged copy itself)', () => {
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /res\.reason === 'stale'/);
-  assert.match(ctx, /loadLatestWorkspaceRef\.current\('stale'\)/);
-  assert.match(ctx, /showToast\('warning', STALE_SAVE_TITLE, STALE_SAVE_MESSAGE\)/);
+  // Fix 11 B3/B4: a refused (older-copy) save is no longer a "please save again": the latest copy is loaded, this
+  // browser's work is laid on top, and that merged copy is saved straight away (nothing typed is lost).
+  assert.match(ctx, /await loadWorkspaceNow\('stale'\)/);
+  assert.match(ctx, /saveAfterApplyRef\.current = true/);
 });
 
 test('A1(c): the audit log is not part of the saved snapshot and is not written there', () => {
@@ -356,7 +358,8 @@ test('B6: the DO number hint comes from the shared numbering rule and the compan
   assert.match(doJobs.doNumberHint({ doNextSeq: 1 }, true), /^DO\/\d{2}-\d{2}\/0001$/, 'no company prefix invented from the name');
   // Hint and the allocated number are the same function
   assert.equal(doJobs.buildDoNumber(cfg, true, 5, { fy: '26-27' }), 'DOC/DO/26-27/0005');
-  assert.match(read('../context/AppContext.tsx'), /buildDoNumber\(cfg, true, doSeq, \{ fy \}\)/);
+  // Fix 11 B6: the server number is formatted by the same buildDoNumber (docNumbers.ts plans the series)
+  assert.match(read('./docNumbers.ts'), /buildDoNumber\(cfg, true, seq, \{ fy \}\)/);
   assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /doNumberHint\(numberingConfig, isNewTenantWorkspace\(\)/);
   // The demo company keeps its own LANDO series
   assert.match(doJobs.doNumberHint({ doPrefix: 'LANDO', doNextSeq: 3632035 }, false), /^LANDOMUN3632035$/);
@@ -534,7 +537,7 @@ test('C5: an empty DO cannot be issued; the gates (or a logged waiver) decide', 
   // issuing marks the job and uses the data layer's release check
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /doStatus: 'Issued'/);
-  assert.match(ctx, /if \(!guardDoRelease\(doItem, undefined\)\) return false;/);
+  assert.match(ctx, /if \(!guardDoRelease\(doItem, undefined\)\) return null;/);
 });
 
 test('C5: the DO PDF carries only the record\'s own details, validity and deposit - no sample values', () => {
@@ -1130,8 +1133,9 @@ test('E: the dashboard page has independent columns, one date format and no fake
   assert.match(page, /No data yet/);
   assert.match(page, /formatDashDate/);
   assert.doesNotMatch(page, /Real-time AIS|banking desk|Shipper Score|APSEZ \/ MICT|Renewal Queued/);
-  // an expired LC reads "Expired 36d ago", never "Expires Expired 36d ago"
-  assert.match(page, /\/\^Expired\/\.test\(alert\.expiry\)/);
+  // Fix 11 B1: the LC / insurance expiry card was built from sample records only (no real LC or insurance list
+  // exists yet), so it is removed; the "Expires Expired" wording it once had can no longer appear.
+  assert.doesNotMatch(page, /Insurance & LC Expiry Alerts/);
 });
 
 // ════════════════════════════════════════════════════════════════════════════════════════════

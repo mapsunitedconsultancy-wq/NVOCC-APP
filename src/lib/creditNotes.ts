@@ -33,6 +33,26 @@ export function mirrorCreditNoteFields(orig: Inv, creditAmountINR: number, reaso
   return { lineItems: lines, subtotal, cgstAmount: cgst, sgstAmount: sgst, igstAmount: igst, totalTax, roundOff, grandTotal: r2(creditAmountINR) };
 }
 
+/**
+ * Fix 11 D16: the invoice fields a credit note carries over, by name (never a copy of the whole invoice). Receipts,
+ * TDS, e-invoice (IRN / ack / QR), D&D days, cancellation and payment-link fields stay on the invoice only.
+ */
+export const CREDIT_NOTE_COPIED_FIELDS = [
+  'copyLabel', 'shipmentId', 'hblId', 'houseBlNo', 'masterBlNo', 'containerInfo', 'vesselVoyage', 'etdDate', 'etaDate',
+  'polName', 'podName', 'cargoDescription', 'grossWeight', 'referenceNo',
+  'billToPartyId', 'billToPartyName', 'billToAddress', 'billToAttn', 'billToGstin', 'billToPan', 'billToState', 'billToStateCode',
+  'billToCountry', 'billToVatId', 'shipToPartyName', 'shipToAddress', 'shipToAttn', 'shipToGstin', 'shipToVatId', 'shipToCountry', 'shipToEori',
+  'placeOfSupply', 'isExport', 'isReverseCharge', 'currencyMode', 'exchangeRate', 'exchangeRateRefDate', 'lutArn',
+  'bankAccountName', 'bankAccountNumber', 'bankName', 'bankIfsc', 'bankSwift', 'bankUpi', 'bankSnapshot', 'paymentTerms',
+] as const;
+
+/** The base of a new credit note against `orig`: only the copied fields, nothing paid, no e-invoice, no D&D. */
+export function creditNoteBase(orig: Inv): Partial<Inv> {
+  const out: Record<string, any> = {};
+  for (const k of CREDIT_NOTE_COPIED_FIELDS) if ((orig as any)[k] !== undefined) out[k] = (orig as any)[k];
+  return { ...out, payments: [], tdsDeductedINR: 0, amountPaid: 0, balanceDue: 0, termsConditions: [], creditNoteForInvoiceId: orig.invoiceNumber || orig.id };
+}
+
 /** An old credit note kept the whole amount as taxable with no tax heads, while the invoice it reverses carried GST. */
 export function creditNoteNeedsMirror(cn: Inv, orig?: Inv | null): boolean {
   if (!cn || cn.invoiceType !== 'Credit Note' || !orig) return false;

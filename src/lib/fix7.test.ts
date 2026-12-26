@@ -453,7 +453,8 @@ test('C1: every key that holds containers, EIRs, stage history, jobs, carriers a
   }
   // the records are saved under those keys by the app
   const app = read('../context/AppContext.tsx');
-  assert.match(app, /localStorage\.setItem\('maps_managed_containers_v2'/);
+  // Fix 11 B13: written through the safe storage helper
+  assert.match(app, /(localStorage\.setItem|safeWriteJson)\('maps_managed_containers_v2'/);
   assert.match(app, /runWorkspaceSave[\s\S]*managedContainers/);
 });
 
@@ -508,7 +509,8 @@ test('C4: advancing a stage changes the job date and the tracker milestone; the 
   assert.match(page, /activeFleetContainers\.find\(c => c\.id === lifecycleId\)/);
   const app = read('../context/AppContext.tsx');
   const apply = app.slice(app.indexOf('const applyWorkspaceSnapshot'), app.indexOf('const workspaceLoadingRef'));
-  for (const piece of ['setShipments(', 'setManagedContainers(', 'setDdTariffs(', 'setSailings(', 'setMbls(', 'setHbls(']) {
+  // Fix 11 B5/B8: the snapshot is applied list by list through one helper (L('shipments', snap.shipments, setShipments))
+  for (const piece of ['setShipments', 'setManagedContainers', 'setDdTariffs', 'setSailings', 'setMbls', 'setHbls']) {
     assert.ok(apply.includes(piece), `a synced snapshot sets ${piece}`);
   }
 });

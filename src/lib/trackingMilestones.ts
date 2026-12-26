@@ -10,6 +10,7 @@
  *
  * Statuses keep their existing names. The derived status only ever moves a job FORWARD of what is stored.
  */
+import { findJobSailing as findJobSailingShared } from './sailingKey';
 import { parseManifestDate, formatDocDate } from './manifestDocs';
 import { resolveJobRoute } from './importRoute';
 import { deriveBoxStage } from './containerStageSync';
@@ -120,11 +121,9 @@ function eventDate(job: Rec, re: RegExp): string {
   return ev ? fmt(ev.timestamp) : '';
 }
 
-/** The sailing a job is on (same vessel, and the same voyage when both name one). */
+/** Fix 11 C4: the sailing a job is on comes from the one shared rule (saved sailingId first, then vessel + voyage). */
 export function findJobSailing(job: Rec, sailings: Rec[] = []): Rec | undefined {
-  return (sailings || []).find(s =>
-    has(s.vesselName) && up(s.vesselName) === up(job?.vesselName) &&
-    (!has(s.voyageNo) || !has(job?.voyageNumber) || up(s.voyageNo) === up(job?.voyageNumber)));
+  return findJobSailingShared(job, sailings);
 }
 
 function dayOnly(d: Date | null): Date | null {

@@ -678,9 +678,11 @@ test('B11: a non-demo company never gets MAPS (or LANDO) in its document numbers
 
 test('B11: VGM, EGM and IGM numbers use the company\'s own prefix; without one the print asks for it', () => {
   const c = ctx({ docPrefix: 'MPT', seqs: { VGM: 1, EGM: 4, IGM: 12 } });
-  assert.equal(pm.buildVgmPrintModel({}, c).vgmNumber, 'MPT/VGM/26-27/0001');
-  assert.equal(pm.buildEgmPrintModel({}, c).egmNumber, 'MPT/EGM/26-27/0004');
-  assert.equal(pm.buildIgmPrintModel({}, c).igmNumber, 'MPT/IGM/26-27/0012');
+  // Fix 11 B6: a record with no saved number prints "Not numbered" (a number is never made up at print time);
+  // an old record that saved its serial still prints that serial with the company prefix.
+  assert.equal(pm.buildVgmPrintModel({}, c).vgmNumber, 'Not numbered');
+  assert.equal(pm.buildEgmPrintModel({ egmSerial: 4 }, c).egmNumber, 'MPT/EGM/26-27/0004');
+  assert.equal(pm.buildIgmPrintModel({ igmSerial: 12 }, c).igmNumber, 'MPT/IGM/26-27/0012');
   for (const m of [pm.buildVgmPrintModel({}, ctx({ docPrefix: '' })), pm.buildEgmPrintModel({}, ctx({ docPrefix: '' })), pm.buildIgmPrintModel({}, ctx({ docPrefix: '' }))] as any[]) {
     assert.equal(m.prefixMissing, true);
     assert.doesNotMatch(m.vgmNumber || m.egmNumber || m.igmNumber, /MAPS/);

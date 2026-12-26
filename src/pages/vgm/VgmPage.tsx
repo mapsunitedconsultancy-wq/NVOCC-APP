@@ -5,7 +5,7 @@ import { useApp } from '../../context/AppContext';
 import { VgmDeclaration, EquipmentType } from '../../types';
 import { Modal } from '../../components/common/Modal';
 import { getEquipmentSpec, EQUIPMENT_MASTER } from '../../utils/equipmentMaster';
-import { isVgmAcknowledged, vgmCarrierAckPatch } from '../../lib/vgmChecks';
+import { isVgmAcknowledged, vgmCarrierAckPatch, openVgmFor } from '../../lib/vgmChecks';
 import { vgmNumberOf } from '../../lib/vgmNumbering';
 import { validateISO6346 } from '../../utils/validators';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
@@ -165,7 +165,7 @@ export const VgmPage: React.FC = () => {
     if (box) fillFromBox(activeShipment, box);
   };
 
-  const handleSubmitVgm = (e: React.FormEvent) => {
+  const handleSubmitVgm = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!selectedShipmentId) {
       showToast('error', 'Select the Shipment', 'Choose the job this VGM belongs to.');
@@ -185,7 +185,8 @@ export const VgmPage: React.FC = () => {
     }
 
     const newVgm: VgmDeclaration = {
-      id: `VGM-${new Date().getFullYear()}-${String(vgmDeclarations.length + 1).padStart(3, '0')}`,
+      // Fix 11 D3 / B6: a UUID id and a server number are given when it is saved (never the list length)
+      id: '',
       shipmentId: selectedShipmentId,
       hblNumber: activeShipment?.hblNo,
       containerNumber: containerNumber.toUpperCase(),
@@ -214,7 +215,14 @@ export const VgmPage: React.FC = () => {
       status: 'Draft'
     };
 
-    addVgmDeclaration(newVgm);
+    // Fix 11 D3: one open VGM per box on a job; a second one replaces the first only when the person says so
+    const open = openVgmFor(selectedShipmentId, newVgm.containerNumber, vgmDeclarations as any[]);
+    const replace = open
+      ? window.confirm(`${vgmNumberOf(open as any)} is already recorded for ${newVgm.containerNumber} on this job.\n\nReplace it with this new VGM? The old one is kept in the list, marked replaced, and no longer counts.`)
+      : false;
+    if (open && !replace) return;
+    const saved = await addVgmDeclaration(newVgm, { replaceExisting: replace });
+    if (!saved) return;
     setShowCreateModal(false);
   };
 

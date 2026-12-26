@@ -71,14 +71,19 @@ export function headerBand(ctx: PrintCtx, fallbackSub: string): HeaderBandModel 
   };
 }
 
+/**
+ * Fix 11 B6: a manifest print shows the number SAVED on its record (given by the server when the record was made).
+ * A record without one shows "Not numbered": a number is never worked out at print time (it gave every voyage 0001,
+ * and a number made from a counter changed after a delete). `serial` is read only when an old record saved one.
+ */
 export function docNumber(kind: 'VGM' | 'EGM' | 'IGM', explicit: unknown, ctx: PrintCtx, serial: unknown): { number: string; prefixMissing: boolean } {
   const given = str(explicit);
   if (given) return { number: given, prefixMissing: false };
-  const seq = Number(serial ?? ctx.seqs?.[kind] ?? 1);
-  return {
-    number: buildManifestNumber(kind, ctx.docPrefix, seq, { fy: ctx.fy }),
-    prefixMissing: !ctx.docPrefix,
-  };
+  const seq = Number(serial);
+  if (serial !== undefined && serial !== null && serial !== '' && Number.isFinite(seq) && seq > 0 && ctx.docPrefix) {
+    return { number: buildManifestNumber(kind, ctx.docPrefix, seq, { fy: ctx.fy }), prefixMissing: false };
+  }
+  return { number: 'Not numbered', prefixMissing: !ctx.docPrefix };
 }
 
 // ─────────────────────────────────────────────────────────────────────────────

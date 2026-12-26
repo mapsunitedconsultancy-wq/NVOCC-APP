@@ -13,6 +13,7 @@ import { isSameLegSailing, visibleSailings } from '../../lib/importWizard';
 import { samePortMessage } from '../../lib/importRoute';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
+import { moduleEditButtonProps } from '../../utils/rbac';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import { csnDueBadge } from '../../lib/csnPack';
@@ -53,7 +54,9 @@ export const SailingHubPage: React.FC = () => {
     addAuditLog,
     showToast,
     updateShipment,
-    currentUser
+    currentUser,
+    suggestedSailings,
+    addSuggestedSailing
   } = useApp();
 
   // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
@@ -268,6 +271,23 @@ export const SailingHubPage: React.FC = () => {
           </button>
         </div>
       </div>
+
+      {/* Fix 11 B12: voyages of booked jobs that have no sailing record are SUGGESTED; nothing is created until "Add" */}
+      {suggestedSailings.length > 0 && (
+        <div data-sailing-suggested className="bg-[#0F1D33] border border-dashed border-[#26395A] rounded-xl p-3 space-y-2">
+          <p className="text-[11px] font-bold text-[#F4EFE6]">Suggested from jobs ({suggestedSailings.length}) <span className="font-normal text-[#A8A299]">— booked on a vessel and voyage that has no sailing record yet.</span></p>
+          {suggestedSailings.map(sg => (
+            <div key={sg.key} className="flex flex-wrap items-center justify-between gap-2 text-xs border-t border-[#1C2D4A] pt-2">
+              <span className="text-[#F4EFE6]">
+                <span className="font-bold">{sg.draft.vesselName || '—'}</span> {sg.draft.voyageNo || ''} · {sg.jobIds.length} job(s) · ETD {sg.draft.etd ? formatDateStandard(sg.draft.etd) : '—'}
+                <span className="ml-2 px-1.5 py-0.5 rounded bg-[#1C2D4A] text-[10px] text-[#A8A299]">Suggested</span>
+              </span>
+              <button type="button" {...moduleEditButtonProps(currentUser, 'sailing_hub', 'the Sailing Hub')} onClick={() => { addSuggestedSailing(sg.key); }}
+                className="px-2.5 py-1 rounded border border-[#E88B2A]/50 text-[#E88B2A] font-bold hover:bg-[#E88B2A]/10 disabled:opacity-40 disabled:cursor-not-allowed">Add</button>
+            </div>
+          ))}
+        </div>
+      )}
 
       {/* Sailings Cards */}
       {/* Round 11c fix 2 (Part 3.6): show a clean empty state when no sailings are saved. */}

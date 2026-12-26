@@ -32,6 +32,7 @@ export const ExportManifestPage: React.FC = () => {
     firmDetails,
     setActivePrintDoc,
     viewParam,
+    requestDocNumber,
   } = useApp();
 
   const lineSource = { hbls, shipments, vgmDeclarations, chaJobs };
@@ -52,8 +53,8 @@ export const ExportManifestPage: React.FC = () => {
     setActivePrintDoc({
       type: 'EGM',
       data: {
-        egmNumber: filing.iemNumber ? `EGM/${filing.id}` : undefined,
-        serial: 1,
+        // Fix 11 B6: the EGM number saved on the filing (never EGM/<id>, never serial 1 for every voyage)
+        egmNumber: filing.egmNumber || undefined,
         carrierName: filing.carrierName,
         vesselName: filing.vesselName,
         voyageNumber: filing.voyageNumber,
@@ -98,6 +99,10 @@ export const ExportManifestPage: React.FC = () => {
           setEgmFilings(updated);
         }}
         onToast={(type, title, desc) => showToast(type, title, desc)}
+        requestNumber={async dateIso => {
+          const n = await requestDocNumber('EGM', dateIso);
+          return n.ok ? { ok: true as const, number: n.number } : { ok: false as const, error: n.error, offline: n.offline };
+        }}
         onPrintEgm={handlePrintEgm}
       />
     </div>

@@ -82,7 +82,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
-  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, allocateNextDocNumber, ensureNumberingPrefix, peekNextDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
+  const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
   const perm = usePermission();
 
   const today = getSystemDate();
@@ -102,7 +102,9 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   const [copyLabel, setCopyLabel] = useState('ORIGINAL FOR RECIPIENT');
   const [invoiceDate, setInvoiceDate] = useState(todayDisplay);
   // C11: the series year follows the invoice date (same function that hands out the number on save; CNs have their own series)
-  const previewNumber = peekNextDocNumber(invoiceType === 'Credit Note' ? 'CN' : 'INVOICE', invoiceDate);
+  // Fix 11 B6 / F2: each document type has its own series; this is a hint only (the server gives the real number on save)
+  const invoiceSeries = invoiceType === 'Credit Note' ? 'CREDIT_NOTE' : invoiceType === 'Debit Note' ? 'DEBIT_NOTE' : invoiceType === 'Proforma' ? 'PROFORMA' : 'INVOICE';
+  const previewNumber = previewDocNumber(invoiceSeries, invoiceDate);
   const [invoiceNumber, setInvoiceNumber] = useState(previewNumber);
   const [numberTouched, setNumberTouched] = useState(false);
   const [gstOverrideError, setGstOverrideError] = useState<string | null>(null);
@@ -543,7 +545,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
   }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR]);
   const exceedsJobPlannedCap = Boolean(revenueCheck?.exceeds105Pct);
 
-  const handleSaveInvoice = (shouldPrint = true) => {
+  const handleSaveInvoice = async (shouldPrint = true) => {
     // B1: a company with no valid GSTIN cannot issue a tax invoice (it has no state and no GST identity).
     if (invoiceType !== 'Credit Note' && !firmGstinValid) {
       showToast('error', 'Add your GSTIN in Settings', 'Set a valid company GSTIN in Settings > Firm Identity before issuing a tax invoice.');
@@ -631,17 +633,19 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       return;
     }
 
-    const docAllocType = invoiceType === 'Credit Note' ? 'CN' : 'INVOICE';
     // New company with no numbering prefix yet: ask for it now (nothing is saved until it is set)
     if ((invoiceNumber === previewNumber || !invoiceNumber.trim()) && !ensureNumberingPrefix()) return;
-    const finalInvNo = invoiceNumber === previewNumber ? allocateNextDocNumber(docAllocType, { docDate: invoiceDate }) : invoiceNumber.trim() || allocateNextDocNumber(docAllocType, { docDate: invoiceDate });
+    // Fix 11 B6: the number is NOT taken here. The context runs every check first and only then asks the server
+    // (a blocked save uses up no number). A number the person typed over the hint is kept and checked.
+    const useServerNumber = !invoiceNumber.trim() || invoiceNumber === previewNumber;
+    const finalInvNo = useServerNumber ? '' : invoiceNumber.trim();
     const parsedTerms = termsText
       .split(/\r?\n/)
       .map(t => t.trim())
       .filter(Boolean);
 
     const newInvoice: Invoice = {
-      id: finalInvNo,
+      id: '',
       invoiceNumber: finalInvNo,
       invoiceType,
       copyLabel: copyLabel.trim() || 'ORIGINAL FOR RECIPIENT',
@@ -718,10 +722,11 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso } : {}),
     } as Invoice & { overBillingReason?: string };
 
-    addInvoice(newInvoice);
+    const saved = await addInvoice(newInvoice, { allocateNumber: useServerNumber });
+    if (!saved) return;
     onClose();
-    if (shouldPrint) {
-      setActivePrintDoc({ type: 'INVOICE', data: newInvoice });
+    if (shouldPrint && saved.invoiceNumber) {
+      setActivePrintDoc({ type: 'INVOICE', data: saved });
     }
   };
 
@@ -757,7 +762,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 <label className="text-[11px] text-[#A8A299] font-semibold">
                   {invoiceType === 'Credit Note' ? 'Credit Note #' : 'Invoice #'} *
                 </label>
-                <span className="text-[9.5px] font-mono text-emerald-400">Next: {previewNumber || 'prefix asked on save'}</span>
+                <span className="text-[9.5px] font-mono text-emerald-400" title="The number is given by the server when you save; this is the next one if nobody else issues first.">Next (given on save): {previewNumber || 'prefix asked on save'}</span>
               </div>
               <input
                 type="text"
@@ -779,7 +784,6 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
                 <option value="Freight Invoice">Freight Invoice</option>
                 <option value="Proforma">Proforma Invoice</option>
                 <option value="Debit Note">Debit Note</option>
-                <option value="Credit Note">Credit Note</option>
               </select>
             </div>
 
