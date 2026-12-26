@@ -18,7 +18,7 @@ import { DEMO_TENANT_KEY, resolveTenantKey } from '../../lib/tenantWorkspace';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
 import { isBillableInvoice } from '../../lib/moneyFacts';
-import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules';
+import { invoiceCancelProblem, canCancelInvoiceRole } from '../../lib/invoiceRules';
 import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { invoiceRateRows, posPortalText } from '../../lib/gstr1Rows';
@@ -362,7 +362,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   >
                     Record Payment
                   </button>
-                  {!cancelBlockReason(exactInvoiceMatch, 'super_admin') && (
+                  {!invoiceCancelProblem(exactInvoiceMatch) && (
                     <button
                       {...perm.btn('invoice.cancel')}
                       onClick={() => { setCancelTargetInvoice(exactInvoiceMatch); setCancelReason(''); }}
@@ -984,7 +984,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                           >
                             Record Pay
                           </button>
-                          {!cancelBlockReason(inv, 'super_admin') && (
+                          {!invoiceCancelProblem(inv) && (
                             <button
                               {...perm.btn('invoice.cancel')}
                               onClick={() => { setCancelTargetInvoice(inv); setCancelReason(''); }}

@@ -11,14 +11,22 @@ export function canCancelInvoiceRole(role?: string | null): boolean {
   return can(role, 'invoice.cancel');
 }
 
-export function cancelBlockReason(
-  inv: { status?: string; amountPaid?: number; tdsDeductedINR?: number; invoiceType?: string } | undefined | null,
-  role?: string | null
-): string | null {
+type CancelInv = { status?: string; amountPaid?: number; tdsDeductedINR?: number; invoiceType?: string } | undefined | null;
+
+export function cancelBlockReason(inv: CancelInv, role?: string | null): string | null {
   if (!inv) return 'Invoice not found.';
   if (!canCancelInvoiceRole(role)) return 'Only a Super Admin or Finance user can cancel an invoice.';
+  return invoiceCancelProblem(inv);
+}
+
+/** Fix 11 G2: the invoice's own state only (no role): may this invoice be cancelled at all? null = yes. */
+export function invoiceCancelProblem(inv: CancelInv): string | null {
+  if (!inv) return 'Invoice not found.';
   if (inv.status === 'Cancelled') return 'This invoice is already cancelled.';
   if (inv.invoiceType === 'Credit Note') return 'A credit note cannot be cancelled.';
+  // Fix 11 C8: a balance cleared by a credit note is now 'Credited' / 'Partly credited' (it used to be saved as 'Paid',
+  // which this rule refused); still refused, so a cancelled invoice never leaves a live credit note against nothing
+  if (inv.status === 'Credited' || inv.status === 'Partly credited') return 'A credit note is linked to this invoice. Correct it with another credit note instead.';
   if (inv.status === 'Paid' || inv.status === 'Partially Paid' || Number(inv.amountPaid) > 0 || Number(inv.tdsDeductedINR) > 0) {
     return 'Only an unpaid invoice can be cancelled. This one has a payment recorded: issue a credit note instead.';
   }

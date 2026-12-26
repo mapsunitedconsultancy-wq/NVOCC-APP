@@ -1042,7 +1042,7 @@ export function formatSupabaseUser(authUser: any): User {
     role === 'operations' ? 'Operations Head' :
     role === 'finance' ? 'Finance Controller' :
     role === 'sales' ? 'Sales Manager' :
-    role === 'customer' ? 'Customer (Krishna Ceramics)' :
+    role === 'customer' ? 'Customer' :
     'Super Admin';
   // R24: the header and greeting show the logged-in person's own name. A real name is never swapped for the role label;
   // with no saved name the e-mail's first part is shown (e.g. "rahul" -> "Rahul"), not the role.

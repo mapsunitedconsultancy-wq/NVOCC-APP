@@ -290,7 +290,7 @@ export interface UserAdminResult {
 
 interface AppContextType {
   firmDetails: typeof FIRM_DETAILS;
-  updateFirmDetails: (updates: Partial<typeof FIRM_DETAILS>) => void;
+  updateFirmDetails: (updates: Partial<typeof FIRM_DETAILS>, opts?: { system?: boolean }) => void;
   currentUser: User;
   /** My Profile edits (name, phone, title, avatar). Email/role/status/company seal are refused unless `system` (sign-in / registration code only). */
   updateCurrentUser: (updates: Partial<User>, opts?: { system?: boolean }) => void;
@@ -1320,7 +1320,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const addChargeMasterItem = (item: Omit<ChargeMasterItem, 'id'>) => {
-    const next: ChargeMasterItem = { ...item, id: `cm-${Date.now()}` };
+    if (!requirePermission('settings.edit', item?.code || 'Charge Master')) return; // Fix 11 G1
+    const next: ChargeMasterItem = { ...item, id: newRecordId('cm') };
     setChargeMaster(prev => [...prev, next]);
     addAuditLog('Added Charge Code', 'Charge Master', next.code, `${next.name} (SAC ${next.sacCode}, GST ${next.gstRate}%)`, undefined, snapshotForAudit(next));
     showToast('success', 'Charge Head Added', `${next.code} (${next.sacCode}) ready for Shipments & Invoicing.`);
@@ -1328,6 +1329,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateChargeMasterItem = (id: string, updates: Partial<ChargeMasterItem>) => {
     const existing = chargeMaster.find(c => c.id === id);
+    if (!requirePermission('settings.edit', existing?.code || id)) return; // Fix 11 G1
     const diff = formatAuditDiff(existing as any, updates as any);
     setChargeMaster(prev => prev.map(c => c.id === id ? { ...c, ...updates } : c));
     addAuditLog('Updated Charge Code', 'Charge Master', existing?.code || id, `Updated charge rule: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
@@ -1336,16 +1338,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteChargeMasterItem = (id: string) => {
     const existing = chargeMaster.find(c => c.id === id);
+    if (!requirePermission('settings.edit', existing?.code || id)) return; // Fix 11 G1
     setChargeMaster(prev => prev.filter(c => c.id !== id));
     addAuditLog('Deleted Charge Code', 'Charge Master', existing?.code || id, 'Removed charge head from Charge Master', snapshotForAudit(existing), 'deleted');
     showToast('warning', 'Charge Head Removed', 'Deleted from Charge Master.');
   };
 
   const addCustomPort = (input: NewPortInput): { ok: boolean; error?: string } => {
-    if (currentUser.role !== 'super_admin') {
-      addAuditLog('Blocked Add Port', 'Ports', input?.name || '(blank)', `${currentUser.name} (${currentUser.role}) tried to add a port. Only a Super Admin can.`);
-      showToast('error', 'Not Allowed', 'Only a Super Admin can add a port, ICD or CFS.');
-      return { ok: false, error: 'Only a Super Admin can add a port, ICD or CFS.' };
+    // Fix 11 G2: through can() (Super Admin by default; a custom role with "Change company settings" too)
+    if (!can(currentUser, 'settings.edit')) {
+      const why = cannotReason(currentUser, 'settings.edit');
+      addAuditLog('Blocked Add Port', 'Ports', input?.name || '(blank)', `${currentUser.name} (${currentUser.role}) tried to add a port. ${why}.`);
+      showToast('error', 'Not Allowed', `Adding a port, ICD or CFS: ${why}.`);
+      return { ok: false, error: `Adding a port, ICD or CFS: ${why}.` };
     }
     const res = validateNewPort(input, getAllPorts(customPorts));
     if (!res.ok || !res.port) {
@@ -1361,10 +1366,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const removeCustomPort = (id: string) => {
     const existing = customPorts.find(p => p.id === id);
     if (!existing) return;
-    if (currentUser.role !== 'super_admin') {
-      showToast('error', 'Not Allowed', 'Only a Super Admin can remove a port.');
-      return;
-    }
+    if (!requirePermission('settings.edit', existing.code)) return; // Fix 11 G2
     const used = shipments.some(sh => [sh.polCode, sh.podCode, sh.fpodCode].some(c => c && c === existing.code) || [sh.polName, sh.podName].some(n => n && String(n).toLowerCase().includes(existing.name.toLowerCase())));
     if (used) {
       showToast('error', 'Port In Use', `${existing.name} is used by a job, so it cannot be removed.`);
@@ -1545,7 +1547,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     } catch {}
   };
 
-  const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>, _userFullName?: string) => {
+  const updateFirmDetails = (updates: Partial<typeof FIRM_DETAILS>, opts?: { system?: boolean } | string) => {
+    // Fix 11 G1: the data layer checks the role too (banks, firm identity, images, settings): settings.edit; the Tally
+    // ledger mapping alone: tally.edit. `system` is only for the sign-up step, which runs before the new owner's
+    // Super Admin login is set on this screen.
+    const isSystem = typeof opts === 'object' && Boolean(opts?.system);
+    if (!isSystem) {
+      const keys = Object.keys(updates || {});
+      const action: PermissionAction = keys.length > 0 && keys.every(k => k === 'tallyLedgers') ? 'tally.edit' : 'settings.edit';
+      if (!requirePermission(action, 'FIRM')) return;
+    }
     const prevFirm = firmDetailsRef.current;
     const diff = formatAuditDiff(prevFirm as any, updates as any);
     const merged = sanitizeFirmForDocuments({
@@ -2961,11 +2972,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Not Available', 'Wipe Sample Demo Data is only for the demo company. Your company has no sample data to wipe.');
       return;
     }
-    if (currentUser.role !== 'super_admin') {
-      addAuditLog('Blocked Data Wipe', 'Platform', 'TENANT', `${currentUser.name} (${currentUser.role}) tried to wipe company data. Only a Super Admin can do this.`);
-      showToast('error', 'Super Admin Only', 'Only a Super Admin can wipe the company data.');
-      return;
-    }
+    if (!requirePermission('data.wipe', 'TENANT')) return; // Fix 11 G1
     const companyName = firmDetailsRef.current?.tradeName || firmDetailsRef.current?.legalName || '';
     if (!isWipeConfirmed(confirmText, companyName)) {
       showToast('error', 'Confirmation Needed', 'Type WIPE (or your company name) to confirm. Nothing was deleted.');
@@ -3231,6 +3238,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const deleteShipment = (id: string) => {
     const existing = shipments.find(s => s.id === id);
+    if (!requirePermission('job.delete', id)) return; // Fix 11 G2: the data layer checks too
     const blockReason = shipmentDeleteBlockReason({ id }, { invoices, vendorBills, hbls, mbls, documents, deliveryOrders, vgmDeclarations });
     if (blockReason) {
       showToast('error', `Shipment ${id} Not Deleted`, blockReason);
@@ -4016,7 +4024,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return null;
     }
     // AP1: Invoice write-off / credit note > ₹25,000 requires Super Admin / Finance approval unless already approved
-    if (creditAmountINR > 25000 && currentUser.role !== 'super_admin') {
+    // Fix 11 G2: through can() (Super Admin by default) instead of a role-name check
+    if (creditAmountINR > 25000 && !can(currentUser, 'creditNote.large')) {
       const approved = approvalRequests.some(
         r => r.entityType === 'INVOICE_WRITEOFF' && (r.entityId === orig.id || r.entityId === orig.invoiceNumber) && r.status === 'Approved'
       );
@@ -5133,10 +5142,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => { safeWriteJson('maps_cargo_manifests_v1', cargoManifests); }, [cargoManifests]);
   const saveManifestOverride = (vessel: string, voyage: string, rowKey: string, text: string | null, reason: string, oldText = ''): boolean => {
     // Existing limit kept: only a Super Admin changes the manifested cargo text, always with a reason
-    if (currentUser?.role !== 'super_admin') {
-      showToast('error', 'Not allowed', 'Only a Super Admin can change the Cargo Manifest cargo text.');
-      return false;
-    }
+    if (!requirePermission('manifest.override', `${vessel}/${voyage}`)) return false; // Fix 11 G2
     if (text !== null && !reason.trim()) {
       showToast('error', 'Reason Required', 'Enter a mandatory compliance reason before saving a manifest override.');
       return false;
@@ -6265,6 +6271,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [numberingConfig]);
 
   const updateNumberingConfig = (updates: Partial<DocumentNumberingConfig>) => {
+    if (!requirePermission('settings.edit', 'Numbering')) return; // Fix 11 G1
     const diff = formatAuditDiff(numberingConfig as any, updates as any);
     if ('hblPrefix' in updates || 'invoicePrefix' in updates || 'quotePrefix' in updates || 'doPrefix' in updates) {
       try { safeWriteText('maps_numbering_prefix_set', String('1')); } catch {}

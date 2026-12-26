@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { HBL, MBL, Shipment, HblCsn } from '../../types';
 import { csnChecks, csnDueBadge, CSN_DRAFT_NOTE } from '../../lib/csnPack';
 import { getSystemDate, formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
-import { can } from '../../utils/rbac';
+import { can, canEditModule } from '../../utils/rbac';
 import { ShieldAlert, Check, X } from 'lucide-react';
 
 interface Props {
@@ -21,7 +21,8 @@ export function CsnPanel({ hbl, job, mbl, currentUser, onSave }: Props) {
   const eta = job?.eta || mbl?.eta;
   const badge = csnDueBadge(eta, Boolean(isImport), getSystemDate());
   const checks = csnChecks(hbl, mbl, Boolean(isImport));
-  const allowed = can(currentUser as any, 'mbl.edit') || currentUser.role === 'super_admin' || currentUser.role === 'operations';
+  // Fix 11 G2: the MBL edit action or edit rights on the HBL page (was a role-name check that locked custom roles out)
+  const allowed = can(currentUser as any, 'mbl.edit') || canEditModule(currentUser.role, 'hbl');
 
   const c = hbl.csn || {};
   const [open, setOpen] = useState(false);

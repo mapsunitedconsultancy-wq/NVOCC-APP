@@ -3,6 +3,7 @@
  * Communication Hub. Nothing here sends anything: messages stay "Not sent (simulation)" until a gateway exists.
  */
 import { formatDateStandard } from '../utils/systemClock';
+import { can } from '../utils/rbac';
 
 export type TemplateLanguage = 'English' | 'Gujarati' | 'Hindi';
 
@@ -118,7 +119,8 @@ export const WA_RULES: Array<{ id: string; rule: string }> = [
 ];
 
 /** CH6: roles that see full phone numbers and emails in the message stream. */
-export const canSeeFullContacts = (role?: string) => role === 'super_admin' || role === 'operations';
+// Fix 11 G2: through can() (Super Admin and Operations by default, as before; a custom role with the action ticked too)
+export const canSeeFullContacts = (role?: string) => can(role, 'contacts.viewFull');
 
 /** A phone number shows its last 4 digits; an email shows its first letter and the domain. */
 export function maskContact(value?: string): string {

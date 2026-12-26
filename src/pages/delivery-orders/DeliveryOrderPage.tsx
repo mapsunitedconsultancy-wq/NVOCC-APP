@@ -1,7 +1,7 @@
 import { doExtendProblem } from '../../lib/doExtend';
 import React, { useState } from 'react';
 import { doDeliveredBeforeArrival } from '../../lib/doForm';
-import { can, rolesAllowedText } from '../../utils/rbac';
+import { can, canEditModule, rolesAllowedText } from '../../utils/rbac';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { useApp } from '../../context/AppContext';
 import { DeliveryOrderItem } from '../../types';
@@ -366,7 +366,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             {detailDo.directPortDelivery && <span className="text-[10px] text-[#A8A299]">{DPD_NOTE}</span>}
           </div>
           {(() => {
-            const canEditDpd = currentUser.role === 'super_admin' || currentUser.role === 'operations';
+            const canEditDpd = canEditModule(currentUser.role, 'delivery_orders'); // Fix 11 G2 (was a role-name check)
             return (
               <button
                 type="button"

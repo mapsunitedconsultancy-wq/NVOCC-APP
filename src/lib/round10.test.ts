@@ -263,7 +263,9 @@ test('follow-up: the wipe exists only for the demo company, on screen and in the
   assert.equal(wipe.isWipeAvailable(false), true, 'demo company: available');
   assert.equal(wipe.isWipeAvailable(true), false, 'any other company: not available');
   const settings = read('../pages/settings/SettingsPage.tsx');
-  assert.match(settings, /isWipeAvailable\(isNewTenantWorkspace\(\)\) && currentUser\.role === 'super_admin' && \(/);
+  // Fix 11 G1: still demo-company only; the button is shown disabled with the reason when the role lacks data.wipe
+  assert.match(settings, /isWipeAvailable\(isNewTenantWorkspace\(\)\) && \(/);
+  assert.match(settings, /const wipeBtn = permissionButtonProps\(currentUser, 'data\.wipe'\)/);
   const ctx = read('../context/AppContext.tsx');
   const fn = ctx.slice(ctx.indexOf('const wipeDemoSeedData = (confirmText?: string) => {'));
   const guard = fn.slice(0, fn.indexOf('setShipments([])'));
@@ -281,7 +283,7 @@ test('item 6: wipe needs a typed confirm word, a Super Admin, and happens before
   const ctx = read('../context/AppContext.tsx');
   const fn = ctx.slice(ctx.indexOf('const wipeDemoSeedData = (confirmText?: string) => {'));
   const confirmAt = fn.indexOf('isWipeConfirmed(confirmText');
-  const roleAt = fn.indexOf("currentUser.role !== 'super_admin'");
+  const roleAt = fn.indexOf("requirePermission('data.wipe', 'TENANT')"); // Fix 11 G1: through can() (data.wipe, Super Admin by default)
   const availableAt = fn.indexOf('isWipeAvailable(NEW_TENANT)');
   const firstDelete = fn.indexOf('setShipments([])');
   assert.ok(availableAt > 0 && roleAt > availableAt && confirmAt > roleAt && firstDelete > confirmAt, 'checks come before the first delete');

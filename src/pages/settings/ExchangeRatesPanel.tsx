@@ -4,7 +4,7 @@ import {
   FX_CURRENCIES, FX_RATE_TYPES, validateExchangeRate, copyRatesForward, latestRateDate,
   type ExchangeRate, type FxRateType,
 } from '../../lib/exchangeRates';
-import { can } from '../../utils/rbac';
+import { can, permissionButtonProps } from '../../utils/rbac';
 import { formatDateStandard, getSystemDateISO } from '../../utils/systemClock';
 import { formatINR } from '../../utils/formatters';
 
@@ -57,15 +57,15 @@ export const ExchangeRatesPanel: React.FC = () => {
             date (or the latest earlier one). Rates are never fetched from any service — you type them.
           </p>
         </div>
-        {canEdit && (
-          <button
-            type="button"
-            onClick={handleCopyYesterday}
-            className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-xs font-semibold text-[#F4EFE6] hover:bg-[#1E3558] whitespace-nowrap"
-          >
-            Copy latest rates to today
-          </button>
-        )}
+        {/* Fix 11 G3 / R13: shown disabled with the reason, never hidden */}
+        <button
+          type="button"
+          {...permissionButtonProps(currentUser, 'exchangeRate.edit')}
+          onClick={() => { if (canEdit) handleCopyYesterday(); }}
+          className="px-3 py-1.5 rounded-lg bg-[#16263F] border border-[#26395A] text-xs font-semibold text-[#F4EFE6] hover:bg-[#1E3558] whitespace-nowrap disabled:opacity-40 disabled:cursor-not-allowed"
+        >
+          Copy latest rates to today
+        </button>
       </div>
 
       {canEdit ? (

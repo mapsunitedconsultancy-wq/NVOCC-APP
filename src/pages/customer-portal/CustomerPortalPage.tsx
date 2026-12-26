@@ -22,7 +22,7 @@ import { PORTAL_SOURCE } from '../../lib/vaultDocs';
 import { deliveredThisFy, financialYearRange, portalInvoiceRows } from '../../lib/portalMoney';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { getNow } from '../../lib/time';
-import { isCustomerLogin } from '../../utils/rbac';
+import { isCustomerLogin, canAccessModule } from '../../utils/rbac';
 import { submitPortalDocument, submitPortalShippingInstruction } from '../../services/customerPortalService';
 
 export const CustomerPortalPage: React.FC = () => {
@@ -31,7 +31,9 @@ export const CustomerPortalPage: React.FC = () => {
   // The shipper this portal is for. The demo company shows its sample shipper; every other company uses the
   // signed-in customer's own name, so nothing from the demo company can appear.
   // F2: a Super Admin can preview the portal as any party that has at least one job (read-only)
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  // Fix 11 G2: a staff login that can open the portal sees the company overview / "view as" preview (was Super Admin only by
+  // role name, so a custom role with the portal ticked saw a customer screen with no party)
+  const isSuperAdmin = !isCustomerLogin(currentUser) && canAccessModule(currentUser?.role, 'customer_portal');
   const [viewAsName, setViewAsName] = useState('');
   const [mapJobId, setMapJobId] = useState<string | null>(null);
   const ownName = portalCustomerName({

@@ -170,7 +170,8 @@ export function getDefaultViewForRole(role: UserRole | string | undefined): stri
 }
 
 export function canViewFinancialMetrics(role?: UserRole | string): boolean {
-  return role === 'super_admin' || role === 'finance';
+  // Fix 11 G2: through can() (Super Admin and Finance, as before; a custom role with the action ticked too)
+  return can(role, 'finance.view');
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════════════════════
@@ -194,6 +195,9 @@ export const PERMISSION_ACTIONS = [
   // Fix 11 G1: move a job's status back (with a reason), edit VGM status, extend a DO, approve a vendor bill,
   // release a credit hold
   'job.status.revert', 'job.status.override', 'mbl.override', 'vgm.edit', 'do.extend', 'vendorBill.approve', 'credit.release', 'invoice.overbill',
+  // Fix 11 G2: the limits that were role-name checks on screens ("role === 'super_admin'") become actions, so a custom
+  // role can be given them and every screen and AppContext asks the same can()
+  'finance.view', 'contacts.viewFull', 'creditNote.large', 'manifest.override', 'hbl.amendReleased', 'job.delete', 'quote.backdate',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -234,6 +238,13 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'vendorBill.approve': 'Approve or dispute a vendor bill',
   'credit.release': 'Release a credit hold',
   'invoice.overbill': 'Issue an invoice over 105% of the planned revenue (Director)',
+  'finance.view': 'See cost, margin and revenue figures',
+  'contacts.viewFull': 'See full phone numbers and emails of parties',
+  'creditNote.large': 'Create a credit note over ₹25,000 without an approval',
+  'manifest.override': 'Change the Cargo Manifest cargo text (with a reason)',
+  'hbl.amendReleased': 'Amend an HBL after the original is released or surrendered (with a reason)',
+  'job.delete': 'Delete a job',
+  'quote.backdate': 'Back-date a quotation',
 };
 
 type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
@@ -241,8 +252,8 @@ type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer'
 /** Default actions per fixed role (approval.decide is decided per request, see can()). */
 export const FIXED_ROLE_ACTIONS: Record<FixedRole, readonly PermissionAction[]> = {
   super_admin: PERMISSION_ACTIONS,
-  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit', 'data.import', 'vendorBill.approve', 'credit.release', 'do.extend'],
-  operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide', 'slot.edit', 'data.import', 'vgm.edit', 'job.status.revert'],
+  finance: ['invoice.issue', 'invoice.cancel', 'invoice.recordPayment', 'invoice.reversePayment', 'creditNote.create', 'vendorBill.pay', 'vendorBill.delete', 'agent.settle', 'do.waiveGate', 'dd.createInvoice', 'approval.decide', 'exchangeRate.edit', 'slot.edit', 'tally.edit', 'data.import', 'vendorBill.approve', 'credit.release', 'do.extend', 'finance.view'],
+  operations: ['hbl.issueFinal', 'hbl.amend', 'hbl.cancel', 'mbl.edit', 'mbl.cancel', 'do.release', 'doc.delete', 'templates.edit', 'approval.decide', 'slot.edit', 'data.import', 'vgm.edit', 'job.status.revert', 'contacts.viewFull'],
   sales: [],
   customer: [],
 };
@@ -285,6 +296,18 @@ export function can(user: UserLike, action: PermissionAction, ctx: CanContext = 
     return role === 'super_admin';
   }
   return roleHasAction(role, action);
+}
+
+/**
+ * Fix 11 G2: may this user open the Approvals queue? Yes when they can decide some request (any approver role), approve
+ * vendor bills or manage users. A custom role with "Approve / reject requests" ticked sees it too.
+ */
+export function canOpenApprovals(user: UserLike): boolean {
+  return can(user, 'approval.decide', { approverRole: 'finance', hasActiveFinanceUser: true })
+    || can(user, 'approval.decide', { approverRole: 'operations' })
+    || can(user, 'approval.decide', { approverRole: 'super_admin' })
+    || can(user, 'vendorBill.approve')
+    || can(user, 'users.manage');
 }
 
 /** The roles that may do an action, in words: "Finance or Super Admin". */

@@ -182,15 +182,16 @@ test('A4: the portfolio pulse has no rupee amount or revenue for Operations; Fin
   assert.match(fin.impact, /₹48\.2L revenue this month/); // Fix 11 C8: the figure is this month's invoiced revenue
 });
 
-test('A4: revenue, receivables, payables, margins and top shippers are gated behind finance access', () => {
+test('A4: revenue, receivables, payables, margins and top shippers are gated behind finance access', async () => {
   const page = read('../pages/dashboard/DashboardPage.tsx');
   assert.match(page, /const canViewFinance = canViewFinancialMetrics\(currentUser\.role\)/);
   assert.ok((page.match(/canViewFinance/g) || []).length >= 6, 'the finance flag is used across the page');
   const rbac = read('../utils/rbac.ts');
   const fn = rbac.slice(rbac.indexOf('export function canViewFinancialMetrics'), rbac.indexOf('export function canViewFinancialMetrics') + 400);
-  assert.match(fn, /super_admin/);
-  assert.match(fn, /finance/);
-  assert.doesNotMatch(fn, /operations/);
+  // Fix 11 G2: decided by can(role, 'finance.view'); Super Admin and Finance have it, Operations does not
+  assert.match(fn, /can\(role, 'finance\.view'\)/);
+  const rb = await import('../utils/rbac.ts');
+  assert.ok(rb.canViewFinancialMetrics('super_admin') && rb.canViewFinancialMetrics('finance') && !rb.canViewFinancialMetrics('operations'));
 });
 
 // ── A5. Profile: company settings and own email ────────────────────────────────────────────

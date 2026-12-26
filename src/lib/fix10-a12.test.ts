@@ -32,7 +32,8 @@ test('A12: the portal resolves the login party from the link map and matches by 
 
 test('A12: Settings > Users lets a Super Admin link a party to a Customer login', () => {
   const settings = read('../pages/settings/SettingsPage.tsx');
-  assert.match(settings, /u\.role === 'customer'/);
+  // Fix 11 G2: isCustomerLogin(u.role) instead of a role-name comparison
+  assert.match(settings, /isCustomerLogin\(u\.role\)/);
   assert.match(settings, /setCustomerPartyLinks\(/);
   assert.match(settings, /No party linked/);
 });

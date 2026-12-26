@@ -1280,7 +1280,8 @@ test('F7: an approval rule says "Enforced" only where the module really checks i
   assert.equal(rulesMod.approvalRuleLabel(byKey.dg_authorise), 'Enforced in Dangerous Goods');
   assert.equal(rulesMod.approvalRuleLabel(byKey.do_waiver), 'Enforced in Delivery Order');
   // the claim is backed by the module's own check
-  assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /\['super_admin', 'operations'\]\.includes\(currentUser\.role\)/);
+  // Fix 11 G2: the DG approval check is edit rights on Dangerous Goods through rbac (was a role-name list)
+  assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /canEditModule\(currentUser\.role, 'dangerous_goods'\)/);
   assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /canWaiveDoGate\(/);
   const booking = read('../pages/shipments/CreateShipmentModal.tsx');
   // Fix 11 G2: the booking credit override is checked by can(user, 'credit.release'), never a role name

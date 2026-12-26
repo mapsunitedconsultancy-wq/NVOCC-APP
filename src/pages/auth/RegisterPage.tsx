@@ -534,7 +534,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
             isPrimary: true,
           }
         ] : []
-      });
+      }, { system: true }); // Fix 11 G1: the new owner's own sign-up step (their Super Admin login is set just below)
 
       // Update AppContext user
       updateCurrentUser({

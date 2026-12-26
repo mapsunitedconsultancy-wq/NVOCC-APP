@@ -21,6 +21,7 @@ import { getPrimaryBankAccount, getPrimaryBankNameMismatch } from '../../lib/ten
 import { BankAccount, User as AppUser, ChargeMasterItem } from '../../types';
 import { PasswordRevealModal } from '../../components/common/PasswordRevealModal';
 import { canManageUsers, canRequestNewUser, suggestPassword, rosterHasLogin, canDeleteUserBy, canDeactivateUserBy, roleDisplayName, personDisplayName } from '../../lib/userAdmin';
+import { can, cannotReason, isCustomerLogin, permissionButtonProps } from '../../utils/rbac';
 import { ConfirmDialog } from '../../components/common/ConfirmDialog';
 import { RolesPanel } from './RolesPanel';
 import { BranchForm } from './BranchForm';
@@ -176,7 +177,11 @@ export const SettingsPage: React.FC = () => {
   // USER_REQUEST approval drafts { [requestId]: password }
   const [approveDraft, setApproveDraft] = useState<Record<string, string>>({});
   const [rejectDraft, setRejectDraft] = useState<Record<string, string>>({});
-  const isSuperAdmin = canManageUsers(currentUser.role);
+  const isSuperAdmin = canManageUsers(currentUser.role); // users.manage (logins, roles)
+  // Fix 11 G1 / G2: company settings (GST approval, manifest formats, e-invoice / tracking names, wipe) use their own
+  // actions through can(), so a custom role with "Change company settings" ticked can use them
+  const canEditSettings = can(currentUser, 'settings.edit');
+  const wipeBtn = permissionButtonProps(currentUser, 'data.wipe');
   const canRequest = canRequestNewUser(currentUser.role);
   const pendingUserRequests = approvalRequests.filter(r => r.entityType === 'USER_REQUEST' && r.status === 'Pending');
 
@@ -828,7 +833,7 @@ export const SettingsPage: React.FC = () => {
               </div>
               <button
                 type="button"
-                disabled={!isSuperAdmin}
+                disabled={!canEditSettings}
                 onClick={() => {
                   const next = !(firmDetails as any).manifestFormatsApproved;
                   updateFirmDetails({ manifestFormatsApproved: next } as any);
@@ -844,8 +849,8 @@ export const SettingsPage: React.FC = () => {
                   (firmDetails as any).manifestFormatsApproved
                     ? 'bg-emerald-900 text-emerald-200 border border-emerald-700'
                     : 'bg-amber-900/60 text-amber-200 border border-amber-700'
-                } ${!isSuperAdmin ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:brightness-110'}`}
-                title={isSuperAdmin ? 'Toggle manifest format approval' : 'Super Admin only'}
+                } ${!canEditSettings ? 'opacity-60 cursor-not-allowed' : 'cursor-pointer hover:brightness-110'}`}
+                title={canEditSettings ? 'Toggle manifest format approval' : cannotReason(currentUser, 'settings.edit')}
               >
                 {(firmDetails as any).manifestFormatsApproved ? 'Switch Off' : 'Approve Formats'}
               </button>
@@ -1597,16 +1602,12 @@ export const SettingsPage: React.FC = () => {
           {!(firmDetails as any).gstDefaultsApproved ? (
             <div data-gst-draft className="rounded-lg border border-amber-700 bg-amber-950/40 text-amber-200 text-[11px] p-2.5 flex flex-wrap items-center justify-between gap-2">
               <span>DRAFT — these GST / SAC defaults are starting points. Confirm with your CA. Reference: ocean freight SAC 996521 commonly 5%; agency / local charges usually 18%; multimodal 5% without ITC or 18% with ITC (from 22-Sep-2025).</span>
-              {isSuperAdmin && (
-                <button data-gst-approve onClick={() => updateFirmDetails({ gstDefaultsApproved: true } as any)} className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold shrink-0">Approve GST defaults</button>
-              )}
+              <button data-gst-approve {...permissionButtonProps(currentUser, 'settings.edit')} onClick={() => updateFirmDetails({ gstDefaultsApproved: true } as any)} className="px-2.5 py-1 rounded bg-emerald-700 hover:bg-emerald-600 text-white font-bold shrink-0 disabled:opacity-40 disabled:cursor-not-allowed">Approve GST defaults</button>
             </div>
           ) : (
             <div data-gst-approved className="rounded-lg border border-emerald-800 bg-emerald-950/30 text-emerald-300 text-[11px] p-2 flex items-center justify-between gap-2">
               <span>GST defaults approved by your firm.</span>
-              {isSuperAdmin && (
-                <button onClick={() => updateFirmDetails({ gstDefaultsApproved: false } as any)} className="px-2 py-0.5 rounded border border-emerald-700 text-emerald-300 text-[10px] shrink-0">Revert to DRAFT</button>
-              )}
+              <button {...permissionButtonProps(currentUser, 'settings.edit')} onClick={() => updateFirmDetails({ gstDefaultsApproved: false } as any)} className="px-2 py-0.5 rounded border border-emerald-700 text-emerald-300 text-[10px] shrink-0 disabled:opacity-40 disabled:cursor-not-allowed">Revert to DRAFT</button>
             </div>
           )}
 
@@ -1972,7 +1973,7 @@ export const SettingsPage: React.FC = () => {
                         {u.role.startsWith('custom_') && !customRoles.some(r => r.id === u.role) && <option value={u.role}>{roleDisplayName(u.role, customRoles)}</option>}
                       </select>
                       {/* Fix 10 A12: a Customer login must be tied to exactly one party; the portal shows only that party's data. */}
-                      {u.role === 'customer' && (
+                      {isCustomerLogin(u.role) && (
                         <div className="mt-1.5">
                           <select
                             value={(customerPartyLinks || {})[(u.email || '').toLowerCase()] || ''}
@@ -2419,11 +2420,11 @@ export const SettingsPage: React.FC = () => {
             </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
               <label className="flex items-center gap-2 text-[11px] text-[#F4EFE6]">
-                <input type="checkbox" data-einvoice-enabled checked={Boolean((firmDetails as any).eInvoiceEnabled)} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ eInvoiceEnabled: e.target.checked } as any)} />
+                <input type="checkbox" data-einvoice-enabled checked={Boolean((firmDetails as any).eInvoiceEnabled)} disabled={!canEditSettings} onChange={e => updateFirmDetails({ eInvoiceEnabled: e.target.checked } as any)} />
                 Enable e-invoice for this company
               </label>
               <label className="block text-[10px] text-[#A8A299]">GSP / provider name (optional)
-                <input type="text" data-einvoice-gsp value={(firmDetails as any).eInvoiceGspName || ''} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ eInvoiceGspName: e.target.value } as any)} placeholder="e.g. ClearTax / Masters India" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
+                <input type="text" data-einvoice-gsp value={(firmDetails as any).eInvoiceGspName || ''} disabled={!canEditSettings} onChange={e => updateFirmDetails({ eInvoiceGspName: e.target.value } as any)} placeholder="e.g. ClearTax / Masters India" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
               </label>
             </div>
           </div>
@@ -2438,7 +2439,7 @@ export const SettingsPage: React.FC = () => {
               <span className="px-2 py-0.5 rounded text-[10px] font-bold border uppercase tracking-wider whitespace-nowrap bg-slate-800 text-slate-300 border-slate-600" data-tracking-status>Not connected</span>
             </div>
             <label className="block text-[10px] text-[#A8A299]">Provider name (optional)
-              <input type="text" data-tracking-provider value={(firmDetails as any).trackingProviderName || ''} disabled={!isSuperAdmin} onChange={e => updateFirmDetails({ trackingProviderName: e.target.value } as any)} placeholder="e.g. project44 / Marine Traffic / GoComet" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
+              <input type="text" data-tracking-provider value={(firmDetails as any).trackingProviderName || ''} disabled={!canEditSettings} onChange={e => updateFirmDetails({ trackingProviderName: e.target.value } as any)} placeholder="e.g. project44 / Marine Traffic / GoComet" className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6] disabled:opacity-60" />
             </label>
           </div>
 
@@ -2458,8 +2459,9 @@ export const SettingsPage: React.FC = () => {
             ))}
           </div>
 
-          {/* Demo company only: other companies have no sample data, so the wipe is not shown to them */}
-          {isWipeAvailable(isNewTenantWorkspace()) && currentUser.role === 'super_admin' && (
+          {/* Demo company only: other companies have no sample data, so the wipe is not shown to them.
+              Fix 11 G1: shown to every role there, disabled with the reason when the role may not wipe (data.wipe). */}
+          {isWipeAvailable(isNewTenantWorkspace()) && (
             <div className="p-3.5 rounded-xl bg-rose-950/30 border border-rose-700/50 flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h4 className="font-bold text-xs text-rose-200">Clean Production Workspace (G3: Remove Demo Seed Records)</h4>
@@ -2468,8 +2470,10 @@ export const SettingsPage: React.FC = () => {
               {!wipeConfirmOpen ? (
                 <button
                   type="button"
-                  onClick={() => { setWipeConfirmText(''); setWipeConfirmOpen(true); }}
-                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs"
+                  {...wipeBtn}
+                  data-wipe-button
+                  onClick={() => { if (!wipeBtn.disabled) { setWipeConfirmText(''); setWipeConfirmOpen(true); } }}
+                  className="px-3 py-1.5 rounded-lg bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs disabled:opacity-40 disabled:cursor-not-allowed"
                 >
                   Wipe Sample Demo Data
                 </button>

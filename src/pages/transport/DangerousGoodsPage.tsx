@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { dgFormProblems, dgPackageText, type PackingGroup } from '../../lib/dgForm';
 import { demoSample } from '../../lib/tenantWorkspace';
+import { canEditModule } from '../../utils/rbac';
 import { useApp } from '../../context/AppContext';
 import { DangerousGoodsItem, UnReferenceItem } from '../../types/v4Types';
 import { UN_CATALOG, parseTypedUnNumber } from '../../data/unCatalog';
@@ -679,19 +680,17 @@ export const DangerousGoodsPage: React.FC = () => {
                       {!item.carrierApprovalRef && (
                         <button
                           onClick={() => {
-                            if (!['super_admin', 'operations'].includes(currentUser.role)) {
-                              showToast(
-                                'error',
-                                'Hazmat Role Required',
-                                `Role "${currentUser.role}" cannot authorize DG carrier approvals. Assign to Operations / Hazmat Officer.`
-                              );
+                            // Fix 11 G2: edit rights on Dangerous Goods (was a role-name check that locked custom roles out)
+                            if (!canEditModule(currentUser.role, 'dangerous_goods')) {
+                              showToast('error', 'Not allowed', 'Your role cannot record a DG carrier approval.');
                               return;
                             }
                             setApprovalTarget(item);
                             setApprovalRefInput('');
                           }}
-                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-400 border border-[#26395A]"
-                          title="Record shipping line DG approval reference"
+                          disabled={!canEditModule(currentUser.role, 'dangerous_goods')}
+                          className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-400 border border-[#26395A] disabled:opacity-40 disabled:cursor-not-allowed"
+                          title={canEditModule(currentUser.role, 'dangerous_goods') ? 'Record shipping line DG approval reference' : 'Your role cannot record a DG carrier approval'}
                         >
                           + Record Line Approval
                         </button>

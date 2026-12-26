@@ -11,7 +11,7 @@ import { Shipment, ShipmentStatus } from '../../types';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatINR, getShipmentStatusBadge } from '../../utils/formatters';
 import { shipmentDeleteBlockReason } from '../../lib/shipmentDelete';
-import { canViewFinancialMetrics } from '../../utils/rbac';
+import { canViewFinancialMetrics, cannotReason } from '../../utils/rbac';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import { getToday, getVoyageDateFlags } from '../../lib/time';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
@@ -467,15 +467,16 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                       </td>
                       <td className="p-3 text-right" onClick={e => e.stopPropagation()}>
                         <div className="flex items-center justify-end gap-1.5">
-                          {currentUser.role === 'super_admin' && (() => {
-                            const blockReason = shipmentDeleteBlockReason({ id: shipment.id }, deleteContext);
+                          {(() => {
+                            // Fix 11 G2 / R13: shown to everyone, disabled with the reason (role or linked records)
+                            const blockReason = cannotReason(currentUser, 'job.delete') || shipmentDeleteBlockReason({ id: shipment.id }, deleteContext);
                             return (
                               <button
                                 disabled={Boolean(blockReason)}
                                 data-delete-blocked={blockReason ? 'true' : undefined}
                                 onClick={() => { if (!blockReason) deleteShipment(shipment.id); }}
                                 className="p-1 rounded hover:bg-rose-950 text-[#6E6A64] hover:text-rose-400 shrink-0 disabled:opacity-30 disabled:cursor-not-allowed disabled:hover:bg-transparent disabled:hover:text-[#6E6A64]"
-                                title={blockReason || 'Delete (Super Admin)'}
+                                title={blockReason || 'Delete job'}
                               >
                                 <Trash2 className="w-3.5 h-3.5" />
                               </button>

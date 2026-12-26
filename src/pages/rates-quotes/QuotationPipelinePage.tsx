@@ -17,7 +17,7 @@ import { IMDG_CLASS_OPTIONS, imdgClassNumber } from '../../lib/dgMaster';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { PortSelect } from '../../components/common/PortSelect';
 import { findPort, getAllPorts, portLabel } from '../../lib/portList';
-import { canViewFinancialMetrics } from '../../utils/rbac';
+import { canViewFinancialMetrics, can } from '../../utils/rbac';
 import {
   addDays,
   formatDateStandard,
@@ -138,7 +138,7 @@ export const QuotationPipelinePage: React.FC = () => {
   const [partyModalRole, setPartyModalRole] = useState<'Shipper' | 'Consignee'>('Shipper');
 
   const todayIso = formatDateStandard(getSystemDate());
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = can(currentUser, 'quote.backdate'); // Fix 11 G2: through can() (Super Admin by default)
   const canViewMargin = canViewFinancialMetrics(currentUser?.role);
 
   const detailQuote =

@@ -1,6 +1,7 @@
 import React, { useMemo, useState } from 'react';
 import { Anchor, Plus, Trash2 } from 'lucide-react';
 import { useApp } from '../../context/AppContext';
+import { can } from '../../utils/rbac';
 import { COUNTRY_NAMES, PORT_KINDS, getAllPorts, searchPorts, type PortKind } from '../../lib/portList';
 
 /**
@@ -9,7 +10,7 @@ import { COUNTRY_NAMES, PORT_KINDS, getAllPorts, searchPorts, type PortKind } fr
  */
 export const PortsSettings: React.FC = () => {
   const { customPorts, addCustomPort, removeCustomPort, currentUser } = useApp();
-  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isSuperAdmin = can(currentUser, 'settings.edit'); // Fix 11 G2: through can() (was a role-name check)
 
   const [name, setName] = useState('');
   const [code, setCode] = useState('');

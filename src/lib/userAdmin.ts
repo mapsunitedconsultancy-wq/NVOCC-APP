@@ -8,7 +8,7 @@
  * text: Supabase Auth stores only a hash; we only show the password once on screen.
  */
 import { validateEmail, validatePhoneIN, normalizePhoneIN } from '../utils/validators';
-import { CUSTOM_ROLE_ID_PATTERN, ROLE_ALLOWED_MODULES, isCustomRoleId, can, type CustomRoleDef } from '../utils/rbac';
+import { CUSTOM_ROLE_ID_PATTERN, ROLE_ALLOWED_MODULES, isCustomRoleId, isCustomerLogin, can, type CustomRoleDef } from '../utils/rbac';
 
 export type AdminRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
 
@@ -33,7 +33,8 @@ export function canManageUsers(role?: string | null): boolean {
  * "Request New User" that goes to the company's Approvals screen for a Super Admin to decide.
  */
 export function canRequestNewUser(role?: string | null): boolean {
-  return role === 'operations' || role === 'finance' || role === 'sales';
+  // Fix 11 G2: any staff login that cannot manage users itself (custom roles included); never a Customer
+  return Boolean(role) && !isCustomerLogin(role) && !can(role, 'users.manage');
 }
 
 export function isAssignableRole(role?: string | null): role is AdminRole {
