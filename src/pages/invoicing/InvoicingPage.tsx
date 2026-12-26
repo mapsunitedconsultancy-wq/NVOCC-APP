@@ -4,7 +4,8 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Invoice } from '../../types';
 import { formatINR } from '../../utils/formatters';
-import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2, Mail } from 'lucide-react';
+import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2, Mail, Link2 } from 'lucide-react';
+import { BankMatchModal } from '../../components/invoicing/BankMatchModal';
 import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import type { EmailDocKind, EmailDraftContext } from '../../lib/messagingAdapter';
 import { Modal } from '../../components/common/Modal';
@@ -229,6 +230,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const [waReminderInvoice, setWaReminderInvoice] = useState<Invoice | null>(null);
   // Fix 10 D11: email draft modal state
   const [emailDoc, setEmailDoc] = useState<null | { kind: EmailDocKind; shipmentId?: string; context: Omit<EmailDraftContext, 'fromName' | 'signature'>; pdf?: () => void }>(null);
+  const [showBankMatch, setShowBankMatch] = useState(false);
 
   const handleSendReminder = (inv: Invoice) => {
     setWaReminderInvoice(inv);
@@ -726,6 +728,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               <span className="font-mono text-xs font-bold text-emerald-400">
                 Received (shown): {formatINR(ledgerReceived)}
               </span>
+              <button type="button" onClick={() => setShowBankMatch(true)} data-bank-match-open className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">
+                <Link2 className="w-3.5 h-3.5" /> Match bank statement
+              </button>
               <button type="button" onClick={exportLedgerCsv} data-ledger-csv className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold">
                 <FileSpreadsheet className="w-3.5 h-3.5" /> CSV
               </button>
@@ -1286,6 +1291,9 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           onDownloadPdf={emailDoc.pdf}
         />
       )}
+
+      {/* Fix 10 D13: match a bank statement to open invoices */}
+      {showBankMatch && <BankMatchModal onClose={() => setShowBankMatch(false)} />}
 
       {/* Fix 10 D3: Export for Tally — date range + vouchers / ledger masters XML */}
       {tallyOpen && (
