@@ -5,9 +5,11 @@ import {
   QuotationEquipmentRow,
   SalesQuotation,
 } from '../types/v4Types';
-import { DEFAULT_FX_RATES } from '../lib/jobPnl';
-
-export { DEFAULT_FX_RATES };
+/**
+ * Fix 11 F1: no built-in exchange rates. A quote converts with the rates saved on it (fxRates) or the company rate the
+ * screen fills in; a currency with no rate is 0 ("Rate not set"), never a made-up figure.
+ */
+export const UNSET_FX_RATES: Record<QuotationCurrency, number> = { INR: 1, USD: 0, EUR: 0, AED: 0 };
 
 export const QUOTATION_EQUIPMENT_TYPES = [
   "20'GP",
@@ -215,7 +217,7 @@ export const TERMS_TEMPLATES: Array<{ label: string; paymentTerms: string; body:
 
 export function computeChargeFinancials(
   chargeLines: QuotationChargeLine[],
-  fxRates: Record<QuotationCurrency, number> = DEFAULT_FX_RATES
+  fxRates: Record<QuotationCurrency, number> = UNSET_FX_RATES
 ): {
   currencyTotals: Record<QuotationCurrency, number>;
   sellTotalINR: number;
@@ -224,24 +226,28 @@ export function computeChargeFinancials(
   marginPct: number;
   offeredRateUSD: number;
   buyMissing: boolean;
+  /** Fix 11 F1: a line's currency has no rate; the INR totals leave it out and the screen shows "Rate not set" */
+  rateMissing: boolean;
 } {
   const currencyTotals: Record<QuotationCurrency, number> = { INR: 0, USD: 0, EUR: 0, AED: 0 };
   let sellTotalINR = 0;
   let buyTotalINR = 0;
   let anyBuyTyped = false;
+  let rateMissing = false;
 
   for (const line of chargeLines) {
     const qty = Number(line.qty) || 0;
     const sellAmt = qty * (Number(line.rate) || 0);
     const buyAmt = qty * (Number(line.buyRate) || 0);
     if (Number(line.buyRate) > 0) anyBuyTyped = true;
-    const fx = fxRates[line.currency] || 1;
+    const fx = line.currency === 'INR' ? 1 : Number(fxRates?.[line.currency]) || 0;
+    if (line.currency !== 'INR' && !(fx > 0) && sellAmt + buyAmt > 0) rateMissing = true;
     currencyTotals[line.currency] = (currencyTotals[line.currency] || 0) + sellAmt;
     sellTotalINR += sellAmt * fx;
     buyTotalINR += buyAmt * fx;
   }
 
-  const usdFx = fxRates.USD || DEFAULT_FX_RATES.USD;
+  const usdFx = Number(fxRates?.USD) || 0;
   const sellINR = Math.round(sellTotalINR);
   const buyINR = Math.round(buyTotalINR);
   const marginINR = sellINR - buyINR;
@@ -250,7 +256,7 @@ export function computeChargeFinancials(
   // B5: a margin with no buy rate typed is meaningless — flag it instead of showing a 100% margin.
   const buyMissing = sellINR > 0 && !anyBuyTyped;
 
-  return { currencyTotals, sellTotalINR: sellINR, buyTotalINR: buyINR, marginINR, marginPct, offeredRateUSD, buyMissing };
+  return { currencyTotals, sellTotalINR: sellINR, buyTotalINR: buyINR, marginINR, marginPct, offeredRateUSD, buyMissing, rateMissing };
 }
 
 export function hydrateQuoteChargeLines(quote: SalesQuotation): QuotationChargeLine[] {
@@ -315,7 +321,7 @@ export function getCanonicalQuoteTotals(quote: SalesQuotation): {
   buyMissing: boolean;
 } {
   const chargeLines = hydrateQuoteChargeLines(quote);
-  const financials = computeChargeFinancials(chargeLines, quote.fxRates || DEFAULT_FX_RATES);
+  const financials = computeChargeFinancials(chargeLines, quote.fxRates || UNSET_FX_RATES);
   const qty = Math.max(1, quote.containerCount || 1);
   const oftUsd = chargeLines
     .filter(l => l.currency === 'USD')

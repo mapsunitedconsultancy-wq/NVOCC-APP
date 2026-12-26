@@ -34,7 +34,7 @@ import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, g
 import { getPortDisplayName } from '../../utils/portUtils';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
 import { canViewFinancialMetrics } from '../../utils/rbac';
-import { DEFAULT_FX_RATES } from '../../lib/jobPnl';
+import { UNSET_FX_RATES } from '../../utils/quotationHelpers';
 import { companyRateFor } from '../../lib/companyFx';
 import { noRateMessage } from '../../lib/exchangeRates';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
@@ -230,7 +230,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
     if (initialQuote.eta) setEta(initialQuote.eta);
 
     const qLines = hydrateQuoteChargeLines(initialQuote);
-    const fx = initialQuote.fxRates || DEFAULT_FX_RATES;
+    const fx = initialQuote.fxRates || UNSET_FX_RATES;
     setChargeLines(
       qLines.map((ql, idx): BookingChargeLine => {
         const isUsd = ql.currency === 'USD';

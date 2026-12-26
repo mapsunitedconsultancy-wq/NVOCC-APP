@@ -1,11 +1,13 @@
+import { jobTeu } from '../../utils/equipmentMaster';
 import React, { useState, useMemo } from 'react';
 import { carrierMasterName } from '../../lib/carrierOptions';
 import { cfsDwellStats } from '../../lib/containerFleet';
 import { computeKpiRows, kpiCsvRows, KPI_CSV_HEADERS, KpiGroupBy, KpiRow } from '../../lib/kpiReport';
-import { companyRateFor } from '../../lib/companyFx';
+import { makeRateFor, revenueForPeriod, monthRangeIso } from '../../lib/moneyFacts';
+import { kpiQuoteRows } from '../../lib/quoteBooking';
 import { useApp } from '../../context/AppContext';
 import { BarChart3, Download, Printer, Filter, Calendar, TrendingUp, DollarSign, Container, ShieldCheck, FileJson, AlertTriangle, CheckCircle2 } from 'lucide-react';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, formatINRFull } from '../../utils/formatters';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
 import {
@@ -39,7 +41,7 @@ const num2 = (n: number | undefined | null): string =>
   (Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
 export const ReportsPage: React.FC = () => {
-  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs, quotations, exchangeRates } = useApp();
+  const { shipments, invoices, vendorBills, firmDetails, showToast, managedContainers, parties, mbls, hbls, sailings, chaJobs, salesQuotations, exchangeRates, agentTransactions } = useApp();
   const { trackingOf, carrierOf } = useJobTracking();
   const dwellRows = cfsDwellStats(managedContainers || []);
 
@@ -49,10 +51,13 @@ export const ReportsPage: React.FC = () => {
   const [kpiGroupBy, setKpiGroupBy] = useState<KpiGroupBy>('month');
   const [kpiFrom, setKpiFrom] = useState<string>('');
   const [kpiTo, setKpiTo] = useState<string>('');
-  const kpiTenantRoe = companyRateFor('USD', invoices, exchangeRates).rate;
+  // Fix 11 C8 / F1: one company rate function for every conversion here (no built-in rate)
+  const rateFor = useMemo(() => makeRateFor(invoices as any[], exchangeRates as any[]), [invoices, exchangeRates]);
+  // Fix 11 D1: the win rate reads the quote pipeline (salesQuotations), where quotes are really kept
+  const kpiQuotes = useMemo(() => kpiQuoteRows(salesQuotations as any[], shipments as any[]), [salesQuotations, shipments]);
   const kpiRows = useMemo(
-    () => computeKpiRows(shipments, invoices, quotations, vendorBills, { groupBy: kpiGroupBy, from: kpiFrom || undefined, to: kpiTo || undefined, tenantRoe: kpiTenantRoe }),
-    [shipments, invoices, quotations, vendorBills, kpiGroupBy, kpiFrom, kpiTo, kpiTenantRoe],
+    () => computeKpiRows(shipments, invoices, kpiQuotes as any, vendorBills, { groupBy: kpiGroupBy, from: kpiFrom || undefined, to: kpiTo || undefined, rateFor, agentTx: agentTransactions as any[] }),
+    [shipments, invoices, kpiQuotes, vendorBills, kpiGroupBy, kpiFrom, kpiTo, rateFor, agentTransactions],
   );
   const [selectedPeriod, setSelectedPeriod] = useState<string>('ALL');
 
@@ -75,8 +80,8 @@ export const ReportsPage: React.FC = () => {
     };
     dsrShipments.forEach(s => {
       const pod = `${s.podCode || ''} ${s.podName || ''}`.toUpperCase();
-      const teu = (s.containers || []).reduce((acc, c) => acc + (c.equipmentType?.includes('40') ? 2 : 1), 0);
-      const rev = computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
+      const teu = jobTeu(s as any); // Fix 11 C5
+      const rev = computeJobPnl(s, invoices, vendorBills, rateFor).invoicedRevenueINR;
       const key =
         /(DEHAM|NLRTM|GB|ESBCN|ITGOA|FRFOS|HAMBURG|ROTTERDAM|GENOA|BARCELONA)/.test(pod)
           ? 'europe'
@@ -99,7 +104,8 @@ export const ReportsPage: React.FC = () => {
       }));
   })();
 
-  const pnlShipments = activeShipments.filter(shp => {
+  // Fix 11 C8: every live job that is not cancelled (a delivered job keeps its P&L), by its ETD month
+  const pnlShipments = shipments.filter(shp => !shp.deleted_at && !(shp as any).deletedAt && shp.status !== 'cancelled').filter(shp => {
     if (selectedPeriod === 'ALL') return true;
     const refDate = parseStandardDate(shp.etd || shp.createdDate);
     if (!refDate) return true;
@@ -108,7 +114,7 @@ export const ReportsPage: React.FC = () => {
   });
 
   const pnlRows = pnlShipments.map(shp => {
-    const res = computeJobPnl(shp, invoices, vendorBills);
+    const res = computeJobPnl(shp, invoices, vendorBills, rateFor, { agentTx: agentTransactions as any[] });
     return {
       shipment: shp,
       revenueINR: res.totalRevenueINR,
@@ -118,6 +124,7 @@ export const ReportsPage: React.FC = () => {
       awaitingRebill: res.awaitingRebill,
       costSource: res.costSourceSummary,
       heads: res.heads,
+      rateMissing: res.rateMissing,
     };
   });
   // D7: a job whose invoices are all credited and not billed again is left out of the portfolio margin totals
@@ -127,6 +134,14 @@ export const ReportsPage: React.FC = () => {
   const totalPnlCost = marginRows.reduce((s, r) => s + r.costINR, 0);
   const totalPnlMargin = totalPnlRevenue - totalPnlCost;
   const totalPnlMarginPct = totalPnlRevenue > 0 ? ((totalPnlMargin / totalPnlRevenue) * 100).toFixed(2) : '0.00';
+  // Fix 11 C8: the period's revenue by invoice date: the same figure as the Dashboard and the KPI report
+  const periodRevenue = (() => {
+    if (selectedPeriod === 'ALL') return revenueForPeriod(invoices as any[], '', '', rateFor);
+    const [y, m] = selectedPeriod.split('-').map(Number);
+    const [from, to] = monthRangeIso(y, m - 1);
+    return revenueForPeriod(invoices as any[], from, to, rateFor);
+  })();
+  const pnlRateMissing = pnlRows.some(r => r.rateMissing);
 
   // D4: an old credit note is shown with the same taxable value and tax heads as the invoice it reverses
   const gstInvoices = normalizeCreditNotes(invoices);
@@ -504,7 +519,11 @@ export const ReportsPage: React.FC = () => {
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 font-mono text-xs">
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Revenue</span>
-              <strong className="text-[#F4EFE6] text-base">{formatINR(totalPnlRevenue)}</strong>
+              <strong className="text-[#F4EFE6] text-base" data-period-revenue>{formatINRFull(periodRevenue.revenueINR)}</strong>
+              <span className="block text-[10px] font-sans text-[#A8A299]">Invoices dated in this period, before GST, after credit notes. Jobs in this period: {formatINRFull(totalPnlRevenue)}.</span>
+              {(periodRevenue.rateMissing > 0 || pnlRateMissing) && (
+                <span className="block text-[10px] font-sans text-amber-300">Rate not set for some amounts: add the rate in Settings &gt; Exchange Rates.</span>
+              )}
             </div>
             <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A]">
               <span className="text-[#A8A299] font-sans block text-[10px] uppercase">Total Cost (Booked / Est.)</span>

@@ -3,8 +3,10 @@
  * Every function returns `null` when there is not enough data, and the screen then shows a dash ("—").
  * "Today" always comes from getToday() (Asia/Kolkata).
  */
+import { jobTeu, jobTeuInfo } from '../utils/equipmentMaster';
 import type { Shipment, Invoice, VendorBill } from '../types';
 import { computeJobPnl, isActiveShipment } from './jobPnl';
+import { revenueForPeriod, monthRangeIso, type RateFor } from './moneyFacts';
 import { getToday, daysBetween, parseCutoffDateTime } from './time';
 import { parseStandardDate } from '../utils/systemClock';
 import { canonicalCarrierName } from './carrierLabel';
@@ -45,22 +47,26 @@ export function bookingsGrowth7d(shipments: Shipment[], today: Date = getToday()
   return percentChange(recent, before);
 }
 
+// Fix 11 C5: the one TEU count (20' = 1, 40' / 45' = 2, unknown size = 0)
 function teuOf(s: Shipment): number {
-  return (s.containers || []).reduce((acc, c) => acc + ((c.equipmentType || '').includes('40') ? 2 : 1), 0);
+  return jobTeu(s as any);
 }
 
 /** TEU of jobs created in ONE calendar month (month 0-11), split into FCL and LCL. Same rule for the card and the MoM %. */
-export function teuInMonth(shipments: Shipment[], year: number, month: number): { total: number; fcl: number; lcl: number } {
+export function teuInMonth(shipments: Shipment[], year: number, month: number): { total: number; fcl: number; lcl: number; unknownBoxes: number } {
   let total = 0;
   let fcl = 0;
+  let unknownBoxes = 0;
   for (const s of shipments) {
+    if ((s.status as string) === 'cancelled' || (s as any).deletedAt) continue; // Fix 11 C8: live jobs only
     const created = validDate(s.createdDate);
     if (!created || created.getMonth() !== month || created.getFullYear() !== year) continue;
-    const t = teuOf(s);
-    total += t;
-    if (s.serviceType !== 'LCL') fcl += t;
+    const info = jobTeuInfo(s as any);
+    total += info.teu;
+    unknownBoxes += info.unknownBoxes;
+    if (s.serviceType !== 'LCL') fcl += info.teu;
   }
-  return { total, fcl, lcl: Math.max(0, total - fcl) };
+  return { total, fcl, lcl: Math.max(0, total - fcl), unknownBoxes };
 }
 
 /** TEU of the CURRENT calendar month (IST) - used by the "TEU This Month" card. */
@@ -87,11 +93,12 @@ export function topLanesThisMonth(
   invoices: Invoice[],
   vendorBills: VendorBill[],
   today: Date = getToday(),
-  limit = 5
+  limit = 5,
+  rateFor: RateFor = () => 0
 ): TradeLane[] {
   const lanes = new Map<string, TradeLane>();
   for (const s of shipments) {
-    if (s.status === 'cancelled') continue;
+    if (s.status === 'cancelled' || (s as any).deletedAt || s.deleted_at) continue;
     const created = validDate(s.createdDate);
     if (!created || created.getMonth() !== today.getMonth() || created.getFullYear() !== today.getFullYear()) continue;
     const polCode = s.polCode || '';
@@ -99,7 +106,8 @@ export function topLanesThisMonth(
     const key = `${polCode} → ${podCode}`;
     const cur = lanes.get(key) || { key, polCode, podCode, polName: s.polName, podName: s.podName, teu: 0, revenue: 0 };
     cur.teu += teuOf(s);
-    cur.revenue += computeJobPnl(s, invoices, vendorBills).totalRevenueINR;
+    // Fix 11 C8: the lane's revenue is what was really invoiced on its jobs (not the planned figure)
+    cur.revenue += computeJobPnl(s, invoices, vendorBills, rateFor).invoicedRevenueINR;
     lanes.set(key, cur);
   }
   return Array.from(lanes.values()).sort((a, b) => b.teu - a.teu).slice(0, limit);
@@ -119,26 +127,24 @@ export interface RevenueMonth {
   valueINR: number;
 }
 
-/** Revenue per month for the last 6 months, using the same job P&L function the rest of the app uses. */
+/**
+ * Revenue per month for the last 6 months. Fix 11 C8: the one revenue rule (revenueForPeriod): taxable value of the
+ * month's billable invoices and debit notes minus its credit notes, by the document's own date (the same figure as
+ * Reports and the KPI report). Planned job figures are never revenue.
+ */
 export function monthlyRevenueTrend(
-  shipments: Shipment[],
+  _shipments: Shipment[],
   invoices: Invoice[],
-  vendorBills: VendorBill[],
+  _vendorBills: VendorBill[],
   today: Date = getToday(),
-  months = 6
+  months = 6,
+  rateFor?: RateFor
 ): RevenueMonth[] {
   const buckets: RevenueMonth[] = [];
-  const keys: string[] = [];
   for (let i = months - 1; i >= 0; i--) {
     const d = new Date(today.getFullYear(), today.getMonth() - i, 1);
-    keys.push(`${d.getFullYear()}-${d.getMonth()}`);
-    buckets.push({ label: MONTH_SHORT[d.getMonth()], valueINR: 0 });
-  }
-  for (const s of shipments) {
-    const created = validDate(s.createdDate);
-    if (!created) continue;
-    const idx = keys.indexOf(`${created.getFullYear()}-${created.getMonth()}`);
-    if (idx >= 0) buckets[idx].valueINR += computeJobPnl(s, invoices, vendorBills).totalRevenueINR || 0;
+    const [from, to] = monthRangeIso(d.getFullYear(), d.getMonth());
+    buckets.push({ label: MONTH_SHORT[d.getMonth()], valueINR: revenueForPeriod(invoices as any[], from, to, rateFor).revenueINR });
   }
   return buckets;
 }
@@ -148,9 +154,10 @@ export function currentMonthRevenue(
   shipments: Shipment[],
   invoices: Invoice[],
   vendorBills: VendorBill[],
-  today: Date = getToday()
+  today: Date = getToday(),
+  rateFor?: RateFor
 ): number {
-  const months = monthlyRevenueTrend(shipments, invoices, vendorBills, today, 6);
+  const months = monthlyRevenueTrend(shipments, invoices, vendorBills, today, 6, rateFor);
   return months[months.length - 1]?.valueINR || 0;
 }
 
@@ -244,11 +251,12 @@ export interface TopShipper {
 }
 
 /** Biggest shippers by job revenue, from the company's own jobs only (same job P&L function as everywhere else). */
-export function topShippersByRevenue(shipments: Shipment[], invoices: Invoice[], vendorBills: VendorBill[], limit = 5): TopShipper[] {
+export function topShippersByRevenue(shipments: Shipment[], invoices: Invoice[], vendorBills: VendorBill[], limit = 5, rateFor: RateFor = () => 0): TopShipper[] {
   const map = new Map<string, number>();
   for (const s of shipments) {
-    if (s.status === 'cancelled' || !s.shipperName) continue;
-    map.set(s.shipperName, (map.get(s.shipperName) || 0) + computeJobPnl(s, invoices, vendorBills).totalRevenueINR);
+    if (s.status === 'cancelled' || (s as any).deletedAt || s.deleted_at || !s.shipperName) continue;
+    // Fix 11 C8: invoiced revenue (billable invoices minus credit notes), not the planned figure
+    map.set(s.shipperName, (map.get(s.shipperName) || 0) + computeJobPnl(s, invoices, vendorBills, rateFor).invoicedRevenueINR);
   }
   const rows = Array.from(map.entries()).map(([name, revenueINR]) => ({ name, revenueINR }))
     .filter(r => r.revenueINR > 0)
@@ -393,7 +401,7 @@ export function buildPortfolioPulse(input: {
   if (input.canViewFinance) {
     return {
       text: `${input.openInvoices} issued/overdue invoices totaling ${input.openInvoicesTotalText} receivable across ${sailingLabel}.`,
-      impact: `${input.revenueText} Revenue`,
+      impact: `${input.revenueText} revenue this month`,
     };
   }
   return {

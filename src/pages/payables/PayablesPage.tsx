@@ -16,6 +16,7 @@ import {
   isApprovedVendorBill,
 } from '../../lib/jobPnl';
 import { companyRateFor } from '../../lib/companyFx';
+import { makeRateFor, billableInvoicesOfJob } from '../../lib/moneyFacts';
 import { noRateMessage } from '../../lib/exchangeRates';
 import { buildTallyVouchersXml, buildTallyLedgerMastersXml, tallySalesTotal, TALLY_DRAFT_NOTE } from '../../lib/tallyExport';
 import {
@@ -47,7 +48,8 @@ export const PayablesPage: React.FC = () => {
     firmDetails,
     setActiveView,
     setViewParam,
-    showToast
+    showToast,
+    agentTransactions
   } = useApp();
 
   // Fix 10 D3: Export for Tally (same XML as Invoicing)
@@ -256,11 +258,12 @@ export const PayablesPage: React.FC = () => {
   });
 
   // Live Shipment Margin Summary via single canonical computeJobPnl engine (Per-Head Actual vs Estimate)
+  const payRateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
   const jobMarginRows = shipments.map(shp => {
     const billsForJob = vendorBills.filter(b => b.shipmentId === shp.id && isApprovedVendorBill(b));
-    const pnl = computeJobPnl(shp, invoices, vendorBills);
-    // C3: invoices that really exist for this job (the revenue side), not the planned figure
-    const jobInvoiceCount = invoices.filter(inv => inv.shipmentId === shp.id && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note').length;
+    const pnl = computeJobPnl(shp, invoices, vendorBills, payRateFor, { agentTx: agentTransactions as any[] });
+    // C3 / Fix 11 C8: real bills of this job (the revenue side), not Drafts, Proformas or the planned figure
+    const jobInvoiceCount = billableInvoicesOfJob(shp as any, invoices as any[]).length;
     const basis = marginBasis(pnl, jobInvoiceCount);
     return {
       invoiceCount: jobInvoiceCount,

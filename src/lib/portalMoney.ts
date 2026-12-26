@@ -4,6 +4,7 @@
  */
 import { parseStandardDate } from '../utils/systemClock';
 import { creditStandingLabel } from './creditNotes';
+import { isBillableInvoice, isLiveCreditNote } from './moneyFacts';
 
 type Rec = Record<string, any>;
 
@@ -30,8 +31,10 @@ export interface PortalInvoiceRow<T extends Rec = Rec> {
  */
 export function portalInvoiceRows<T extends Rec>(invoices: T[], balanceOf: (inv: T) => number = inv => Number(inv.balanceDue) || 0, fmt: (n: number) => string = n => String(n), all?: T[]): PortalInvoiceRow<T>[] {
   const everything = all || invoices || [];
+  // Fix 11 C8: a customer sees real bills (isBillableInvoice) and credit notes: never a Draft or a Proforma (no
+  // Pay / UPI button on a document that is not a bill)
   return (invoices || [])
-    .filter(inv => inv && !isCancelledInvoice(inv) && String(inv.status || '') !== 'Draft')
+    .filter(inv => inv && (isBillableInvoice(inv) || isLiveCreditNote(inv)))
     .map(inv => {
       const total = Math.round(Number(inv.grandTotal) || 0);
       if (isCreditNote(inv)) {
@@ -44,7 +47,7 @@ export function portalInvoiceRows<T extends Rec>(invoices: T[], balanceOf: (inv:
         return { inv, kind: isDebitNote(inv) ? 'Debit Note' as const : 'Tax Invoice' as const, signedTotal: total, state: 'credit' as const, badge: standing, balance: 0 };
       }
       const paid = balance <= 0;
-      const dueText = paid ? 'PAID' : `Due ${fmt(Math.round(balance))}`;
+      const dueText = paid ? 'PAID' : `Due ${fmt(balance)}`;
       return {
         inv,
         kind: isDebitNote(inv) ? 'Debit Note' as const : 'Tax Invoice' as const,

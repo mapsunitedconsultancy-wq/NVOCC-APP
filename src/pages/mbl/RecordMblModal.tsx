@@ -1,3 +1,4 @@
+import { can } from '../../utils/rbac';
 import React, { useEffect, useMemo, useState } from 'react';
 import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
@@ -762,7 +763,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
         title={overrideAsk ? `MBL ${overrideAsk.mbl.mblNumber} has ${overrideAsk.issues.length} issue(s)` : ''}
         issues={overrideAsk?.issues || []}
         actionLabel="Save with Director override"
-        role={currentUser?.role}
+        allowed={can(currentUser, 'mbl.override')}
         onCancel={() => setOverrideAsk(null)}
         onConfirm={reason => {
           if (overrideAsk) addMBL(overrideAsk.mbl, reason);

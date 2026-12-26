@@ -9,6 +9,8 @@
  *  - "Last 24h" counts rows with a stored time inside the last 24 hours.
  *  - No fixed shipper scores, no fixed document counts, no fixed progress bars.
  */
+import { jobTeu } from '../utils/equipmentMaster';
+import { statusRank, STATUS_RANK } from './jobStatusRank';
 import { visibleSailings } from './importWizard';
 import { formatDocDate, parseManifestDate, toIsoDay, wholeDaysBetween } from './manifestDocs';
 import { parseCutoffDateTime } from './time';
@@ -68,8 +70,8 @@ export interface VesselTracker {
   rows: TrackerRow[];
 }
 
-const teuOfJob = (s: AnyJob) =>
-  (s.containers || []).reduce((acc: number, c: AnyJob) => acc + (String(c.equipmentType || '').includes('40') || String(c.equipmentType || '').includes('45') ? 2 : 1), 0);
+// Fix 11 C5: the one TEU count
+const teuOfJob = (s: AnyJob) => jobTeu(s as any);
 
 /** A2/A5: optional readers so the tracker shows the MBL's line and the same status as every other screen. */
 export interface TrackerReaders { carrierOf?: (job: AnyJob) => string; statusOf?: (job: AnyJob) => string }
@@ -126,7 +128,7 @@ export interface PriorityItem {
 
 const CUTOFFS: Array<[string, string]> = [['CY Gate-In', 'cyCutoff'], ['VGM Cutoff', 'vgmCutoff'], ['SI Cutoff', 'siCutoff'], ['Doc Cutoff', 'docCutoff']];
 
-export function buildTodaysPriority(input: { shipments: AnyJob[]; invoices: AnyJob[]; now: Date; today: Date; cutoffHours?: number }): PriorityItem[] {
+export function buildTodaysPriority(input: { shipments: AnyJob[]; invoices: AnyJob[]; now: Date; today: Date; cutoffHours?: number; /** Fix 11 C1: the shown status of a job */ statusOf?: (job: AnyJob) => string }): PriorityItem[] {
   const hours = input.cutoffHours ?? 48;
   const out: PriorityItem[] = [];
 
@@ -147,7 +149,8 @@ export function buildTodaysPriority(input: { shipments: AnyJob[]; invoices: AnyJ
 
   // 2. EGM due: an export job that has sailed and has no EGM number
   const egmDue = (input.shipments || []).filter(
-    s => !isImportJob(s) && !isClosed(s) && (s.status === 'sailed' || s.status === 'discharged' || Boolean(s.atd || s.actualDeparture)) && !s.egmNumber && !s.egmNo
+    // Fix 11 C1 / D12: on the shown status (sailed or later); an EGM number (or the older egmNo) clears it
+    s => !isImportJob(s) && !isClosed(s) && (statusRank(input.statusOf ? input.statusOf(s) : s.status) >= STATUS_RANK.sailed || Boolean(s.atd || s.actualDeparture)) && !s.egmNumber && !s.egmNo
   );
   if (egmDue.length > 0) {
     out.push({ kind: 'egm', jobId: egmDue[0].id, view: 'shipments', text: `${egmDue.length} sailed job${egmDue.length === 1 ? '' : 's'} without an EGM number (${egmDue[0].id}${egmDue.length > 1 ? ' and more' : ''})` });

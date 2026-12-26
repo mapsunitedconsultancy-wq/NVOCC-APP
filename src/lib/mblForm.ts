@@ -21,13 +21,9 @@ export function duplicateMblMessage(number: string, existing?: { carrierName?: s
   return `MBL ${n} is already recorded${where}. Use a different MBL number, or open the existing one.`;
 }
 
-/** TEU of one container size: 20' = 1, 40' / 45' = 2. 0 when the size cannot be read. */
-export function teuOfEquipment(equipmentType?: string): number {
-  const t = String(equipmentType || '').toUpperCase();
-  if (/^(40|45)/.test(t) || /^4\d/.test(t) || /^L\d/.test(t)) return 2;
-  if (/^20/.test(t) || /^2\d/.test(t)) return 1;
-  return 0;
-}
+/** TEU of one container size: Fix 11 C5, the one function in equipmentMaster (20' = 1, 40' / 45' = 2, unknown = 0). */
+import { teuOfEquipment } from '../utils/equipmentMaster';
+export { teuOfEquipment };
 
 export interface MblSuggestInput {
   linkedHbls: Array<{ grossWeightKg?: number; containers?: Array<{ containerNumber?: string; equipmentType?: string; containerType?: string }> }>;
@@ -68,8 +64,9 @@ export function suggestMblTotals(i: MblSuggestInput): { teu: number; weightKg: n
 }
 
 /** Role + reason check for overriding an MBL issue. */
-export function evaluateMblOverride(role: string | null | undefined, reason: string | null | undefined): { ok: boolean; error?: string } {
-  if (role !== 'super_admin') return { ok: false, error: 'Only a Director (Super Admin) can save an MBL with open issues.' };
+/** Fix 11 G2: `allowed` comes from can(user, action) (a custom role can be given the override), never a role name. */
+export function evaluateMblOverride(allowed: boolean, reason: string | null | undefined, deniedText = 'Your role cannot override this. Ask a Director (Super Admin).'): { ok: boolean; error?: string } {
+  if (!allowed) return { ok: false, error: deniedText };
   if (String(reason || '').trim().length < 5) return { ok: false, error: 'Enter the reason (at least 5 characters). It is saved in the Audit Log.' };
   return { ok: true };
 }

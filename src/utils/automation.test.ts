@@ -9,7 +9,8 @@ import {
 } from './automationChains.ts';
 import type { Shipment, Party, Invoice } from '../types/index.ts';
 import { addDaysFormatted, getSystemDate } from './systemClock.ts';
-import { DEFAULT_SYSTEM_ROE } from '../lib/jobPnl.ts';
+// Fix 11 F1: the app has no fixed rate any more; this test keeps its own fixture rate
+const DEFAULT_SYSTEM_ROE = 84.25;
 
 test('GST Calculation: Export with LUT returns 0% tax', () => {
   const result = calculateGST(100000, '24', '24', true);

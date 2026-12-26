@@ -3,6 +3,7 @@
  * job (so it flows into the job P&L), and the MBL screen shows, per voyage, slots bought vs slots used (containers).
  * Stored on the shipment (job.slotPurchases), so it syncs with shipments — no new top-level collection.
  */
+import { teuOfEquipment } from '../utils/equipmentMaster';
 export interface SlotPurchase {
   id: string;
   soldByName: string;        // the line / NVOCC the slots were bought from
@@ -26,6 +27,14 @@ export function slotPurchaseInr(sp: SlotPurchase, roe: number): number {
   return Math.round(base * rate);
 }
 
+/** Fix 11 F1: the INR cost of one slot purchase at the rate given for ITS currency (0 when no rate). */
+export function slotPurchaseInrWith(sp: SlotPurchase, rateToInr: number): number {
+  const base = n(sp.teu) * n(sp.costPerTeu);
+  const ccy = String(sp.currency || 'INR').toUpperCase();
+  if (ccy === 'INR') return Math.round(base);
+  return Math.round(base * (n(rateToInr) > 0 ? n(rateToInr) : 0));
+}
+
 /** Total INR cost of all slot purchases recorded on a job. */
 export function jobSlotCostInr(job: { slotPurchases?: SlotPurchase[] } | null | undefined, roe: number): number {
   return (job?.slotPurchases || []).reduce((s, sp) => s + slotPurchaseInr(sp, roe), 0);
@@ -43,11 +52,9 @@ export function jobTeuUsed(job: { containers?: Array<{ equipmentType?: string; s
   return boxes.reduce((s: number, c: any) => s + teuOf(String(c.equipmentType || c.size || (job as any)?.equipmentType || '')), 0);
 }
 
+/** Fix 11 C5: the one TEU count (an unknown size is 0, never guessed as 1). */
 export function teuOf(equipment: string): number {
-  const e = String(equipment || '');
-  if (/45|40/.test(e)) return 2;
-  if (/20/.test(e)) return 1;
-  return 1;
+  return teuOfEquipment(equipment);
 }
 
 export interface VoyageSlotSummary {

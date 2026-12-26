@@ -13,7 +13,7 @@ import {
   BUILTIN_LANE_TEMPLATES,
   calculateTransitDays,
   computeChargeFinancials,
-  DEFAULT_FX_RATES,
+  UNSET_FX_RATES,
   getCarrierDefaultFreeDays,
   hydrateQuoteChargeLines,
   LaneChargeTemplate,
@@ -104,7 +104,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
   );
 
   const [fxRates, setFxRates] = useState<Record<QuotationCurrency, number>>(
-    quote.fxRates || DEFAULT_FX_RATES
+    quote.fxRates || UNSET_FX_RATES
   );
   const [chargeLines, setChargeLines] = useState<QuotationChargeLine[]>(() =>
     hydrateQuoteChargeLines(quote)
@@ -152,7 +152,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     setEtd(matched && (quote.vesselName || !quote.etd) ? matched.etd : quote.etd || '');
     setEta(matched && (quote.vesselName || !quote.eta) ? matched.eta : quote.eta || '');
     setFreeDaysPod(quote.freeDaysPod ?? getCarrierDefaultFreeDays(carrier));
-    setFxRates(quote.fxRates || DEFAULT_FX_RATES);
+    setFxRates(quote.fxRates || UNSET_FX_RATES);
     setChargeLines(hydrateQuoteChargeLines(quote));
     setTermsTemplate(quote.termsTemplate || TERMS_TEMPLATES[0].label);
     setPaymentTerms(quote.paymentTerms || TERMS_TEMPLATES[0].paymentTerms);

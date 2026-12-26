@@ -26,7 +26,6 @@ import {
   getSystemDate
 } from './systemClock';
 import { getPortDisplayName } from './portUtils';
-import { DEFAULT_SYSTEM_ROE } from '../lib/jobPnl';
 
 export interface AutomationResult {
   chainName: string;
@@ -103,7 +102,8 @@ export function executeShipmentCreationChain(
       amount: ch.amount,
       prepaidOrCollect: ch.paymentTerm
     })),
-    totalFreightUSD: Math.round(shipment.totalRevenueINR / (Number(shipment.roe) || DEFAULT_SYSTEM_ROE)),
+    // Fix 11 F1: only with the job's own saved rate; no rate = not filled in (never a built-in rate)
+    totalFreightUSD: Number(shipment.roe) > 0 ? Math.round(Number(shipment.totalRevenueINR || 0) / Number(shipment.roe)) : 0,
     numberOfOriginals: 3,
     placeOfIssue: '',
     dateOfIssue: timestamp.split(' ')[0] + ' ' + timestamp.split(' ')[1] + ' 2026',
@@ -222,7 +222,7 @@ export function executeShipmentCreationChain(
       recipient: shipment.shipperName,
       body: `🚢 *Booking Confirmation*\nDear ${shipment.shipperName}, your booking ${shipment.id} is confirmed.\nVessel: ${shipment.vesselName} (${shipment.voyageNumber})\nPOL: ${shipment.polName} → POD: ${shipment.podName}\nTrack Live: /tracking/${shipment.id}`,
       timestamp,
-      status: 'Sent'
+      status: 'Draft'
     },
     {
       id: `comm-${Date.now()}-2`,
@@ -234,7 +234,7 @@ export function executeShipmentCreationChain(
       subject: `New Import Pre-Alert: ${shipment.id} ex Mundra to ${shipment.podName}`,
       body: `Dear ${shipment.agentName} Team,\nPlease find attached pre-alert for ${shipment.id} loaded on ${shipment.vesselName}. Destination delivery order and HBL draft attached.`,
       timestamp,
-      status: 'Sent'
+      status: 'Draft'
     }
   ];
   actions.push(`5. Ops WhatsApp alert dispatched to ${shipment.shipperName} with live tracking link`);
@@ -294,7 +294,7 @@ export function executeHblIssueChain(
       recipient: hbl.shipperName,
       body: `📄 *House Bill of Lading Issued — ${hbl.hblNumber}*\nOriginal B/L issued for shipment ${hbl.shipmentId}.\nVessel: ${hbl.oceanVessel} / ${hbl.voyageNo}\nTrack online: /tracking/${hbl.hblNumber}`,
       timestamp,
-      status: 'Sent'
+      status: 'Draft'
     }
   ];
 
@@ -435,7 +435,7 @@ export function executePaymentReceivedChain(
     recipient: invoice.billToPartyName,
     body: `✅ *Payment Received*\nDear Accounts Team at ${invoice.billToPartyName}, we have received ₹${amount.toLocaleString('en-IN')} via ${mode}${ref?.trim() ? ` (Ref: ${ref.trim()})` : ''} against Invoice ${invoice.invoiceNumber}. Remaining balance: ₹${newBalance.toLocaleString('en-IN')}. Thank you!`,
     timestamp,
-    status: 'Sent'
+    status: 'Draft'
   };
 
   const auditLog: AuditLogItem = {
@@ -496,7 +496,7 @@ export function executeVesselDelayChain(
       recipient: s.shipperName,
       body: `⚠️ *Vessel Schedule Advisory — ${vesselName}*\nDear ${s.shipperName}, your shipment ${s.id} on vessel ${vesselName} has experienced a carrier delay of +${delayDays} days due to port congestion. Revised ETA at ${s.podName}: ${revisedEta}.\nLive tracking: /tracking/${s.id}`,
       timestamp,
-      status: 'Sent'
+      status: 'Draft'
     });
   });
 

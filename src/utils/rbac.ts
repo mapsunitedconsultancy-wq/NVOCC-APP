@@ -193,7 +193,7 @@ export const PERMISSION_ACTIONS = [
   'data.import',
   // Fix 11 G1: move a job's status back (with a reason), edit VGM status, extend a DO, approve a vendor bill,
   // release a credit hold
-  'job.status.revert', 'vgm.edit', 'do.extend', 'vendorBill.approve', 'credit.release',
+  'job.status.revert', 'job.status.override', 'mbl.override', 'vgm.edit', 'do.extend', 'vendorBill.approve', 'credit.release',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -227,6 +227,8 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'data.import': 'Import records from a spreadsheet',
   'slot.edit': 'Record a slot / co-loading purchase',
   'job.status.revert': "Move a job's status back (with a reason)",
+  'job.status.override': 'Move an export past the LEO / VGM / container-number gates (with a reason)',
+  'mbl.override': 'Save an MBL that still has open issues (with a reason)',
   'vgm.edit': 'Change a VGM status (sent to line, rejected)',
   'do.extend': "Extend a Delivery Order's validity",
   'vendorBill.approve': 'Approve or dispute a vendor bill',

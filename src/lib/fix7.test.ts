@@ -461,7 +461,7 @@ test('C1: every key that holds containers, EIRs, stage history, jobs, carriers a
 test('C2: advancing a stage writes the job date once (arrival, discharge, gate-out, empty pick-up, empty return) and never overwrites it', () => {
   const job: any = importJob({ id: 'J-C2', containers: [box('HLXU4410279')] });
   const arrived = ss.jobPatchForStage(job, 'Import', 'ARRIVED', '2026-12-13', true);
-  assert.equal(arrived.actualArrival, '13-Dec-2026');
+  assert.equal(arrived.actualArrival, '2026-12-13'); // Fix 11 C6: stored ISO, shown DD-MMM-YYYY
   assert.equal(ss.jobPatchForStage({ ...job, ...arrived }, 'Import', 'ARRIVED', '2026-12-15', true).actualArrival, undefined, 'the arrival date already on the job is kept');
   assert.equal(ss.jobPatchForStage(job, 'Import', 'DISCHARGED', '2026-12-14', true).dischargeDate, '2026-12-14');
   assert.equal(ss.jobPatchForStage(job, 'Import', 'GATED OUT', '2026-12-15', true).gateOutDate, '2026-12-15');

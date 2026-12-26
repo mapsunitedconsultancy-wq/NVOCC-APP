@@ -235,7 +235,7 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
                 </p>
               )}
               {(() => {
-                const etaInfo = formatEtaDisplay(shipment.eta, derivedStatus, shipment.actualArrival);
+                const etaInfo = formatEtaDisplay(shipment.eta, derivedStatus, tracking.arrivalDate);
                 return (
                   <p className={`text-xs font-semibold ${etaInfo.passed ? 'text-amber-400' : 'text-emerald-400'}`}>
                     {etaInfo.text}

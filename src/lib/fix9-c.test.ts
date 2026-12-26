@@ -947,9 +947,9 @@ test('C15: 5 days over free time at Rs 2,500 gives one line of 5 x 2,500 (unit d
   assert.equal(l.amount, 12500);
   assert.equal(l.fromIso, '2026-12-14');
   assert.equal(l.toIso, '2026-12-18');
-  assert.equal(l.description, 'Export detention MSCU1234567: 14-Dec to 18-Dec-2026, 5 days x Rs 2,500');
+  assert.equal(l.description, 'Export detention MSCU1234567: 14-Dec to 18-Dec-2026, 5 days x ₹2,500.00');
   assert.equal(b.toBill, 12500);
-  assert.equal(ddi.ddBillingText(b), 'To bill: Rs 12,500');
+  assert.equal(ddi.ddBillingText(b), 'To bill: ₹12,500.00');
   const draft = ddi.ddInvoiceDraft(ddRow, ddJob, b, [{ name: 'Detention Charges', code: 'DET', sacCode: '996713', gstRate: 18 }])!;
   assert.equal(draft.billToPartyId, 'P-SHIP');
   assert.equal(draft.lines[0].quantity, 5);
@@ -1108,7 +1108,7 @@ test('C17: job P&L equals the sum of line amounts; the wizard saves basis, quant
     { id: 'a', chargeCode: 'THC', chargeName: 'THC', category: 'THC', currency: 'INR', basis: "Per container 40'", quantity: 2, unitRate: 15000, amount: 30000, amountInINR: 30000, rate: 1, billedTo: 'shipper', paymentTerm: 'Prepaid', status: 'pending' },
     { id: 'b', chargeCode: 'DOC', chargeName: 'Documentation', category: 'Documentation', currency: 'INR', amount: 4500, amountInINR: 4500, rate: 1, billedTo: 'shipper', paymentTerm: 'Prepaid', status: 'pending' },
   ] };
-  assert.equal(computeJobPnl(job, [], []).plannedRevenueINR, 34500);
+  assert.equal(computeJobPnl(job, [], [], () => 0).plannedRevenueINR, 34500);
   const wiz = read('../pages/shipments/CreateShipmentModal.tsx');
   assert.match(wiz, /basis: line\.basis \|\| 'Per shipment',\s*quantity: line\.quantity \?\? 1,\s*unitRate:/);
   assert.match(wiz, /sellAmount: lineAmount\(q, rate\)/);

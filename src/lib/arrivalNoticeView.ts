@@ -10,10 +10,10 @@
  *  - Free time comes from the job (S5: 14 days), never a fixed 14 or 7.
  *  - "Mark Acknowledged" is offered only after the notice was sent.
  */
-import { formatDocDate, parseManifestDate, parseVesselLine } from './manifestDocs';
+import { formatDocDate, parseManifestDate, parseVesselLine, toIsoDay } from './manifestDocs';
 import { cleanPackagesText } from './packageKind';
-import { getDefaultFxRate } from './jobPnl';
-import { resolveDdTariff, resolveFreeDays, type CompanyDdTariff } from './ddTariffs';
+import { computeDnD, resolveDdTariff, resolveFreeDays, type CompanyDdTariff } from './ddTariffs';
+import { jobChargesPaid } from './moneyFacts';
 import { realArrivalDate } from './trackingMilestones';
 
 type Rec = Record<string, any>;
@@ -90,6 +90,10 @@ export function noticeMissingFields(notice: Rec): NoticeMissingField[] {
   need('vesselName', 'Vessel', notice.vesselName, 'job');
   const rows: Rec[] = Array.isArray(notice.containers) ? notice.containers : [];
   if (rows.length > 0 && rows.some(r => isNoticePlaceholder(r.packagesText))) out.push({ key: 'packages', label: 'Packages', fixAt: 'hbl' });
+  // Fix 11 E3: a foreign-currency charge with no exchange rate cannot be printed as a rupee amount
+  const charges: Rec[] = Array.isArray(notice.charges) ? notice.charges : [];
+  const noRate = [...new Set(charges.filter(c => c && c.rateMissing).map(c => String(c.currency || '')))].filter(Boolean);
+  if (noRate.length > 0) out.push({ key: 'roe', label: `Exchange rate (${noRate.join(', ')}): Rate not set`, fixAt: 'job' });
   return out;
 }
 
@@ -181,11 +185,46 @@ export function noticeImportFreeDays(params: { explicit?: number; job?: Rec | nu
 /** Fix 9 D6: shown in place of the expiry while the job has no real arrival / discharge date */
 export const FREE_TIME_FROM_ARRIVAL = 'from arrival date';
 
-/** Fix 9 D6: free time ends on the REAL arrival / discharge date + free days (never ETA); '' while there is no such date. */
-export function noticeFreeTimeExpiry(job: Rec | null | undefined, freeDays: number, sailing?: Rec): string {
+/**
+ * Fix 9 D6: free time ends on the REAL arrival / discharge date + free days (never ETA); '' while there is no such date.
+ * Fix 11 C6: the arrival is found with the job's own boxes and sailing. Screens use noticeFreeTime (the D&D clock).
+ */
+export function noticeFreeTimeExpiry(job: Rec | null | undefined, freeDays: number, sailing?: Rec, boxes: Rec[] = []): string {
   if (!job || !(freeDays > 0)) return '';
-  const arrival = realArrivalDate(job as any, [], { sailing });
+  const arrival = realArrivalDate(job as any, boxes, { sailing, boxFirst: (job?.containers || []).length > 1 });
   return arrival ? formatDocDate(new Date(arrival.getFullYear(), arrival.getMonth(), arrival.getDate() + freeDays)) : '';
+}
+
+export interface NoticeFreeTimeContext {
+  shipments?: Rec[];
+  managedContainers?: Rec[];
+  sailings?: Rec[];
+  ddTariffs?: CompanyDdTariff[];
+}
+
+/**
+ * Fix 11 E3: the ONE free-time answer of a notice: the same D&D clock as Container Control (computeDnD, first box).
+ * Free days typed on the notice count only when the person typed them (`freeDaysTyped`); otherwise the booking,
+ * container and company-rate changes reach the notice. The expiry is never stored; an old saved expiry is shown only
+ * while no arrival is known, marked "as printed".
+ */
+export function noticeFreeTime(notice: Rec | null | undefined, job: Rec | null | undefined, ctx: NoticeFreeTimeContext = {}): { freeDays: number; expiry: string; asPrinted: boolean } {
+  const typed = notice?.freeDaysTyped === true && Number(notice?.grantedFreeDays) > 0 ? Number(notice!.grantedFreeDays) : undefined;
+  const raw = String(notice?.freeDaysExpiryDate || '').trim();
+  const old = raw && !/on\s+arrival/i.test(raw) && parseManifestDate(raw) ? formatDocDate(parseManifestDate(raw)!) : '';
+  if (!job) return { freeDays: typed ?? (Number(notice?.grantedFreeDays) || 0), expiry: old, asPrinted: Boolean(old) };
+  const firstBox = String(notice?.containers?.[0]?.containerNumber || job.containers?.[0]?.containerNumber || '').trim();
+  const dd = computeDnD(String(job.id), {
+    shipments: (ctx.shipments && ctx.shipments.some(j => j?.id === job.id) ? ctx.shipments : [job, ...(ctx.shipments || [])]) as any,
+    managedContainers: (ctx.managedContainers || []) as any,
+    containerNumber: firstBox || undefined,
+    sailings: ctx.sailings || [],
+    companyTariffs: ctx.ddTariffs,
+    direction: 'Import Demurrage',
+    freeDaysOverride: typed,
+  });
+  if (dd.clockStarted && dd.expiryDateFormatted && dd.freeDays > 0) return { freeDays: dd.freeDays, expiry: dd.expiryDateFormatted, asPrinted: false };
+  return { freeDays: dd.freeDays, expiry: old, asPrinted: Boolean(old) };
 }
 
 /**
@@ -199,7 +238,6 @@ export function buildArrivalNoticeFromIgmLine(input: NoticeBuildInput): Rec {
   const eta = noticeDate(job?.eta || igm.etaDate || igm.eta);
   const consigneeAddress = consigneeAddressFor({ consigneeName: line.consignee }, parties as any, job as any);
   const freeDays = noticeImportFreeDays({ job, sizeType: line.sizeType, ddTariffs: input.ddTariffs });
-  const expiry = noticeFreeTimeExpiry(job, freeDays);
   const overseasAgent = String(job?.overseasAgentName || igm.agentOrigin || '').trim();
   const shipper = String(job?.shipperName || line.shipper || overseasAgent || '').trim();
   const packagesText = packagesWithUnit(line.packageCount);
@@ -229,8 +267,11 @@ export function buildArrivalNoticeFromIgmLine(input: NoticeBuildInput): Rec {
     goodsDescription: line.cargoDescription || String(job?.cargoDescription || ''),
     hsCodes: hs,
     cfsName: line.cfsName || String(job?.cfsName || ''),
+    // Fix 11 E3: the free days are worked out when shown (not typed here, so freeDaysTyped stays off) and the expiry
+    // is never stored
     grantedFreeDays: freeDays,
-    freeDaysExpiryDate: expiry,
+    freeDaysTyped: false,
+    freeDaysExpiryDate: '',
     containers: realContainerRows([
       {
         containerNumber: line.containerNumber || '',
@@ -266,6 +307,8 @@ export interface NoticeChargeLine {
   gstRate: number;
   gstAmountINR: number;
   totalINR: number;
+  /** Fix 11 E3 / F1: a foreign-currency line with no rate typed or saved: amounts are 0 and the print asks for the rate */
+  rateMissing?: boolean;
 }
 
 const r2 = (n: number) => Math.round((Number(n) || 0) * 100) / 100;
@@ -275,11 +318,12 @@ export function buildNoticeChargeLine(input: { description: string; currency?: s
   const currency = String(input.currency || 'INR').toUpperCase();
   const rate = Number(input.rate) || 0;
   const quantity = input.quantity === undefined || input.quantity === '' ? 1 : Number(input.quantity) || 0;
-  const roe = currency === 'INR' ? 1 : Number(input.roe) > 0 ? Number(input.roe) : getDefaultFxRate(currency);
+  // Fix 11 E3 / F1: the rate typed for the line (the company rate is filled in by the screen); never a built-in rate
+  const roe = currency === 'INR' ? 1 : Number(input.roe) > 0 ? Number(input.roe) : 0;
   const gstRate = Number(input.gstRate) >= 0 && String(input.gstRate ?? '') !== '' ? Number(input.gstRate) : 18;
   const amountINR = r2(rate * quantity * roe);
   const gstAmountINR = r2((amountINR * gstRate) / 100);
-  return { description: String(input.description || '').trim(), currency, rate, quantity, roe, amountINR, gstRate, gstAmountINR, totalINR: r2(amountINR + gstAmountINR) };
+  return { description: String(input.description || '').trim(), currency, rate, quantity, roe, amountINR, gstRate, gstAmountINR, totalINR: r2(amountINR + gstAmountINR), ...(currency !== 'INR' && !(roe > 0) ? { rateMissing: true } : {}) };
 }
 
 /** Lines with a charge head and an amount; a blank row is dropped. */
@@ -290,7 +334,8 @@ export function cleanNoticeCharges(rows: Array<Parameters<typeof buildNoticeChar
 /** The import job's charges the consignee pays at destination (THC-D, DO fee ...), each with its GST and total. */
 export function noticeChargeLines(
   job: Rec | null | undefined,
-  chargeMaster: Array<{ code?: string; name?: string; gstRate?: number }> = []
+  chargeMaster: Array<{ code?: string; name?: string; gstRate?: number }> = [],
+  rateFor?: (currency: string) => number
 ): NoticeChargeLine[] {
   const charges: Rec[] = Array.isArray(job?.charges) ? job!.charges : [];
   const out: NoticeChargeLine[] = [];
@@ -299,20 +344,25 @@ export function noticeChargeLines(
     if (c.status === 'paid') continue;
     const toConsignee = c.billedTo === 'consignee' || c.paymentTerm === 'Collect';
     if (!toConsignee) continue;
-    const amount = r2(c.amountInINR ?? (Number(c.amount) || 0) * (Number(c.rate) || 1));
-    if (!(amount > 0)) continue;
+    const currency = String(c.sellCurrency || c.currency || 'INR').toUpperCase();
+    // Fix 11 E3 / F1: INR as typed; a foreign charge at its own saved rate, else the company rate; none = "Rate not set"
+    const roe = currency === 'INR' ? 1 : Number(c.rate) > 0 && Number(c.rate) !== 1 ? Number(c.rate) : (rateFor ? rateFor(currency) : 0);
+    const rawAmount = Number(c.amount) || 0;
+    const amount = Number(c.amountInINR) > 0 ? r2(Number(c.amountInINR)) : r2(rawAmount * (roe > 0 ? roe : 0));
+    const rateMissing = currency !== 'INR' && !(Number(c.amountInINR) > 0) && !(roe > 0);
+    if (!(amount > 0) && !(rateMissing && rawAmount > 0)) continue;
     const master = chargeMaster.find(m => (m.code && m.code === c.chargeCode) || (m.name && m.name.toLowerCase() === String(c.chargeName || '').toLowerCase()));
     const gstRate = master && Number.isFinite(Number(master.gstRate)) ? Number(master.gstRate) : 18;
     const gst = r2((amount * gstRate) / 100);
-    const currency = String(c.sellCurrency || c.currency || 'INR').toUpperCase();
     const unitRate = Number(c.sellRate ?? c.amount) || 0;
     out.push({
       description: String(c.chargeName || c.chargeCode || '').trim(),
       currency,
       rate: unitRate,
       quantity: 1,
-      roe: currency === 'INR' ? 1 : Number(c.rate) > 0 ? Number(c.rate) : getDefaultFxRate(currency),
+      roe: roe > 0 ? roe : 0,
       amountINR: amount, gstRate, gstAmountINR: gst, totalINR: r2(amount + gst),
+      ...(rateMissing ? { rateMissing: true } : {}),
     });
   }
   return out;
@@ -329,12 +379,13 @@ export function sumNoticeCharges(lines: NoticeChargeLine[]): { amount: number; g
 export function findNoticeJob(notice: Rec, shipments: Rec[], hbls: Rec[]): Rec | null {
   const hblNo = String(notice.hblNumber || '').trim().toUpperCase();
   const mblNo = String(notice.mblNumber || '').trim().toUpperCase();
-  const live = (shipments || []).filter(j => j.jobType === 'Import' && !j.deleted_at);
-  const byHblNo = hblNo ? live.find(j => String(j.hblNo || '').toUpperCase() === hblNo) : undefined;
-  if (byHblNo) return byHblNo;
-  const hbl = hblNo ? (hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === hblNo) : undefined;
+  const live = (shipments || []).filter(j => j.jobType === 'Import' && !j.deleted_at && !j.deletedAt);
+  // Fix 11 D9: the HBL record's own job first (a job can have several HBLs; job.hblNo holds only one of them)
+  const hbl = hblNo ? (hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === hblNo && !h.deletedAt) : undefined;
   const byHblRecord = hbl?.shipmentId ? live.find(j => j.id === hbl.shipmentId) : undefined;
   if (byHblRecord) return byHblRecord;
+  const byHblNo = hblNo ? live.find(j => String(j.hblNo || '').toUpperCase() === hblNo) : undefined;
+  if (byHblNo) return byHblNo;
   return mblNo ? live.find(j => String(j.mblNo || '').toUpperCase() === mblNo) || null : null;
 }
 
@@ -344,7 +395,7 @@ export function findNoticeJob(notice: Rec, shipments: Rec[], hbls: Rec[]): Rec |
  */
 export function enrichArrivalNotice(
   notice: Rec,
-  ctx: { shipments: Rec[]; hbls: Rec[]; mbls: Rec[]; chargeMaster?: Array<{ code?: string; name?: string; gstRate?: number }>; ddTariffs?: CompanyDdTariff[]; managedContainers?: Rec[] }
+  ctx: { shipments: Rec[]; hbls: Rec[]; mbls: Rec[]; chargeMaster?: Array<{ code?: string; name?: string; gstRate?: number }>; ddTariffs?: CompanyDdTariff[]; managedContainers?: Rec[]; sailings?: Rec[]; rateFor?: (currency: string, onDateISO?: string) => number }
 ): Rec {
   const job = findNoticeJob(notice, ctx.shipments, ctx.hbls);
   const hbl = (ctx.hbls || []).find(h => String(h.hblNumber || '').toUpperCase() === String(notice.hblNumber || '').toUpperCase());
@@ -352,19 +403,14 @@ export function enrichArrivalNotice(
   // a stored placeholder (REVIEW, TBD ...) is treated as blank so the real record fills it
   const pick = (...vals: unknown[]) => vals.map(v => String(v ?? '').trim()).find(v => v !== '' && !isNoticePlaceholder(v)) || '';
 
-  const eta = pick(notice.eta, job?.eta, mbl?.eta);
+  // Fix 11 E3: the live job ETA first (a revised ETA reaches the notice), the notice's own only without a job
+  const eta = pick(job?.eta, notice.eta, mbl?.eta);
   const firstBoxSize = notice.sizeType || notice.containers?.[0]?.sizeType || hbl?.containers?.[0]?.containerType || job?.containers?.[0]?.equipmentType;
-  // B17: resolve free days with the managed container's typed override too, exactly like Container Control.
-  const noticeBoxNo = String(notice.containers?.[0]?.containerNumber || job?.containers?.[0]?.containerNumber || '').replace(/\s+/g, '').toUpperCase();
-  const managed = (ctx.managedContainers || []).find(c =>
-    String(c.shipmentId || '') === String(job?.id || '') &&
-    (!noticeBoxNo || String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() === noticeBoxNo)
-  ) || undefined;
-  const freeDays = noticeImportFreeDays({ explicit: Number(notice.grantedFreeDays), job, hbl, mbl, sizeType: firstBoxSize, ddTariffs: ctx.ddTariffs, managed });
-  const rawExp = String(notice.freeDaysExpiryDate || '').trim();
-  const validExp = rawExp && !/on\s+arrival/i.test(rawExp) && parseManifestDate(rawExp) ? formatDocDate(parseManifestDate(rawExp)!) : '';
-  // Fix 9 D6: a value saved on the notice stays; otherwise real arrival / discharge + free days (blank before arrival)
-  const expiry = validExp || noticeFreeTimeExpiry(job, freeDays);
+  void firstBoxSize;
+  // Fix 11 E3: free days and expiry from the same D&D clock as Container Control (typed-on-notice days only when typed)
+  const ft = noticeFreeTime(notice, job, { shipments: ctx.shipments, managedContainers: ctx.managedContainers, sailings: ctx.sailings, ddTariffs: ctx.ddTariffs });
+  const freeDays = ft.freeDays;
+  const expiry = ft.expiry;
 
   // containers: the notice's own, else the HBL's, else the job's
   const hblBoxes: Rec[] = (hbl?.containers || []).map((c: Rec) => ({
@@ -380,7 +426,11 @@ export function enrichArrivalNotice(
   const containers = own.length > 1 ? own : realContainerRows(hblBoxes).length > own.length ? realContainerRows(hblBoxes) : own.length > 0 ? own : realContainerRows(jobBoxes);
 
   // C1: once the person has edited the Charges block, their rows are used as they are (even an empty block)
-  const lines = notice.chargesEdited === true || (Array.isArray(notice.charges) && notice.charges.length > 0) ? ((notice.charges || []) as NoticeChargeLine[]) : noticeChargeLines(job, ctx.chargeMaster);
+  const lines = notice.chargesEdited === true || (Array.isArray(notice.charges) && notice.charges.length > 0) ? ((notice.charges || []) as NoticeChargeLine[]) : noticeChargeLines(job, ctx.chargeMaster, ctx.rateFor ? (c: string) => {
+    // Fix 11 E3: the company rate for the notice's own date
+    const d = parseManifestDate(String(notice.noticeDate || ''));
+    return ctx.rateFor!(c, d ? toIsoDay(d) : undefined);
+  } : undefined);
   const totals = sumNoticeCharges(lines);
   const hs = Array.isArray(notice.hsCodes) && notice.hsCodes.length > 0 ? notice.hsCodes : (Array.isArray(hbl?.hsCodes) && hbl.hsCodes.length > 0 ? hbl.hsCodes : (hbl?.hsCode ? [hbl.hsCode] : Array.isArray(job?.hsCodes) ? job.hsCodes : job?.hsCode ? [job.hsCode] : []));
 
@@ -415,6 +465,7 @@ export function enrichArrivalNotice(
     cfsName: pick(notice.cfsName, job?.cfsName),
     grantedFreeDays: freeDays,
     freeDaysExpiryDate: expiry,
+    freeDaysExpiryAsPrinted: ft.asPrinted,
     containers: containers.map((r: Rec) => (isNoticePlaceholder(r.packagesText) && pkgFallback ? { ...r, packagesText: pkgFallback } : r)),
     charges: lines,
     totalPayableINR: lines.length > 0 || notice.chargesEdited === true ? totals.total : Number(notice.totalPayableINR) || 0,
@@ -428,6 +479,6 @@ export function enrichArrivalNotice(
 export function noticeIsPaid(notice: Rec, shipments: Rec[], hbls: Rec[], invoices: Rec[], money: (inv: Rec) => { status: string }): boolean {
   const job = findNoticeJob(notice, shipments, hbls);
   if (!job) return false;
-  const jobInv = (invoices || []).filter(i => i && i.shipmentId === job.id && i.status !== 'Cancelled' && i.status !== 'Draft' && i.invoiceType !== 'Credit Note' && i.invoiceType !== 'Proforma');
-  return jobInv.length > 0 && jobInv.every(i => money(i).status === 'Paid');
+  // Fix 11 C8: the one rule (jobChargesPaid): every billable invoice of the job settled (paid or fully credited)
+  return jobChargesPaid(job, (invoices || []).map(i => ({ ...i, status: money(i).status })));
 }

@@ -34,6 +34,41 @@ function findJobSailing(job, sailings = []) {
   return sameVessel.length === 1 ? sameVessel[0] : void 0;
 }
 
+// src/lib/jobStatusRank.ts
+var STATUS_RANK = {
+  draft: 0,
+  booked: 1,
+  pickup_scheduled: 2,
+  at_cfs: 3,
+  customs_cleared: 4,
+  at_port: 5,
+  loaded: 6,
+  on_vessel: 7,
+  sailed: 8,
+  transhipment: 9,
+  discharged: 10,
+  destination_cfs: 11,
+  delivered: 12
+};
+
+// src/lib/importJobStatus.ts
+var ISSUED_DO = (d) => d.status === "Issued" || d.status === "Expired" || d.status === "Delivered";
+function readImportStoredStatus(job, deliveryOrders = []) {
+  const st = String(job?.status || "booked");
+  if (st === "at_port" || st === "at_cfs") return "discharged";
+  if (st === "loaded") return deliveryOrdersForJob(job, deliveryOrders).some(ISSUED_DO) ? "destination_cfs" : "discharged";
+  return st;
+}
+var up = (v) => String(v ?? "").trim().toUpperCase();
+function deliveryOrdersForJobAll(job, deliveryOrders) {
+  const hbl = up(job.hblNo);
+  const mbl = up(job.mblNo);
+  return (deliveryOrders || []).filter((d) => !d?.deletedAt && (d.shipmentId && d.shipmentId === job.id || !d.shipmentId && hbl && up(d.blNumber) === hbl || mbl && up(d.mblNumber) === mbl && !d.shipmentId));
+}
+function deliveryOrdersForJob(job, deliveryOrders) {
+  return deliveryOrdersForJobAll(job, deliveryOrders).filter((d) => d.status !== "Cancelled");
+}
+
 // src/lib/manifestDocs.ts
 var MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 function monthIndex(name) {
@@ -181,8 +216,10 @@ var MONTH_NAMES = [
   "Nov",
   "Dec"
 ];
+var TEST_NOW_KEY = "__mapsTestNowMs";
 function getSystemDate() {
-  return /* @__PURE__ */ new Date();
+  const ms = globalThis[TEST_NOW_KEY];
+  return typeof ms === "number" ? new Date(ms) : /* @__PURE__ */ new Date();
 }
 var IST_OFFSET = "+05:30";
 function makeIstDateTime(y, monthZeroIdx, d, hh = 0, mm = 0, ss = 0) {
@@ -361,23 +398,9 @@ function withShownStage(c, job, today) {
   const iso = `${d.date.getFullYear()}-${String(d.date.getMonth() + 1).padStart(2, "0")}-${String(d.date.getDate()).padStart(2, "0")}`;
   return { ...c, currentStage: d.stage, stageHistory: [...c.stageHistory || [], { stage: d.stage, timestamp: iso, derived: true, notes: d.note }] };
 }
-var up = (v) => String(v ?? "").trim().toUpperCase();
+var up2 = (v) => String(v ?? "").trim().toUpperCase();
 var has = (v) => Boolean(String(v ?? "").trim());
-var STATUS_RANK = {
-  draft: 0,
-  booked: 1,
-  pickup_scheduled: 2,
-  at_cfs: 3,
-  customs_cleared: 4,
-  at_port: 5,
-  loaded: 6,
-  on_vessel: 7,
-  sailed: 8,
-  transhipment: 9,
-  discharged: 10,
-  destination_cfs: 11,
-  delivered: 12
-};
+var IMPORT_LABEL = { booked: "Booked", sailed: "Sailed", transhipment: "Transhipment", discharged: "Arrived", destination_cfs: "DO issued", delivered: "Delivered" };
 var STATUS_LABEL = {
   booked: "Booked",
   at_cfs: "At CFS",
@@ -401,7 +424,7 @@ function stageDate(containers, stages) {
   let best = null;
   for (const c of containers) {
     for (const h of c.stageHistory || []) {
-      if (!stages.includes(up(h.stage))) continue;
+      if (!stages.includes(up2(h.stage))) continue;
       const d = parseManifestDate(h.timestamp);
       if (d && (!best || d.getTime() < best.getTime())) best = d;
     }
@@ -409,7 +432,7 @@ function stageDate(containers, stages) {
   return best ? formatDocDate(best) : "";
 }
 function containerAtOrPast(containers, stages) {
-  return containers.some((c) => stages.includes(up(c.currentStage)) || (c.stageHistory || []).some((h) => stages.includes(up(h.stage))));
+  return containers.some((c) => stages.includes(up2(c.currentStage)) || (c.stageHistory || []).some((h) => stages.includes(up2(h.stage))));
 }
 function isInternalTimelineEvent(e) {
   if (!e) return true;
@@ -431,7 +454,7 @@ function realArrivalDate(job, boxes = [], opts = {}) {
   let boxDate = null;
   for (const c of boxes || []) {
     for (const h of c?.stageHistory || []) {
-      if (!["ARRIVED", "DISCHARGED"].includes(up(h?.stage))) continue;
+      if (!["ARRIVED", "DISCHARGED"].includes(up2(h?.stage))) continue;
       const d = dayOnly(parseManifestDate(String(h?.timestamp ?? "")));
       if (d && (!boxDate || d.getTime() < boxDate.getTime())) boxDate = d;
     }
@@ -442,35 +465,35 @@ function realArrivalDate(job, boxes = [], opts = {}) {
   });
   const eventDay = ev ? dayOnly(parseManifestDate(String(ev.timestamp ?? ""))) : null;
   const sailingDay = dayOnly(parseManifestDate(String(opts.sailing?.ata || opts.sailing?.actualArrival || "")));
-  const ordered = opts.boxFirst ? [boxDate, jobDate, eventDay, sailingDay] : [jobDate, boxDate, eventDay, sailingDay];
+  const ordered = opts.boxFirst ? [boxDate, jobDate, sailingDay, eventDay] : [jobDate, sailingDay, boxDate, eventDay];
   return ordered.find(Boolean) || null;
 }
 function buildJobTracking(job, ctx = {}) {
   const today = ctx.today || /* @__PURE__ */ new Date();
   const todayMs = startOfDay(today);
-  const isImport = up(job.jobType) === "IMPORT" || up(job.direction) === "IMPORT";
-  const stored = String(job.status || "booked");
+  const isImport = up2(job.jobType) === "IMPORT" || up2(job.direction) === "IMPORT";
+  const stored = isImport ? readImportStoredStatus(job, ctx.deliveryOrders || []) : String(job.status || "booked");
   const storedRank = STATUS_RANK[stored] ?? 1;
-  const jobBoxNos = new Set((job.containers || []).map((c) => up(c.containerNumber)).filter(Boolean));
+  const jobBoxNos = new Set((job.containers || []).map((c) => up2(c.containerNumber)).filter(Boolean));
   const myContainers = (ctx.containers || []).filter(
-    (c) => c.shipmentId === job.id || c.containerNumber && jobBoxNos.has(up(c.containerNumber))
+    (c) => c.shipmentId === job.id || c.containerNumber && jobBoxNos.has(up2(c.containerNumber))
   ).map((c) => withShownStage(c, job, today));
-  const myHbls = (ctx.hbls || []).filter((h) => h.shipmentId === job.id || job.hblNo && up(h.hblNumber) === up(job.hblNo));
+  const myHbls = (ctx.hbls || []).filter((h) => h.shipmentId === job.id || job.hblNo && up2(h.hblNumber) === up2(job.hblNo));
   const myVgms = (ctx.vgms || []).filter((v) => v.shipmentId === job.id);
   const sailing = findJobSailing2(job, ctx.sailings || []);
-  const myDos = (ctx.deliveryOrders || []).filter((d) => d.status !== "Cancelled" && (d.shipmentId && d.shipmentId === job.id || job.hblNo && up(d.blNumber) === up(job.hblNo)));
+  const myDos = (ctx.deliveryOrders || []).filter((d) => d.status !== "Cancelled" && (d.shipmentId && d.shipmentId === job.id || job.hblNo && up2(d.blNumber) === up2(job.hblNo)));
   const route = resolveJobRoute(job);
   const polCity = cityOf(route.polName) || cityOf(job.polName);
   const podCity = cityOf(route.podName) || cityOf(job.podName);
   const etdDate = parseManifestDate(job.etd);
   const atdRaw = job.atd || job.actualDeparture || sailing?.atd || "";
   const atdDate = parseManifestDate(atdRaw);
-  const gateInDate = fmt(job.cfsGateInDate) || stageDate(myContainers, ["GATE-IN", "STUFFING", "AT CFS"]);
-  const vgmDone = myVgms.some((v) => ["Verified", "Submitted to Line", "Acknowledged"].includes(v.status));
-  const gateIn = has(job.cfsGateInDate) || ["at_cfs", "customs_cleared", "at_port", "loaded"].includes(stored) || containerAtOrPast(myContainers, ["STUFFING", "GATE-IN", "LEO/LOADED"]) || vgmDone;
+  const gateInDate = fmt(job.portGateInDate) || fmt(job.cfsGateInDate) || stageDate(myContainers, ["GATE-IN", "STUFFING", "AT CFS"]);
+  const gateIn = has(job.portGateInDate) || has(job.cfsGateInDate) || ["at_cfs", "customs_cleared", "at_port", "loaded"].includes(stored) || containerAtOrPast(myContainers, ["STUFFING", "GATE-IN", "LEO/LOADED"]);
+  void myVgms;
   const leoDate = fmt(job.leoDate);
   const leo = !isImport && (has(job.leoDate) || stored === "customs_cleared");
-  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up(sailing?.status) === "SAILED" || storedRank >= STATUS_RANK.on_vessel;
+  const sailedByRecord = Boolean(atdDate) || has(atdRaw) || up2(sailing?.status) === "SAILED" || storedRank >= STATUS_RANK.on_vessel;
   const sailedBySchedule = isImport && Boolean(etdDate) && startOfDay(etdDate) <= todayMs;
   const sailed = sailedByRecord || sailedBySchedule;
   const sailedDate = atdDate ? formatDocDate(atdDate) : sailedByRecord ? fmt(job.etd) || "" : etdDate ? formatDocDate(etdDate) : "";
@@ -543,17 +566,19 @@ function buildJobTracking(job, ctx = {}) {
   else if (gateIn) derived = "at_cfs";
   const keepStored = ["cancelled", "delayed", "draft"].includes(stored) || (STATUS_RANK[derived] ?? 0) <= storedRank;
   const status = keepStored ? stored : derived;
-  const creditHold = up(job.statusLabel) === "CREDIT HOLD" && status === "booked";
+  const creditHold = up2(job.statusLabel) === "CREDIT HOLD" && status === "booked";
   const showGatedOut = gatedOut && !delivered && !["cancelled", "delayed", "draft"].includes(stored) && storedRank <= STATUS_RANK.destination_cfs;
-  const statusLabel = showGatedOut ? "Gated out" : keepStored ? job.statusLabel || STATUS_LABEL[stored] || stored.replace(/_/g, " ") : creditHold ? "Credit Hold" : STATUS_LABEL[derived];
+  const importLabel = isImport ? IMPORT_LABEL[status] : void 0;
+  const deliveredEmptyPending = isImport && status === "destination_cfs" && myDos.some((d) => d.status === "Delivered");
+  const statusLabel = showGatedOut ? "Gated out" : deliveredEmptyPending ? "Delivered – empty pending" : keepStored ? importLabel || job.statusLabel || STATUS_LABEL[stored] || stored.replace(/_/g, " ") : creditHold ? "Credit Hold" : importLabel || STATUS_LABEL[derived];
   const inTransit = sailed && !arrived && !delivered && stored !== "cancelled";
   const headline = delivered ? "Delivered" : showGatedOut ? "Gated out" : doIssued ? "DO issued" : arrived ? "Arrived" : inTransit ? "In transit" : leo ? "Customs cleared" : gateIn ? "At origin CFS" : "Booked";
-  return { milestones, status, statusLabel, inTransit, headline, sailed, arrived };
+  return { milestones, status, statusLabel, inTransit, headline, sailed, arrived, arrivalDate: arrived ? arrivedDate : "" };
 }
 
 // src/lib/customerPortalScope.ts
 var id = (v) => String(v ?? "").trim();
-var up2 = (v) => String(v ?? "").trim().toUpperCase();
+var up3 = (v) => String(v ?? "").trim().toUpperCase();
 var arr = (v) => Array.isArray(v) ? v : [];
 var isLive2 = (r) => Boolean(r) && !r.deleted_at && !r.deletedAt && !(r.deleted && typeof r.deleted === "object");
 var PORTAL_UPLOAD_SOURCE = "customer_portal";
@@ -639,30 +664,30 @@ function buildCustomerPortalSlice(snapshot, partyId, opts = {}) {
   const byJob = (r) => jobIds.has(id(r?.shipmentId)) || jobIds.has(id(r?.jobId));
   const hbls = arr(snap.hbls).filter((h) => isLive2(h) && byJob(h));
   const hblNos = /* @__PURE__ */ new Set();
-  for (const h of hbls) if (id(h.hblNumber)) hblNos.add(up2(h.hblNumber));
-  for (const j of rawJobs) if (id(j.hblNo)) hblNos.add(up2(j.hblNo));
+  for (const h of hbls) if (id(h.hblNumber)) hblNos.add(up3(h.hblNumber));
+  for (const j of rawJobs) if (id(j.hblNo)) hblNos.add(up3(j.hblNo));
   const jobBoxNos = /* @__PURE__ */ new Map();
-  for (const j of rawJobs) jobBoxNos.set(id(j.id), new Set(arr(j.containers).map((c) => up2(c.containerNumber)).filter(Boolean)));
+  for (const j of rawJobs) jobBoxNos.set(id(j.id), new Set(arr(j.containers).map((c) => up3(c.containerNumber)).filter(Boolean)));
   const managedContainers = arr(snap.managedContainers).filter((c) => {
     if (!isLive2(c)) return false;
     if (id(c.shipmentId)) return jobIds.has(id(c.shipmentId));
-    return [...jobBoxNos.values()].some((s) => s.has(up2(c.containerNumber)));
+    return [...jobBoxNos.values()].some((s) => s.has(up3(c.containerNumber)));
   });
   const allSailings = arr(snap.sailings).filter(isLive2);
   const usedSailings = /* @__PURE__ */ new Map();
   for (const j of rawJobs) {
     const s = findJobSailing2(j, allSailings);
-    if (s) usedSailings.set(id(s.id) || `${up2(s.vesselName)}|${up2(s.voyageNo)}`, s);
+    if (s) usedSailings.set(id(s.id) || `${up3(s.vesselName)}|${up3(s.voyageNo)}`, s);
   }
   const sailings = [...usedSailings.values()];
-  const deliveryOrders = arr(snap.deliveryOrders).filter((d) => isLive2(d) && (byJob(d) || hblNos.has(up2(d.blNumber))));
+  const deliveryOrders = arr(snap.deliveryOrders).filter((d) => isLive2(d) && (byJob(d) || hblNos.has(up3(d.blNumber))));
   const vgms = arr(snap.vgmDeclarations).filter((v) => isLive2(v) && byJob(v));
   const tracking = {};
   for (const j of rawJobs) {
     tracking[id(j.id)] = trackingFor(j, { hbls, vgms, sailings, containers: managedContainers, deliveryOrders, today: opts.today });
   }
   const invoices = arr(snap.invoices).filter((inv) => isLive2(inv) && invoiceBelongsToParty(inv, pid) && inv.status !== "Draft" && inv.invoiceType !== "Proforma");
-  const arrivalNotices = arr(snap.arrivalNotices).filter((an) => isLive2(an) && hblNos.has(up2(an.hblNumber)));
+  const arrivalNotices = arr(snap.arrivalNotices).filter((an) => isLive2(an) && hblNos.has(up3(an.hblNumber)));
   const documents = arr(snap.documents).filter((d) => documentVisibleToParty(d, pid, jobIds));
   const shippingInstructions = arr(snap.shippingInstructions).filter((si) => isLive2(si) && (id(si.submittedByPartyId) === pid || byJob(si) || jobIds.has(id(si.matchedShipmentId))));
   return {
@@ -672,7 +697,7 @@ function buildCustomerPortalSlice(snapshot, partyId, opts = {}) {
     shipments: rawJobs.map(pickPublicShipmentFields),
     shipmentIds: [...jobIds],
     hbls,
-    mbls: arr(snap.mbls).filter((m) => isLive2(m) && (byJob(m) || arr(m.linkedHbls).some((n) => hblNos.has(up2(n))))).map((m) => ({ id: m.id, mblNumber: m.mblNumber, vesselVoyage: m.vesselVoyage, shipmentId: m.shipmentId })),
+    mbls: arr(snap.mbls).filter((m) => isLive2(m) && (byJob(m) || arr(m.linkedHbls).some((n) => hblNos.has(up3(n))))).map((m) => ({ id: m.id, mblNumber: m.mblNumber, vesselVoyage: m.vesselVoyage, shipmentId: m.shipmentId })),
     invoices,
     documents,
     arrivalNotices,
@@ -692,8 +717,8 @@ function publicTrackingForSnapshot(snapshot, shipmentId, opts = {}) {
   const snap = snapshot || {};
   const job = arr(snap.shipments).find((j) => id(j.id) === id(shipmentId) && isLive2(j));
   if (!job) return { found: false, milestones: [] };
-  const boxNos = new Set(arr(job.containers).map((c) => up2(c.containerNumber)).filter(Boolean));
-  const containers = arr(snap.managedContainers).filter((c) => isLive2(c) && (id(c.shipmentId) ? id(c.shipmentId) === id(job.id) : boxNos.has(up2(c.containerNumber))));
+  const boxNos = new Set(arr(job.containers).map((c) => up3(c.containerNumber)).filter(Boolean));
+  const containers = arr(snap.managedContainers).filter((c) => isLive2(c) && (id(c.shipmentId) ? id(c.shipmentId) === id(job.id) : boxNos.has(up3(c.containerNumber))));
   const sailing = findJobSailing2(job, arr(snap.sailings).filter(isLive2));
   const t = trackingFor(job, {
     hbls: arr(snap.hbls).filter((h) => isLive2(h) && id(h.shipmentId) === id(job.id)),
@@ -928,7 +953,8 @@ var RAW_EQUIPMENT_MASTER = [
     tareKg: 4800,
     maxPayloadKg: 27700,
     maxGrossKg: 32500,
-    teu: 2.25,
+    teu: 2,
+    // Fix 11 C5: a 45' box counts as 2 TEU (the industry count; no 2.25)
     description: "45' High Cube Pallet-Wide Container (ISO L5G1)"
   },
   {

@@ -92,10 +92,17 @@ export function invoiceMoney(inv: Rec, all: Rec[] = []): InvoiceMoney {
   const isCn = inv?.invoiceType === 'Credit Note';
   const stored = String(inv?.status || 'Issued');
   if (!Array.isArray(inv?.payments) || isCn) {
-    return {
-      paid: num(inv?.amountPaid), tds: num(inv?.tdsDeductedINR), credited: isCn ? 0 : creditedTotalINR(inv as any, all as any),
-      balance: Math.max(0, num(inv?.balanceDue)), status: stored, payments,
-    };
+    const credited = isCn ? 0 : creditedTotalINR(inv as any, all as any);
+    const paid = num(inv?.amountPaid);
+    const tds = num(inv?.tdsDeductedINR);
+    const balance = Math.max(0, num(inv?.balanceDue));
+    // Fix 11 C8: an old invoice cleared by a credit note was saved as 'Paid'; it is READ as Credited (nothing rewritten)
+    let status = stored;
+    if (!isCn && credited > 0.005 && stored !== 'Cancelled' && stored !== 'Draft') {
+      if (balance <= 0.005 && paid + tds <= 0.005) status = 'Credited';
+      else if (balance > 0.005 && paid + tds <= 0.005) status = 'Partly credited';
+    }
+    return { paid, tds, credited, balance, status, payments };
   }
   const live = payments.filter(isLivePayment);
   const paid = r2(live.reduce((s, p) => s + num(p.amount), 0));
@@ -103,10 +110,13 @@ export function invoiceMoney(inv: Rec, all: Rec[] = []): InvoiceMoney {
   const credited = r2(creditedTotalINR(inv as any, all as any));
   const balance = Math.max(0, r2(num(inv.grandTotal) - paid - tds - credited));
   let status = stored;
+  // Fix 11 C8: a balance cleared only by credit notes is 'Credited' (not 'Paid'); part-credited with no receipt is
+  // 'Partly credited'.
   if (stored === 'Cancelled' || stored === 'Draft') status = stored;
-  else if (balance <= 0.005) status = 'Paid';
+  else if (balance <= 0.005) status = credited > 0.005 && paid + tds <= 0.005 ? 'Credited' : 'Paid';
   else if (paid + tds > 0.005) status = 'Partially Paid';
-  else if (stored === 'Paid' || stored === 'Partially Paid') status = 'Issued';
+  else if (credited > 0.005) status = 'Partly credited';
+  else if (['Paid', 'Partially Paid', 'Credited', 'Partly credited'].includes(stored)) status = 'Issued';
   return { paid, tds, credited, balance, status, payments };
 }
 

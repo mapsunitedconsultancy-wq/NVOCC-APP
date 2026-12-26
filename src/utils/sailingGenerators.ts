@@ -7,6 +7,7 @@ import { parseManifestDate, formatDocDate } from '../lib/manifestDocs';
 import { HBL, HblContainerItem, MBL, Party, Sailing, Shipment } from '../types';
 import { formatDateStandard } from './systemClock';
 import { getEquipmentSpec } from './equipmentMaster';
+import { teuOfEquipment } from './equipmentMaster';
 import { validateISO6346 } from './validators';
 import { XlsxCell, XlsxSheetSpec, buildXlsxBytes, buildZipBlob, ZipEntry } from './xlsxExporter';
 import { enteredNetWeight } from '../lib/printFacts';
@@ -50,7 +51,9 @@ export interface ValidationResult {
 export function equipmentSpecOrBlank(type?: string): { tradeShorthand: string; teu: number } {
   if (!String(type || '').trim()) return { tradeShorthand: '', teu: 0 };
   const spec = getEquipmentSpec(type);
-  return { tradeShorthand: spec.tradeShorthand, teu: spec.teu };
+  // Fix 11 C5: the one TEU count (a size that cannot be read is 0, not the 40'HC default)
+  const teu = teuOfEquipment(type);
+  return { tradeShorthand: teu > 0 ? spec.tradeShorthand : String(type || '').trim(), teu };
 }
 
 export function getHblContainersNormalized(hbl: HBL): HblContainerItem[] {

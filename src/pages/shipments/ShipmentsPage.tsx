@@ -159,7 +159,9 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
 
   // Kanban Columns covering every master shipment status so 0 jobs ever vanish (BRD1)
   const kanbanColumns: { status: ShipmentStatus; label: string }[] = [
+    { status: 'draft', label: 'Draft' },
     { status: 'booked', label: 'Booked' },
+    { status: 'pickup_scheduled', label: 'Empty picked up' },
     { status: 'at_cfs', label: 'At CFS' },
     { status: 'customs_cleared', label: 'Customs LEO' },
     { status: 'at_port', label: 'Port Gate' },
@@ -167,7 +169,9 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
     { status: 'on_vessel', label: 'On Vessel' },
     { status: 'sailed', label: 'Sailed' },
     { status: 'transhipment', label: 'Transhipment' },
-    { status: 'discharged', label: 'Discharged' },
+    { status: 'discharged', label: 'Arrived / Discharged' },
+    // Fix 11 C2: "DO issued" is a status an import shows; without its column those jobs vanished from the board
+    { status: 'destination_cfs', label: 'DO issued' },
     { status: 'delayed', label: 'Delayed' },
     { status: 'delivered', label: 'Delivered' }
   ];
@@ -411,7 +415,7 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
                         <StatusPill status={trackingOf(shipment).status} label={statusPillLabel(trackingOf(shipment))} size="xs" pulse={trackingOf(shipment).status === 'on_vessel' || shipment.status === 'delayed'} />
                         {(() => {
                           // G1: voyage dates drive these flags (ETD passed => status behind voyage, ETA passed => arrival not updated)
-                          const flags = getVoyageDateFlags(shipment, sailings);
+                          const flags = getVoyageDateFlags({ ...shipment, status: trackingOf(shipment).status }, sailings) /* Fix 11 C1: shown status */;
                           return (
                             <>
                               {flags.behindVoyage && (

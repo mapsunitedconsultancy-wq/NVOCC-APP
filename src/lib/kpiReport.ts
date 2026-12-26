@@ -6,12 +6,13 @@
  */
 import { Shipment, Invoice, Quotation, VendorBill } from '../types';
 import { computeJobPnl } from './jobPnl';
+import { invoiceTaxableINR, isBillableInvoice, isLiveCreditNote, type RateFor } from './moneyFacts';
+import { isInvoiceOverdue } from './invoiceOverdue';
 import { jobTeuUsed } from './slotPurchases';
 import { parseStandardDate, getSystemDate } from '../utils/systemClock';
 
 /** An invoice that counts as real revenue — the same rule the statement and dashboard use (not draft/cancelled/proforma). */
-const isActiveInvoice = (inv: Invoice): boolean =>
-  inv.status !== 'Cancelled' && inv.status !== 'Draft' && inv.invoiceType !== 'Proforma' && inv.invoiceType !== 'Credit Note';
+const isActiveInvoice = (inv: Invoice): boolean => isBillableInvoice(inv as any);
 
 export type KpiGroupBy = 'month' | 'salesperson' | 'customer';
 
@@ -60,7 +61,10 @@ interface Opts {
   groupBy: KpiGroupBy;
   from?: string;   // ISO or display date; inclusive
   to?: string;     // inclusive (end of that day)
-  tenantRoe: number;
+  /** Fix 11 F1: the company rate function (no built-in rate) */
+  rateFor: RateFor;
+  /** Fix 11 F6: agent entries go into the job margin */
+  agentTx?: any[];
 }
 
 export function computeKpiRows(
@@ -70,10 +74,9 @@ export function computeKpiRows(
   vendorBills: VendorBill[],
   opts: Opts,
 ): KpiRow[] {
-  const { groupBy, tenantRoe } = opts;
+  const { groupBy, rateFor } = opts;
   const fromTime = opts.from ? parseStandardDate(opts.from).setHours(0, 0, 0, 0) : NaN;
   const toTimeEnd = opts.to ? parseStandardDate(opts.to).setHours(23, 59, 59, 999) : NaN;
-  const now = getSystemDate().getTime();
 
   const jobsById = new Map<string, Shipment>();
   for (const s of shipments) jobsById.set(s.id, s);
@@ -114,28 +117,32 @@ export function computeKpiRows(
     const r = ensure(k.key, k.label);
     r.jobs += 1;
     r.teu += jobTeuUsed(s as any);
-    const pnl = computeJobPnl(s, invoices, vendorBills, tenantRoe);
+    const pnl = computeJobPnl(s, invoices, vendorBills, rateFor, { agentTx: opts.agentTx });
     r.grossMarginINR += pnl.marginINR;
   }
 
   // Invoices: revenue, D&D billed/collected, overdue, days-to-collect
   for (const inv of invoices) {
-    if (inv.invoiceType === 'Credit Note' || inv.invoiceType === 'Debit Note') continue;
     if (!inRange(inv.invoiceDate, fromTime, toTimeEnd)) continue;
+    // Fix 11 C8: revenue = taxable value (no GST) of billable invoices and debit notes, minus credit notes: the same
+    // rule as the Dashboard and Reports (revenueForPeriod). A Draft or Proforma is not revenue.
+    if (isLiveCreditNote(inv as any)) {
+      const k = invKey(inv); if (!k) continue;
+      ensure(k.key, k.label).revenueINR -= invoiceTaxableINR(inv as any, rateFor) ?? 0;
+      continue;
+    }
+    if (!isBillableInvoice(inv as any)) continue;
     const k = invKey(inv); if (!k) continue;
     const r = ensure(k.key, k.label);
-    if (isActiveInvoice(inv)) r.revenueINR += Number(inv.grandTotal || 0);
+    r.revenueINR += invoiceTaxableINR(inv as any, rateFor) ?? 0;
     const collected = Number(inv.amountPaid || 0) + Number(inv.tdsDeductedINR || 0);
     if (isDdInvoice(inv)) {
       if (isActiveInvoice(inv)) r.ddBilledINR += Number(inv.grandTotal || 0);
       r.ddCollectedINR += collected;
     }
     // overdue: still open and past due
-    const bal = Number(inv.balanceDue || 0);
-    const dueT = toTime(inv.dueDate);
-    if (isActiveInvoice(inv) && bal > 0 && (inv.status === 'Overdue' || (!isNaN(dueT) && dueT < now))) {
-      r.overdueReceivableINR += bal;
-    }
+    // Fix 11 C8: the one overdue rule (isInvoiceOverdue), the same as Invoicing and the Dashboard
+    if (isInvoiceOverdue(inv)) r.overdueReceivableINR += Number(inv.balanceDue || 0);
     // days to collect: fully/partly paid invoices with a receipt date
     if (inv.receiptDate && collected > 0) {
       const days = Math.round((toTime(inv.receiptDate) - toTime(inv.invoiceDate)) / 86400000);

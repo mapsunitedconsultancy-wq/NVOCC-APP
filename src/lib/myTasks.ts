@@ -22,6 +22,8 @@ export function canMarkSailed(job: Shipment, now: Date): boolean {
   if (SAILED_OR_LATER.includes(job.status)) return false;
   return past(job.atd || job.etd, now);
 }
+// Fix 11 C1: the callers pass the job with its SHOWN status ({ ...job, status: trackingOf(job).status }), so an old
+// import saved as at_port ("IGM filed") is read as Arrived here too.
 
 /** Can this (import) job be marked "Arrived"? Its ETA has passed and it is not already arrived or beyond. */
 export function canMarkArrived(job: Shipment, now: Date): boolean {
@@ -62,6 +64,10 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   const { shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, fleet, ddTariffs, now } = ctx;
   const idleDays = ctx.idleDays ?? 14;
   const lines: MyTaskLine[] = [];
+
+  // Fix 11 D4: jobs whose voyage sailed but the app could not move them (no LEO, no accepted VGM or a box number missing)
+  const sailedWithout = (shipments || []).filter(s => activeJob(s) && (s as any).statusFlag === 'Sailed without LEO/VGM').length;
+  lines.push({ key: 'sailed_without', label: 'Sailed without LEO/VGM', count: sailedWithout, view: 'shipments', hint: 'Record the LEO / VGM, then mark the job sailed' });
 
   // SIs to check: received, not yet converted or rejected.
   const siOpen = (shippingInstructions || []).filter(si => si.status === 'New' || si.status === 'Unparsed' || si.status === 'Parsed').length;

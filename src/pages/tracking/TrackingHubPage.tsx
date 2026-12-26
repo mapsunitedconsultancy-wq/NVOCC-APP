@@ -12,7 +12,7 @@ export const TrackingHubPage: React.FC = () => {
   const [statusFilter, setStatusFilter] = useState('all');
   const [copiedId, setCopiedId] = useState<string | null>(null);
   const { trackingOf } = useJobTracking();
-  const deriveTrackingStatus = (s: any) => trackingOf(s).status;
+  const shownStatus = (s: any) => trackingOf(s).status; // Fix 11 C1: the one shown status
 
   const filteredShipments = shipments.filter(s => {
     const q = searchTerm.toLowerCase();
@@ -23,7 +23,7 @@ export const TrackingHubPage: React.FC = () => {
       (s.vesselName || '').toLowerCase().includes(q) ||
       (s.shipperName || '').toLowerCase().includes(q) ||
       (s.containers || []).some(c => c.containerNumber.toLowerCase().includes(q));
-    const matchStatus = statusFilter === 'all' || deriveTrackingStatus(s) === statusFilter;
+    const matchStatus = statusFilter === 'all' || shownStatus(s) === statusFilter;
     return matchSearch && matchStatus;
   });
 
@@ -131,8 +131,8 @@ export const TrackingHubPage: React.FC = () => {
                   </td>
                   <td className="p-3 font-mono font-semibold">
                     {(() => {
-                      const derivedStatus = deriveTrackingStatus(s);
-                      const etaInfo = formatEtaDisplay(s.eta, derivedStatus, s.actualArrival);
+                      const view = trackingOf(s); // Fix 11 C1 / C6: the shown status and the real arrival date
+                      const etaInfo = formatEtaDisplay(s.eta, view.status, view.arrivalDate);
                       return (
                         <span className={etaInfo.passed ? 'text-amber-400 text-[11px]' : 'text-emerald-400'}>
                           {etaInfo.text}
@@ -142,7 +142,7 @@ export const TrackingHubPage: React.FC = () => {
                   </td>
                   <td className="p-3">
                     {(() => {
-                      const derivedStatus = deriveTrackingStatus(s);
+                      const derivedStatus = shownStatus(s);
                       return <StatusPill status={derivedStatus} size="sm" pulse={derivedStatus === 'on_vessel' || derivedStatus === 'sailed'} />;
                     })()}
                   </td>

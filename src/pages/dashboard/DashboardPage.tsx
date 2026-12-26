@@ -1,3 +1,4 @@
+import { teuUnknownNote, jobTeuInfo } from '../../utils/equipmentMaster';
 import { priorityStripText } from '../../lib/portNames';
 import { mtoExpiryWarning, mtoExpired } from '../../lib/mtoRegistration';
 import { personDisplayName } from '../../lib/userAdmin';
@@ -39,6 +40,7 @@ import {
 import { StatusPill } from '../../components/common/StatusPill';
 import { canAccessModule, canViewFinancialMetrics } from '../../utils/rbac';
 import { computeJobPnl, getActiveTelemetry } from '../../lib/jobPnl';
+import { makeRateFor } from '../../lib/moneyFacts';
 import { buildPortfolioPulse, bookingsGrowth7d, carrierOnTimePercent, cutoffsMetPercent, formatLakhShort, formatPercentChange, currentMonthRevenue, monthlyRevenueTrend, newBookingsToday, teuGrowthMonthOnMonth, teuThisMonth, topLanesThisMonth, shipmentStatusMix, topShippersByRevenue } from '../../lib/dashboardMetrics';
 import { buildActiveFleetContainers, countContainerRisk, sumContainerExposureINR } from '../../lib/containerFleet';
 import { summarizeReceivables } from '../../lib/invoiceOverdue';
@@ -93,7 +95,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     shippingInstructions,
     deliveryOrders,
     vgmDeclarations,
-    egmFilings
+    egmFilings,
+    exchangeRates,
+    agentTransactions,
   } = useApp();
 
   const canViewFinance = canViewFinancialMetrics(currentUser.role);
@@ -141,7 +145,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     activeShipmentsCount,
     activeContainersCount: activeBoxesCount,
   } = getActiveTelemetry(shipments);
-  const totalRevenue = shipments.reduce((sum, s) => sum + computeJobPnl(s, invoices, vendorBills).totalRevenueINR, 0);
+  // Fix 11 C8 / F1: one company rate function for every conversion on this screen (no built-in rate)
+  const rateFor = makeRateFor(invoices as any[], exchangeRates as any[]);
   // Same functions as Container Control, so both screens always show the same Urgent / Overdue counts
   // Fix 9 D2: with the company's own D&D rates, exactly as Container Control; At-Risk = Container Control overdue + critical
   const dashboardFleet = buildActiveFleetContainers(activeShipmentsList, managedContainers, ddTariffs, mbls, hbls, sailings as any[]);
@@ -153,7 +158,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const pendingInvoices = receivables.openInvoices;
   const pendingInvoicesTotal = receivables.openTotal;
   // Current calendar month only (IST), same rule as the MoM % next to it
-  const { total: totalTeu, fcl: fclTeu, lcl: lclTeu } = teuThisMonth(shipments);
+  const { total: totalTeu, fcl: fclTeu, lcl: lclTeu, unknownBoxes: teuUnknownBoxes } = teuThisMonth(shipments);
 
   // Filtered live feed. Statuses come from the job's recorded events (same rule as every other screen).
   // Fix 9 D10: the live stream lists active jobs only (isActiveShipment), as the register shows them
@@ -166,7 +171,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     if (feedFilter === 'delayed') return s.status === 'delayed';
     // A4: only jobs that have at least one real reason to need attention
     if (feedFilter === 'attention') {
-      return jobAttentionReasons(s, { hbls: hbls as any[], invoices: invoices as any[], containers: managedContainers as any[], now: getNow(), today: getToday() }).length > 0;
+      return jobAttentionReasons(s, { hbls: hbls as any[], invoices: invoices as any[], containers: managedContainers as any[], now: getNow(), today: getToday(), shownStatus: view.status, sailings: sailings as any[], ddTariffs: ddTariffs as any[], shipments: shipments as any[] }).length > 0;
     }
     return true;
   });
@@ -177,9 +182,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const displayedFeed = showAllFeed ? filteredFeed : filteredFeed.slice(0, 4);
 
   // The revenue card and the trend chart's last bar both come from monthlyRevenueTrend (one calculation)
-  const monthRevenue = currentMonthRevenue(shipments, invoices, vendorBills);
+  const monthRevenue = currentMonthRevenue(shipments, invoices, vendorBills, getToday(), rateFor);
   const revenueTrendBars = (() => {
-    const months = monthlyRevenueTrend(shipments, invoices, vendorBills);
+    const months = monthlyRevenueTrend(shipments, invoices, vendorBills, getToday(), 6, rateFor);
     const maxVal = Math.max(...months.map(m => m.valueINR), 0);
     return months.map((m, i) => ({
       m: m.label,
@@ -189,7 +194,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     }));
   })();
   const statusMix = shipmentStatusMix(shipments, s => trackingOf(s).status);
-  const topShippers = topShippersByRevenue(shipments, invoices, vendorBills);
+  const topShippers = topShippersByRevenue(shipments, invoices, vendorBills, 5, rateFor);
   const bookingsGrowthLabel = formatPercentChange(bookingsGrowth7d(shipments));
   // G5: jobs created in the last 7 days, same window as the growth figure
   const jobsLast7d = shipments.filter(s => {
@@ -284,7 +289,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   })();
 
   // Top lanes: only jobs of the CURRENT calendar month (IST), same month rule as the TEU This Month card
-  const topLanes = topLanesThisMonth(shipments, invoices, vendorBills, getToday(), 20).filter(isRealLane).slice(0, 5).map(l => ({
+  const topLanes = topLanesThisMonth(shipments, invoices, vendorBills, getToday(), 20, rateFor).filter(isRealLane).slice(0, 5).map(l => ({
     lane: `${getFullPortLabel(l.polName, l.polCode)} (${l.polCode}) → ${getFullPortLabel(l.podName, l.podCode)} (${l.podCode})`,
     teu: l.teu,
     revenue: l.revenue,
@@ -296,8 +301,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
 
 
   // B14: one shared predicate (isBehindVoyageJob) for "pre-sail on a departed voyage" — Dashboard and Intelligence agree.
-  const behindVoyageJobs = activeShipmentsList.filter(s => isBehindVoyageJob(s, sailings));
-  const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags(s, sailings).arrivalNotUpdated);
+  // Fix 11 C1: both checks read the status the screens show (trackingOf), not the stored one
+  const behindVoyageJobs = activeShipmentsList.filter(s => isBehindVoyageJob({ ...s, status: trackingOf(s).status } as any, sailings));
+  const arrivalNotUpdatedJobs = activeShipmentsList.filter(s => getVoyageDateFlags({ ...s, status: trackingOf(s).status } as any, sailings).arrivalNotUpdated);
   const pendingLeoShipments = activeShipmentsList.filter(
     s => s.status !== 'sailed' && s.status !== 'discharged' && Boolean(s.shippingBillNo) && !s.leoDate
   );
@@ -314,7 +320,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     now: getNow(),
     cutoffsMetPercent: cutoffsMetPercent(shipments),
   });
-  const todaysPriority: PriorityItem[] = buildTodaysPriority({ shipments, invoices, now: getNow(), today: getToday() });
+  const todaysPriority: PriorityItem[] = buildTodaysPriority({ shipments, invoices, now: getNow(), today: getToday(), statusOf: (j: any) => trackingOf(j).status });
 
   // Live Operational Insights derived strictly from database records
   const aiInsights = (() => {
@@ -386,7 +392,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
       activeSailings: (sailings || []).some(s => !(s as any).deleted_at) ? hubActiveSailingCount(sailings as any[]) : activeSailingCount(activeShipmentsList),
       openInvoices: pendingInvoices.length,
       openInvoicesTotalText: formatINR(pendingInvoicesTotal),
-      revenueText: formatINR(totalRevenue),
+      revenueText: formatINR(monthRevenue),
       savedSailings: (sailings || []).filter(s => !(s as any).deleted_at).length,
     });
     items.push({
@@ -721,6 +727,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
             </span>
           </div>
           <p className="text-[9.5px] text-[#6E6A64] mt-1">{fclTeu} FCL / {lclTeu} LCL</p>
+          {teuUnknownBoxes > 0 && <p data-teu-unknown className="text-[9.5px] text-amber-400 mt-0.5">{teuUnknownNote(teuUnknownBoxes)}</p>}
         </div>
       </div>
 
@@ -770,7 +777,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               const carrierBadge = getCarrierBadge(mblCarrierName);
               const carrierRel = getCarrierReliability(mblCarrierName);
               const docComp = getDocCompleteness(shipment);
-              const jobPnl = computeJobPnl(shipment, invoices, vendorBills);
+              const jobPnl = computeJobPnl(shipment, invoices, vendorBills, rateFor, { agentTx: agentTransactions as any[] });
               const profitBadge = getProfitabilityBadge(jobPnl);
 
               // Journey Day computed strictly from actual departure (ATD) and IST getToday(); hidden if no ATD

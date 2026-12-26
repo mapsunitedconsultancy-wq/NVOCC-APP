@@ -45,7 +45,8 @@ check('managed typed 7 → 7 free days', noticeImportFreeDays({ job, sizeType: "
 const managed10: any = { shipmentId: 'J1', containerNumber: 'MSKU1', freeTimeDaysManual: true, freeTimeDays: 10 };
 check('managed typed 10 → 10 free days', noticeImportFreeDays({ job, sizeType: "40'HC", managed: managed10 }) === 10);
 const anSrc = readFileSync(join(process.cwd(), 'src/lib/arrivalNoticeView.ts'), 'utf8');
-check('enrichArrivalNotice forwards managed', /noticeImportFreeDays\(\{[^}]*managed\s*\}\)/s.test(anSrc) || /managed\s*\}\);/.test(anSrc));
+// Fix 11 E3: the notice reads its free time from the same D&D clock as Container Control (noticeFreeTime -> computeDnD), with the boxes
+check('enrichArrivalNotice forwards managed', /noticeFreeTime\(notice, job, \{[^}]*managedContainers: ctx\.managedContainers/.test(anSrc));
 
 console.log('B18 — cargo manifest slot operator falls back to carrier');
 check('explicit slot operator kept', manifestSlotOperator({ slotOperatorName: 'Unifeeder' } as any) === 'Unifeeder');

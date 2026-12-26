@@ -40,8 +40,8 @@ check('export job still pre-sail on a departed voyage is flagged', isBehindVoyag
 check('import job is never flagged (export concept)', isBehindVoyageJob(importBehind, departedSailing) === false);
 check('a job already sailed is not flagged', isBehindVoyageJob(sailed, departedSailing) === false);
 // Both screens must call the one shared predicate.
-check('Dashboard uses isBehindVoyageJob', /isBehindVoyageJob\(s, sailings\)/.test(read('src/pages/dashboard/DashboardPage.tsx')));
-check('Intelligence uses isBehindVoyageJob', /isBehindVoyageJob\(s, sailings\)/.test(read('src/pages/intelligence/IntelligencePage.tsx')));
+check('Dashboard uses isBehindVoyageJob', /isBehindVoyageJob\(\{ \.\.\.s, status: trackingOf\(s\)\.status \} as any, sailings\)/.test(read('src/pages/dashboard/DashboardPage.tsx')));
+check('Intelligence uses isBehindVoyageJob', /isBehindVoyageJob\(\{ \.\.\.s, status: trackingOf\(s\)\.status \} as any, sailings\)/.test(read('src/pages/intelligence/IntelligencePage.tsx')));
 
 console.log(`\nfix10-b7: ${passed} passed, ${failed} failed`);
 if (failed > 0) process.exit(1);

@@ -13,11 +13,14 @@ import { isSameLegSailing, visibleSailings } from '../../lib/importWizard';
 import { samePortMessage } from '../../lib/importRoute';
 import { triggerFileDownload } from '../../utils/xlsxExporter';
 import { addDaysFormatted, getSystemDate, getSystemDateISO, parseStandardDate, formatDateStandard } from '../../utils/systemClock';
-import { moduleEditButtonProps } from '../../utils/rbac';
+import { moduleEditButtonProps, can } from '../../utils/rbac';
+import { ConfirmDialog } from '../../components/common/ConfirmDialog';
+import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
+import { statusRank, STATUS_RANK } from '../../lib/jobStatusRank';
+import { exportLoadGateProblems } from '../../lib/jobStatusMove';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import { csnDueBadge } from '../../lib/csnPack';
-import { canMarkSailed } from '../../lib/myTasks';
 import {
   Ship,
   PackageCheck,
@@ -62,6 +65,8 @@ export const SailingHubPage: React.FC = () => {
   // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
   const sailings = React.useMemo(() => visibleSailings(allSailings), [allSailings]);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // Fix 11 D11: Mark as Sailed asks for the real ATD, then lists the LEO / VGM / DG problems (override with a reason)
+  const [sailAsk, setSailAsk] = useState<null | { sailing: Sailing; atd: string; issues?: string[] }>(null);
   const [carrierFilter, setCarrierFilter] = useState('ALL');
   const [editingScheduleSailing, setEditingScheduleSailing] = useState<Sailing | null>(null);
   const [editDocCutoff, setEditDocCutoff] = useState('');
@@ -117,7 +122,7 @@ export const SailingHubPage: React.FC = () => {
       eta: editEta,
     });
     if (delayDaysDelta > 0) {
-      reportVesselDelay(editingScheduleSailing.vesselName, delayDaysDelta, editEta);
+      reportVesselDelay(editingScheduleSailing.vesselName, delayDaysDelta, editEta, editingScheduleSailing);
     } else {
       showToast('success', 'Schedule & Cutoffs Updated', `${editingScheduleSailing.vesselName} / ${editingScheduleSailing.voyageNo} cutoffs and ETA updated.`);
     }
@@ -127,38 +132,59 @@ export const SailingHubPage: React.FC = () => {
   const getLinkedHbls = (s: Sailing) =>
     getVoyageLinkedHbls(s, { hbls, mbls, shipments });
 
-  // D7: mark every job on this voyage sailed (only those whose ETD/ATD has passed and that are not already sailed).
-  const markVoyageSailed = (s: Sailing) => {
-    const now = getSystemDate();
+  /** Fix 11 D4 / D11: the jobs on this voyage that have not sailed yet (by the status the screens show). */
+  const voyageJobsToSail = (s: Sailing) => {
     const jobs = getLinkedHbls(s).map(h => hblJob(h, shipments)).filter(Boolean) as any[];
     const unique = Array.from(new Map(jobs.map(j => [j.id, j])).values());
-    const toMark = unique.filter(j => canMarkSailed(j, now));
-    if (toMark.length === 0) { showToast('info', 'Nothing to mark', 'No jobs on this voyage are ready to mark sailed (ETD not passed, or already sailed).'); return; }
-    for (const j of toMark) {
-      const atd = j.atd || j.etd || s.atd || getSystemDateISO();
-      updateShipment(j.id, { status: 'sailed', statusLabel: 'Sailed', atd });
+    return unique.filter(j => j.status !== 'cancelled' && statusRank(j.status) < STATUS_RANK.sailed);
+  };
+
+  /** Move the voyage and its jobs to Sailed with the real ATD; each job goes through the one status rule. */
+  const finishMarkSailed = (sailing: Sailing, atd: string, overrideReason?: string) => {
+    if (sailing.status !== 'SAILED' && sailing.status !== 'MANIFESTED') updateSailing(sailing.id, { status: 'SAILED', atd });
+    else if (!String(sailing.atd || '').trim()) updateSailing(sailing.id, { atd });
+    let moved = 0;
+    for (const j of voyageJobsToSail(sailing)) {
+      const ok = updateShipment(j.id, { status: 'sailed', statusLabel: 'Sailed', atd }, overrideReason ? { overrideReason } : undefined);
+      if (ok !== false) moved += 1;
     }
-    addAuditLog('Marked voyage sailed', 'Sailing Hub', s.id, `${currentUser.name} marked ${toMark.length} job(s) on ${s.vesselName} / ${s.voyageNo} sailed.`);
-    showToast('success', 'Voyage marked sailed', `${toMark.length} job(s) on ${s.vesselName} / ${s.voyageNo} set to Sailed.`);
+    addAuditLog('MARK_AS_SAILED', 'Sailing Hub', sailing.id,
+      `${currentUser.name} marked ${sailing.vesselName} / ${sailing.voyageNo} sailed (ATD ${formatDateStandard(atd)}); ${moved} job(s) moved to Sailed.${overrideReason ? ` Override reason: ${overrideReason}` : ''}`);
+    showToast('success', 'Voyage marked sailed', `${sailing.vesselName} / ${sailing.voyageNo}: ATD ${formatDateStandard(atd)}, ${moved} job(s) set to Sailed.`);
+  };
+
+  /** Step 2 of Mark as Sailed: check the voyage (LEO / VGM / DG / seals); problems need a reason to continue. */
+  const confirmSailAsk = () => {
+    if (!sailAsk) return;
+    const atd = (sailAsk.atd || getSystemDateISO()).trim();
+    if (atd > getSystemDateISO()) { showToast('error', 'ATD', 'The ATD cannot be in the future.'); return; }
+    const val = checkVoyage(
+      sailAsk.sailing,
+      { hbls, mbls, shipments, vgmDeclarations, dgShipments, chaJobs, approvalRequests, parties },
+      { requireVgm: true, requireCustomsClearance: true, requireSeal: true, requireCleanGoods: true }
+    );
+    // Fix 11 D4: each export job's own gates (box numbers, LEO, an accepted VGM per box) are listed too
+    const jobIssues = voyageJobsToSail(sailAsk.sailing)
+      .filter(j => String(j.jobType || '').toLowerCase() !== 'import')
+      .flatMap(j => exportLoadGateProblems(j, vgmDeclarations as any[]).map(p => `${j.id}: ${p}`));
+    const issues = [...(val.isValid ? [] : val.errors), ...jobIssues];
+    if (issues.length > 0) { setSailAsk({ ...sailAsk, atd, issues }); return; }
+    const sailing = sailAsk.sailing;
+    setSailAsk(null);
+    finishMarkSailed(sailing, atd);
+  };
+
+  // D7 / Fix 11 D11: mark the jobs on this voyage sailed with the voyage's real ATD (asked when it is not recorded)
+  const markVoyageSailed = (s: Sailing) => {
+    if (voyageJobsToSail(s).length === 0) { showToast('info', 'Nothing to mark', 'Every job on this voyage is already sailed or later.'); return; }
+    setSailAsk({ sailing: s, atd: String(s.atd || '').slice(0, 10) });
   };
 
   const handleMarkAsSailed = (sailing: Sailing) => {
     if (sailing.status === 'SAILED' || sailing.status === 'CLOSED') {
       return;
     }
-    const todayIso = getSystemDateISO();
-    const recordedAtd = sailing.atd || todayIso;
-    updateSailing(sailing.id, {
-      status: 'SAILED',
-      atd: recordedAtd,
-    });
-    addAuditLog(
-      'MARK_AS_SAILED',
-      'Sailing Hub',
-      sailing.id,
-      `Voyage ${sailing.vesselName}/${sailing.voyageNo} marked SAILED (ATD ${recordedAtd}) by ${sailing.carrierName}`
-    );
-    showToast('success', 'Voyage Marked as Sailed', `${sailing.vesselName} / ${sailing.voyageNo} transitioned to SAILED (ATD ${recordedAtd}).`);
+    setSailAsk({ sailing, atd: '' });
   };
 
   const handleGenerateSailingPack = (sailing: Sailing) => {
@@ -676,6 +702,39 @@ export const SailingHubPage: React.FC = () => {
           </div>
         </form>
       </Modal>
+      {/* Fix 11 D11: the real ATD (default today, editable), then the voyage checks */}
+      <ConfirmDialog
+        open={Boolean(sailAsk) && !sailAsk?.issues}
+        title="Mark as Sailed"
+        message={sailAsk ? `Record the departure of ${sailAsk.sailing.vesselName} / ${sailAsk.sailing.voyageNo}. Type the real ATD.` : ''}
+        confirmLabel="Check and mark sailed"
+        onCancel={() => setSailAsk(null)}
+        onConfirm={confirmSailAsk}
+      >
+        <label className="block text-[11px] text-[#A8A299] mt-2">ATD (actual departure)
+          <input
+            type="date"
+            data-sailing-atd
+            value={sailAsk?.atd || getSystemDateISO()}
+            onChange={e => sailAsk && setSailAsk({ ...sailAsk, atd: e.target.value })}
+            className="mt-1 w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]"
+          />
+        </label>
+      </ConfirmDialog>
+      <OverrideReasonDialog
+        open={Boolean(sailAsk?.issues)}
+        title="This voyage is not ready to sail"
+        issues={sailAsk?.issues || []}
+        actionLabel="Override and mark sailed"
+        allowed={can(currentUser, 'job.status.override')}
+        deniedText="Fix the items above first (LEO, VGM, DG approval, seals). Only a role with the override permission (Super Admin by default) can mark the voyage sailed without them."
+        onCancel={() => setSailAsk(null)}
+        onConfirm={reason => {
+          const ask = sailAsk;
+          setSailAsk(null);
+          if (ask) finishMarkSailed(ask.sailing, (ask.atd || getSystemDateISO()).trim(), reason);
+        }}
+      />
     </div>
   );
 };

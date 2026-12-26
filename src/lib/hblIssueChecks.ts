@@ -2,6 +2,7 @@
  * Round 11c fix 4 (H8): issuing an HBL (final). What must be there (blocks) and what is only worth a warning (no MBL or VGM yet).
  * A missing MBL or VGM never stops the issue: it is shown in the app's own confirm dialog so the person decides.
  */
+import { vgmAcceptedFor, vgmsForBox } from './vgmChecks';
 import { containerNeededMessage, isBlankContainer } from './containerRequired';
 import { hblContainerRows, parentMblNumber } from './printFacts';
 
@@ -28,8 +29,11 @@ export function hblIssueWarnings(hbl: Rec | undefined | null, mbls: Rec[] = [], 
   const out: string[] = [];
   if (!parentMblNumber(hbl, mbls, shipments)) out.push('No MBL is linked to this HBL yet.');
   const numbers = hblContainerRows(hbl).map(c => String(c.containerNumber || '').trim().toUpperCase()).filter(Boolean);
-  const hasVgm = (no: string) => (vgmDeclarations || []).some(v => String(v.containerNumber || '').trim().toUpperCase() === no);
-  const noVgm = numbers.filter(n => !hasVgm(n));
-  if (noVgm.length > 0) out.push(`No VGM is filed yet for ${noVgm.join(', ')}.`);
+  // Fix 11 C7: the one rule: the VGM of THIS job and box, accepted (acknowledged / terminal-accepted). A Draft or
+  // another job's VGM does not count.
+  const jobId = String(hbl.shipmentId || '').trim();
+  const noVgm = numbers.filter(n => !vgmAcceptedFor(jobId, n, vgmDeclarations));
+  const draftOnly = noVgm.filter(n => vgmsForBox(jobId, n, vgmDeclarations).length > 0);
+  if (noVgm.length > 0) out.push(`No accepted VGM yet for ${noVgm.join(', ')}${draftOnly.length > 0 ? ` (${draftOnly.join(', ')}: VGM recorded but not acknowledged by the line / terminal)` : ''}.`);
   return out;
 }

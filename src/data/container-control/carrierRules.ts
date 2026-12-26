@@ -1,6 +1,6 @@
 import { CarrierFreeTimeRule } from './types';
 
-export const USD_TO_INR_RATE = 84.25;
+// Fix 11 F1 / I1: no built-in USD rate here (the company rate table is the only source).
 
 export const CARRIER_FREE_TIME_RULES: CarrierFreeTimeRule[] = [
   {

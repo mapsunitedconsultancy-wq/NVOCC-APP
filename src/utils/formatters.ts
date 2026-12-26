@@ -122,7 +122,7 @@ export function getShipmentStatusBadge(status: ShipmentStatus | string): {
     case 'booked':
       return { bg: 'bg-blue-950/60', text: 'text-blue-300', border: 'border-blue-800/60', label: 'Booked' };
     case 'pickup_scheduled':
-      return { bg: 'bg-indigo-950/50', text: 'text-indigo-300', border: 'border-indigo-700/60', label: 'Pickup Scheduled' };
+      return { bg: 'bg-indigo-950/50', text: 'text-indigo-300', border: 'border-indigo-700/60', label: 'Empty picked up' };
     case 'at_cfs':
       return { bg: 'bg-amber-950/50', text: 'text-amber-300', border: 'border-amber-700/60', label: 'At CFS' };
     case 'customs_cleared':

@@ -191,9 +191,9 @@ export const ContainerControlPage: React.FC = () => {
   }, []);
 
   const activeFleetContainers: ManagedContainer[] = useMemo(
-    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings as any[]),
+    () => buildActiveFleetContainers(activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings as any[], { vgms: vgmDeclarations as any[] }),
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings, clockTick]
+    [activeShipments, managedContainers, ddTariffs, mbls, hbls, sailings, clockTick, vgmDeclarations]
   );
 
   // B6: the company's own tariffs first, then a built-in default only for a line and port on this company's own jobs

@@ -1,3 +1,5 @@
+import { jobArrivalDate } from '../../lib/trackingMilestones';
+import { toIsoDay } from '../../lib/manifestDocs';
 import { usePermission } from '../../utils/usePermission';
 import { formatPackages } from '../../lib/packageKind';
 import React, { useState } from 'react';
@@ -89,7 +91,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
   onClose,
   preSelectedShipmentId
 }) => {
-  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties } = useApp();
+  const { shipments, deliveryOrders, addDeliveryOrder, setActivePrintDoc, showToast, firmDetails, ensureNumberingPrefix, currentUser, hbls, mbls, invoices, addAuditLog, requestDoGateOverride, numberingConfig, parties, managedContainers, sailings } = useApp();
   const perm = usePermission();
 
   // A Delivery Order belongs to an IMPORT job. Export and cross-trade jobs are never offered.
@@ -198,7 +200,11 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
     setLoadPort(s.originPortName ? s.originPortName.toUpperCase() : getFullPortLabel(s.polName, s.polCode).toUpperCase());
     setDischargePort(getFullPortLabel(s.podName, s.podCode).toUpperCase());
     setFinalPlaceOfDelivery(getFullPortLabel(s.placeOfDelivery || s.podName, s.podCode).toUpperCase());
-    if (s.eta) setArrivalDate(doDateText(String(s.eta)));
+    // Fix 11 C6: the REAL arrival (typed arrival, sailing ATA, box arrived stage); blank when none, never the ETA
+    {
+      const arrived = jobArrivalDate(s as any, { managedContainers: managedContainers as any[], sailings: sailings as any[] });
+      setArrivalDate(arrived ? doDateText(toIsoDay(arrived)) : '');
+    }
     if (s.cfsName) setCfsName(String(s.cfsName).toUpperCase());
     setConsigneeName((s.consigneeName || '').toUpperCase());
     setConsigneeAddress(s.consigneeAddress || '');
@@ -645,7 +651,7 @@ export const CreateDeliveryOrderModal: React.FC<CreateDeliveryOrderModalProps> =
               </div>
 
               <div>
-                <label className="block text-xs font-semibold text-[#A8A299] mb-1">Arrival Date (ETA/ATA) *</label>
+                <label className="block text-xs font-semibold text-[#A8A299] mb-1">Arrival Date (actual) *</label>
                 <input
                   type="text"
                   value={arrivalDate}

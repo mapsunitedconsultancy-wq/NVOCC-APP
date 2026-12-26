@@ -1,5 +1,5 @@
 import { ChargeMasterItem, Invoice, InvoiceLineItem, Shipment, VendorBill } from '../types';
-import { computeJobPnl, DEFAULT_SYSTEM_ROE, JobPnlResult } from '../lib/jobPnl';
+import { computeJobPnl, JobPnlResult, type RateFor } from '../lib/jobPnl';
 
 export const DEFAULT_CHARGE_MASTER: ChargeMasterItem[] = [
   { id: 'cm-ofr', code: 'OFT', name: 'Ocean Freight (Export/Import Corridor)', category: 'Ocean Freight', sacCode: '996511', gstRate: 0, defaultCurrency: 'USD', defaultRate: 2150, exportZeroRatedUnderLut: true },
@@ -63,9 +63,10 @@ export function resolveChargeGstRate(
 export function computeUnifiedShipmentPnL(
   shipment: Shipment,
   vendorBills: VendorBill[] = [],
-  invoices: Invoice[] = []
+  invoices: Invoice[] = [],
+  rateFor: RateFor = () => 0
 ): JobPnlResult {
-  return computeJobPnl(shipment, invoices, vendorBills);
+  return computeJobPnl(shipment, invoices, vendorBills, rateFor);
 }
 
 /**
@@ -77,7 +78,8 @@ export function normalizeInvoiceRecord(inv: Invoice): Invoice {
   const items = Array.isArray(inv.lineItems) ? inv.lineItems : [];
   if (items.length === 0) return inv;
 
-  const fxRate = Number((inv as any).exchangeRate || DEFAULT_SYSTEM_ROE);
+  // Fix 11 F1: the invoice's own saved rate; none = 0 (a USD line then has no INR value until a rate is set)
+  const fxRate = Number((inv as any).exchangeRate) > 0 ? Number((inv as any).exchangeRate) : 0;
 
   // First compute natural amount for each line item
   const rawBase = items.map((li: any) => {
@@ -117,7 +119,7 @@ export function normalizeInvoiceRecord(inv: Invoice): Invoice {
       rawBase[idx] > 0
         ? rawBase[idx]
         : ccy === 'USD'
-        ? Math.round((fallbackShareINR / fxRate) * 100) / 100
+        ? (fxRate > 0 ? Math.round((fallbackShareINR / fxRate) * 100) / 100 : 0)
         : fallbackShareINR;
 
     const unitRate = Number(li.rate ?? 0) > 0 ? Number(li.rate) : Math.round((baseAmount / qty) * 100) / 100;
@@ -137,7 +139,7 @@ export function normalizeInvoiceRecord(inv: Invoice): Invoice {
     const totalAmt =
       li.totalAmount !== undefined && Number(li.totalAmount) > 0
         ? Number(li.totalAmount)
-        : baseAmount + (ccy === 'INR' ? gstAmt : Math.round((gstAmt / fxRate) * 100) / 100);
+        : baseAmount + (ccy === 'INR' ? gstAmt : fxRate > 0 ? Math.round((gstAmt / fxRate) * 100) / 100 : 0);
 
     const totalINR =
       li.totalINR !== undefined && Number(li.totalINR) > 0

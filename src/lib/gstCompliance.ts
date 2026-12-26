@@ -6,6 +6,7 @@
  * - Table 12 (HSN/SAC Summary) & Table 13 (Document Summary)
  * - Pre-export validation checks blocking invalid JSON filing
  */
+import { lineTaxableINR } from './moneyFacts';
 import { SAC_MISSING } from './sacCode';
 import { Invoice, Party } from '../types';
 import { validateGSTIN } from '../utils/validators';
@@ -459,7 +460,7 @@ export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode 
 
   for (const inv of activeInvoices) {
     const sign = inv.invoiceType === 'Credit Note' ? -1 : 1;
-    const fx = Number(inv.exchangeRate || 1);
+    const fx = Number(inv.exchangeRate) > 0 ? Number(inv.exchangeRate) : 0;
     const cls = classifyGstr1Invoice(inv, parties);
     const isInter = cls.posCode === '96' || (firmStateCode && cls.posCode && cls.posCode !== firmStateCode) || (inv.igstAmount || 0) > 0;
 
@@ -469,8 +470,10 @@ export function computeGstr1HsnSummary(activeInvoices: Invoice[], firmStateCode 
       const gstRate = Number(li.gstRate || 0);
       const uqc = 'OTH';
       const key = `${sacCode}::${gstRate}`;
-      const baseAmt = String(li.currency || 'INR').toUpperCase() === 'USD' ? (li.amount || 0) * fx : (li.amount || 0);
-      const taxAmt = (baseAmt * gstRate) / 100;
+      // Fix 11 C8 / F3: the line's saved INR value and saved GST (what was printed); old lines without them fall back
+      const baseAmt = lineTaxableINR(li as any, { exchangeRate: fx }) ?? 0;
+      const savedTax = Number((li as any).gstAmount);
+      const taxAmt = Number.isFinite(savedTax) && (savedTax > 0 || gstRate === 0) ? savedTax : (baseAmt * gstRate) / 100;
 
       const igst = isInter ? taxAmt : 0;
       const cgst = !isInter ? taxAmt / 2 : 0;

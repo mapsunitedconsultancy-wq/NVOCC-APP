@@ -50,7 +50,7 @@ test('A1: arrival, DO and delivery are added only when recorded', () => {
   assert.ok(arrived.milestones.some(m => m.key === 'arrived' && m.state === 'done'));
   const doIssued = tm.buildJobTracking({ ...importJob, actualArrival: '17-Dec-2026', doNumber: 'DO-1', doStatus: 'Issued' }, { today: new Date(2026, 11, 18) });
   assert.equal(doIssued.status, 'destination_cfs');
-  assert.equal(doIssued.statusLabel, 'DO Issued');
+  assert.equal(doIssued.statusLabel, 'DO issued'); // Fix 11 C2 label
 });
 
 test('A1: an export is "sailed" only on a real record (ATD / sailing / status), never on ETD alone', () => {
@@ -63,7 +63,8 @@ test('A2: LEO / VGM move a booked export job forward; a stored later status is n
   const exp = { id: 'MT-2', jobType: 'Export', status: 'booked', statusLabel: 'Booked (Awaiting CFS)', polCode: 'INMUN', polName: 'Mundra, India', podCode: 'OMSOH', podName: 'Sohar', etd: '2026-12-30', eta: '2027-01-08', containers: [], events: [], createdDate: '20-Nov-2026' };
   assert.equal(tm.effectiveJobStatus({ ...exp, leoDate: '2026-12-15' }, { today: TODAY }).status, 'customs_cleared');
   const vgm = tm.effectiveJobStatus(exp, { today: TODAY, vgms: [{ shipmentId: 'MT-2', status: 'Submitted to Line' }] });
-  assert.equal(vgm.status, 'at_cfs');
+  // Fix 11 C7: a VGM is not a gate-in; a VGM on its own no longer moves the shown status
+  assert.equal(vgm.status, 'booked');
   assert.equal(tm.effectiveJobStatus({ ...exp, status: 'loaded', statusLabel: 'Loaded on Vessel' }, { today: TODAY }).status, 'loaded');
   assert.equal(tm.effectiveJobStatus({ ...exp, status: 'cancelled' }, { today: TODAY }).status, 'cancelled');
 });
@@ -99,7 +100,7 @@ test('A5: the carrier comes from the job\'s MBL, not the booking-time choice', (
 test('A6: tracking ETA text is DD-MMM-YYYY', async () => {
   const { formatEtaDisplay } = await import('./time.ts');
   assert.equal(formatEtaDisplay('2099-12-18', 'sailed', '').text, 'Expected: 18-Dec-2099');
-  assert.equal(formatEtaDisplay('2026-12-18', 'discharged', '2026-12-17').text, '17-Dec-2026');
+  assert.equal(formatEtaDisplay('2026-12-18', 'discharged', '2026-12-17').text, 'Arrived 17-Dec-2026'); // Fix 11 C6: never the ETA as arrival
 });
 
 // ───────────────────────── PART B: D&D ─────────────────────────
@@ -235,8 +236,8 @@ test('C1: stage date helper rejects a future date and keeps today', () => {
 
 test('C1: arriving a box records the actual arrival and moves the job forward, never back', () => {
   const p = ss.jobPatchForStage({ status: 'booked' }, 'Import', 'ARRIVED', '2026-12-14', true);
-  assert.equal(p.actualArrival, '14-Dec-2026');
-  assert.equal(p.status, 'at_port');
+  assert.equal(p.actualArrival, '2026-12-14'); // Fix 11 C6: stored ISO
+  assert.equal(p.status, 'discharged'); // Fix 11 C2: Arrived = discharged in the import flow
   const back = ss.jobPatchForStage({ status: 'delivered' }, 'Import', 'ARRIVED', '2026-12-14', true);
   assert.equal(back.status, undefined);
   const multi = ss.jobPatchForStage({ status: 'booked' }, 'Import', 'ARRIVED', '2026-12-14', false);
@@ -336,7 +337,7 @@ test('D4: a part credit keeps the same proportions and adds up to the credited t
 
 test('D4: job P&L compares taxable with taxable', () => {
   const job: any = { id: 'MT-263475', jobType: 'Import', charges: [], totalCostINR: 0, containers: [] };
-  const r = pnl.computeJobPnl(job, [inv5, oldCn] as any, []);
+  const r = pnl.computeJobPnl(job, [inv5, oldCn] as any, [], () => 0);
   assert.equal(r.actualInvoicedRevenueINR, 0); // 573,125 taxable - 573,125 taxable credit
   assert.equal(r.awaitingRebill, true);
 });
@@ -360,7 +361,7 @@ test('D6: an export-section invoice with CGST / SGST is listed and held back', (
 
 test('D7: a job with no credit has no awaiting-rebill flag and keeps its margin formula', () => {
   const job: any = { id: 'MT-1', jobType: 'Import', charges: [], totalCostINR: 0, containers: [] };
-  const r = pnl.computeJobPnl(job, [{ ...navlakhi, shipmentId: 'MT-1' }] as any, []);
+  const r = pnl.computeJobPnl(job, [{ ...navlakhi, shipmentId: 'MT-1' }] as any, [], () => 0);
   assert.equal(r.awaitingRebill, false);
   assert.equal(r.actualInvoicedRevenueINR, 71763);
 });

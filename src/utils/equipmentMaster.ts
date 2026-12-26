@@ -70,7 +70,7 @@ const RAW_EQUIPMENT_MASTER: EquipmentSpec[] = [
     tareKg: 4800,
     maxPayloadKg: 27700,
     maxGrossKg: 32500,
-    teu: 2.25,
+    teu: 2, // Fix 11 C5: a 45' box counts as 2 TEU (the industry count; no 2.25)
     description: "45' High Cube Pallet-Wide Container (ISO L5G1)"
   },
   {
@@ -333,4 +333,37 @@ export function generateIndustryHblNumber(params: {
   const fpod3 = extract3(params.fpodCode, 'JEA');
 
   return `${cleanPrefix}${pol3}${fpod3}${yr}${seqStr}`;
+}
+
+/**
+ * Fix 11 C5: the ONE TEU count of a container size, used by every screen, report, print and the portal:
+ * 20' = 1, 40' = 2, 45' = 2. An unknown or blank size = 0 (the screens say "Size unknown"; a size is never guessed).
+ * Codes read: "20'GP", "40'HC", "45'HC", "20RF", ISO size codes ("22G1", "45G1", "L5G1").
+ */
+export function teuOfEquipment(equipmentCode?: string | null): number {
+  const t = String(equipmentCode ?? '').trim().toUpperCase().replace(/\s+/g, '');
+  if (!t) return 0;
+  if (/^45/.test(t) || /^L\d/.test(t)) return 2;
+  if (/^40/.test(t) || /^4\d[A-Z]/.test(t)) return 2;
+  if (/^20/.test(t) || /^2\d[A-Z]/.test(t)) return 1;
+  return 0;
+}
+
+/** Fix 11 C5: TEU of a job's boxes, and how many boxes have no readable size (they count 0). */
+export function jobTeuInfo(job: { containers?: Array<{ equipmentType?: string; size?: string; containerType?: string }> } | null | undefined): { teu: number; unknownBoxes: number } {
+  let teu = 0;
+  let unknownBoxes = 0;
+  for (const c of (job?.containers || [])) {
+    const t = teuOfEquipment((c as any)?.equipmentType || (c as any)?.size || (c as any)?.containerType);
+    if (t === 0) unknownBoxes += 1;
+    teu += t;
+  }
+  return { teu, unknownBoxes };
+}
+
+export const jobTeu = (job: Parameters<typeof jobTeuInfo>[0]): number => jobTeuInfo(job).teu;
+
+/** "Size unknown" text for a TEU figure that left boxes out ('' when every box has a size). */
+export function teuUnknownNote(unknownBoxes: number): string {
+  return unknownBoxes > 0 ? `Size unknown: ${unknownBoxes} box${unknownBoxes === 1 ? '' : 'es'} not counted` : '';
 }

@@ -7,6 +7,7 @@
  * Rule of thumb for all three: a value that is not on the company's own records stays BLANK.
  * Nothing is defaulted to a MAPS / demo value.
  */
+import { teuOfEquipment } from '../utils/equipmentMaster';
 import { buildManifestNumber } from './manifestNumbering';
 import { igmLineNumbers, igmPackages } from './igmLine';
 import {
@@ -322,7 +323,7 @@ export function buildEgmPrintModel(data: any, ctx: PrintCtx): EgmPrintModel {
       const key = str(c.containerNumber).toUpperCase();
       if (!key || seen.has(key)) continue;
       seen.add(key);
-      teu += c.teu ?? (c.sizeType ? getEquipmentSpec(c.sizeType).teu : 1);
+      teu += c.teu ?? teuOfEquipment(c.sizeType); // Fix 11 C5: unknown size = 0, never 1
     }
   }
 

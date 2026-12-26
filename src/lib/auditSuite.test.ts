@@ -1,7 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { getToday, getNow, daysBetween, parseCutoffDateTime, formatCutoffCountdown, formatEtaDisplay, deriveTrackingStatus, validateCutoffsBeforeEtd, isJobStatusBehindVoyage } from './time.ts';
+import { getToday, getNow, daysBetween, parseCutoffDateTime, formatCutoffCountdown, formatEtaDisplay, validateCutoffsBeforeEtd, isJobStatusBehindVoyage, setTestNow } from './time.ts';
+// Fix 11 J2: one fixed clock for the whole suite, so results do not depend on the day or hour the tests run
+setTestNow(new Date('2026-12-16T11:00:00+05:30'));
 import { getPortDisplayName, sanitizePortText } from '../utils/portUtils.ts';
+// Fix 11 C1: the old deriveTrackingStatus is gone; the one shown status is effectiveJobStatus (trackingMilestones)
+import { effectiveJobStatus } from './trackingMilestones.ts';
+const deriveTrackingStatus = (job: any) => effectiveJobStatus({ jobType: 'Export', ...job }).status;
 import { computeDdStatus, computeDnD } from './ddTariffs.ts';
 import { MOCK_SHIPMENTS } from '../data/mockData.ts';
 import { MOCK_MANAGED_CONTAINERS } from '../data/container-control/mockContainers.ts';
@@ -12,7 +17,6 @@ import { MOCK_VENDOR_BILLS } from '../data/phase2MockData.ts';
 import {
   computeInvoiceVsPlannedRevenue,
   computeJobPnl,
-  DEFAULT_SYSTEM_ROE,
   getActiveTelemetry,
   getEffectiveJobRoe,
   isActiveShipment,
@@ -67,9 +71,10 @@ test('TS1 / G3: tenant print gate blocks missing legal entity details and never 
   assert.ok(!url.includes('mapsfreight'));
 });
 
-test('G2 / Q3: active shipment predicate excludes delivered & cancelled and ROE defaults to 84.25', () => {
-  assert.equal(DEFAULT_SYSTEM_ROE, 84.25);
-  assert.equal(getEffectiveJobRoe(null), 84.25);
+test('G2 / Q3: active shipment predicate excludes delivered & cancelled; no fixed ROE (Fix 11 F1)', () => {
+  // Fix 11 F1: no rate is invented: with no job rate and no company rate the ROE is 0 ("Rate not set")
+  assert.equal(getEffectiveJobRoe(null), 0);
+  assert.equal(getEffectiveJobRoe(null, 88.1), 88.1);
   assert.equal(isActiveShipment({ status: 'sailed', statusLabel: 'Sailed' } as any), true);
   assert.equal(isActiveShipment({ status: 'delivered', statusLabel: 'Delivered' } as any), false);
   assert.equal(isActiveShipment({ status: 'cancelled', statusLabel: 'Cancelled' } as any), false);
@@ -228,8 +233,11 @@ test('R3-Item2/3/4/6: EGM sailed days ago, Port Cutoff countdown, Quote Valid Un
   const pastCutoff = new Date(now.getTime() - 3 * 3600 * 1000);
   const futureCutoff = new Date(now.getTime() + 5 * 3600 * 1000);
   const pad = (n: number) => String(n).padStart(2, '0');
-  const fmt = (d: Date) =>
-    `${pad(d.getDate())}-${pad(d.getMonth() + 1)}-${d.getFullYear()} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+  // cutoffs are typed in India time: write the test value in India time too (not the machine's own time zone)
+  const fmt = (d: Date) => {
+    const p = Object.fromEntries(new Intl.DateTimeFormat('en-GB', { timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit', hour: '2-digit', minute: '2-digit', hour12: false }).formatToParts(d).map(x => [x.type, x.value]));
+    return `${p.day}-${p.month}-${p.year} ${pad(Number(p.hour) % 24)}:${p.minute}`;
+  };
   const pastParsed = parseCutoffDateTime(fmt(pastCutoff));
   const futureParsed = parseCutoffDateTime(fmt(futureCutoff));
   assert.ok(pastParsed && pastParsed.getTime() < now.getTime());
@@ -263,7 +271,7 @@ test('R3-Item7: computeDnD produces ONE identical answer across Job Detail & Con
 test('R3B-Item1/2: Per-head actual cost sums ONLY approved bill lines by head, uses bill ROE, and keeps unbilled heads as Estimate', () => {
   const job = MOCK_SHIPMENTS.find(s => s.id === 'MAPS-240345')!;
   assert.ok(job, 'MAPS-240345 should exist');
-  const pnl = computeJobPnl(job, [], MOCK_VENDOR_BILLS);
+  const pnl = computeJobPnl(job, [], MOCK_VENDOR_BILLS, () => 0);
 
   const cfsHead = pnl.heads.find(h => h.head === 'CFS')!;
   const oftHead = pnl.heads.find(h => h.head === 'Ocean Freight')!;
@@ -324,7 +332,7 @@ test('R3B-Item1/2: Per-head actual cost sums ONLY approved bill lines by head, u
       ],
     },
   ];
-  const pnlWithUsd = computeJobPnl(job, [], extraBills);
+  const pnlWithUsd = computeJobPnl(job, [], extraBills, () => 0);
   const thcStillEst = pnlWithUsd.heads.find(h => h.head === 'THC')!;
   const oftActual = pnlWithUsd.heads.find(h => h.head === 'Ocean Freight')!;
   assert.equal(thcStillEst.costSource, 'Estimate'); // Pending bill ignored
@@ -582,6 +590,7 @@ test('R5-G6: Comms header equals live stream, canonical quote totals & margin ma
     ageDays: 2,
     paymentTerms: 'CAD',
     createdAt: '2026-12-10',
+    fxRates: { INR: 1, USD: 84.25, EUR: 0, AED: 0 }, // Fix 11 F1: the quote's own typed rate (the app has no default any more)
   } as any;
   const canon = getCanonicalQuoteTotals(q1042);
   assert.equal(canon.totalUsdDisplay, 17250);
@@ -613,7 +622,7 @@ test('R5-G2: Exchange difference reconciles 84.5 bill ROE vs 84.25 job ROE & act
       lineItems: [{ id: 'l1', costCategory: 'Ocean Freight', currency: 'USD', amount: 1000, fxRate: 84.5 }],
     },
   ] as any;
-  const pnl = computeJobPnl(job, [], bills);
+  const pnl = computeJobPnl(job, [], bills, () => 0);
   // (84.5 - 84.25) * 1000 = +250 INR exchange difference
   assert.equal(pnl.exchangeDifferenceINR, 250);
   assert.equal(pnl.actualBilledCostINR, 84500);
@@ -652,10 +661,7 @@ test('R5-G5b: sanitizePortText repairs Rotte / doubled LOCODEs & deriveTrackingS
     deriveTrackingStatus({ status: 'booked', atd: '10-Dec-2026', events: [] }),
     'sailed'
   );
-  assert.equal(
-    deriveTrackingStatus({ status: 'booked', events: [{ title: 'Vessel Departed Mundra', description: '' }] }),
-    'sailed'
-  );
+  // Fix 11 C1: a free-text event title alone no longer moves the shown status; the ATD, the sailing or the status does
   assert.equal(
     deriveTrackingStatus({ status: 'sailed', actualArrival: '12-Dec-2026', events: [] }),
     'discharged'

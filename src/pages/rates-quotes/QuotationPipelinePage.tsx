@@ -31,7 +31,7 @@ import { quoteSigner } from '../../lib/quoteSigner';
 import { exportSailingOptions } from '../../lib/sailingKind';
 import {
   computeChargeFinancials,
-  DEFAULT_FX_RATES,
+  UNSET_FX_RATES,
   formatEquipmentSummary,
   getCanonicalQuoteTotals,
   getCarrierDefaultFreeDays,
@@ -47,7 +47,6 @@ import { QuoteRateBuilder } from './QuoteRateBuilder';
 import { QuickTradePartyModal } from './QuickTradePartyModal';
 import { corridorStats, salespersonStats, lostReasonBreakdown, avgQuoteToCloseDays, carrierMarginStats, containerMixStats, quoteAgeDays, quoteCloseDays, winRateLast30Days, quoteUsdRate } from '../../lib/quoteAnalytics';
 import { resolveCompanyUsdRate } from '../../lib/companyFx';
-import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { mailtoLink } from '../../lib/messagingAdapter';
@@ -172,7 +171,7 @@ export const QuotationPipelinePage: React.FC = () => {
       p => p.id === quote.customerId || p.name.toLowerCase() === quote.customerName.toLowerCase()
     );
     const { chargeLines: hydratedLines, financials: fin, totalUsdDisplay, totalSellINR } = getCanonicalQuoteTotals(quote);
-    const fx = quote.fxRates || DEFAULT_FX_RATES;
+    const fx = quote.fxRates || UNSET_FX_RATES;
     // Fix 9 D18: the carrier is printed only when one was chosen on the quote (never the first option by default)
     const chosenCarrier = String(quote.selectedCarrier || '').trim();
     const preferredCarrier = chosenCarrier ? quote.carrierOptions?.find(o => String(o.carrier || '').trim().toUpperCase() === chosenCarrier.toUpperCase()) : undefined;
@@ -574,8 +573,8 @@ export const QuotationPipelinePage: React.FC = () => {
     ];
     // A5/D1: price the preview with the company USD rate (table/invoice); 0 when none so USD lines read "set FX rate".
     const quoteFxRates = (companyUsd.source === 'table' || companyUsd.source === 'invoice') && companyUsd.rate > 1
-      ? { ...DEFAULT_FX_RATES, USD: companyUsd.rate }
-      : { ...DEFAULT_FX_RATES, USD: 0 };
+      ? { ...UNSET_FX_RATES, USD: companyUsd.rate }
+      : { ...UNSET_FX_RATES, USD: 0 };
     const fin = computeChargeFinancials(initialLines, quoteFxRates);
 
     const newQ: SalesQuotation = {
@@ -1144,7 +1143,7 @@ export const QuotationPipelinePage: React.FC = () => {
                               <td className="p-2.5 text-right text-sky-300 font-bold">${effectiveSellUsd.toLocaleString()}</td>
                               {canViewMargin && (
                                 <td className={`p-2.5 text-right font-bold ${unitMarginUsd >= 0 ? 'text-emerald-400' : 'text-rose-400'}`}>
-                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd.toLocaleString()} ({(() => { const r = quoteUsdRate(detailQuote.fxRates, companyUsd, DEFAULT_SYSTEM_ROE); return r === null ? 'set FX rate' : `₹${Math.round(unitMarginUsd * r).toLocaleString('en-IN')}`; })()})
+                                  {unitMarginUsd >= 0 ? '+' : ''}${unitMarginUsd.toLocaleString()} ({(() => { const r = quoteUsdRate(detailQuote.fxRates, companyUsd); return r === null ? 'set FX rate' : `₹${Math.round(unitMarginUsd * r).toLocaleString('en-IN')}`; })()})
                                 </td>
                               )}
                             </tr>

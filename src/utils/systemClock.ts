@@ -22,8 +22,18 @@ const DAY_NAMES = [
 /**
  * Returns current system time (injected clock)
  */
+/**
+ * Fix 11 J2: tests can fix the clock (setTestNow); the app never calls it, so production always reads the real time.
+ */
+// kept on globalThis so every copy of this module (a test runner can load it twice) reads the same test clock
+const TEST_NOW_KEY = '__mapsTestNowMs';
+export function setTestNow(date: Date | string | null): void {
+  (globalThis as Record<string, unknown>)[TEST_NOW_KEY] = date === null ? undefined : new Date(date).getTime();
+}
+
 export function getSystemDate(): Date {
-  return new Date();
+  const ms = (globalThis as Record<string, unknown>)[TEST_NOW_KEY];
+  return typeof ms === 'number' ? new Date(ms) : new Date();
 }
 
 function getIstDateParts(date: Date): {

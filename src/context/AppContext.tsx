@@ -62,11 +62,15 @@ import {
 import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff, type CompanyDdDirection } from '../lib/ddTariffs';
 import { mirrorCreditNoteFields, creditNoteBase, normalizeCreditNotes, isFullyCredited, openToCreditINR } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
-import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
+import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex, tripCompletionStage } from '../lib/containerStageSync';
+import { applyJobStatus, guardStatusPatch, jobStatusLabel, type StatusMoveContext } from '../lib/jobStatusMove';
+import { isSameBoxRecord, buildActiveFleetContainers } from '../lib/containerFleet';
+import { jobOnSailing, normalizeVessel as normalizeVesselName } from '../lib/sailingKey';
+import { effectiveJobStatus, jobArrivalDate } from '../lib/trackingMilestones';
 import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
 import { blankContainerCount, containerNeededMessage, isBlankContainer } from '../lib/containerRequired';
 import { vgmNumberOf } from '../lib/vgmNumbering';
-import { openVgmFor, boxIsOnJob, vgmAcceptedFor } from '../lib/vgmChecks';
+import { openVgmFor, boxIsOnJob, vgmAcceptedFor, isVgmAcknowledged } from '../lib/vgmChecks';
 import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
@@ -75,14 +79,17 @@ import type { MblHistoryEntry } from '../types';
 import { extractSiFull } from '../lib/siFull';
 import { extractShippingInstructionFromText } from '../lib/siExtractor';
 import { syncEgmWithSailing, syncQuoteWithSailing, syncShipmentWithSailing } from '../lib/voyageReadiness';
-import { evaluateDoRelease, evaluateDoGateOverride } from '../lib/doRelease';
+import { evaluateDoRelease, evaluateDoGateOverride, arrivalCheck } from '../lib/doRelease';
 import { buildDoNumber, resolveDoSeriesBase } from '../lib/doJobPicker';
 import { buildIgmRecordFromLine, igmLineFromJob, igmRecordFromJob, appendJobToIgm } from '../lib/igmLine';
 import { suggestedIgmJobs, suggestedSailingsFromJobs, type SuggestedSailing } from '../lib/autoSuggestions';
 import { sailingKey, sailingRecordKey, jobSailingKey, findJobSailing as findJobSailingShared } from '../lib/sailingKey';
 import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
-import { isReservedDemoPrefix, parseManifestDate } from '../lib/manifestDocs';
+import { isReservedDemoPrefix, parseManifestDate, toIsoDay } from '../lib/manifestDocs';
+import { defaultBillToPartyIds } from '../lib/importBilling';
+import { creditPosition } from '../lib/creditHold';
+import { formatINRFull } from '../utils/formatters';
 import { nextTripStep, tripStepAuditText, tripStepOf } from '../lib/truckingTrips';
 import { resolveUsesOfProduct } from '../lib/usesOfProduct';
 import { cancelBlockReason } from '../lib/invoiceRules';
@@ -231,7 +238,7 @@ import { deleteWorkspaceFile, setFileWorkspaceKeyProvider, type FileRef } from '
 import { nextExtraSeriesNumber, type ExtraSeriesKind } from '../lib/invoiceNumbering';
 import { checkBranch, stateNameOf, type BranchOffice } from '../lib/branchOffices';
 import { hblAmendRule, hblCancelBlockers, hblChanges, nextRevision } from '../lib/hblAmend';
-import { ddBilledUpTo, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoice';
+import { ddBilledUpTo, ddBilledUpToClock, ddInvoicesFor, type DdInvoiceDraft } from '../lib/ddInvoice';
 import { bankLabelOf, invoiceMoney, paymentProblems, paymentsOf, paymentsWithNew, withPayments, type InvoicePayment } from '../lib/invoicePayments';
 import { DEFAULT_WA_TEMPLATES, effectiveTemplates, resetTemplate, withTemplate, type WaTemplate } from '../lib/waTemplates';
 import { withManifestOverride, type CargoManifestRecord } from '../lib/cargoManifestRecord';
@@ -362,7 +369,7 @@ interface AppContextType {
 
   // Automation & Interconnection Chains
   issueHbl: (hblId: string) => void;
-  reportVesselDelay: (vesselName: string, delayDays: number, revisedEta: string) => void;
+  reportVesselDelay: (vesselName: string, delayDays: number, revisedEta: string, sailing?: Sailing) => void;
   automationHistory: AutomationResult[];
 
   // Theme
@@ -382,7 +389,8 @@ interface AppContextType {
   // Data & Mutators
   shipments: Shipment[];
   addShipment: (shipment: Shipment, options?: { silent?: boolean }) => Promise<Shipment | null>;
-  updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => boolean;
+  /** Fix 11 C3: every status change goes through the one rule; false = refused (the reason is shown) or the job was deleted */
+  updateShipment: (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string; overrideReason?: string; revertReason?: string; auto?: boolean; fromDeliveryOrder?: boolean; allBoxesReturned?: boolean }) => boolean;
   deleteShipment: (id: string) => void;
   togglePinShipment: (id: string) => void;
 
@@ -2335,6 +2343,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     previous: DeliveryOrderItem | undefined,
     approvedByRequest?: boolean
   ): boolean => {
+    // Fix 11 E4: arrival (the one real-arrival rule), the bill-to's credit and one DO per House BL are checked too
+    const job = shipments.find(sh => sh.id === doItem.shipmentId);
+    const realArrival = job ? jobArrivalDate(job as any, { managedContainers: managedContainers as any[], sailings: sailings as any[] }) : null;
+    const etaDay = job ? parseManifestDate(job.eta) : null;
+    const arrival = job ? arrivalCheck(realArrival ? toIsoDay(realArrival) : '', etaDay ? toIsoDay(etaDay) : '', getSystemDateISO()) : undefined;
+    const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
+    const credit = billTo ? creditPosition(billTo as any, invoices) : null;
+    const creditProblem = job?.creditCheckStatus === 'Credit Hold'
+      ? 'the job is on credit hold'
+      : credit && credit.overLimit ? `${billTo?.name || 'the bill-to'} owes ${formatINRFull(credit.outstanding)} against a limit of ${formatINRFull(credit.limit)}` : '';
     const check = evaluateDoRelease({
       role: currentUser.role,
       doItem,
@@ -2342,7 +2360,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       hbls,
       invoices,
       approvedByRequest,
+      arrival,
+      creditProblem: creditProblem || undefined,
+      allDos: deliveryOrders as any[],
     });
+    if (check.isRelease && !check.allowed && check.waivedGates.length === 0) {
+      addAuditLog('DO_RELEASE_BLOCKED', 'Delivery Order', doItem.doNumber, `${currentUser.name}: ${check.reason}`);
+      showToast('error', 'DO Release Blocked', check.reason || 'This DO cannot be released.');
+      return false;
+    }
     if (!check.isRelease || check.waivedGates.length === 0) return true;
     if (!check.allowed) {
       addAuditLog(
@@ -2403,11 +2429,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDeliveryOrders(prev => [doItem, ...prev]);
     // C5: issuing a DO marks the job's DO status (number, status, date) so the job and the registers agree
     if (doItem.shipmentId) {
-      setShipments(prev => prev.map(sh => sh.id === doItem.shipmentId
-        // R20: issuing the DO moves an import job on from "booked" (cargo is at the destination, DO issued)
-        ? { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString(),
-            ...(sh.status !== 'delivered' && sh.status !== 'cancelled' ? { status: 'destination_cfs' as const, statusLabel: 'DO Issued' } : {}) }
-        : sh));
+      // Fix 11 C2 / C3: issuing the DO moves an import job to "DO issued" through the one status rule (forward only)
+      setShipments(prev => prev.map(sh => {
+        if (sh.id !== doItem.shipmentId) return sh;
+        const statusPatch = autoStatusPatch(sh, { status: 'destination_cfs', statusLabel: 'DO issued' }, { fromDeliveryOrder: true });
+        return { ...sh, doNumber: doItem.doNumber, doStatus: 'Issued', doIssuedAt: new Date().toISOString(), ...statusPatch } as typeof sh;
+      }));
     }
     addAuditLog('Created DO', 'Delivery Order', doItem.doNumber, `Issued Delivery Order for ${doItem.consigneeName}`);
     showToast('success', `DO ${doItem.doNumber} Issued`, 'Delivery Order ready for CFS release.');
@@ -2418,30 +2445,42 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   useEffect(() => {
     if (deliveryOrders.length === 0) return;
     if (!shipments.some(sh => reconcileImportJobStatus(sh as any, deliveryOrders as any))) return;
-    setShipments(prev => prev.map(sh => {
-      const patch = reconcileImportJobStatus(sh as any, deliveryOrders as any);
-      return patch ? ({ ...sh, ...patch } as typeof sh) : sh;
-    }));
+    const reverted: string[] = [];
+    const patches = new Map<string, Record<string, any>>();
+    for (const sh of shipments) {
+      const found = reconcileImportJobStatus(sh as any, deliveryOrders as any);
+      if (!found) continue;
+      const { reverted: back, ...raw } = found;
+      const patch = back ? raw : autoStatusPatch(sh, raw, { fromDeliveryOrder: true });
+      // only a real change is written (never the same values again, so this effect cannot loop)
+      if (!Object.keys(patch).some(k => String((sh as any)[k] ?? '') !== String(patch[k] ?? ''))) continue;
+      if (back) reverted.push(sh.id);
+      patches.set(sh.id, patch);
+    }
+    if (patches.size === 0) return;
+    setShipments(prev => prev.map(sh => (patches.has(sh.id) ? ({ ...sh, ...patches.get(sh.id) } as typeof sh) : sh)));
+    // Fix 11 E4: the one automatic backward move (the job's only DO was cancelled) is written in the audit log
+    reverted.forEach(id => addAuditLog('DO cancelled: job back to Arrived', 'Shipments', id, `No live Delivery Order is left on ${id}; its DO number was cleared and it shows "Arrived" again.`));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [deliveryOrders, shipments]);
 
   const updateDeliveryOrder = (id: string, updates: Partial<DeliveryOrderItem>, options?: { approvedByRequest?: boolean }): boolean => {
     const existing = deliveryOrders.find(d => d.id === id || d.doNumber === id);
     if (existing && !guardDoRelease({ ...existing, ...updates }, existing, options?.approvedByRequest)) return false;
-    // R27: delivery cannot be marked before the vessel's ETA
+    // Fix 11 E4: delivery needs the REAL arrival (typed arrival, sailing ATA or a box stage), never the ETA
     if (existing && updates.status === 'Delivered' && existing.status !== 'Delivered') {
       const job = shipments.find(sh => sh.id === existing.shipmentId);
-      const eta = parseManifestDate(job?.eta || existing.arrivalDate);
-      const today = getSystemDate();
-      if (eta && eta.getTime() > new Date(today.getFullYear(), today.getMonth(), today.getDate()).getTime()) {
-        showToast('error', 'Cannot Mark Delivered Yet', `The vessel is due on ${formatDateStandard(eta)}. Cargo can be marked delivered on or after the arrival date.`);
+      const arrived = jobArrivalDate(job as any, { managedContainers: managedContainers as any[], sailings: sailings as any[] });
+      if (!arrived) {
+        showToast('error', 'Cannot Mark Delivered Yet', 'The arrival is not recorded. Use "Mark arrived" on the job (with the real date) first.');
         return false;
       }
     }
     setDeliveryOrders(prev => prev.map(d => d.id === id || d.doNumber === id ? { ...d, ...updates } : d));
-    // R20: marking the DO delivered moves the job to Delivered (dashboard card and DSR read the job status)
+    // Fix 11 E4: a delivered DO keeps the job at "Delivered – empty pending" (D&D keeps counting, the box stays in
+    // Container Control); the job is Delivered only when every box is returned empty (Container Control stage)
     if (existing && updates.status === 'Delivered' && existing.shipmentId) {
-      setShipments(prev => prev.map(sh => sh.id === existing.shipmentId ? { ...sh, status: 'delivered' as const, statusLabel: 'Delivered' } : sh));
-      addAuditLog('Marked Delivered', 'Delivery Order', existing.doNumber, `Delivery Order ${existing.doNumber} marked delivered; job ${existing.shipmentId} is now Delivered.`);
+      addAuditLog('Marked Delivered', 'Delivery Order', existing.doNumber, `Delivery Order ${existing.doNumber} marked delivered for job ${existing.shipmentId}. The job shows "Delivered – empty pending" until every box is returned empty.`);
     }
     showToast('info', `DO Updated`, 'Delivery Order updated.');
     return true;
@@ -2461,7 +2500,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   /** C4 & Item 2: an EIR is saved on the container (`eirLog`), and moves stage forward when applicable without duplicates. */
   const recordContainerEir = (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string }): boolean => {
-    const existing = managedContainers.find(c => c.id === box.id || c.containerNumber === box.containerNumber);
+    // Fix 11 C10: the box record of THIS job (by id, or job + number), never another job's record of that number
+    const existing = managedContainers.find(c => isSameBoxRecord(c, box));
     const target = existing || box;
     const when = stageTimestamp(eir.date, getSystemDate());
     if (when.ok === false) {
@@ -2485,8 +2525,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         ? [...(target.stageHistory || []).filter(h => !h.derived), { stage: nextStage, timestamp: stamp, location: target.cfsName || '', updatedBy: currentUser.name, notes: note }]
         : (target.stageHistory || []).filter(h => !h.derived),
     };
-    setManagedContainers(prev => prev.some(c => c.id === target.id || c.containerNumber === target.containerNumber)
-      ? prev.map(c => (c.id === target.id || c.containerNumber === target.containerNumber ? saved : c))
+    setManagedContainers(prev => prev.some(c => isSameBoxRecord(c, target))
+      ? prev.map(c => (isSameBoxRecord(c, target) ? saved : c))
       : [saved, ...prev]);
 
     const job = target.shipmentId ? shipments.find(sh => sh.id === target.shipmentId) : undefined;
@@ -2497,11 +2537,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const boxes = (job.containers || []).map(c => String(c.containerNumber || '').toUpperCase()).filter(Boolean);
         const reached = (no: string) => {
           if (no === target.containerNumber.toUpperCase()) return true;
-          const m = managedContainers.find(c => c.containerNumber.toUpperCase() === no);
+          const m = managedContainers.find(c => isSameBoxRecord(c, { shipmentId: job.id, containerNumber: no }));
           return Boolean(m) && idx >= 0 && stageIndex(dir, m!.currentStage) >= idx;
         };
         const allReached = boxes.length === 0 || boxes.every(reached);
-        const patch = jobPatchForStage(job as any, dir, stageForPatch, when.iso, allReached);
+        // Fix 11 C3: the job status moves through the one rule (forward only, export gates, import delivered only when
+        // every box is returned)
+        const patch = autoStatusPatch(job, jobPatchForStage(job as any, dir, stageForPatch, when.iso, allReached), { allBoxesReturned: allReached && stageForPatch === 'EMPTY RETURNED' });
         setShipments(prev => prev.map(sh => {
           if (sh.id !== job.id) return sh;
           if (!nextStage) {
@@ -2550,15 +2592,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       depotPartyId: patch.depotPartyId || undefined,
       condition: patch.condition || undefined,
     };
-    const existing = managedContainers.find(c => c.id === base.id || c.containerNumber === base.containerNumber);
+    const existing = managedContainers.find(c => isSameBoxRecord(c, base)); // Fix 11 C10
     const before = existing || base;
     const changes = (['ownership', 'depotName', 'condition'] as const)
       .filter(k => String((before as any)[k] || '') !== String((clean as any)[k] || ''))
       .map(k => `${k === 'depotName' ? 'Depot' : k === 'ownership' ? 'Ownership' : 'Condition'}: ${(before as any)[k] || '—'} -> ${(clean as any)[k] || '—'}`);
     if (changes.length === 0) { showToast('info', 'No changes', `${base.containerNumber} is unchanged.`); return true; }
     const stored = { ...(existing || { ...base, stageHistory: (base.stageHistory || []).filter(h => !h.derived) }), ...clean } as ManagedContainer;
-    setManagedContainers(prev => prev.some(c => c.id === stored.id || c.containerNumber === stored.containerNumber)
-      ? prev.map(c => (c.id === stored.id || c.containerNumber === stored.containerNumber ? { ...c, ...clean } : c))
+    setManagedContainers(prev => prev.some(c => isSameBoxRecord(c, stored))
+      ? prev.map(c => (isSameBoxRecord(c, stored) ? { ...c, ...clean } : c))
       : [stored, ...prev]);
     addAuditLog('Updated Container Details', 'Container Control', base.containerNumber, changes.join('; '));
     showToast('success', `${base.containerNumber} saved`, changes.join('; '));
@@ -2571,7 +2613,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     notes?: string,
     opts?: { stageDate?: string; base?: ManagedContainer; patch?: Partial<ManagedContainer>; eirNote?: string }
   ): boolean => {
-    const existing = managedContainers.find(c => c.id === containerId || c.containerNumber === containerId);
+    // Fix 11 C10: by id, else the box record of the row's own job (never by the number alone)
+    const existing = managedContainers.find(c => c.id === containerId) || (opts?.base ? managedContainers.find(c => isSameBoxRecord(c, opts.base!)) : undefined);
     const target = existing || opts?.base;
     if (!target) {
       showToast('error', 'Stage Not Saved', `Container ${containerId} was not found in this company's containers, so nothing was changed.`);
@@ -2579,12 +2622,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (target.direction !== 'Import' && (newStage === 'GATE-IN' || newStage === 'LEO/LOADED')) {
       const hasOverride = /\[VGM OVERRIDE:\s*\S+/i.test(notes || '');
-      const hasAckVgm = vgmDeclarations.some(v => {
-        if (!(v.status === 'Acknowledged' || Boolean((v as any).terminalAcceptedAt))) return false;
-        const cntrMatch = v.containerNumber.trim().toUpperCase() === target.containerNumber.trim().toUpperCase();
-        const shipMatch = !target.shipmentId || v.shipmentId === target.shipmentId;
-        return cntrMatch && shipMatch;
-      });
+      // Fix 11 C7: the one rule: the newest live VGM of THIS job and THIS box, acknowledged or terminal-accepted
+      const hasAckVgm = target.shipmentId
+        ? Boolean(vgmAcceptedFor(target.shipmentId, target.containerNumber, vgmDeclarations as any[]))
+        : vgmDeclarations.some(v => !v.shipmentId && String(v.containerNumber || '').trim().toUpperCase() === target.containerNumber.trim().toUpperCase() && isVgmAcknowledged(v as any));
       if (!hasAckVgm && !hasOverride) {
         addAuditLog(
           'BLOCKED_GATE_IN_NO_VGM',
@@ -2630,8 +2671,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       riskLevel: isFinished ? 'Safe' : target.riskLevel,
       notes: notes || target.notes,
     };
-    setManagedContainers(prev => prev.some(c => c.id === target.id || c.containerNumber === target.containerNumber)
-      ? prev.map(c => (c.id === target.id || c.containerNumber === target.containerNumber ? saved : c))
+    setManagedContainers(prev => prev.some(c => isSameBoxRecord(c, target))
+      ? prev.map(c => (isSameBoxRecord(c, target) ? saved : c))
       : [saved, ...prev]);
 
     // the job records the same real event (arrival / gate-out / empty pick-up / CFS gate-in) and moves forward when every box has
@@ -2642,11 +2683,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const boxes = (job.containers || []).map(c => String(c.containerNumber || '').toUpperCase()).filter(Boolean);
       const reached = (no: string) => {
         if (no === target.containerNumber.toUpperCase()) return true;
-        const m = managedContainers.find(c => c.containerNumber.toUpperCase() === no);
+        const m = managedContainers.find(c => isSameBoxRecord(c, { shipmentId: job.id, containerNumber: no }));
         return Boolean(m) && idx >= 0 && stageIndex(direction, m!.currentStage) >= idx;
       };
       const allReached = boxes.length === 0 || boxes.every(reached);
-      const patch = jobPatchForStage(job as any, direction, newStage, when.iso, allReached);
+      const patch = autoStatusPatch(job, jobPatchForStage(job as any, direction, newStage, when.iso, allReached), { allBoxesReturned: allReached && newStage === 'EMPTY RETURNED' }); // Fix 11 C3
       const evt = {
         id: `ev-cc-${Date.now()}`,
         timestamp: when.value,
@@ -2780,7 +2821,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const sendContainerWhatsAppAlert = (containerId: string, templateId: string, recipientOverride?: string) => {
-    const c = managedContainers.find(item => item.id === containerId || item.containerNumber === containerId);
+    const c = managedContainers.find(item => item.id === containerId) || managedContainers.find(item => item.containerNumber === containerId && !(item as any).deletedAt);
     if (!c) return;
 
     const recipient = recipientOverride || '+91 98250 11492';
@@ -2982,63 +3023,69 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       if (sl) shipment = { ...shipment, sailingId: sl.id } as Shipment;
     }
     const syncedBase = syncShipmentWithSailing(shipment, sailings);
+    // Fix 11 D4: a booking on a voyage that has already sailed is moved to Sailed only when the export gates pass;
+    // otherwise it stays where it is and is flagged "Sailed without LEO/VGM"
     const synced = isJobStatusBehindVoyage(syncedBase, sailings)
-      ? { ...syncedBase, status: 'sailed' as const, statusLabel: 'Sailed' }
+      ? ({ ...syncedBase, ...guardStatusPatch(syncedBase as any, { status: 'sailed', statusLabel: 'Sailed' }, { vgms: vgmDeclarations as any[], source: 'auto' }).patch } as Shipment)
       : syncedBase;
-    const cleanPnl = computeUnifiedShipmentPnL(synced, vendorBills, invoices);
-    const enrichedShipment: Shipment = {
-      ...synced,
-      totalRevenueINR: cleanPnl.totalRevenueINR,
-      totalCostINR: cleanPnl.effectiveCostINR,
-      marginINR: cleanPnl.marginINR,
-      marginPercent: cleanPnl.marginPercent,
-    };
+    // Fix 11 C8: revenue and margin are always worked out (computeJobPnl), never copied onto the job record
+    const enrichedShipment: Shipment = synced;
     setShipments(prev => [enrichedShipment, ...prev]);
     addAuditLog('Created Booking', 'Shipments', shipment.id, `${shipment.shipperName} · ${shipment.polCode} → ${shipment.podCode} (${shipment.containers.length} ctr)`);
     if (!options?.silent) showToast('success', `Shipment ${shipment.id} Created`, 'Booking saved.');
     return enrichedShipment;
   };
 
-  const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string }) => {
+  /** Fix 11 C1 / C3: the facts the shown status is worked out from, and the status a job shows now. */
+  const statusFacts = () => ({ hbls: hbls as any[], vgms: vgmDeclarations as any[], sailings: sailings as any[], containers: managedContainers as any[], deliveryOrders: deliveryOrders as any[] });
+  const shownStatusOf = (job: any): string => effectiveJobStatus(job, statusFacts()).status;
+  /** Fix 11 C3: a status the app sets by itself (stage sync, sailing, DO) goes through the one rule; a refusal is logged. */
+  const autoStatusPatch = (job: any, patch: Record<string, any>, extra: Partial<StatusMoveContext> = {}): Record<string, any> => {
+    const g = guardStatusPatch(job, patch, { vgms: vgmDeclarations as any[], currentStatus: shownStatusOf(job), ...extra });
+    if (g.result && !g.result.ok && g.result.flag && (job as any).statusFlag !== g.result.flag) {
+      addAuditLog('Status not moved', 'Shipments', job.id, g.result.message);
+    }
+    return g.patch;
+  };
+
+  const updateShipment = (id: string, updates: Partial<Shipment>, options?: { vgmOverrideReason?: string; overrideReason?: string; revertReason?: string; auto?: boolean; fromDeliveryOrder?: boolean; allBoxesReturned?: boolean }): boolean | void => {
     const existing = shipments.find(s => s.id === id);
+    // Fix 11 C3 / D4: every status change goes through the one rule (forward only; export LEO / VGM / box-number gates;
+    // import DO steps only from the DO record). Going back or past a gate needs a reason and the right role.
+    if (existing && updates.status !== undefined && updates.status !== existing.status) {
+      const overrideReason = options?.overrideReason || options?.vgmOverrideReason;
+      const move = applyJobStatus(existing as any, String(updates.status), 'updateShipment', {
+        vgms: vgmDeclarations as any[],
+        currentStatus: shownStatusOf(existing),
+        source: options?.auto ? 'auto' : 'user',
+        revert: options?.revertReason !== undefined ? { permitted: can(currentUser, 'job.status.revert'), reason: options.revertReason } : undefined,
+        override: overrideReason !== undefined ? { permitted: can(currentUser, 'job.status.override'), reason: overrideReason } : undefined,
+        fromDeliveryOrder: options?.fromDeliveryOrder,
+        allBoxesReturned: options?.allBoxesReturned,
+      });
+      if (!move.ok) {
+        if (move.flag) {
+          setShipments(prev => prev.map(s => (s.id === id ? { ...s, statusFlag: move.flag } as Shipment : s)));
+        }
+        if (!options?.auto) showToast('error', 'Status not changed', move.message);
+        addAuditLog('Status change refused', 'Shipments', id, move.message);
+        return false;
+      }
+      if (move.changed) {
+        updates = { ...updates, status: move.status as any, statusLabel: updates.statusLabel || jobStatusLabel(move.status), statusFlag: undefined } as Partial<Shipment>;
+        if (move.backward) addAuditLog('Moved job status back', 'Shipments', id, `${currentUser.name} moved ${id} back from ${jobStatusLabel(shownStatusOf(existing))} to ${jobStatusLabel(move.status)}. Reason: ${options?.revertReason}`);
+        if (move.overridden) addAuditLog('Status gate overridden', 'Shipments', id, `${currentUser.name} (${currentUser.role}) moved ${id} to ${jobStatusLabel(move.status)} past: ${move.problems.join(' ')} Reason: ${overrideReason}`);
+      } else {
+        const { status: _st, statusLabel: _sl, ...rest } = updates as any;
+        updates = rest;
+      }
+    }
     const effectiveDirection = (updates.direction || existing?.direction || 'EXPORT').toUpperCase();
     const nextContainers = updates.containers || existing?.containers || [];
 
-    // H1: gate-in / loading is where a container number is really needed.
-    if (
-      effectiveDirection !== 'IMPORT' &&
-      updates.status &&
-      ['at_port', 'loaded', 'on_vessel'].includes(updates.status) &&
-      blankContainerCount(nextContainers) > 0
-    ) {
-      showToast('error', 'Container Number Needed', containerNeededMessage('gate-in', blankContainerCount(nextContainers)));
-      return;
-    }
-
-    // VGM1: Block Export stage advancement to Gate-In (at_port), Loaded, or On Vessel without Acknowledged VGM unless audited override provided
-    if (
-      effectiveDirection !== 'IMPORT' &&
-      updates.status &&
-      ['at_port', 'loaded', 'on_vessel'].includes(updates.status)
-    ) {
-      const missingVgm = nextContainers.filter(c => {
-        const filing = vgmDeclarations.find(
-          v => v.containerNumber.trim().toUpperCase() === c.containerNumber.trim().toUpperCase() && (!v.shipmentId || v.shipmentId === id)
-        );
-        return !filing || !(filing.status === 'Acknowledged' || Boolean((filing as any).terminalAcceptedAt));
-      });
-      if (missingVgm.length > 0 && !options?.vgmOverrideReason?.trim()) {
-        const missingList = missingVgm.map(c => c.containerNumber).join(', ');
-        addAuditLog(
-          'BLOCKED_GATE_IN_NO_VGM',
-          'Shipments',
-          id,
-          `Blocked progression to ${updates.status} — missing Acknowledged VGM for ${missingList}`
-        );
-        showToast('error', 'Gate-In / Loading Blocked — Acknowledged VGM Required', `Container(s) ${missingList} lack Acknowledged SOLAS VGM (VGM1).`);
-        return;
-      }
-    }
+    // H1 / VGM1 / Fix 11 C7 + D4: the gate-in and loading checks (box numbers, an accepted VGM per box, LEO) run in
+    // applyJobStatus at the top of this function, with the same override rule for every screen.
+    void effectiveDirection; void nextContainers;
     if (updates.containers) {
       const sealCheck = findSealConflicts(updates.containers, id, shipments, existing?.containers || []);
       if (sealCheck.hasConflict) {
@@ -3576,8 +3623,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // Fix 9 C15: a D&D invoice needs dd.createInvoice, and never bills a day that is already billed
     if (normalized.ddContainerNumber) {
       if (!requirePermission('dd.createInvoice', normalized.ddContainerNumber)) return null;
-      const upTo = ddBilledUpTo(invoices as any[], normalized.ddContainerNumber, normalized.shipmentId);
-      if (upTo && normalized.ddFrom && String(normalized.ddFrom).slice(0, 10) <= upTo) {
+      // Fix 11 E7: per clock (a detention bill is not blocked by the demurrage days already billed); an invoice that
+      // names no clock is checked against every clock of the box, as before
+      const clockTo = (normalized as any).ddClockTo as Record<string, string> | undefined;
+      const kinds = clockTo ? Object.keys(clockTo) : (normalized as any).ddClockKind ? [(normalized as any).ddClockKind] : [];
+      const upTo = kinds.length === 0
+        ? ddBilledUpTo(invoices as any[], normalized.ddContainerNumber, normalized.shipmentId)
+        : kinds.map(k => ddBilledUpToClock(invoices as any[], normalized.ddContainerNumber!, normalized.shipmentId, k as any)).filter(Boolean).sort().pop() || '';
+      const overlaps = kinds.length > 1 && clockTo
+        ? kinds.some(k => { const u = ddBilledUpToClock(invoices as any[], normalized.ddContainerNumber!, normalized.shipmentId, k as any); return Boolean(u) && String(clockTo[k]).slice(0, 10) <= u; })
+        : Boolean(upTo && normalized.ddFrom && String(normalized.ddFrom).slice(0, 10) <= upTo);
+      if (overlaps) {
         const msg = `${normalized.ddContainerNumber} is already billed up to ${formatDateStandard(upTo)}. Open Create D&D invoice again for the days after that.`;
         showToast('error', 'D&D days already billed', msg);
         addAuditLog('Blocked D&D Invoice', 'Invoicing', normalized.invoiceNumber, msg);
@@ -3878,7 +3934,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       // Fix 9 C13: an invoice with a payments list is recomputed by the shared function (credit notes count there)
       if (Array.isArray((inv as any).payments)) return withPayments(inv as any, (inv as any).payments, [cn, ...prev] as any) as any;
       const updatedBal = Math.max(0, inv.balanceDue - creditAmountINR);
-      return { ...inv, balanceDue: updatedBal, status: updatedBal === 0 ? 'Paid' : inv.status };
+      // Fix 11 C8: cleared by a credit note alone = Credited (not Paid); part-credited with nothing received = Partly credited
+      const received = Number(inv.amountPaid || 0) + Number((inv as any).tdsDeductedINR || 0) > 0.005;
+      const nextStatus: Invoice['status'] = updatedBal <= 0.005 ? (received ? 'Paid' : 'Credited') : (received ? inv.status : 'Partly credited');
+      return { ...inv, balanceDue: updatedBal, status: nextStatus };
     })]);
     addAuditLog('Issued Credit Note', 'Invoicing', cnNumber, `Credit ₹${creditAmountINR.toLocaleString('en-IN')} against ${orig.invoiceNumber}: ${reason}`);
     showToast('success', `Credit Note ${cnNumber} Issued`, `Reduced receivable on ${orig.invoiceNumber} by ₹${creditAmountINR.toLocaleString('en-IN')}.`);
@@ -3902,7 +3961,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     // Update linked shipment status
     if (shipment && result.updatedShipment) {
-      setShipments(prev => prev.map(s => (s.id === shipment.id ? { ...s, ...result.updatedShipment } : s)));
+      // Fix 11 C3: the job status goes through the one rule (forward only; the export LEO / VGM gates apply)
+      const guarded = autoStatusPatch(shipment, result.updatedShipment as any);
+      setShipments(prev => prev.map(s => (s.id === shipment.id ? { ...s, ...guarded } : s)));
     }
 
     if (result.createdCommunications) {
@@ -3913,29 +3974,32 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', `HBL ${hbl.hblNumber} Issued!`, 'Original watermark applied, WhatsApp dispatch queued, tracking link live.');
   };
 
-  const reportVesselDelay = (vesselName: string, delayDays: number, revisedEta: string) => {
-    const affected = shipments.filter(
-      s => s.vesselName.toLowerCase() === vesselName.toLowerCase() && s.status !== 'delivered' && s.status !== 'cancelled'
-    );
+  // Fix 11 C4: only the jobs on THIS sailing (its sailingId, else the same vessel + voyage), never every voyage of the vessel
+  const reportVesselDelay = (vesselName: string, delayDays: number, revisedEta: string, sailing?: Sailing) => {
+    const onIt = (s: Shipment) => s.status !== 'delivered' && s.status !== 'cancelled' && (sailing
+      ? jobOnSailing(s as any, sailing as any)
+      : normalizeVesselName(s.vesselName) === normalizeVesselName(vesselName));
+    const affected = shipments.filter(onIt);
+    const affectedIds = new Set(affected.map(s => s.id));
     const result = executeVesselDelayChain(vesselName, delayDays, revisedEta, affected, currentUser.name);
 
     // Update affected shipments
     setShipments(prev =>
       prev.map(s => {
-        if (s.vesselName.toLowerCase() === vesselName.toLowerCase() && s.status !== 'delivered' && s.status !== 'cancelled') {
+        if (affectedIds.has(s.id)) {
           return {
             ...s,
             eta: revisedEta,
             status: 'delayed',
             events: [
               {
-                id: 'tl-' + Date.now() + Math.random().toString().slice(2, 6),
+                id: newRecordId('tl'),
                 timestamp: formatDateStandard(getSystemDate()).replace(/-/g, ' '),
                 title: `Carrier Vessel Delay (+${delayDays}d)`,
                 location: s.polName,
-                description: `Carrier schedule update. Vessel ${vesselName} delayed by ${delayDays} days. Revised ETA ${revisedEta}.`,
+                description: `Schedule change entered in the Sailing Hub: vessel ${vesselName}${sailing?.voyageNo ? ` / ${sailing.voyageNo}` : ''} delayed by ${delayDays} days. Revised ETA ${formatDateStandard(revisedEta) || revisedEta}.`,
                 category: 'alert',
-                source: 'CARRIER_EDI',
+                source: 'MANUAL',
                 user: currentUser.name
               },
               ...(s.events || [])
@@ -4792,12 +4856,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   });
 
   // Fix 9 C6: a LEO logged on a CHA record moves its job to "LEO granted", dated with the LEO date that was typed.
+  // Fix 11 C3 / D5: forward only (a LEO on a loaded or sailed job never moves it back), a LEO needs its date, and the
+  // job gets the LEO date, shipping bill number and date from the CHA record (the CHA record is the source).
   const leoEventForShipment = (j: ChaJob, leoDate?: string) => {
     if (!j.shipmentId) return;
     const leoDay = leoDate ? parseManifestDate(leoDate) : null;
-    const when = leoDay ? formatSystemTimestamp(leoDay) : formatSystemTimestamp();
+    if (!leoDay) return;
+    const leoIso = toIsoDay(leoDay);
+    const when = formatSystemTimestamp(leoDay);
     setShipments(sPrev => sPrev.map(shipment => {
       if (shipment.id !== j.shipmentId) return shipment;
+      const statusPatch = guardStatusPatch(shipment as any, { status: 'customs_cleared', statusLabel: 'LEO Granted - Cleared for Loading' }, { source: 'auto' }).patch;
+      const sameLeo = (shipment.events || []).some(e => e.title === 'Customs Let Export Order (LEO) Granted' && e.timestamp === when);
       const leoEvent: TimelineEvent = {
         id: 'ev-leo-' + Date.now(),
         timestamp: when,
@@ -4810,15 +4880,20 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       };
       return {
         ...shipment,
-        status: 'customs_cleared',
-        statusLabel: 'LEO Granted - Cleared for Loading',
-        ...(leoDay && !(shipment as any).leoDate ? { leoDate: leoDate } : {}),
-        events: [leoEvent, ...shipment.events]
+        ...statusPatch,
+        leoDate: leoIso,
+        ...(String(j.shippingBillNumber || '').trim() ? { shippingBillNo: String(j.shippingBillNumber).trim() } : {}),
+        ...(String(j.shippingBillDate || '').trim() ? { shippingBillDate: j.shippingBillDate } : {}),
+        events: sameLeo ? shipment.events : [leoEvent, ...shipment.events]
       };
     }));
   };
 
   const addChaJob = (job: ChaJob) => {
+    if ((job.currentStage === 'LEO' || job.currentStage === 'Loaded') && !String(job.leoDate || '').trim()) {
+      showToast('error', 'LEO date needed', 'Type the LEO date (from the Let Export Order) before marking LEO.');
+      return false;
+    }
     setChaJobs(prev => [job, ...prev]);
     if ((job.currentStage === 'LEO' || job.currentStage === 'Loaded') && job.leoDate) leoEventForShipment(job, job.leoDate);
     addAuditLog('Created CHA Job', 'Customs / CHA', job.shippingBillNumber || job.id, `CHA ${job.chaName} · ${job.direction || 'Export'} · job ${job.shipmentId || '—'} · HBL ${job.hblNumber || '—'} · SB date ${job.shippingBillDate || '—'}${job.leoDate ? ` · LEO ${job.leoDate}` : ''}`, '', job.currentStage);
@@ -4827,6 +4902,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateChaJob = (id: string, updates: Partial<ChaJob>) => {
     const existingCha = chaJobs.find(c => c.id === id);
+    // Fix 11 D5: "LEO" / "Loaded" needs the LEO date
+    if ((updates.currentStage === 'LEO' || updates.currentStage === 'Loaded') && !String(updates.leoDate || existingCha?.leoDate || '').trim()) {
+      showToast('error', 'LEO date needed', 'Type the LEO date (from the Let Export Order) before marking LEO.');
+      return false;
+    }
     const diff = formatAuditDiff(existingCha as any, updates as any);
     setChaJobs(prev => prev.map(j => (j.id === id ? { ...j, ...updates } : j)));
     // Integration Path 11: CHA LEO -> Shipment timeline & status
@@ -5016,39 +5096,39 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   const updateTruckingTrip = (id: string, updates: Partial<TruckingTrip>) => {
-    setTruckingTrips(prev => prev.map(t => {
-      if (t.id === id) {
-        const updated = { ...t, ...updates };
-        // Integration Path 12: Trucking trip complete -> Shipment timeline & delivery advance
-        if (updates.status === 'Completed' && t.shipmentId) {
-          // Fix 9 C8: the delivered time typed on the trip, the receiver's name, and a POD claim only when a POD file exists
-          const nowStr = updates.deliveredTime ? formatSystemTimestamp(new Date(updates.deliveredTime)) : formatSystemTimestamp();
-          setShipments(sPrev => sPrev.map(shipment => {
-            if (shipment.id === t.shipmentId) {
-              const podEvent: TimelineEvent = {
-                id: 'ev-truck-' + Date.now(),
-                timestamp: nowStr,
-                title: 'Drayage Transport Delivered (POD Received)',
-                location: t.destination,
-                description: `Container ${t.containerNumber} delivered by ${t.transporterName} (LR ${t.lrNumber || '—'})${updates.receiverName ? `, received by ${updates.receiverName}` : ''}.${(updates.podFile || t.podFile) ? ' POD attached.' : ''}`,
-                category: 'delivery',
-                source: 'MANUAL',
-                user: t.driverName || 'Truck Driver'
-              };
-              return {
-                ...shipment,
-                status: shipment.jobType === 'Import' ? 'delivered' : 'at_port',
-                statusLabel: shipment.jobType === 'Import' ? 'Delivered to Consignee' : 'Arrived at Port Terminal',
-                events: [podEvent, ...shipment.events]
-              };
-            }
-            return shipment;
-          }));
-        }
-        return updated;
-      }
-      return t;
-    }));
+    const trip = truckingTrips.find(t => t.id === id);
+    setTruckingTrips(prev => prev.map(t => (t.id === id ? { ...t, ...updates } : t)));
+    // Integration Path 12, Fix 11 D6: a completed trip writes its event on the job and moves THAT box's stage by trip
+    // type (Empty Pickup -> EMPTY PICKED UP, Factory to CFS -> STUFFING, CFS to Port -> GATE-IN, Port to Factory ->
+    // GATED OUT, Empty Return -> EMPTY RETURNED) through updateContainerStage (its VGM / DO gates), forward only. The
+    // job status follows the boxes; a trip never sets it directly.
+    if (!trip || updates.status !== 'Completed' || trip.status === 'Completed' || !trip.shipmentId) return;
+    const job = shipments.find(sh => sh.id === trip.shipmentId);
+    if (!job) return;
+    // Fix 9 C8: the delivered time typed on the trip, the receiver's name, and a POD claim only when a POD file exists
+    const deliveredAt = updates.deliveredTime ? new Date(updates.deliveredTime) : null;
+    const nowStr = deliveredAt && !Number.isNaN(deliveredAt.getTime()) ? formatSystemTimestamp(deliveredAt) : formatSystemTimestamp();
+    const podEvent: TimelineEvent = {
+      id: newRecordId('ev-truck'),
+      timestamp: nowStr,
+      title: `Trip ${trip.tripType} completed${(updates.podFile || trip.podFile) ? ' (POD received)' : ''}`,
+      location: trip.destination,
+      description: `Container ${trip.containerNumber || '—'} moved by ${trip.transporterName} (LR ${trip.lrNumber || '—'})${updates.receiverName ? `, received by ${updates.receiverName}` : ''}.${(updates.podFile || trip.podFile) ? ' POD attached.' : ''}`,
+      category: 'delivery',
+      source: 'MANUAL',
+      user: trip.driverName || currentUser?.name || 'User'
+    };
+    setShipments(sPrev => sPrev.map(shipment => (shipment.id === job.id ? { ...shipment, events: [podEvent, ...(shipment.events || [])] } : shipment)));
+    const direction: 'Import' | 'Export' = job.jobType === 'Import' ? 'Import' : 'Export';
+    const stage = tripCompletionStage(trip.tripType, direction);
+    const boxNo = String(trip.containerNumber || '').trim();
+    if (!stage || !boxNo) return;
+    const row = buildActiveFleetContainers([job], managedContainers, ddTariffs, mbls as any[], hbls as any[], sailings as any[], { vgms: vgmDeclarations as any[] })
+      .find(r => isSameBoxRecord(r, { shipmentId: job.id, containerNumber: boxNo }));
+    if (!row) return;
+    if (stageIndex(direction, row.currentStage) >= stageIndex(direction, stage)) return; // already there or past it
+    const day = deliveredAt && !Number.isNaN(deliveredAt.getTime()) ? toIsoDay(deliveredAt) : undefined;
+    updateContainerStage(row.id, stage, `Trip ${trip.tripNumber || ''} (${trip.tripType}) completed`, { base: row, stageDate: day });
   };
 
   const [dgShipments, setDgShipments] = useState<DangerousGoodsItem[]>(() => {
@@ -5782,25 +5862,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     safeWriteJson('maps_vendor_bills', vendorBills);
   }, [vendorBills]);
 
-  const syncShipmentMarginFromBills = (shipmentId: string, billsList: VendorBill[]) => {
-    setShipments(prev => prev.map(s => {
-      if (s.id !== shipmentId) return s;
-      const pnl = computeUnifiedShipmentPnL(s, billsList, invoices);
-      return {
-        ...s,
-        totalRevenueINR: pnl.totalRevenueINR,
-        // Preserve planned cost (s.totalCostINR) so unbilled heads keep planned_cost & show Estimate
-        totalCostINR: s.totalCostINR || pnl.plannedCostINR,
-        marginINR: pnl.marginINR,
-        marginPercent: pnl.marginPercent
-      };
-    }));
-  };
+  // Fix 11 C8: the job's revenue / margin are no longer copied onto the job when a bill changes (they are derived).
 
   const addVendorBill = (bill: VendorBill) => {
     setVendorBills(prev => {
       const updated = [bill, ...prev];
-      if (bill.shipmentId) syncShipmentMarginFromBills(bill.shipmentId, updated);
       return updated;
     });
     addAuditLog('Booked Vendor Bill', 'Payables', bill.billNumber, `Booked ${bill.costCategory} bill from ${bill.vendorName}: ₹${bill.totalAmountINR.toLocaleString('en-IN')} against ${bill.shipmentId}`);
@@ -5811,7 +5877,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setVendorBills(prev => {
       const updated = prev.map(b => b.id === id ? { ...b, ...updates } : b);
       const target = updated.find(b => b.id === id);
-      if (target?.shipmentId) syncShipmentMarginFromBills(target.shipmentId, updated);
       if (target) {
         addAuditLog(
           'Updated Vendor Bill',
@@ -5842,7 +5907,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setVendorBills(prev => {
       const target = prev.find(b => b.id === id);
       const updated = prev.filter(b => b.id !== id);
-      if (target?.shipmentId) syncShipmentMarginFromBills(target.shipmentId, updated);
       return updated;
     });
     showToast('warning', 'Vendor Bill Removed', `Deleted payable ${id} and recalculated shipment margin.`);
@@ -6066,8 +6130,13 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const next = prev.map(shp => {
         const syncedBase = syncShipmentWithSailing(shp, sailings);
         const behind = isJobStatusBehindVoyage(syncedBase, sailings);
-        const synced = behind ? { ...syncedBase, status: 'sailed' as const, statusLabel: 'Sailed' } : syncedBase;
+        // Fix 11 C3 / D4: the voyage sailed, so the job moves to Sailed through the one rule: an export without LEO, an
+        // accepted VGM per box or its box numbers is NOT moved; it is flagged "Sailed without LEO/VGM" (My tasks, job header)
+        const synced = behind
+          ? ({ ...syncedBase, ...guardStatusPatch(syncedBase as any, { status: 'sailed', statusLabel: 'Sailed' }, { vgms: (liveStateRef.current.vgmDeclarations as any[]) || [], source: 'auto' }).patch } as Shipment)
+          : syncedBase;
         if (
+          (synced as any).statusFlag !== (shp as any).statusFlag ||
           synced.etd !== shp.etd ||
           synced.atd !== shp.atd ||
           synced.eta !== shp.eta ||

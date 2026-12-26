@@ -540,40 +540,8 @@ export async function trackContainerLive(containerNumber: string): Promise<{
 // ════════════════════════════════════════════════════════════════════════════
 // 8. Daily FX Rate Feed (RBI / ICEGATE)
 // ════════════════════════════════════════════════════════════════════════════
-export function fetchDailyFxRates(): {
-  USD: number;
-  EUR: number;
-  AED: number;
-  GBP: number;
-  JPY100: number;
-  asOf: string;
-} {
-  const start = Date.now();
-  const endpoint = 'https://icegate.gov.in/edi/v1/exchange-rates';
-  const asOfToday = new Date().toISOString().slice(0, 10);
-  const rates = {
-    USD: 84.25,
-    EUR: 91.45,
-    AED: 22.95,
-    GBP: 109.18,
-    JPY100: 56.40,
-    asOf: asOfToday
-  };
-
-  saveIntegrationLog({
-    service: 'FX_FEED',
-    endpoint,
-    method: 'GET',
-    requestPayload: { date: asOfToday },
-    responsePayload: rates,
-    statusCode: 200,
-    latencyMs: Date.now() - start + 30,
-    status: 'SUCCESS',
-    notes: 'Daily RBI/Customs exchange rates synchronized to system rate ledger.'
-  });
-
-  return rates;
-}
+// Fix 11 F1 / I1: the fake "daily ICEGATE / RBI rate feed" (fixed figures logged as a successful download) is removed.
+// Exchange rates come only from Settings > Exchange Rates (typed by the company).
 
 // ════════════════════════════════════════════════════════════════════════════
 // 9. Gemini AI Co-Pilot / Document Extraction
@@ -748,8 +716,6 @@ export async function executeAllSandboxIntegrations(): Promise<{ success: boolea
     // 7. Tracking
     await trackContainerCarrier('MSKU2345619');
 
-    // 8. FX Feed
-    fetchDailyFxRates();
 
     // 9. Gemini Co-Pilot
     await callGeminiCoPilot('Extract vitrified tile container shipment particulars from booking advice.');

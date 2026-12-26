@@ -9,7 +9,7 @@ import { parseCsvRows } from '../../lib/fileText';
 import { groupIgmFileLines, igmLinesFromRows, type IgmFileLine } from '../../lib/igmFile';
 import { ETA_PASSED_LABEL, IGM_CARGO_MOVEMENT, IGM_CODES_NOTE, IGM_NATURE_OF_CARGO, groupIgmByVessel, igmInboundState, igmLineNumbers, igmPackages } from '../../lib/igmLine';
 import { buildIgmPrintModel, igmCsvRows } from '../../lib/manifestPrintModels';
-import { realArrivalDate } from '../../lib/trackingMilestones';
+import { jobArrivalDate } from '../../lib/trackingMilestones';
 import { useApp } from '../../context/AppContext';
 import { IgmRecord, IgmConsignment } from '../../types/v4Types';
 import { addDays, daysBetween, getToday } from '../../lib/time';
@@ -47,7 +47,7 @@ import {
 const lineIgmShown = (n?: string) => (/^PENDING-IGM-NO$/i.test((n || '').trim()) ? '' : (n || '').trim());
 
 export const ImportManifestPage: React.FC = () => {
-  const { igmRecords, addIgmRecord, suggestedIgmJobs, addSuggestedIgmLine, currentUser, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig } = useApp();
+  const { igmRecords, addIgmRecord, suggestedIgmJobs, addSuggestedIgmLine, currentUser, sendIgmArrivalNotices, mbls, hbls, shipments, arrivalNotices, showToast, setActiveView, setViewParam, setActivePrintDoc, firmDetails, customPorts, updateIgmConsignment, setIgmFile, numberingConfig, managedContainers, sailings, deliveryOrders } = useApp();
   // Fix 9 C5: the carrier's IGM file (Storage) and the lines read from a CSV / Excel file
   const [pendingIgmId, setPendingIgmId] = useState(() => `igm-${Date.now()}`);
   const [pendingIgmFile, setPendingIgmFile] = useState<FileRef | null>(null);
@@ -109,7 +109,8 @@ export const ImportManifestPage: React.FC = () => {
   // Round 11c (B3): the ETA is a real date (saved on the record, or read from the vessel line, or taken from the
   // company's own import job), so the inbound count and the 30-day list agree.
   const headerOf = (r: IgmRecord) => resolveIgmHeader(r, { mbls: mbls as any, shipments: shipments as any });
-  const etaIsoOf = (r: IgmRecord): string => igmEtaIso(r) || igmEtaIso({ eta: headerOf(r).eta });
+  // Fix 11 E1: the live job / vessel-line ETA first (a revised ETA moves the CSN due date), the record's own second
+  const etaIsoOf = (r: IgmRecord): string => igmEtaIso({ eta: headerOf(r).eta }) || igmEtaIso(r);
   const etaTextOf = (r: IgmRecord): string => {
     const d = parseManifestDate(etaIsoOf(r));
     return d ? formatDocDate(d) : '';
@@ -120,7 +121,8 @@ export const ImportManifestPage: React.FC = () => {
     const hblSet = new Set(r.consignments.map(c => (c.hblNumber || '').trim().toUpperCase()).filter(Boolean));
     const mblSet = new Set(r.consignments.map(c => (c.mblNumber || '').trim().toUpperCase()).filter(Boolean));
     const jobs = (shipments as any[]).filter(j => !j.deleted_at && (j.id === r.sourceJobId || hblSet.has(String(j.hblNo || '').toUpperCase()) || mblSet.has(String(j.mblNo || '').toUpperCase())));
-    return jobs.some(j => Boolean(realArrivalDate(j, j.containers || [])));
+    // Fix 11 C6: the same real-arrival rule as every screen (the job's own box records and its sailing)
+    return jobs.some(j => Boolean(jobArrivalDate(j, { managedContainers: managedContainers as any[], sailings: sailings as any[] })));
   };
   const inboundStateOf = (r: IgmRecord) => igmInboundState(etaIsoOf(r), getToday(), hasArrived(r), 30);
 

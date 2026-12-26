@@ -47,11 +47,12 @@ const baseJob: any = {
   totalRevenueINR: 100000,
 };
 const withSlot: any = { ...baseJob, slotPurchases: [{ id: 's', soldByName: 'A', teu: 1, costPerTeu: 30000, currency: 'INR' }] };
-const pnlNoSlot = computeJobPnl(baseJob, [], [], 90);
-const pnlSlot = computeJobPnl(withSlot, [], [], 90);
-ok('slot adds an actual cost head', pnlSlot.heads.some(h => h.head === 'Slot Purchase' && h.effectiveCostINR === 30000));
+const pnlNoSlot = computeJobPnl(baseJob, [], [], () => 90);
+const pnlSlot = computeJobPnl(withSlot, [], [], () => 90);
+// Fix 11 F5: a slot purchase is the Ocean Freight actual cost (it replaces the estimate), not an extra head
+ok('slot is the Ocean Freight actual cost', pnlSlot.heads.some(h => h.head === 'Ocean Freight' && h.effectiveCostINR === 30000));
 ok('slot lowers the margin by its cost', pnlNoSlot.marginINR - pnlSlot.marginINR === 30000);
-ok('no slot → no Slot Purchase head', !pnlNoSlot.heads.some(h => h.head === 'Slot Purchase'));
+ok('no separate Slot Purchase head', !pnlNoSlot.heads.some(h => h.head === 'Slot Purchase') && !pnlSlot.heads.some(h => h.head === 'Slot Purchase'));
 
 console.log('D19 — wiring');
 ok('Shipment type carries slotPurchases', /slotPurchases\?: SlotPurchase\[\]/.test(read('src/types/index.ts')));

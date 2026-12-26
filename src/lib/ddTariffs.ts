@@ -675,13 +675,14 @@ export function computeDnD(
     ? (job?.containers || []).find(c => normBox(c.containerNumber) === wantedBox)
     : job?.containers?.[0];
   const jobBoxSet = new Set((job?.containers || []).map(c => (c.containerNumber || '').trim().toUpperCase()).filter(Boolean));
-  const cntr = (context?.managedContainers || []).find(
-    c =>
-      wantedBox
-        ? normBox(c.containerNumber) === wantedBox
-        : (c.shipmentId || '').trim().toUpperCase() === cleanId ||
-          jobBoxSet.has((c.containerNumber || '').trim().toUpperCase())
-  );
+  // Fix 11 C10: a box record of THIS job (its shipmentId), else a record not linked to any job; never another job's
+  // record of the same box number (a box returned on import A and picked up on export B keeps A's clock on A)
+  const ownJob = (c: ManagedContainer) => (c.shipmentId || '').trim().toUpperCase() === cleanId;
+  const unlinked = (c: ManagedContainer) => !String(c.shipmentId || '').trim();
+  const boxes = (context?.managedContainers || []).filter(c => !(c as any).deletedAt);
+  const cntr = wantedBox
+    ? boxes.find(c => ownJob(c) && normBox(c.containerNumber) === wantedBox) || boxes.find(c => unlinked(c) && normBox(c.containerNumber) === wantedBox)
+    : boxes.find(c => ownJob(c)) || boxes.find(c => unlinked(c) && jobBoxSet.has((c.containerNumber || '').trim().toUpperCase()));
   const sailing = job ? findJobSailing(job as AnyRec, context?.sailings || []) : undefined;
 
   const isImport = Boolean(
@@ -871,8 +872,10 @@ export function computeDnD(
     daysUsed,
     chargeableDays,
     startDateFormatted: formatDateStandard(start),
-    expiryDateFormatted: tariff.hasRate ? formatDateStandard(expiry) : '—',
-    expiryDateISO: tariff.hasRate ? `${y}-${m}-${d}` : '',
+    // Fix 11 E3: the free-time end is a date, not a charge: shown whenever the free days are known (typed on the box or
+    // booking, or a company rate), even when no per-day rate is set yet
+    expiryDateFormatted: tariff.hasRate || freeResolved.source !== 'none' ? formatDateStandard(expiry) : '—',
+    expiryDateISO: tariff.hasRate || freeResolved.source !== 'none' ? `${y}-${m}-${d}` : '',
     daysRemaining,
     daysLeft: daysRemaining,
     elapsedDays: daysUsed,

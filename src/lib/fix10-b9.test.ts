@@ -31,7 +31,7 @@ check('DO page uses can() with the fallback ctx', /can\(currentUser, 'approval\.
 
 console.log('B10 — job P&L marks estimated cost, and the estimate can be cleared');
 const job: any = { id: 'J1', jobType: 'Export', totalCostINR: 50000, charges: [{ chargeName: 'Ocean Freight', category: 'Ocean Freight', amount: 100000, amountInINR: 100000, currency: 'INR', billedTo: 'shipper' }] };
-const pnl = computeJobPnl(job, [], []);
+const pnl = computeJobPnl(job, [], [], () => 0);
 check('no vendor bill → cost source is Estimate', pnl.costSourceSummary === 'Estimate');
 const page = read('src/pages/shipments/ShipmentDetailPage.tsx');
 check('header shows the Estimate label', /marginBasisNow === 'Estimate' \? 'Estimate' : 'Part estimate'/.test(page));

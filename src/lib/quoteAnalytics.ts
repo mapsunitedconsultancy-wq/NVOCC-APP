@@ -142,9 +142,15 @@ export function winRateLast30Days(quotes: SalesQuotation[], today: Date): { won:
  * Fix 9 E15: the USD rate for a quote's INR figures: the rate typed on the quote, else the company rate (from its own
  * invoices); null when neither exists, so the screen says "set FX rate" (no built-in 84.25).
  */
-export function quoteUsdRate(quoteFx: { USD?: number } | undefined, companyFx: { rate: number; source: string }, builtInDefault: number): number | null {
+/**
+ * Fix 10 A5 (kept): old quotes saved the old built-in USD figure when nobody typed a rate. That figure is recognised here
+ * ONLY to ignore it (it was never a rate the user chose); it is never used to convert anything.
+ */
+export const OLD_UNTYPED_QUOTE_USD = 84.25;
+
+export function quoteUsdRate(quoteFx: { USD?: number } | undefined, companyFx: { rate: number; source: string }, untypedMarker: number = OLD_UNTYPED_QUOTE_USD): number | null {
   const typed = Number(quoteFx?.USD);
-  if (typed > 1 && typed !== builtInDefault) return typed;
+  if (typed > 1 && typed !== untypedMarker) return typed;
   // A5/D1: the company Exchange Rates table (or the latest invoice) — never the built-in 84.25 default.
   if ((companyFx.source === 'table' || companyFx.source === 'invoice') && companyFx.rate > 1) return companyFx.rate;
   return null;

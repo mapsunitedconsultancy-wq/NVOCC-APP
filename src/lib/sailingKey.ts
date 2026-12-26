@@ -67,3 +67,33 @@ export function sameSailing(a: { vessel?: unknown; voyage?: unknown }, b: { vess
   const yb = normalizeVoyage(b.voyage);
   return !ya || !yb || ya === yb;
 }
+
+/**
+ * Is this job on this sailing? Its saved sailingId decides when it has one; otherwise the vessel + voyage key (a job
+ * with no voyage is never put on a sailing by guess here).
+ */
+export function jobOnSailing(job: Rec | null | undefined, sailing: Rec | null | undefined): boolean {
+  if (!job || !sailing) return false;
+  const sid = String(job.sailingId || '').trim();
+  if (sid) return sid === String(sailing.id || '');
+  const k = jobSailingKey(job);
+  return Boolean(k) && Boolean(normalizeVoyage(job.voyageNumber ?? job.voyageNo)) && k === sailingRecordKey(sailing);
+}
+
+/** The key of a "VESSEL / VOYAGE" text (an MBL's vesselVoyage), '' when it has no "/". */
+export function vesselVoyageTextKey(text: unknown): string {
+  const t = String(text ?? '');
+  const i = t.lastIndexOf('/');
+  if (i < 0) return '';
+  return sailingKey(t.slice(0, i), t.slice(i + 1));
+}
+
+/** Is an MBL ("VESSEL / VOYAGE" text) on the sailing with this key? Without a "/" both parts must appear in the text. */
+export function vesselVoyageTextOnKey(text: unknown, key: string): boolean {
+  if (!key) return false;
+  const k = vesselVoyageTextKey(text);
+  if (k) return k === key;
+  const flat = String(text ?? '').toUpperCase().replace(/[\s.\-_/]+/g, '');
+  const [v, voy] = key.split('|');
+  return Boolean(v) && Boolean(voy) && flat.includes(v) && flat.includes(voy);
+}

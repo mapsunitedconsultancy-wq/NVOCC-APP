@@ -11,6 +11,8 @@
  * Statuses keep their existing names. The derived status only ever moves a job FORWARD of what is stored.
  */
 import { findJobSailing as findJobSailingShared } from './sailingKey';
+import { STATUS_RANK } from './jobStatusRank';
+import { readImportStoredStatus } from './importJobStatus';
 import { parseManifestDate, formatDocDate } from './manifestDocs';
 import { resolveJobRoute } from './importRoute';
 import { deriveBoxStage } from './containerStageSync';
@@ -62,15 +64,17 @@ export interface JobTrackingView {
   headline: string;
   sailed: boolean;
   arrived: boolean;
+  /** Fix 11 C6: the real arrival date shown (DD-MMM-YYYY), '' when none is known (never the ETA). */
+  arrivalDate: string;
 }
 
 const up = (v: unknown) => String(v ?? '').trim().toUpperCase();
 const has = (v: unknown) => Boolean(String(v ?? '').trim());
 
-export const STATUS_RANK: Record<string, number> = {
-  draft: 0, booked: 1, pickup_scheduled: 2, at_cfs: 3, customs_cleared: 4, at_port: 5, loaded: 6,
-  on_vessel: 7, sailed: 8, transhipment: 9, discharged: 10, destination_cfs: 11, delivered: 12,
-};
+// Fix 11 C1: the status order lives in one module (jobStatusRank.ts); re-exported here for older imports
+export { STATUS_RANK };
+
+const IMPORT_LABEL: Record<string, string> = { booked: 'Booked', sailed: 'Sailed', transhipment: 'Transhipment', discharged: 'Arrived', destination_cfs: 'DO issued', delivered: 'Delivered' };
 
 const STATUS_LABEL: Record<string, string> = {
   booked: 'Booked', at_cfs: 'At CFS', customs_cleared: 'Customs LEO', sailed: 'Sailed',
@@ -158,15 +162,28 @@ export function realArrivalDate(job: Rec | undefined, boxes: Rec[] = [], opts: {
   });
   const eventDay = ev ? dayOnly(parseManifestDate(String(ev.timestamp ?? ''))) : null;
   const sailingDay = dayOnly(parseManifestDate(String(opts.sailing?.ata || opts.sailing?.actualArrival || '')));
-  const ordered = opts.boxFirst ? [boxDate, jobDate, eventDay, sailingDay] : [jobDate, boxDate, eventDay, sailingDay];
+  // Fix 11 C6: typed arrival > sailing ATA > box ARRIVED / DISCHARGED stage > a recorded arrival event. Never the ETA.
+  const ordered = opts.boxFirst ? [boxDate, jobDate, sailingDay, eventDay] : [jobDate, sailingDay, boxDate, eventDay];
   return ordered.find(Boolean) || null;
+}
+
+/**
+ * Fix 11 C6: the real arrival of a job, worked out from the job's own boxes (this job's records only, C10) and its
+ * sailing. Every screen that needs "has it arrived, and when" calls this.
+ */
+export function jobArrivalDate(job: Rec | undefined, ctx: { managedContainers?: Rec[]; sailings?: Rec[] } = {}): Date | null {
+  if (!job) return null;
+  const boxes = (ctx.managedContainers || []).filter(c => c && !c.deletedAt && String(c.shipmentId || '') === String(job.id || ''));
+  return realArrivalDate(job, boxes, { sailing: findJobSailing(job as any, ctx.sailings || []) || undefined, boxFirst: (job.containers || []).length > 1 });
 }
 
 export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrackingView {
   const today = ctx.today || new Date();
   const todayMs = startOfDay(today);
   const isImport = up(job.jobType) === 'IMPORT' || up(job.direction) === 'IMPORT';
-  const stored = String(job.status || 'booked');
+  // Fix 11 C2: an import saved in the older meanings (at_port = IGM filed, at_cfs = BoE, loaded = DO issued) is read in
+  // the new one; the stored value is never rewritten
+  const stored = isImport ? readImportStoredStatus(job, ctx.deliveryOrders || []) : String(job.status || 'booked');
   const storedRank = STATUS_RANK[stored] ?? 1;
 
   const jobBoxNos = new Set((job.containers || []).map((c: Rec) => up(c.containerNumber)).filter(Boolean));
@@ -188,10 +205,12 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const atdRaw = job.atd || job.actualDeparture || sailing?.atd || '';
   const atdDate = parseManifestDate(atdRaw);
 
-  const gateInDate = fmt(job.cfsGateInDate) || stageDate(myContainers, ['GATE-IN', 'STUFFING', 'AT CFS']);
-  const vgmDone = myVgms.some(v => ['Verified', 'Submitted to Line', 'Acknowledged'].includes(v.status));
-  const gateIn = has(job.cfsGateInDate) || ['at_cfs', 'customs_cleared', 'at_port', 'loaded'].includes(stored) ||
-    containerAtOrPast(myContainers, ['STUFFING', 'GATE-IN', 'LEO/LOADED']) || vgmDone;
+  // Fix 11 D2: the port gate-in date (written on the GATE-IN stage) first. Fix 11 C7: a VGM is not a gate-in (a
+  // "Verified" VGM said nothing about the box being at the gate), so it no longer ticks this milestone.
+  const gateInDate = fmt(job.portGateInDate) || fmt(job.cfsGateInDate) || stageDate(myContainers, ['GATE-IN', 'STUFFING', 'AT CFS']);
+  const gateIn = has(job.portGateInDate) || has(job.cfsGateInDate) || ['at_cfs', 'customs_cleared', 'at_port', 'loaded'].includes(stored) ||
+    containerAtOrPast(myContainers, ['STUFFING', 'GATE-IN', 'LEO/LOADED']);
+  void myVgms;
 
   const leoDate = fmt(job.leoDate);
   const leo = !isImport && (has(job.leoDate) || stored === 'customs_cleared');
@@ -295,16 +314,22 @@ export function buildJobTracking(job: Rec, ctx: MilestoneContext = {}): JobTrack
   const creditHold = up(job.statusLabel) === 'CREDIT HOLD' && (status === 'booked');
   // Fix 9 D3: a gated-out import says "Gated out" until it is delivered (never moves a job backwards)
   const showGatedOut = gatedOut && !delivered && !['cancelled', 'delayed', 'draft'].includes(stored) && storedRank <= STATUS_RANK.destination_cfs;
+  // Fix 11 C2: an import shows the import flow wording (Arrived, DO issued); a stored label of an older meaning
+  // ("IGM filed", "BoE") is not shown as the status. Fix 11 E4: a delivered DO with a box not yet returned says so.
+  const importLabel = isImport ? IMPORT_LABEL[status] : undefined;
+  const deliveredEmptyPending = isImport && status === 'destination_cfs' && myDos.some(d => d.status === 'Delivered');
   const statusLabel = showGatedOut
     ? 'Gated out'
+    : deliveredEmptyPending
+    ? 'Delivered – empty pending'
     : keepStored
-    ? (job.statusLabel || STATUS_LABEL[stored] || stored.replace(/_/g, ' '))
-    : creditHold ? 'Credit Hold' : STATUS_LABEL[derived];
+    ? (importLabel || job.statusLabel || STATUS_LABEL[stored] || stored.replace(/_/g, ' '))
+    : creditHold ? 'Credit Hold' : (importLabel || STATUS_LABEL[derived]);
 
   const inTransit = sailed && !arrived && !delivered && stored !== 'cancelled';
   const headline = delivered ? 'Delivered' : showGatedOut ? 'Gated out' : doIssued ? 'DO issued' : arrived ? 'Arrived' : inTransit ? 'In transit' : leo ? 'Customs cleared' : gateIn ? 'At origin CFS' : 'Booked';
 
-  return { milestones, status, statusLabel, inTransit, headline, sailed, arrived };
+  return { milestones, status, statusLabel, inTransit, headline, sailed, arrived, arrivalDate: arrived ? arrivedDate : '' };
 }
 
 /** Fix 9 D3: the extra wording a status pill shows beside its colour ("Gated out"), else undefined (the pill's own label). */

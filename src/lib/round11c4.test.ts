@@ -463,11 +463,11 @@ test('C5: issuing a DO and marking it delivered moves the import job', () => {
   const toIssued = ijs.reconcileImportJobStatus(importJob, [doIssued]);
   assert.ok(toIssued);
   assert.equal(toIssued!.status, 'destination_cfs');
-  assert.equal(toIssued!.statusLabel, 'DO Issued');
+  assert.equal(toIssued!.statusLabel, 'DO issued'); // Fix 11 C2 label
   const afterIssue = { ...importJob, ...toIssued };
   assert.equal(ijs.reconcileImportJobStatus(afterIssue, [doIssued]), null, 'nothing more to change');
-  const toDelivered = ijs.reconcileImportJobStatus(afterIssue, [{ ...doIssued, status: 'Delivered' }]);
-  assert.equal(toDelivered!.status, 'delivered');
+  // Fix 11 E4: a DO marked Delivered does not close the job; it is delivered only when every box is EMPTY RETURNED
+  assert.equal(ijs.reconcileImportJobStatus(afterIssue, [{ ...doIssued, status: 'Delivered' }]), null);
   assert.equal(ijs.reconcileImportJobStatus({ ...afterIssue, status: 'delivered' }, [doIssued]), null, 'a job never moves backwards');
   assert.equal(ijs.reconcileImportJobStatus({ ...importJob, jobType: 'Export', direction: 'export' }, [doIssued]), null);
   assert.equal(ijs.reconcileImportJobStatus(importJob, [{ ...doIssued, blNumber: 'OTHER' }]), null, 'another job DO is not used');
@@ -749,7 +749,8 @@ test('H1: a booking saves without a container number; it is needed only at gate-
   assert.doesNotMatch(cs, /Missing Container Number/);
   assert.match(cs, /data-container-optional/);
   const ctx = read('../context/AppContext.tsx');
-  assert.match(ctx, /containerNeededMessage\('gate-in'/);
+  // Fix 11 C3 / D4: the gate-in check lives in the one status mover (applyJobStatus), with the same message
+  assert.match(read('./jobStatusMove.ts'), /containerNeededMessage\('gate-in'/);
   assert.match(ctx, /containerNeededMessage\('VGM'\)/);
   assert.match(ctx, /containerNeededMessage\('HBL issue'/);
   // a draft HBL may have blank numbers; the final issue may not
@@ -850,8 +851,8 @@ test('H8: issuing an HBL uses the app\'s own dialog and warns (never blocks) on 
   assert.ok(hic.hblIssueBlocks({ ...hbl, shipperName: '' })[0].includes('shipper'));
   assert.ok(hic.hblIssueBlocks({ ...hbl, containers: [{ containerNumber: '' }] }).some(m => /container/i.test(m)));
   const w = hic.hblIssueWarnings(hbl, [], [{ id: 'J1' }], []);
-  assert.deepEqual(w, ['No MBL is linked to this HBL yet.', 'No VGM is filed yet for MSKU2345619.']);
-  assert.deepEqual(hic.hblIssueWarnings(hbl, [{ mblNumber: 'M1', linkedHbls: ['MTMUNJEA260001'] }], [], [{ containerNumber: 'msku2345619' }]), []);
+  assert.deepEqual(w, ['No MBL is linked to this HBL yet.', 'No accepted VGM yet for MSKU2345619.']);
+  assert.deepEqual(hic.hblIssueWarnings(hbl, [{ mblNumber: 'M1', linkedHbls: ['MTMUNJEA260001'] }], [], [{ shipmentId: 'J1', containerNumber: 'msku2345619', status: 'Acknowledged' }]), []); // Fix 11 C7: an accepted VGM of this job and box
   const page = read('../pages/hbl/HblPage.tsx');
   assert.doesNotMatch(page, /window\.confirm/);
   assert.match(page, /<ConfirmDialog/);

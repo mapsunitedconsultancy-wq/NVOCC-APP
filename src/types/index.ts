@@ -378,6 +378,10 @@ export interface Shipment {
   eta: string;
   actualDeparture?: string;
   actualArrival?: string;
+  /** Fix 11 D2: the date the boxes gated in at the port (ISO), written on the GATE-IN stage */
+  portGateInDate?: string;
+  /** Fix 11 D4: set when the app could not move the job by itself (e.g. "Sailed without LEO/VGM"); shown in My tasks and the job header */
+  statusFlag?: string;
   transitDays: number;
   roe?: number;
   roeDate?: string;
@@ -742,7 +746,7 @@ export interface Invoice {
 
   amountPaid: number;
   balanceDue: number;
-  status: 'Draft' | 'Issued' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Cancelled';
+  status: 'Draft' | 'Issued' | 'Partially Paid' | 'Paid' | 'Overdue' | 'Cancelled' | 'Credited' | 'Partly credited';
   cancellationReason?: string;
   cancelledAt?: string;
   creditNoteForInvoiceId?: string;
@@ -750,6 +754,9 @@ export interface Invoice {
   ddContainerNumber?: string;
   ddFrom?: string;
   ddTo?: string;
+  /** Fix 11 E7: which D&D clock this invoice bills, and the last day billed of each clock (optional; old invoices count for every clock) */
+  ddClockKind?: 'demurrage' | 'detention' | 'combined';
+  ddClockTo?: Partial<Record<'demurrage' | 'detention' | 'combined', string>>;
   receiptDate?: string;
   receiptUtr?: string;
   receiptBank?: string;
@@ -1174,6 +1181,10 @@ export interface ArrivalNoticeRecord {
   hsCodes: string[];
   cfsName: string;
   grantedFreeDays: number;
+  /** Fix 11 E3: true only when the person typed the free days on the notice (then they win); otherwise they follow the booking / container / company rate */
+  freeDaysTyped?: boolean;
+  /** Fix 11 E3: display only: the expiry shown is the one saved on an old notice (no arrival known yet) */
+  freeDaysExpiryAsPrinted?: boolean;
   freeDaysExpiryDate: string;
   containers: {
     containerNumber: string;

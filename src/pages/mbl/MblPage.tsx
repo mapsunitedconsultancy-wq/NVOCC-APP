@@ -1,3 +1,4 @@
+import { can } from '../../utils/rbac';
 import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { MBL } from '../../types';
@@ -1094,7 +1095,7 @@ export const MblPage: React.FC = () => {
         title={overrideAsk ? `MBL ${overrideAsk.mbl.mblNumber} has ${overrideAsk.issues.length} reconciliation issue(s)` : ''}
         issues={overrideAsk?.issues || []}
         actionLabel="Mark Originals Received"
-        role={currentUser?.role}
+        allowed={can(currentUser, 'mbl.override')}
         onCancel={() => setOverrideAsk(null)}
         onConfirm={reason => {
           if (overrideAsk) updateMBL(overrideAsk.mbl.id, { status: 'Originals Received', directorOverrideReason: reason } as any);

@@ -74,7 +74,9 @@ test('Bug 8: arrival notice status comes from the notice record', () => {
 });
 
 test('Bug 9: booked quotes have no +Book', () => {
-  assert.equal(quoteHasBooking({ quoteNumber: 'Q-1', bookingCreatedId: 'MAPS-1' }, []), true);
+  // Fix 11 D1: a booking id counts only while that job exists and is live
+  assert.equal(quoteHasBooking({ quoteNumber: 'Q-1', bookingCreatedId: 'MAPS-1' }, [{ id: 'MAPS-1', status: 'booked' }]), true);
+  assert.equal(quoteHasBooking({ quoteNumber: 'Q-1', bookingCreatedId: 'MAPS-1' }, []), false);
   assert.equal(quoteHasBooking({ quoteNumber: 'Q-2' }, [{ referenceNo: 'q-2', status: 'booked' }]), true);
   assert.equal(quoteHasBooking({ quoteNumber: 'Q-2' }, [{ referenceNo: 'Q-2', status: 'cancelled' }]), false);
   assert.equal(quoteHasBooking({ quoteNumber: 'Q-3' }, []), false);

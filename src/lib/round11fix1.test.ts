@@ -179,7 +179,7 @@ test('A4: the portfolio pulse has no rupee amount or revenue for Operations; Fin
   assert.match(ops.text, /12 active shipments/);
   const fin = dash.buildPortfolioPulse({ ...input, canViewFinance: true });
   assert.match(fin.text, /₹12\.4L/);
-  assert.match(fin.impact, /₹48\.2L Revenue/);
+  assert.match(fin.impact, /₹48\.2L revenue this month/); // Fix 11 C8: the figure is this month's invoiced revenue
 });
 
 test('A4: revenue, receivables, payables, margins and top shippers are gated behind finance access', () => {

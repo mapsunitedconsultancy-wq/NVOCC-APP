@@ -17,6 +17,7 @@ import { findLegacyZeroGstInvoices } from '../../utils/invoiceUtils';
 import { DEMO_TENANT_KEY, resolveTenantKey } from '../../lib/tenantWorkspace';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { isInvoiceOverdue, isOpenReceivable, summarizeReceivables } from '../../lib/invoiceOverdue';
+import { isBillableInvoice } from '../../lib/moneyFacts';
 import { cancelBlockReason, canCancelInvoiceRole } from '../../lib/invoiceRules';
 import { splitCollected } from '../../lib/invoicePrintView';
 import { classifyGstr1Invoice, defaultPaymentMode, resolveInvoiceBillTo } from '../../lib/gstCompliance';
@@ -111,7 +112,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   const getInvAging = (inv: Invoice) =>
     calculateInvoiceAging(
       inv.dueDate,
-      inv.status === 'Paid' || inv.status === 'Cancelled' || inv.invoiceType === 'Credit Note'
+      !isOpenReceivable(inv)
     );
 
   const filteredInvoices = invoices.filter(inv => {
@@ -132,17 +133,17 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
   // Aging summary (INV1, INV2): exclude Cancelled & Credit Notes from collections and compute dynamic aging buckets
   // D5: an invoice fully covered by a credit note is out of collections and outstanding
-  const activeNonCnInvoices = invoices.filter(
-    inv => inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && !isFullyCredited(inv, invoices)
-  );
-  const totalReceivables = activeNonCnInvoices.reduce((sum, inv) => sum + Math.max(0, inv.balanceDue || 0), 0);
+  // Fix 11 C8: real bills only (isBillableInvoice: no Draft, Proforma, Cancelled or credit note), the same open rule as the
+  // Dashboard, the portal, the KPI report and the party outstanding (summarizeReceivables).
+  const activeNonCnInvoices = invoices.filter(inv => isBillableInvoice(inv as any) && !isFullyCredited(inv, invoices));
+  const receivables = summarizeReceivables(invoices);
+  const totalReceivables = receivables.openTotal;
   // Real count behind the "Total Open Receivables" card: the company's own unpaid invoices
-  const unpaidInvoices = activeNonCnInvoices.filter(inv => (inv.balanceDue || 0) > 0);
+  const unpaidInvoices = receivables.openInvoices;
   const unpaidCustomerCount = new Set(unpaidInvoices.map(inv => inv.billToPartyName)).size;
   // A5: collections never exceed an invoice's total; any extra is shown apart as "Advance / excess received"
   const totalCollected = activeNonCnInvoices.reduce((sum, inv) => sum + splitCollected(inv).collected, 0);
   const totalExcessReceived = activeNonCnInvoices.reduce((sum, inv) => sum + splitCollected(inv).excess, 0);
-  const receivables = summarizeReceivables(invoices);
   const overdueInvoices = receivables.overdueInvoices;
   const totalOverdueAmount = receivables.overdueTotal;
   const overdueAccountCount = receivables.overdueAccountCount;
@@ -329,7 +330,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   Open Shipment ({exactInvoiceMatch.shipmentId})
                 </button>
               )}
-              {exactInvoiceMatch.status !== 'Paid' && exactInvoiceMatch.status !== 'Cancelled' && exactInvoiceMatch.invoiceType !== 'Credit Note' && !isFullyCredited(exactInvoiceMatch, invoices) && (
+              {isOpenReceivable(exactInvoiceMatch) && !isFullyCredited(exactInvoiceMatch, invoices) && (
                 <>
                   <button
                     onClick={() => handleSendReminder(exactInvoiceMatch)}
@@ -825,7 +826,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
               </thead>
               <tbody className="divide-y divide-[#1C2D4A] font-mono">
                 {filteredInvoices
-                  .filter(inv => (inv.balanceDue || 0) > 0 && inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && !isFullyCredited(inv, invoices))
+                  .filter(inv => isOpenReceivable(inv) && !isFullyCredited(inv, invoices))
                   .sort((a, b) => (b.balanceDue || 0) - (a.balanceDue || 0))
                   .map(inv => {
                     const invAging = getInvAging(inv);
@@ -963,7 +964,7 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                       >
                         <Eye className="w-3.5 h-3.5" />
                       </button>
-                      {inv.status !== 'Paid' && inv.status !== 'Cancelled' && inv.invoiceType !== 'Credit Note' && !isFullyCredited(inv, invoices) && (
+                      {isOpenReceivable(inv) && !isFullyCredited(inv, invoices) && (
                         <>
                           <button
                             onClick={() => handleSendReminder(inv)}

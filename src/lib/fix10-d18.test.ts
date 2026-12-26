@@ -34,7 +34,7 @@ ok('export → shipper', jobCustomer(jobs[0]) === 'Tapi Chem');
 ok('import → consignee', jobCustomer(jobs[1]) === 'Navlakhi Foods');
 
 console.log('D18 — group by month');
-const byMonth = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'month', tenantRoe: 90 });
+const byMonth = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'month', rateFor: () => 90 });
 const jan = byMonth.find(r => r.label === 'Jan 2026')!;
 ok('Jan has 2 jobs', jan.jobs === 2);
 ok('Jan TEU = 3 (40HC + 20GP)', jan.teu === 3);
@@ -47,15 +47,15 @@ ok('Jan quote win rate = 50% (1/2)', jan.quoteWinRate === 50);
 ok('months sorted ascending', byMonth[0].label === 'Jan 2026' && byMonth[1].label === 'Feb 2026');
 
 console.log('D18 — group by salesperson');
-const bySales = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'salesperson', tenantRoe: 90 });
+const bySales = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'salesperson', rateFor: () => 90 });
 const riya = bySales.find(r => r.label === 'Riya')!;
 ok('Riya has 2 jobs', riya.jobs === 2);
 ok('salesperson has no quote win rate (quotes carry no salesperson)', riya.quoteWinRate === null);
 
 console.log('D18 — group by customer + date filter');
-const byCust = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'customer', tenantRoe: 90 });
+const byCust = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'customer', rateFor: () => 90 });
 ok('Tapi Chem row exists', byCust.some(r => r.label === 'Tapi Chem'));
-const febOnly = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'month', from: '2026-02-01', to: '2026-02-28', tenantRoe: 90 });
+const febOnly = computeKpiRows(jobs, invoices, quotes, [], { groupBy: 'month', from: '2026-02-01', to: '2026-02-28', rateFor: () => 90 });
 ok('date filter keeps only Feb', febOnly.length === 1 && febOnly[0].label === 'Feb 2026');
 
 console.log('D18 — csv');

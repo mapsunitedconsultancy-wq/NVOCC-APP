@@ -87,7 +87,7 @@ const RAW_CONTAINER_TYPES: ContainerCapacitySpec[] = [
   { code: "20'GP", label: "20' General Purpose", tareKg: 2300, maxPayloadKg: 28180, maxGrossKg: 30480, maxCbm: 33.2, teu: 1 },
   { code: "40'GP", label: "40' General Purpose", tareKg: 3750, maxPayloadKg: 26730, maxGrossKg: 30480, maxCbm: 67.7, teu: 2 },
   { code: "40'HC", label: "40' High Cube", tareKg: 3950, maxPayloadKg: 28600, maxGrossKg: 32550, maxCbm: 76.3, teu: 2 },
-  { code: "45'HC", label: "45' High Cube", tareKg: 4800, maxPayloadKg: 27700, maxGrossKg: 32500, maxCbm: 86.0, teu: 2.25 },
+  { code: "45'HC", label: "45' High Cube", tareKg: 4800, maxPayloadKg: 27700, maxGrossKg: 32500, maxCbm: 86.0, teu: 2 }, // Fix 11 C5: 45' = 2 TEU
   { code: "20'RF", label: "20' Reefer", tareKg: 3080, maxPayloadKg: 27400, maxGrossKg: 30480, maxCbm: 28.4, teu: 1 },
   { code: "40'RF", label: "40' Reefer High Cube", tareKg: 4800, maxPayloadKg: 29200, maxGrossKg: 34000, maxCbm: 67.5, teu: 2 },
   { code: "20'OT", label: "20' Open Top", tareKg: 2360, maxPayloadKg: 28120, maxGrossKg: 30480, maxCbm: 32.5, teu: 1 },

@@ -1,3 +1,4 @@
+import { jobTeu, jobTeuInfo, teuUnknownNote } from '../../utils/equipmentMaster';
 import { portalCustomerName, portalViewAsParties, recordMatchesParty, recordMatchesPartyId, samePartyName, portalCargoText } from '../../lib/portalIdentity';
 import { statusPillLabel } from '../../lib/trackingMilestones';
 import React, { useState } from 'react';
@@ -11,7 +12,7 @@ import { UpiQr } from '../../components/common/UpiQr';
 import { StatusPill } from '../../components/common/StatusPill';
 import { formatEtaDisplay } from '../../lib/time';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
-import { formatINR } from '../../utils/formatters';
+import { formatINR, formatINRFull } from '../../utils/formatters';
 import { formatSystemTimestamp, formatDateStandard } from '../../utils/systemClock';
 import { DocumentItem, Invoice } from '../../types';
 import { Modal } from '../../components/common/Modal';
@@ -82,7 +83,7 @@ export const CustomerPortalPage: React.FC = () => {
   const deliveredFy = deliveredThisFy(customerShipments.map(s => portalTrackingOf(s)), getNow());
   const deliveredCount = deliveredFy.count;
   // CP2: no cancelled invoices or drafts; a credit note is "Credit Note" with a negative amount, never PAID
-  const portalRows = portalInvoiceRows(customerInvoices, undefined, n => formatINR(n));
+  const portalRows = portalInvoiceRows(customerInvoices, undefined, n => formatINRFull(n));
   const openBalanceTotal = portalRows.reduce((sum, r) => sum + r.balance, 0);
 
   // L29: Portal Document Upload & UPI Pay Modal state
@@ -93,7 +94,8 @@ export const CustomerPortalPage: React.FC = () => {
   const [showSiForm, setShowSiForm] = useState(false);
   const [siText, setSiText] = useState('');
   const [siContact, setSiContact] = useState('');
-  const customerTeu = customerShipments.reduce((sum, s) => sum + (s.containers || []).reduce((a, c) => a + ((c.equipmentType || '').includes('40') ? 2 : 1), 0), 0);
+  const customerTeu = customerShipments.reduce((sum, s) => sum + jobTeu(s as any), 0); // Fix 11 C5
+  const customerTeuUnknown = customerShipments.reduce((sum, s) => sum + jobTeuInfo(s as any).unknownBoxes, 0);
   const [upiPayInvoice, setUpiPayInvoice] = useState<Invoice | null>(null);
 
   const primaryBank = getPrimaryBankAccount(firmDetails);
@@ -277,6 +279,7 @@ export const CustomerPortalPage: React.FC = () => {
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Total TEU</span>
           <p className="text-2xl font-bold font-mono text-[#E88B2A] mt-1">{customerTeu} TEU</p>
           <p className="text-[10px] text-zinc-400 mt-0.5">All your jobs with us</p>
+          {customerTeuUnknown > 0 && <p className="text-[10px] text-amber-400 mt-0.5">{teuUnknownNote(customerTeuUnknown)}</p>}
         </div>
         <div className="p-3.5 rounded-xl bg-[#0F1D33] border border-[#26395A]">
           <span className="text-[10px] font-bold text-[#A8A299] uppercase">Open Invoices</span>
@@ -362,7 +365,7 @@ export const CustomerPortalPage: React.FC = () => {
                   <div>
                     <span className="font-sans text-[#6E6A64]">ETA:</span>{' '}
                     {(() => {
-                      const etaInfo = formatEtaDisplay(s.eta, s.status, s.actualArrival);
+                      const etaInfo = formatEtaDisplay(s.eta, portalTrackingOf(s).status, portalTrackingOf(s).arrivalDate);
                       return (
                         <strong className={etaInfo.passed ? 'text-amber-400' : 'text-emerald-400'}>
                           {etaInfo.text}
@@ -553,17 +556,17 @@ export const CustomerPortalPage: React.FC = () => {
           <div className="space-y-4 text-xs text-center p-2">
             {/* B22: a real, scannable UPI QR (same component the PDFs use) — never a decorative icon. */}
             <div className="mx-auto w-40 rounded-xl bg-white text-slate-950 flex flex-col items-center justify-center border-2 border-[#E88B2A] shadow-lg p-2">
-              <UpiQr upiId={upiId} payeeName={firmDetails?.legalName || firmDetails?.tradeName || ''} amount={Math.round(upiPayInvoice.balanceDue)} note={upiPayInvoice.invoiceNumber} size={128} />
+              <UpiQr upiId={upiId} payeeName={firmDetails?.legalName || firmDetails?.tradeName || ''} amount={Math.round(Number(upiPayInvoice.balanceDue || 0) * 100) / 100} note={upiPayInvoice.invoiceNumber} size={128} />
               <span className="text-[9px] font-mono font-bold text-slate-700 mt-1">BHIM · GPay · PhonePe</span>
             </div>
             <div className="p-3 rounded-lg bg-[#16263F] border border-[#26395A] space-y-1 font-mono">
               <div className="text-[#A8A299] font-sans">Amount Payable</div>
-              <div className="text-2xl font-black text-emerald-400">{formatINR(Math.round(upiPayInvoice.balanceDue))}</div>
+              <div className="text-2xl font-black text-emerald-400">{formatINRFull(Number(upiPayInvoice.balanceDue || 0))}</div>
               <div className="text-[11px] text-[#E88B2A]">VPA: {upiId}</div>
             </div>
             <div className="flex justify-center gap-2">
               <a
-                href={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(firmDetails?.legalName || firmDetails?.tradeName || '')}&am=${Math.round(upiPayInvoice.balanceDue)}&cu=INR&tn=${encodeURIComponent(upiPayInvoice.invoiceNumber)}`}
+                href={`upi://pay?pa=${encodeURIComponent(upiId)}&pn=${encodeURIComponent(firmDetails?.legalName || firmDetails?.tradeName || '')}&am=${Number(upiPayInvoice.balanceDue || 0).toFixed(2)}&cu=INR&tn=${encodeURIComponent(upiPayInvoice.invoiceNumber)}`}
                 onClick={() => showToast('info', 'UPI App Intent Triggered', `Payment intent opened for ${upiPayInvoice.invoiceNumber}.`)}
                 className="px-4 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-600 text-slate-950 font-bold"
               >

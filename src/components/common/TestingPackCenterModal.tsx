@@ -29,7 +29,6 @@ import {
   generateEWayBill,
   sendAiSensyWhatsApp,
   trackContainerCarrier,
-  fetchDailyFxRates,
   callGeminiCoPilot
 } from '../../services/integrationsService';
 import {

@@ -11,7 +11,8 @@ import { buildRouteChargeDescription, resolveChargeGstRate, validateInvoiceGstOv
 import { INDIAN_STATES, formatPlaceOfSupply, extractStateCode, suggestTaxRegime, gstRegimeWarning } from '../../lib/gstCompliance';
 import { validateGSTIN } from '../../utils/validators';
 import { addDaysFormatted, formatDateStandard, getCurrentFinancialYear, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
-import { computeInvoiceVsPlannedRevenue, DEFAULT_SYSTEM_ROE, getEffectiveJobRoe } from '../../lib/jobPnl';
+import { computeInvoiceVsPlannedRevenue, getEffectiveJobRoe } from '../../lib/jobPnl';
+import { makeRateFor } from '../../lib/moneyFacts';
 import { companyRateOn, noRateMessage } from '../../lib/exchangeRates';
 import { isImportJob, isIndianCountry, isIndianParty, partyBillingProfile, defaultBillToPartyIds, taxIdLabel } from '../../lib/importBilling';
 import { creditPosition } from '../../lib/creditHold';
@@ -342,17 +343,26 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
 
     // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
-    const sellCharges = (found.charges || []).filter(c => !c.isCost && (c.sellRate ?? c.amount ?? 0) > 0);
+    const allSell = (found.charges || []).filter(c => !c.isCost && (c.sellRate ?? c.amount ?? 0) > 0);
+    // Fix 11 C8: a charge in a currency other than INR / USD is converted at the company rate for the invoice date (an
+    // invoice line is INR or USD); with no rate it is not pulled, and the user is told which rate to add
+    const chargeCcy = (c: any) => String(c.sellCurrency ?? c.currency ?? 'INR').toUpperCase();
+    const otherRate = (ccy: string) => companyRateOn(exchangeRates, ccy, getSystemDateISO(invoiceDate)) || 0;
+    const noRate = [...new Set(allSell.map(chargeCcy).filter(c => c !== 'INR' && c !== 'USD' && !(otherRate(c) > 0)))];
+    if (noRate.length > 0) showToast('warning', 'Rate not set', `${noRate.join(', ')} charges were not pulled: add the ${noRate.join(' / ')} rate in Settings > Exchange Rates.`);
+    const sellCharges = allSell.filter(c => !noRate.includes(chargeCcy(c)));
     if (sellCharges.length > 0) {
       const fx = getEffectiveJobRoe(found, Number(exchangeRate) || 0);
       const pulledLines: InvoiceLineItem[] = sellCharges.map((ch, idx) => {
         const resolved = resolveChargeGstRate(ch.chargeName || ch.chargeCode || '', chargeMaster, isExportJob);
-        const ccy: 'USD' | 'INR' = (ch.sellCurrency ?? ch.currency) === 'USD' ? 'USD' : 'INR';
+        const rawCcy = chargeCcy(ch);
+        const ccy: 'USD' | 'INR' = rawCcy === 'USD' ? 'USD' : 'INR';
+        const convRate = rawCcy !== 'INR' && rawCcy !== 'USD' ? otherRate(rawCcy) : 1;
         // Fix 9 C17: a line with a basis brings its own quantity and rate ("3 x 40' @ 1,200" -> qty 3, rate 1,200); old lines keep today's rule
         const fromCharge = invoiceLineFromCharge(ch, found.containerCount || found.containers?.length || 1);
         const chUnit = fromCharge.unit;
         const qty = fromCharge.quantity;
-        const unitRate = fromCharge.rate;
+        const unitRate = Math.round(fromCharge.rate * convRate * 100) / 100;
         // P1: the route is printed once (in the voyage strip), so the line carries only the charge name
         const builtDesc = (ch.chargeName || ch.chargeCode || 'Freight Charge').trim();
         return buildInitialLine({
@@ -360,7 +370,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
           // Fix 9 D11: the job charge's own SAC, else the Charge Master SAC, else blank ("SAC missing")
           hsnSacCode: resolveLineSac({ sacCode: (ch as any).sacCode, chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
           description: builtDesc,
-          subDescription: `Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}`.trim(),
+          subDescription: `Job ${found.id}${ccy === 'USD' ? ` (ROE ₹${fx})` : ''}${convRate !== 1 ? ` (${rawCcy} ${fromCharge.rate} @ ₹${convRate})` : ''}`.trim(),
           quantity: qty,
           unit: chUnit,
           rate: unitRate,
@@ -541,8 +551,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     return computeInvoiceVsPlannedRevenue(linkedJobForCap, invoices, {
       invoiceType,
       taxableINR: totals.taxableValueINR,
-    });
-  }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR]);
+    }, makeRateFor(invoices as any[], exchangeRates as any[]));
+  }, [linkedJobForCap, invoices, invoiceType, totals.taxableValueINR, exchangeRates]);
   const exceedsJobPlannedCap = Boolean(revenueCheck?.exceeds105Pct);
 
   const handleSaveInvoice = async (shouldPrint = true) => {
@@ -719,7 +729,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       status: 'Issued',
       paymentTerms: paymentTermsLabel.trim() || creditTermsText(creditDays),
       ...(overBillingReason.trim() ? { overBillingReason: overBillingReason.trim() } : {}),
-      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso } : {}),
+      ...(ddDraft ? { ddContainerNumber: ddDraft.containerNumber, ddFrom: ddDraft.fromIso, ddTo: ddDraft.toIso, ddClockTo: ddDraft.clockTo, ...(ddDraft.clockKind ? { ddClockKind: ddDraft.clockKind } : {}) } : {}),
     } as Invoice & { overBillingReason?: string };
 
     const saved = await addInvoice(newInvoice, { allocateNumber: useServerNumber });
