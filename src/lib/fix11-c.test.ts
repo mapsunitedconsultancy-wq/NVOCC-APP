@@ -154,7 +154,8 @@ const ackVgm = (jobId: string, box: string, extra: Record<string, any> = {}) => 
   const warn = hblIssueWarnings({ shipmentId: 'J1', containers: [{ containerNumber: 'TGHU7654321' }] }, [], [], vgms);
   ok('C7: a Draft VGM warns at HBL issue', warn.some(w => /not acknowledged/.test(w)), warn);
   ok('C7: the gate-in milestone no longer reads a VGM', !/vgmDone/.test(read('./trackingMilestones.ts')));
-  ok('C7: Container Control GATE-IN gate uses vgmAcceptedFor', /vgmAcceptedFor\(target\.shipmentId/.test(read('../context/AppContext.tsx')));
+  // Fix 11 D2: the gate moved into the one box-stage rule (boxStageGate), which every stage path calls
+  ok('C7: Container Control GATE-IN gate uses vgmAcceptedFor', /vgmAcceptedFor\(box\.shipmentId/.test(read('./boxStageGate.ts')) && /passBoxGate\(target, newStage/.test(read('../context/AppContext.tsx')));
 }
 
 // ─────────────────────────────────────────────── C8: money facts

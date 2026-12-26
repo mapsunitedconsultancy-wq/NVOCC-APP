@@ -193,7 +193,7 @@ export const PERMISSION_ACTIONS = [
   'data.import',
   // Fix 11 G1: move a job's status back (with a reason), edit VGM status, extend a DO, approve a vendor bill,
   // release a credit hold
-  'job.status.revert', 'job.status.override', 'mbl.override', 'vgm.edit', 'do.extend', 'vendorBill.approve', 'credit.release',
+  'job.status.revert', 'job.status.override', 'mbl.override', 'vgm.edit', 'do.extend', 'vendorBill.approve', 'credit.release', 'invoice.overbill',
 ] as const;
 export type PermissionAction = (typeof PERMISSION_ACTIONS)[number];
 
@@ -233,6 +233,7 @@ export const PERMISSION_ACTION_LABELS: Record<PermissionAction, string> = {
   'do.extend': "Extend a Delivery Order's validity",
   'vendorBill.approve': 'Approve or dispute a vendor bill',
   'credit.release': 'Release a credit hold',
+  'invoice.overbill': 'Issue an invoice over 105% of the planned revenue (Director)',
 };
 
 type FixedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';

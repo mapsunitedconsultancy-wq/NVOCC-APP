@@ -59,5 +59,21 @@ export function creditPosition(party: PartyLike, invoices: Invoice[] | undefined
   };
 }
 
-/** Who may release a credit hold: Super Admin or Finance. */
-export const canReleaseCreditHold = (role: string | undefined | null): boolean => role === 'super_admin' || role === 'finance';
+/** Fix 11 F5 / G2: who may release a credit hold comes from can(user, 'credit.release') (rbac); no role names here. */
+
+/**
+ * Fix 11 D13: is the job's bill-to on credit hold? ('' = no). Used for HBL issue / release and DO release.
+ * The job's own credit-hold mark, or its bill-to party over the credit limit (from the real open invoices).
+ */
+export function jobCreditProblem(
+  job: { creditCheckStatus?: string; jobType?: string; direction?: string; shipperId?: string; consigneeId?: string } | undefined | null,
+  billTo: PartyLike,
+  invoices: Invoice[] | undefined | null,
+  fmt: (n: number) => string = n => String(n),
+): string {
+  if (!job) return '';
+  if (job.creditCheckStatus === 'Credit Hold') return 'the job is on credit hold';
+  if (!billTo) return '';
+  const pos = creditPosition(billTo, invoices);
+  return pos.limitSet && pos.available < 0 ? `${billTo.name || 'the bill-to'} owes ${fmt(pos.outstanding)} against a credit limit of ${fmt(pos.limit)}` : '';
+}

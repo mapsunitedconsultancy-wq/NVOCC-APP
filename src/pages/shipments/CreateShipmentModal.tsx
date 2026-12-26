@@ -33,7 +33,7 @@ import { getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
-import { canViewFinancialMetrics } from '../../utils/rbac';
+import { canViewFinancialMetrics, can, permissionButtonProps } from '../../utils/rbac';
 import { UNSET_FX_RATES } from '../../utils/quotationHelpers';
 import { companyRateFor } from '../../lib/companyFx';
 import { noRateMessage } from '../../lib/exchangeRates';
@@ -1290,7 +1290,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                         type="button"
                         onClick={() => {
                           // The approver for a credit exception is Super Admin or Finance (Settings > Approval Chains)
-                          if (!['super_admin', 'finance'].includes(currentUser.role)) {
+                          // Fix 11 G2: from can(user, 'credit.release') (custom roles ticked for it too), never a role name
+                          if (!can(currentUser, 'credit.release')) {
                             showToast('error', 'Approval needed', 'Only a Super Admin or Finance user can grant a credit override. Ask one of them, or use 100% advance.');
                             addAuditLog('Blocked Credit Override', 'Shipments', activeShipper.id, `${currentUser.name} (${currentUser.role}) tried to override the credit hold for ${activeShipper.name}. Blocked.`);
                             return;
@@ -1300,7 +1301,8 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                           addAuditLog('Booking Credit Override', 'Shipments', activeShipper.id, `Credit override approved by ${currentUser.name} for ${activeShipper.name}`);
                           showToast('warning', 'Owner Credit Override Granted', `Authorized by ${currentUser.name} and logged to Audit Trail.`);
                         }}
-                        className={`px-2.5 py-1 rounded text-[11px] font-bold border ${creditResolution === 'OVERRIDE' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-[#0F1D33] text-amber-300 border-amber-700'}`}
+                        {...permissionButtonProps(currentUser, 'credit.release')}
+                        className={`px-2.5 py-1 rounded text-[11px] font-bold border disabled:opacity-50 disabled:cursor-not-allowed ${creditResolution === 'OVERRIDE' ? 'bg-amber-500 text-slate-950 border-amber-400' : 'bg-[#0F1D33] text-amber-300 border-amber-700'}`}
                       >
                         Grant Credit Override ({currentUser.name})
                       </button>
@@ -1546,7 +1548,7 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
 
               <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 pt-1">
                 <div>
-                  <label className="block text-[#A8A299] mb-1 font-medium">Total Gross Weight (KG)</label>
+                  <label className="block text-[#A8A299] mb-1 font-medium">Total cargo gross (kg)</label>
                   <input
                     type="number"
                     value={grossWeight}

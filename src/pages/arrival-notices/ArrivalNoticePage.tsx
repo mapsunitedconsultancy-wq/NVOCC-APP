@@ -167,9 +167,8 @@ export const ArrivalNoticePage: React.FC = () => {
 
         // Round 11c (C10): every value is the company's own (the import job, the Party Master, the IGM line);
         // what the records do not have stays blank. No fixed port, shipper, HS code, free days or charges.
-        const job = (shipments as any[]).find(
-          j => j.jobType === 'Import' && !j.deleted_at && ((c.hblNumber && j.hblNo === c.hblNumber) || (c.mblNumber && j.mblNo === c.mblNumber))
-        ) || null;
+        // Fix 11 D9: the HBL record's own job first (a job can have several HBLs), then the job's HBL / MBL number
+        const job = findNoticeJob({ hblNumber: c.hblNumber, mblNumber: c.mblNumber }, shipments as any[], hbls as any[]);
         const newNotice = buildArrivalNoticeFromIgmLine({
           igm: igm as any,
           line: c as any,
@@ -461,7 +460,7 @@ export const ArrivalNoticePage: React.FC = () => {
                           </span>
                         )}
                         {etaFlag === 'PASSED' && (() => {
-                          const linkedJob = shipments.find(s => s.hblNo === an.hblNumber || (an.mblNumber && s.mblNo === an.mblNumber));
+                          const linkedJob = findNoticeJob(an as any, shipments as any[], hbls as any[]) as any; // Fix 11 D9: the HBL record's own job first
                           const hasArrived = Boolean(linkedJob?.actualArrival || linkedJob?.status === 'discharged' || linkedJob?.status === 'destination_cfs' || linkedJob?.status === 'delivered');
                           return (
                             <span className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${hasArrived ? 'bg-emerald-950 text-emerald-300 border-emerald-700' : 'bg-amber-950 text-amber-300 border-amber-700'}`}>

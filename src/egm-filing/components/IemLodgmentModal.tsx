@@ -6,16 +6,24 @@ interface IemLodgmentModalProps {
   filing: EgmFiling;
   isOpen: boolean;
   onClose: () => void;
-  onSubmit: (iemNumber: string) => void;
+  /** Fix 11 D12: the live totals and why it is not ready (from egmFilingBlockers); filing past them needs a reason */
+  liveHblCount?: number;
+  liveContainerCount?: number;
+  blockers?: string[];
+  onSubmit: (iemNumber: string, overrideReason?: string) => void;
 }
 
 export const IemLodgmentModal: React.FC<IemLodgmentModalProps> = ({
   filing,
   isOpen,
   onClose,
-  onSubmit
+  onSubmit,
+  liveHblCount,
+  liveContainerCount,
+  blockers = [],
 }) => {
   const [iemInput, setIemInput] = useState('');
+  const [reason, setReason] = useState('');
   const [error, setError] = useState('');
 
   if (!isOpen) return null;
@@ -31,8 +39,12 @@ export const IemLodgmentModal: React.FC<IemLodgmentModalProps> = ({
       setError('IEM Acknowledgement number should be at least 5 alphanumeric characters.');
       return;
     }
+    if (blockers.length > 0 && reason.trim().length < 5) {
+      setError('This EGM is not complete. Fix the problems listed, or type a reason (at least 5 characters) to record it as filed anyway.');
+      return;
+    }
     setError('');
-    onSubmit(clean);
+    onSubmit(clean, blockers.length > 0 ? reason.trim() : undefined);
   };
 
   return (
@@ -44,7 +56,7 @@ export const IemLodgmentModal: React.FC<IemLodgmentModalProps> = ({
               <ShieldCheck className="w-4 h-4" />
             </span>
             <h3 className="font-bold text-sm text-[#F4EFE6] uppercase tracking-wider">
-              Mark EGM as Lodged to ICEGATE
+              Record EGM as filed on ICEGATE
             </h3>
           </div>
           <button
@@ -66,10 +78,18 @@ export const IemLodgmentModal: React.FC<IemLodgmentModalProps> = ({
           </div>
           <div className="flex justify-between">
             <span className="text-[#A8A299]">Manifest Items:</span>
-            <span className="text-[#E88B2A] font-bold">{filing.hblList.length} HBLs ({filing.containerCount} Containers)</span>
+            <span className="text-[#E88B2A] font-bold">{liveHblCount ?? filing.hblList.length} HBLs ({liveContainerCount ?? filing.containerCount} Containers)</span>
           </div>
         </div>
 
+        {blockers.length > 0 && (
+          <div className="p-3 rounded-xl border border-amber-700 bg-amber-950/50 text-xs text-amber-200 space-y-1.5" data-egm-file-blockers>
+            <p className="font-bold">Not ready to file:</p>
+            <ul className="list-disc pl-4 space-y-0.5">{blockers.map(b => <li key={b}>{b}</li>)}</ul>
+            <label className="block font-semibold pt-1">Reason to record it as filed anyway (saved in the Audit Log)</label>
+            <textarea value={reason} onChange={e => { setReason(e.target.value); if (error) setError(''); }} rows={2} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]" />
+          </div>
+        )}
         <form onSubmit={handleSubmit} className="space-y-4">
           <div>
             <label className="block text-xs font-semibold text-[#A8A299] mb-1.5">
@@ -93,7 +113,7 @@ export const IemLodgmentModal: React.FC<IemLodgmentModalProps> = ({
               </p>
             )}
             <p className="text-[11px] text-[#A8A299] mt-1.5">
-              Reference provided upon successful flat file transmission on the Indian Customs Electronic Gateway (ICEGATE 2.0).
+              Type the reference ICEGATE gave you after you uploaded the flat file yourself. This app does not send anything to ICEGATE.
             </p>
           </div>
 
@@ -110,7 +130,7 @@ export const IemLodgmentModal: React.FC<IemLodgmentModalProps> = ({
               className="flex items-center gap-1.5 px-4 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white transition-colors shadow-sm"
             >
               <CheckCircle2 className="w-3.5 h-3.5" />
-              <span>Confirm Lodgment</span>
+              <span>Record as filed</span>
             </button>
           </div>
         </form>

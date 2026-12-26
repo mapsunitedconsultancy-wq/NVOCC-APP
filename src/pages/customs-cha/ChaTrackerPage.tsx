@@ -270,7 +270,7 @@ export const ChaTrackerPage: React.FC = () => {
             </span>
           </div>
           <span className="text-2xl font-black text-purple-400 font-mono">
-            {chaJobs.filter(j => j.scheme !== 'None').length}
+            {chaJobs.filter(j => j.scheme && j.scheme !== 'None').length}
           </span>
           <span className="text-[11px] text-purple-300/80 block mt-1">RoDTEP / DBK linked</span>
         </div>
@@ -364,17 +364,17 @@ export const ChaTrackerPage: React.FC = () => {
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-1">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">Duty Status</span>
-              <p className="text-sm font-bold text-[#F4EFE6]">{activeDetailJob.dutyStatus}</p>
+              <p className="text-sm font-bold text-[#F4EFE6]">{activeDetailJob.dutyStatus || '—'}</p>
               <span className="text-[10px] text-[#A8A299] font-mono block">Paid: ₹{activeDetailJob.dutyPaidAmountINR}</span>
             </div>
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-1">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">Export Incentive Scheme</span>
-              <p className="text-sm font-bold text-purple-400">{activeDetailJob.scheme}</p>
+              <p className="text-sm font-bold text-purple-400">{activeDetailJob.scheme || '—'}</p>
               <span className="text-[10px] text-[#A8A299] font-mono block">Ref: {activeDetailJob.schemeReference || 'N/A'}</span>
             </div>
             <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-3.5 space-y-1">
               <span className="text-[10px] text-[#A8A299] uppercase font-bold">ICEGATE Status</span>
-              <p className="text-sm font-bold text-emerald-400">{activeDetailJob.icegateStatus}</p>
+              <p className="text-sm font-bold text-emerald-400">{activeDetailJob.icegateStatus || '—'}</p>
               <span className="text-[10px] text-[#A8A299] block">Checked: {activeDetailJob.lastCheckedIcegateAt || 'Recently'}</span>
             </div>
           </div>

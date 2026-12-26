@@ -33,6 +33,7 @@ export const ExportManifestPage: React.FC = () => {
     setActivePrintDoc,
     viewParam,
     requestDocNumber,
+    recordEgmFiled,
   } = useApp();
 
   const lineSource = { hbls, shipments, vgmDeclarations, chaJobs };
@@ -104,6 +105,20 @@ export const ExportManifestPage: React.FC = () => {
           return n.ok ? { ok: true as const, number: n.number } : { ok: false as const, error: n.error, offline: n.offline };
         }}
         onPrintEgm={handlePrintEgm}
+        onFiled={async (filing, overrideReason) => {
+          // Fix 11 D12 / B6: an EGM made offline has no number yet: it gets its number from the server now
+          let egmNumber = filing.egmNumber;
+          if (!egmNumber) {
+            const n = await requestDocNumber('EGM', new Date().toISOString().slice(0, 10));
+            if (n.ok) {
+              egmNumber = n.number;
+              setEgmFilings(prev => prev.map(f => (f.id === filing.id ? { ...f, egmNumber } : f)));
+            } else {
+              showToast('warning', 'EGM number not given', `${n.error} The jobs get the EGM number once it is issued.`);
+            }
+          }
+          recordEgmFiled({ ...filing, egmNumber }, overrideReason);
+        }}
       />
     </div>
   );

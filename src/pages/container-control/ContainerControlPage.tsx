@@ -72,6 +72,8 @@ import { CreateDdInvoiceButton, DdBoxesToBill, DdInvoicesList } from '../../comp
 import { ContainerDetailsEditor, EmptyStockPanel, useEmptyStock } from '../../components/container-control/EmptyStockPanel';
 import { ddBillingClocks, ddBillingText, ddBoxBilling, ddInvoiceList } from '../../lib/ddInvoice';
 import { PublicContainerTrackingView } from '../../components/container-control/PublicContainerTrackingView';
+import { boxStageGate } from '../../lib/boxStageGate';
+import { can } from '../../utils/rbac';
 
 export const ContainerControlPage: React.FC = () => {
   const {
@@ -96,7 +98,8 @@ export const ContainerControlPage: React.FC = () => {
     ddTariffs,
     firmDetails,
     invoices,
-    parties
+    parties,
+    dgShipments
   } = useApp();
 
   // Active top-level sub-module tab
@@ -2313,8 +2316,9 @@ export const ContainerControlPage: React.FC = () => {
                   {advanceStageOptions(
                     selectedContainerForLifecycle.direction === 'Import' ? 'Import' : 'Export',
                     selectedContainerForLifecycle.currentStage
-                  ).map(stg => (
-                    <option key={stg} value={stg}>{stg}</option>
+                  ).map((stg, i) => (
+                    // Fix 11 E5: the next stage; anything further is a skip and asks for a reason
+                    <option key={stg} value={stg}>{i === 0 ? stg : `Skip to ${stg} (reason needed)`}</option>
                   ))}
                 </select>
               </div>
@@ -2322,12 +2326,23 @@ export const ContainerControlPage: React.FC = () => {
 
             {vgmGateStagePending && (
               <div className="bg-rose-950/40 border border-rose-700/70 rounded-xl p-3 space-y-2 text-xs">
-                <p className="text-rose-200 font-bold">
-                  SOLAS Gate-In Blocked ({selectedContainerForLifecycle.containerNumber} has no Acknowledged VGM).
-                </p>
-                <p className="text-[11px] text-rose-100/80">
-                  File &amp; acknowledge SOLAS VGM in the VGM module first, OR provide a mandatory compliance override reason to log under audit:
-                </p>
+                {(() => {
+                  // Fix 11 D2 / D14 / E5: the same gate the save uses, so the reasons shown are the reasons it refused
+                  const gate = boxStageGate(selectedContainerForLifecycle as any, vgmGateStagePending, {
+                    job: shipments.find(j => j.id === selectedContainerForLifecycle.shipmentId) as any,
+                    vgms: vgmDeclarations as any[], deliveryOrders: deliveryOrders as any[], dgShipments: dgShipments as any[],
+                  });
+                  const blockedOverride = gate.overrideAction && !can(currentUser, gate.overrideAction);
+                  return (
+                    <>
+                      <p className="text-rose-200 font-bold">{selectedContainerForLifecycle.containerNumber} cannot move to {vgmGateStagePending} yet:</p>
+                      <ul className="list-disc pl-4 text-[11px] text-rose-100/90 space-y-0.5">{gate.problems.map(p => <li key={p.message}>{p.message}</li>)}</ul>
+                      <p className="text-[11px] text-rose-100/80">
+                        {blockedOverride ? 'Only Finance or a Super Admin can override the Delivery Order check.' : 'Fix these first, OR enter an override reason (saved in the audit log):'}
+                      </p>
+                    </>
+                  );
+                })()}
                 <div className="flex flex-col sm:flex-row gap-2">
                   <input
                     type="text"
@@ -2340,13 +2355,13 @@ export const ContainerControlPage: React.FC = () => {
                     type="button"
                     onClick={() => {
                       if (!vgmOverrideReason.trim()) {
-                        showToast('error', 'Override Reason Required', 'Enter a reason before forcing Gate-In without acknowledged VGM.');
+                        showToast('error', 'Override Reason Required', 'Enter a reason before moving the container without these checks.');
                         return;
                       }
                       const ok = updateContainerStage(
                         selectedContainerForLifecycle.id,
                         vgmGateStagePending as any,
-                        `[VGM OVERRIDE: ${vgmOverrideReason.trim()}]`,
+                        `[OVERRIDE: ${vgmOverrideReason.trim()}]`,
                         { stageDate: advanceDate || undefined, base: selectedContainerForLifecycle }
                       );
                       if (ok) {

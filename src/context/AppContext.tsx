@@ -71,6 +71,10 @@ import { computeInvoiceVsPlannedRevenue } from '../lib/jobPnl';
 import { blankContainerCount, containerNeededMessage, isBlankContainer } from '../lib/containerRequired';
 import { vgmNumberOf } from '../lib/vgmNumbering';
 import { openVgmFor, boxIsOnJob, vgmAcceptedFor, isVgmAcknowledged } from '../lib/vgmChecks';
+import { markChargesInvoiced, releaseChargesOf } from '../lib/jobChargeBilling';
+import { hblStatusMoveProblem, HBL_RELEASE_STATUSES } from '../lib/hblStatusFlow';
+import { voyageFieldsChanged, draftHblPatchFromJob, hblAmendmentNeeded } from '../lib/jobVoyageChange';
+import { boxStageGate, overrideReasonOf } from '../lib/boxStageGate';
 import { isSameLegSailing } from '../lib/importWizard';
 import { findActiveContainerConflicts, findDuplicateOpenHbl, findSealConflicts, firstInvalidContainerMessage, reconcileMblRecord, validateContainerLoadCapacity, validateContainerNo } from '../lib/iso6346';
 import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
@@ -88,7 +92,7 @@ import { evaluateIgmConsignmentMatch } from '../lib/siExtractor';
 import { isWipeAvailable, isWipeConfirmed } from '../lib/wipeConfirm';
 import { isReservedDemoPrefix, parseManifestDate, toIsoDay } from '../lib/manifestDocs';
 import { defaultBillToPartyIds } from '../lib/importBilling';
-import { creditPosition } from '../lib/creditHold';
+import { creditPosition, jobCreditProblem } from '../lib/creditHold';
 import { formatINRFull } from '../utils/formatters';
 import { nextTripStep, tripStepAuditText, tripStepOf } from '../lib/truckingTrips';
 import { resolveUsesOfProduct } from '../lib/usesOfProduct';
@@ -396,7 +400,7 @@ interface AppContextType {
 
   hbls: HBL[];
   addHBL: (hbl: HBL, opts?: { polCode?: string; fpodCode?: string; silent?: boolean }) => Promise<HBL | null>;
-  updateHBL: (id: string, updates: Partial<HBL>) => boolean;
+  updateHBL: (id: string, updates: Partial<HBL>, opts?: { creditOverrideReason?: string }) => boolean;
   amendHBL: (id: string, updates: Partial<HBL>, reason: string) => boolean;
   /** Fix 9 C15: a D&D invoice draft waiting to open in the Create Invoice form (not saved until the user saves it) */
   ddInvoiceDraft: DdInvoiceDraft | null;
@@ -502,7 +506,7 @@ interface AppContextType {
   // Container Control & D&D Engine (Module 16)
   managedContainers: ManagedContainer[];
   /** C4: save an EIR (Equipment Interchange Receipt) on a container: history note, audit line, success toast only after the save. */
-  recordContainerEir: (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string }) => boolean;
+  recordContainerEir: (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string; overrideReason?: string }) => boolean;
   updateContainerStage: (
     containerId: string,
     newStage: LifecycleStage,
@@ -574,6 +578,8 @@ interface AppContextType {
   chaJobs: ChaJob[];
   addChaJob: (job: ChaJob) => void;
   updateChaJob: (id: string, updates: Partial<ChaJob>) => boolean;
+  /** Fix 11 D5: Record LEO from the job: updates (or creates) the job's CHA record, the one source of SB / LEO */
+  recordJobLeo: (jobId: string, leo: { leoDate: string; shippingBillNumber: string; shippingBillDate?: string }) => boolean;
 
   truckingTrips: TruckingTrip[];
   /** Fix 9 (A9): the company's own branch offices (synced) */
@@ -608,7 +614,9 @@ interface AppContextType {
   density: 'dense' | 'comfortable';
   toggleDensity: () => void;
 
-  rollShipment: (shipmentId: string, reason: string, newVessel: string, newEtd: string, newEta: string) => void;
+  /** Fix 11 D12 */
+  recordEgmFiled: (filing: { id: string; egmNumber?: string; iemNumber?: string; vesselName: string; voyageNumber: string; hblList: string[] }, overrideReason?: string) => void;
+  rollShipment: (shipmentId: string, reason: string, target: { sailingId?: string; vesselName?: string; voyageNumber?: string; etd?: string; eta?: string }) => boolean;
 
   // Phase 2 Modules: SOLAS VGM, Vendor Payables, Configurable Document Numbering
   vgmDeclarations: VgmDeclaration[];
@@ -2349,10 +2357,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const etaDay = job ? parseManifestDate(job.eta) : null;
     const arrival = job ? arrivalCheck(realArrival ? toIsoDay(realArrival) : '', etaDay ? toIsoDay(etaDay) : '', getSystemDateISO()) : undefined;
     const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
-    const credit = billTo ? creditPosition(billTo as any, invoices) : null;
-    const creditProblem = job?.creditCheckStatus === 'Credit Hold'
-      ? 'the job is on credit hold'
-      : credit && credit.overLimit ? `${billTo?.name || 'the bill-to'} owes ${formatINRFull(credit.outstanding)} against a limit of ${formatINRFull(credit.limit)}` : '';
+    // Fix 11 D13: the one credit-hold rule (also used for HBL issue / release)
+    const creditProblem = jobCreditProblem(job as any, billTo as any, invoices, formatINRFull);
     const check = evaluateDoRelease({
       role: currentUser.role,
       doItem,
@@ -2499,7 +2505,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
 
   /** C4 & Item 2: an EIR is saved on the container (`eirLog`), and moves stage forward when applicable without duplicates. */
-  const recordContainerEir = (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string }): boolean => {
+  const recordContainerEir = (box: ManagedContainer, eir: { eirNumber: string; date: string; time?: string; direction: 'IN' | 'OUT'; condition?: string; overrideReason?: string }): boolean => {
     // Fix 11 C10: the box record of THIS job (by id, or job + number), never another job's record of that number
     const existing = managedContainers.find(c => isSameBoxRecord(c, box));
     const target = existing || box;
@@ -2513,6 +2519,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // A2: an old EIR may already be shown as a later stage than the saved one; the new EIR moves on from what the screen shows (never backwards)
     const fromStage = stageIndex(dir, box.currentStage) > stageIndex(dir, target.currentStage) ? box.currentStage : target.currentStage;
     const nextStage = eirNextStage(dir, fromStage, eir.direction);
+    // Fix 11 D2 / E5: an EIR that moves the box goes through the same gate as the stage button
+    if (nextStage && !passBoxGate(target, nextStage, String(eir.overrideReason || '').trim(), fromStage)) return false;
     const entry = { eirNumber: eir.eirNumber, date: when.iso, time: eir.time || undefined, direction: eir.direction, condition: eir.condition || undefined, recordedBy: currentUser.name };
     const note = `EIR ${eir.eirNumber} (${eir.direction === 'IN' ? 'in' : 'out'})${eir.condition ? `: ${eir.condition}` : ''}`;
     const saved: ManagedContainer = {
@@ -2607,11 +2615,29 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  /** Fix 11: true when the box may move to newStage (or a valid override was given); otherwise shows why and audits it. */
+  const passBoxGate = (target: ManagedContainer, newStage: string, reason: string, shownStage?: string, allowSkip = false): boolean => {
+    const job = target.shipmentId ? shipments.find(sh => sh.id === target.shipmentId) : undefined;
+    const gate = boxStageGate(target as any, newStage, { job: job as any, vgms: vgmDeclarations as any[], deliveryOrders: deliveryOrders as any[], dgShipments: dgShipments as any[], shownStage });
+    // a completed truck trip is itself the record of the stages in between (e.g. factory stuffing), so it may skip
+    if (allowSkip) gate.problems = gate.problems.filter(p => p.kind !== 'skip');
+    if (gate.problems.length === 0) return true;
+    const text = gate.problems.map(p => p.message).join(' ');
+    const allowed = !gate.overrideAction || can(currentUser, gate.overrideAction);
+    if (!reason || !allowed) {
+      addAuditLog('BLOCKED_STAGE', 'Container Control', target.containerNumber, `Blocked ${target.containerNumber} → ${newStage}: ${text}`);
+      showToast('error', 'Stage blocked', `${text} ${reason && !allowed ? 'Only Finance or a Super Admin can override the Delivery Order check.' : 'Enter an override reason to go ahead.'}`);
+      return false;
+    }
+    addAuditLog('STAGE_OVERRIDE', 'Container Control', target.containerNumber, `${currentUser.name} (${currentUser.role}) moved ${target.containerNumber} to ${newStage} with an override. Checks not met: ${text} Reason: ${reason}`);
+    return true;
+  };
+
   const updateContainerStage = (
     containerId: string,
     newStage: LifecycleStage,
     notes?: string,
-    opts?: { stageDate?: string; base?: ManagedContainer; patch?: Partial<ManagedContainer>; eirNote?: string }
+    opts?: { stageDate?: string; base?: ManagedContainer; patch?: Partial<ManagedContainer>; eirNote?: string; allowSkip?: boolean }
   ): boolean => {
     // Fix 11 C10: by id, else the box record of the row's own job (never by the number alone)
     const existing = managedContainers.find(c => c.id === containerId) || (opts?.base ? managedContainers.find(c => isSameBoxRecord(c, opts.base!)) : undefined);
@@ -2620,35 +2646,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Stage Not Saved', `Container ${containerId} was not found in this company's containers, so nothing was changed.`);
       return false;
     }
-    if (target.direction !== 'Import' && (newStage === 'GATE-IN' || newStage === 'LEO/LOADED')) {
-      const hasOverride = /\[VGM OVERRIDE:\s*\S+/i.test(notes || '');
-      // Fix 11 C7: the one rule: the newest live VGM of THIS job and THIS box, acknowledged or terminal-accepted
-      const hasAckVgm = target.shipmentId
-        ? Boolean(vgmAcceptedFor(target.shipmentId, target.containerNumber, vgmDeclarations as any[]))
-        : vgmDeclarations.some(v => !v.shipmentId && String(v.containerNumber || '').trim().toUpperCase() === target.containerNumber.trim().toUpperCase() && isVgmAcknowledged(v as any));
-      if (!hasAckVgm && !hasOverride) {
-        addAuditLog(
-          'BLOCKED_GATE_IN_NO_VGM',
-          'Container Control',
-          target.containerNumber,
-          `Blocked progression to ${newStage} — missing Acknowledged SOLAS VGM declaration (VGM1)`
-        );
-        showToast(
-          'error',
-          'SOLAS VGM Gate-In Block',
-          `Container ${target.containerNumber} has no Acknowledged SOLAS VGM. File & acknowledge VGM first or enter an explicit override reason.`
-        );
-        return false;
-      }
-      if (!hasAckVgm && hasOverride) {
-        addAuditLog(
-          'GATE_IN_VGM_OVERRIDE',
-          'Container Control',
-          target.containerNumber,
-          `Progressed to ${newStage} with compliance override by ${currentUser.name}: ${notes}`
-        );
-      }
-    }
+    // Fix 11 D2 / D14 / E5: the one box-stage rule (VGM and DG at gate-in, an issued DO before an import box leaves,
+    // stages skipped only with a reason); an override needs a typed reason (and do.waiveGate for the DO check)
+    if (!passBoxGate(target, newStage, overrideReasonOf(notes), opts?.base?.currentStage, opts?.allowSkip)) return false;
 
     const when = stageTimestamp(opts?.stageDate, getSystemDate());
     if (when.ok === false) {
@@ -2674,6 +2674,17 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setManagedContainers(prev => prev.some(c => isSameBoxRecord(c, target))
       ? prev.map(c => (isSameBoxRecord(c, target) ? saved : c))
       : [saved, ...prev]);
+    // Fix 11 D14: a carrier-approved DG line of this job and box is Loaded once the box is loaded
+    if (newStage === 'LEO/LOADED' && target.shipmentId) {
+      const boxNo = String(target.containerNumber || '').toUpperCase();
+      const loadedIds = dgShipments
+        .filter(d => d.shipmentId === target.shipmentId && d.status === 'Carrier Approved' && (!d.containerNumber || String(d.containerNumber).toUpperCase() === boxNo))
+        .map(d => d.id);
+      if (loadedIds.length > 0) {
+        setDgShipments(prev => prev.map(d => (loadedIds.includes(d.id) ? { ...d, status: 'Loaded' } : d)));
+        addAuditLog('DG loaded', 'Dangerous Goods', boxNo, `${loadedIds.length} carrier-approved DG line(s) on ${boxNo} set to Loaded with the box (LEO / loaded).`);
+      }
+    }
 
     // the job records the same real event (arrival / gate-out / empty pick-up / CFS gate-in) and moves forward when every box has
     const job = shipments.find(sh => sh.id === target.shipmentId);
@@ -3162,6 +3173,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
           user: currentUser?.name || '',
         }
       : null;
+    // Fix 11 D8: a change of vessel, voyage, sailing or ports reaches the job's House B/Ls: Draft HBLs follow the job;
+    // issued ones are never changed by themselves and show "Amendment needed" (a live comparison) until amended
+    if (existing && voyageFieldsChanged(existing as any, updates as any)) {
+      const nextJob = { ...existing, ...updates } as Shipment;
+      const mine = hbls.filter(h => h.shipmentId === id && !(h as any).deletedAt);
+      const drafts = mine.filter(h => h.status === 'Draft');
+      if (drafts.length > 0) {
+        setHbls(prev => prev.map(h => {
+          if (!drafts.some(d => d.id === h.id)) return h;
+          const p = draftHblPatchFromJob(h as any, nextJob as any);
+          return Object.keys(p).length ? { ...h, ...p } as HBL : h;
+        }));
+        addAuditLog('Draft HBL follows job', 'House B/L', drafts.map(h => h.hblNumber).join(', '), `Vessel / voyage / ports of ${id} changed; Draft HBL updated to match.`);
+      }
+      const needAmend = mine.filter(h => hblAmendmentNeeded(h as any, nextJob as any));
+      if (needAmend.length > 0) showToast('warning', 'HBL amendment needed', `${needAmend.map(h => h.hblNumber).join(', ')} ${needAmend.length === 1 ? 'is' : 'are'} already issued with the old vessel / voyage / ports. Amend ${needAmend.length === 1 ? 'it' : 'them'} on the HBL page.`);
+    }
     setShipments(prev => prev.map(s => s.id === id
       ? { ...s, ...updates, events: stageEvent ? [stageEvent, ...(s.events || [])] : (updates.events || s.events) }
       : s));
@@ -3273,8 +3301,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return hbl;
   };
 
-  const updateHBL = (id: string, updates: Partial<HBL>): boolean => {
+  const updateHBL = (id: string, updates: Partial<HBL>, opts?: { creditOverrideReason?: string }): boolean => {
     const existing = hbls.find(h => h.id === id);
+    // Fix 11 D9: only the allowed next status (Draft -> Issued | Cancelled; Issued -> released / surrendered / switched / cancelled)
+    if (existing && updates.status && updates.status !== existing.status) {
+      const moveProblem = hblStatusMoveProblem(existing.status, updates.status);
+      if (moveProblem) {
+        showToast('error', 'HBL status not changed', moveProblem);
+        addAuditLog('Blocked HBL status change', 'HBL', existing.hblNumber, moveProblem, existing.status, updates.status);
+        return false;
+      }
+      // Fix 11 D13: issue and release are blocked while the bill-to is on credit hold, unless Finance releases it with a reason
+      if ((HBL_RELEASE_STATUSES as readonly string[]).includes(updates.status)) {
+        const job = shipments.find(sh => sh.id === existing.shipmentId);
+        const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
+        const problem = jobCreditProblem(job as any, billTo as any, invoices, formatINRFull);
+        if (problem) {
+          const reason = String(opts?.creditOverrideReason || '').trim();
+          if (!reason || !can(currentUser, 'credit.release')) {
+            const msg = `${existing.hblNumber} cannot be ${updates.status === 'Issued' ? 'issued' : 'released'}: ${problem}. ${can(currentUser, 'credit.release') ? 'Type a reason to release the credit hold.' : 'Ask Finance or a Super Admin to release the credit hold.'}`;
+            showToast('error', 'Credit hold', msg);
+            addAuditLog('BLOCKED_CREDIT_HOLD', 'HBL', existing.hblNumber, msg);
+            return false;
+          }
+          addAuditLog('CREDIT_HOLD_RELEASED', 'HBL', existing.hblNumber, `${currentUser.name} (${currentUser.role}) released the credit hold to move ${existing.hblNumber} to ${updates.status}: ${problem}. Reason: ${reason}`);
+        }
+      }
+    }
     if (existing && (updates.portOfLoading !== undefined || updates.portOfDischarge !== undefined)) {
       const pol = updates.portOfLoading ?? existing.portOfLoading;
       const pod = updates.portOfDischarge ?? existing.portOfDischarge;
@@ -3403,7 +3456,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     return true;
   };
 
+  /**
+   * Fix 11 D10: the MBL number goes on the MBL's own job and on the job of every HBL linked to it (job.mblNo is read
+   * by DO matching, tracking and prints). Only a blank job MBL number is filled; one already typed is never overwritten.
+   */
+  const linkMblToJobs = (mblNumber: string, linkedHbls: string[], ownJobId?: string) => {
+    const no = String(mblNumber || '').trim();
+    if (!no) return;
+    const jobIds = new Set<string>();
+    if (ownJobId) jobIds.add(ownJobId);
+    for (const hn of linkedHbls || []) {
+      const h = hbls.find(x => String(x.hblNumber).toUpperCase() === String(hn).toUpperCase());
+      if (h?.shipmentId) jobIds.add(h.shipmentId);
+    }
+    if (jobIds.size === 0) return;
+    setShipments(prev => prev.map(j => (jobIds.has(j.id) && String(j.mblNo || '').trim() !== no && !String(j.mblNo || '').trim() ? { ...j, mblNo: no } : j)));
+  };
+
   const addMBL = (mbl: MBL, directorOverrideReason?: string) => {
+    // Fix 11 G1: the data layer checks the role too (not only the button)
+    if (!requirePermission('mbl.edit', mbl.mblNumber)) return;
     if (isSamePort(mbl.pol, mbl.pod)) {
       showToast('error', 'Same Port of Loading and Discharge', samePortMessage(mbl.pol));
       addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: ${mbl.pol} to ${mbl.pod}`);
@@ -3423,7 +3495,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const listedIssues = rec.issues.filter(i => !/^No HBLs linked/i.test(i));
       if (listedIssues.length > 0) {
         const reason = (directorOverrideReason || '').trim();
-        if (!(currentUser.role === 'super_admin' && reason.length >= 5)) {
+        if (!(can(currentUser, 'mbl.override') && reason.length >= 5)) {
           showToast('error', `MBL ${mbl.mblNumber} Not Saved (${listedIssues.length} Issue${listedIssues.length === 1 ? '' : 's'})`, `${listedIssues[0]} Fix the issue, or a Director must enter a reason.`);
           addAuditLog('Blocked MBL Save', 'MBL', mbl.mblNumber, `Refused: ${listedIssues.join(' | ')}`);
           return;
@@ -3454,12 +3526,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // MBL2: every HBL listed on this MBL points back to it
     const linked = applyMblChildren(mbls, hbls, mbl.mblNumber, mbl.linkedHbls || []);
     setHbls(linked.hbls);
+    linkMblToJobs(mbl.mblNumber, mbl.linkedHbls || [], mbl.shipmentId);
     addAuditLog('Logged MBL', 'MBL', mbl.mblNumber, `Carrier MBL recorded for ${mbl.carrierName}`);
     showToast('success', `MBL ${mbl.mblNumber} Saved`, 'Reconciliation and container linked.');
   };
 
   const updateMBL = (id: string, updates: Partial<MBL> & { directorOverrideReason?: string }) => {
     const existing = mbls.find(m => m.id === id);
+    if (!requirePermission('mbl.edit', existing?.mblNumber || id)) return;
     if (existing && (updates.pol !== undefined || updates.pod !== undefined)) {
       const pol = updates.pol ?? existing.pol;
       const pod = updates.pod ?? existing.pod;
@@ -3488,7 +3562,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         updates.pod !== undefined;
       if (!rec.isReconciled && (isReleaseStatus || touchesStructure)) {
         const overrideTxt = (directorOverrideReason || '').trim();
-        if (!(currentUser.role === 'super_admin' && overrideTxt.length >= 5)) {
+        if (!(can(currentUser, 'mbl.override') && overrideTxt.length >= 5)) {
           showToast(
             'error',
             `MBL ${existing.mblNumber} Action Blocked (${rec.issues.length} Issue${rec.issues.length === 1 ? '' : 's'})`,
@@ -3515,6 +3589,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const linked = applyMblChildren(mbls, hbls, existing.mblNumber, updates.linkedHbls);
       setHbls(linked.hbls);
       setMbls(prev => prev.map(m => (m.id === id ? { ...m, ...updates } : linked.mbls.find(x => x.id === m.id) || m)));
+      linkMblToJobs(existing.mblNumber, updates.linkedHbls, updates.shipmentId ?? existing.shipmentId);
+    } else if (existing && updates.shipmentId) {
+      linkMblToJobs(existing.mblNumber, existing.linkedHbls || [], updates.shipmentId);
     }
     addAuditLog(
       'Updated MBL',
@@ -3689,12 +3766,22 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       }
     }
     const linkedJob = normalized.shipmentId ? shipments.find(s => s.id === normalized.shipmentId) : undefined;
+    // Fix 11 D13: a cancelled or deleted job is not invoiced (a credit note on its old invoice still is)
+    if (normalized.shipmentId && normalized.invoiceType !== 'Credit Note') {
+      const jobGone = !linkedJob || (linkedJob as any).deletedAt || linkedJob.deleted_at || linkedJob.status === 'cancelled';
+      if (jobGone) {
+        const msg = `Job ${normalized.shipmentId} is ${!linkedJob || (linkedJob as any).deletedAt || linkedJob.deleted_at ? 'deleted' : 'cancelled'}; it cannot be invoiced.`;
+        showToast('error', 'Not saved', msg);
+        addAuditLog('Blocked Invoice', 'Invoicing', normalized.invoiceNumber || normalized.id, msg);
+        return null;
+      }
+    }
     if (linkedJob && normalized.invoiceType !== 'Credit Note' && normalized.status !== 'Draft') {
       const revCheck = computeInvoiceVsPlannedRevenue(linkedJob, [normalized, ...invoices]);
       if (revCheck.exceeds105Pct) {
         const directorReason = ((normalized as any).overBillingReason || '').trim();
         // I4: only a Director (super admin) may override, and the reason is logged
-        if (!directorReason || currentUser.role !== 'super_admin') {
+        if (!directorReason || !can(currentUser, 'invoice.overbill')) {
           const msg = `Blocked issuing ${normalized.invoiceNumber}: Active invoiced net ₹${revCheck.netInvoicedINR.toLocaleString('en-IN')} exceeds 105% of planned revenue ₹${revCheck.plannedRevenueINR.toLocaleString('en-IN')} (+${revCheck.variancePct}%). A Director must enter an override reason, or raise a Credit Note first.`;
           addAuditLog('Blocked Over-Billing >105%', 'Invoicing', normalized.invoiceNumber, msg);
           showToast('error', `Issuing Blocked on ${linkedJob.id} (>105%)`, msg);
@@ -3728,6 +3815,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const nextInvoices = [normalized, ...(liveStateRef.current.invoices as Invoice[] || invoices)];
     setInvoices(prev => [normalized, ...prev.filter(i => i.id !== normalized.id)]);
     if (normalized.status === 'Draft' && !normalized.invoiceNumber) return normalized;
+    // Fix 11 D13: the job's charges on an issued invoice are marked invoiced (with its id), so the next invoice does not
+    // pull them again
+    if (normalized.status !== 'Draft' && normalized.invoiceType !== 'Proforma' && normalized.invoiceType !== 'Credit Note' && normalized.shipmentId) {
+      const billed = normalized;
+      setShipments(prev => prev.map(j => (j.id === billed.shipmentId ? { ...j, charges: markChargesInvoiced(j.charges, billed) } : j)));
+    }
     if (normalized.ddContainerNumber) syncDdBilling(nextInvoices, normalized.ddContainerNumber, normalized.shipmentId);
     addAuditLog('Generated Invoice', 'Invoicing', normalized.invoiceNumber, `Billed to ${normalized.billToPartyName} for ₹${normalized.grandTotal.toLocaleString('en-IN')}${normalized.ddContainerNumber ? ` (D&D ${normalized.ddContainerNumber}: ${normalized.ddFrom} to ${normalized.ddTo})` : ''}`);
     showToast('success', `Invoice ${normalized.invoiceNumber} Generated`, `GST Tax invoice created for ₹${normalized.grandTotal.toLocaleString('en-IN')}`);
@@ -3747,6 +3840,9 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       number = res.number;
     }
     setInvoices(prev => prev.map(i => (i.id === invoiceId ? { ...i, invoiceNumber: number, status: 'Issued' } : i)));
+    if (inv.shipmentId && inv.invoiceType !== 'Proforma' && inv.invoiceType !== 'Credit Note') {
+      setShipments(prev => prev.map(j => (j.id === inv.shipmentId ? { ...j, charges: markChargesInvoiced(j.charges, inv) } : j)));
+    }
     addAuditLog('Issued Draft Invoice', 'Invoicing', number, `Draft ${inv.id} issued as ${number}`);
     showToast('success', `Invoice ${number} issued`, 'The number came from your company series.');
     return true;
@@ -3845,6 +3941,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       balanceDue: 0,
     } : inv));
     setInvoices(afterCancel);
+    // Fix 11 D13: its job charges can be billed again
+    if (target.shipmentId) setShipments(prev => prev.map(j => (j.id === target.shipmentId ? { ...j, charges: releaseChargesOf(j.charges, target.id) } : j)));
     // Fix 9 C15: a cancelled D&D invoice frees its days again
     if (target.ddContainerNumber) syncDdBilling(afterCancel, target.ddContainerNumber, target.shipmentId);
     addAuditLog('Cancelled Invoice', 'Invoicing', target.invoiceNumber, `Cancelled by ${currentUser.name} (${currentUser.role}). Reason: ${reason.trim()}`, target.status, 'Cancelled');
@@ -3939,6 +4037,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const nextStatus: Invoice['status'] = updatedBal <= 0.005 ? (received ? 'Paid' : 'Credited') : (received ? inv.status : 'Partly credited');
       return { ...inv, balanceDue: updatedBal, status: nextStatus };
     })]);
+    // Fix 11 D13: credited in full -> its job charges can be billed again
+    try {
+      if (orig.shipmentId && invoiceMoney({ ...orig } as any, [cn, ...invoices] as any).status === 'Credited') {
+        setShipments(prev => prev.map(j => (j.id === orig.shipmentId ? { ...j, charges: releaseChargesOf(j.charges, orig.id) } : j)));
+      }
+    } catch { /* the money rule could not read an old invoice: charges stay as they are */ }
     addAuditLog('Issued Credit Note', 'Invoicing', cnNumber, `Credit ₹${creditAmountINR.toLocaleString('en-IN')} against ${orig.invoiceNumber}: ${reason}`);
     showToast('success', `Credit Note ${cnNumber} Issued`, `Reduced receivable on ${orig.invoiceNumber} by ₹${creditAmountINR.toLocaleString('en-IN')}.`);
     return cn;
@@ -4918,6 +5022,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
   };
 
+  /**
+   * Fix 11 D5: the CHA record is the one source of SB / LEO. "Record LEO" on the job updates the job's live export CHA
+   * record (or creates one with only what was typed); the CHA rule then writes the LEO date and SB on the job.
+   */
+  const recordJobLeo = (jobId: string, leo: { leoDate: string; shippingBillNumber: string; shippingBillDate?: string }): boolean => {
+    const leoDay = parseManifestDate(leo.leoDate);
+    if (!leoDay || !leo.shippingBillNumber.trim()) {
+      showToast('error', 'Missing Customs Data', 'Enter both the Shipping Bill number and the LEO date.');
+      return false;
+    }
+    const leoIso = toIsoDay(leoDay);
+    const sbIso = leo.shippingBillDate && parseManifestDate(leo.shippingBillDate) ? toIsoDay(parseManifestDate(leo.shippingBillDate)!) : '';
+    const job = shipments.find(j => j.id === jobId);
+    const cha = chaJobs.find(c => c.shipmentId === jobId && (c.direction || 'Export') === 'Export' && !(c as any).deletedAt);
+    if (cha) {
+      const res = updateChaJob(cha.id, { currentStage: cha.currentStage === 'Loaded' ? 'Loaded' : 'LEO', leoDate: leoIso, shippingBillNumber: leo.shippingBillNumber.trim(), ...(sbIso ? { shippingBillDate: sbIso } : {}) });
+      return res !== false;
+    }
+    const created: ChaJob = {
+      id: newRecordId('cha'),
+      direction: 'Export',
+      shipmentId: jobId,
+      hblNumber: String(job?.hblNo || ''),
+      chaId: '', chaName: '', chaContact: '',
+      shippingBillNumber: leo.shippingBillNumber.trim(),
+      shippingBillDate: sbIso,
+      leoDate: leoIso,
+      // nothing typed for these: left blank, never a made-up duty status, scheme or ICEGATE status
+      dutyStatus: '' as unknown as ChaJob['dutyStatus'],
+      dutyPaidAmountINR: 0,
+      currentStage: 'LEO',
+      scheme: '' as unknown as ChaJob['scheme'],
+      icegateStatus: '',
+      documents: [],
+    };
+    return addChaJob(created) !== false;
+  };
+
   // Fix 9 (A9): branch offices, a synced list (never sample data)
   const [branchOffices, setBranchOffices] = useState<BranchOffice[]>(() => {
     try {
@@ -5128,7 +5270,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (!row) return;
     if (stageIndex(direction, row.currentStage) >= stageIndex(direction, stage)) return; // already there or past it
     const day = deliveredAt && !Number.isNaN(deliveredAt.getTime()) ? toIsoDay(deliveredAt) : undefined;
-    updateContainerStage(row.id, stage, `Trip ${trip.tripNumber || ''} (${trip.tripType}) completed`, { base: row, stageDate: day });
+    updateContainerStage(row.id, stage, `Trip ${trip.tripNumber || ''} (${trip.tripType}) completed`, { base: row, stageDate: day, allowSkip: true });
   };
 
   const [dgShipments, setDgShipments] = useState<DangerousGoodsItem[]>(() => {
@@ -5730,49 +5872,61 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     decideApprovalRequest(requestId, 'Rejected', reason.trim() || 'Rejected by Super Admin.');
   };
 
-  const rollShipment = (shipmentId: string, reason: string, newVessel: string, newEtd: string, newEta: string) => {
-    setShipments(prev => prev.map(s => {
-      if (s.id !== shipmentId) return s;
-      const count = (s.rolledCount || 0) + 1;
-      const newHistory = [
-        ...(s.events || []),
-        {
-          id: 'roll-' + Date.now(),
-          title: `Cargo Rolled (Attempt #${count})`,
-          description: `Reason: ${reason}. Rolled from ${s.vesselName} to ${newVessel}. New ETD: ${newEtd}`,
-          timestamp: getSystemDateISO(),
-          location: s.polName,
-          category: 'vessel' as const,
-          source: 'MANUAL' as const,
-          user: currentUser.name
-        }
-      ];
-      return {
-        ...s,
-        vesselName: newVessel,
-        etd: newEtd,
-        eta: newEta,
-        rolledCount: count,
-        events: newHistory
-      };
-    }));
-
+  /**
+   * Fix 11 D8: a roll moves the job to another sailing: the sailing picked (or the vessel + voyage typed) sets sailingId,
+   * the old ATD and cut-offs are cleared and read again from the new sailing, Draft HBLs follow (updateShipment), issued
+   * HBLs show "Amendment needed", and the customer message is logged as a Draft (nothing is sent from here).
+   */
+  const rollShipment = (shipmentId: string, reason: string, target: { sailingId?: string; vesselName?: string; voyageNumber?: string; etd?: string; eta?: string }): boolean => {
     const shp = shipments.find(s => s.id === shipmentId);
-    if (shp) {
-      sendMessage({
-        shipmentId,
-        partyName: shp.shipperName,
-        recipient: shp.shipperName,
-        channel: 'WhatsApp',
-        direction: 'Outbound',
-        status: 'Sent',
-        subject: `Cargo Rolled Notification - ${shipmentId}`,
-        body: `Booking Update: Your cargo under shipment ${shipmentId} has been rolled to ${newVessel} (ETD: ${newEtd}, ETA: ${newEta}) due to: ${reason}. Revised tracking is active on MAPS portal.`
-      });
-    }
-
-    addAuditLog('Cargo Rolled', 'Shipments', shipmentId, `Rolled to ${newVessel}. Reason: ${reason}`);
-    showToast('warning', 'Cargo Rolled & Rebooked', `Shipment ${shipmentId} transferred to ${newVessel}. Customer notified.`);
+    if (!shp) return false;
+    if (!reason.trim()) { showToast('error', 'Reason needed', 'Type why the cargo was rolled.'); return false; }
+    const sailing = target.sailingId ? sailings.find(x => x.id === target.sailingId) : undefined;
+    const vesselName = (sailing?.vesselName || target.vesselName || '').trim();
+    const voyageNumber = (sailing?.voyageNo || target.voyageNumber || '').trim();
+    if (!vesselName || !voyageNumber) { showToast('error', 'New sailing needed', 'Pick the new sailing, or type the new vessel and voyage.'); return false; }
+    const count = (shp.rolledCount || 0) + 1;
+    const etd = sailing?.etd || target.etd || '';
+    const eta = sailing?.eta || target.eta || '';
+    const event: TimelineEvent = {
+      id: 'roll-' + newRecordId(),
+      title: `Cargo Rolled (Attempt #${count})`,
+      description: `Reason: ${reason}. Rolled from ${[shp.vesselName, shp.voyageNumber].filter(Boolean).join(' ')} to ${vesselName} ${voyageNumber}.${etd ? ` New ETD: ${formatDateStandard(etd)}` : ''}`,
+      timestamp: formatSystemTimestamp(),
+      location: shp.polName,
+      category: 'vessel',
+      source: 'MANUAL',
+      user: currentUser.name,
+    };
+    const ok = updateShipment(shipmentId, {
+      sailingId: sailing?.id || '',
+      vesselName,
+      voyageNumber,
+      etd,
+      eta,
+      atd: '',
+      cyCutoff: sailing?.cyCutoff || '',
+      siCutoff: '',
+      vgmCutoff: sailing?.vgmCutoff || '',
+      docCutoff: sailing?.docCutoff || '',
+      rolledCount: count,
+      events: [event, ...(shp.events || [])],
+    } as Partial<Shipment>);
+    if (ok === false) return false;
+    // I3: an app-made message is a Draft until a person sends it and marks it sent
+    sendMessage({
+      shipmentId,
+      partyName: shp.shipperName,
+      recipient: shp.shipperName,
+      channel: 'WhatsApp',
+      direction: 'Outbound',
+      status: 'Draft',
+      subject: `Cargo Rolled Notification - ${shipmentId}`,
+      body: `Booking update: your cargo under ${shipmentId} has been rolled to ${vesselName} ${voyageNumber}${etd ? ` (ETD ${formatDateStandard(etd)}` : ''}${eta ? `${etd ? ', ' : ' ('}ETA ${formatDateStandard(eta)})` : etd ? ')' : ''}. Reason: ${reason}.`,
+    });
+    addAuditLog('Cargo Rolled', 'Shipments', shipmentId, `Rolled to ${vesselName} ${voyageNumber}. Reason: ${reason}`);
+    showToast('warning', 'Cargo rolled', `${shipmentId} moved to ${vesselName} ${voyageNumber}. A message to the shipper is saved as a Draft.`);
+    return true;
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -5794,7 +5948,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
    * Fix 11 D3 / B6: one open VGM per job + box (a second one REPLACES the first when the person says so; the old one is
    * kept, marked replacedById, and no longer counts); the number comes from the server after every check; UUID id.
    */
+  /** Fix 11 D3: the VGM weight on the job's box of that number (only that job, only that box). */
+  const writeVgmWeightOnJob = (vgm: VgmDeclaration) => {
+    const box = String(vgm.containerNumber || '').replace(/\s+/g, '').toUpperCase();
+    setShipments(prev => prev.map(j => {
+      if (j.id !== vgm.shipmentId) return j;
+      let changed = false;
+      const containers = (j.containers || []).map(c => {
+        if (String(c.containerNumber || '').replace(/\s+/g, '').toUpperCase() !== box) return c;
+        if (Number((c as any).vgmWeight) === Number(vgm.vgmWeightKg)) return c;
+        changed = true;
+        return { ...c, vgmWeight: Number(vgm.vgmWeightKg) } as typeof c;
+      });
+      return changed ? { ...j, containers } : j;
+    }));
+  };
+
   const addVgmDeclaration = async (vgm: VgmDeclaration, opts?: { replaceExisting?: boolean }): Promise<VgmDeclaration | null> => {
+    if (!requirePermission('vgm.edit', vgm.containerNumber)) return null; // Fix 11 D3 / G1
     if (isBlankContainer(vgm.containerNumber)) {
       showToast('error', 'Container Number Needed', containerNeededMessage('VGM'));
       return null;
@@ -5831,15 +6002,23 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     const replacedAt = new Date().toISOString();
     setVgmDeclarations(prev => [vgmRecord, ...prev.map(v => (open && v.id === open.id ? { ...v, replacedById: vgmRecord.id, replacedAt } : v))]);
     if (open) addAuditLog('Replaced VGM', 'SOLAS VGM', vgmNumberOf(open as any), `${vgmNumberOf(open as any)} replaced by ${vgmRecord.vgmNumber} for ${vgm.containerNumber}`);
+    if (vgmRecord.shipmentId && Number(vgmRecord.vgmWeightKg) > 0 && ['Verified', 'Submitted to Line', 'Acknowledged'].includes(vgmRecord.status)) writeVgmWeightOnJob(vgmRecord);
     addAuditLog('Submitted VGM', 'SOLAS VGM', vgm.containerNumber, `${vgm.method}: ${vgm.vgmWeightKg.toLocaleString()} KG (Tare: ${vgm.tareWeightKg} KG)`);
     showToast('success', `VGM Logged (${vgm.containerNumber})`, `Verified Gross Mass ${vgm.vgmWeightKg.toLocaleString('en-IN')} KG (${vgm.method === 'METHOD_1' ? 'Method 1' : 'Method 2'}).`);
     return vgmRecord;
   };
 
   const updateVgmDeclaration = (id: string, updates: Partial<VgmDeclaration>) => {
+    if (!requirePermission('vgm.edit', id)) return; // Fix 11 D3 / G1
     if (blockBadContainers(updates, 'VGM')) return;
-    const vgmDiff = formatAuditDiff(vgmDeclarations.find(v => v.id === id) as any, updates as any);
+    const before = vgmDeclarations.find(v => v.id === id);
+    const vgmDiff = formatAuditDiff(before as any, updates as any);
     setVgmDeclarations(prev => prev.map(v => v.id === id ? { ...v, ...updates } : v));
+    // Fix 11 D3: once a VGM is verified (or later), its weight is written on the job's own box (prints and checks read it)
+    const merged = before ? { ...before, ...updates } as VgmDeclaration : null;
+    if (merged && merged.shipmentId && Number(merged.vgmWeightKg) > 0 && ['Verified', 'Submitted to Line', 'Acknowledged'].includes(merged.status)) {
+      writeVgmWeightOnJob(merged);
+    }
     addAuditLog('Updated VGM', 'SOLAS VGM', id, `Updated VGM status/details: ${Object.keys(updates).join(', ')}`, vgmDiff.oldValue, vgmDiff.newValue);
   };
 
@@ -6219,6 +6398,26 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog('Created Sailing', 'Sailing Hub', rec.id, `${rec.vesselName} - ${rec.voyageNo} (${rec.polCode} -> ${rec.podCode})`);
     showToast('success', `Sailing Added (${rec.vesselName})`, `Voyage ${rec.voyageNo} registered in Sailing Hub.`);
     return true;
+  };
+
+  /**
+   * Fix 11 D12: an EGM recorded as filed puts its EGM number on every job of its HBL list (egmNumber only; the older
+   * egmNo is read as a fallback, never written) and marks the voyage MANIFESTED, so "sailed without EGM" clears.
+   */
+  const recordEgmFiled = (filing: { id: string; egmNumber?: string; iemNumber?: string; vesselName: string; voyageNumber: string; hblList: string[] }, overrideReason?: string) => {
+    const no = String(filing.egmNumber || '').trim();
+    const up = (v: unknown) => String(v ?? '').trim().toUpperCase();
+    const jobIds = new Set<string>();
+    for (const hn of filing.hblList || []) {
+      const h = hbls.find(x => up(x.hblNumber) === up(hn) && !(x as any).deletedAt);
+      if (h?.shipmentId) { jobIds.add(h.shipmentId); continue; }
+      const j = shipments.find(x => up(x.hblNo) === up(hn));
+      if (j) jobIds.add(j.id);
+    }
+    if (no && jobIds.size > 0) setShipments(prev => prev.map(j => (jobIds.has(j.id) && j.egmNumber !== no ? { ...j, egmNumber: no } : j)));
+    const key = sailingKey(filing.vesselName, filing.voyageNumber);
+    setSailings(prev => prev.map(sl => (sailingRecordKey(sl) === key && sl.status !== 'MANIFESTED' ? { ...sl, status: 'MANIFESTED' } as Sailing : sl)));
+    addAuditLog('EGM filed', 'EGM', no || filing.id, `${currentUser.name} recorded ${no || 'the EGM'} for ${filing.vesselName} / ${filing.voyageNumber} as filed (IEM ${filing.iemNumber || '—'}); ${jobIds.size} job(s) updated; voyage set to MANIFESTED.${overrideReason ? ` Filed with open problems. Reason: ${overrideReason}` : ''}`);
   };
 
   const updateSailing = (id: string, updates: Partial<Sailing>) => {
@@ -7261,6 +7460,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         chaJobs,
         addChaJob,
         updateChaJob: guardLive('chaJobs', updateChaJob),
+        recordJobLeo,
+        recordEgmFiled,
         truckingTrips,
         branchOffices,
         waTemplates,

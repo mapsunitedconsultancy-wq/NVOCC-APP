@@ -71,6 +71,7 @@ export function advanceStageOptions(direction: 'Import' | 'Export', currentStage
  *  - Import EIR Out -> GATED OUT
  *  - Export EIR Out -> EMPTY PICKED UP
  *  - Import EIR In after gate-out -> EMPTY RETURNED
+ *  - Export EIR In (port gate-in) -> GATE-IN (Fix 11 D2)
  */
 export function eirNextStage(
   direction: 'Import' | 'Export',
@@ -91,7 +92,9 @@ export function eirNextStage(
     const targetIdx = stageIndex('Export', 'EMPTY PICKED UP');
     return curIdx < targetIdx ? 'EMPTY PICKED UP' : null;
   }
-  return null;
+  // Fix 11 D2: an export EIR In is the port gate-in (the box reaches GATE-IN, through the VGM gate)
+  const gateInIdx = stageIndex('Export', 'GATE-IN');
+  return curIdx < gateInIdx ? 'GATE-IN' : null;
 }
 
 const dayStart = (d: Date) => new Date(d.getFullYear(), d.getMonth(), d.getDate());

@@ -316,3 +316,25 @@ export function egmCompleteness(filing: Pick<EgmFiling, 'vesselName' | 'voyageNu
     sailed: Boolean(sd && sd.getTime() <= t.getTime()),
   };
 }
+
+/**
+ * Fix 11 D12: why an EGM should not be marked filed yet ([] = ready). Every export job of the voyage on the EGM, every
+ * line complete, the vessel sailed, and an LEO / Shipping Bill on every line. A person may still file with a typed
+ * reason (audited) when the problems are known.
+ */
+export function egmFilingBlockers(
+  filing: Pick<EgmFiling, 'vesselName' | 'voyageNumber' | 'hblList' | 'sailedDate'>,
+  lines: EgmLine[],
+  src: Pick<EgmLineSource, 'hbls' | 'shipments'>,
+  today: Date = new Date(),
+): string[] {
+  const c = egmCompleteness(filing, lines, src, today);
+  const out: string[] = [];
+  if (lines.length === 0) out.push('There are no HBL lines on this EGM.');
+  if (c.missingJobs.length > 0) out.push(`Not on the EGM yet: ${c.missingJobs.join(', ')}.`);
+  if (c.incompleteLines > 0) out.push(`${c.incompleteLines} line${c.incompleteLines === 1 ? ' is' : 's are'} incomplete (shipper, consignee, container, seal or cargo missing).`);
+  if (!c.sailed) out.push('The sailed date is blank or in the future.');
+  const noLeo = lines.filter(l => !str(l.leoDate) || !str(l.sbNumber)).map(l => l.hblNumber);
+  if (noLeo.length > 0) out.push(`No LEO / Shipping Bill for ${noLeo.join(', ')}.`);
+  return out;
+}

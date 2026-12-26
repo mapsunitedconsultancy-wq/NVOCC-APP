@@ -90,6 +90,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     shipments,
     chaJobs,
     updateShipment,
+    recordJobLeo,
     parties,
     firmDetails,
     hbls,
@@ -327,11 +328,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
         return;
       }
     }
-    updateShipment(shipment.id, {
-      leoDate: leoDateVal.trim(),
-      shippingBillNo: sbNumVal.trim(),
-      shippingBillDate: shipment.shippingBillDate || leoDateVal.trim()
-    });
+    // Fix 11 D5: through the CHA record (the one source of SB / LEO); it writes the LEO date and SB on this job.
+    // The SB date stays what was recorded (it is never copied from the LEO date).
+    if (!recordJobLeo(shipment.id, { leoDate: leoDateVal.trim(), shippingBillNumber: sbNumVal.trim(), shippingBillDate: shipment.shippingBillDate || '' })) return;
     setLeoAlert(null);
     showToast('success', 'LEO Recorded', `Let Export Order (${formatDateStandard(leoDateVal) || leoDateVal}) linked to SB #${sbNumVal.trim()}.`);
   };
@@ -1035,7 +1034,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 <p className="font-bold text-[#F4EFE6]">{formatPackages(shipment.packagesCount, shipment.packageType) || '—'}</p>
               </div>
               <div>
-                <span className="text-[10px] text-[#6E6A64] uppercase">Gross Weight:</span>
+                <span className="text-[10px] text-[#6E6A64] uppercase">Cargo gross:</span>
                 <p className="font-bold text-[#F4EFE6]">{formatWeight(shipment.grossWeight)}</p>
               </div>
               <div>

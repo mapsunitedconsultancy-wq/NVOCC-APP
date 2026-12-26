@@ -465,7 +465,9 @@ export function checkVoyage(
     const dgMatches = activeDgItems.filter(
       d => norm(d.hblNumber) === norm(hbl.hblNumber) || (hbl.shipmentId && d.shipmentId === hbl.shipmentId)
     );
-    if (hbl.commodityClass === 'HAZARDOUS' || dgMatches.length > 0) {
+    // Fix 11 D9: the job's own hazardous mark counts too (an HBL made before the class was copied has none)
+    const jobHazardous = Boolean(shipment && ((shipment as any).isHazardous || String((shipment as any).cargoType || '').toUpperCase() === 'DG'));
+    if (hbl.commodityClass === 'HAZARDOUS' || jobHazardous || dgMatches.length > 0) {
       if (dgMatches.length === 0) {
         errors.push(`B/L ${hbl.hblNumber}: Marked HAZARDOUS but has no IMDG DG declaration record (DG3).`);
       } else {

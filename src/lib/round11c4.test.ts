@@ -851,7 +851,8 @@ test('H8: issuing an HBL uses the app\'s own dialog and warns (never blocks) on 
   assert.ok(hic.hblIssueBlocks({ ...hbl, shipperName: '' })[0].includes('shipper'));
   assert.ok(hic.hblIssueBlocks({ ...hbl, containers: [{ containerNumber: '' }] }).some(m => /container/i.test(m)));
   const w = hic.hblIssueWarnings(hbl, [], [{ id: 'J1' }], []);
-  assert.deepEqual(w, ['No MBL is linked to this HBL yet.', 'No accepted VGM yet for MSKU2345619.']);
+  // Fix 11 D9: an export job with no LEO is also a warning at issue (still never a block)
+  assert.deepEqual(w, ['No MBL is linked to this HBL yet.', 'No accepted VGM yet for MSKU2345619.', 'No LEO (Let Export Order) recorded for this job yet.']);
   assert.deepEqual(hic.hblIssueWarnings(hbl, [{ mblNumber: 'M1', linkedHbls: ['MTMUNJEA260001'] }], [], [{ shipmentId: 'J1', containerNumber: 'msku2345619', status: 'Acknowledged' }]), []); // Fix 11 C7: an accepted VGM of this job and box
   const page = read('../pages/hbl/HblPage.tsx');
   assert.doesNotMatch(page, /window\.confirm/);
@@ -886,13 +887,13 @@ test('G1: a party over its credit limit is held from its real open invoices; ove
   assert.equal(over.overdueDays, 15);
   assert.equal(chold.creditPosition({ ...party, creditLimitINR: 0 }, invs, 99999999, today).overLimit, false, 'no limit set means never blocked');
   assert.equal(chold.creditPosition(party, [], 0, today).outstanding, 0);
-  assert.equal(chold.canReleaseCreditHold('super_admin'), true);
-  assert.equal(chold.canReleaseCreditHold('finance'), true);
-  assert.equal(chold.canReleaseCreditHold('operations'), false);
-  assert.equal(chold.canReleaseCreditHold('custom_ops_lead'), false);
+  // Fix 11 F5 / G2: who releases a hold comes from can(user, 'credit.release'), never a role-name list
+  assert.equal(rbacMod.can({ role: 'super_admin' } as any, 'credit.release'), true);
+  assert.equal(rbacMod.can({ role: 'finance' } as any, 'credit.release'), true);
+  assert.equal(rbacMod.can({ role: 'operations' } as any, 'credit.release'), false);
   const cs = read('../pages/shipments/CreateShipmentModal.tsx');
   assert.match(cs, /creditPosition\(activeShipper, invoices, bookingEstINR\)/);
-  assert.match(cs, /\['super_admin', 'finance'\]\.includes\(currentUser\.role\)/, 'only Super Admin or Finance release the hold');
+  assert.match(cs, /can\(currentUser, 'credit\.release'\)/, 'only a role with credit.release (Super Admin, Finance) releases the hold');
   assert.match(cs, /data-credit-overdue-warning/);
   assert.match(read('../pages/invoicing/CreateInvoiceModal.tsx'), /data-credit-hold-warning/);
 });

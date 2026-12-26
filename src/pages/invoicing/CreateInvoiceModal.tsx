@@ -19,6 +19,8 @@ import { creditPosition } from '../../lib/creditHold';
 import type { DdInvoiceDraft } from '../../lib/ddInvoice';
 import { invoiceLineFromCharge } from '../../lib/chargeBasis';
 import { Plus, Trash2, Ship, Building2, Landmark, FileText, RefreshCw, AlertTriangle } from 'lucide-react';
+import { chargeIsBilled, pullableJobCharges } from '../../lib/jobChargeBilling';
+import { newRecordId } from '../../lib/recordIds';
 
 interface CreateInvoiceModalProps {
   isOpen: boolean;
@@ -61,7 +63,7 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
   const gstRate = partial?.gstRate ?? 18;
   const gstAmount = Number(((amount * gstRate) / 100).toFixed(2));
   return {
-    id: partial?.id || `li-${Date.now()}-${Math.floor(Math.random() * 10000)}`,
+    id: partial?.id || newRecordId('li'),
     // Fix 9 D11: no made-up SAC; a blank line stays blank until the Charge Master or the user gives one
     hsnSacCode: partial?.hsnSacCode ?? '',
     description: partial?.description || '',
@@ -78,13 +80,18 @@ const buildInitialLine = (partial?: Partial<InvoiceLineItem>): InvoiceLineItem =
     sacCode: partial?.sacCode,
     rcm: partial?.rcm,
     itc: partial?.itc,
-    taxTreatment: partial?.taxTreatment
+    taxTreatment: partial?.taxTreatment,
+    // Fix 11 D13: the job charge this line came from
+    ...(partial?.sourceChargeId ? { sourceChargeId: partial.sourceChargeId } : {}),
   };
 };
 
 export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, onClose, ddDraft }) => {
   const { addInvoice, addAuditLog, parties, shipments, hbls, invoices, chargeMaster, numberingConfig, ensureNumberingPrefix, previewDocNumber, setActivePrintDoc, firmDetails, showToast, currentUser, exchangeRates } = useApp();
   const perm = usePermission();
+  // Fix 11 D13: already-invoiced job charges are left out unless the user asks for them (a supplementary invoice)
+  const [showBilledCharges, setShowBilledCharges] = useState(false);
+  const lastJobRef = React.useRef('');
 
   const today = getSystemDate();
   const todayDisplay = formatDateStandard(today).replace(/-/g, ' ');
@@ -303,7 +310,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     setTaxRegime(prev => (profile.indian ? (prev === 'EXPORT_LUT' && profile.regime !== 'EXPORT_LUT' ? prev : profile.regime) : 'EXPORT_LUT'));
   };
 
-  const applyShipmentDetails = (shipmentId: string) => {
+  const applyShipmentDetails = (shipmentId: string, showBilledArg?: boolean) => {
     setSelectedShipmentId(shipmentId);
     setConfirmDuplicate(false);
     const found = shipments.find(s => s.id === shipmentId);
@@ -343,7 +350,13 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
     }
 
     // Pull sell charges directly from shipment job (I8) using Charge Master GST rules (I2, X1, INV3)
-    const allSell = (found.charges || []).filter(c => !c.isCost && (c.sellRate ?? c.amount ?? 0) > 0);
+    lastJobRef.current = found.id;
+    // Fix 11 D13: only the charges no live invoice has billed yet (all of them with "Show already-invoiced charges")
+    const allSell = pullableJobCharges(found.charges, invoices as any[], showBilledArg ?? showBilledCharges).filter(c => (c.sellRate ?? c.amount ?? 0) > 0);
+    const skippedBilled = (found.charges || []).filter(c => !c.isCost && chargeIsBilled(c, invoices as any[])).length;
+    if (!(showBilledArg ?? showBilledCharges) && skippedBilled > 0 && allSell.length === 0) {
+      showToast('info', 'Nothing left to bill', `Every sell charge on ${found.id} is already on an invoice. Tick "Show already-invoiced charges" for a supplementary invoice.`);
+    }
     // Fix 11 C8: a charge in a currency other than INR / USD is converted at the company rate for the invoice date (an
     // invoice line is INR or USD); with no rate it is not pulled, and the user is told which rate to add
     const chargeCcy = (c: any) => String(c.sellCurrency ?? c.currency ?? 'INR').toUpperCase();
@@ -366,7 +379,8 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
         // P1: the route is printed once (in the voyage strip), so the line carries only the charge name
         const builtDesc = (ch.chargeName || ch.chargeCode || 'Freight Charge').trim();
         return buildInitialLine({
-          id: `shp-li-${idx}-${Date.now()}`,
+          id: newRecordId('li'),
+          sourceChargeId: ch.id,
           // Fix 9 D11: the job charge's own SAC, else the Charge Master SAC, else blank ("SAC missing")
           hsnSacCode: resolveLineSac({ sacCode: (ch as any).sacCode, chargeCode: ch.chargeCode, description: ch.chargeName }, chargeMaster),
           description: builtDesc,
@@ -634,7 +648,7 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
       );
       return;
     }
-    if (invoiceType !== 'Credit Note' && exceedsJobPlannedCap && (!overBillingReason.trim() || currentUser?.role !== 'super_admin')) {
+    if (invoiceType !== 'Credit Note' && exceedsJobPlannedCap && (!overBillingReason.trim() || !perm.can('invoice.overbill'))) {
       showToast(
         'error',
         'Issuing Blocked (>105% Planned Revenue)',
@@ -1112,10 +1126,20 @@ export const CreateInvoiceModal: React.FC<CreateInvoiceModalProps> = ({ isOpen, 
               className="bg-[#16263F] border border-[#26395A] rounded px-2.5 py-1 text-[11px] text-[#F4EFE6]"
             >
               <option value="">-- Custom / Unlinked --</option>
-              {shipments.map(s => (
+              {/* Fix 11 D13: cancelled and deleted jobs are not offered */}
+              {shipments.filter(s => s.status !== 'cancelled' && !(s as any).deletedAt && !s.deleted_at).map(s => (
                 <option key={s.id} value={s.id}>{s.id} — {s.shipperName} ({s.podCode})</option>
               ))}
             </select>
+            <label className="flex items-center gap-1.5 text-[11px] text-[#A8A299] cursor-pointer" data-show-billed-charges>
+              <input
+                type="checkbox"
+                checked={showBilledCharges}
+                onChange={e => { setShowBilledCharges(e.target.checked); if (selectedShipmentId) applyShipmentDetails(selectedShipmentId, e.target.checked); }}
+                className="rounded accent-amber-500"
+              />
+              Show already-invoiced charges
+            </label>
           </div>
 
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2.5">

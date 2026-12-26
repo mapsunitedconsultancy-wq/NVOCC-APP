@@ -665,6 +665,8 @@ export interface InvoiceLineItem {
   rcm?: boolean;
   itc?: 'with' | 'without';
   taxTreatment?: 'taxable' | 'exempt' | 'zero_rated';
+  /** Fix 11 D13: the job charge this line was made from (so the charge is billed once). Optional; old lines have none. */
+  sourceChargeId?: string;
 }
 
 export interface Invoice {

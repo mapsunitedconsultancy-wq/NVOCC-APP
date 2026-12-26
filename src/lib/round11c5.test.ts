@@ -659,7 +659,9 @@ test('Item 2 & 3: EIR stage transitions (no duplicates, never backwards) and UI 
   assert.equal(ss.eirNextStage('Import', 'GATED OUT', 'IN'), 'EMPTY RETURNED');
   assert.equal(ss.eirNextStage('Import', 'DO RECEIVED', 'IN'), null); // before gate-out does not jump to empty return
   assert.equal(ss.eirNextStage('Export', 'BOOKING', 'OUT'), 'EMPTY PICKED UP');
-  assert.equal(ss.eirNextStage('Export', 'BOOKING', 'IN'), null);
+  // Fix 11 D2: an export EIR In is the port gate-in (GATE-IN, through the VGM gate) when the box is before it
+  assert.equal(ss.eirNextStage('Export', 'BOOKING', 'IN'), 'GATE-IN');
+  assert.equal(ss.eirNextStage('Export', 'LEO/LOADED', 'IN'), null);
 
   const ccSrc = read('../pages/container-control/ContainerControlPage.tsx');
   assert.ok(ccSrc.includes('Equipment Interchange Receipts (EIR)'));

@@ -442,7 +442,8 @@ test('R3D-5a: reconcileMblRecord detects bad ISO containers, SCAC/vessel mismatc
   assert.equal(recon.isReconciled, false);
   assert.ok(recon.issues.some(i => i.includes('ISO') || i.includes('Check digit')));
   assert.ok(recon.issues.some(i => i.includes('POD mismatch')));
-  assert.ok(recon.issues.some(i => i.includes('exceeds MBL weight')));
+  // Fix 11 D10: the weight check is now ±2% either way ("exceeds the MBL weight" / "is below the MBL weight")
+  assert.ok(recon.issues.some(i => i.includes('exceeds the MBL weight')));
 
   const anomalies = auditContainerFleetAnomalies(
     [

@@ -36,6 +36,12 @@ import { hblIssueBlocks, hblIssueWarnings } from '../../lib/hblIssueChecks';
 import { HBL_AMEND_FIELDS, hblAmendRule, hblCancelBlockers, revisionLabel } from '../../lib/hblAmend';
 import { Modal } from '../../components/common/Modal';
 import jsPDF from 'jspdf';
+import { hblAmendmentNeeded } from '../../lib/jobVoyageChange';
+import { formatINRFull } from '../../utils/formatters';
+import { can, cannotReason } from '../../utils/rbac';
+import { defaultBillToPartyIds } from '../../lib/importBilling';
+import { jobCreditProblem } from '../../lib/creditHold';
+import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 
 interface HblPageProps {
   onOpenNewHbl: () => void;
@@ -43,6 +49,14 @@ interface HblPageProps {
 
 export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   const { hbls: storedHbls, mbls, shipments, vgmDeclarations, currentUser, addAuditLog, updateHBL, amendHBL, cancelHBL, deliveryOrders, invoices, setActivePrintDoc, showToast, firmDetails, viewParam, setViewParam, setActiveView, parties } = useApp();
+  // Fix 11 D13: a credit hold on the job's bill-to stops issue / release; Finance (credit.release) can release it with a reason
+  const creditProblemOf = (h: HBL | null | undefined): string => {
+    const job = h ? shipments.find(j => j.id === h.shipmentId) : undefined;
+    const billTo = job ? parties.find(p => p.id === defaultBillToPartyIds(job as any).billToId) : undefined;
+    return jobCreditProblem(job as any, billTo as any, invoices, formatINRFull);
+  };
+  const [creditAsk, setCreditAsk] = useState<{ hblId: string; next: HBL['status']; problem: string } | null>(null);
+  const [issueCreditReason, setIssueCreditReason] = useState('');
   // Fix 9 C14: amend / cancel dialogs
   const [amendForm, setAmendForm] = useState<{ id: string; values: Record<string, string>; reason: string } | null>(null);
   const [cancelForm, setCancelForm] = useState<{ id: string; reason: string } | null>(null);
@@ -94,11 +108,16 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     const target = issueAsk;
     setIssueAsk(null);
     if (!target) return;
-    updateHBL(target.id, { status: 'Issued', dateOfIssue: formatDateStandard(getSystemDate()), signatoryName: target.signatoryName || currentUser.name });
+    const creditProblem = creditProblemOf(target);
+    const ok = updateHBL(target.id, { status: 'Issued', dateOfIssue: formatDateStandard(getSystemDate()), signatoryName: target.signatoryName || currentUser.name }, creditProblem ? { creditOverrideReason: issueCreditReason } : undefined);
+    setIssueCreditReason('');
+    if (!ok) return;
     addAuditLog('Issued HBL (final)', 'HBL', target.hblNumber, `${currentUser.name} issued ${target.hblNumber} as a final Bill of Lading (was ${target.status}).`);
     showToast('success', 'HBL Issued', `${target.hblNumber} is now a final Bill of Lading.`);
   };
   const issueWarnings = issueAsk ? hblIssueWarnings(issueAsk, mbls, shipments, vgmDeclarations) : [];
+  const issueCreditProblem = issueAsk ? creditProblemOf(issueAsk) : '';
+  const canReleaseCredit = can(currentUser, 'credit.release');
   const issueDialog = (
     <ConfirmDialog
       open={Boolean(issueAsk)}
@@ -106,8 +125,22 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
       message={issueAsk ? `Issue ${issueAsk.hblNumber} as a final Bill of Lading? The DRAFT mark will be removed and the company seal from Settings will print on it.` : ''}
       confirmLabel="Issue HBL"
       onConfirm={confirmIssueHbl}
-      onCancel={() => setIssueAsk(null)}
+      onCancel={() => { setIssueAsk(null); setIssueCreditReason(''); }}
+      confirmDisabled={Boolean(issueCreditProblem) && (!canReleaseCredit || !issueCreditReason.trim())}
     >
+      {issueCreditProblem && (
+        <div className="rounded-lg border border-rose-700 bg-rose-950/50 p-2.5 space-y-1.5 text-rose-200" data-hbl-credit-hold>
+          <p className="font-semibold">Credit hold: {issueCreditProblem}.</p>
+          {canReleaseCredit ? (
+            <>
+              <label className="block text-[11px] text-rose-200/90">Reason to release the credit hold (saved in the Audit Log)</label>
+              <input value={issueCreditReason} onChange={e => setIssueCreditReason(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded p-1.5 text-[#F4EFE6]" />
+            </>
+          ) : (
+            <p>{cannotReason(currentUser, 'credit.release') || 'Ask Finance or a Super Admin to release the credit hold.'}</p>
+          )}
+        </div>
+      )}
       {issueWarnings.length > 0 && (
         <ul className="rounded-lg border border-amber-700 bg-amber-950/50 p-2.5 space-y-1 text-amber-200" data-hbl-issue-warnings>
           {issueWarnings.map(w => <li key={w}>• {w}</li>)}
@@ -203,10 +236,26 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     showToast('success', 'Bulk HBL PDF Downloaded', `Compiled ${selectedList.length} selected House Bills of Lading into A4 PDF.`);
   };
 
-  const handleStatusChange = (hblId: string, newStatus: HBL['status']) => {
-    updateHBL(hblId, { status: newStatus });
+  const handleStatusChange = (hblId: string, newStatus: HBL['status'], creditOverrideReason?: string) => {
+    const target = hbls.find(h => h.id === hblId);
+    const problem = creditOverrideReason ? '' : creditProblemOf(target);
+    if (problem) { setCreditAsk({ hblId, next: newStatus, problem }); return; }
+    if (!updateHBL(hblId, { status: newStatus }, creditOverrideReason ? { creditOverrideReason } : undefined)) return;
     showToast('success', 'HBL Status Updated', `Bill of Lading status changed to ${newStatus}.`);
   };
+  const creditDialog = (
+    <OverrideReasonDialog
+      open={Boolean(creditAsk)}
+      title="Credit hold"
+      issues={creditAsk ? [`${creditAsk.problem}.`, `Moving the HBL to ${creditAsk.next} hands the cargo over.`] : []}
+      actionLabel={creditAsk ? `Release hold and mark ${creditAsk.next}` : 'Release'}
+      allowed={can(currentUser, 'credit.release')}
+      deniedText={cannotReason(currentUser, 'credit.release') || 'Ask Finance or a Super Admin to release the credit hold.'}
+      reasonLabel="Reason to release the credit hold (saved in the Audit Log)"
+      onConfirm={reason => { const a = creditAsk; setCreditAsk(null); if (a) handleStatusChange(a.hblId, a.next, reason); }}
+      onCancel={() => setCreditAsk(null)}
+    />
+  );
 
   const exportHblManifestCsv = () => {
     const headers = 'HBL Number,Parent MBL,Status,Shipper,Consignee,Vessel,Voyage,POL,POD,Place Of Delivery,Containers & Seals,Packages,Gross Weight (KG),Volume (CBM),Freight Term,Total Freight (USD)\n';
@@ -250,6 +299,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
     return (
       <div className="space-y-4 text-xs">
         {issueDialog}
+        {creditDialog}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
           <div>
             <button
@@ -408,7 +458,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
             <span className="font-bold text-sm text-[#F4EFE6]">Container Breakdown ({detailContainers.length})</span>
             <div className="flex flex-wrap items-center gap-4 font-mono text-xs">
               <span>Packages: <strong className="text-[#F4EFE6]">{cleanPackagesText(detailHbl.packageCountAndType)}</strong></span>
-              <span>Gross Weight: <strong className="text-[#F4EFE6]">{detailHbl.grossWeightKg.toLocaleString()} KG</strong></span>
+              <span>Cargo gross: <strong className="text-[#F4EFE6]">{detailHbl.grossWeightKg.toLocaleString()} KG</strong></span>
               <span>Volume: <strong className="text-[#E88B2A]">{detailHbl.measurementCbm} CBM</strong></span>
               <span>Freight ({detailHbl.freightTerm}): <strong className="text-emerald-400">{formatUSD(detailHbl.totalFreightUSD)}</strong></span>
             </div>
@@ -421,7 +471,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                   <th className="p-2.5">Container No</th>
                   <th className="p-2.5">Type</th>
                   <th className="p-2.5">Seal No</th>
-                  <th className="p-2.5">Gross Wt (KG)</th>
+                  <th className="p-2.5">Cargo gross (kg)</th>
                   <th className="p-2.5">VGM (KG)</th>
                   <th className="p-2.5 text-right">Volume (CBM)</th>
                 </tr>
@@ -580,6 +630,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
   return (
     <div className="space-y-4 text-xs">
       {issueDialog}
+      {creditDialog}
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-[#1C2D4A]">
         <div>
@@ -756,6 +807,11 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
                       <span className="block text-[11px] font-mono text-[#A8A299]">
                         Parent MBL: <strong className="text-[#F4EFE6]">{hbl.mblNumber || '—'}</strong>
                       </span>
+                      {(() => {
+                        // Fix 11 D8: an issued HBL that no longer matches its job (vessel / voyage / ports / boxes)
+                        const amend = hblAmendmentNeeded(hbl as any, shipments.find(j => j.id === hbl.shipmentId) as any);
+                        return amend ? <span data-hbl-amend-needed className="block mt-1 text-[11px] font-semibold text-amber-300">{amend}</span> : null;
+                      })()}
                     </div>
 
                     {/* Col B: Shipper / Exporter */}

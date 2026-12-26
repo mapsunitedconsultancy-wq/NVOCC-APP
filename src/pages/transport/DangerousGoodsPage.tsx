@@ -161,8 +161,10 @@ export const DangerousGoodsPage: React.FC = () => {
       carrierName: resolvedCarrier,
       pol: linkedHbl ? getPortDisplayName(linkedHbl.portOfLoading, linkedHbl.polCode) : linkedShip ? getPortDisplayName(linkedShip.polName, linkedShip.polCode) : '',
       pod: linkedHbl ? getPortDisplayName(linkedHbl.portOfDischarge, linkedHbl.podCode) : linkedShip ? getPortDisplayName(linkedShip.podName, linkedShip.podCode) : '',
-      vesselName: linkedHbl?.oceanVessel || linkedShip?.vesselName || mblVslParts[0] || item.vesselName || '',
-      voyageNumber: linkedHbl?.voyageNo || linkedShip?.voyageNumber || mblVslParts[1] || item.voyageNo || '',
+      // Fix 11 D14 / H5: the job's live vessel / voyage first (a rolled job is on its new voyage); the copy taken on
+      // the DG record only when the job has none
+      vesselName: linkedShip?.vesselName || linkedHbl?.oceanVessel || mblVslParts[0] || item.vesselName || '',
+      voyageNumber: linkedShip?.voyageNumber || linkedHbl?.voyageNo || mblVslParts[1] || item.voyageNo || '',
       containerNumber: resolvedCntrNo,
       containerType: resolvedCntrType,
       sealNumber: resolvedSeal,

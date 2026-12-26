@@ -1281,7 +1281,8 @@ test('F7: an approval rule says "Enforced" only where the module really checks i
   assert.match(read('../pages/transport/DangerousGoodsPage.tsx'), /\['super_admin', 'operations'\]\.includes\(currentUser\.role\)/);
   assert.match(read('../pages/delivery-orders/CreateDeliveryOrderModal.tsx'), /canWaiveDoGate\(/);
   const booking = read('../pages/shipments/CreateShipmentModal.tsx');
-  assert.match(booking, /'super_admin'|"super_admin"/);
+  // Fix 11 G2: the booking credit override is checked by can(user, 'credit.release'), never a role name
+  assert.match(booking, /can\(currentUser, 'credit\.release'\)/);
   assert.match(booking, /Blocked Credit Override/);
   assert.match(read('../pages/settings/SettingsPage.tsx'), /data-approval-rule/);
 });

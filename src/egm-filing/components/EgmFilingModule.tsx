@@ -18,7 +18,7 @@ import { IemLodgmentModal } from './IemLodgmentModal';
 import { SupplementaryAmendmentModal } from './SupplementaryAmendmentModal';
 import { NewManifestModal } from './NewManifestModal';
 import { bucketSailings } from '../../lib/manifestDocs';
-import { EgmLineSource, resolveEgmLines, egmTotals } from '../utils/egmLines';
+import { EgmLineSource, resolveEgmLines, egmTotals, egmFilingBlockers } from '../utils/egmLines';
 import { exportVoyageRows } from '../../lib/egmVoyages';
 
 export interface EgmFilingModuleProps {
@@ -32,6 +32,8 @@ export interface EgmFilingModuleProps {
   /** Fix 11 B6: gets the EGM number from the server */
   requestNumber?: (docDateIso: string) => Promise<{ ok: true; number: string } | { ok: false; error: string; offline?: boolean }>;
   onPrintEgm?: (filing: EgmFiling, consignments: Record<string, EgmConsignmentDetail>) => void;
+  /** Fix 11 D12: called once an EGM is recorded as filed */
+  onFiled?: (filing: EgmFiling, overrideReason?: string) => void;
   /** The company's own HBLs / jobs / VGMs. Manifest lines are built from these, never typed in. */
   lineSource?: EgmLineSource;
   /** G6: open the desk on this vessel + voyage (from the Sailing Hub "1. EGM" button). */
@@ -49,6 +51,7 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
   onFilingsChange,
   requestNumber,
   onPrintEgm,
+  onFiled,
   lineSource,
   focusVoyage,
   className = ''
@@ -87,7 +90,8 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
     currentUser,
     onToast,
     onFilingsChange,
-    requestNumber
+    requestNumber,
+    onFiled
   });
 
   // G6: open on the voyage the person came from: its filing when there is one, else the list narrowed to that vessel
@@ -261,15 +265,26 @@ export const EgmFilingModule: React.FC<EgmFilingModuleProps> = ({
       {/* Modals */}
       {selectedFiling && (
         <>
-          <IemLodgmentModal
-            filing={selectedFiling}
-            isOpen={showIemModal}
-            onClose={() => setShowIemModal(false)}
-            onSubmit={iemNumber => {
-              fileWithIem(selectedFiling.id, iemNumber);
-              setShowIemModal(false);
-            }}
-          />
+          {(() => {
+            // Fix 11 D12: live totals from the resolved lines (never the copies taken when the EGM was made) and the
+            // reasons it is not ready to file
+            const liveLines = lineSource ? resolveEgmLines(selectedFiling, consignments, lineSource) : [];
+            const liveTotals = lineSource ? egmTotals(liveLines) : null;
+            return (
+              <IemLodgmentModal
+                filing={selectedFiling}
+                isOpen={showIemModal}
+                liveHblCount={liveTotals ? liveLines.length : undefined}
+                liveContainerCount={liveTotals ? liveTotals.containers : undefined}
+                blockers={lineSource ? egmFilingBlockers(selectedFiling, liveLines, lineSource) : []}
+                onClose={() => setShowIemModal(false)}
+                onSubmit={(iemNumber, overrideReason) => {
+                  fileWithIem(selectedFiling.id, iemNumber, overrideReason);
+                  setShowIemModal(false);
+                }}
+              />
+            );
+          })()}
 
           <SupplementaryAmendmentModal
             filing={selectedFiling}

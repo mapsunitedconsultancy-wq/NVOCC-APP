@@ -870,7 +870,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
                       </div>
 
                       <div>
-                        <label className="text-[10px] text-[#A8A299] block mb-0.5">Gross Wt (KG)</label>
+                        <label className="text-[10px] text-[#A8A299] block mb-0.5">Cargo gross (kg)</label>
                         <input
                           type="number"
                           value={c.grossWeightKg || 0}
