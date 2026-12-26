@@ -3,6 +3,7 @@
 -- >>> RUN IN SUPABASE AFTER MERGING (read it first, run it in the SQL editor). <<<
 -- It changes NO existing row and DELETES nothing. It only ADDS access rules and one new table.
 -- Safe to run more than once (IF NOT EXISTS / DROP POLICY IF EXISTS everywhere).
+-- Fix 11 (A1): it never turns row-level security on without a permissive own-company rule for staff.
 --
 -- Run the earlier migrations first (they create public.current_workspace_key() and the own-company rules):
 --   20261214000001_round8_new_signup_own_tenant.sql
@@ -43,6 +44,22 @@ begin
     select 1 from pg_class c join pg_namespace n on n.oid = c.relnamespace
     where n.nspname = 'public' and c.relname = 'tenant_workspace_state'
   ) then
+    -- Fix 11 (A1): never switch row-level security on without a PERMISSIVE rule for staff. If the table had RLS off
+    -- (so round 8 added no rule), turning it on with only the restrictive rule below would lock EVERY login out of the
+    -- company snapshot. So first make sure staff have a permissive own-company rule (the same one fix11.sql checks for).
+    if not exists (
+      select 1 from pg_policies
+       where schemaname = 'public' and tablename = 'tenant_workspace_state' and permissive = 'PERMISSIVE' and cmd = 'ALL'
+         and roles && array['authenticated', 'public']::name[]
+    ) then
+      drop policy if exists fix11_staff_own_workspace on public.tenant_workspace_state;
+      create policy fix11_staff_own_workspace on public.tenant_workspace_state
+        as permissive
+        for all
+        to authenticated
+        using (tenant_id::text = public.current_workspace_key())
+        with check (tenant_id::text = public.current_workspace_key());
+    end if;
     -- make sure row-level security is on (the round 8 file may already have done this)
     execute 'alter table public.tenant_workspace_state enable row level security';
     drop policy if exists fix10_no_customer_snapshot on public.tenant_workspace_state;

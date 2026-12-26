@@ -17,13 +17,20 @@
 --      person can only read or write the workspace that belongs to them. If RLS is off, nothing is changed.
 -- Existing records, including everything in INMUN1, are untouched.
 
-create or replace function public.current_workspace_key()
+-- Fix 11 (A3): safe to run twice. 20261216000001_round11_fix1_trusted_identity.sql REPLACES this function with one that no
+-- longer trusts user_metadata. Re-running this file after it used to bring the old, user_metadata-trusting version back.
+-- So the function is created here ONLY when it does not exist yet.
+do $outer$
+begin
+  if to_regprocedure('public.current_workspace_key()') is null then
+    execute $create$
+create function public.current_workspace_key()
 returns text
 language sql
 stable
 security definer
 set search_path = public, auth
-as $$
+as $body$
   select case
     when lower(coalesce(auth.jwt() ->> 'email', '')) like '%@mapsfreight.com'
       or lower(coalesce(auth.jwt() ->> 'email', '')) = 'info@mapsai.in'
@@ -35,7 +42,10 @@ as $$
       then 'INMUN1'
     else auth.uid()::text
   end
-$$;
+$body$
+    $create$;
+  end if;
+end $outer$;
 
 -- 2. Own empty company row for every new sign-in account
 create or replace function public.create_own_tenant_for_new_signup()
