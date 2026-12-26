@@ -8,6 +8,10 @@ import { FileUploadField } from '../../components/common/FileUploadField';
 import { FilePreview } from '../../components/common/FilePreview';
 import { usePermission } from '../../utils/usePermission';
 import { PORTAL_SOURCE, PORTAL_TAG, VAULT_CATEGORIES, appDocumentsForJob, filterVaultDocs, jobKeyFacts, vaultFileOf } from '../../lib/vaultDocs';
+import { readFileText, SCANNED_PDF_MESSAGE } from '../../lib/fileText';
+import { getFileUrl, isImageRef } from '../../lib/fileStore';
+import { documentFieldsFromText, docFieldsFoundCount, type DocField } from '../../lib/docRead';
+import { FileSearch } from 'lucide-react';
 
 interface DocumentVaultProps {
   onOpenNewShipment: () => void;
@@ -29,6 +33,8 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
   const [fromDate, setFromDate] = useState('');
   const [toDate, setToDate] = useState('');
   const [removeTarget, setRemoveTarget] = useState<DocumentItem | null>(null);
+  // Fix 10 D8: real document reading (text PDF / Excel) — found/not-found, no AI
+  const [readState, setReadState] = useState<{ docId: string; status: 'reading' | 'scanned' | 'done' | 'error'; fields: DocField[]; message?: string } | null>(null);
 
   const liveJobs = (shipments as any[]).filter(j => !j.deleted_at);
   const jobLabel = (id?: string) => { const j = liveJobs.find(x => x.id === id); return j ? (j.referenceNo || j.id) : (id || ''); };
@@ -37,29 +43,40 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
   const appDocs = appDocumentsForJob(filterJob, { hbls, mbls, deliveryOrders, invoices, arrivalNotices, vgmDeclarations, dgShipments, truckingTrips });
   const canRemove = perm.can('doc.delete');
 
-  const handleRetryOcr = (doc: DocumentItem) => {
-    // DV2: Extract only basic file metadata and require human verification instead of synthetic verified UN codes
-    const parsedMeta: Record<string, string | number> = {
-      fileName: doc.fileName,
-      documentCategory: doc.category,
-      shipmentRef: doc.shipmentId || 'Unlinked',
-      extractionNote: 'Requires human verification against attached document'
-    };
+  // Fix 10 D8: read the file's text (in the browser, nothing sent) and list the fields found.
+  // A scan has no text, so we ask the user to type. No AI, no invented values.
+  const handleReadFields = async (doc: DocumentItem) => {
+    const ref = vaultFileOf(doc);
+    if (!ref) { setReadState({ docId: doc.id, status: 'error', fields: [], message: 'The file itself is not stored for this document.' }); return; }
+    if (isImageRef(ref)) { setReadState({ docId: doc.id, status: 'scanned', fields: [] }); return; }
+    setReadState({ docId: doc.id, status: 'reading', fields: [] });
+    try {
+      const { url, error } = await getFileUrl(ref);
+      if (!url) throw new Error(error || 'no url');
+      const resp = await fetch(url);
+      const blob = await resp.blob();
+      const file = new File([blob], ref.fileName, { type: ref.mimeType });
+      const read = await readFileText(file);
+      if (!read.ok) {
+        const scanned = read.error === SCANNED_PDF_MESSAGE || /scanned|no text/i.test(read.error);
+        setReadState({ docId: doc.id, status: scanned ? 'scanned' : 'error', fields: [], message: read.error });
+        return;
+      }
+      const fields = documentFieldsFromText(read.text);
+      setReadState({ docId: doc.id, status: 'done', fields });
+      addAuditLog('Read fields from document', 'Vault', doc.title, `${currentUser.name} read ${doc.fileName}: ${docFieldsFoundCount(fields)} of ${fields.length} fields found.`);
+    } catch {
+      setReadState({ docId: doc.id, status: 'error', fields: [], message: 'Could not read the file. Download it and type the fields.' });
+    }
+  };
 
-    updateDocument(doc.id, {
-      status: 'Pending',
-      ocrError: undefined,
-      ocrExtracted: doc.ocrExtracted || parsedMeta,
-    });
-    const nextDoc: DocumentItem = {
-      ...doc,
-      status: 'Pending',
-      ocrError: undefined,
-      ocrExtracted: doc.ocrExtracted || parsedMeta,
-    };
-    setOcrModalDoc(nextDoc);
-    addAuditLog('Retried Document Metadata Scan', 'Vault', doc.title, `Prepared ${doc.fileName} for manual verification`, doc.status, 'Pending');
-    showToast('info', 'Ready for Human Review', `Inspect ${doc.fileName} and click "Confirm Human Verified" to verify.`);
+  const handleAcceptReadFields = (doc: DocumentItem, fields: DocField[]) => {
+    const extracted: Record<string, string | number> = {};
+    fields.filter(f => f.found).forEach(f => { extracted[f.label] = f.value; });
+    updateDocument(doc.id, { ocrExtracted: extracted, status: 'Verified' });
+    setOcrModalDoc(prev => (prev && prev.id === doc.id ? { ...prev, ocrExtracted: extracted, status: 'Verified' } : prev));
+    addAuditLog('Accepted read fields', 'Vault', doc.title, `${currentUser.name} accepted ${Object.keys(extracted).length} field(s) read from ${doc.fileName}.`);
+    showToast('success', 'Fields saved', `${Object.keys(extracted).length} field(s) from ${doc.fileName} saved to the document.`);
   };
 
   const handleMarkHumanVerified = (doc: DocumentItem) => {
@@ -218,7 +235,8 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
                     ) : (
                       <CheckCircle2 className="w-2.5 h-2.5" />
                     )}
-                    {doc.status}
+                    {/* B20/D8: never show the old "OCR" wording — a legacy 'OCR Failed' reads as "Needs review" */}
+                    {doc.status === 'OCR Failed' ? 'Needs review' : doc.status}
                   </span>
                   <span className="text-[10px] font-mono text-[#6E6A64]">{doc.fileSize}</span>
                 </div>
@@ -229,7 +247,7 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
               <p className="font-mono text-[10px] text-zinc-400 mt-0.5">{doc.fileName}</p>
               <p className="text-[10px] text-[#A8A299] mt-0.5">{doc.shipmentId ? <>Job <span className="font-mono">{jobLabel(doc.shipmentId)}</span></> : 'Not linked to a job'}</p>
 
-              {/* B20: the fake "AI OCR" parse / extracted-data / retry UI is removed (no such feature exists). */}
+              {/* B20: the old fake machine-parse / extracted-data / retry UI is removed; D8 adds real reading in the viewer. */}
             </div>
 
             <div className="mt-3 pt-2 border-t border-[#1C2D4A] flex items-center justify-between text-[10px] text-[#6E6A64]">
@@ -321,7 +339,53 @@ export const DocumentVaultPage: React.FC<DocumentVaultProps> = ({ onOpenNewShipm
               </div>
             </div>
 
-            {/* B20: no fake auto-extracted field list — nothing is machine-read from the uploaded file. */}
+            {/* Fix 10 D8: real document reading — the file's own text, found/not-found, no AI (R-f/R-c) */}
+            <div className="p-3 bg-[#16263F] rounded-lg border border-[#26395A] space-y-2" data-vault-read>
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] font-bold text-[#F4EFE6]">Read fields from the file</span>
+                <button
+                  type="button"
+                  onClick={() => handleReadFields(ocrModalDoc)}
+                  disabled={readState?.docId === ocrModalDoc.id && readState?.status === 'reading'}
+                  data-vault-read-btn
+                  className="px-3 py-1.5 rounded bg-sky-950 text-sky-300 border border-sky-800 font-bold flex items-center gap-1.5 disabled:opacity-50"
+                >
+                  <FileSearch className="w-3.5 h-3.5" /> {readState?.docId === ocrModalDoc.id && readState?.status === 'reading' ? 'Reading…' : 'Read fields'}
+                </button>
+              </div>
+              <p className="text-[10px] text-[#A8A299]">Reads the text in a PDF or Excel here in your browser — nothing is sent anywhere, and nothing is filled unless it is actually written in the file.</p>
+
+              {readState?.docId === ocrModalDoc.id && readState.status === 'scanned' && (
+                <p className="text-[11px] text-amber-300" data-vault-read-scanned>This file is a scan (an image with no text). Type the fields from it, or download it and read it by hand.</p>
+              )}
+              {readState?.docId === ocrModalDoc.id && readState.status === 'error' && (
+                <p className="text-[11px] text-rose-300" data-vault-read-error>{readState.message || 'Could not read the file.'}</p>
+              )}
+              {readState?.docId === ocrModalDoc.id && readState.status === 'done' && (
+                <div className="space-y-2" data-vault-read-result>
+                  <p className="text-[11px] text-[#A8A299]">{docFieldsFoundCount(readState.fields)} of {readState.fields.length} fields found.</p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-4 gap-y-1">
+                    {readState.fields.map(f => (
+                      <div key={f.key} className="flex justify-between gap-2 text-[11px]">
+                        <span className="text-[#A8A299]">{f.label}</span>
+                        {f.found
+                          ? <span className="text-[#F4EFE6] font-mono text-right truncate max-w-[55%]" title={f.value} data-vault-field-found>{f.value}</span>
+                          : <span className="text-[#6E6A64]" data-vault-field-missing>not found</span>}
+                      </div>
+                    ))}
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => handleAcceptReadFields(ocrModalDoc, readState.fields)}
+                    disabled={docFieldsFoundCount(readState.fields) === 0}
+                    data-vault-read-accept
+                    className="px-3 py-1.5 rounded bg-emerald-600 text-slate-950 font-bold flex items-center gap-1.5 disabled:opacity-40"
+                  >
+                    <CheckCircle2 className="w-3.5 h-3.5" /> Accept the found fields
+                  </button>
+                </div>
+              )}
+            </div>
 
             <div className="pt-3 border-t border-[#1C2D4A] flex flex-wrap justify-end gap-2">
               {ocrModalDoc.fileDataUrl && (
