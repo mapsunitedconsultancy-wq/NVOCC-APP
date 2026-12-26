@@ -88,7 +88,7 @@ const CM: any[] = [
   const rp = ctx.slice(ctx.indexOf('const recordPayment = '), ctx.indexOf('const reversePayment = '));
   ok('F2 / F4: recordPayment passes the invoice, the duplicate UTR and the TDS confirmation to paymentProblems', /invoice: target as any/.test(rp) && /duplicate: duplicateUtrOf\(/.test(rp) && /tdsConfirmed: meta\?\.tdsConfirmed/.test(rp));
   const print = read('../components/common/PrintModal.tsx');
-  ok('F2: the invoice print uses the saved subtotal and the bank saved on the invoice', /savedNum\(data\.subtotal\)/.test(print) && /const savedBank = String\(data\.bankAccountNumber/.test(print) && /amountInWordsINR\(grandTotalVal\)/.test(print));
+  ok('F2: the invoice print uses the saved subtotal and the bank saved on the invoice', /savedNum\(data\?\.subtotal\)/.test(read('./invoicePrintView.ts')) && /invoicePrintTotals\(data\)/.test(print) && /const savedBank = String\(data\.bankAccountNumber/.test(print) && /amountInWordsINR\(grandTotalVal\)/.test(print));
   ok('F2: createInvoiceFromShipment (executeInvoiceCreationFromShipment) is deleted', !/export function executeInvoiceCreationFromShipment/.test(read('../utils/automationChains.ts')) && !/executeInvoiceCreationFromShipment/.test(ctx));
   const row: any = { containerNumber: 'MSCU1234565', shipmentId: 'J1', direction: 'Import' };
   const draft = ddInvoiceDraft(row, { id: 'J1', jobType: 'Import', consigneeId: 'P1', consigneeName: 'C' } as any, { containerNumber: 'MSCU1234565', shipmentId: 'J1', billedUpTo: '', invoiceNumbers: [], lines: [{ clock: 'Import free time', fromIso: '2026-12-01', toIso: '2026-12-05', days: 5, rate: 1000, amount: 5000, description: 'x', currency: 'INR' }], toBill: 5000, closed: false, billed: false, blockedReason: '' } as any, []);

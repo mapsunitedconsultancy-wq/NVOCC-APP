@@ -15,3 +15,12 @@ export function effectiveLawJurisdiction(firm?: { city?: string; state?: string;
   const typed = String((firm as any)?.lawJurisdiction || '').trim();
   return typed || lawJurisdictionClause(firm);
 }
+
+/**
+ * Fix 11 H2: the short jurisdiction line for an invoice, from the company's own city / state (the B/L clause above
+ * talks about "this Bill of Lading", so it is not printed on an invoice). No city or state: the seller's registered office.
+ */
+export function invoiceJurisdictionText(firm?: { city?: string; state?: string } | null): string {
+  const seat = [String(firm?.city || '').trim(), String(firm?.state || '').trim()].filter(Boolean).join(', ');
+  return seat ? `Subject to the jurisdiction of the courts at ${seat}.` : "All disputes subject to the jurisdiction of the seller's registered office.";
+}

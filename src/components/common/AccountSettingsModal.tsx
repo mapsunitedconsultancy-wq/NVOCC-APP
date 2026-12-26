@@ -458,7 +458,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
                   <div className="flex items-center justify-between gap-2 pt-2 border-t border-[#1C2D4A]">
                     <span className="text-[10px] text-[#A8A299]">
-                      {companySeal ? 'Custom seal uploaded' : 'Default MAPS seal active'}
+                      {companySeal ? 'Custom seal uploaded' : 'No seal uploaded (HBLs print without a stamp)'}
                     </span>
                     {companySeal && (
                       <button

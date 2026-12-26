@@ -8,6 +8,7 @@ import { jobCarrierName, statusPillLabel } from '../../lib/trackingMilestones';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { resolveJobRoute, ORIGIN_MISSING_LABEL } from '../../lib/importRoute';
 import { formatDateStandard } from '../../utils/systemClock';
+import { firmImage } from '../../services/brandingService';
 import { fetchPublicTracking, createOrGetTrackingToken, type PublicTrackResult } from '../../services/customerPortalService';
 import { getStoredWorkspaceOwner } from '../../lib/tenantWorkspace';
 
@@ -90,8 +91,8 @@ export const PublicTrackingPage: React.FC<PublicTrackingProps> = ({
       {/* Public Header */}
       <div className="flex flex-wrap items-center justify-between gap-3 pb-4 border-b border-[#1C2D4A]">
         <div className="flex items-center gap-2.5">
-          {firmDetails?.logoUrl ? (
-            <img src={firmDetails.logoUrl} alt="Carrier Logo" className="h-9 max-w-[120px] object-contain bg-white rounded px-1.5 py-0.5" />
+          {firmImage(firmDetails as any, 'logo') ? (
+            <img src={firmImage(firmDetails as any, 'logo')} alt="Carrier Logo" className="h-9 max-w-[120px] object-contain bg-white rounded px-1.5 py-0.5" />
           ) : (
             <div className="w-8 h-8 rounded-lg bg-[#E88B2A] flex items-center justify-center font-bold text-slate-950">
               <Ship className="w-5 h-5 text-slate-950" />

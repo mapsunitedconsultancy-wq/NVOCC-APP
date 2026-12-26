@@ -80,8 +80,10 @@ check('no "confirm with Aman" text', !/confirm with Aman/i.test(invSrc));
 
 console.log('B2 — invoice print uses the saved grand total (wiring)');
 const printSrc = readFileSync(join(process.cwd(), 'src/components/common/PrintModal.tsx'), 'utf8');
-check('print prefers saved grandTotal', /savedGrand\s*>\s*0\s*\?\s*savedGrand/.test(printSrc));
-check('print prefers saved roundOff', /data\.roundOff !== undefined && data\.roundOff !== null/.test(printSrc));
+// Fix 11 H4: the print's totals live in one shared function (invoicePrintTotals) that the print calls
+const printViewSrc = readFileSync(join(process.cwd(), 'src/lib/invoicePrintView.ts'), 'utf8');
+check('print prefers saved grandTotal', /savedGrand\s*>\s*0\s*\?\s*savedGrand/.test(printViewSrc) && /invoicePrintTotals\(data\)/.test(printSrc));
+check('print prefers saved roundOff', /data\?\.roundOff !== undefined && data\?\.roundOff !== null/.test(printViewSrc));
 
 console.log('B26 — job numbers from the company series, not Math.random (wiring)');
 const shipSrc = readFileSync(join(process.cwd(), 'src/pages/shipments/CreateShipmentModal.tsx'), 'utf8');

@@ -6,6 +6,7 @@
  * same overdue rule as Invoicing (lib/invoiceOverdue.ts). Invoices are grouped by billToPartyId; an invoice without a
  * party id matches by the exact normalised name. Names that only look alike are listed ("Also billed as"), never merged.
  */
+import { isGstReportable } from './moneyFacts';
 import { getInvoiceDaysOverdue, isOpenReceivable } from './invoiceOverdue';
 import { paymentsOf } from './invoicePayments';
 import { toDate } from './portalMoney';
@@ -22,8 +23,9 @@ export const looseNameKey = (s: unknown) => normPartyName(s).replace(/[.,&()'"-]
 
 export interface StatementParty { id?: string; name: string }
 
-const isBillable = (inv: Rec) =>
-  inv && inv.status !== 'Cancelled' && inv.status !== 'Draft' && inv.invoiceType !== 'Proforma';
+// Fix 11 C8: the shared rule (billable invoices and debit notes, live credit notes; never a Draft, Proforma,
+// cancelled or deleted document)
+const isBillable = (inv: Rec) => isGstReportable(inv);
 
 /** The party's invoices: by billToPartyId, else (no id on the invoice) by the exact normalised name. */
 export function partyInvoices<T extends Rec>(invoices: T[], party: StatementParty): T[] {

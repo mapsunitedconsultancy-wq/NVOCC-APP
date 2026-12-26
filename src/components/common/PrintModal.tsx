@@ -23,7 +23,7 @@ import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText,
 import { formatINR, formatINRFull, formatUSD, amountInWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
 import { firmImage } from '../../services/brandingService';
-import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
+import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount, missingFirmFieldsFor } from '../../lib/tenantPrintGate';
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
 import { addDays, formatDateDMY, formatDateStandard, getCurrentFinancialYear, getSystemDate } from '../../utils/systemClock';
@@ -37,7 +37,7 @@ import { cleanDocPrefixInput, resolveDocPrefix, suggestDocPrefix } from '../../l
 import { planPdfPages, sliceHeightMm } from '../../lib/pdfPaging';
 import { canChangeCompanySettings } from '../../lib/userAdmin';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
-import { invoiceDocHeading, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine } from '../../lib/invoicePrintView';
+import { invoiceDocHeading, cleanAttn, invoiceHasForeignCurrencyLine, invoiceVgmWeightText, lineGstPercent, lutReference, showLutChip, taxRowRateText, termsWithoutFxLine, invoicePrintTotals } from '../../lib/invoicePrintView';
 import { resolveInvoiceBillTo } from '../../lib/gstCompliance';
 import { quoteSigner } from '../../lib/quoteSigner';
 import { GST_EXTRA_LINE, quoteSaysTaxIncluded, quoteTermsText } from '../../lib/quoteTerms';
@@ -881,9 +881,8 @@ export const PrintModal: React.FC = () => {
 
   if (!activePrintDoc) return null;
 
-  const missingFirmFields = (!data?.isBlankTemplate && CUSTOMER_FACING_DOC_TYPES.has(type || ''))
-    ? getMissingFirmIdentityFields(firmDetails)
-    : [];
+  // Fix 11 H3: receipts, statements and LRs are gated too (missingFirmFieldsFor)
+  const missingFirmFields = !data?.isBlankTemplate ? missingFirmFieldsFor(type || '', firmDetails as any) : [];
   const isPrintBlocked = missingFirmFields.length > 0;
   const dgdModel = type === 'DGD'
     ? (data?.isBlankTemplate
@@ -1083,7 +1082,7 @@ export const PrintModal: React.FC = () => {
             </div>
             <h3 className="text-lg font-bold text-[#F4EFE6]">A few things to finish before this document can print</h3>
             <p className="text-xs text-[#A8A299] max-w-md mx-auto">
-              Customer-facing documents ({type}) need a company-domain email and a primary bank account on file. Fill in these fields and the document will print at once.
+              This document ({type}) needs the company details below on file. Fill them in and it prints at once.
             </p>
             <div className="max-w-sm mx-auto bg-[#0F1D33] border border-rose-800/60 rounded-xl p-3 text-left text-xs space-y-2">
               <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Checklist:</div>
@@ -2650,32 +2649,14 @@ export const PrintModal: React.FC = () => {
               const dueDateLabel = data.dueDate ? formatDateStandard(data.dueDate) : '—';
               const fxRefDateLabel = data.exchangeRateRefDate ? formatDateStandard(data.exchangeRateRefDate) : invDateLabel;
 
-              const computedUsdSub = items
-                .filter((it) => (it.currency || 'INR').toUpperCase() === 'USD')
-                .reduce((acc, it) => acc + Number(it.amount ?? (Number(it.quantity || 0) * Number(it.rate || 0))), 0);
-              const computedInrSub = items
-                .filter((it) => (it.currency || 'INR').toUpperCase() !== 'USD')
-                .reduce((acc, it) => acc + Number(it.amount ?? (Number(it.quantity || 0) * Number(it.rate || 0))), 0);
-
-              // Fix 11 F2 / H4: a saved invoice prints the subtotals saved at issue (the same figures the screens show);
-              // the line sums are used only for an old invoice saved without them
-              const savedNum = (v: any) => (v === undefined || v === null || v === '' || !Number.isFinite(Number(v)) ? null : Number(v));
-              const usdSubtotal = savedNum(data.usdSubtotal) ?? Math.round(computedUsdSub * 100) / 100;
-              const usdInInrSubtotal = savedNum(data.usdInInrSubtotal) ?? Math.round(computedUsdSub * fxRate * 100) / 100;
-              const inrSubtotal = savedNum(data.inrSubtotal) ?? Math.round(computedInrSub * 100) / 100;
-
-              const taxableTotal = savedNum(data.subtotal) ?? Math.round((usdInInrSubtotal + inrSubtotal) * 100) / 100;
-              const cgstVal = Number(data.cgstAmount ?? data.cgstTotal ?? 0);
-              const sgstVal = Number(data.sgstAmount ?? data.sgstTotal ?? 0);
-              const igstVal = Number(data.igstAmount ?? data.igstTotal ?? 0);
-              const preRoundTotal = taxableTotal + cgstVal + sgstVal + igstVal;
-              // B2: a saved invoice prints its own stored grand total and round-off — never re-rounded here.
-              // Legacy invoices with no stored total fall back to the computed value.
-              const savedGrand = Number(data.grandTotal);
-              const grandTotalVal = savedGrand > 0 ? savedGrand : Number(Math.round(preRoundTotal));
-              const roundOffVal = (data.roundOff !== undefined && data.roundOff !== null)
-                ? Number(data.roundOff)
-                : Math.round((grandTotalVal - preRoundTotal) * 100) / 100;
+              // Fix 11 F2 / H4: the figures saved at issue (one shared function, the same ones the screens show)
+              const pt = invoicePrintTotals(data);
+              const { usdSubtotal, usdInInrSubtotal, inrSubtotal, taxableTotal } = pt;
+              const cgstVal = pt.cgst;
+              const sgstVal = pt.sgst;
+              const igstVal = pt.igst;
+              const grandTotalVal = pt.grandTotal;
+              const roundOffVal = pt.roundOff;
 
               const hasUsd = usdSubtotal > 0;
               const hasInr = inrSubtotal > 0;
@@ -2709,7 +2690,8 @@ export const PrintModal: React.FC = () => {
                 [
                   '1. Payment is due by the due date shown on this invoice.',
                   firmDetails?.city ? `2. All disputes subject to ${firmDetails.city} jurisdiction only.` : '2. All disputes subject to the jurisdiction of the seller\'s registered office.',
-                  '3. Freight in USD settled at RBI reference rate on invoice date.',
+                  // Fix 11 F2: the rate used is the company rate shown on the invoice, not an RBI reference rate
+                  '3. USD amounts converted at the exchange rate shown on this invoice.',
                   '4. Cargo released only upon full payment and valid BL.',
                   ...(hasValidIrn ? ['5. E-invoice IRN & QR generated as per CBIC notification.'] : []),
                 ].join('\n')
@@ -3044,7 +3026,8 @@ export const PrintModal: React.FC = () => {
                             EXCHANGE RATE
                           </p>
                           <p className="font-mono text-[10px] text-[#3F3F46]">
-                            1 USD = ₹{fxRate.toFixed(2)} · RBI ref. {fxRefDateLabel}
+                            {/* Fix 11 F2 / H6: the company rate saved on the invoice (it is not an RBI reference rate) */}
+                            1 USD = ₹{fxRate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} · company rate of {fxRefDateLabel}
                           </p>
                         </div>
                       )}
@@ -3059,7 +3042,7 @@ export const PrintModal: React.FC = () => {
                       <div className="px-2 space-y-1.5 text-[9.5px] mb-2.5">
                         {hasUsd && (
                           <div className="flex justify-between items-center text-[#52525B]">
-                            <span>USD charges · $ {fmtUsd2(usdSubtotal)} @ ₹{fxRate.toFixed(2)}</span>
+                            <span>USD charges · $ {fmtUsd2(usdSubtotal)} @ ₹{fxRate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
                             <span className="font-mono text-[#111111]">₹ {fmt2(usdInInrSubtotal)}</span>
                           </div>
                         )}
@@ -3099,7 +3082,7 @@ export const PrintModal: React.FC = () => {
                           <div className="flex justify-between items-center text-[#52525B]">
                             <span>Round-off</span>
                             <span className="font-mono text-[#111111]">
-                              {roundOffVal >= 0 ? '+ ₹ ' : '- ₹ '}{Math.abs(roundOffVal).toFixed(2)}
+                              {roundOffVal >= 0 ? '+ ₹ ' : '- ₹ '}{Math.abs(roundOffVal).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
                             </span>
                           </div>
                         )}
@@ -4083,9 +4066,9 @@ export const PrintModal: React.FC = () => {
                       <div>Thanking you,</div>
                       <div className="mt-2.5">For {firmDetails.legalName}</div>
                       <div className="my-2 flex items-center">
-                        {companySeal && data.status !== 'DRAFT' ? (
+                        {effectiveSealUrl && data.status !== 'DRAFT' ? (
                           <img
-                            src={companySeal}
+                            src={effectiveSealUrl}
                             alt="Official Company Seal"
                             className="h-14 max-w-[180px] object-contain"
                             crossOrigin="anonymous"
