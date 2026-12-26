@@ -131,7 +131,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
       recipient: `${recipientName} (${phone})`,
       body: `${modeLabel}${messageText}`,
       // No WhatsApp gateway is connected (Settings > Integrations), so nothing is sent from here
-      status: 'Not sent'
+      status: 'Draft'
     });
     showToast(
       'info',
@@ -152,7 +152,7 @@ export const WhatsAppPreviewModal: React.FC<WhatsAppPreviewModalProps> = ({
       direction: 'Outbound',
       recipient: `${recipientName} (${phone})`,
       body: messageText,
-      status: 'Sent'
+      status: 'Draft' // Fix 11 I3: opened in WhatsApp for the person to send; never logged as sent by the app
     });
     onClose();
   };

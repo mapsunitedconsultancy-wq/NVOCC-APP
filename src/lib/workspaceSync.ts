@@ -802,7 +802,8 @@ export function newAuditEventId(): string {
     const c: any = (globalThis as any).crypto;
     if (c?.randomUUID) rand = String(c.randomUUID()).replace(/-/g, '').slice(0, 12);
   } catch { /* fall through */ }
-  if (!rand) rand = Math.random().toString(36).slice(2, 8) + Math.random().toString(36).slice(2, 8);
+  // Fix 11 R6: never Math.random; without crypto the time + counter part keeps the id unique in this browser
+  if (!rand) rand = 'nc';
   return `aud-${Date.now()}-${auditCounter}-${rand}`;
 }
 

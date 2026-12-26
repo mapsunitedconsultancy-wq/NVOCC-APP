@@ -25,7 +25,6 @@ import {
   sendPasswordResetOtp,
   verifyPasswordResetOtp,
   updatePasswordAfterReset,
-  sendPasswordResetConfirmationEmail,
   formatSupabaseUser
 } from '../../services/authService';
 
@@ -243,24 +242,14 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       return;
     }
 
-    // 1. Dispatch confirmation email stating password was reset
-    const targetEmail = forgotEmail || currentUser?.email || email;
-    try {
-      await sendPasswordResetConfirmationEmail({
-        to: targetEmail,
-        userName: currentUser?.name || targetEmail.split('@')[0],
-      });
-    } catch (mailErr) {
-      console.warn('Confirmation email dispatch notice:', mailErr);
-    }
-
+    // Fix 11 I1 / I3 / R9: the app sends no e-mail (the old "confirmation email dispatched" was a fake log entry)
     setResetLoading(false);
 
     // 2. Notify user with confirmation
     showToast(
       'success',
       'Password Reset Complete',
-      `Confirmation email dispatched to ${targetEmail}. Redirecting to Dashboard...`
+      'Your new password is saved. Redirecting to Dashboard...'
     );
 
     // 3. Clear recovery state & close modal

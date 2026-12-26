@@ -39,7 +39,7 @@ const CM: any[] = [
 
 // ───────────────────────────── F1 ─────────────────────────────
 {
-  const files = ['../utils/invoiceUtils.ts', './jobPnl.ts', '../utils/automationChains.ts', '../services/integrationsService.ts', '../utils/quotationHelpers.ts', '../pages/shipments/CreateShipmentModal.tsx'];
+  const files = ['../utils/invoiceUtils.ts', './jobPnl.ts', '../utils/automationChains.ts', /* Fix 11 I1: integrationsService.ts deleted */ '../utils/quotationHelpers.ts', '../pages/shipments/CreateShipmentModal.tsx'];
   const bad = files.filter(f => /DEFAULT_FX_RATES|USD_TO_INR_RATE|getDefaultFxRate|\b84\.25\b(?!.*(silent|no built-in|never))/.test(read(f).split('\n').filter(l => !/^\s*(\/\/|\*)/.test(l)).join('\n')));
   ok('F1: no fixed exchange-rate constant left in the rate code (DEFAULT_FX_RATES / USD_TO_INR_RATE / getDefaultFxRate / 84.25)', bad.length === 0, bad);
   const job: any = { id: 'J1', jobType: 'Export', status: 'booked', charges: [{ id: 'c1', chargeName: 'Ocean Freight', currency: 'USD', sellRate: 1000, amount: 1000, isCost: false }] };

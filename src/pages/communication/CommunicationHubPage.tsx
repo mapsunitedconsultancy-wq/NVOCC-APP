@@ -81,7 +81,7 @@ export const CommunicationHubPage: React.FC = () => {
       direction: 'Outbound',
       recipient,
       body: scheduleLabel ? `[SCHEDULED ${scheduleLabel}] ${messageText}` : messageText,
-      status: 'Not sent'
+      status: 'Draft'
     });
     setMessageText('');
   };
@@ -270,7 +270,7 @@ export const CommunicationHubPage: React.FC = () => {
                       direction: 'Outbound',
                       recipient: `Bulk Broadcast (${activeShippers.length} shippers)`,
                       body: `[BULK CAMPAIGN] ${messageText}`,
-                      status: 'Not sent',
+                      status: 'Draft',
                     });
                     showToast('info', 'Bulk Update Saved as Draft', `Prepared for ${activeShippers.length} active shipper(s) (respecting STOP list).`);
                   }}

@@ -751,12 +751,12 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                       required
                       value={phone}
                       onChange={e => setPhone(e.target.value)}
-                      placeholder="+91 98250 12345"
+                      placeholder="+91 10-digit mobile"
                       className="w-full bg-[#081220] border border-[#21375B] focus:border-[#E88B2A] rounded-xl pl-10 pr-3 py-2.5 text-xs text-[#F4EFE6] font-mono placeholder-[#556379] focus:outline-hidden"
                     />
                   </div>
                   <span className="text-[11px] text-[#A8A299] mt-1 block">
-                    Format: +91 followed by 10 digits (e.g. +91 98250 12345). Stored as your unique identity.
+                    Format: +91 followed by 10 digits. Stored as your unique identity.
                   </span>
                 </div>
 
@@ -1191,7 +1191,7 @@ export const RegisterPage: React.FC<RegisterPageProps> = ({
                         const val = e.target.value.replace(/[^0-9+\s]/g, '');
                         setFirmPhone(val);
                       }}
-                      placeholder="e.g. +91 98250 12345"
+                      placeholder="+91 10-digit mobile"
                       className="w-full bg-[#081220] border-2 border-[#E88B2A]/40 focus:border-[#E88B2A] rounded-xl px-3 py-2 text-xs text-[#F4EFE6] font-mono focus:outline-hidden"
                     />
                   </div>

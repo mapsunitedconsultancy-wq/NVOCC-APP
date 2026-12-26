@@ -2,6 +2,7 @@ import { usePermission } from '../../utils/usePermission';
 import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
 import React, { useState } from 'react';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { Party } from '../../types';
 import { Users, Plus, Star, Search, ShieldCheck, Mail, Phone, MapPin, Building2, CreditCard, ShieldAlert, Check, Trash2, Archive, RotateCcw, AlertTriangle, ArrowLeft, ExternalLink, Receipt, Ship, Edit3, GitMerge, Upload } from 'lucide-react';
@@ -182,7 +183,7 @@ export const PartyMasterPage: React.FC = () => {
     }
 
     const newP: Party = {
-      id: 'party-' + Date.now(),
+      id: newRecordId('party'), // Fix 11 B6
       name: newName.trim(),
       code: `${newName.trim().replace(/[^A-Z0-9]/gi, '').substring(0, 4).toUpperCase() || 'PRTY'}-${newCity.trim().substring(0, 3).toUpperCase()}`,
       type: newType,
@@ -1461,7 +1462,7 @@ export const PartyMasterPage: React.FC = () => {
                       seenGstins.add(cleanG);
                     }
                     addParty({
-                      id: `party-csv-${Date.now()}-${idx}`,
+                      id: newRecordId('party'), // Fix 11 B6
                       name,
                       code: `${name.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'IMP'}-${idx}`,
                       type: (pType as Party['type']) || 'Shipper',

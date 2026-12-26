@@ -194,12 +194,12 @@ export const ShipmentsPage: React.FC<ShipmentsPageProps> = ({
           {selectedIds.length > 0 && (
             <div className="flex items-center gap-1.5 px-3 py-1 bg-amber-950/60 border border-amber-800/60 rounded-lg text-xs font-semibold text-amber-300">
               <span>{selectedIds.length} Selected</span>
+              {/* Fix 11 I3 / R9 / R10: no message gateway is connected, so nothing can be queued or sent from here;
+                  the button stays, shown disabled with the reason (a job's WhatsApp box saves a message draft) */}
               <button
-                onClick={() => {
-                  showToast('info', 'Bulk Action Triggered', `Status update notification queued for ${selectedIds.length} shipments.`);
-                  setSelectedIds([]);
-                }}
-                className="ml-2 text-xs underline hover:text-[#F4EFE6]"
+                disabled
+                title="No WhatsApp or e-mail gateway is connected, so updates can't be sent from here. Open a job to save a message draft."
+                className="ml-2 text-xs underline opacity-50 cursor-not-allowed"
               >
                 Send Updates
               </button>

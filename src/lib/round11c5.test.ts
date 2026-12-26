@@ -514,7 +514,8 @@ test('F3: with no gateway a message reads Not sent (simulation), the job tab say
   assert.equal(hon.commGatewayLabel(), 'Gateway: Not connected');
   assert.equal(hon.cleanCommBody('Settlement received (Ref: SWIFT-TEST-MT0004) thanks'), 'Settlement received thanks');
   assert.ok(!read('../pages/shipments/ShipmentDetailPage.tsx').includes('Gateway: Connected'));
-  assert.ok(read('../context/AppContext.tsx').includes("status: msg.status === 'Failed' ? 'Failed' : 'Not sent'"));
+  // Fix 11 I3: every app-made message is a Draft (the label above still reads "Not sent (simulation)")
+  assert.ok(read('../context/AppContext.tsx').includes("status: msg.status === 'Failed' ? 'Failed' : 'Draft'"));
 });
 
 test('F4: the Document Vault no longer shows the dead scanned-invoice button', () => {

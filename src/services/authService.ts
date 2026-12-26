@@ -923,7 +923,7 @@ export async function sendPasswordReset(email: string): Promise<AuthResult> {
   return sendPasswordResetOtp(email);
 }
 
-export { sendPasswordResetConfirmationEmail } from './integrationsService';
+// Fix 11 I1: sendPasswordResetConfirmationEmail removed (it logged an e-mail as delivered without sending anything)
 
 /**
  * Password Reset Step 2: Verify the 8-Digit OTP code from email

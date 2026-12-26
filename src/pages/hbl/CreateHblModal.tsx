@@ -2,6 +2,7 @@ import { usePermission } from '../../utils/usePermission';
 import { canonicalPackageKind } from '../../lib/packageKind';
 import { enteredNetWeight, printable } from '../../lib/printFacts';
 import { resolveUsesOfProduct } from '../../lib/usesOfProduct';
+import { getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
 import { hblIssueProblem, hblStepProblem, resolveHblStepJump } from '../../lib/hblStepChecks';
 import React, { useEffect, useState } from 'react';
 import { demoSample, isNewTenantWorkspace } from '../../lib/tenantWorkspace';
@@ -73,7 +74,7 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
     return parts.length > 2 ? `${parts[parts.length - 2]}, India` : demoSample('Gandhidham, Gujarat, India', '');
   });
 
-  const [shipperName, setShipperName] = useState(shipment?.shipperName || demoSample('KRISHNA CERAMICS & TILES PVT LTD', ''));
+  const [shipperName, setShipperName] = useState(shipment?.shipperName || ''); // Fix 11 I2: no sample shipper prefilled
   const [shipperAddress, setShipperAddress] = useState(shipment?.shipperAddress || demoSample('Plot 48, GIDC Phase II, Morbi, Gujarat 363641, India', ''));
   const [consigneeText, setConsigneeText] = useState(
     shipment ? `${demoSample('TO ORDER OF DEUTSCHE BANK AG', shipment.consigneeName)}\n${shipment.consigneeAddress}` : demoSample('TO ORDER OF DEUTSCHE BANK AG\nHamburg, Germany', '')
@@ -173,12 +174,15 @@ export const CreateHblModal: React.FC<CreateHblModalProps> = ({ isOpen, onClose 
   const [usesOfProduct, setUsesOfProduct] = useState(
     shipment?.usesOfProduct || resolveUsesOfProduct('', shipment?.hsCodes || shipment?.hsCode).toUpperCase() || demoSample('COMMERCIAL USE', '')
   );
+  // Fix 11 I2: the description comes from the full HS list (loaded on demand), not a built-in sample list
+  const [hsTick, setHsTick] = useState(0);
+  useEffect(() => { if (!getLoadedHs()) void loadHsList(); return onHsLoaded(() => setHsTick(t => t + 1)); }, []);
   useEffect(() => {
     if (usesOfProduct.trim()) return;
     const fromHs = resolveUsesOfProduct('', hsCodesInput);
     if (fromHs) setUsesOfProduct(fromHs.toUpperCase());
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [hsCodesInput]);
+  }, [hsCodesInput, hsTick]);
   const [usedInIndustry, setUsedInIndustry] = useState(shipment?.usedInIndustry || '-');
   const [commodityClass, setCommodityClass] = useState<'GENERAL' | 'HAZARDOUS'>(
     shipment?.isHazardous ? 'HAZARDOUS' : (shipment?.commodityClass || 'GENERAL')

@@ -93,7 +93,7 @@ export const TdrPage: React.FC = () => {
       channel: 'Email',
       direction: 'Outbound',
       // The app does not send e-mail itself; the file is downloaded and the message is only logged
-      status: 'Not sent',
+      status: 'Draft',
       subject: `TDR / ONBOARD LIST — ${activeSailing.vesselName} V.${activeSailing.voyageNo} (${rows.length} Boxes / ${totalTeu} TEU)`,
       body: `Dear Import Desk,\n\nPlease find attached the Terminal Departure Report (ONBOARD LIST .xlsx) for ${activeSailing.vesselName} - ${activeSailing.voyageNo} sailed from ${activeSailing.polName}.\nTotal Containers: ${rows.length} (${totalTeu} TEU), Total Gross Wt: ${totalGrossKg.toLocaleString()} KG.\n\nRegards,\n${firmDetails.legalName}`,
       attachments: [`TDR - ${activeSailing.vesselName} - ${activeSailing.voyageNo}.xlsx`]

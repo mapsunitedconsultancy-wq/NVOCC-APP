@@ -252,10 +252,13 @@ const hblB: any = {
 const jobB: any = { id: 'J1', status: 'booked', vesselName: 'MAERSK KUTCH', voyageNumber: '652W', hsCode: '', containers: [{ containerNumber: 'MSKU1234565' }] };
 
 test('B1: Uses of Product is prefilled from the HS code description and stays editable', () => {
-  assert.equal(uop.hsDescription('69072100'), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
-  assert.equal(uop.hsDescription('1234'), '', 'a short or unknown code gives nothing, not a guess');
-  assert.equal(uop.hsDescription('99999999'), '');
-  assert.equal(uop.resolveUsesOfProduct('', '69072100, 25081010'), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
+  // Fix 11 I2: there is no built-in sample HS list any more (the full HS file is the source); a given master still works
+  const M = [{ code: '69072100', desc: 'Porcelain Polished Tiles with Water Absorption <= 0.5%' }];
+  assert.equal(uop.hsDescription('69072100'), '', 'no sample list: nothing until the full HS file is loaded');
+  assert.equal(uop.hsDescription('69072100', M), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
+  assert.equal(uop.hsDescription('1234', M), '', 'a short or unknown code gives nothing, not a guess');
+  assert.equal(uop.hsDescription('99999999', M), '');
+  assert.equal(uop.resolveUsesOfProduct('', '69072100, 25081010', M), 'Porcelain Polished Tiles with Water Absorption <= 0.5%');
   assert.equal(uop.resolveUsesOfProduct('FLOORING', '69072100'), 'FLOORING', 'a typed value is never replaced');
   assert.equal(uop.resolveUsesOfProduct('', ''), '');
   const hbl = read('../pages/hbl/CreateHblModal.tsx');
@@ -266,7 +269,8 @@ test('B1: Uses of Product is prefilled from the HS code description and stays ed
   const ctx = read('../context/AppContext.tsx');
   assert.match(ctx, /usesOfProduct: \(overrides\?\.usesOfProduct \|\| si\.parsedData\.usesOfProduct/);
   const typed = siTypedMod.buildTypedSi({ ...siTypedMod.blankTypedSi(), hsCode: '69072100' });
-  assert.equal(typed.parsedData.usesOfProduct, 'PORCELAIN POLISHED TILES WITH WATER ABSORPTION <= 0.5%');
+  // Fix 11 I2: with no full HS file loaded (this test) and no sample list, nothing is prefilled (never a guess)
+  assert.equal(typed.parsedData.usesOfProduct, undefined);
 });
 
 test('B1: a missing Uses of Product is a warning on the Cargo Manifest, never a block', () => {

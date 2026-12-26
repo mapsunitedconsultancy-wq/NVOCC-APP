@@ -52,7 +52,7 @@ export const VgmPage: React.FC = () => {
     equipment: "40'HC" as EquipmentType,
     reading: demoSample(29430, 0) as number,
     wbName: demoSample('APSEZ Container Terminal Weighbridge #04, Mundra', ''),
-    wbSlip: demoSample(`WB-MUN-${new Date().getFullYear()}-${Math.floor(10000 + Math.random() * 89999)}`, ''),
+    wbSlip: '', // Fix 11 R6: the weighbridge slip number is typed, never made up
     cargo: demoSample(24900, 0) as number,
     packing: demoSample(580, 0) as number,
     signatory: '',

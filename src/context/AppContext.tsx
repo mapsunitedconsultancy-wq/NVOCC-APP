@@ -152,6 +152,7 @@ import {
 } from '../lib/workspaceSync';
 import { buildPartyLedgers } from '../lib/customerStatement';
 import { newRecordId } from '../lib/recordIds';
+import { normPartyName } from '../lib/customerStatement';
 import { splitSiBoxWeights, firmPlaceOfIssue } from '../lib/siToHbl';
 import { allocateNumber, planSeries, parseInvoiceSeriesNumber, NUMBER_OFFLINE_MESSAGE, NUMBER_PREFIX_MISSING_MESSAGE, SERIES_PREFIX_PATTERN, type AllocateRpc, type AllocateResult, type DocType } from '../lib/docNumbers';
 import { safeReadJson, safeReadList, safeReadObject, safeWriteJson, safeWriteText, onBrowserStorageFull, BROWSER_STORAGE_FULL_MESSAGE } from '../lib/safeStorage';
@@ -259,6 +260,9 @@ import {
   cachedBrandingImage,
   fetchMissingFirmImages,
 } from '../services/brandingService';
+
+/** Fix 11 I3: the box's own D&D clock for a container alert (from computeDnD / fleetRowDnD on the screen) */
+export interface ContainerAlertFacts { expiryDateFormatted?: string; currentDailyRateINR?: number; expiredDays?: number; accruedChargesINR?: number }
 
 export interface ToastMessage {
   id: string;
@@ -515,7 +519,7 @@ interface AppContextType {
     opts?: { stageDate?: string; base?: ManagedContainer; patch?: Partial<ManagedContainer>; eirNote?: string }
   ) => boolean;
   addContainer: (container: Partial<ManagedContainer>) => void;
-  sendContainerWhatsAppAlert: (containerId: string, templateId: string, recipientOverride?: string) => void;
+  sendContainerWhatsAppAlert: (containerId: string, templateId: string, recipientOverride?: string, dd?: ContainerAlertFacts) => boolean;
   saveCfsChargeToShipment: (shipmentId: string, chargeData: any) => void;
   containerControlInvoices: ContainerControlInvoice[];
   markContainerInvoicePaid: (invoiceId: string) => void;
@@ -532,7 +536,7 @@ interface AppContextType {
   addIgmRecord: (record: IgmRecord) => Promise<IgmRecord | null>;
   updateIgmConsignment: (igmId: string, consignmentId: string, patch: Partial<IgmConsignment>) => boolean;
   setIgmFile: (igmId: string, file: FileRef | null) => void;
-  sendIgmArrivalNotices: (igmId: string) => void;
+  sendIgmArrivalNotices: (igmId: string, consignmentId?: string) => void;
 
   shippingInstructions: ShippingInstruction[];
   addShippingInstruction: (si: ShippingInstruction) => Promise<ShippingInstruction | null>;
@@ -706,7 +710,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, []);
 
   const showToast = useCallback((type: ToastMessage['type'], title: string, description?: string) => {
-    const id = Date.now().toString() + Math.random().toString().slice(2, 5);
+    const id = newRecordId('toast'); // Fix 11 R6: no Math.random
     setToasts(prev => [...prev, { id, type, title, description }]);
     setTimeout(() => {
       removeToast(id);
@@ -2874,42 +2878,54 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     showToast('success', 'Container Registered', `${newCntr.containerNumber} is now tracked in Container Control.`);
   };
 
-  const sendContainerWhatsAppAlert = (containerId: string, templateId: string, recipientOverride?: string) => {
+  // Fix 11 I3 / R6 / R9: no WhatsApp gateway is connected, so the alert is saved as a DRAFT (never "delivered" or
+  // "sent"); the recipient is the number typed or the party's own phone (no made-up number), and the D&D figures are
+  // the box's own clock passed by the caller ("—" when not known, never an invented "3 days overdue").
+  const sendContainerWhatsAppAlert = (containerId: string, templateId: string, recipientOverride?: string, dd?: ContainerAlertFacts): boolean => {
     const c = managedContainers.find(item => item.id === containerId) || managedContainers.find(item => item.containerNumber === containerId && !(item as any).deletedAt);
-    if (!c) return;
-
-    const recipient = recipientOverride || '+91 98250 11492';
+    if (!c) return false;
+    const partyPhone = (() => {
+      const byName = (n?: string) => parties.find(p => !(p as any).deletedAt && normPartyName(p.name) === normPartyName(n || ''));
+      const party = byName(c.shipperName) || byName((c as any).consigneeName);
+      return String((party as any)?.whatsapp || party?.phone || '').trim();
+    })();
+    const recipient = String(recipientOverride || '').trim() || partyPhone;
+    if (!recipient) {
+      showToast('warning', 'No phone on file', `${c.containerNumber}: add a phone number for ${c.shipperName || 'the party'} in Party Master, or type one in the preview.`);
+      return false;
+    }
+    const inr = (n: unknown) => (Number.isFinite(Number(n)) ? Number(n).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 }) : '—');
     const messagePreview = fillWhatsAppTemplate(templateId, {
       SHIPPER_NAME: c.shipperName,
       'CONTAINER#': c.containerNumber,
       CFS_NAME: c.cfsName,
-      EXPIRY_DATE: c.freeTimeEnd,
-      CURRENT_CFS_COST: c.cfsChargesAccruedINR.toLocaleString('en-IN'),
-      DEMURRAGE_RATE: c.demurragePerDayINR.toLocaleString('en-IN'),
-      DAILY_RATE: c.demurragePerDayINR.toLocaleString('en-IN'),
-      DAYS_OVERDUE: '3',
-      TOTAL_ACCRUED: c.totalDemurrageAccruedINR.toLocaleString('en-IN'),
+      EXPIRY_DATE: dd?.expiryDateFormatted || '—',
+      CURRENT_CFS_COST: inr(c.cfsChargesAccruedINR),
+      DEMURRAGE_RATE: dd ? inr(dd.currentDailyRateINR) : '—',
+      DAILY_RATE: dd ? inr(dd.currentDailyRateINR) : '—',
+      DAYS_OVERDUE: dd && Number.isFinite(Number(dd.expiredDays)) ? String(dd.expiredDays) : '—',
+      TOTAL_ACCRUED: dd ? inr(dd.accruedChargesINR) : '—',
       TRACKING_LINK: `${typeof window !== 'undefined' ? window.location.origin : ''}/ccontrol/${c.containerNumber}`,
       CONTACT_PHONE: (firmDetails as any)?.whatsappNumber || firmDetails?.phone || '',
       FIRM_NAME: firmDetails?.tradeName || firmDetails?.legalName || 'Operations Desk'
     });
 
     const newAlert: any = {
-      id: `alt-${Date.now()}`,
+      id: newRecordId('alt'),
       type: templateId.includes('72') ? '72H_ALERT' : templateId.includes('48') ? '48H_ALERT' : templateId.includes('24') ? '24H_ALERT' : 'OVERDUE_ALERT',
       timestamp: formatLocalDateTimeISO().replace('T', ' '),
       recipient: `${recipient} (${c.shipperName})`,
       recipientRole: 'Shipper',
       messagePreview,
-      status: 'delivered'
+      status: 'draft'
     };
 
     setManagedContainers(prev =>
-      prev.map(item => item.id === c.id ? { ...item, alertsSent: [newAlert, ...item.alertsSent] } : item)
+      prev.map(item => item.id === c.id ? { ...item, alertsSent: [newAlert, ...(item.alertsSent || [])] } : item)
     );
 
-    addAuditLog('WHATSAPP_ALERT', 'Container Control', c.containerNumber, `Alert sent to ${recipient}`);
-    showToast('success', 'WhatsApp Alert Sent', `Sent alert to ${recipient}`);
+    addAuditLog('WHATSAPP_ALERT_DRAFT', 'Container Control', c.containerNumber, `Alert draft saved for ${recipient} (not sent: no WhatsApp gateway is connected)`);
+    return true;
   };
 
   const saveCfsChargeToShipment = (shipmentId: string, chargeData: any) => {
@@ -4131,7 +4147,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     appendAuditItem(result.auditLog);
     setAutomationHistory(prev => [result, ...prev]);
-    showToast('success', `HBL ${hbl.hblNumber} Issued!`, 'Original watermark applied, WhatsApp dispatch queued, tracking link live.');
+    // Fix 11 I3: the WhatsApp message is a draft (no gateway is connected); nothing is queued or sent
+    showToast('success', `HBL ${hbl.hblNumber} Issued`, 'Original watermark applied. The WhatsApp message to the shipper is saved as a draft (not sent).');
   };
 
   // Fix 11 C4: only the jobs on THIS sailing (its sailingId, else the same vessel + voyage), never every voyage of the vessel
@@ -4193,7 +4210,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       },
       ...prev
     ]);
-    showToast('warning', `Vessel Delay Applied: ${vesselName}`, `${affected.length} shipments updated to ETA ${revisedEta}. Shippers auto-notified.`);
+    showToast('warning', `Vessel Delay Applied: ${vesselName}`, `${affected.length} shipments updated to ETA ${revisedEta}. Message drafts saved for the shippers (not sent).`);
   };
 
   const addParty = (party: Party) => {
@@ -4507,7 +4524,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     // F3: no WhatsApp / e-mail gateway is connected, so a message is saved as a draft and is never reported as sent
     const newMsg: CommunicationMessage = {
       ...msg,
-      status: msg.status === 'Failed' ? 'Failed' : 'Not sent',
+      // Fix 11 I3: every message the app makes is a Draft (old entries saved as 'Not sent' still show as they are)
+      status: msg.status === 'Failed' ? 'Failed' : 'Draft',
       id: 'msg-' + Date.now(),
       timestamp
     };
@@ -4543,7 +4561,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const addEgmFiling = (filing: EgmFiling) => {
     setEgmFilings(prev => [filing, ...prev]);
     addAuditLog('Created EGM Filing', 'EGM', filing.vesselVoyage, `EGM draft initiated for ${filing.vesselVoyage}`);
-    showToast('success', 'EGM Draft Created', `Vessel ${filing.vesselVoyage} queued for ICEGATE filing.`);
+    // Fix 11 I3 / R9: nothing is sent to ICEGATE; the draft is filed by the person on ICEGATE
+    showToast('success', 'EGM Draft Created', `Draft EGM for ${filing.vesselVoyage} saved. File it on ICEGATE and record the EGM number here.`);
   };
 
   const updateEgmFiling = (id: string, updates: Partial<EgmFiling>) => {
@@ -4640,50 +4659,30 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     addAuditLog(file ? 'Attached IGM file' : 'Removed IGM file', 'IGM', rec.igmNumber || rec.vesselVoyage || rec.id, file ? file.fileName : (rec.attachedFile?.fileName || ''));
   };
 
-  const sendIgmArrivalNotices = (igmId: string) => {
+  // Fix 11 I3 / R9 / R6: nothing is sent from the IGM screen (no WhatsApp or e-mail gateway is connected). The app
+  // saves one arrival-notice message DRAFT per consignee; it no longer marks the lines or the notices "sent", writes
+  // no "Sent" dispatch log and no fixed "Mundra Port" text. A notice becomes SENT only from the Arrival Notices screen,
+  // where the person opens the draft and sends it.
+  const sendIgmArrivalNotices = (igmId: string, consignmentId?: string) => {
     const target = igmRecords.find(r => r.id === igmId);
     if (!target) return;
-    const timeStr = formatSystemTimestamp();
-
-    setIgmRecords(prev => prev.map(r => r.id === igmId ? {
-      ...r,
-      consignments: r.consignments.map(c => ({
-        ...c,
-        arrivalNoticeSent: true,
-        arrivalNoticeSentAt: timeStr
-      }))
-    } : r));
-
-    // Keep the Arrival Notices page in step: every notice of this IGM becomes "Sent" with a dispatch log
-    const igmHbls = new Set(target.consignments.map(c => (c.hblNumber || '').trim().toUpperCase()));
-    setArrivalNotices(prev => prev.map(an => {
-      if (!igmHbls.has((an.hblNumber || '').trim().toUpperCase())) return an;
-      if (an.status === 'SENT' || an.status === 'ACKNOWLEDGED') return an;
-      const log: ArrivalNoticeDispatchLog = {
-        id: `dl-${Date.now()}-${Math.floor(Math.random() * 999)}`,
-        channel: 'WhatsApp',
-        recipient: an.consigneeName,
-        sentAt: formatLocalDateTimeISO().replace('T', ' '),
-        sentBy: currentUser.name,
-        status: 'Sent'
-      };
-      return { ...an, status: 'SENT', dispatchLogs: [log, ...(an.dispatchLogs || [])] };
-    }));
-
-    target.consignments.forEach(c => {
+    const etaText = target.eta ? (formatDateStandard(target.eta) || String(target.eta)) : 'not set';
+    const lines = consignmentId ? target.consignments.filter(c => c.id === consignmentId) : target.consignments;
+    lines.forEach(c => {
+      const estimate = Number((c as any).chargesEstimateINR);
       sendMessage({
         shipmentId: c.hblNumber,
         partyName: c.consignee,
         recipient: c.consignee,
         channel: 'WhatsApp',
         direction: 'Outbound',
-        status: 'Sent',
+        status: 'Draft',
         subject: `Arrival Notice - ${target.vesselVoyage}`,
-        body: `Mundra Port Arrival Notice: Vessel ${target.vesselVoyage} ETA ${target.eta}. Container ${c.containerNumber} (${c.sizeType}). DO charges estimate: ₹${c.chargesEstimateINR}. Please surrender Original BL for delivery order release.`
-      });
+        body: `Arrival notice: vessel ${target.vesselVoyage}, ETA ${etaText}. B/L ${c.hblNumber || '—'}, container ${c.containerNumber || '—'}${c.sizeType ? ` (${c.sizeType})` : ''}.${Number.isFinite(estimate) && estimate > 0 ? ` DO charges estimate: ₹${estimate.toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}.` : ''} Please surrender the original B/L for delivery order release.`
+      } as any);
     });
-
-    showToast('success', 'Arrival Notices Dispatched', `WhatsApp & Email arrival notices sent to ${target.consignments.length} consignees.`);
+    addAuditLog('Arrival notice drafts saved', 'IGM', target.vesselVoyage, `${lines.length} arrival-notice message drafts saved (not sent)`);
+    showToast('info', 'Arrival notice drafts saved (not sent)', `${lines.length} draft${lines.length === 1 ? '' : 's'} saved. Send each notice from the Arrival Notices screen.`);
   };
 
   const hydrateAndAutoParseSi = (si: ShippingInstruction): ShippingInstruction => {
@@ -6604,13 +6603,14 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const dispatchArrivalNotice = (id: string, channel: 'Email' | 'WhatsApp', recipient: string) => {
     const sentAt = formatLocalDateTimeISO().replace('T', ' ');
     const logItem: ArrivalNoticeDispatchLog = {
-      id: `dl-${Date.now()}-${Math.floor(Math.random() * 999)}`,
+      id: newRecordId('dl'),
       channel,
       recipient,
       sentAt,
       sentBy: currentUser.name,
-      // Fix 10 R-f: the app opens the draft; the user sends it. Logged as the draft being opened, not "Sent" by us.
-      status: 'Sent' as any
+      // Fix 10 R-f / Fix 11 I3: the app opens the draft; the person sends it. Logged as the draft being opened, never
+      // "Sent" by the app (the notice moves to SENT because the person dispatched it from this screen)
+      status: 'Draft opened'
     };
 
     const target = arrivalNotices.find(an => an.id === id);

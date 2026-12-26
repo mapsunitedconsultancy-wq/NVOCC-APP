@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { CHARGE_BASES, quantityForBasis, quoteChargeFacts, type ChargeBasis } from '../../lib/chargeBasis';
 import { resolveChargeGstRate } from '../../utils/invoiceUtils';
@@ -228,7 +229,7 @@ export const QuoteRateBuilder: React.FC<QuoteRateBuilderProps> = ({
     if (!preset) return;
     const qty = preset.basis === 'Per Container' ? Math.max(1, quote.containerCount || 1) : 1;
     const newLine: QuotationChargeLine = {
-      id: `qline-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
+      id: newRecordId('qline'), // Fix 11 B6 / R6
       code: preset.code,
       description: preset.description,
       basis: preset.basis,

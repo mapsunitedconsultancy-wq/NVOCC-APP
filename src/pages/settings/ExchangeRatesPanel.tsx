@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import {
   FX_CURRENCIES, FX_RATE_TYPES, validateExchangeRate, copyRatesForward, latestRateDate,
@@ -22,7 +23,8 @@ export const ExchangeRatesPanel: React.FC = () => {
   const [rate, setRate] = useState('');
   const [type, setType] = useState<FxRateType>('Company');
 
-  const rowId = (c: string, t: string) => `fx-${c}-${t}-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`;
+  // Fix 11 B6 / R6: record ids are UUIDs
+  const rowId = (c: string, t: string) => newRecordId(`fx-${c}-${t}`);
 
   const handleAdd = () => {
     const row = { id: rowId(currency, type), date, currency, rate: Number(rate), type };

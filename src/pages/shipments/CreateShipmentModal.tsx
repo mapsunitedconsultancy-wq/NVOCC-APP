@@ -11,7 +11,6 @@ import { Shipment, ContainerItem, ChargeItem, Incoterm, HBL } from '../../types'
 import { SalesQuotation } from '../../types/v4Types';
 import { hydrateQuoteChargeLines } from '../../utils/quotationHelpers';
 import { CHARGE_BASES, basisText, lineAmount, normalizeBasis, quantityForBasis, type ChargeBasis, type ChargeJobFacts } from '../../lib/chargeBasis';
-import { MOCK_EQUIPMENTS, MOCK_HS_CODES } from '../../data/mockData';
 import { PortSelect } from '../../components/common/PortSelect';
 import { DateTimeField } from '../../components/common/DateTimeField';
 import { HsCodeInput } from '../../components/common/HsCodeInput';
@@ -29,7 +28,7 @@ import {
   getContainerCapacitySpec,
 } from '../../lib/iso6346';
 import { Ship, Check, AlertCircle, Plus, Trash2, ArrowRight, ArrowLeft, ShieldAlert, ShieldCheck, Layers } from 'lucide-react';
-import { getEquipmentSpec } from '../../utils/equipmentMaster';
+import { EQUIPMENT_MASTER, getEquipmentSpec } from '../../utils/equipmentMaster';
 import { addDays, addDaysFormatted, formatDateStandard, formatSystemTimestamp, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
 import { getPortDisplayName } from '../../utils/portUtils';
 import { daysBetween, getToday, validateCutoffsBeforeEtd } from '../../lib/time';
@@ -1458,8 +1457,9 @@ export const CreateShipmentModal: React.FC<CreateShipmentModalProps> = ({ isOpen
                             }}
                             className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-1.5 text-[#F4EFE6] text-xs"
                           >
-                            {MOCK_EQUIPMENTS.map(eq => (
-                              <option key={eq.code} value={eq.code}>{eq.code} ({eq.name})</option>
+                            {/* Fix 11 I2: the equipment list comes from the equipment master (the same list as the HBL and VGM) */}
+                            {EQUIPMENT_MASTER.map(eq => (
+                              <option key={eq.isoCode} value={eq.type}>{eq.type} ({eq.display})</option>
                             ))}
                           </select>
                         </div>

@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
+import { getLoadedHs, loadHsList, onHsLoaded } from '../../lib/fullLists';
 import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { ShippingInstruction } from '../../types/v4Types';
@@ -36,6 +37,9 @@ import {
 } from 'lucide-react';
 
 export const ShippingInstructionsPage: React.FC = () => {
+  // Fix 11 I2: "Uses of Product" reads the full HS list (loaded on demand); re-render once it arrives
+  const [, setHsTick] = useState(0);
+  useEffect(() => { if (!getLoadedHs()) void loadHsList(); return onHsLoaded(() => setHsTick(t => t + 1)); }, []);
   const {
     shippingInstructions,
     addShippingInstruction,

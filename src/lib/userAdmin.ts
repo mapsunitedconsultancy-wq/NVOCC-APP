@@ -291,7 +291,8 @@ export function suggestPassword(len: number = 12): string {
       crypto.getRandomValues(a);
       return set[a[0] % set.length];
     }
-    return set[Math.floor(Math.random() * set.length)];
+    // Fix 11 R6: a password is made only with the browser's secure random source (no Math.random fallback)
+    throw new Error('This browser cannot make a secure password (crypto is missing).');
   };
   const chars = [pick(upper), pick(lower), pick(digits), pick(symbols)];
   while (chars.length < Math.max(PASSWORD_MIN_LENGTH, len)) chars.push(pick(all));
@@ -299,7 +300,7 @@ export function suggestPassword(len: number = 12): string {
   for (let i = chars.length - 1; i > 0; i--) {
     const j = Math.floor((typeof crypto !== 'undefined' && crypto.getRandomValues
       ? (() => { const a = new Uint32Array(1); crypto.getRandomValues(a); return a[0] / 2 ** 32; })()
-      : Math.random()) * (i + 1));
+      : 0) * (i + 1));
     [chars[i], chars[j]] = [chars[j], chars[i]];
   }
   return chars.join('');

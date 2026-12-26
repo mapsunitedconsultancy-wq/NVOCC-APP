@@ -210,7 +210,7 @@ const ackVgm = (jobId: string, box: string, extra: Record<string, any> = {}) => 
   const pnlDraft = computeJobPnl(job as any, [draft, proforma] as any, [], () => 90);
   ok('C8: Draft and Proforma are not invoiced revenue in the job P&L', pnlDraft.invoicedRevenueINR === 0);
   ok('C8: revenue / margin are no longer copied onto the job', !/syncShipmentMarginFromBills/.test(read('../context/AppContext.tsx')));
-  ok('F1: no 84.25 constant left in jobPnl / invoiceUtils / carrierRules / integrations', !/84\.25/.test(read('./jobPnl.ts') + read('../utils/invoiceUtils.ts') + read('../data/container-control/carrierRules.ts') + read('../services/integrationsService.ts')));
+  ok('F1: no 84.25 constant left in jobPnl / invoiceUtils / carrierRules / integrations', !/84\.25/.test(read('./jobPnl.ts') + read('../utils/invoiceUtils.ts') + read('../data/container-control/carrierRules.ts') /* Fix 11 I1: integrationsService.ts (fake integrations) was deleted */));
 }
 
 // ─────────────────────────────────────────────── F6: agent entries in the job P&L

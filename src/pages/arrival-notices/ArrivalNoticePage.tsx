@@ -1,5 +1,6 @@
 import { findIgmForNotice, isImportJobForNotice } from '../../lib/arrivalNoticeRules';
 import React, { useState, useMemo } from 'react';
+import { newRecordId } from '../../lib/recordIds';
 import { useApp } from '../../context/AppContext';
 import { ArrivalNoticeRecord } from '../../types';
 import { DEFAULT_ARRIVAL_NOTICE_CLAUSES } from '../../data/phase3MockData';
@@ -176,7 +177,7 @@ export const ArrivalNoticePage: React.FC = () => {
           parties: parties as any[],
           firm: firmDetails as any,
           now: formatDateStandard(getSystemDate()),
-          id: `an-${Date.now()}-${idx}-${Math.floor(Math.random() * 999)}`,
+          id: newRecordId('an'), // Fix 11 B6 / R6
           ddTariffs,
         }) as ArrivalNoticeRecord;
         const upiId = getPrimaryBankAccount(firmDetails)?.upiId;

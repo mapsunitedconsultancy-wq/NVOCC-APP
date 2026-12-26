@@ -154,7 +154,8 @@ export const Header: React.FC<HeaderProps> = ({
     { role: 'operations', label: 'Operations', desc: 'Shipments, HBLs, manifests & container ops' },
     { role: 'finance', label: 'Finance', desc: 'Tax invoices, agent ledgers & payments' },
     { role: 'sales', label: 'Sales', desc: 'Quotes, tariffs, CRM & commercial pipeline' },
-    { role: 'customer', label: isNewTenantWorkspace() ? 'Customer' : 'Customer (Krishna Ceramics)', desc: 'External shipper self-service portal' }
+    { role: 'customer', label: 'Customer', // Fix 11 I2: no sample customer name in the role switcher
+      desc: 'External shipper self-service portal' }
   ];
 
   return (

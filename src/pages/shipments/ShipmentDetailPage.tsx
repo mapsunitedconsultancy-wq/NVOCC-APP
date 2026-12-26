@@ -461,7 +461,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
       direction: 'Outbound',
       recipient: shipment.shipperName,
       body: waMessage,
-      status: 'Sent'
+      status: 'Draft' // Fix 11 I3: opened in WhatsApp for the person to send; never logged as sent by the app
     });
     setShowWhatsAppBox(false);
     setWaMessage('');

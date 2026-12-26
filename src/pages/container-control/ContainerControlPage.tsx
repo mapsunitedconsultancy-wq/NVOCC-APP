@@ -324,12 +324,15 @@ export const ContainerControlPage: React.FC = () => {
   };
 
   const handleBulkWhatsApp = () => {
+    let drafted = 0;
     selectedContainerIds.forEach(id => {
       // B28: each box gets the template that fits its own clock (overdue / 24h / 48h / 72h), not a blanket 72h notice.
       const dd = dndByContainerId.get(id);
-      sendContainerWhatsAppAlert(id, pickDdAlertTemplateId(dd?.daysRemaining));
+      // Fix 11 I3: the box's own D&D figures go into the message; the recipient is the party's phone on file
+      if (sendContainerWhatsAppAlert(id, pickDdAlertTemplateId(dd?.daysRemaining), undefined, dd as any)) drafted++;
     });
-    showToast('success', 'Bulk Alerts Dispatched', `WhatsApp alerts dispatched to ${selectedContainerIds.length} container consignees.`);
+    // Fix 11 I3 / R9: nothing is sent (no WhatsApp gateway is connected); the alerts are saved as drafts
+    showToast('info', 'Alert drafts saved (not sent)', `${drafted} of ${selectedContainerIds.length} WhatsApp alerts saved as drafts. No WhatsApp gateway is connected: send them from WhatsApp yourself.`);
     setSelectedContainerIds([]);
   };
 
@@ -767,7 +770,7 @@ export const ContainerControlPage: React.FC = () => {
                     className="flex items-center gap-1 px-2.5 py-1 rounded bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-[11px] transition-colors"
                   >
                     <MessageSquare className="w-3.5 h-3.5" />
-                    <span>Send WhatsApp Alert</span>
+                    <span>Save WhatsApp alert drafts</span>
                   </button>
 
                   <button
@@ -1912,12 +1915,15 @@ export const ContainerControlPage: React.FC = () => {
                         showToast('error', 'Alert not recorded', 'Save a stage for this container first so the alert can be logged against it.');
                         return;
                       }
-                      sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim());
+                      // Fix 11 I3: saved as a draft with the box's own D&D figures (nothing is sent)
+                      if (sendContainerWhatsAppAlert(previewBox.c.containerNumber, selectedTemplateId, customPhone.trim(), previewBox.dd as any)) {
+                        showToast('info', 'Alert draft saved (not sent)', `No WhatsApp gateway is connected. Send it to ${customPhone.trim()} from WhatsApp yourself.`);
+                      }
                     }}
                     className="flex items-center gap-1.5 px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-xs transition-colors shadow-md"
                   >
                     <Send className="w-3.5 h-3.5" />
-                    <span>Send Test WhatsApp Alert</span>
+                    <span>Save alert draft</span>
                   </button>
                 </div>
               </div>

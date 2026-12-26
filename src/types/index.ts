@@ -1161,7 +1161,8 @@ export interface ArrivalNoticeDispatchLog {
   recipient: string;
   sentAt: string;
   sentBy: string;
-  status: 'Sent' | 'Delivered' | 'Acknowledged';
+  /** Fix 11 I3: 'Draft opened' = the app opened the e-mail / WhatsApp draft for the person to send */
+  status: 'Sent' | 'Delivered' | 'Acknowledged' | 'Draft opened';
 }
 
 export interface ArrivalNoticeRecord {

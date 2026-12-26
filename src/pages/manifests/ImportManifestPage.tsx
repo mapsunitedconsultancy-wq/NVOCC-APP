@@ -479,12 +479,9 @@ export const ImportManifestPage: React.FC = () => {
     };
   };
 
+  // Fix 11 I3: saves message drafts only; no line is marked "sent" by the app
   const handleSendNotices = (igm: IgmRecord) => {
     sendIgmArrivalNotices(igm.id);
-    setSelectedIgm(prev => prev && prev.id === igm.id ? {
-      ...prev,
-      consignments: prev.consignments.map(c => ({ ...c, arrivalNoticeSent: true }))
-    } : prev);
   };
 
   return (
@@ -1022,7 +1019,7 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-bold text-xs shadow-sm"
               >
                 <Send className="w-3.5 h-3.5" />
-                <span>Bulk Send Arrival Notices (WhatsApp + Email)</span>
+                <span>Save arrival notice drafts (all lines)</span>
               </button>
             </div>
           </div>
@@ -1171,17 +1168,19 @@ HBL: LCMUNHAM2600299 | SHPR: HENKEL AG | CNEE: KUTCH CHEMICAL INDUSTRIES LTD | 1
                       <td className="p-3">
                         {isArrivalNoticeSentForHbl(c.hblNumber, arrivalNotices, c.arrivalNoticeSent) ? (
                           <span className="text-emerald-400 font-semibold text-[11px] flex items-center gap-1">
-                            <CheckCircle2 className="w-3.5 h-3.5" /> Sent via WhatsApp
+                            {/* Fix 11 I3: the notice was dispatched by a person (the channel is on the notice's own log) */}
+                            <CheckCircle2 className="w-3.5 h-3.5" /> Notice sent
                           </span>
                         ) : (
                           <button
                             onClick={() => {
-                              sendIgmArrivalNotices(selectedIgm.id);
-                              showToast('success', 'Arrival Notice Dispatched', `Sent to ${c.consignee}`);
+                              // Fix 11 I3: a message draft for this consignee only; nothing is sent from here
+                              sendIgmArrivalNotices(selectedIgm.id, c.id);
                             }}
+                            title="Saves a WhatsApp message draft for this consignee (no gateway is connected). Send the notice from the Arrival Notices screen."
                             className="px-2 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-xs font-semibold text-[#F4EFE6]"
                           >
-                            Send Notice
+                            Draft notice
                           </button>
                         )}
                       </td>

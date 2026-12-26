@@ -1332,7 +1332,8 @@ test('F10: TDR voyage picker lists every voyage with jobs; the agent e-mail come
   assert.equal(tdrMod.tdrContainerText('msku 123456-5'), 'MSKU1234565');
   const page = read('../pages/tdr/TdrPage.tsx');
   assert.doesNotMatch(page, /gulfmaritime/);
-  assert.match(page, /'Not sent'/);
+  // Fix 11 I3: every app-made message is a Draft (it still reads "Not sent (simulation)" on screen)
+  assert.match(page, /status: 'Draft'/);
 });
 
 test('F11: cargo manifest groups by B/L, reports the 9 sections, and never invents a net weight', () => {
@@ -1454,6 +1455,8 @@ test('F15: the register hides Delete on a job that has invoices, bills, HBL, MBL
 
 test('F: dispatches are only logged, never sent', () => {
   const wa = read('../components/common/WhatsAppPreviewModal.tsx');
-  assert.match(wa, /'Not sent'/);
+  // Fix 11 I3: app-made messages are saved as Draft
+  assert.match(wa, /status: 'Draft'/);
+  assert.doesNotMatch(wa, /status: 'Sent'/);
   assert.match(wa, /Saved to the message log, not sent/);
 });
