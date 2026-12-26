@@ -1,6 +1,7 @@
 import { PortsSettings } from './PortsSettings';
 import { ExchangeRatesPanel } from './ExchangeRatesPanel';
 import { TallyLedgerPanel } from './TallyLedgerPanel';
+import { ImportPanel } from './ImportPanel';
 import { CHARGE_BASES } from '../../lib/chargeBasis';
 import { isNewTenantWorkspace, demoSample } from '../../lib/tenantWorkspace';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
@@ -92,7 +93,7 @@ export const SettingsPage: React.FC = () => {
     exchangeRates,
   } = useApp();
 
-  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates'>('firm');
+  const [activeTab, setActiveTab] = useState<'firm' | 'branding' | 'audit' | 'bank' | 'charges' | 'tally' | 'import' | 'users' | 'numbering' | 'integrations' | 'branches' | 'approvals' | 'ports' | 'rates'>('firm');
   // Fix 9 E12: the full audit history is read only when the Audit Log tab is opened
   useEffect(() => { if (activeTab === 'audit') loadFullAuditLog(); }, [activeTab, loadFullAuditLog]);
   // R28: opening Users re-reads the company users table, so a login made through admin-users always shows here.
@@ -429,6 +430,7 @@ export const SettingsPage: React.FC = () => {
           { id: 'rates', label: `Exchange Rates (${exchangeRates.length})` },
           { id: 'charges', label: `Charge Master (${chargeMaster.length})` },
           { id: 'tally', label: 'Tally Ledgers' },
+          { id: 'import', label: 'Import' },
           { id: 'users', label: `Users & Roles (${users.length})` },
           { id: 'audit', label: `Audit Log (${auditLogs.length})` },
           { id: 'numbering', label: 'Document Numbering Series' },
@@ -2431,6 +2433,7 @@ export const SettingsPage: React.FC = () => {
       {/* Fix 10 D1: TAB — EXCHANGE RATES */}
       {activeTab === 'rates' && <ExchangeRatesPanel />}
       {activeTab === 'tally' && <TallyLedgerPanel />}
+      {activeTab === 'import' && <ImportPanel />}
 
       {/* Fix 10 B24: the Subscription tab was removed (Aman sets prices outside the app) */}
 

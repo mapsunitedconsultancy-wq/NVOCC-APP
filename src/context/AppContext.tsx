@@ -23,6 +23,7 @@ import {
   DocumentItem,
   AuditLogItem,
   CommunicationMessage,
+  OpeningBalanceEntry,
   DeliveryOrderItem,
   SpecialRateRequest,
   ExportManifest,
@@ -58,7 +59,7 @@ import {
   getSystemDate,
   parseStandardDate
 } from '../utils/systemClock';
-import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff } from '../lib/ddTariffs';
+import { computeDnD, setCompanyDdTariffs, setDdExchangeRate, tariffAfterRemoveText, validateCompanyTariff, type CompanyDdTariff, type CompanyDdDirection } from '../lib/ddTariffs';
 import { mirrorCreditNoteFields, normalizeCreditNotes, isFullyCredited, openToCreditINR } from '../lib/creditNotes';
 import { resolveCompanyUsdRate } from '../lib/companyFx';
 import { eirNextStage, formatStageTimestampDisplay, stageTimestamp, jobPatchForStage, stageIndex } from '../lib/containerStageSync';
@@ -414,6 +415,9 @@ interface AppContextType {
   exchangeRates: ExchangeRate[];
   addExchangeRates: (rows: ExchangeRate[]) => boolean;
   repositioningMoves: RepositioningMove[];
+  openingBalances: OpeningBalanceEntry[];
+  /** Fix 10 D10: import rows parsed from a spreadsheet into a collection. Returns how many were added. */
+  importRecords: (type: 'parties' | 'charges' | 'ddTariffs' | 'openingBalances', rows: Record<string, any>[]) => number;
   addRepositioningMove: (move: RepositioningMove) => void;
   removeRepositioningMove: (id: string) => void;
 
@@ -2049,6 +2053,18 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     try { localStorage.setItem('maps_repositioning_moves_v1', JSON.stringify(repositioningMoves)); } catch { /* ignore */ }
   }, [repositioningMoves]);
 
+  // Fix 10 D10: imported opening balances (carried-forward receivables), synced
+  const [openingBalances, setOpeningBalances] = useState<OpeningBalanceEntry[]>(() => {
+    try {
+      const saved = localStorage.getItem('maps_opening_balances_v1');
+      if (saved) { const p = JSON.parse(saved); if (Array.isArray(p)) return p; }
+    } catch { /* ignore */ }
+    return [];
+  });
+  useEffect(() => {
+    try { localStorage.setItem('maps_opening_balances_v1', JSON.stringify(openingBalances)); } catch { /* ignore */ }
+  }, [openingBalances]);
+
   // B5 + Fix 10 A5: keep the D&D / Agent Accounting fallback rate in step with the Exchange Rates table (then invoices).
   useEffect(() => {
     const companyFx = resolveCompanyUsdRate(invoices as any[], exchangeRates);
@@ -2080,6 +2096,67 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
   const removeRepositioningMove = (id: string) => {
     setRepositioningMoves(prev => prev.filter(m => m.id !== id));
+  };
+
+  // Fix 10 D10: bulk-import already-validated rows into a collection (one audit row, safe defaults for old records).
+  const importRecords = (type: 'parties' | 'charges' | 'ddTariffs' | 'openingBalances', rows: Record<string, any>[]): number => {
+    if (!rows || rows.length === 0) return 0;
+    const now = Date.now();
+    if (type === 'parties') {
+      const made: Party[] = rows.map((r, i) => ({
+        id: `imp-party-${now}-${i}`,
+        name: String(r.name || '').trim(),
+        code: String(r.name || '').trim().slice(0, 4).toUpperCase() || `IMP${i}`,
+        type: (['Shipper', 'Consignee', 'Overseas Agent', 'Shipping Agent', 'Carrier', 'CHA', 'Transporter', 'CFS Operator', 'Slot Operator', 'Co-Loader'].includes(String(r.type)) ? r.type : 'Shipper') as Party['type'],
+        country: String(r.country || 'India').trim(),
+        city: String(r.city || '').trim(),
+        state: String(r.state || '').trim(),
+        address: String(r.address || '').trim(),
+        gstin: String(r.gstin || '').trim() || undefined,
+        email: String(r.email || '').trim() || undefined,
+        phone: String(r.phone || '').trim() || undefined,
+      } as any));
+      setParties(prev => [...made, ...prev]);
+    } else if (type === 'charges') {
+      const made: ChargeMasterItem[] = rows.map((r, i) => ({
+        id: `imp-charge-${now}-${i}`,
+        code: String(r.code || '').trim().toUpperCase(),
+        name: String(r.name || '').trim(),
+        category: (r.category || 'Misc') as any,
+        sacCode: String(r.sacCode || '').trim(),
+        gstRate: ([0, 5, 12, 18].includes(Number(r.gstRate)) ? Number(r.gstRate) : 18) as any,
+        defaultCurrency: (String(r.defaultCurrency).toUpperCase() === 'USD' ? 'USD' : 'INR') as any,
+        defaultRate: Number(r.defaultRate) || 0,
+        exportZeroRatedUnderLut: false,
+      }));
+      setChargeMaster(prev => [...prev, ...made]);
+    } else if (type === 'ddTariffs') {
+      const made: CompanyDdTariff[] = rows.map((r, i) => ({
+        id: `imp-dd-${now}-${i}`,
+        line: String(r.line || '').trim(),
+        port: String(r.port || '').trim(),
+        size: (String(r.size).replace(/[^0-9]/g, '') === '40' ? '40' : '20') as '20' | '40',
+        direction: (String(r.direction).toLowerCase().startsWith('imp') ? 'Import' : 'Export') as CompanyDdDirection,
+        freeDays: Number(r.freeDays) || 0,
+        currency: (String(r.currency).toUpperCase() === 'USD' ? 'USD' : 'INR') as 'INR' | 'USD',
+        slabs: [{ fromDay: (Number(r.freeDays) || 0) + 1, toDay: null, ratePerDay: Number(r.ratePerDay) || 0 }],
+      }));
+      setDdTariffs(prev => [...prev, ...made]);
+    } else if (type === 'openingBalances') {
+      const made: OpeningBalanceEntry[] = rows.map((r, i) => ({
+        id: `imp-ob-${now}-${i}`,
+        partyName: String(r.partyName || '').trim(),
+        invoiceNo: String(r.invoiceNo || '').trim(),
+        date: String(r.date || '').trim(),
+        amount: Number(r.amount) || 0,
+        dueDate: String(r.dueDate || '').trim() || undefined,
+        importedAt: getSystemDateISO(),
+      }));
+      setOpeningBalances(prev => [...made, ...prev]);
+    }
+    addAuditLog('Imported records', 'Settings', type, `${currentUser.name} imported ${rows.length} ${type} row(s) from a spreadsheet.`);
+    showToast('success', 'Import complete', `${rows.length} ${type} row(s) added.`);
+    return rows.length;
   };
 
   // Fix 10 A12: which party each Customer login (by lowercased email) may see on the portal. Synced company data.
@@ -6005,7 +6082,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     consolidationBoxes, agentTransactions, egmFilings, arrivalNoticeClauses, srrs, carrierRates,
     oldQuotes: quotations, waOptOuts, quoteLaneTemplates,
     // Fix 10 A12: Customer-login → party-id map; D1: exchange rates; D20: repositioning moves
-    customerPartyLinks, exchangeRates, repositioningMoves,
+    customerPartyLinks, exchangeRates, repositioningMoves, openingBalances,
   };
 
   /** Put a saved company workspace on screen. `replaceEmpty` (after a refused save) also takes empty lists from the database. */
@@ -6056,6 +6133,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     }
     if (take(snap.exchangeRates)) setExchangeRates(snap.exchangeRates!);
     if (take(snap.repositioningMoves)) setRepositioningMoves(snap.repositioningMoves!);
+    if (take(snap.openingBalances)) setOpeningBalances(snap.openingBalances!);
     if (snap.numberingConfig) {
       setNumberingConfig(prev => {
         const merged = { ...prev, ...snap.numberingConfig };
@@ -6381,6 +6459,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     customerPartyLinks,
     exchangeRates,
     repositioningMoves,
+    openingBalances,
   ]);
 
   // Back on the tab: send any audit rows still waiting, and pick up rows saved by colleagues.
@@ -6529,6 +6608,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         repositioningMoves,
         addRepositioningMove,
         removeRepositioningMove,
+        openingBalances,
+        importRecords,
         documents,
         addDocument,
         removeDocument,

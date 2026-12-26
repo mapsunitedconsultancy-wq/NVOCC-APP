@@ -45,6 +45,8 @@ export const WORKSPACE_COLLECTION_KEYS = [
   'exchangeRates',
   // Fix 10 D20: planned empty-container repositioning moves
   'repositioningMoves',
+  // Fix 10 D10: imported opening balances (carried-forward receivables)
+  'openingBalances',
   // Fix 10 A12: Customer-login → party-id links (object, not a list)
   'customerPartyLinks',
 ] as const;
@@ -86,6 +88,7 @@ export const LIST_DROP_GUARD_KEYS = [
   'quoteLaneTemplates',
   'exchangeRates',
   'repositioningMoves',
+  'openingBalances',
 ] as const;
 
 export type DropGuardKey = (typeof LIST_DROP_GUARD_KEYS)[number];
@@ -219,6 +222,7 @@ export function droppedListSaveMessage(keys: DropGuardKey[]): string {
     quoteLaneTemplates: 'quote lane templates',
     exchangeRates: 'exchange rates',
     repositioningMoves: 'repositioning moves',
+    openingBalances: 'opening balances',
   };
   const names = keys.map(k => labels[k] || k).join(', ');
   return `Save stopped: it would remove all ${names}. Please refresh.`;

@@ -51,6 +51,7 @@ export interface WorkspaceSnapshot {
   exchangeRates?: any[];
   // Fix 10 D20: planned empty-container repositioning moves
   repositioningMoves?: any[];
+  openingBalances?: any[];
   // Fix 10 A12: map a Customer login (by lowercased email) to the party id it may see on the portal
   customerPartyLinks?: Record<string, string>;
   updatedAt?: string;

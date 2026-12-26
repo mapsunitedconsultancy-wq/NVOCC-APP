@@ -896,6 +896,17 @@ export interface AuditLogItem {
   newValue?: string;
 }
 
+/** Fix 10 D10: an opening-balance entry imported from the old system — a receivable carried forward. Appears in the party statement. */
+export interface OpeningBalanceEntry {
+  id: string;
+  partyName: string;
+  invoiceNo: string;
+  date: string;      // ISO or display; the statement reads it as the document date
+  amount: number;    // INR, positive = owed to us (debit)
+  dueDate?: string;
+  importedAt: string;
+}
+
 export interface CommunicationMessage {
   id: string;
   shipmentId?: string;

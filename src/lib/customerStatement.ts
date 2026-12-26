@@ -138,9 +138,26 @@ export function ageingOf(invoices: Rec[], today: Date): { buckets: AgeingBuckets
   return { buckets, open: open.sort((a, b) => b.daysPastDue - a.daysPastDue) };
 }
 
+/** Fix 10 D10: an imported opening balance looks like a plain issued invoice to the statement (a carried-forward debit). */
+export interface OpeningEntry { partyName: string; invoiceNo: string; date: string; amount: number; dueDate?: string }
+function openingAsInvoices(entries: OpeningEntry[] | undefined, party: StatementParty): Rec[] {
+  if (!entries || entries.length === 0) return [];
+  const name = normPartyName(party.name);
+  return entries
+    .filter(e => name && normPartyName(e.partyName) === name && (Number(e.amount) || 0) !== 0)
+    .map(e => {
+      const amt = r2(Number(e.amount) || 0);
+      return {
+        id: `ob-${e.invoiceNo}`, invoiceNumber: e.invoiceNo, invoiceType: 'Invoice', status: 'Issued',
+        billToPartyName: e.partyName, invoiceDate: e.date, dueDate: e.dueDate || e.date,
+        grandTotal: amt, balanceDue: amt, amountPaid: 0, payments: [], shipmentId: '',
+      } as Rec;
+    });
+}
+
 /** The statement for `party` between `from` and `to` (yyyy-mm-dd, both included). */
-export function buildStatement(invoices: Rec[], party: StatementParty, range: { from: string; to: string }, today: Date): Statement {
-  const mine = partyInvoices(invoices, party);
+export function buildStatement(invoices: Rec[], party: StatementParty, range: { from: string; to: string }, today: Date, openingEntries?: OpeningEntry[]): Statement {
+  const mine = [...partyInvoices(invoices, party), ...openingAsInvoices(openingEntries, party)];
   const events = eventsFor(mine);
   let opening = 0;
   const rows: StatementRow[] = [];
