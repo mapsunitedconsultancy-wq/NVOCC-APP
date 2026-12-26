@@ -21,7 +21,7 @@ import { formatLocalDateTimeISO } from '../../lib/time';
 import { resolveDocPrefix } from '../../lib/manifestDocs';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { getEquipmentSpec } from '../../utils/equipmentMaster';
-import { readCachedBrandingAsset } from '../../services/brandingService';
+import { firmImage } from '../../services/brandingService';
 import { buildBlankDgdModel, buildDgdPrintModel } from '../../lib/dgdModel';
 import { downloadDgdFormatPdf } from '../../lib/dgdPdf';
 import { isFlashPointRequired, isPackingGroupExempt } from '../../lib/dgForm';
@@ -118,7 +118,7 @@ export const DangerousGoodsPage: React.FC = () => {
   const [packerName, setPackerName] = useState('');
   const [packerPlaceDate, setPackerPlaceDate] = useState('');
   const [isDownloadingPdfId, setIsDownloadingPdfId] = useState<string | null>(null);
-  const effectiveLogoUrl = firmDetails?.logoUrl || readCachedBrandingAsset('logo') || '';
+  const effectiveLogoUrl = firmImage(firmDetails as any, 'logo'); // Fix 11 B10: one rule for company images
 
   const resolveDgdContext = (item: DangerousGoodsItem) => {
     const linkedHbl = hbls.find(

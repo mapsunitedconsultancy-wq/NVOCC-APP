@@ -22,7 +22,7 @@ import { UpiQr, TextQr } from './UpiQr';
 import { Printer, Download, X, ShieldCheck, Check, Copy, ExternalLink, FileText, CheckCircle2, Loader2, Share2, Eye, ZoomIn, ZoomOut, RefreshCw, AlertTriangle } from 'lucide-react';
 import { formatINR, formatINRFull, formatUSD, numberToWordsINR } from '../../utils/formatters';
 import { processImageFile } from '../../utils/imageUtils';
-import { readCachedBrandingAsset } from '../../services/brandingService';
+import { firmImage } from '../../services/brandingService';
 import { buildTrackingUrl, CUSTOMER_FACING_DOC_TYPES, getMissingFirmIdentityFields, getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { resolveDgFlashPoint, resolveDgHandlingNote, validateDgdRequiredFields } from '../../lib/dgMaster';
 import { getPortDisplayName, sanitizePortText } from '../../utils/portUtils';
@@ -53,7 +53,7 @@ import html2canvas from 'html2canvas';
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
 export const PrintModal: React.FC = () => {
-  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers, invoices: allInvoices } = useApp();
+  const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, uploadCompanySeal, removeCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers, invoices: allInvoices } = useApp();
 
   const [activeTab, setActiveTab] = useState<'front' | 'annexure' | 'terms' | 'all'>('front');
   const [selectedCopy, setSelectedCopy] = useState<'ORIGINAL 1' | 'ORIGINAL 2' | 'ORIGINAL 3' | 'COPY NON-NEGOTIABLE' | 'TELEX RELEASED'>('ORIGINAL 1');
@@ -73,10 +73,11 @@ export const PrintModal: React.FC = () => {
   const type = activePrintDoc?.type;
   const data = activePrintDoc?.data || {};
 
-  const effectiveLogoUrl = firmDetails?.logoUrl || readCachedBrandingAsset('logo') || '';
-  const effectiveLetterheadUrl = firmDetails?.letterheadUrl || readCachedBrandingAsset('letterhead') || '';
-  const effectiveSignatureUrl = firmDetails?.signatureUrl || readCachedBrandingAsset('signature') || '';
-  const effectiveSealUrl = companySeal || readCachedBrandingAsset('seal') || '';
+  // Fix 11 B10 / H1: every print takes the company images through one helper (the company's saved paths first)
+  const effectiveLogoUrl = firmImage(firmDetails as any, 'logo');
+  const effectiveLetterheadUrl = firmImage(firmDetails as any, 'letterhead');
+  const effectiveSignatureUrl = firmImage(firmDetails as any, 'signature');
+  const effectiveSealUrl = firmImage(firmDetails as any, 'seal') || companySeal || '';
   // D17: a provenance line printed on HBL / DO / invoice / statement / quote.
   const digitallyGeneratedLine = `Digitally generated on ${formatDateStandard(getSystemDate())} by ${personDisplayName(currentUser?.name, currentUser?.email)}`;
 
@@ -292,10 +293,10 @@ export const PrintModal: React.FC = () => {
             // Best-effort fallback from localStorage if matching asset kind
             const alt = img.alt.toLowerCase();
             const fallback =
-              alt.includes('letterhead') ? readCachedBrandingAsset('letterhead') :
-              alt.includes('logo') ? readCachedBrandingAsset('logo') :
-              alt.includes('signature') ? readCachedBrandingAsset('signature') :
-              alt.includes('seal') ? readCachedBrandingAsset('seal') : '';
+              alt.includes('letterhead') ? firmImage(firmDetails as any, 'letterhead') :
+              alt.includes('logo') ? firmImage(firmDetails as any, 'logo') :
+              alt.includes('signature') ? firmImage(firmDetails as any, 'signature') :
+              alt.includes('seal') ? firmImage(firmDetails as any, 'seal') : '';
             if (fallback) {
               restores.push({ img, origSrc: src });
               img.src = fallback;
@@ -1681,8 +1682,8 @@ export const PrintModal: React.FC = () => {
                                       const file = e.target.files?.[0];
                                       if (file) {
                                         try {
-                                          const dataUrl = await processImageFile(file);
-                                          if (setCompanySeal(dataUrl)) showToast('success', 'Company Seal Updated', 'New seal printed on HBL document.');
+                                          // Fix 11 B10: saved for the whole company (by path), not only in this browser
+                                          if (await uploadCompanySeal(file)) showToast('success', 'Company Seal Updated', 'Saved for your company: it prints on HBLs for every login.');
                                         } catch {
                                           showToast('error', 'Upload Failed', 'Could not process the selected image.');
                                         }
@@ -1694,7 +1695,7 @@ export const PrintModal: React.FC = () => {
                                   <button
                                     type="button"
                                     onClick={() => {
-                                      if (setCompanySeal(null)) showToast('info', 'Seal Reset', 'Default official carrier seal restored.');
+                                      removeCompanySeal().then(ok => { if (ok) showToast('info', 'Seal Removed', 'The company seal was removed for every login.'); });
                                     }}
                                     className="px-1.5 py-0.5 rounded text-[8px] font-bold bg-rose-600 text-white shadow hover:bg-rose-500 cursor-pointer"
                                     title="Reset to default carrier seal"

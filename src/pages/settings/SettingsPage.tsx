@@ -35,9 +35,8 @@ import { APPROVAL_RULES, approvalRuleLabel } from '../../lib/approvalRules';
 import {
   uploadBrandingAsset,
   removeBrandingAsset,
-  saveBrandingTaglineToSupabase,
   saveFirmIdentityToSupabase,
-  readCachedBrandingAsset,
+  firmImage,
   WORKSPACE_FILES_BUCKET,
   BrandingAssetKind,
 } from '../../services/brandingService';
@@ -54,6 +53,7 @@ export const SettingsPage: React.FC = () => {
   const {
     firmDetails,
     updateFirmDetails,
+    saveCompanyNow,
     branchOffices,
     setBranchOfficeActive,
     auditLogs,
@@ -121,9 +121,10 @@ export const SettingsPage: React.FC = () => {
     else setNumServerChanged(true);
   }, [numberingConfig]); // eslint-disable-line react-hooks/exhaustive-deps
   const reloadNumForm = () => { setNumForm(numberingConfig); setNumFormBase(numberingConfig); setNumServerChanged(false); };
-  const [logoPreview, setLogoPreview] = useState<string | null>(() => firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
-  const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
-  const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
+  // Fix 11 B10: one rule for the company images (firmImage): the company's saved path first
+  const [logoPreview, setLogoPreview] = useState<string | null>(() => firmImage(firmDetails, 'logo') || null);
+  const [letterheadPreview, setLetterheadPreview] = useState<string | null>(() => firmImage(firmDetails, 'letterhead') || null);
+  const [signaturePreview, setSignaturePreview] = useState<string | null>(() => firmImage(firmDetails, 'signature') || null);
   const [letterheadTagline, setLetterheadTagline] = useState<string>(firmDetails.letterheadTagline || 'NVOCC · FREIGHT FORWARDER · LOGISTICS');
   // D17: authorised signatory name + designation printed on HBL / DO / invoice / statement / quote
   const [signatoryName, setSignatoryName] = useState<string>((firmDetails as any).signatoryName || '');
@@ -254,9 +255,9 @@ export const SettingsPage: React.FC = () => {
 
   // Keep Settings previews synced with AppContext / Supabase hydration
   useEffect(() => {
-    setLogoPreview(firmDetails.logoUrl || readCachedBrandingAsset('logo') || null);
-    setLetterheadPreview(firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
-    setSignaturePreview(firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
+    setLogoPreview(firmImage(firmDetails, 'logo') || null);
+    setLetterheadPreview(firmImage(firmDetails, 'letterhead') || null);
+    setSignaturePreview(firmImage(firmDetails, 'signature') || null);
     setSignatoryName((firmDetails as any).signatoryName || '');
     setEmailFromName((firmDetails as any).emailFromName || '');
     setEmailSignature((firmDetails as any).emailSignature || '');
@@ -354,29 +355,43 @@ export const SettingsPage: React.FC = () => {
   );
   const [firmErrors, setFirmErrors] = useState<Record<string, string>>({});
 
+  // Fix 11 B9: every field of this form, as the company profile holds it. The form is refreshed from the company
+  // profile only while nobody is typing in it; if a colleague changed the profile meanwhile, a note offers to reload.
+  const firmFormOf = (f: any) => ({
+    legalName: f.legalName || '', tradeName: f.tradeName || '', gstin: f.gstin || '', pan: f.pan || '', cin: f.cin || '',
+    iec: f.iec || '', customsBrokerLicence: f.customsBrokerLicence || '', mtoRegistrationNumber: f.mtoRegistrationNumber || '',
+    mtoExpiryDate: f.mtoExpiryDate || '', vgmOfficerName: f.vgmOfficerName || '', vgmOfficerDesignation: f.vgmOfficerDesignation || '',
+    registeredAddress: f.registeredAddress || '', phone: f.phone || '', whatsappNumber: f.whatsappNumber || f.mobile || '',
+    email: f.email || '', website: f.website || '', trackingBaseUrl: f.trackingBaseUrl || '',
+    quoteValidityDays: Number(f.quoteValidityDays) || 14, defaultCreditDays: Number(f.defaultCreditDays) || 0,
+    imdgAmendment: f.imdgAmendment || '42-24', lawJurisdiction: f.lawJurisdiction || lawJurisdictionClause(f),
+  });
+  type FirmForm = ReturnType<typeof firmFormOf>;
+  const firmFormNow: FirmForm = {
+    legalName, tradeName, gstin, pan, cin, iec: iec || '', customsBrokerLicence, mtoRegistrationNumber, mtoExpiryDate, vgmOfficerName,
+    vgmOfficerDesignation, registeredAddress: registeredAddress || '', phone, whatsappNumber, email, website, trackingBaseUrl,
+    quoteValidityDays, defaultCreditDays, imdgAmendment, lawJurisdiction,
+  };
+  const [firmFormBase, setFirmFormBase] = useState<FirmForm>(() => firmFormOf(firmDetails));
+  const firmFormDirty = JSON.stringify(firmFormNow) !== JSON.stringify(firmFormBase);
+  const [firmServerChanged, setFirmServerChanged] = useState(false);
+  const fillFirmForm = (v: FirmForm) => {
+    setLegalName(v.legalName); setTradeName(v.tradeName); setGstin(v.gstin); setPan(v.pan); setCin(v.cin); setIec(v.iec);
+    setCustomsBrokerLicence(v.customsBrokerLicence); setMtoRegistrationNumber(v.mtoRegistrationNumber); setMtoExpiryDate(v.mtoExpiryDate);
+    setVgmOfficerName(v.vgmOfficerName); setVgmOfficerDesignation(v.vgmOfficerDesignation); setRegisteredAddress(v.registeredAddress);
+    setPhone(v.phone); setWhatsappNumber(v.whatsappNumber); setEmail(v.email); setWebsite(v.website); setTrackingBaseUrl(v.trackingBaseUrl);
+    setQuoteValidityDays(v.quoteValidityDays); setDefaultCreditDays(v.defaultCreditDays); setImdgAmendment(v.imdgAmendment);
+    setLawJurisdiction(v.lawJurisdiction);
+    setFirmFormBase(v);
+    setFirmServerChanged(false);
+  };
+  const companyFirmForm = JSON.stringify(firmFormOf(firmDetails));
   useEffect(() => {
-    setLegalName(firmDetails.legalName || '');
-    setTradeName(firmDetails.tradeName || '');
-    setGstin(firmDetails.gstin || '');
-    setPan(firmDetails.pan || '');
-    setCin((firmDetails as any).cin || '');
-    setIec(firmDetails.iec || '');
-    setCustomsBrokerLicence((firmDetails as any).customsBrokerLicence || '');
-    setMtoRegistrationNumber((firmDetails as any).mtoRegistrationNumber || '');
-    setMtoExpiryDate((firmDetails as any).mtoExpiryDate || '');
-    setVgmOfficerName((firmDetails as any).vgmOfficerName || '');
-    setVgmOfficerDesignation((firmDetails as any).vgmOfficerDesignation || '');
-    setRegisteredAddress(firmDetails.registeredAddress || '');
-    setPhone(firmDetails.phone || '');
-    setWhatsappNumber((firmDetails as any).whatsappNumber || firmDetails.mobile || '');
-    setEmail(firmDetails.email || '');
-    setWebsite(firmDetails.website || '');
-    setTrackingBaseUrl((firmDetails as any).trackingBaseUrl || '');
-    setQuoteValidityDays(Number((firmDetails as any).quoteValidityDays) || 14);
-    setDefaultCreditDays(Number((firmDetails as any).defaultCreditDays) || 0);
-    setImdgAmendment((firmDetails as any).imdgAmendment || '42-24');
-    if ((firmDetails as any).lawJurisdiction) setLawJurisdiction((firmDetails as any).lawJurisdiction);
-  }, [firmDetails.legalName, firmDetails.tradeName, firmDetails.gstin, firmDetails.pan, (firmDetails as any).cin, firmDetails.iec, firmDetails.registeredAddress, firmDetails.phone, (firmDetails as any).whatsappNumber, firmDetails.email, firmDetails.website, (firmDetails as any).trackingBaseUrl]);
+    const v = JSON.parse(companyFirmForm) as FirmForm;
+    if (companyFirmForm === JSON.stringify(firmFormBase)) return;
+    if (!firmFormDirty) fillFirmForm(v);
+    else setFirmServerChanged(true);
+  }, [companyFirmForm]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // Fix 9 (A9): the company's saved branches (synced); the sample branches are shown to the demo company only
   const savedBranches = (branchOffices || []).map(b => ({ code: b.code || b.id, name: b.name, address: b.address, ops: b.stateName || b.stateCode, gstin: b.gstin || '—', saved: true, id: b.id, active: b.active !== false }));
@@ -505,16 +520,17 @@ export const SettingsPage: React.FC = () => {
               lawJurisdiction: lawJurisdiction.trim(),
               firmUpdatedAt: new Date().toISOString(),
             };
-            setLegalName(cleanLegal);
-            setTradeName(cleanTrade);
             setIsSavingFirm(true);
+            fillFirmForm(firmFormOf({ ...firmDetails, ...payload }));
             updateFirmDetails(payload as any);
-            const syncedToCloud = await saveFirmIdentityToSupabase(payload);
+            // Fix 11 B9: "Saved" only once the company copy (which every login reads) has it
+            const saved = await saveCompanyNow();
+            await saveFirmIdentityToSupabase(payload); // names, GSTIN, PAN, IEC on the company row too
             setIsSavingFirm(false);
-            if (syncedToCloud) {
-              showToast('success', 'Firm Details Saved', 'Legal Name & Brand / Trade Name saved and synced across Invoices, DOs, HBLs & reloads.');
+            if (saved.ok) {
+              showToast('success', 'Firm Details Saved', 'Saved for your whole company: every login sees them on Invoices, DOs and HBLs.');
             } else {
-              showToast('warning', 'Firm Details Saved on This Device Only', 'They could not be saved to your account. Check your connection and save again.');
+              showToast('warning', 'Firm Details Not Saved Yet', `${saved.reason} Your changes are kept and will be saved when the connection is back.`);
             }
           }}
           className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-4"
@@ -522,6 +538,12 @@ export const SettingsPage: React.FC = () => {
           <span className="font-bold text-sm text-[#F4EFE6] block pb-2 border-b border-[#1C2D4A]">
             Registered Business Entity Profile
           </span>
+          {firmServerChanged && (
+            <div className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-lg bg-[#E88B2A]/10 border border-[#E88B2A]/40 text-[11px] text-[#F4EFE6]" data-colleague-changed="firm">
+              <span>A colleague changed these details while you were typing. Reload values? (Your typing is kept until you choose.)</span>
+              <button type="button" onClick={() => fillFirmForm(firmFormOf(firmDetails))} className="px-2.5 py-1 rounded bg-[#E88B2A] text-slate-950 font-bold">Reload values</button>
+            </div>
+          )}
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             <div>
@@ -885,7 +907,7 @@ export const SettingsPage: React.FC = () => {
                   className="max-h-20 w-full object-contain"
                   crossOrigin="anonymous"
                   onError={() => {
-                    const cached = readCachedBrandingAsset('letterhead');
+                    const cached = firmImage(firmDetails, 'letterhead');
                     if (cached && cached !== letterheadPreview) setLetterheadPreview(cached);
                   }}
                 />
@@ -901,7 +923,7 @@ export const SettingsPage: React.FC = () => {
                     className="h-12 max-w-[160px] object-contain"
                     crossOrigin="anonymous"
                     onError={() => {
-                      const cached = readCachedBrandingAsset('logo');
+                      const cached = firmImage(firmDetails, 'logo');
                       if (cached && cached !== logoPreview) setLogoPreview(cached);
                     }}
                   />
@@ -933,12 +955,10 @@ export const SettingsPage: React.FC = () => {
                 type="button"
                 onClick={async () => {
                   updateFirmDetails({ letterheadTagline });
-                  try {
-                    await saveBrandingTaglineToSupabase(letterheadTagline);
-                    showToast('success', 'Letterhead Subtitle Saved', 'Updated header subtitle for Invoices & HBLs.');
-                  } catch {
-                    showToast('warning', 'Subtitle Saved on This Device Only', 'It could not be saved to your account. Try again.');
-                  }
+                  // Fix 11 B9: the subtitle is part of the company profile (no longer a login's own setting)
+                  const taglineSaved = await saveCompanyNow();
+                  if (taglineSaved.ok) showToast('success', 'Letterhead Subtitle Saved', 'Updated header subtitle for Invoices & HBLs.');
+                  else showToast('warning', 'Subtitle Not Saved Yet', `${taglineSaved.reason} It is kept and will be saved when the connection is back.`);
                 }}
                 className="px-3 py-1 rounded bg-[#E88B2A] hover:bg-[#d47b1c] text-slate-950 font-bold text-[10px]"
               >
@@ -1446,11 +1466,12 @@ export const SettingsPage: React.FC = () => {
                   : baseList;
                 updateFirmDetails({ bankAccounts: normalized });
                 setShowBankForm(false);
-                const bankSynced = await saveFirmIdentityToSupabase({ bankAccounts: normalized });
-                if (bankSynced) {
-                  showToast('success', 'Bank Account Saved', `${entry.bankName} (${entry.accountNumber}) updated.`);
+                // Fix 11 B9: banks live in the company profile; "Saved" only once the company copy has it
+                const bankSynced = await saveCompanyNow();
+                if (bankSynced.ok) {
+                  showToast('success', 'Bank Account Saved', `${entry.bankName} (${entry.accountNumber}) saved for your whole company.`);
                 } else {
-                  showToast('warning', 'Bank Account Saved on This Device Only', 'It could not be saved to your account. Check your connection and save again.');
+                  showToast('warning', 'Bank Account Not Saved Yet', `${bankSynced.reason} It is kept and will be saved when the connection is back.`);
                 }
               }}
               className="p-3.5 rounded-xl bg-[#16263F] border border-[#E88B2A]/40 space-y-3"

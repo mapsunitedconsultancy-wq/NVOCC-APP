@@ -1,3 +1,4 @@
+import { safeWriteText } from '../../lib/safeStorage';
 import React, { useState } from 'react';
 import {
   X,
@@ -41,7 +42,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
   isOpen,
   onClose
 }) => {
-  const { currentUser, updateCurrentUser, theme, toggleTheme, density, toggleDensity, showToast, companySeal, setCompanySeal, firmDetails, logout, setActiveView, customRoles } = useApp();
+  const { currentUser, updateCurrentUser, theme, toggleTheme, density, toggleDensity, showToast, companySeal, setCompanySeal, uploadCompanySeal, removeCompanySeal, firmDetails, logout, setActiveView, customRoles } = useApp();
 
   const [activeTab, setActiveTab] = useState<'profile' | 'seal' | 'preferences' | 'security' | 'notifications'>('profile');
   // The company HBL seal is a company-level setting: Super Admin only. A person's own login email is changed by a Super Admin.
@@ -91,9 +92,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     });
 
     // Save preferences
-    localStorage.setItem('maps_pref_port', primaryPort);
-    localStorage.setItem('maps_pref_currency', currency);
-    localStorage.setItem('maps_pref_date_format', dateFormat);
+    safeWriteText('maps_pref_port', String(primaryPort));
+    safeWriteText('maps_pref_currency', String(currency));
+    safeWriteText('maps_pref_date_format', String(dateFormat));
 
     onClose();
   };
@@ -413,8 +414,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       if (!file) return;
                       setIsProcessingSeal(true);
                       try {
-                        const dataUrl = await processImageFile(file);
-                        if (setCompanySeal(dataUrl)) showToast('success', 'Company Seal Uploaded', 'Seal image successfully saved and linked to HBL documents.');
+                        // Fix 11 B10: saved for the whole company (by path), not only in this browser
+                        if (await uploadCompanySeal(file)) showToast('success', 'Company Seal Updated', 'Saved for your company: it prints on HBLs for every login.');
                       } catch (err: any) {
                         showToast('error', 'Upload Failed', err?.message || 'Could not process seal image.');
                       } finally {
@@ -463,7 +464,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                       <button
                         type="button"
                         onClick={() => {
-                          if (setCompanySeal(null)) showToast('info', 'Seal Reset', 'Default official carrier seal restored.');
+                          removeCompanySeal().then(ok => { if (ok) showToast('info', 'Seal Removed', 'The company seal was removed for every login.'); });
                         }}
                         className="flex items-center gap-1 px-2.5 py-1 rounded bg-rose-950/60 hover:bg-rose-900 text-rose-300 border border-rose-800 text-[10px] font-semibold transition-colors"
                       >
@@ -629,9 +630,9 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                 <button
                   type="button"
                   onClick={() => {
-                    localStorage.setItem('maps_pref_port', primaryPort);
-                    localStorage.setItem('maps_pref_currency', currency);
-                    localStorage.setItem('maps_pref_date_format', dateFormat);
+                    safeWriteText('maps_pref_port', String(primaryPort));
+                    safeWriteText('maps_pref_currency', String(currency));
+                    safeWriteText('maps_pref_date_format', String(dateFormat));
                     showToast('success', 'Preferences Saved', 'Operating defaults updated.');
                     onClose();
                   }}

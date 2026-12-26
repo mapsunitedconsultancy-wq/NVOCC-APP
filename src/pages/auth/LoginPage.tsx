@@ -1,3 +1,4 @@
+import { safeWriteText } from '../../lib/safeStorage';
 import React, { useState, useRef, useEffect } from 'react';
 import {
   Ship,
@@ -316,7 +317,7 @@ export const LoginPage: React.FC<LoginPageProps> = ({
       const { user, session, isOnboardingComplete } = result.data;
       try {
         if (email.trim().toLowerCase().endsWith('@mapsfreight.com')) {
-          localStorage.setItem('maps_demo_mode', 'true');
+          safeWriteText('maps_demo_mode', String('true'));
         } else {
           localStorage.removeItem('maps_demo_mode');
         }

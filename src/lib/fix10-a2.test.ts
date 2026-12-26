@@ -47,10 +47,15 @@ test('A2: an empty snapshot profile never overwrites a profile the browser alrea
   assert.equal(fp.firmProfileHasContent({ legalName: 'Acme' }), false, 'a name alone is not enough to share');
 });
 
-test('A2: a local base64 image cache is preferred over the snapshot cloud URL for display', () => {
+// Fix 11 B10: an older copy in this browser no longer wins over the company's image (a replaced logo stayed old in
+// other browsers). This browser's copy is used only when it is the copy of the company's saved path.
+test('A2: the company image wins over an older copy kept in this browser; the copy of the same path is used', () => {
   const loaded = { gstin: '27ABCDE1234F1Z5', logoUrl: 'https://cdn/logo.png', bankAccounts: [{ id: 'b1' }] };
   const merged = fp.mergeFirmProfileFromSnapshot({}, loaded, { logoUrl: 'data:image/png;base64,LOCAL' })!;
-  assert.equal(merged.firm.logoUrl, 'data:image/png;base64,LOCAL');
+  assert.equal(merged.firm.logoUrl, 'https://cdn/logo.png');
+  const byPath = (p: string) => (p === 'T/branding/logo-1.png' ? 'data:image/png;base64,SAME_PATH' : '');
+  const withPath = fp.mergeFirmProfileFromSnapshot({}, { ...loaded, logoPath: 'T/branding/logo-1.png' }, { logoUrl: 'data:image/png;base64,LOCAL' }, byPath)!;
+  assert.equal(withPath.firm.logoUrl, 'data:image/png;base64,SAME_PATH');
 });
 
 test('A2: firmProfile is a synced snapshot collection and AppContext wires it', () => {

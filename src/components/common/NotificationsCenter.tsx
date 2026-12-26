@@ -1,3 +1,4 @@
+import { safeWriteText, safeWriteJson } from '../../lib/safeStorage';
 import React, { useMemo, useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { buildAlerts } from '../../lib/alertsView';
@@ -71,7 +72,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
   const toggleMuteCategory = (cat: string) => {
     setMutedCategories(prev => {
       const next = prev.includes(cat) ? prev.filter(c => c !== cat) : [...prev, cat];
-      try { localStorage.setItem('maps_muted_notif_cats', JSON.stringify(next)); } catch {}
+      try { safeWriteJson('maps_muted_notif_cats', next); } catch {}
       return next;
     });
   };
@@ -277,7 +278,7 @@ export const NotificationsCenter: React.FC<NotificationsCenterProps> = ({ isOpen
                 checked={dailyDigestEnabled}
                 onChange={e => {
                   setDailyDigestEnabled(e.target.checked);
-                  try { localStorage.setItem('maps_notif_digest', String(e.target.checked)); } catch {}
+                  try { safeWriteText('maps_notif_digest', String(String(e.target.checked))); } catch {}
                 }}
                 className="rounded bg-[#16263F] border-[#26395A] text-[#E88B2A]"
               />

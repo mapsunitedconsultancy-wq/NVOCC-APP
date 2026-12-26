@@ -3,7 +3,7 @@ import { partyArchiveBlockReason, partyLinkCounts } from '../lib/partyForm';
 import { shipmentDeleteBlockReason } from '../lib/shipmentDelete';
 import React, { createContext, useContext, useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { stripDemoRecordsFromSnapshot } from '../lib/workspaceIsolation';
-import { toStorableFirmProfile, mergeFirmProfileFromSnapshot } from '../lib/firmProfile';
+import { toStorableFirmProfile, mergeFirmProfileFromSnapshot, firmProfileHasContent, allowLoginProfileCopy } from '../lib/firmProfile';
 import { seedLclBoxes, type LclConsolidationBox } from '../lib/lclBoxes';
 import { type ExchangeRate } from '../lib/exchangeRates';
 import { type RepositioningMove } from '../lib/emptyPlanner';
@@ -242,6 +242,12 @@ import {
   writeFirmIdentityBackup,
   readFirmIdentityFromIndexedDB,
   readFirmIdentityFromTenants,
+  uploadBrandingAsset,
+  removeBrandingAsset,
+  firmImage,
+  readCachedBrandingAsset,
+  cachedBrandingImage,
+  fetchMissingFirmImages,
 } from '../services/brandingService';
 
 export interface ToastMessage {
@@ -286,6 +292,8 @@ interface AppContextType {
   /** Fix 11 B8: is the company data saved? ("Saved", "Saving…", "Not saved: <reason>") and the Retry action */
   workspaceSaveState: SaveState;
   retryWorkspaceSave: () => void;
+  /** Fix 11 B9: save the company copy now; ok only when the server has it. */
+  saveCompanyNow: () => Promise<{ ok: boolean; reason?: string }>;
   /** Fix 11 A5: finish the setup of a login whose company profile row is missing. */
   retryUserSetup: (userId: string) => Promise<UserAdminResult>;
   addUser: (user: Omit<User, 'id' | 'lastLogin'>) => void;
@@ -339,6 +347,9 @@ interface AppContextType {
   companySeal: string | null;
   /** Company-level setting: Super Admin only. Returns false (and tells the person) when refused. */
   setCompanySeal: (seal: string | null) => boolean;
+  /** Fix 11 B10: upload a new company seal (saved by path for every login) / remove it. */
+  uploadCompanySeal: (file: File) => Promise<boolean>;
+  removeCompanySeal: () => Promise<boolean>;
 
   // Supabase Authentication state
   isAuthenticated: boolean;
@@ -657,7 +668,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toggleTheme = () => {
     setTheme(prev => {
       const next = prev === 'dark' ? 'light' : 'dark';
-      localStorage.setItem('maps_theme', next);
+      safeWriteText('maps_theme', String(next));
       return next;
     });
   };
@@ -1218,7 +1229,6 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       id: baseUser?.id || match.id,
       email: baseUser?.email || match.email,
       phone: baseUser?.phone || match.phone,
-      companySeal: baseUser?.companySeal,
       onboardingCompleted: Boolean((baseUser as any)?.onboardingCompleted ?? true),
     };
   }, [users]);
@@ -1248,10 +1258,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setCurrentUser(prev => {
       const updated = buildUserForRole(prev, role);
       try {
-        localStorage.setItem('maps_user_role', role);
+        safeWriteText('maps_user_role', String(role));
         safeWriteJson('maps_current_user', updated);
         if (updated.onboardingCompleted) {
-          localStorage.setItem('maps_onboarding_completed', 'true');
+          safeWriteText('maps_onboarding_completed', String('true'));
         }
       } catch {}
       return updated;
@@ -1344,9 +1354,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
 
   // Company Seal state (persisted in localStorage and linked to user/firm)
+  // Fix 11 B10: the seal follows the company profile (sealPath); only an old copy in this browser is a fallback
   const [companySeal, setCompanySealState] = useState<string | null>(() => {
-    return localStorage.getItem('maps_company_seal') || currentUser?.companySeal || null;
+    let saved: Record<string, any> = {};
+    try { saved = JSON.parse(localStorage.getItem('maps_firm_details') || '{}') || {}; } catch {}
+    return firmImage(saved, 'seal') || null;
   });
+
+  const companySealRef = useRef<string | null>(companySeal);
+  companySealRef.current = companySeal;
 
   const setCompanySeal = (seal: string | null): boolean => {
     // The company HBL seal is a company-level setting: Super Admin only, also enforced here (not only on the screen).
@@ -1355,25 +1371,33 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       showToast('error', 'Super Admin Only', 'The company seal is a company-level setting. Ask a Super Admin to change it.');
       return false;
     }
+    // Fix 11 B10: the seal is kept once, by its storage path (sealPath in the company profile, cached by path).
+    // It is no longer copied into the login record or a second browser key.
     setCompanySealState(seal);
-    if (seal) {
-      try {
-        localStorage.setItem('maps_company_seal', seal);
-      } catch (err) {
-        console.warn('Could not store full seal in localStorage', err);
-      }
-    } else {
-      localStorage.removeItem('maps_company_seal');
+    if (!seal) { try { localStorage.removeItem('maps_company_seal'); } catch {} }
+    return true;
+  };
+
+  /**
+   * Fix 11 B10: one way to put in a new company seal from any screen (Settings, the HBL print, Account settings):
+   * upload it to the company files folder and keep its path in the company profile, so every login prints it.
+   */
+  const uploadCompanySeal = async (file: File): Promise<boolean> => {
+    if (!canChangeCompanySettings(currentUser.role)) { setCompanySeal(null); return false; } // shows the "Super Admin only" message, changes nothing
+    const res = await uploadBrandingAsset(file, 'seal');
+    if (!res.storedInSupabase || !res.storagePath) {
+      showToast('error', 'Seal not saved', `The seal was not saved for your company: ${res.message || 'upload failed'}. Try again.`);
+      return false;
     }
-    setCurrentUser(prev => {
-      const updated = { ...prev, companySeal: seal || undefined };
-      try {
-        safeWriteJson('maps_current_user', updated);
-      } catch {
-        // quota safety
-      }
-      return updated;
-    });
+    setCompanySealState(res.dataUrl);
+    updateFirmDetails({ sealPath: res.storagePath } as any);
+    return true;
+  };
+  const removeCompanySeal = async (): Promise<boolean> => {
+    const path = String((firmDetailsRef.current as any).sealPath || '');
+    if (!setCompanySeal(null)) return false;
+    await removeBrandingAsset('seal', path || undefined);
+    updateFirmDetails({ sealPath: '' } as any);
     return true;
   };
 
@@ -1447,11 +1471,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
     if (Object.keys(combined).length > 0) {
       const sanitized = sanitizeFirmForDocuments(combined);
+      // Fix 11 B10: the picture for the company's saved path; an old browser copy only when the company has none
       return {
         ...sanitized,
-        logoUrl: sanitized.logoUrl || localLogo,
-        letterheadUrl: sanitized.letterheadUrl || localLetterhead,
-        signatureUrl: sanitized.signatureUrl || localSignature,
+        logoUrl: firmImage(sanitized, 'logo'),
+        letterheadUrl: firmImage(sanitized, 'letterhead'),
+        signatureUrl: firmImage(sanitized, 'signature'),
       };
     }
 
@@ -1525,6 +1550,37 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     );
   };
 
+  // Fix 11 B9: the login that is signed in, kept only for the one-time copy of an old profile (allowLoginProfileCopy)
+  const loginUserRef = useRef<any>(null);
+  const loginProfileCopiedRef = useRef(false);
+  const snapshotFirmAppliedRef = useRef(false);
+  /** Fix 11 B9: the one-time copy of a profile kept in the login's own account, only while the company has none. */
+  const copyFirmFromLoginOnce = () => {
+    if (loginProfileCopiedRef.current) return;
+    loginProfileCopiedRef.current = true;
+    const authUser = loginUserRef.current;
+    if (authUser?.user_metadata?.firm || authUser?.user_metadata?.branding) {
+      applyFirmAndBrandingFromAuthUser(authUser);
+      return;
+    }
+    // no copy in the login either: the older shared workspace may still have its names on the tenants row
+    readFirmIdentityFromTenants()
+      .then((tenantFirm) => {
+        if (!tenantFirm) return;
+        const current = firmDetailsRef.current;
+        if ((current as any)?.tenantId || isNewTenantWorkspace()) return;
+        const hasLocalSave = Boolean((current as any)?.firmUpdatedAt) || !isDefaultFirmName(current.legalName) || !isDefaultFirmName(current.tradeName);
+        if (hasLocalSave) return;
+        if (!isDefaultFirmName(tenantFirm.legalName) || !isDefaultFirmName(tenantFirm.tradeName)) {
+          const merged = sanitizeFirmForDocuments({ ...current, ...tenantFirm });
+          firmDetailsRef.current = merged;
+          persistFirmSnapshot(merged);
+          setFirmDetails(merged);
+        }
+      })
+      .catch(() => {});
+  };
+
   const applyFirmAndBrandingFromAuthUser = (authUser: any) => {
     if (!authUser) return;
     const rawFirm = authUser.user_metadata?.firm;
@@ -1586,7 +1642,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     persistFirmSnapshot(merged);
     setFirmDetails(merged);
 
-    if (!localStorage.getItem('maps_company_seal') && rawBranding?.sealUrl) {
+    if (!companySealRef.current && rawBranding?.sealUrl) {
       setCompanySealState(rawBranding.sealUrl);
     }
   };
@@ -1649,14 +1705,15 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         currentUserRoleRef.current = formatted.role;
         setCurrentUser(formatted);
         try {
-          localStorage.setItem('maps_authenticated_role', formatted.role);
-          localStorage.setItem('maps_user_role', formatted.role);
+          safeWriteText('maps_authenticated_role', String(formatted.role));
+          safeWriteText('maps_user_role', String(formatted.role));
           safeWriteJson('maps_current_user', formatted);
           if ((formatted as any).onboardingCompleted) {
-            localStorage.setItem('maps_onboarding_completed', 'true');
+            safeWriteText('maps_onboarding_completed', String('true'));
           }
         } catch {}
-        applyFirmAndBrandingFromAuthUser(authUser);
+        // Fix 11 B9: a sign-in or token refresh never touches the firm profile (the company snapshot is the source)
+        loginUserRef.current = authUser;
         reconcileWorkspaceOwner(authUser);
       }
     } else {
@@ -1707,6 +1764,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     readFirmIdentityFromIndexedDB()
       .then((idbFirm) => {
         if (!active || !idbFirm) return;
+        if (snapshotFirmAppliedRef.current) return; // Fix 11 B9: a browser copy never replaces the company profile
         const current = firmDetailsRef.current;
         const currentTs = Date.parse(String((current as any)?.firmUpdatedAt || '')) || 0;
         const idbTs = Date.parse(String(idbFirm.firmUpdatedAt || '')) || 0;
@@ -1781,10 +1839,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         try {
           safeWriteJson('maps_current_user', effectiveUser);
           if ((formatted as any).onboardingCompleted) {
-            localStorage.setItem('maps_onboarding_completed', 'true');
+            safeWriteText('maps_onboarding_completed', String('true'));
           }
         } catch {}
-        applyFirmAndBrandingFromAuthUser(session.user);
+        loginUserRef.current = session.user; // Fix 11 B9: never touches the firm profile
         if (reconcileWorkspaceOwner(session.user)) return;
         // Round 11c fix 2 (Part 1.1): never upsert the users / tenants rows from the browser on page load.
         // Only the admin-users Edge Function creates or changes company user rows; firm identity is saved by
@@ -1808,25 +1866,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (!isMounted) return;
         if (session) {
           applyAuthenticatedSession(session);
-          // Hydrate from Supabase tenants table ONLY when local firm identity is still at factory default
-          readFirmIdentityFromTenants()
-            .then((tenantFirm) => {
-              if (!isMounted || !tenantFirm) return;
-              const current = firmDetailsRef.current;
-              // A tenant with its own id already carries its own firm profile: never copy the shared first tenant row into it
-              if ((current as any)?.tenantId || isNewTenantWorkspace()) return;
-              const hasLocalSave = Boolean((current as any)?.firmUpdatedAt) || !isDefaultFirmName(current.legalName) || !isDefaultFirmName(current.tradeName);
-              if (hasLocalSave) return;
-              const isTenantCustom = !isDefaultFirmName(tenantFirm.legalName) || !isDefaultFirmName(tenantFirm.tradeName);
-              if (isTenantCustom) {
-                const merged = sanitizeFirmForDocuments({ ...current, ...tenantFirm });
-                firmDetailsRef.current = merged;
-                persistFirmSnapshot(merged);
-                setFirmDetails(merged);
-              }
-            })
-            .catch(() => {});
-
+          // Fix 11 B9: the tenants row is read only for the one-time copy (copyFirmFromLoginOnce), never on sign-in.
           // Load the latest saved company workspace (and its version) and the audit log. Nothing is written here.
           loadLatestWorkspaceRef.current('load').catch(() => {});
           loadAuditLogRef.current().catch(() => {});
@@ -4261,7 +4301,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const toggleDensity = () => {
     setDensity(prev => {
       const next = prev === 'dense' ? 'comfortable' : 'dense';
-      localStorage.setItem('maps_density', next);
+      safeWriteText('maps_density', String(next));
       return next;
     });
   };
@@ -5854,7 +5894,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const updateNumberingConfig = (updates: Partial<DocumentNumberingConfig>) => {
     const diff = formatAuditDiff(numberingConfig as any, updates as any);
     if ('hblPrefix' in updates || 'invoicePrefix' in updates || 'quotePrefix' in updates || 'doPrefix' in updates) {
-      try { localStorage.setItem('maps_numbering_prefix_set', '1'); } catch {}
+      try { safeWriteText('maps_numbering_prefix_set', String('1')); } catch {}
     }
     setNumberingConfig(prev => ({ ...prev, ...updates }));
     addAuditLog('Updated Numbering Series', 'Settings', 'DOC-NUM', `Updated series config: ${diff.keys.join(', ')}`, diff.oldValue, diff.newValue);
@@ -5889,7 +5929,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     typedPrefixRef.current = typed;
-    try { localStorage.setItem('maps_numbering_prefix_set', '1'); } catch {}
+    try { safeWriteText('maps_numbering_prefix_set', String('1')); } catch {}
     setNumberingConfig(prev => ({
       ...prev,
       hblPrefix: (prev.hblPrefix || '').trim() ? prev.hblPrefix : typed,
@@ -6227,7 +6267,10 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const currentUserNameRef = useRef(currentUser.name);
   currentUserNameRef.current = currentUser.name;
   // Fix 11 B8: what the header pill shows ("Saved", "Saving…", "Not saved: <reason> — Retry")
-  const [workspaceSaveState, setWorkspaceSaveState] = useState<SaveState>({ state: 'saved' });
+  const [workspaceSaveState, setWorkspaceSaveStateRaw] = useState<SaveState>({ state: 'saved' });
+  // the latest save state, readable at once (saveCompanyNow waits for a save and then reads it)
+  const latestSaveStateRef = useRef<SaveState>({ state: 'saved' });
+  const setWorkspaceSaveState = (st: SaveState) => { latestSaveStateRef.current = st; setWorkspaceSaveStateRaw(st); };
   const saveStateRef = useRef<SaveState>(workspaceSaveState);
   saveStateRef.current = workspaceSaveState;
   const saveAttemptRef = useRef(0);
@@ -6353,26 +6396,44 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     setDeletedRecords(nextDead);
     // what is on screen now is the starting point for spotting a removed record (not a delete by this person)
     prevListsRef.current = { ...(prevListsRef.current || liveStateRef.current), ...applied };
-    // Fix 10 A2: the company firm profile comes from the snapshot and wins for every shared field. The local base64
-    // image caches (logo/letterhead/signature/seal) are kept for zero-CORS PDF capture. When the snapshot carries no
-    // profile yet, nothing overwrites what the browser already loaded from the user's metadata (so the first save by
-    // any login copies that metadata profile into the company — the one-time copy, which never deletes the metadata).
-    if ((snap as any).firmProfile) {
-      const localImageCache = {
-        logoUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_logo') : '') || undefined,
-        letterheadUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_letterhead') : '') || undefined,
-        signatureUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_firm_signature') : '') || undefined,
-        sealUrl: (typeof window !== 'undefined' ? localStorage.getItem('maps_company_seal') : '') || undefined,
-      };
-      const mergedProfile = mergeFirmProfileFromSnapshot(firmDetailsRef.current as any, (snap as any).firmProfile, localImageCache);
-      if (mergedProfile) {
-        const mergedFirm = sanitizeFirmForDocuments(mergedProfile.firm as any);
-        firmDetailsRef.current = mergedFirm;
-        persistFirmSnapshot(mergedFirm);
-        setFirmDetails(mergedFirm);
-        if (mergedProfile.sealUrl && !companySeal) setCompanySealState(mergedProfile.sealUrl);
-      }
+    // Fix 10 A2 / Fix 11 B9-B10: the company firm profile comes from the snapshot and wins for every shared field.
+    // Images follow the company's saved paths (resolveFirmImage): this browser's copy of THAT path, never an older
+    // copy, so a replaced logo or seal reaches every login. While the company has no profile yet, the old profile kept
+    // in the login's own account is copied in once (the next save shares it); after that it is never read again.
+    applySnapshotFirmProfile((snap as any).firmProfile);
+  };
+
+  const applySnapshotFirmProfile = (snapProfile: any) => {
+    if (!firmProfileHasContent(snapProfile)) {
+      if (allowLoginProfileCopy({ snapshotLoaded: true, snapshotProfile: snapProfile, alreadyCopied: loginProfileCopiedRef.current })) copyFirmFromLoginOnce();
+      return;
     }
+    snapshotFirmAppliedRef.current = true;
+    loginProfileCopiedRef.current = true;
+    const localImageCache = {
+      logoUrl: readCachedBrandingAsset('logo') || undefined,
+      letterheadUrl: readCachedBrandingAsset('letterhead') || undefined,
+      signatureUrl: readCachedBrandingAsset('signature') || undefined,
+      sealUrl: readCachedBrandingAsset('seal') || undefined,
+    };
+    const mergedProfile = mergeFirmProfileFromSnapshot(firmDetailsRef.current as any, snapProfile, localImageCache, cachedBrandingImage);
+    if (!mergedProfile) return;
+    const mergedFirm = sanitizeFirmForDocuments(mergedProfile.firm as any);
+    firmDetailsRef.current = mergedFirm;
+    persistFirmSnapshot(mergedFirm);
+    setFirmDetails(mergedFirm);
+    setCompanySealState(mergedProfile.sealUrl || null);
+    // pictures this browser has not got yet are fetched once by path, then shown
+    fetchMissingFirmImages(snapProfile).then(got => {
+      if (got.length === 0) return;
+      const again = mergeFirmProfileFromSnapshot(firmDetailsRef.current as any, snapProfile, localImageCache, cachedBrandingImage);
+      if (!again) return;
+      const f = sanitizeFirmForDocuments(again.firm as any);
+      firmDetailsRef.current = f;
+      persistFirmSnapshot(f);
+      setFirmDetails(f);
+      setCompanySealState(again.sealUrl || null);
+    }).catch(() => {});
   };
 
   // Fix 11 B1: Container Control's Party Ledger is computed from real invoices, receipts and opening balances
@@ -6748,6 +6809,24 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   };
   runWorkspaceSaveRef.current = runWorkspaceSave;
 
+  /**
+   * Fix 11 B9: save the company copy now and say whether it reached the server. Settings says "Saved" only then
+   * (it used to say "synced" from a login's own account, which nobody else reads).
+   */
+  const saveCompanyNow = async (): Promise<{ ok: boolean; reason?: string }> => {
+    if (!isSupabaseConfigured || !supabase || !isAuthenticatedRef.current) {
+      return { ok: false, reason: 'The online workspace is not connected, so this is kept in this browser only.' };
+    }
+    if (typeof window !== 'undefined' && localStorage.getItem('maps_demo_mode') === 'true') return { ok: true };
+    await new Promise(r => setTimeout(r, 80)); // let the change reach the page first
+    syncTrackerRef.current.noteUserActivity();
+    await runWorkspaceSave();
+    await syncQueueRef.current.run(async () => {}); // a save that was already running has finished too
+    const st = latestSaveStateRef.current;
+    if (st.state === 'saved') return { ok: true };
+    return { ok: false, reason: (st as any).reason || 'Not saved yet. It will be tried again.' };
+  };
+
   /** The header's "Retry" (and the browser coming back online): save now, or load first if the load had failed. */
   const retryWorkspaceSave = () => {
     clearRetryTimer();
@@ -6973,6 +7052,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         wipeDemoSeedData,
         companySeal,
         setCompanySeal,
+        uploadCompanySeal,
+        removeCompanySeal,
         isAuthenticated,
         isSessionHydrated,
         authSession,
@@ -6992,6 +7073,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         refreshRoster: () => loadRosterRef.current(),
         workspaceSaveState,
         retryWorkspaceSave,
+        saveCompanyNow,
         retryUserSetup,
         addShipment,
         updateShipment: guardLive('shipments', updateShipment),

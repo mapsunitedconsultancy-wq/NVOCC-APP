@@ -367,6 +367,70 @@ const newRealId = () => `real-${++realSeq}-${Date.now()}`;
   ok('B1: every maps_* key used in src is listed (company data + device-only + sign-in keys)', unlisted.length === 0, unlisted);
   const unusedCompany = tw.WORKSPACE_DATA_KEYS.filter((k: string) => !used.has(k));
   ok('B1: every listed company key is really used', unusedCompany.length === 0, unusedCompany);
+  // B13: every maps_* key is written through the safe helpers (a full or corrupt browser store never breaks a click)
+  const rawWrites = files.filter(f => !/safeStorage\.ts$/.test(f)).flatMap(f => (readFileSync(f, 'utf8').match(/localStorage\.setItem\('maps_[a-zA-Z0-9_]+'/g) || []).map(m => `${f.split('/src/')[1]}: ${m}`));
+  ok('B13: no direct localStorage.setItem of a maps_* key outside the safe helpers', rawWrites.length === 0, rawWrites);
+  const rawParses = files.flatMap(f => (readFileSync(f, 'utf8').match(/^(?!.*try).*JSON\.parse\(localStorage\.getItem\('maps_[^)]*\)/gm) || []).map(m => `${f.split('/src/')[1]}: ${m.trim().slice(0, 80)}`));
+  ok('B13: no unguarded JSON.parse of a maps_* key', rawParses.length === 0, rawParses);
+}
+
+// ─────────────────────────────────────────────── B9 / B10: one firm profile, images by path
+{
+  const fp = await import('./firmProfile');
+  const sync = await import('./workspaceSync');
+  // user 1 changes the bank; user 2 still has an old copy in their own login account
+  const user1Profile = fp.toStorableFirmProfile({ legalName: 'Acme Logistics', gstin: '24ABCDE1234F1Z5', bankAccounts: [{ id: 'b2', bankName: 'ICICI', accountNumber: '000401000123' }] });
+  const store = new sync.InMemoryWorkspaceStore();
+  store.save('T', sync.buildWorkspacePayload({ firmProfile: user1Profile } as any), null);
+  const loaded = store.load('T')!.payload.firmProfile;
+  const user2Screen = { legalName: 'Acme Logistics', gstin: '24ABCDE1234F1Z5', bankAccounts: [{ id: 'b1', bankName: 'HDFC (old copy)', accountNumber: '111' }] };
+  ok('B9: the old profile in a login account is not copied once the company has a profile',
+    fp.allowLoginProfileCopy({ snapshotLoaded: true, snapshotProfile: loaded, alreadyCopied: false }) === false);
+  ok('B9: the one-time copy is allowed only while the company has no profile, and only once',
+    fp.allowLoginProfileCopy({ snapshotLoaded: true, snapshotProfile: {}, alreadyCopied: false }) === true
+    && fp.allowLoginProfileCopy({ snapshotLoaded: true, snapshotProfile: {}, alreadyCopied: true }) === false
+    && fp.allowLoginProfileCopy({ snapshotLoaded: false, snapshotProfile: null, alreadyCopied: false }) === false);
+  const m = fp.mergeFirmProfileFromSnapshot(user2Screen, loaded)!;
+  ok('B9: user 2 (stale login copy) loads and sees user 1\'s bank', m.firm.bankAccounts.length === 1 && m.firm.bankAccounts[0].bankName === 'ICICI');
+  const app = read('../context/AppContext.tsx');
+  // both sign-in paths: setAuthSession (sign-in) and applyAuthenticatedSession (page load, token refresh, focus, keep-alive)
+  const sliceFrom = (name: string) => app.slice(app.indexOf(name), app.indexOf(name) + 3200);
+  const sessionPaths = [sliceFrom('const setAuthSession = '), sliceFrom('const applyAuthenticatedSession = ')];
+  ok('B9: a sign-in or token refresh never changes the firm profile (it only remembers the login)',
+    sessionPaths.every(p => !/applyFirmAndBrandingFromAuthUser\(|setFirmDetails\(|copyFirmFromLoginOnce\(/.test(p) && /loginUserRef\.current = /.test(p)));
+  const copyCalls = [...app.matchAll(/applyFirmAndBrandingFromAuthUser\(authUser\)/g)].length;
+  ok('B9: the login account profile is read only by the one-time copy', copyCalls === 1 && /const copyFirmFromLoginOnce = \(\) => \{[\s\S]{0,400}applyFirmAndBrandingFromAuthUser\(authUser\)/.test(app));
+  ok('B9: the snapshot profile is applied through the shared merge (images by path)', /mergeFirmProfileFromSnapshot\(firmDetailsRef\.current as any, snapProfile, localImageCache, cachedBrandingImage\)/.test(app));
+  ok('B9: a browser copy (IndexedDB) never replaces the company profile once loaded', /if \(snapshotFirmAppliedRef\.current\) return;/.test(app));
+  const brand = read('../services/brandingService.ts');
+  ok('B9: the firm profile is no longer written into a login account', !/auth\.updateUser/.test(brand));
+  ok('B9: the tenants row gets only names, GSTIN, PAN and IEC',
+    JSON.stringify(Object.keys(fp.tenantRowColumns({ legalName: 'A', gstin: 'G', bankAccounts: [] })!)) === JSON.stringify(['legal_name', 'trade_name', 'gstin', 'pan', 'iec'])
+    && fp.tenantRowColumns({ bankAccounts: [{ id: 'b' }] }) === null);
+  const st = read('../pages/settings/SettingsPage.tsx');
+  ok('B9: Settings says "Saved" only after the company copy is saved', /const saved = await saveCompanyNow\(\);[\s\S]{0,300}if \(saved\.ok\)/.test(st) && /const bankSynced = await saveCompanyNow\(\);/.test(st) && !/saveBrandingTaglineToSupabase/.test(st));
+  ok('B9: the firm form is not overwritten while typing; a colleague change offers "Reload values"',
+    /if \(!firmFormDirty\) fillFirmForm\(v\);\s*else setFirmServerChanged\(true\);/.test(st) && /data-colleague-changed="firm"/.test(st));
+  ok('B9: every field of the firm form is compared (credit days, jurisdiction, MTO, VGM officer...)',
+    ['defaultCreditDays', 'lawJurisdiction', 'customsBrokerLicence', 'mtoExpiryDate', 'vgmOfficerName', 'quoteValidityDays', 'imdgAmendment', 'trackingBaseUrl'].every(k => new RegExp(`const firmFormOf[\\s\\S]{0,1500}${k}:`).test(st)));
+
+  // B10: images by path
+  const cache = new Map<string, string>([['T/branding/seal-1.png', 'data:image/png;base64,SEAL_A']]);
+  const byPath = (p: string) => cache.get(p) || '';
+  const legacy = { sealUrl: 'data:image/png;base64,OLD_BROWSER_COPY' };
+  ok('B10: seal path A cached -> A', fp.resolveFirmImage({ sealPath: 'T/branding/seal-1.png' }, 'seal', byPath, legacy) === 'data:image/png;base64,SEAL_A');
+  ok('B10: the company replaced the seal (path B, not fetched yet) -> never the old copy A', fp.resolveFirmImage({ sealPath: 'T/branding/seal-2.png' }, 'seal', byPath, legacy) === '');
+  cache.set('T/branding/seal-2.png', 'data:image/png;base64,SEAL_B');
+  ok('B10: once B is fetched -> B\'s image', fp.resolveFirmImage({ sealPath: 'T/branding/seal-2.png' }, 'seal', byPath, legacy) === 'data:image/png;base64,SEAL_B');
+  ok('B10: a company with no saved image still shows the old copy in this browser', fp.resolveFirmImage({}, 'seal', byPath, legacy) === 'data:image/png;base64,OLD_BROWSER_COPY');
+  const merged = fp.mergeFirmProfileFromSnapshot({ logoUrl: 'data:image/png;base64,OLD_LOGO' }, { gstin: 'G', bankAccounts: [{ id: 'b' }], logoPath: 'T/branding/logo-9.png', sealPath: 'T/branding/seal-2.png' }, { logoUrl: 'data:image/png;base64,OLD_LOGO' }, byPath)!;
+  ok('B10: loading the company profile replaces the logo and seal this browser had', merged.firm.logoUrl === '' && merged.sealUrl === 'data:image/png;base64,SEAL_B');
+  ok('B10: the seal is not copied into the login record any more', !/companySeal: seal \|\| undefined/.test(app) && !/companySeal: baseUser\?\.companySeal/.test(app));
+  ok('B10: the seal follows the company profile on every load (not only when none is set)', /setCompanySealState\(mergedProfile\.sealUrl \|\| null\)/.test(app));
+  ok('B10: pictures this browser lacks are fetched by path (short-lived signed link)', /fetchMissingFirmImages\(snapProfile\)/.test(app) && /createSignedUrl\(path, 300\)/.test(brand));
+  const pm = read('../components/common/PrintModal.tsx');
+  ok('B10/H1: prints take company images through firmImage(kind)', /firmImage\(firmDetails as any, 'logo'\)/.test(pm) && /firmImage\(firmDetails as any, 'seal'\)/.test(pm) && !/readCachedBrandingAsset/.test(pm));
+  ok('B10: a seal put in from the HBL print or Account settings is saved for the company', /uploadCompanySeal\(file\)/.test(pm) && /uploadCompanySeal\(file\)/.test(read('../components/common/AccountSettingsModal.tsx')) && !/setCompanySeal\(dataUrl\)/.test(pm));
 }
 
 console.log(`\nfix11-b: ${passed} passed, ${failed} failed`);

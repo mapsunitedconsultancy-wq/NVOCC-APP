@@ -1,7 +1,8 @@
 import { safeWriteText } from '../lib/safeStorage';
 import { DEMO_TENANT_KEY, getStoredWorkspaceOwner } from '../lib/tenantWorkspace';
-import { supabase, isSupabaseConfigured, persistAuthSession, readStoredAuthSession } from './supabase';
+import { supabase, isSupabaseConfigured } from './supabase';
 import { processImageFile } from '../utils/imageUtils';
+import { resolveFirmImage, FIRM_IMAGE_KINDS, FIRM_IMAGE_PATH_FIELD, tenantRowColumns } from '../lib/firmProfile';
 
 /** Older uploads (before fix 11) were in this bucket; they stay readable through their saved URL. */
 export const BRANDING_STORAGE_BUCKET = 'firm-branding';
@@ -83,27 +84,48 @@ async function verifyRemoteImageUrlReachable(url: string): Promise<boolean> {
   }
 }
 
-async function persistBrandingMetadataToSupabaseUser(patch: Record<string, string | undefined>): Promise<void> {
-  if (!isSupabaseConfigured || !supabase) return;
-  try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const existingBranding = (session?.user?.user_metadata as any)?.branding || {};
-    await supabase.auth.updateUser({
-      data: {
-        branding: {
-          ...existingBranding,
-          ...patch,
-          updatedAt: new Date().toISOString(),
-        },
-      },
-    });
-  } catch {
-    // Non-blocking sync
-  }
+/**
+ * Fix 11 B10: the picture to use for a company image on every screen and print (one rule: resolveFirmImage).
+ * The company's saved path wins; this browser's copy of THAT path is used for instant PDF capture.
+ */
+export function firmImage(firm: Record<string, any> | null | undefined, kind: BrandingAssetKind): string {
+  return resolveFirmImage(firm, kind, cachedBrandingImage, {
+    logoUrl: readCachedBrandingAsset('logo'),
+    letterheadUrl: readCachedBrandingAsset('letterhead'),
+    signatureUrl: readCachedBrandingAsset('signature'),
+    sealUrl: readCachedBrandingAsset('seal'),
+  });
 }
 
-export async function saveBrandingTaglineToSupabase(tagline: string): Promise<void> {
-  await persistBrandingMetadataToSupabaseUser({ letterheadTagline: tagline });
+/**
+ * Fix 11 B10: fetch the company images this browser does not have yet (by path, through a short-lived signed link)
+ * and keep a copy keyed by the path. Returns the kinds that were fetched, so the page can show them.
+ */
+export async function fetchMissingFirmImages(firm: Record<string, any> | null | undefined): Promise<BrandingAssetKind[]> {
+  if (!isSupabaseConfigured || !supabase || !firm) return [];
+  const got: BrandingAssetKind[] = [];
+  for (const kind of FIRM_IMAGE_KINDS) {
+    const path = String((firm as any)[FIRM_IMAGE_PATH_FIELD[kind]] || '').trim();
+    if (!path || cachedBrandingImage(path)) continue;
+    try {
+      const bucket = path.includes('/branding/') ? WORKSPACE_FILES_BUCKET : BRANDING_STORAGE_BUCKET;
+      const { data, error } = await supabase.storage.from(bucket).createSignedUrl(path, 300);
+      if (error || !data?.signedUrl) continue;
+      const res = await fetch(data.signedUrl);
+      if (!res.ok) continue;
+      const blob = await res.blob();
+      const dataUrl: string = await new Promise((resolve, reject) => {
+        const r = new FileReader();
+        r.onload = () => resolve(String(r.result || ''));
+        r.onerror = () => reject(r.error);
+        r.readAsDataURL(blob);
+      });
+      if (!dataUrl) continue;
+      cacheBrandingImage(path, dataUrl);
+      got.push(kind);
+    } catch { /* offline: tried again on the next load */ }
+  }
+  return got;
 }
 
 export const FIRM_IDENTITY_STORAGE_KEY = 'maps_firm_identity';
@@ -268,58 +290,24 @@ export async function readFirmIdentityFromTenants(): Promise<Record<string, any>
   }
 }
 
+/**
+ * Fix 11 B9: the firm profile is saved in the company snapshot (the only source every login reads). This writes only
+ * the columns the tenants row really has (names, GSTIN, PAN, IEC), from the same save. It never writes the profile
+ * into a login's own account any more (one login's copy used to replace the company profile for everyone).
+ * Returns true when there was nothing to write or the row was updated.
+ */
 export async function saveFirmIdentityToSupabase(firmPatch: Record<string, any>): Promise<boolean> {
   if (!isSupabaseConfigured || !supabase) return true;
+  const cols = tenantRowColumns(firmPatch);
+  if (!cols) return true; // banks, UPI, images and the rest live only in the company snapshot
   try {
-    const { data: { session } } = await supabase.auth.getSession();
-    const fallbackSession = session || readStoredAuthSession();
-    const activeUser = fallbackSession?.user;
-    if (!activeUser) return false;
-    const existingFirm = (activeUser.user_metadata as any)?.firm || {};
-    const updatedFirm = {
-      ...existingFirm,
-      ...firmPatch,
-      firmUpdatedAt: firmPatch.firmUpdatedAt || new Date().toISOString(),
-    };
-
-    const { data: updatedAuth, error: authError } = await supabase.auth.updateUser({
-      data: {
-        firm: updatedFirm,
-      },
-    });
-
-    if (!authError && updatedAuth?.user) {
-      const currentStored = readStoredAuthSession();
-      if (currentStored) {
-        persistAuthSession({ ...currentStored, user: updatedAuth.user });
-      }
-    }
-
-    let tenantUpdated = false;
-    try {
-      const owner = getStoredWorkspaceOwner();
-      let tenantQuery = supabase.from('tenants').select('id');
-      if (owner !== DEMO_TENANT_KEY) tenantQuery = tenantQuery.eq('id', owner);
-      const { data: tenants } = await tenantQuery.limit(1);
-      if (tenants && tenants.length > 0) {
-        const { error: tenantError } = await supabase
-          .from('tenants')
-          .update({
-            legal_name: updatedFirm.legalName,
-            trade_name: updatedFirm.tradeName,
-            gstin: updatedFirm.gstin || null,
-            pan: updatedFirm.pan || null,
-            iec: updatedFirm.iec || null,
-            updated_at: updatedFirm.firmUpdatedAt,
-          })
-          .eq('id', tenants[0].id);
-        tenantUpdated = !tenantError;
-      }
-    } catch {
-      // Non-blocking tenant table update
-    }
-
-    return !authError || tenantUpdated;
+    const owner = getStoredWorkspaceOwner();
+    let tenantQuery = supabase.from('tenants').select('id');
+    if (owner !== DEMO_TENANT_KEY) tenantQuery = tenantQuery.eq('id', owner);
+    const { data: tenants } = await tenantQuery.limit(1);
+    if (!tenants || tenants.length === 0) return true;
+    const { error } = await supabase.from('tenants').update({ ...cols, updated_at: new Date().toISOString() }).eq('id', tenants[0].id);
+    return !error;
   } catch {
     return false;
   }

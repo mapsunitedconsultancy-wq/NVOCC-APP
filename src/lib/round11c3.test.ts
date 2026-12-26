@@ -166,8 +166,9 @@ test('R23: no developer words in toasts or labels', () => {
 
 test('R23: bank and tagline saves toast only after the save returns', () => {
   const s = read('../pages/settings/SettingsPage.tsx');
-  assert.match(s, /const bankSynced = await saveFirmIdentityToSupabase/);
-  assert.match(s, /await saveBrandingTaglineToSupabase/);
+  // Fix 11 B9: both now wait for the company copy to be saved (saveCompanyNow)
+  assert.match(s, /const bankSynced = await saveCompanyNow\(\)/);
+  assert.match(s, /const taglineSaved = await saveCompanyNow\(\)/);
 });
 
 // ─── R25 formats ────────────────────────────────────────────────────────────

@@ -54,15 +54,44 @@ export function firmProfileHasContent(p: Record<string, any> | null | undefined)
   );
 }
 
+/** Fix 11 B10: the four company images. Each is saved as a storage PATH in the company files bucket. */
+export type FirmImageKind = 'logo' | 'letterhead' | 'seal' | 'signature';
+export const FIRM_IMAGE_KINDS: FirmImageKind[] = ['logo', 'letterhead', 'seal', 'signature'];
+export const FIRM_IMAGE_PATH_FIELD: Record<FirmImageKind, string> = { logo: 'logoPath', letterhead: 'letterheadPath', seal: 'sealPath', signature: 'signaturePath' };
+export const FIRM_IMAGE_URL_FIELD: Record<FirmImageKind, ImageField> = { logo: 'logoUrl', letterhead: 'letterheadUrl', seal: 'sealUrl', signature: 'signatureUrl' };
+
+/**
+ * Fix 11 B10: which picture to use for a company image. One rule for every screen and print:
+ *  1. the company has a saved path -> the picture for THAT path (this browser's copy of it, or '' until it is fetched).
+ *     An older copy in this browser is never used then, so a replaced seal or logo reaches every login;
+ *  2. an older cloud URL saved in the profile (before paths) -> that URL;
+ *  3. only when the company has no saved picture at all -> the old copy kept in this browser (it shows only here).
+ */
+export function resolveFirmImage(
+  profile: Record<string, any> | null | undefined,
+  kind: FirmImageKind,
+  byPath: (path: string) => string = () => '',
+  legacyLocal: Partial<Record<ImageField, string>> = {},
+): string {
+  const p = profile || {};
+  const path = String(p[FIRM_IMAGE_PATH_FIELD[kind]] || '').trim();
+  const url = String(p[FIRM_IMAGE_URL_FIELD[kind]] || '').trim();
+  if (path) return byPath(path) || (isDataUrl(url) ? url : '');
+  if (url) return url;
+  return legacyLocal[FIRM_IMAGE_URL_FIELD[kind]] || '';
+}
+
 /**
  * Merge a company profile loaded from the snapshot onto the firm details the browser holds.
  * Returns the merged firm object (without sealUrl) and the seal separately, or null when the snapshot
  * carries no real profile (so nothing overwrites a profile the browser already has).
+ * Fix 11 B10: images follow the company profile (resolveFirmImage), not whatever copy this browser had.
  */
 export function mergeFirmProfileFromSnapshot(
   current: Record<string, any>,
   snapProfile: Record<string, any> | null | undefined,
   localImageCache: Partial<Record<ImageField, string>> = {},
+  byPath: (path: string) => string = () => '',
 ): { firm: Record<string, any>; sealUrl: string | null } | null {
   if (!firmProfileHasContent(snapProfile)) return null;
   const profile = snapProfile as Record<string, any>;
@@ -71,11 +100,31 @@ export function mergeFirmProfileFromSnapshot(
     if (k === 'sealUrl') continue; // the seal is applied separately (it is not a firmDetails field)
     merged[k] = v;
   }
-  for (const field of FIRM_PROFILE_IMAGE_FIELDS) {
-    if (field === 'sealUrl') continue;
-    const cached = localImageCache[field];
-    if (cached) merged[field] = cached; // prefer the local base64 copy for display / PDF capture
+  for (const kind of FIRM_IMAGE_KINDS) {
+    if (kind === 'seal') continue;
+    merged[FIRM_IMAGE_URL_FIELD[kind]] = resolveFirmImage(profile, kind, byPath, localImageCache);
   }
-  const sealUrl = localImageCache.sealUrl || (profile.sealUrl ? String(profile.sealUrl) : null) || null;
+  const sealUrl = resolveFirmImage(profile, 'seal', byPath, localImageCache) || null;
   return { firm: merged, sealUrl };
+}
+
+/**
+ * Fix 11 B9: the one-time copy of a firm profile kept in a login's own account (from before fix 10) is allowed only
+ * while the company snapshot has no profile yet, and only once per page. After that the snapshot is the only source.
+ */
+export function allowLoginProfileCopy(opts: { snapshotLoaded: boolean; snapshotProfile: Record<string, any> | null | undefined; alreadyCopied: boolean }): boolean {
+  return opts.snapshotLoaded && !opts.alreadyCopied && !firmProfileHasContent(opts.snapshotProfile);
+}
+
+/** Fix 11 B9: the only firm columns the tenants row has. Nothing else is written there. */
+export function tenantRowColumns(firm: Record<string, any>): Record<string, any> | null {
+  const keys = ['legalName', 'tradeName', 'gstin', 'pan', 'iec'];
+  if (!keys.some(k => k in (firm || {}))) return null;
+  return {
+    legal_name: firm.legalName || firm.tradeName || null,
+    trade_name: firm.tradeName || firm.legalName || null,
+    gstin: firm.gstin || null,
+    pan: firm.pan || null,
+    iec: firm.iec || null,
+  };
 }

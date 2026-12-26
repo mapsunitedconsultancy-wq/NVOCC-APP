@@ -1,3 +1,4 @@
+import { safeWriteText, safeWriteJson } from '../lib/safeStorage';
 import { DEMO_TENANT_KEY, workspaceOwnerForUser } from '../lib/tenantWorkspace';
 import { appMetadataRole, demoRoleForEmail, mergeTrustedProfile, resolveTrustedRole } from '../lib/trustedIdentity';
 import { displayUserName } from '../lib/userAdmin';
@@ -525,10 +526,10 @@ export async function saveFirmDetails(
 
     // 2. Persist locally for verified status
     try {
-      localStorage.setItem('maps_firm_details', JSON.stringify(normalizedPayload));
-      localStorage.setItem('maps_onboarding_completed', 'true');
+      safeWriteJson('maps_firm_details', normalizedPayload);
+      safeWriteText('maps_onboarding_completed', String('true'));
       if (normalizedPayload.primaryPort) {
-        localStorage.setItem('maps_pref_port', normalizedPayload.primaryPort);
+        safeWriteText('maps_pref_port', String(normalizedPayload.primaryPort));
       }
       sessionStorage.removeItem('maps_staged_reg');
     } catch {}
