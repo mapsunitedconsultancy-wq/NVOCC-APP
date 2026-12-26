@@ -7,6 +7,7 @@ import { Modal } from '../../components/common/Modal';
 import { formatINR } from '../../utils/formatters';
 import { formatDocDate, parseManifestDate } from '../../lib/manifestDocs';
 import { formatDateStandard, getSystemDate } from '../../utils/systemClock';
+import { mailtoLink, waMeLink } from '../../lib/messagingAdapter';
 import { getPrimaryBankAccount } from '../../lib/tenantPrintGate';
 import { invoiceMoney } from '../../lib/invoicePayments';
 import { noticeIsPaid } from '../../lib/arrivalNoticeView';
@@ -265,6 +266,16 @@ export const ArrivalNoticePage: React.FC = () => {
 
   const handleConfirmDispatch = () => {
     if (!dispatchTarget || !dispatchRecipient.trim()) return;
+    // Fix 10 D11 / R-f: the app sends nothing. Open the user's mail app (mailto) or WhatsApp (wa.me); they send it.
+    const n = dispatchTarget.notice;
+    const subject = `Import Arrival Notice — B/L ${n.hblNumber} (${n.vesselName}/${n.voyageNo})`;
+    const body = `Dear ${n.consigneeName},\n\nThis is the arrival notice for B/L ${n.hblNumber}.\nVessel / Voyage: ${n.vesselName} ${n.voyageNo}\nETA: ${formatDateStandard(n.eta)}\nPOD / CFS: ${n.podName} / ${n.cfsName}\nPayable for DO: ₹${Number(n.totalPayableINR || 0).toLocaleString('en-IN')}\nFree days expire: ${formatDateStandard(n.freeDaysExpiryDate)}\n\nThe arrival notice is attached. Please arrange clearance and collection.\n\nRegards,\n${firmDetails?.tradeName || firmDetails?.legalName || ''}`;
+    if (dispatchTarget.channel === 'Email') {
+      window.open(mailtoLink({ to: dispatchRecipient.trim(), subject, body }), '_blank');
+    } else {
+      const link = waMeLink(dispatchRecipient.trim(), `${subject}\n\n${body}`);
+      if (link) window.open(link, '_blank');
+    }
     dispatchArrivalNotice(dispatchTarget.notice.id, dispatchTarget.channel, dispatchRecipient.trim());
     setDispatchTarget(null);
   };

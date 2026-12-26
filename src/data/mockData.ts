@@ -72,6 +72,9 @@ export const FIRM_DETAILS = {
   gstDefaultsApproved: false,
   // Fix 10 D3: Tally ledger-name mapping used by "Export for Tally". Blank entries fall back to sensible defaults.
   tallyLedgers: {} as Partial<import('../lib/tallyExport').TallyLedgerMap>,
+  // Fix 10 D11: company "From" name and email signature used when building email drafts. Blank until entered.
+  emailFromName: '',
+  emailSignature: '',
   bankAccounts: [] as BankAccount[]
 };
 

@@ -903,8 +903,11 @@ export interface CommunicationMessage {
   subject?: string;
   body: string;
   timestamp: string;
-  status: 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Not sent';
+  // Fix 10 D5/D11: 'Draft' = queued in the To-send list; 'Opened' = the user opened wa.me / mailto; 'Sent' = the user confirmed they sent it.
+  status: 'Sent' | 'Delivered' | 'Read' | 'Failed' | 'Not sent' | 'Draft' | 'Opened';
   attachments?: string[];
+  /** Fix 10 D5/D11: which template/document produced this draft, and the variables used (for the log). */
+  templateKey?: string;
 }
 
 // ═══════════════════════════════════════════════════════════════

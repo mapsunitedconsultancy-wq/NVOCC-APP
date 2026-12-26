@@ -49,6 +49,7 @@ import { resolveCompanyUsdRate } from '../../lib/companyFx';
 import { DEFAULT_SYSTEM_ROE } from '../../lib/jobPnl';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
+import { mailtoLink } from '../../lib/messagingAdapter';
 import { Modal } from '../../components/common/Modal';
 import {
   AlertCircle,
@@ -278,8 +279,8 @@ export const QuotationPipelinePage: React.FC = () => {
     setEmailModalQuote(quote);
   };
 
-  const handleConfirmEmailSend = (e: React.FormEvent) => {
-    e.preventDefault();
+  // Fix 10 D11 / R-f: nothing is sent by the app. Open a ready mailto the user sends, and log the draft honestly.
+  const logQuoteEmail = (status: 'Draft' | 'Opened') => {
     if (!emailModalQuote) return;
     sendMessage({
       partyName: emailModalQuote.customerName,
@@ -287,14 +288,26 @@ export const QuotationPipelinePage: React.FC = () => {
       recipient: `${emailModalQuote.customerName} (${emailTo})`,
       shipmentId: emailModalQuote.quoteNumber,
       direction: 'Outbound',
-      status: 'Delivered',
-      body: `[${emailSubject}] ${emailBody}`,
-    });
+      status,
+      subject: emailSubject,
+      body: emailBody,
+      templateKey: 'email:quote',
+    } as any);
     if (emailModalQuote.stage === 'Quote Drafted') {
       updateSalesQuotation(emailModalQuote.id, { stage: 'Sent to Customer' });
     }
-    showToast('success', 'Quotation Emailed', `Dispatched ${emailModalQuote.quoteNumber} PDF summary to ${emailTo}.`);
+  };
+  const handleOpenQuoteEmail = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!emailModalQuote) return;
+    window.open(mailtoLink({ to: emailTo, subject: emailSubject, body: emailBody }), '_blank');
+    logQuoteEmail('Opened');
+    showToast('info', 'Mail app opened', `Your email app opened with the ${emailModalQuote.quoteNumber} draft. Attach the PDF and send it yourself.`);
     setEmailModalQuote(null);
+  };
+  const handleCopyQuoteEmail = async () => {
+    try { await navigator.clipboard.writeText(`Subject: ${emailSubject}\n\n${emailBody}`); showToast('success', 'Copied', 'Subject and body copied.'); } catch { showToast('error', 'Copy failed', 'Select the text and copy it by hand.'); }
+    logQuoteEmail('Draft');
   };
 
   // ══════════════════════════════════════════════════════════════════════════
@@ -2261,8 +2274,9 @@ export const QuotationPipelinePage: React.FC = () => {
 
       {/* Step 12: Email Dispatch Modal */}
       {emailModalQuote && (
-        <Modal isOpen={Boolean(emailModalQuote)} onClose={() => setEmailModalQuote(null)} title={`Send Quotation via Email — ${emailModalQuote.quoteNumber}`} maxWidth="lg">
-          <form onSubmit={handleConfirmEmailSend} className="space-y-3 text-xs">
+        <Modal isOpen={Boolean(emailModalQuote)} onClose={() => setEmailModalQuote(null)} title={`Email Quotation — ${emailModalQuote.quoteNumber}`} maxWidth="lg">
+          <form onSubmit={handleOpenQuoteEmail} className="space-y-3 text-xs">
+            <div className="rounded-lg border border-sky-800 bg-sky-950/30 text-sky-200 p-2 text-[11px]">Nothing is sent by the app. "Open in mail app" fills your email with this draft — attach the PDF and send it yourself.</div>
             <div>
               <label className="text-[#A8A299] block mb-1">Recipient Email *</label>
               <input
@@ -2301,10 +2315,18 @@ export const QuotationPipelinePage: React.FC = () => {
                 Cancel
               </button>
               <button
-                type="submit"
-                className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold flex items-center gap-1.5"
+                type="button"
+                onClick={handleCopyQuoteEmail}
+                className="px-4 py-2 rounded-lg bg-[#16263F] border border-[#26395A] text-[#F4EFE6] font-semibold"
               >
-                <Send className="w-3.5 h-3.5" /> Dispatch Email &amp; PDF Summary
+                Copy text
+              </button>
+              <button
+                type="submit"
+                disabled={!emailTo.trim()}
+                className="px-4 py-2 rounded-lg bg-sky-500 hover:bg-sky-600 text-slate-950 font-bold flex items-center gap-1.5 disabled:opacity-40 disabled:cursor-not-allowed"
+              >
+                <Send className="w-3.5 h-3.5" /> Open in mail app
               </button>
             </div>
           </form>

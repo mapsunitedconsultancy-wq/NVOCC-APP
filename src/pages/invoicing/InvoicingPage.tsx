@@ -4,7 +4,9 @@ import React, { useState } from 'react';
 import { useApp } from '../../context/AppContext';
 import { Invoice } from '../../types';
 import { formatINR } from '../../utils/formatters';
-import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2 } from 'lucide-react';
+import { Receipt, Plus, Printer, CheckCircle2, Clock, AlertTriangle, Search, Filter, DollarSign, MessageSquare, Download, FileSpreadsheet, ArrowLeft, ExternalLink, Eye, Ban, FileMinus2, Mail } from 'lucide-react';
+import { EmailDraftModal } from '../../components/common/EmailDraftModal';
+import type { EmailDocKind, EmailDraftContext } from '../../lib/messagingAdapter';
 import { Modal } from '../../components/common/Modal';
 import { PartyStatementPanel } from '../../components/common/PartyStatementPanel';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
@@ -224,6 +226,8 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
   };
 
   const [waReminderInvoice, setWaReminderInvoice] = useState<Invoice | null>(null);
+  // Fix 10 D11: email draft modal state
+  const [emailDoc, setEmailDoc] = useState<null | { kind: EmailDocKind; shipmentId?: string; context: Omit<EmailDraftContext, 'fromName' | 'signature'>; pdf?: () => void }>(null);
 
   const handleSendReminder = (inv: Invoice) => {
     setWaReminderInvoice(inv);
@@ -330,6 +334,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
                   >
                     <MessageSquare className="w-3.5 h-3.5 disabled:opacity-40 disabled:cursor-not-allowed" />
                     WhatsApp Reminder
+                  </button>
+                  <button
+                    data-email-invoice
+                    onClick={() => setEmailDoc({
+                      kind: 'invoice', shipmentId: exactInvoiceMatch.shipmentId,
+                      context: { docNumber: exactInvoiceMatch.invoiceNumber, partyName: exactInvoiceMatch.billToPartyName, amountText: formatINR(exactInvoiceMatch.grandTotal), dueDateText: formatDateStandard(exactInvoiceMatch.dueDate) },
+                      pdf: () => setActivePrintDoc({ type: 'INVOICE', data: exactInvoiceMatch } as any),
+                    })}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+                  >
+                    <Mail className="w-3.5 h-3.5" />
+                    Email
                   </button>
                   <button
                     {...perm.btn('invoice.recordPayment')}
@@ -1071,6 +1087,15 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
 
       {statementParty && (
         <Modal isOpen={true} onClose={() => setStatementParty(null)} title={`Statement: ${statementParty.name}`} subtitle="Opening balance, invoices, credit notes, receipts and ageing" maxWidth="6xl">
+          <div className="flex justify-end mb-2">
+            <button
+              data-email-statement
+              onClick={() => setEmailDoc({ kind: 'statement', context: { docNumber: statementParty.name, partyName: statementParty.name } })}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold text-xs"
+            >
+              <Mail className="w-3.5 h-3.5" /> Email statement
+            </button>
+          </div>
           <PartyStatementPanel party={statementParty} />
         </Modal>
       )}
@@ -1209,6 +1234,18 @@ export const InvoicingPage: React.FC<InvoicingPageProps> = ({ onOpenNewInvoice }
           defaultMessage={`Dear Accounts Team at ${waReminderInvoice.billToPartyName}, this is a gentle payment reminder for Tax Invoice ${waReminderInvoice.invoiceNumber} with outstanding balance of ${formatINR(waReminderInvoice.balanceDue)}.${getPrimaryBankAccount(firmDetails)?.upiId ? ` Pay via UPI: ${getPrimaryBankAccount(firmDetails)!.upiId}` : ''}${getPrimaryBankAccount(firmDetails)?.bankName ? ` or ${getPrimaryBankAccount(firmDetails)!.bankName} RTGS.` : '.'}\n\n${firmDetails?.legalName || firmDetails?.tradeName || ''}`}
           shipmentId={waReminderInvoice.shipmentId}
           docTitle={`Tax Invoice ${waReminderInvoice.invoiceNumber}`}
+        />
+      )}
+
+      {/* Fix 10 D11: Email draft modal */}
+      {emailDoc && (
+        <EmailDraftModal
+          isOpen={true}
+          onClose={() => setEmailDoc(null)}
+          kind={emailDoc.kind}
+          context={emailDoc.context}
+          shipmentId={emailDoc.shipmentId}
+          onDownloadPdf={emailDoc.pdf}
         />
       )}
 

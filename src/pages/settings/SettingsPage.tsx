@@ -116,6 +116,9 @@ export const SettingsPage: React.FC = () => {
   // D17: authorised signatory name + designation printed on HBL / DO / invoice / statement / quote
   const [signatoryName, setSignatoryName] = useState<string>((firmDetails as any).signatoryName || '');
   const [signatoryDesignation, setSignatoryDesignation] = useState<string>((firmDetails as any).signatoryDesignation || '');
+  // D11: company "From" name + email signature used when building email drafts
+  const [emailFromName, setEmailFromName] = useState<string>((firmDetails as any).emailFromName || '');
+  const [emailSignature, setEmailSignature] = useState<string>((firmDetails as any).emailSignature || '');
   const [uploadingAsset, setUploadingAsset] = useState<BrandingAssetKind | null>(null);
   const [isSavingFirm, setIsSavingFirm] = useState(false);
   const [auditSearch, setAuditSearch] = useState('');
@@ -243,6 +246,8 @@ export const SettingsPage: React.FC = () => {
     setLetterheadPreview(firmDetails.letterheadUrl || readCachedBrandingAsset('letterhead') || null);
     setSignaturePreview(firmDetails.signatureUrl || readCachedBrandingAsset('signature') || null);
     setSignatoryName((firmDetails as any).signatoryName || '');
+    setEmailFromName((firmDetails as any).emailFromName || '');
+    setEmailSignature((firmDetails as any).emailSignature || '');
     setSignatoryDesignation((firmDetails as any).signatoryDesignation || '');
     if (firmDetails.letterheadTagline) {
       setLetterheadTagline(firmDetails.letterheadTagline);
@@ -1246,6 +1251,24 @@ export const SettingsPage: React.FC = () => {
                   </button>
                   <p className="text-[9.5px] text-[#6E6A64]">For legal e-sign, connect a provider later.</p>
                 </div>
+              </div>
+
+              {/* Fix 10 D11: email "From" name + signature used in email drafts */}
+              <div className="rounded-xl bg-[#16263F] border border-[#26395A] p-3 space-y-2 mt-3">
+                <span className="text-[11px] font-bold text-[#F4EFE6] block">Email drafts — "From" name &amp; signature</span>
+                <label className="block text-[10px] text-[#A8A299]">From name
+                  <input data-email-from-name value={emailFromName} onChange={e => setEmailFromName(e.target.value)} placeholder={firmDetails.tradeName || firmDetails.legalName || 'Your company'} className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                </label>
+                <label className="block text-[10px] text-[#A8A299]">Signature (shown under "Regards,")
+                  <textarea data-email-signature rows={3} value={emailSignature} onChange={e => setEmailSignature(e.target.value)} placeholder={'Operations Desk\n+91 ...\nwww.yourcompany.com'} className="mt-1 w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                </label>
+                <button
+                  data-email-signature-save
+                  onClick={() => { updateFirmDetails({ emailFromName: emailFromName.trim(), emailSignature: emailSignature.trim() } as any); showToast('success', 'Email settings saved', 'Email drafts will use this From name and signature.'); }}
+                  className="w-full px-3 py-1.5 rounded bg-emerald-600 text-white font-bold text-[11px]"
+                >
+                  Save email settings
+                </button>
               </div>
             </div>
           </div>

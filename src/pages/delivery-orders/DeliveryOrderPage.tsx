@@ -30,8 +30,10 @@ import {
   Unlock,
   X,
   ArrowLeft,
-  Eye
+  Eye,
+  Mail
 } from 'lucide-react';
+import { EmailDraftModal } from '../../components/common/EmailDraftModal';
 import { formatINR } from '../../utils/formatters';
 import { WhatsAppPreviewModal } from '../../components/common/WhatsAppPreviewModal';
 import { addDays, formatDateDMY, formatDateStandard, getSystemDate, getSystemDateISO, parseStandardDate } from '../../utils/systemClock';
@@ -47,6 +49,7 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
   const [searchTerm, setSearchTerm] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'issued' | 'pending' | 'expired' | 'delivered'>('all');
   const [selectedDoForWa, setSelectedDoForWa] = useState<DeliveryOrderItem | null>(null);
+  const [emailDo, setEmailDo] = useState<DeliveryOrderItem | null>(null);
   const [blockedDoModal, setBlockedDoModalState] = useState<DeliveryOrderItem | null>(null);
   const [deliverConfirmId, setDeliverConfirmId] = useState<string | null>(null); // C13: confirm Delivered-before-arrival
   // Fix 9 E17: the Finance / Super Admin waiver needs a typed reason, saved in the audit row
@@ -310,6 +313,14 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
             >
               <Share2 className="w-3.5 h-3.5" />
               WhatsApp
+            </button>
+            <button
+              data-email-do
+              onClick={() => setEmailDo(detailDo)}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold"
+            >
+              <Mail className="w-3.5 h-3.5" />
+              Email
             </button>
             <button
               onClick={() => exportPortPortal([detailDo], detailDo.doNumber)}
@@ -837,6 +848,18 @@ export const DeliveryOrderPage: React.FC<DeliveryOrderPageProps> = ({ onOpenNewD
           recipientName={selectedDoForWa.consigneeName}
           docTitle={`Delivery Order ${selectedDoForWa.doNumber}`}
           defaultMessage={`Dear ${selectedDoForWa.consigneeName},\n\nOfficial Delivery Order (DO) *${selectedDoForWa.doNumber}* has been issued for your import consignment.\n\n📄 *B/L No:* ${selectedDoForWa.blNumber}\n🚢 *Vessel/Voyage:* ${selectedDoForWa.vesselVoyage}\n📍 *Discharge Port:* ${selectedDoForWa.dischargePort}\n🏢 *Destination CFS:* ${selectedDoForWa.cfsName}\n📦 *Containers:* ${selectedDoForWa.containers.map(c => c.containerNumber).join(', ')}\n⏳ *DO Valid Till:* ${formatDateStandard(selectedDoForWa.validTillDate) || selectedDoForWa.validTillDate}\n\nEmpty containers must be returned to *${selectedDoForWa.emptyReturnDepot}* within DO validity.\n\nWarm regards,\n*${firmDetails?.legalName || firmDetails?.tradeName || ''}*`}
+        />
+      )}
+
+      {/* Fix 10 D11: Email draft for a Delivery Order */}
+      {emailDo && (
+        <EmailDraftModal
+          isOpen={true}
+          onClose={() => setEmailDo(null)}
+          kind="do"
+          shipmentId={emailDo.shipmentId}
+          context={{ docNumber: emailDo.doNumber, partyName: emailDo.consigneeName, containerText: emailDo.containers.map(c => c.containerNumber).join(', ') }}
+          onDownloadPdf={() => setActivePrintDoc({ type: 'DO', data: emailDo })}
         />
       )}
 
