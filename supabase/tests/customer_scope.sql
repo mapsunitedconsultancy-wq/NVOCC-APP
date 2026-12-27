@@ -8,7 +8,7 @@ do $$ declare n int; begin
   assert (select count(*) from public.tenant_workspace_state) = 0, 'A4: customer reads no snapshot';
   assert (select count(*) from public.parties) = 0, 'A4: customer reads no parties';
   assert (select count(*) from public.tenant_audit_events) = 0, 'A4: customer reads no audit rows';
-  assert (select count(*) from storage.objects) = 0, 'A4: customer lists no company files';
+  assert (select count(*) from storage.objects where bucket_id = 'workspace-files') = 0, 'A4: customer lists no company files';
   assert (select count(*) from public.users) = 1, 'A4: customer reads only its own users row';
   assert (select id from public.users) = '11111111-1111-1111-1111-111111111ac1', 'A4: ... and it is its own';
   assert (select count(*) from public.tenants) = 1, 'A4: customer may read its company row';
@@ -37,14 +37,15 @@ do $$ begin
   assert (select name from public.users where id = '11111111-1111-1111-1111-111111111a02') = 'A Ops', 'A4: other user unchanged';
   assert (select legal_name from public.tenants where id = '11111111-1111-1111-1111-111111111111') = 'Test Company A', 'A4: company row unchanged';
 end $$;
--- staff: unchanged
+-- staff: unchanged (Fix 12: only company files are counted; the public firm-branding images are readable by everyone;
+-- parties is locked for every login, Fix 12 S3)
 do $$ begin perform set_config('request.jwt.claims', public.test_claims('11111111-1111-1111-1111-111111111a02','ops@a.test','{"tenantId":"11111111-1111-1111-1111-111111111111","role":"operations"}'), false); end $$;
 set role authenticated;
 do $$ begin
   assert (select count(*) from public.tenant_workspace_state) = 1, 'A4: staff snapshot unchanged';
-  assert (select count(*) from public.parties) = 1, 'A4: staff parties unchanged';
+  assert (select count(*) from public.parties) = 0, 'A4 / Fix 12 S3: parties stays locked for staff too (unused by the app)';
   assert (select count(*) from public.tenant_audit_events) = 1, 'A4: staff audit unchanged';
-  assert (select count(*) from storage.objects) = 1, 'A4: staff files unchanged';
+  assert (select count(*) from storage.objects where bucket_id = 'workspace-files') = 1, 'A4: staff files unchanged';
   assert (select count(*) from public.users) = 3, 'A4: staff users unchanged';
 end $$;
 reset role;

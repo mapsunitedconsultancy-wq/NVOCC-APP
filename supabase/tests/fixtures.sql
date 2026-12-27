@@ -53,3 +53,30 @@ create or replace function public.test_claims(p_sub text, p_email text, p_app js
 language sql immutable as $$
   select jsonb_build_object('sub', p_sub, 'email', p_email, 'role', 'authenticated', 'app_metadata', p_app)::text
 $$;
+
+-- Fix 12 (T2): more test companies and logins (made-up ids, no real data).
+--   the demo company row 00000000-0000-0000-0000-000000000001 and the demo snapshot 'INMUN1'
+--   Company M  key 33333333-3333-3333-3333-333333333333 (like Mapstesting: the key is its owner's login id)
+--   a Director-like login 66666666-...: email info@mapsai.in, created BEFORE the 14-Dec cut-off, no app_metadata,
+--     users row in company M with role super_admin (as the live Director login was read on 27-Dec-2026)
+insert into public.tenants (id, code, legal_name, trade_name)
+values ('00000000-0000-0000-0000-000000000001', 'DEMO', 'Demo Company', 'Demo'),
+       ('33333333-3333-3333-3333-333333333333', 'TESTM', 'Test Company M', 'Test M')
+on conflict (id) do nothing;
+insert into auth.users (id, email, created_at, raw_app_meta_data) values
+  ('33333333-3333-3333-3333-333333333333', 'owner@m.test', '2026-12-20', '{"tenantId":"33333333-3333-3333-3333-333333333333","role":"super_admin"}'),
+  ('66666666-6666-6666-6666-666666666666', 'info@mapsai.in', '2026-12-01', '{}')
+on conflict (id) do nothing;
+-- the Director-like login existed before the stamp trigger: it has NO app_metadata (as live)
+update auth.users set raw_app_meta_data = '{}'::jsonb where id = '66666666-6666-6666-6666-666666666666';
+insert into public.users (id, tenant_id, email, name, role, status) values
+  ('33333333-3333-3333-3333-333333333333', '33333333-3333-3333-3333-333333333333', 'owner@m.test',   'M Owner',  'super_admin', 'active'),
+  ('66666666-6666-6666-6666-666666666666', '33333333-3333-3333-3333-333333333333', 'info@mapsai.in', 'Director', 'super_admin', 'active')
+on conflict (id) do nothing;
+insert into public.tenant_workspace_state (tenant_id, payload) values
+  ('33333333-3333-3333-3333-333333333333', '{"shipments":[],"invoices":[{"id":"m-1","invoiceNumber":"MT/26-27/0001"}]}'),
+  ('INMUN1', '{"shipments":[],"invoices":[],"demoMarker":"old demo data"}')
+on conflict (tenant_id) do nothing;
+
+-- act as a signed-out visitor
+create or replace function public.test_anon_claims() returns text language sql immutable as $$ select '{"role":"anon"}'::text $$;
