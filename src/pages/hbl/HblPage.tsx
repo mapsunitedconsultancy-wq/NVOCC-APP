@@ -527,6 +527,7 @@ export const HblPage: React.FC<HblPageProps> = ({ onOpenNewHbl }) => {
           job={shipments.find(s => s.id === detailHbl.shipmentId)}
           mbl={mbls.find(m => (m.mblNumber || '').toUpperCase() === (detailHbl.mblNumber || '').toUpperCase())}
           currentUser={currentUser}
+          onPrint={() => setActivePrintDoc({ type: 'CSN', data: { hbls: [detailHbl], voyage: [detailHbl.oceanVessel, detailHbl.voyageNo].filter(Boolean).join(' '), isImport: shipments.find(s => s.id === detailHbl.shipmentId)?.jobType === 'Import' } })}
           onSave={csn => {
             updateHBL(detailHbl.id, { csn });
             addAuditLog('Updated CSN fields', 'HBL', detailHbl.hblNumber, `${currentUser.name} updated the SCMTR / CSN fields on ${detailHbl.hblNumber}.`);

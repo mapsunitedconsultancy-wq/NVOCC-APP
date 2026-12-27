@@ -511,8 +511,8 @@ interface AppContextType {
   showToast: (type: ToastMessage['type'], title: string, description?: string) => void;
   removeToast: (id: string) => void;
   // Print & Modal state
-  activePrintDoc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null;
-  setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null) => void;
+  activePrintDoc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null;
+  setActivePrintDoc: (doc: { type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null) => void;
   quoteToBookingDraft: SalesQuotation | null;
   setQuoteToBookingDraft: (quote: SalesQuotation | null) => void;
   openBookingFromQuote: (quote: SalesQuotation) => void;
@@ -739,7 +739,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   }, [removeToast]);
 
   // Print Document Modal State
-  const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT'; data: any } | null>(null);
+  const [activePrintDoc, setActivePrintDoc] = useState<{ type: 'HBL' | 'MBL' | 'DO' | 'INVOICE' | 'QUOTE' | 'MANIFEST' | 'STATEMENT' | 'DGD' | 'ARRIVAL_NOTICE' | 'VGM' | 'EGM' | 'IGM' | 'COVER_NOTE' | 'CREDIT_NOTE' | 'DEBIT_NOTE' | 'LR' | 'RECEIPT' | 'BOOKING_CONFIRMATION' | 'CSN'; data: any } | null>(null);
   const [quoteToBookingDraft, setQuoteToBookingDraft] = useState<SalesQuotation | null>(null);
   const openBookingFromQuote = useCallback((quote: SalesQuotation) => {
     setQuoteToBookingDraft(quote);

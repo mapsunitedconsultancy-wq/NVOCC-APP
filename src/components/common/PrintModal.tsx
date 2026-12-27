@@ -53,6 +53,11 @@ import { makeRateFor } from '../../lib/moneyFacts';
 
 const unLookupForPrint = (un: string) => UN_CATALOG.find(u => u.unNumber.toUpperCase() === `UN${un}`.toUpperCase());
 
+/** Fix 13 D: loaded only when one is opened; the preview waits for it (data-print-loading) */
+const BookingConfirmationPrint = React.lazy(() => import('./prints/BookingConfirmationPrint'));
+const BookingShareButtons = React.lazy(() => import('./BookingShareButtons'));
+const CsnPrint = React.lazy(() => import('./prints/CsnPrint'));
+
 export const PrintModal: React.FC = () => {
   const { activePrintDoc, setActivePrintDoc, setActiveView, setViewParam, firmDetails, showToast, companySeal, setCompanySeal, uploadCompanySeal, removeCompanySeal, arrivalNoticeClauses, shipments, hbls, mbls, parties, igmRecords, egmFilings, numberingConfig, updateNumberingConfig, currentUser, vgmDeclarations, chargeMaster, dgShipments, ddTariffs, managedContainers, sailings, exchangeRates, invoices: allInvoices } = useApp();
 
@@ -84,7 +89,7 @@ export const PrintModal: React.FC = () => {
 
   // Round 11 fix 1: VGM / EGM / IGM are rendered from view-models. Logo = the company's own uploaded logo
   // (none -> company name only); document prefix = the company's own setting (never MAPS for a non-demo company).
-  const isManifestDoc = type === 'VGM' || type === 'EGM' || type === 'IGM';
+  const isManifestDoc = type === 'VGM' || type === 'EGM' || type === 'IGM' || type === 'BOOKING_CONFIRMATION' || type === 'CSN';
   // Round 11c (F9): the Arrival Notice preview is shown as the exact PDF page image too (same as the EGM preview fix)
   const showsPageImages = isManifestDoc || type === 'ARRIVAL_NOTICE';
   const isDemoCompany = !isNewTenantWorkspace();
@@ -102,7 +107,7 @@ export const PrintModal: React.FC = () => {
   // Placeholder document number when a record has none yet: the company's own prefix, never MAPS (blank until set)
   const fallbackDocNo = (kind: string) => (docPrefix ? `${docPrefix}/${kind}/${getCurrentFinancialYear()}` : '—');
   const [prefixInput, setPrefixInput] = useState('');
-  const needsDocPrefix = isManifestDoc && !isDemoCompany && !docPrefix;
+  const needsDocPrefix = (type === 'VGM' || type === 'EGM' || type === 'IGM') && !isDemoCompany && !docPrefix;
   const saveDocPrefix = () => {
     const clean = cleanDocPrefixInput(prefixInput || prefixSuggestion, false);
     if (!clean) {
@@ -646,7 +651,7 @@ export const PrintModal: React.FC = () => {
 
     if (!activePrintDoc) return;
 
-    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE' || type === 'DGD') {
+    if (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE' || type === 'INVOICE' || type === 'DGD' || type === 'BOOKING_CONFIRMATION' || type === 'CSN') {
       setPreviewMode('pdf');
       setZoomLevel(82);
     }
@@ -664,6 +669,7 @@ export const PrintModal: React.FC = () => {
 
       setIsGeneratingPreview(true);
       try {
+        for (let i = 0; i < 100 && !isCancelled && targetEl.querySelector('[data-print-loading]'); i++) await new Promise(r => setTimeout(r, 100));
         const pdf = await generatePdfObject(targetEl);
         if (!isCancelled && pdf) {
           const blob = pdf.output('blob');
@@ -794,6 +800,8 @@ export const PrintModal: React.FC = () => {
       type === 'CREDIT_NOTE' ? (data.creditNoteNumber || 'CREDIT_NOTE') :
       type === 'DEBIT_NOTE' ? (data.debitNoteNumber || 'DEBIT_NOTE') :
       type === 'LR' ? (data.lrNumber || data.tripNumber || 'LR') :
+      type === 'BOOKING_CONFIRMATION' ? (data.bookingNo || data.jobId) :
+      type === 'CSN' ? (data.voyage || data.hbls?.[0]?.hblNumber || 'CSN') :
       type === 'RECEIPT' ? (data.payment?.receiptNo || 'Receipt') :
       type === 'STATEMENT' && data?.kind === 'customer' ? `Statement-${data.statement?.party?.name || 'Customer'}` :
       'Document'
@@ -875,6 +883,8 @@ export const PrintModal: React.FC = () => {
     if (type === 'CREDIT_NOTE') return 'GST CREDIT NOTE';
     if (type === 'DEBIT_NOTE') return 'GST DEBIT NOTE';
     if (type === 'LR') return 'LORRY RECEIPT';
+    if (type === 'BOOKING_CONFIRMATION') return 'BOOKING CONFIRMATION';
+    if (type === 'CSN') return '';
     if (type === 'RECEIPT') return 'PAYMENT RECEIPT';
     return 'ORIGINAL';
   };
@@ -954,6 +964,7 @@ export const PrintModal: React.FC = () => {
                type === 'CREDIT_NOTE' ? 'CREDIT NOTE' :
                type === 'DEBIT_NOTE' ? 'DEBIT NOTE' :
                type === 'LR' ? 'LORRY RECEIPT' :
+               type === 'BOOKING_CONFIRMATION' ? 'BOOKING CONFIRMATION' :
                type === 'RECEIPT' ? 'PAYMENT RECEIPT' :
                type} Document Suite
             </span>
@@ -972,6 +983,8 @@ export const PrintModal: React.FC = () => {
                  type === 'COVER_NOTE' ? `Marine Policy ${data.policyNumber || fallbackDocNo('MCI')}` :
                  type === 'CREDIT_NOTE' ? `Credit Note ${data.creditNoteNumber || fallbackDocNo('CN')}` :
                  type === 'DEBIT_NOTE' ? `Debit Note ${data.debitNoteNumber || fallbackDocNo('DN')}` :
+                 type === 'BOOKING_CONFIRMATION' ? `Booking ${data.bookingNo || data.jobId}` :
+                 type === 'CSN' ? `CSN reference copy · ${data.voyage || ''}` :
                  type === 'LR' ? `LR ${data.lrNumber || '—'} · ${data.containerNumber || ''}` :
                  type === 'RECEIPT' ? `Receipt ${data.payment?.receiptNo || '—'} · ${data.invoice?.invoiceNumber || ''}` :
                  type === 'STATEMENT' && data?.kind === 'customer' ? `Statement · ${data.statement?.party?.name || ''}` :
@@ -1007,6 +1020,8 @@ export const PrintModal: React.FC = () => {
               )
             )}
 
+            {type === 'BOOKING_CONFIRMATION' && !isPrintBlocked && <React.Suspense fallback={null}><BookingShareButtons jobId={data.jobId} onDownloadPdf={handleDownloadPdf} /></React.Suspense>}
+
             {/* Download PDF Button */}
             {!isPrintBlocked && (
             <button
@@ -1035,6 +1050,8 @@ export const PrintModal: React.FC = () => {
                      type === 'CREDIT_NOTE' ? 'Download Credit Note (PDF)' :
                      type === 'DEBIT_NOTE' ? 'Download Debit Note (PDF)' :
                      type === 'LR' ? 'Download LR (PDF)' :
+                     type === 'BOOKING_CONFIRMATION' ? 'Download booking confirmation (PDF)' :
+                     type === 'CSN' ? 'Download CSN copy (PDF)' :
                      type === 'RECEIPT' ? 'Download Receipt (PDF)' :
                      'Download PDF'}
                   </span>
@@ -1082,7 +1099,7 @@ export const PrintModal: React.FC = () => {
             </div>
             <h3 className="text-lg font-bold text-[#F4EFE6]">A few things to finish before this document can print</h3>
             <p className="text-xs text-[#A8A299] max-w-md mx-auto">
-              This document ({type}) needs the company details below on file. Fill them in and it prints at once.
+              This document ({String(type || "").replace(/_/g, " ")}) needs the company details below on file. Fill them in and it prints at once.
             </p>
             <div className="max-w-sm mx-auto bg-[#0F1D33] border border-rose-800/60 rounded-xl p-3 text-left text-xs space-y-2">
               <div className="text-[10px] font-bold uppercase text-rose-300 mb-1">Checklist:</div>
@@ -1395,7 +1412,7 @@ export const PrintModal: React.FC = () => {
                 id="printable-document"
                 ref={printDocRef}
                 className={`printable-area w-full bg-white text-zinc-900 shadow-2xl rounded-sm border border-zinc-300 text-xs leading-relaxed font-sans relative overflow-visible ${
-                  isManifestDoc || type === 'DGD' ? 'manifest-doc' : (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
+                  type === 'BOOKING_CONFIRMATION' || type === 'CSN' ? 'manifest-doc min-w-[780px]' : isManifestDoc || type === 'DGD' ? 'manifest-doc' : (type === 'DO' || type === 'HBL' || type === 'ARRIVAL_NOTICE') ? 'p-2 sm:p-3' : 'p-8 sm:p-10'
                 }`}
               >
             
@@ -4100,6 +4117,18 @@ export const PrintModal: React.FC = () => {
                (exact VGM sum, ISO limits, filed/not-filed wording, own prefix, own logo)
                is testable and the same everywhere.
                ══════════════════════════════════════════════════════════════════════════ */}
+            {(type === 'BOOKING_CONFIRMATION' || type === 'CSN') && (
+              <React.Suspense fallback={<p data-print-loading className="p-6">Preparing the document…</p>}>
+                {type === 'CSN'
+                  ? <CsnPrint hbls={data.hbls || []} mbls={mbls} voyage={data.voyage} isImport={data.isImport} header={headerBand(printCtx, 'NVOCC')} />
+                  : <BookingConfirmationPrint
+                      jobId={data.jobId}
+                      header={headerBand(printCtx, 'NVOCC · FREIGHT FORWARDING')}
+                      firm={{ companyName: manifestCompanyName, registeredAddress: firmDetails?.registeredAddress, gstin: firmDetails?.gstin, mtoRegistrationNumber: (firmDetails as any)?.mtoRegistrationNumber, letterheadUrl: effectiveLetterheadUrl, signatureUrl: effectiveSignatureUrl, sealUrl: effectiveSealUrl }}
+                    />}
+              </React.Suspense>
+            )}
+
             {type === 'LR' && (
               <LrPrint
                 m={buildLrPrintModel(data, data.job)}

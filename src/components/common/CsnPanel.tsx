@@ -11,12 +11,14 @@ interface Props {
   mbl?: MBL;
   currentUser: { role?: string; name?: string };
   onSave: (csn: HblCsn) => void;
+  /** Fix 13 D3: the one-page reference copy of this House B/L */
+  onPrint?: () => void;
 }
 
 const inp = 'bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-[11px] text-[#F4EFE6] w-full';
 
 /** D2: the SCMTR / CSN fields typed back from ICEGATE 2.0, the sanity checks, and the import deadline (ETA − 72 h). */
-export function CsnPanel({ hbl, job, mbl, currentUser, onSave }: Props) {
+export function CsnPanel({ hbl, job, mbl, currentUser, onSave, onPrint }: Props) {
   const isImport = job?.jobType === 'Import';
   const eta = job?.eta || mbl?.eta;
   const badge = csnDueBadge(eta, Boolean(isImport), getSystemDate());
@@ -36,6 +38,7 @@ export function CsnPanel({ hbl, job, mbl, currentUser, onSave }: Props) {
     <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4 space-y-2" data-csn-panel>
       <div className="flex items-center justify-between flex-wrap gap-2 pb-2 border-b border-[#1C2D4A]">
         <span className="font-bold text-sm text-[#F4EFE6]">SCMTR / Cargo Summary Notification (CSN)</span>
+        {onPrint && <button type="button" data-csn-print onClick={onPrint} className="ml-auto px-2.5 py-1 rounded bg-[#16263F] hover:bg-[#1D3251] text-sky-300 border border-[#26395A] font-semibold text-[11px]">Print CSN copy</button>}
         {badge && (
           <span
             data-csn-badge

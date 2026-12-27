@@ -301,6 +301,15 @@ export const MblPage: React.FC = () => {
                     CSN pack (Excel)
                   </button>
                   <button
+                    data-csn-print
+                    onClick={() => setActivePrintDoc({ type: 'CSN', data: { hbls: matchingHbls, voyage: detailMbl.vesselVoyage || detailMbl.mblNumber, isImport: shipments.find(s => s.id === matchingHbls[0]?.shipmentId)?.jobType === 'Import' } })}
+                    disabled={matchingHbls.length === 0}
+                    title={matchingHbls.length === 0 ? 'No consolidated HBLs on this voyage yet' : 'Voyage list and one page per House B/L. A draft copy for your customs broker, not a filing.'}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1E3558] text-sky-300 border border-[#26395A] font-semibold disabled:opacity-40 disabled:cursor-not-allowed"
+                  >
+                    Print CSN copy
+                  </button>
+                  <button
                     data-csn-pack-json
                     onClick={() => downloadCsnPack(detailMbl, matchingHbls, 'json')}
                     disabled={matchingHbls.length === 0}

@@ -87,7 +87,7 @@ export function buildTrackingUrl(
 export function missingFirmFieldsFor(docType: string, firmDetails?: Parameters<typeof getMissingFirmIdentityFields>[0]): string[] {
   const t = String(docType || '').toUpperCase();
   if (CUSTOMER_FACING_DOC_TYPES.has(t)) return getMissingFirmIdentityFields(firmDetails);
-  if (t !== 'RECEIPT' && t !== 'LR' && t !== 'STATEMENT') return [];
+  if (t !== 'RECEIPT' && t !== 'LR' && t !== 'STATEMENT' && t !== 'BOOKING_CONFIRMATION') return [];
   const missing: string[] = [];
   if (!firmDetails?.legalName?.trim()) missing.push('Legal Entity Name');
   const gst = (firmDetails?.gstin || '').trim();

@@ -137,6 +137,7 @@ export const SettingsPage: React.FC = () => {
   const [signatoryDesignation, setSignatoryDesignation] = useState<string>((firmDetails as any).signatoryDesignation || '');
   // D11: company "From" name + email signature used when building email drafts
   const [emailFromName, setEmailFromName] = useState<string>((firmDetails as any).emailFromName || '');
+  const [bookingNotes, setBookingNotes] = useState<string>((firmDetails as any).bookingConfirmationNotes || '');
   const [emailSignature, setEmailSignature] = useState<string>((firmDetails as any).emailSignature || '');
   const [uploadingAsset, setUploadingAsset] = useState<BrandingAssetKind | null>(null);
   const [isSavingFirm, setIsSavingFirm] = useState(false);
@@ -271,6 +272,7 @@ export const SettingsPage: React.FC = () => {
     setSignatoryName((firmDetails as any).signatoryName || '');
     setEmailFromName((firmDetails as any).emailFromName || '');
     setEmailSignature((firmDetails as any).emailSignature || '');
+    setBookingNotes((firmDetails as any).bookingConfirmationNotes || '');
     setSignatoryDesignation((firmDetails as any).signatoryDesignation || '');
     if (firmDetails.letterheadTagline) {
       setLetterheadTagline(firmDetails.letterheadTagline);
@@ -1306,6 +1308,20 @@ export const SettingsPage: React.FC = () => {
                   className="w-full px-3 py-1.5 rounded bg-emerald-600 text-white font-bold text-[11px]"
                 >
                   Save email settings
+                </button>
+              </div>
+
+              {/* Fix 13 D1: the notes printed at the foot of every booking confirmation */}
+              <div className="rounded-xl bg-[#16263F] border border-[#26395A] p-3 space-y-2 mt-3">
+                <span className="text-[11px] font-bold text-[#F4EFE6] block">Booking confirmation: standard notes</span>
+                <textarea aria-label="Booking confirmation notes" data-booking-notes rows={3} value={bookingNotes} onChange={e => setBookingNotes(e.target.value)} placeholder={'Subject to space and equipment at the time of loading. Please send the SI and VGM before the cut-offs above.'} className="w-full bg-[#0F1D33] border border-[#26395A] rounded p-1.5 text-xs text-[#F4EFE6]" />
+                <p className="text-[10px] text-[#A8A299]">Leave empty to print the standard note shown in grey.</p>
+                <button
+                  data-booking-notes-save
+                  onClick={() => { updateFirmDetails({ bookingConfirmationNotes: bookingNotes.trim() } as any); showToast('success', 'Booking notes saved', 'Every booking confirmation prints these notes.'); }}
+                  className="w-full px-3 py-1.5 rounded bg-emerald-600 text-white font-bold text-[11px]"
+                >
+                  Save booking notes
                 </button>
               </div>
             </div>

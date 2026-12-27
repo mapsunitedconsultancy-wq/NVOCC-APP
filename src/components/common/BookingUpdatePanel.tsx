@@ -80,7 +80,7 @@ export const BookingUpdatePanel: React.FC<{ shipment: Shipment; onBookingConfirm
       {sailingDone && vessel && vessel.changes.length > 0 && (
         <button type="button" onClick={() => setTell(true)} className={`${link} bg-emerald-950/60 text-emerald-300 border border-emerald-800`}>Tell the shippers on this vessel ({vessel.total} job{vessel.total === 1 ? '' : 's'})</button>
       )}
-      {after && onBookingConfirmation && (
+      {(after || last) && onBookingConfirmation && (
         <button type="button" onClick={onBookingConfirmation} className={`${link} bg-[#16263F] text-[#F4EFE6] border border-[#26395A]`}>Send booking confirmation to the shipper?</button>
       )}
       {tell && <ShipperMessagesModal title={`New cut-offs: ${vessel?.vesselName || ''} ${vessel?.voyageNo || ''}`} messages={messages} onClose={() => setTell(false)} />}

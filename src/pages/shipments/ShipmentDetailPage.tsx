@@ -458,6 +458,9 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
     showToast('success', 'Charge Added', `${newChargeDesc} - ${basisText(newChargeBasis, newChargeQty, newChargeCurrency, newChargeAmount)} = ${newChargeCurrency} ${lineTotal} (@ ROE ${roe})`);
   };
 
+  /** Fix 13 D2: the company's own booking confirmation: print, PDF, email and WhatsApp in one window */
+  const openBookingConfirmation = () => setActivePrintDoc({ type: 'BOOKING_CONFIRMATION', data: { jobId: shipment.id, bookingNo: shipment.bookingNo } });
+
   const handleSendWhatsApp = () => {
     if (!waMessage.trim()) return;
     sendMessage({
@@ -603,6 +606,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
               View HBL ({linkedHbl.hblNumber.split('-').pop()})
             </button>
           )}
+
+          {/* Fix 13 D2 */}
+          <button
+            data-booking-confirmation
+            onClick={openBookingConfirmation}
+            className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#16263F] hover:bg-[#1D3251] text-[#F4EFE6] border border-[#26395A] transition-colors"
+          >
+            <FileText className="w-3.5 h-3.5 text-[#E88B2A]" />
+            Booking confirmation
+          </button>
 
           <button
             onClick={() => {
@@ -1035,7 +1048,7 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
                 </div>
               )}
               {/* Fix 13 A4 */}
-              <div className="pt-2 border-t border-[#1C2D4A] font-sans"><React.Suspense fallback={null}><BookingUpdatePanel shipment={shipment} /></React.Suspense></div>
+              <div className="pt-2 border-t border-[#1C2D4A] font-sans"><React.Suspense fallback={null}><BookingUpdatePanel shipment={shipment} onBookingConfirmation={openBookingConfirmation} /></React.Suspense></div>
             </div>
           </div>
 

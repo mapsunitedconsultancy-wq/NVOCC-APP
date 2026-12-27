@@ -755,7 +755,9 @@ export function computeDnD(
     ? resolveDdTariff({ lineOrScac, portCode, equipmentType, direction: 'Import Detention', companyTariffs: context?.companyTariffs })
     : firstTariff;
   const legacyTariff = lookupDdTariff(lineOrScac, portCode, equipmentType);
-  const freeResolved = resolveFreeDays({ override: context?.freeDaysOverride, job: job as AnyRec, jobBox: primaryJobCntr as AnyRec, managed: cntr as AnyRec, tariff });
+  // Fix 13 D1: an export box's clock runs at the loading port, so the days the line's booking gives there win
+  const freeJob = (!isImport && job && Number(job.freeDaysPol) > 0 ? { ...job, freeDaysQty: job.freeDaysPol } : job) as AnyRec;
+  const freeResolved = resolveFreeDays({ override: context?.freeDaysOverride, job: freeJob, jobBox: primaryJobCntr as AnyRec, managed: cntr as AnyRec, tariff });
   const freeDays = freeResolved.days;
   const explicitFreeDays = freeResolved.source === 'typed' || freeResolved.source === 'container' || freeResolved.source === 'booking' ? freeResolved.days : undefined;
 
