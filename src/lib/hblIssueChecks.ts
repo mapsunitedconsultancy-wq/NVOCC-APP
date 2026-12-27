@@ -6,6 +6,8 @@ import { vgmAcceptedFor, vgmsForBox } from './vgmChecks';
 import { containerNeededMessage, isBlankContainer } from './containerRequired';
 import { hblContainerRows, parentMblNumber } from './printFacts';
 import { hblDiffersFromJob } from './jobVoyageChange';
+import { hblDifferenceWarnings } from './docMatchText';
+import type { DocumentMatch } from './docMatch';
 
 type Rec = Record<string, any>;
 
@@ -25,7 +27,7 @@ export function hblIssueBlocks(hbl: Rec | undefined | null): string[] {
 }
 
 /** Warnings shown in the confirm dialog: no MBL linked yet, no VGM filed yet for its containers. */
-export function hblIssueWarnings(hbl: Rec | undefined | null, mbls: Rec[] = [], shipments: Rec[] = [], vgmDeclarations: Rec[] = []): string[] {
+export function hblIssueWarnings(hbl: Rec | undefined | null, mbls: Rec[] = [], shipments: Rec[] = [], vgmDeclarations: Rec[] = [], docMatch?: DocumentMatch | null): string[] {
   if (!hbl) return [];
   const out: string[] = [];
   if (!parentMblNumber(hbl, mbls, shipments)) out.push('No MBL is linked to this HBL yet.');
@@ -43,6 +45,8 @@ export function hblIssueWarnings(hbl: Rec | undefined | null, mbls: Rec[] = [], 
   for (const d of hblDiffersFromJob(hbl, job)) out.push(`The HBL and the job differ: ${d}.`);
   const w = hblVgmWeightGap(hbl, vgmDeclarations);
   if (w) out.push(w);
+  // Fix 13 B3: what the other documents say differently (a warning, never a block)
+  out.push(...hblDifferenceWarnings(docMatch, String(hbl.id || '')));
   return out;
 }
 

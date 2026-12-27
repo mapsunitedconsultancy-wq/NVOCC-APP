@@ -8,6 +8,7 @@ import { CargoParticularsEditor } from '../../components/common/CargoParticulars
 import { formatPackages } from '../../lib/packageKind';
 import { marginBasis, marginNeedsCheck } from '../../lib/jobMarginView';
 import { sortAuditNewestFirst } from '../../lib/auditOrder';
+import { useDocMatch } from '../../lib/useDocMatch';
 import React, { useState } from 'react';
 import { useJobTracking } from '../../lib/useJobTracking';
 import { statusPillLabel, timelineEventText } from '../../lib/trackingMilestones';
@@ -80,6 +81,7 @@ import jsPDF from 'jspdf';
 import { cleanCommBody, commGatewayLabel, commStatusLabel } from '../../lib/commHonesty';
 import { isSaveRefusedRow, plainAuditAction, plainAuditDetails } from '../../lib/auditWording';
 
+const DocumentCheckPanel = React.lazy(() => import('../../components/common/DocumentCheckPanel'));
 const BookingUpdatePanel = React.lazy(() => import('../../components/common/BookingUpdatePanel').then(m => ({ default: m.BookingUpdatePanel })));
 
 interface ShipmentDetailProps {
@@ -130,7 +132,10 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
   const { trackingOf, carrierOf, carrierScacOf } = useJobTracking();
   const shownStatus = shipment ? trackingOf(shipment) : null;
 
-  const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'documents' | 'timeline' | 'charges' | 'communication' | 'notes' | 'audit'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'containers' | 'documents' | 'timeline' | 'charges' | 'communication' | 'notes' | 'audit' | 'doccheck'>('overview');
+  // Fix 13 B3: the document check of this job (the badge and the tab read the same result)
+  const { match: docMatch } = useDocMatch();
+  const docDiffers = docMatch(shipmentId)?.differs || 0;
   
   // Note state
   const [newNote, setNewNote] = useState('');
@@ -876,7 +881,8 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
           { id: 'charges', label: `Charges & P&L` },
           { id: 'communication', label: 'Communication Hub' },
           { id: 'notes', label: 'Notes & Special Instructions' },
-          { id: 'audit', label: 'Audit Trail' }
+          { id: 'audit', label: 'Audit Trail' },
+          { id: 'doccheck', label: 'Document check' }
         ].map(tab => (
           <button
             key={tab.id}
@@ -888,9 +894,16 @@ export const ShipmentDetailPage: React.FC<ShipmentDetailProps> = ({ shipmentId, 
             }`}
           >
             {tab.label}
+            {tab.id === 'doccheck' && docDiffers > 0 && <span data-doc-tab-badge className="ml-1.5 px-1.5 py-0.5 rounded-full bg-rose-600 text-white text-[10px] font-bold">{docDiffers}</span>}
           </button>
         ))}
       </div>
+
+      {activeTab === 'doccheck' && (
+        <div className="bg-[#0F1D33] border border-[#26395A] rounded-xl p-4">
+          <React.Suspense fallback={<p className="text-xs text-[#A8A299]">Opening the document check…</p>}><DocumentCheckPanel jobId={shipment.id} /></React.Suspense>
+        </div>
+      )}
 
       {/* TAB 1: OVERVIEW */}
       {activeTab === 'overview' && (

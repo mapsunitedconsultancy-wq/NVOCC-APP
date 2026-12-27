@@ -797,7 +797,7 @@ export const RecordMblModal: React.FC<RecordMblModalProps> = ({ isOpen, onClose,
         allowed={can(currentUser, 'mbl.override')}
         onCancel={() => setOverrideAsk(null)}
         onConfirm={reason => {
-          if (overrideAsk) addMBL(overrideAsk.mbl, reason);
+          if (overrideAsk) { addMBL(overrideAsk.mbl, reason); keepMblRead(overrideAsk.mbl); }
           setOverrideAsk(null);
           onClose();
         }}

@@ -3,6 +3,7 @@
  * Pure functions: which fields a person may accept, and how accepted fields become the app's own form values.
  * Nothing here saves anything and nothing is guessed: a value that has no match in the app's lists is named, not replaced.
  */
+import { filledFromText, latestBookingRead, portFromWords, shortIst } from './readBasics';
 import {
   AI_KINDS, rowHasValue, type AiConfidence, type AiDocKind, type AiField, type AiFieldDef, type AiFields, type AiRow,
 } from '../../supabase/functions/_shared/aiSchemas';
@@ -107,19 +108,6 @@ export const isoIst = (v: string): string => (/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.
 /** An ISO date / cut-off -> the job's own format ("29-Dec-2026", "29-Dec-2026 17:00"). */
 export function isoToJobDate(v: string): string {
   return /T\d{2}:\d{2}/.test(v) ? fromDateTimeInputValue(v) : fromDateInputValue(v);
-}
-
-/** A port written in any usual way: "Mundra (INMUN)", "INMUN", "INMUN - Mundra", "Mundra, India". null when not in the list. */
-export function portFromWords(words: string, ports: PortEntry[] = getAllPorts()): PortEntry | null {
-  const w = String(words || '').trim();
-  if (!w) return null;
-  const whole = findPort(w, ports);
-  if (whole) return whole;
-  for (const m of w.toUpperCase().matchAll(/(?<![A-Z0-9])([A-Z]{2}[A-Z0-9]{3})(?![A-Z0-9])/g)) {
-    const hit = ports.find(p => p.code === m[1] && p.kind === 'Seaport') || ports.find(p => p.code === m[1]);
-    if (hit) return hit;
-  }
-  return findPort(w.split(/\s*[,/(–-]\s*/)[0], ports);
 }
 
 const live = (p: Party) => !p.deleted_at && !p.isSelf;
@@ -473,17 +461,4 @@ export function readFileToVault(read: { docKind: AiDocKind; source: string; file
 
 export const kindTitle = (kind: AiDocKind): string => AI_KINDS[kind].title;
 
-export const latestBookingRead = (reads: DocumentReadRecord[] | undefined, jobId: string): DocumentReadRecord | undefined =>
-  (reads || []).filter(r => r.docKind === 'booking_confirmation' && r.shipmentId === jobId && !r.deleted_at).sort((a, b) => String(b.at).localeCompare(String(a.at)))[0];
-
-const MON = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
-/** "28-Dec 14:05" in India time. */
-export function shortIst(iso: string | Date): string {
-  const t = new Date(iso);
-  if (isNaN(t.getTime())) return '';
-  const i = new Date(t.getTime() + 330 * 60_000);
-  const p = (x: number) => String(x).padStart(2, '0');
-  return `${p(i.getUTCDate())}-${MON[i.getUTCMonth()]} ${p(i.getUTCHours())}:${p(i.getUTCMinutes())}`;
-}
-/** Job page: "Filled from the line's booking (read on 28-Dec 14:05 by Aman)". */
-export const filledFromText = (r: DocumentReadRecord): string => `Filled from the line's booking (read on ${shortIst(r.at)} by ${r.by})`;
+export { filledFromText, latestBookingRead, portFromWords, shortIst };

@@ -38,6 +38,7 @@ export interface MyTaskLine {
   label: string;
   count: number;
   view: string;      // the AppContext view this line opens
+  param?: string;    // Fix 13: the filter the view opens with
   hint?: string;
 }
 
@@ -53,6 +54,8 @@ export interface MyTasksContext {
   ddTariffs?: any[];
   now: Date;
   idleDays?: number;
+  /** Fix 13 B3: jobs with document differences sailing in 7 days (docMatch.jobsWithDifferencesSailing) */
+  docDifferenceJobs?: string[];
 }
 
 const activeJob = (s: Shipment) => s.status !== 'cancelled';
@@ -124,6 +127,10 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   // Containers idle more than X days: empties in stock whose days-idle exceeds the threshold (same empty-stock rule).
   const idleCount = buildEmptyStock(fleet as any[], now).filter(r => (r.daysIdle ?? 0) > idleDays).length;
   lines.push({ key: 'idle', label: `Containers idle over ${idleDays} days`, count: idleCount, view: 'container_control', hint: 'Empty stock' });
+
+  // Fix 13 B3: document differences on jobs about to sail
+  const docJobs = ctx.docDifferenceJobs || [];
+  if (ctx.docDifferenceJobs) lines.push({ key: 'doc_check', label: 'Jobs with document differences sailing in 7 days', count: docJobs.length, view: 'shipments', param: `filter:ids:${docJobs.join(',')}` });
 
   return lines;
 }

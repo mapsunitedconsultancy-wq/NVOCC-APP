@@ -37,6 +37,8 @@ import { FilePreview } from '../../components/common/FilePreview';
 import { legacyFileRef } from '../../lib/fileStore';
 import { RecordMblModal } from './RecordMblModal';
 import { waitingRead } from '../../lib/readHandoff';
+import { useDocMatch } from '../../lib/useDocMatch';
+import { DocDiffBadge } from '../../components/common/DocDiffBadge';
 import { OverrideReasonDialog } from '../../components/common/OverrideReasonDialog';
 import { formatSystemTimestamp, formatDateStandard, getSystemDate, getSystemDateISO } from '../../utils/systemClock';
 import { buildCsnPackCsv, buildCsnPackJson } from '../../lib/csnPack';
@@ -61,6 +63,11 @@ export const MblPage: React.FC = () => {
   const cancelWhy = (m: MBL) => perm.why('mbl.cancel') || (m.status === 'Cancelled' ? 'Already cancelled' : mblCancelBlock(m, deliveryOrders));
   // A cancelled MBL keeps its record but drops out of open counts and reconciliation.
   const liveMbls = mbls.filter(isLiveMbl);
+
+  // Fix 13 B3: the document check of every job under an MBL (its own job and the jobs of its HBLs)
+  const { match: docMatch } = useDocMatch();
+  const jobsUnder = (m: MBL): string[] => [...new Set([m.shipmentId || '', ...hbls.filter(h => h.status !== 'Cancelled' && ((m.linkedHbls || []).includes(h.hblNumber) || (m.mblNumber && h.mblNumber === m.mblNumber))).map(h => h.shipmentId)].filter(Boolean))];
+  const diffBadge = (m: MBL) => (m.status === 'Cancelled' ? null : <DocDiffBadge jobIds={jobsUnder(m)} match={docMatch} title={`Document check · MBL ${m.mblNumber}`} />);
 
   const [searchTerm, setSearchTerm] = useState('');
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -244,6 +251,7 @@ export const MblPage: React.FC = () => {
                     <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusBadge(detailMbl.status)}`}>
                       {detailMbl.status}
                     </span>
+                    {diffBadge(detailMbl)}
                     {detailMbl.status === 'Cancelled' && (
                       <span className="px-2 py-0.5 rounded text-[11px] font-black tracking-widest border-2 border-rose-500 text-rose-400" data-mbl-cancelled-mark>CANCELLED</span>
                     )}
@@ -612,6 +620,7 @@ export const MblPage: React.FC = () => {
                     <span className={`text-[10px] font-bold px-2 py-0.5 rounded border uppercase ${getStatusBadge(mbl.status)}`}>
                       {mbl.status}
                     </span>
+                    {diffBadge(mbl)}
                   </div>
                 </div>
 
@@ -835,6 +844,7 @@ export const MblPage: React.FC = () => {
                       <span className={`px-2 py-0.5 rounded text-[10px] font-bold uppercase border ${getStatusBadge(mbl.status)}`}>
                         {mbl.status}
                       </span>
+                      <div className="mt-1">{diffBadge(mbl)}</div>
                     </td>
 
                     <td onClick={e => e.stopPropagation()} className="p-3 text-right">

@@ -1,7 +1,8 @@
 /** Fix 13 C: React glue for cutoffBoard. The Sailing Hub, dashboard, My tasks, DSR and job page all read the same board. */
 import { useEffect, useMemo, useState } from 'react';
 import { useApp } from '../context/AppContext';
-import { buildCutoffBoard, type CutoffState } from './cutoffBoard';
+import type { CutoffState, CutoffVessel } from './cutoffBoard';
+import { useLib } from './useLib';
 import { getNow } from './time';
 
 export function useCutoffState(): CutoffState {
@@ -19,9 +20,13 @@ export function useMinute(): Date {
   return now;
 }
 
+const loadBoard = () => import('./cutoffBoard');
+const NONE: CutoffVessel[] = [];
+
 export function useCutoffBoard() {
   const state = useCutoffState();
   const now = useMinute();
-  const board = useMemo(() => buildCutoffBoard(state, now), [state, now]);
-  return { board, state, now };
+  const lib = useLib(loadBoard);
+  const board = useMemo(() => (lib ? lib.buildCutoffBoard(state, now) : NONE), [lib, state, now]);
+  return { board, state, now, lib };
 }

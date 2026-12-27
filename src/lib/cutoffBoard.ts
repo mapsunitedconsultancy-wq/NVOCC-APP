@@ -7,6 +7,7 @@
 import type { CommunicationMessage, HBL, Party, Sailing, Shipment, ShippingInstruction } from '../types';
 import { formatDateStandard, formatSystemTime, getSystemDateISO, parseStandardDate } from '../utils/systemClock';
 import { canonicalCarrierKey } from './carrierLabel';
+import { CUTOFF_LABELS, cutoffChanges, type CutoffField } from './cutoffHistory';
 import { stageIndex } from './containerStageSync';
 import { dgApprovedForJob } from './boxStageGate';
 import type { CutoffSettings } from './fix13Types';
@@ -34,8 +35,7 @@ export const RED_HOURS = 12;
 /** A changed cut-off is flagged this long. */
 export const CHANGED_HOURS = 48;
 
-export type CutoffField = 'docCutoff' | 'vgmCutoff' | 'cyCutoff' | 'customsCutoff';
-export const CUTOFF_LABELS: Record<CutoffField, string> = { docCutoff: 'SI', vgmCutoff: 'VGM', cyCutoff: 'Gate-in', customsCutoff: 'Customs' };
+export { CUTOFF_LABELS, cutoffChanges, type CutoffField };
 /** The job's own field used when the vessel has no such cut-off. */
 const JOB_FIELD: Record<CutoffField, 'siCutoff' | 'vgmCutoff' | 'cyCutoff' | 'customsCutoff'> = { docCutoff: 'siCutoff', vgmCutoff: 'vgmCutoff', cyCutoff: 'cyCutoff', customsCutoff: 'customsCutoff' };
 
@@ -411,19 +411,6 @@ export const chaseLogRow = (m: ChaseMessage, channel: 'WhatsApp' | 'Email', stat
 });
 
 // ─── a changed cut-off ───────────────────────────────────────────────────────────────────────────
-
-/** The history rows for the cut-offs this update changes ([] = none). A first value is not a change. */
-export function cutoffChanges(before: Partial<Sailing>, updates: Partial<Sailing>, by: string, at: Date, source?: string): NonNullable<Sailing['cutoffHistory']> {
-  const out: NonNullable<Sailing['cutoffHistory']> = [];
-  for (const field of Object.keys(CUTOFF_LABELS) as CutoffField[]) {
-    if (!(field in updates)) continue;
-    const from = s(before[field]); const to = s(updates[field]);
-    if (!from || from === to) continue;
-    if (to && parseCutoffDateTime(from)?.getTime() === parseCutoffDateTime(to)?.getTime() && parseCutoffDateTime(to)) continue;
-    out.push({ field, from, to, at: at.toISOString(), by, ...(source ? { source } : {}) });
-  }
-  return out;
-}
 
 /** "changed from 29-Dec 17:00" */
 export const changedText = (c: CutoffChange) => `${c.label} changed from ${cutoffText(c.from).replace(/-\d{4}/, '').replace(' IST', '')}`;

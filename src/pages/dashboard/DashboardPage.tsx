@@ -6,6 +6,7 @@ import { statusPillLabel } from '../../lib/trackingMilestones';
 import { isActiveShipment } from '../../lib/jobPnl';
 import React, { useState, useEffect, useMemo } from 'react';
 import { computeMyTasks, openTaskLines } from '../../lib/myTasks';
+import { useDocMatch } from '../../lib/useDocMatch';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
 import {
@@ -110,6 +111,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const [aiCardIndex, setAiCardIndex] = useState(0);
   const [showAllTasks, setShowAllTasks] = useState(false);
 
+  const { state: docState, match: docMatch, lib: docLib } = useDocMatch();
   // D7: "My tasks today" — counts from the same module functions. Fleet built once (same as Container Control).
   const myTasks = useMemo(() => {
     const fleet = buildActiveFleetContainers(
@@ -119,8 +121,9 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     return openTaskLines(computeMyTasks({
       shipments, invoices, hbls, shippingInstructions: shippingInstructions as any, deliveryOrders: deliveryOrders as any,
       vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(),
+      docDifferenceJobs: docLib?.jobsWithDifferencesSailing(docState, docMatch, getSystemDate()).map(x => x.jobId),
     }));
-  }, [shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
+  }, [docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
 
   // Real-time 1s clock synchronization
   useEffect(() => {
@@ -549,7 +552,7 @@ export const DashboardPage: React.FC<DashboardProps> = ({
               <button
                 key={t.key}
                 data-my-task={t.key}
-                onClick={() => { setActiveView(t.view); }}
+                onClick={() => { setActiveView(t.view); if (t.param) setViewParam(t.param); }}
                 className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-[#16263F] hover:bg-[#1D3251] border border-[#26395A] text-left text-[11px]"
               >
                 <span className="text-[#F4EFE6]">{t.label}{t.hint ? ` · ${t.hint}` : ''}</span>

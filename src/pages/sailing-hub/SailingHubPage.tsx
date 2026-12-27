@@ -21,6 +21,8 @@ import { exportLoadGateProblems } from '../../lib/jobStatusMove';
 import { daysBetween, getToday } from '../../lib/time';
 import { isImportSailing, sailingOutputs } from '../../lib/sailingKind';
 import { csnDueBadge } from '../../lib/csnPack';
+import { useDocMatch } from '../../lib/useDocMatch';
+import { DocumentCheckModal } from '../../components/common/DocDiffBadge';
 import {
   Ship,
   PackageCheck,
@@ -65,6 +67,9 @@ export const SailingHubPage: React.FC = () => {
   // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
   const sailings = React.useMemo(() => visibleSailings(allSailings), [allSailings]);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // Fix 13 B3: jobs on a voyage whose documents differ
+  const { match: docMatch } = useDocMatch();
+  const [docCheckFor, setDocCheckFor] = useState<{ jobIds: string[]; title: string } | null>(null);
   // Fix 11 D11: Mark as Sailed asks for the real ATD, then lists the LEO / VGM / DG problems (override with a reason)
   const [sailAsk, setSailAsk] = useState<null | { sailing: Sailing; atd: string; issues?: string[] }>(null);
   const [carrierFilter, setCarrierFilter] = useState('ALL');
@@ -315,6 +320,8 @@ export const SailingHubPage: React.FC = () => {
         </div>
       )}
 
+      {docCheckFor && <DocumentCheckModal jobIds={docCheckFor.jobIds} title={docCheckFor.title} onClose={() => setDocCheckFor(null)} />}
+
       {/* Sailings Cards */}
       {/* Round 11c fix 2 (Part 3.6): show a clean empty state when no sailings are saved. */}
       {filteredSailings.length === 0 && (
@@ -435,6 +442,15 @@ export const SailingHubPage: React.FC = () => {
                   <span className="text-[#E88B2A]"><strong>{rows.length}</strong> Containers ({totalTeu} TEU)</span>
                   <span className="text-sky-400"><strong>{totalGrossKg.toLocaleString()}</strong> KG</span>
                 </div>
+                {(() => {
+                  const ids = Array.from(new Set(linked.map(h => hblJob(h, shipments)?.id || '').filter(Boolean))).filter(id => (docMatch(id)?.differs || 0) > 0);
+                  return ids.length === 0 ? null : (
+                    <button type="button" data-sailing-doc-diffs onClick={e => { e.stopPropagation(); setDocCheckFor({ jobIds: ids, title: `Document check · ${s.vesselName} / ${s.voyageNo}` }); }}
+                      className="px-1.5 py-0.5 rounded font-sans text-[10px] font-bold bg-rose-950 text-rose-300 border border-rose-800 hover:bg-rose-900">
+                      Docs: {ids.length} job{ids.length === 1 ? '' : 's'} with differences
+                    </button>
+                  );
+                })()}
                 {val.isValid ? (
                   <span className="text-emerald-400 font-sans flex items-center gap-1 text-[10px] font-bold">
                     <CheckCircle2 className="w-3.5 h-3.5" /> Ready for All 4 Outputs

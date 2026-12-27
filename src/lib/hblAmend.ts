@@ -83,6 +83,15 @@ export function hblChanges(before: Partial<HBL>, after: Partial<HBL>): HblRevisi
     const b = show((after as Rec)[f.key]);
     if (a !== b) out.push({ field: f.label, from: a || '—', to: b || '—' });
   }
+  // Fix 13 B2: corrections that come from the Document check and have no box of their own on the form
+  const boxes = (h: Rec) => (Array.isArray(h.containers) ? h.containers as Rec[] : []).map(c => [show(c.containerNumber), show(c.containerType), c.sealNumber ? `seal ${show(c.sealNumber)}` : '', c.grossWeightKg ? `${show(c.grossWeightKg)} kg` : ''].filter(Boolean).join(' '));
+  const lists: Array<[string, (h: Rec) => string[]]> = [['containers', boxes], ['hsCodes', h => (Array.isArray(h.hsCodes) ? h.hsCodes.map(show) : [])], ['netWeightKg', h => (show(h.netWeightKg) ? [show(h.netWeightKg)] : [])]];
+  for (const [key, read] of lists) {
+    if (!(key in after)) continue;
+    const [a, b] = [read(before as Rec), read(after as Rec)];
+    const from = a.filter(x => !b.includes(x)).join('; '); const to = b.filter(x => !a.includes(x)).join('; ');
+    if (from || to) out.push({ field: key === 'containers' ? 'Container details' : key === 'hsCodes' ? 'HS code' : 'Net weight (kg)', from: from || '—', to: to || '—' });
+  }
   return out;
 }
 

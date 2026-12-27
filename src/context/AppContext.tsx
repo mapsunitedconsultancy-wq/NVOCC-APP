@@ -81,7 +81,7 @@ import { applyHblParent, applyMblChildren } from '../lib/mblHblLinks';
 import { mblCancelBlock, mblChanges, mblEditRule } from '../lib/mblActions';
 import type { MblHistoryEntry, DocumentReadRecord } from '../types';
 // Fix 13
-import { cutoffChanges } from '../lib/cutoffBoard';
+import { cutoffChanges } from '../lib/cutoffHistory';
 import { cleanAiSettings, type AiSettings } from '../../supabase/functions/_shared/aiSettings';
 import type { CutoffSettings, QuoteMarginRules, RateSheetMapping, RateSheetMappings } from '../lib/fix13Types';
 import { extractSiFull } from '../lib/siFull';
@@ -3234,19 +3234,19 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       const sealCheck = findSealConflicts(updates.containers, id, shipments, existing?.containers || []);
       if (sealCheck.hasConflict) {
         showToast('error', 'Duplicate Seal Number', sealCheck.message);
-        return;
+        return false;
       }
       for (const c of updates.containers) {
         if (isBlankContainer(c.containerNumber)) continue; // H1: optional until gate-in, VGM or HBL issue
         const iso = validateContainerNo(c.containerNumber);
         if (!iso.valid) {
           showToast('error', 'Invalid Container ISO 6346', `${c.containerNumber}: ${iso.message}`);
-          return;
+          return false;
         }
         const dup = findActiveContainerConflicts(c.containerNumber, id, shipments, mbls, managedContainers as any[]);
         if (dup.hasConflict) {
           showToast('error', 'Duplicate Container Across Open Jobs', dup.message);
-          return;
+          return false;
         }
       }
       const totalGross = Number(updates.grossWeight ?? existing?.grossWeight ?? 0);
@@ -3259,7 +3259,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         );
         if (!cap.valid && cap.error) {
           showToast('error', 'Container Max Payload Exceeded', cap.error);
-          return;
+          return false;
         }
       }
     }
@@ -3279,7 +3279,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         const cutoffViolations = validateCutoffsBeforeEtd(nextEtd, nextCutoffs);
         if (cutoffViolations.length > 0) {
           showToast('error', 'Cutoff Cannot Exceed ETD (G1)', cutoffViolations[0]);
-          return;
+          return false;
         }
       }
     }
@@ -3667,16 +3667,16 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
 
   const updateMBL = (id: string, updates: Partial<MBL> & { directorOverrideReason?: string }) => {
     const existing = mbls.find(m => m.id === id);
-    if (!requirePermission('mbl.edit', existing?.mblNumber || id)) return;
+    if (!requirePermission('mbl.edit', existing?.mblNumber || id)) return false;
     if (existing && (updates.pol !== undefined || updates.pod !== undefined)) {
       const pol = updates.pol ?? existing.pol;
       const pod = updates.pod ?? existing.pod;
       if (isSamePort(pol, pod)) {
         showToast('error', 'Same Port of Loading and Discharge', samePortMessage(pol));
-        return;
+        return false;
       }
     }
-    if (updates.containerNumbers && blockBadContainers({ containerNumbers: updates.containerNumbers }, 'MBL')) return;
+    if (updates.containerNumbers && blockBadContainers({ containerNumbers: updates.containerNumbers }, 'MBL')) return false;
     if (existing) {
       const { directorOverrideReason, ...cleanUpdates } = updates;
       const candidate: MBL = { ...existing, ...cleanUpdates };
@@ -3703,7 +3703,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
             `${rec.issues[0]} Resolve all reconciliation issues (or Director override with reason) before changing status or linking.`
           );
           addAuditLog('Blocked MBL Update', 'MBL', existing.mblNumber, `Refused ${updates.status || 'save'}: ${rec.issues.join(' | ')}`);
-          return;
+          return false;
         }
         addAuditLog(
           'Director Override on MBL',
@@ -3761,7 +3761,8 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
       return false;
     }
     const entry: MblHistoryEntry = { at: getNow().toISOString(), by: currentUser?.name || 'User', action: 'Edited', reason: reason.trim() || 'Edited before issue', changes };
-    updateMBL(id, { ...updates, history: [...(existing.history || []), entry], ...(directorOverrideReason ? { directorOverrideReason } : {}) } as any);
+    // Fix 13: a refused save (reconciliation, bad container) is not reported as saved
+    if (updateMBL(id, { ...updates, history: [...(existing.history || []), entry], ...(directorOverrideReason ? { directorOverrideReason } : {}) } as any) === false) return false;
     addAuditLog('Edited MBL', 'MBL', existing.mblNumber, `${reason.trim() ? `Reason: ${reason.trim()}. ` : ''}${changes.map(c => `${c.field}: ${c.from} -> ${c.to}`).join('; ')}`, changes.map(c => `${c.field}: ${c.from}`).join('; '), changes.map(c => `${c.field}: ${c.to}`).join('; '));
     return true;
   };
