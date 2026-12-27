@@ -58,6 +58,8 @@ export interface MyTasksContext {
   docDifferenceJobs?: string[];
   /** Fix 13 C2: jobs with a cut-off in the next 24 hours and something still missing (cutoffBoard.jobsDueWithin) */
   cutoffsDue24?: number;
+  /** Fix 13 E5: shipping lines' rates that end in 7 days (from the rate library; undefined = not known) */
+  ratesExpiring?: number;
 }
 
 const activeJob = (s: Shipment) => s.status !== 'cancelled';
@@ -136,6 +138,9 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
 
   // Fix 13 C2: the same board as Sailing Hub > Cut-off board
   if (ctx.cutoffsDue24 !== undefined) lines.push({ key: 'cutoffs_24h', label: 'Cut-offs in the next 24 h with something missing', count: ctx.cutoffsDue24, view: 'sailing_hub', param: 'tab:cutoffs:due24' });
+
+  // Fix 13 E5: the same count as Quotations > Rates
+  if (ctx.ratesExpiring !== undefined) lines.push({ key: 'rates_expiring', label: 'Shipping line rates expiring in 7 days', count: ctx.ratesExpiring, view: 'quotation_pipeline', param: 'tab:rates' });
 
   return lines;
 }

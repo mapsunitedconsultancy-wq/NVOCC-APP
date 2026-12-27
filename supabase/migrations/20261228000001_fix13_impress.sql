@@ -7,6 +7,8 @@
 --   2. public.ai_usage                  one row per AI reading / question: who, when, how many tokens. NEVER the document,
 --                                       the question or the answer. Only the server function writes it.
 --   3. public.ai_usage_this_month(text) how many of this month's AI limit the caller's company has used (India time).
+--   4. public.tenant_rate_uploads() and public.tenant_rates_expiring(int): the uploads list and "rates ending soon",
+--      counted in the database so the browser never downloads thousands of rows. Both read only what the caller may read.
 --
 -- HOW TO RUN (Utsav)
 --   Backup first (supabase db dump). Then paste this WHOLE file in the SQL editor and press Run once: it runs as one
@@ -153,6 +155,47 @@ $$;
 revoke all on function public.ai_usage_this_month(text) from public, anon, authenticated;
 grant execute on function public.ai_usage_this_month(text) to authenticated;
 
+-- ── S3b. two read-only summaries of the caller's own rates ─────────────────────────────────────────
+create or replace function public.tenant_rate_uploads()
+returns table (upload_id uuid, carrier_name text, source_file text, row_count bigint, valid_from date, valid_to date, created_at timestamptz)
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  select r.upload_id, min(r.carrier_name), min(r.source_file), count(*), min(r.valid_from), max(r.valid_to), min(r.created_at)
+    from public.tenant_rate_rows r
+   where r.deleted_at is null
+   group by r.upload_id
+   order by min(r.created_at) desc
+   limit 200
+$$;
+revoke all on function public.tenant_rate_uploads() from public, anon, authenticated;
+grant execute on function public.tenant_rate_uploads() to authenticated;
+
+-- a lane the same line already renewed is left out
+create or replace function public.tenant_rates_expiring(p_days int)
+returns table (carrier_name text, row_count bigint, first_valid_to date)
+language sql
+stable
+security invoker
+set search_path = public
+as $$
+  with t as (select (now() at time zone 'Asia/Kolkata')::date as today)
+  select r.carrier_name, count(*), min(r.valid_to)
+    from public.tenant_rate_rows r cross join t
+   where r.deleted_at is null
+     and r.valid_to between t.today and t.today + p_days
+     and not exists (
+       select 1 from public.tenant_rate_rows n
+        where n.deleted_at is null and n.tenant_id = r.tenant_id and n.pol_code = r.pol_code and n.pod_code = r.pod_code
+          and n.equipment = r.equipment and upper(n.carrier_name) = upper(r.carrier_name) and n.valid_to > t.today + p_days)
+   group by r.carrier_name
+   order by min(r.valid_to)
+$$;
+revoke all on function public.tenant_rates_expiring(int) from public, anon, authenticated;
+grant execute on function public.tenant_rates_expiring(int) to authenticated;
+
 -- ── S4. READ-ONLY CHECKS (run them after the file: copy each select line WITHOUT its two dashes) ──
 -- CHECK: both tables are there with row-level security on (expect 2 rows, both true)
 -- select relname, relrowsecurity from pg_class where relnamespace = 'public'::regnamespace and relname in ('tenant_rate_rows','ai_usage') order by 1;
@@ -162,5 +205,7 @@ grant execute on function public.ai_usage_this_month(text) to authenticated;
 -- select t, has_table_privilege('anon', t, 'select') as sel, has_table_privilege('anon', t, 'insert') as ins, has_table_privilege('anon', t, 'update') as upd, has_table_privilege('anon', t, 'delete') as del from unnest(array['public.tenant_rate_rows','public.ai_usage']) t;
 -- CHECK: a signed-in login cannot write ai_usage and cannot delete rates (expect false, false)
 -- select has_table_privilege('authenticated', 'public.ai_usage', 'insert') as ai_insert, has_table_privilege('authenticated', 'public.tenant_rate_rows', 'delete') as rate_delete;
+-- CHECK: anon can run none of the three functions (expect false, false, false)
+-- select has_function_privilege('anon', 'public.ai_usage_this_month(text)', 'execute') as f1, has_function_privilege('anon', 'public.tenant_rate_uploads()', 'execute') as f2, has_function_privilege('anon', 'public.tenant_rates_expiring(int)', 'execute') as f3;
 -- CHECK: both are empty on the first run (expect 0, 0)
 -- select (select count(*) from public.tenant_rate_rows) as rate_rows, (select count(*) from public.ai_usage) as ai_rows;

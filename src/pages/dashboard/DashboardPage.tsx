@@ -116,6 +116,13 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const { state: docState, match: docMatch, lib: docLib } = useDocMatch();
   const { board: cutoffBoard, now: cutoffNow, lib: cutoffLib } = useCutoffBoard();
   const cutoffsDue24 = useMemo(() => cutoffLib?.jobsDueWithin(cutoffBoard, cutoffNow, 24).length, [cutoffLib, cutoffBoard, cutoffNow]);
+  const [ratesExpiring, setRatesExpiring] = useState<number | undefined>(undefined);
+  useEffect(() => {
+    if (!canAccessModule(currentUser.role, 'quotation_pipeline')) return;
+    let on = true;
+    void import('../../services/rateRowsService').then(m => m.expiringRates(7)).then(r => { if (on && r.ok) setRatesExpiring(r.data.reduce((n, x) => n + x.count, 0)); }).catch(() => undefined);
+    return () => { on = false; };
+  }, [currentUser.role]);
   // D7: "My tasks today" — counts from the same module functions. Fleet built once (same as Container Control).
   const myTasks = useMemo(() => {
     const fleet = buildActiveFleetContainers(
@@ -124,10 +131,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     );
     return openTaskLines(computeMyTasks({
       shipments, invoices, hbls, shippingInstructions: shippingInstructions as any, deliveryOrders: deliveryOrders as any,
-      vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(), cutoffsDue24,
+      vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(), cutoffsDue24, ratesExpiring,
       docDifferenceJobs: docLib?.jobsWithDifferencesSailing(docState, docMatch, getSystemDate()).map(x => x.jobId),
     }));
-  }, [cutoffsDue24, docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
+  }, [ratesExpiring, cutoffsDue24, docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
 
   // Real-time 1s clock synchronization
   useEffect(() => {
