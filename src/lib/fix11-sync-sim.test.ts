@@ -181,21 +181,26 @@ const run = async () => {
   await B.load('stale');
 
   // ── user A goes offline, adds a quote, comes back ──
+  // The app (QuotationPipelinePage) asks the server for the quote number first; offline it gets none, so it saves
+  // nothing, keeps the form open with what was typed and says so. No browser number is ever made. Work that needs no
+  // number (here a vendor bill) is kept in the browser as "pending" and sent once the browser is back online.
   A.online = false;
   serverReachable.delete('A');
+  const typedQuote = { stage: 'Sent', customerName: 'Ravi Exports' }; // still in the open form
   const q = await A.number('QUOTE', '2026-12-20');
-  ok('offline: no number from the browser; the quote is kept as a Draft with no number', !q.ok && (q as any).error === NUMBER_OFFLINE_MESSAGE);
-  const quoteId = newRecordId('sq');
-  A.edit(s => { s.salesQuotations = [...(s.salesQuotations || []), { id: quoteId, quoteNumber: '', stage: 'Draft', customerName: 'Ravi Exports' }]; });
+  ok('offline: no quote number from the browser, so nothing is saved and the form keeps what was typed', !q.ok && (q as any).error === NUMBER_OFFLINE_MESSAGE && !(A.state.salesQuotations || []).length);
+  const offlineBillA = newRecordId('vb');
+  A.edit(s => { s.vendorBills = [...(s.vendorBills || []), { id: offlineBillA, vendorBillNumber: 'VB-A-OFFLINE', amountINR: 120 }]; });
   await A.save();
-  ok('offline: nothing reached the server; the work is noted as pending in the browser', !(store.load(TENANT)!.payload.salesQuotations || []).some((x: any) => x.id === quoteId) && A.pendingIndex !== null);
+  ok('offline: nothing reached the server; the work is noted as pending in the browser', !(store.load(TENANT)!.payload.vendorBills || []).some((x: any) => x.id === offlineBillA) && A.pendingIndex !== null);
   // meanwhile B keeps working (so A's copy is old when it comes back)
   B.edit(s => { s.sailings = (s.sailings || []).map((x: any, i: number) => (i === 0 ? { ...x, status: 'CLOSED' } : x)); });
   await B.save();
   await A.backOnline();
-  // A issues the quote now that it is online: the number comes from the server series
+  // back online, A clicks Save on the quote form again: the number comes from the server series
+  const quoteId = newRecordId('sq');
   const q2 = await A.number('QUOTE', '2026-12-20');
-  if (q2.ok) A.edit(s => { s.salesQuotations = s.salesQuotations.map((x: any) => (x.id === quoteId ? { ...x, quoteNumber: q2.number, stage: 'Sent' } : x)); });
+  if (q2.ok) A.edit(s => { s.salesQuotations = [...(s.salesQuotations || []), { id: quoteId, quoteNumber: q2.number, ...typedQuote }]; });
   await A.save();
   await A.load('stale');
   await B.load('stale');
@@ -205,7 +210,8 @@ const run = async () => {
   const liveOf = (k: string) => (srv[k] || []).filter((r: any) => !r.deletedAt);
   const uniqueIds = (k: string) => new Set((srv[k] || []).map((r: any) => r.id)).size === (srv[k] || []).length;
   for (const k of ['invoices', 'shipments', 'vendorBills', 'sailings', 'approvalRequests']) {
-    ok(`J3: ${k}: both users' records exist, each once`, liveOf(k).length === 2 && uniqueIds(k), srv[k]);
+    const expected = k === 'vendorBills' ? 3 : 2; // + A's offline vendor bill
+    ok(`J3: ${k}: both users' records exist, each once`, liveOf(k).length === expected && uniqueIds(k), srv[k]);
   }
   const invNos = liveOf('invoices').map((r: any) => r.invoiceNumber);
   ok('J3: the two invoices have two different numbers from the series', new Set(invNos).size === 2 && invNos.every((n: string) => /^MT\/26-27\/\d{4}$/.test(n)), invNos);
@@ -217,7 +223,8 @@ const run = async () => {
   ok('J3: B was told its change to the deleted party was not saved', B.messages.some(m => m.startsWith('parties:P1') && m.includes(DELETED_BY_COLLEAGUE_MESSAGE)), B.messages);
   ok('J3: neither browser shows the deleted party', !A.state.parties.some((p: any) => p.id === 'P1') && !B.state.parties.some((p: any) => p.id === 'P1'));
   const quote = (srv.salesQuotations || []).find((x: any) => x.id === quoteId);
-  ok('J3: the quote added offline is saved, and got its number from the server once online', quote && /^MT\/QTN\/26-27\/\d+$/.test(String(quote.quoteNumber)), quote);
+  ok('J3: the quote A typed while offline is saved once A is back online, with a number from the server', quote && /^MT\/QTN\/26-27\/\d+$/.test(String(quote.quoteNumber)), quote);
+  ok('J3: the vendor bill A added while offline is saved once A is back online', liveOf('vendorBills').some((x: any) => x.id === offlineBillA));
   ok('J3: B\'s sailing change made while A was offline is kept', liveOf('sailings').some((x: any) => x.status === 'CLOSED'));
   ok('J3: no "Save refused" in either browser', A.refused.length === 0 && B.refused.length === 0, { A: A.refused, B: B.refused });
   const same = (u: Browser) => JSON.stringify(workspaceSignature(buildWorkspacePayload(u.state, u.tombstones))) === JSON.stringify(workspaceSignature(buildWorkspacePayload(srv)));
