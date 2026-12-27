@@ -313,11 +313,11 @@ export function buildCutoffBoard(st: CutoffState, now: Date): CutoffVessel[] {
   return out.sort((a, b) => (a.nextAt ?? Infinity) - (b.nextAt ?? Infinity) || (parseStandardDate(a.etd || '').getTime() || Infinity) - (parseStandardDate(b.etd || '').getTime() || Infinity) || a.vesselName.localeCompare(b.vesselName));
 }
 
-/** communications carry the app's own "DD-MMM-YYYY HH:mm" stamp (already India time). */
+/** communications carry the app's own "28 Dec 2026 01:29 IST" / "DD-MMM-YYYY HH:mm" stamp (already India time). */
 function istShortOfStamp(stamp?: string): string {
   if (!stamp) return '';
-  const m = /^(\d{2}-[A-Za-z]{3})-\d{4}\s+(\d{2}:\d{2})/.exec(stamp);
-  return m ? `${m[1]} ${m[2]}` : istShort(stamp) || stamp;
+  const m = /^(\d{1,2})[- ]([A-Za-z]{3})[- ]\d{4},?\s+(\d{2}:\d{2})/.exec(stamp);
+  return m ? `${m[1].padStart(2, '0')}-${m[2]} ${m[3]}` : istShort(stamp) || stamp;
 }
 
 /** Jobs with a cut-off in the next `hours` hours (or already passed) and something still missing for it. */

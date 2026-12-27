@@ -36,6 +36,8 @@ import {
   ArrowRight
 } from 'lucide-react';
 
+const CutoffBoard = React.lazy(() => import('./CutoffBoard'));
+
 export const SailingHubPage: React.FC = () => {
   const {
     sailings: allSailings,
@@ -56,6 +58,7 @@ export const SailingHubPage: React.FC = () => {
     setSelectedSailingId,
     setActiveView,
     setViewParam,
+    viewParam,
     addAuditLog,
     showToast,
     updateShipment,
@@ -67,6 +70,9 @@ export const SailingHubPage: React.FC = () => {
   // H7: a sailing that loads and discharges at the same port (Mundra to Mundra) is never listed
   const sailings = React.useMemo(() => visibleSailings(allSailings), [allSailings]);
   const [showCreateModal, setShowCreateModal] = useState(false);
+  // Fix 13 C2: the Cut-off board tab; a card elsewhere can open it ("tab:cutoffs", "tab:cutoffs:<vessel>", "tab:cutoffs:due24")
+  const [boardFor, setBoardFor] = useState<string | null>(() => (viewParam?.startsWith('tab:cutoffs') ? viewParam.slice('tab:cutoffs'.length + 1) : null));
+  React.useEffect(() => { if (viewParam?.startsWith('tab:cutoffs')) setBoardFor(viewParam.slice('tab:cutoffs'.length + 1)); }, [viewParam]);
   // Fix 13 B3: jobs on a voyage whose documents differ
   const { match: docMatch } = useDocMatch();
   const [docCheckFor, setDocCheckFor] = useState<{ jobIds: string[]; title: string } | null>(null);
@@ -77,6 +83,7 @@ export const SailingHubPage: React.FC = () => {
   const [editDocCutoff, setEditDocCutoff] = useState('');
   const [editVgmCutoff, setEditVgmCutoff] = useState('');
   const [editCyCutoff, setEditCyCutoff] = useState('');
+  const [editCustomsCutoff, setEditCustomsCutoff] = useState('');
   const [editEtd, setEditEtd] = useState('');
   const [editEta, setEditEta] = useState('');
   const [delayDaysDelta, setDelayDaysDelta] = useState(0);
@@ -111,6 +118,7 @@ export const SailingHubPage: React.FC = () => {
     setEditDocCutoff(s.docCutoff);
     setEditVgmCutoff(s.vgmCutoff);
     setEditCyCutoff(s.cyCutoff);
+    setEditCustomsCutoff(s.customsCutoff || '');
     setEditEtd(s.etd);
     setEditEta(s.eta);
     setDelayDaysDelta(0);
@@ -123,6 +131,7 @@ export const SailingHubPage: React.FC = () => {
       docCutoff: editDocCutoff,
       vgmCutoff: editVgmCutoff,
       cyCutoff: editCyCutoff,
+      ...(editCustomsCutoff !== (editingScheduleSailing.customsCutoff || '') ? { customsCutoff: editCustomsCutoff } : {}),
       etd: editEtd,
       eta: editEta,
     });
@@ -303,6 +312,19 @@ export const SailingHubPage: React.FC = () => {
         </div>
       </div>
 
+      {/* Fix 13 C2 */}
+      <div role="tablist" aria-label="Sailing Hub" className="flex gap-1 border-b border-[#1C2D4A]">
+        {([['sailings', 'Sailings'], ['cutoffs', 'Cut-off board']] as const).map(([id, label]) => {
+          const on = (id === 'cutoffs') === (boardFor !== null);
+          return <button key={id} type="button" role="tab" aria-selected={on} data-hub-tab={id} onClick={() => { setBoardFor(id === 'cutoffs' ? '' : null); setViewParam(id === 'cutoffs' ? 'tab:cutoffs' : undefined); }} className={`px-4 py-2 min-h-9 text-xs font-semibold border-b-2 -mb-px ${on ? 'border-[#E88B2A] text-[#E88B2A]' : 'border-transparent text-[#A8A299] hover:text-[#F4EFE6]'}`}>{label}</button>;
+        })}
+      </div>
+      {boardFor !== null && (
+        <React.Suspense fallback={<p className="text-xs text-[#A8A299] p-4">Opening the cut-off board…</p>}>
+          <CutoffBoard key={boardFor} start={boardFor} onEditSailing={id => { const x = allSailings.find(y => y.id === id); if (x) openScheduleEditor(x); }} onOpenSailings={() => { setBoardFor(null); setViewParam(undefined); }} />
+        </React.Suspense>
+      )}
+      {boardFor === null && (<>
       {/* Fix 11 B12: voyages of booked jobs that have no sailing record are SUGGESTED; nothing is created until "Add" */}
       {suggestedSailings.length > 0 && (
         <div data-sailing-suggested className="bg-[#0F1D33] border border-dashed border-[#26395A] rounded-xl p-3 space-y-2">
@@ -432,6 +454,9 @@ export const SailingHubPage: React.FC = () => {
                   >
                     Edit
                   </button>
+                  {!isImportSailing(s, shipments as any[]) && s.status !== 'SAILED' && s.status !== 'CLOSED' && (
+                    <button type="button" data-open-board onClick={e => { e.stopPropagation(); setBoardFor(s.id); setViewParam(`tab:cutoffs:${s.id}`); }} className="px-1.5 py-0.5 rounded bg-[#0F1D33] hover:bg-[#1D3251] border border-[#26395A] text-[9px] font-sans font-bold text-[#E88B2A]" title="What each job on this vessel still misses">Cut-offs</button>
+                  )}
                 </div>
               </div>
 
@@ -559,6 +584,8 @@ export const SailingHubPage: React.FC = () => {
       )}
 
       {/* Cutoff Management & ETA Tracking Modal */}
+      </>)}
+
       {editingScheduleSailing && (
         <Modal
           isOpen={true}
@@ -596,6 +623,12 @@ export const SailingHubPage: React.FC = () => {
                 <label className="block text-[#A8A299] font-semibold mb-1">Report Delay (Days)</label>
                 <input type="number" min={0} max={45} value={delayDaysDelta} onChange={e => setDelayDaysDelta(Number(e.target.value))} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-amber-300" />
               </div>
+            </div>
+
+            <div>
+              <label className="block text-[#A8A299] font-semibold mb-1">Customs Cutoff (shipping bill + LEO)</label>
+              <input type="text" data-edit-customs-cutoff value={editCustomsCutoff} onChange={e => setEditCustomsCutoff(e.target.value)} className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 font-mono text-[#F4EFE6]" />
+              <p className="text-[10px] text-[#A8A299] mt-1">Write a cut-off as 29-Dec-2026 17:00 (India time). When you change one, the Cut-off board can tell the shippers on this vessel.</p>
             </div>
 
             <div className="flex justify-end gap-2 pt-3 border-t border-[#1C2D4A]">

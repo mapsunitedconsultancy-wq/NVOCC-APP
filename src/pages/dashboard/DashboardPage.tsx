@@ -7,6 +7,8 @@ import { isActiveShipment } from '../../lib/jobPnl';
 import React, { useState, useEffect, useMemo } from 'react';
 import { computeMyTasks, openTaskLines } from '../../lib/myTasks';
 import { useDocMatch } from '../../lib/useDocMatch';
+import { useCutoffBoard } from '../../lib/useCutoffBoard';
+import { NextCutoffsCard } from '../../components/common/NextCutoffsCard';
 import { useApp } from '../../context/AppContext';
 import { formatINR } from '../../utils/formatters';
 import {
@@ -112,6 +114,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
   const [showAllTasks, setShowAllTasks] = useState(false);
 
   const { state: docState, match: docMatch, lib: docLib } = useDocMatch();
+  const { board: cutoffBoard, now: cutoffNow, lib: cutoffLib } = useCutoffBoard();
+  const cutoffsDue24 = useMemo(() => cutoffLib?.jobsDueWithin(cutoffBoard, cutoffNow, 24).length, [cutoffLib, cutoffBoard, cutoffNow]);
   // D7: "My tasks today" — counts from the same module functions. Fleet built once (same as Container Control).
   const myTasks = useMemo(() => {
     const fleet = buildActiveFleetContainers(
@@ -120,10 +124,10 @@ export const DashboardPage: React.FC<DashboardProps> = ({
     );
     return openTaskLines(computeMyTasks({
       shipments, invoices, hbls, shippingInstructions: shippingInstructions as any, deliveryOrders: deliveryOrders as any,
-      vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(),
+      vgmDeclarations: vgmDeclarations as any, egmFilings: egmFilings as any, fleet, ddTariffs, now: getSystemDate(), cutoffsDue24,
       docDifferenceJobs: docLib?.jobsWithDifferencesSailing(docState, docMatch, getSystemDate()).map(x => x.jobId),
     }));
-  }, [docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
+  }, [cutoffsDue24, docLib, docState, docMatch, shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, egmFilings, managedContainers, ddTariffs, mbls, sailings]);
 
   // Real-time 1s clock synchronization
   useEffect(() => {
@@ -562,6 +566,8 @@ export const DashboardPage: React.FC<DashboardProps> = ({
           </div>
         )}
       </div>
+
+      {canAccessModule(currentUser.role, 'sailing_hub') && <NextCutoffsCard board={cutoffBoard} ready={Boolean(cutoffLib)} onOpen={key => { setActiveView('sailing_hub'); setViewParam(`tab:cutoffs${key ? `:${key}` : ''}`); }} />}
 
       {/* 2. Today's Priority: built only from real records (cut-offs within 48h, EGM due, overdue invoices) */}
       <div data-todays-priority className="bg-[#0D1B2E] border border-[#26395A] rounded-xl p-2.5 sm:px-4 shadow-sm flex flex-col lg:flex-row lg:items-center justify-between gap-2.5 text-xs">

@@ -56,6 +56,8 @@ export interface MyTasksContext {
   idleDays?: number;
   /** Fix 13 B3: jobs with document differences sailing in 7 days (docMatch.jobsWithDifferencesSailing) */
   docDifferenceJobs?: string[];
+  /** Fix 13 C2: jobs with a cut-off in the next 24 hours and something still missing (cutoffBoard.jobsDueWithin) */
+  cutoffsDue24?: number;
 }
 
 const activeJob = (s: Shipment) => s.status !== 'cancelled';
@@ -131,6 +133,9 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   // Fix 13 B3: document differences on jobs about to sail
   const docJobs = ctx.docDifferenceJobs || [];
   if (ctx.docDifferenceJobs) lines.push({ key: 'doc_check', label: 'Jobs with document differences sailing in 7 days', count: docJobs.length, view: 'shipments', param: `filter:ids:${docJobs.join(',')}` });
+
+  // Fix 13 C2: the same board as Sailing Hub > Cut-off board
+  if (ctx.cutoffsDue24 !== undefined) lines.push({ key: 'cutoffs_24h', label: 'Cut-offs in the next 24 h with something missing', count: ctx.cutoffsDue24, view: 'sailing_hub', param: 'tab:cutoffs:due24' });
 
   return lines;
 }
