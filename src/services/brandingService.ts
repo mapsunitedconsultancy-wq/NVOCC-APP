@@ -72,6 +72,57 @@ function dataUrlToBlob(dataUrl: string): Blob {
   return new Blob([decodeURIComponent(body)], { type: mime });
 }
 
+/**
+ * Fix 12 C3: the company files bucket (workspace-files) accepts only PNG, JPEG and WebP images (src/lib/fileStore.ts
+ * TYPES, the live bucket settings). processImageFile keeps an SVG, and any file under 220 KB, exactly as it was, so the
+ * upload is always made from a PNG / JPEG / WebP copy: anything else (SVG, GIF, BMP) is redrawn to PNG first. The stored
+ * path ends in the real type (.png / .jpg / .webp).
+ */
+export const BRANDING_UPLOAD_TYPES: Record<string, string> = { 'image/png': 'png', 'image/jpeg': 'jpg', 'image/webp': 'webp' };
+
+function dataUrlMime(dataUrl: string): string {
+  const m = String(dataUrl || '').match(/^data:([^;,]+)/);
+  return m ? m[1].toLowerCase() : '';
+}
+
+/** Draw an image (any type the browser can show) on a canvas and return it as a PNG data URL. Browser only. */
+export function rasterizeToPng(dataUrl: string): Promise<string> {
+  return new Promise((resolve, reject) => {
+    if (typeof document === 'undefined' || typeof Image === 'undefined') {
+      reject(new Error('This image type cannot be stored here. Please upload a PNG or JPG.'));
+      return;
+    }
+    const img = new Image();
+    img.onerror = () => reject(new Error('This image could not be read. Please upload a PNG or JPG.'));
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, img.naturalWidth || img.width || 600);
+        canvas.height = Math.max(1, img.naturalHeight || img.height || 300);
+        const ctx = canvas.getContext('2d');
+        if (!ctx) throw new Error('no canvas');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        resolve(canvas.toDataURL('image/png'));
+      } catch {
+        reject(new Error('This image could not be converted. Please upload a PNG or JPG.'));
+      }
+    };
+    img.src = dataUrl;
+  });
+}
+
+export async function prepareBrandingUpload(
+  dataUrl: string,
+  rasterize: (dataUrl: string) => Promise<string> = rasterizeToPng,
+): Promise<{ dataUrl: string; blob: Blob; ext: string; contentType: string }> {
+  let ready = dataUrl;
+  if (!BRANDING_UPLOAD_TYPES[dataUrlMime(ready)]) ready = await rasterize(ready);
+  const contentType = dataUrlMime(ready);
+  const ext = BRANDING_UPLOAD_TYPES[contentType];
+  if (!ext) throw new Error('This image type cannot be stored. Please upload a PNG or JPG.');
+  return { dataUrl: ready, blob: dataUrlToBlob(ready), ext, contentType };
+}
+
 async function verifyRemoteImageUrlReachable(url: string): Promise<boolean> {
   try {
     const controller = new AbortController();
@@ -331,32 +382,33 @@ export async function uploadBrandingAsset(file: File, kind: BrandingAssetKind): 
     return { assetUrl: dataUrl, dataUrl, storedInSupabase: false, message: 'The company workspace is not known yet. Refresh the page and try again.' };
   }
   try {
-    const ext = file.name.split('.').pop()?.toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+    // Fix 12 C3: always a PNG / JPEG / WebP copy (an SVG is redrawn to PNG); the path ends in its real type
+    const upload = await prepareBrandingUpload(dataUrl);
     const safeKey = String(workspaceKey).trim().replace(/[^A-Za-z0-9._-]+/g, '_');
-    const storagePath = `${safeKey}/branding/${kind}-${Date.now()}.${ext}`;
-    const uploadPayload = (file.type.includes('svg') || /\.svg$/i.test(file.name)) ? file : dataUrlToBlob(dataUrl);
+    const storagePath = `${safeKey}/branding/${kind}-${Date.now()}.${upload.ext}`;
     const { error: uploadErr } = await supabase.storage
       .from(WORKSPACE_FILES_BUCKET)
-      .upload(storagePath, uploadPayload, { cacheControl: '3600', upsert: false, contentType: uploadPayload.type || file.type || 'image/png' });
+      .upload(storagePath, upload.blob, { cacheControl: '3600', upsert: false, contentType: upload.contentType });
     if (uploadErr) {
-      return { assetUrl: dataUrl, dataUrl, storedInSupabase: false, message: uploadErr.message };
+      return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storedInSupabase: false, message: uploadErr.message };
     }
-    cacheBrandingImage(storagePath, dataUrl);
-    return { assetUrl: dataUrl, dataUrl, storagePath, storedInSupabase: true };
+    cacheBrandingImage(storagePath, upload.dataUrl);
+    return { assetUrl: upload.dataUrl, dataUrl: upload.dataUrl, storagePath, storedInSupabase: true };
   } catch (err: any) {
     return { assetUrl: dataUrl, dataUrl, storedInSupabase: false, message: err?.message || 'The file could not be uploaded.' };
   }
 }
 
 /**
- * Clears a branding asset: the browser cache and the stored file (company files bucket; older uploads in firm-branding).
+ * Clears a branding asset: the browser cache and, for an image in the company files bucket, the stored file.
  * The firm profile field is cleared by the caller (Settings), so every login stops showing it.
+ * Fix 12 S7: an older image in the firm-branding bucket is NOT removed from there (that bucket is read-only now); only
+ * this browser's copy and the field are cleared.
  */
 export async function removeBrandingAsset(kind: BrandingAssetKind, storagePath?: string): Promise<void> {
   try { localStorage.removeItem(BRANDING_STORAGE_KEYS[kind]); } catch {}
   if (storagePath) dropBrandingImage(storagePath);
-  if (isSupabaseConfigured && supabase && storagePath) {
-    const bucket = storagePath.includes('/branding/') ? WORKSPACE_FILES_BUCKET : BRANDING_STORAGE_BUCKET;
-    try { await supabase.storage.from(bucket).remove([storagePath]); } catch {}
+  if (isSupabaseConfigured && supabase && storagePath && storagePath.includes('/branding/')) {
+    try { await supabase.storage.from(WORKSPACE_FILES_BUCKET).remove([storagePath]); } catch {}
   }
 }

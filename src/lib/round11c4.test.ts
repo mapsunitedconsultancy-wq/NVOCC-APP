@@ -565,7 +565,8 @@ test('D1: a custom role opens only what it was given and never becomes a Super A
   // identity: a role saved by the Edge Function is kept, and is never turned into the owner role
   assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: { role: 'custom_docs' } }), 'custom_docs');
   assert.notEqual(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: { role: 'custom_docs' } }), 'super_admin');
-  assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: {}, user_metadata: { role: 'custom_docs' } }), 'super_admin', 'user_metadata is still never trusted');
+  // Fix 12 C1: no trusted role = Customer (least access); user_metadata is still never trusted
+  assert.equal(tid.resolveTrustedRole({ email: 'a@b.com', app_metadata: {}, user_metadata: { role: 'custom_docs' } }), 'customer', 'user_metadata is still never trusted');
   assert.equal(tid.mergeTrustedProfile({ app_metadata: {} } as any, { role: 'custom_docs', tenant_id: 'T1' }).app_metadata.role, 'custom_docs');
   assert.ok((wsSync.WORKSPACE_COLLECTION_KEYS as readonly string[]).includes('customRoles'), 'roles are saved with the company workspace');
 });

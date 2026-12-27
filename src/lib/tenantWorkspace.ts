@@ -11,9 +11,14 @@
  *   can never fall back to the demo workspace.
  */
 
+import { isLegacyAuthAccount, trustedWorkspaceKey } from './trustedIdentity';
+
 export const DEMO_TENANT_KEY = 'INMUN1';
-/** The demo company login(s). They always open the demo workspace. */
-export const DEMO_ACCOUNT_EMAILS = ['info@mapsai.in'];
+/**
+ * Extra demo company logins besides @mapsfreight.com. Fix 12 S10: none. info@mapsai.in is the Director's real login and
+ * opens its own company (Mapstesting) once its app_metadata names it; until then it is an old account (demo workspace).
+ */
+export const DEMO_ACCOUNT_EMAILS: string[] = [];
 /** Moment the "every new sign-up gets its own company" rule went live (PR #27 merged). Older accounts are legacy. */
 export const LEGACY_ACCOUNT_CUTOFF = '2026-12-14T19:08:29+05:30';
 export const WORKSPACE_OWNER_KEY = 'maps_workspace_owner';
@@ -42,22 +47,17 @@ export function resolveTenantKey(firm?: { tenantId?: string } | null): string {
 
 /** True for accounts that existed before the new-tenant rule (they stay on the demo workspace). */
 export function isLegacyAccount(authUser: any): boolean {
-  const created = Date.parse(String(authUser?.created_at || ''));
-  // Fix 11 B11: a login whose creation date can't be read is NOT opened in the demo (Mapstesting) workspace
-  if (isNaN(created)) return false;
-  return created < Date.parse(LEGACY_ACCOUNT_CUTOFF);
+  // Fix 11 B11 / Fix 12 S5: a login whose creation date can't be read is NOT opened in the demo workspace
+  return isLegacyAuthAccount(authUser);
 }
 
-/** Owner of the workspace for a signed-in Supabase user. Demo logins (@mapsfreight.com) are always INMUN1. */
+/**
+ * Owner of the workspace for a signed-in Supabase user. Fix 12 S5: the ONE shared rule (trustedWorkspaceKey, same order
+ * as the server): demo email (@mapsfreight.com) -> app_metadata.tenantId -> old account = demo -> users row company ->
+ * own id. user_metadata is editable by the person, so it is NEVER read.
+ */
 export function workspaceOwnerForUser(authUser: any): string {
-  const email = String(authUser?.email || '').toLowerCase();
-  if (email.endsWith('@mapsfreight.com') || DEMO_ACCOUNT_EMAILS.includes(email)) return DEMO_TENANT_KEY;
-  // Round 11 fix 1: the company comes from app_metadata (or the company users table, merged into app_metadata by
-  // mergeTrustedProfile). user_metadata is editable by the person, so it is NEVER read here.
-  const saved = authUser?.app_metadata?.tenantId;
-  if (saved) return String(saved);
-  if (isLegacyAccount(authUser)) return DEMO_TENANT_KEY;
-  return authUser?.id ? String(authUser.id) : DEMO_TENANT_KEY;
+  return trustedWorkspaceKey(authUser);
 }
 
 let workspaceReloading = false;

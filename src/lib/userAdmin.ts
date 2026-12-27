@@ -316,12 +316,14 @@ export function isRealAuthId(id?: string | null): boolean {
 }
 
 const DEMO_ROSTER_SUFFIX = '@mapsfreight.com';
-const DEMO_ROSTER_EMAILS = ['info@mapsai.in'];
 
-/** The demo company's own sample logins (they keep their demo data and never show "No login yet"). */
+/**
+ * The demo company's own sample logins (they keep their demo data and never show "No login yet").
+ * Fix 12 S10: only @mapsfreight.com. info@mapsai.in is a real login: its roster row shows a login when its id is real.
+ */
 export function isDemoRosterEmail(email?: string | null): boolean {
   const e = String(email || '').trim().toLowerCase();
-  return e.endsWith(DEMO_ROSTER_SUFFIX) || DEMO_ROSTER_EMAILS.includes(e);
+  return e.endsWith(DEMO_ROSTER_SUFFIX);
 }
 
 /**

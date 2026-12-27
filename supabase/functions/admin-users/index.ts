@@ -29,6 +29,9 @@
 //
 // deno-lint-ignore-file no-explicit-any
 import { createClient } from 'https://esm.sh/@supabase/supabase-js@2';
+// Fix 12 S5 / S2: the one "which company" rule (same order as the app and public.current_workspace_key()), and the
+// check that a login's trusted company matches its users row. Deploying this function uploads ../_shared with it.
+import { linkedCompanyMismatch, workspaceKeyFor } from '../_shared/trustedCompany.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
@@ -36,9 +39,6 @@ const CORS = {
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
 
-const DEMO_SUFFIX = '@mapsfreight.com';
-const DEMO_EMAILS = ['info@mapsai.in'];
-const LEGACY_CUTOFF = Date.parse('2026-12-14T19:08:29+05:30');
 const CANONICAL_ROLES = ['super_admin', 'operations', 'finance', 'sales', 'customer'];
 // Round 11c fix 4 (D1): a company's own role is stored as "custom_<name>". It is never a Super Admin. What it may open is
 // defined in the company's workspace (Settings > Users, Roles & Logins) and applied by the app; the server only accepts the id.
@@ -50,30 +50,6 @@ function json(body: unknown, status = 200): Response {
     status,
     headers: { ...CORS, 'Content-Type': 'application/json' },
   });
-}
-
-const DEFAULT_DEMO_TENANT_ID = '00000000-0000-0000-0000-000000000001';
-
-/**
- * Same rule as src/lib/tenantWorkspace.ts and public.current_workspace_key(): which company this account belongs to.
- * Trusted sources only, in this order: demo login email, app_metadata.tenantId, the company users table row
- * (tenant_id), account age (legacy accounts = demo workspace), else the account's own id (its own empty company).
- * user_metadata is NEVER read here: a user can edit it.
- */
-function workspaceKeyFor(authUser: any, usersRowTenantId?: string | null, demoTenantId?: string | null): string {
-  const email = String(authUser?.email || '').toLowerCase();
-  if (email.endsWith(DEMO_SUFFIX) || DEMO_EMAILS.includes(email)) return 'INMUN1';
-  const trusted = authUser?.app_metadata?.tenantId;
-  if (trusted) return String(trusted);
-  const created = Date.parse(String(authUser?.created_at || ''));
-  // Fix 11 B11: a login whose creation date can't be read is NOT put in the demo company
-  if (isNaN(created)) return usersRowTenantId ? String(usersRowTenantId) : String(authUser?.id || '');
-  if (created < LEGACY_CUTOFF) return 'INMUN1';
-  if (usersRowTenantId) {
-    const t = String(usersRowTenantId);
-    return t === DEFAULT_DEMO_TENANT_ID || (demoTenantId && t === String(demoTenantId)) ? 'INMUN1' : t;
-  }
-  return authUser?.id ? String(authUser.id) : '';
 }
 
 function initials(name: string): string {
@@ -125,6 +101,11 @@ Deno.serve(async (req: Request) => {
     .select('id, role, status, tenant_id, firm_name, company_name, gst_number, name')
     .eq('id', callerUser.id)
     .maybeSingle();
+
+  // Fix 12 S2: a login whose trusted company (app_metadata) differs from its own users row is refused BEFORE the row's
+  // company or role is used (a browser could once write its own row into another company).
+  const linkError = linkedCompanyMismatch(callerUser, callerRow?.tenant_id);
+  if (linkError) return json({ success: false, error: linkError }, 403);
 
   // Role comes from the company users table first (it is live), then app_metadata. NEVER from user_metadata.
   const callerRole = callerRow?.role || callerUser.app_metadata?.role;
@@ -319,7 +300,8 @@ Deno.serve(async (req: Request) => {
       if (String(u.app_metadata?.tenantId || '') !== String(callerWorkspaceKey)) {
         return json({ success: false, error: 'That login belongs to another company.' }, 403);
       }
-      const role = isAllowedRole(u.app_metadata?.role) ? String(u.app_metadata?.role) : 'operations';
+      // Fix 12 C1: a login with no trusted role is a Customer (least access), never staff
+      const role = isAllowedRole(u.app_metadata?.role) ? String(u.app_metadata?.role) : 'customer';
       const name = String(u.user_metadata?.full_name || u.email || '').trim();
       const email = String(u.email || '').toLowerCase();
       await admin.from('users').delete().eq('tenant_id', callerTenantId).ilike('email', email).neq('id', u.id);

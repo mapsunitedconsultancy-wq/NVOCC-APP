@@ -34,16 +34,15 @@ import {
   planSeries,
   publicTrackingForSnapshot,
 } from '../_shared/portalScope.bundle.js';
+// Fix 12 S5 / S2: the one "which company" rule (same order as the app and public.current_workspace_key()), and the
+// check that a login's trusted company matches its users row.
+import { linkedCompanyMismatch, workspaceKeyFor } from '../_shared/trustedCompany.ts';
 
 const CORS = {
   'Access-Control-Allow-Origin': '*',
   'Access-Control-Allow-Headers': 'authorization, x-client-info, apikey, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS',
 };
-const DEMO_SUFFIX = '@mapsfreight.com';
-const DEMO_EMAILS = ['info@mapsai.in'];
-const LEGACY_CUTOFF = Date.parse('2026-12-14T19:08:29+05:30');
-const DEFAULT_DEMO_TENANT_ID = '00000000-0000-0000-0000-000000000001';
 const FILES_BUCKET = 'workspace-files';
 const SIGNED_SECONDS = 600;
 const MAX_UPLOAD_BYTES = 20 * 1024 * 1024;
@@ -53,22 +52,6 @@ function json(body: unknown, status = 200): Response {
 }
 const sid = (v: unknown) => String(v ?? '').trim();
 const safeName = (name: string) => (String(name || 'file').trim().replace(/[\\/]+/g, '_').replace(/[^A-Za-z0-9._-]+/g, '_').replace(/_+/g, '_').replace(/^[._]+/, '') || 'file').slice(0, 120);
-
-function workspaceKeyFor(authUser: any, usersRowTenantId?: string | null, demoTenantId?: string | null): string {
-  const email = String(authUser?.email || '').toLowerCase();
-  if (email.endsWith(DEMO_SUFFIX) || DEMO_EMAILS.includes(email)) return 'INMUN1';
-  const trusted = authUser?.app_metadata?.tenantId;
-  if (trusted) return String(trusted);
-  const created = Date.parse(String(authUser?.created_at || ''));
-  // Fix 11 B11: a login whose creation date can't be read is NOT put in the demo company
-  if (isNaN(created)) return usersRowTenantId ? String(usersRowTenantId) : String(authUser?.id || '');
-  if (created < LEGACY_CUTOFF) return 'INMUN1';
-  if (usersRowTenantId) {
-    const t = String(usersRowTenantId);
-    return t === DEFAULT_DEMO_TENANT_ID || (demoTenantId && t === String(demoTenantId)) ? 'INMUN1' : t;
-  }
-  return authUser?.id ? String(authUser.id) : '';
-}
 
 async function readSnapshot(admin: any, tenantKey: string): Promise<{ payload: any; version: number | null }> {
   const { data } = await admin.from('tenant_workspace_state').select('payload, version').eq('tenant_id', tenantKey).maybeSingle();
@@ -190,6 +173,10 @@ Deno.serve(async (req: Request) => {
 
   const { data: callerRow } = await admin
     .from('users').select('id, role, status, tenant_id').eq('id', callerUser.id).maybeSingle();
+  // Fix 12 S2: a login whose trusted company (app_metadata) differs from its own users row is refused BEFORE the row's
+  // company or role is used.
+  const linkError = linkedCompanyMismatch(callerUser, callerRow?.tenant_id);
+  if (linkError) return json({ ok: false, error: linkError }, 403);
   // Fix 11 A5: an unknown role is treated as a Customer (least access), the same rule as current_user_role()
   const callerRole = sid(callerRow?.role) || sid(callerUser.app_metadata?.role) || 'customer';
   if ((callerRow?.status || 'active') !== 'active') return json({ ok: false, error: 'Your account is deactivated.' }, 403);

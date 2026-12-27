@@ -5,10 +5,12 @@
  * So role and company must NEVER be read from user_metadata. The only trusted sources are:
  *   1. app_metadata        (only the service role / the admin-users Edge Function can write it)
  *   2. the company users table, public.users (role, tenant_id) read for the signed-in user's own row
- *   3. the demo login email (admin@/ops@/finance@/sales@/owner@mapsfreight.com, info@mapsai.in), which the person cannot edit
+ *   3. the demo login email (admin@/ops@/finance@/sales@/owner@mapsfreight.com), which the person cannot edit
+ *      (Fix 12 S10: info@mapsai.in is a real company login, not a demo login)
  *
  * Everything in this file is pure so the browser, the tests and the Edge Function agree on one rule. The same rule is in
- * supabase/functions/admin-users/index.ts (workspaceKeyFor) and in SQL (public.current_workspace_key()).
+ * supabase/functions/_shared/trustedCompany.ts (both Edge Functions) and in SQL (public.current_workspace_key(),
+ * 20261227000002_fix12_align.sql). src/lib/fix12.test.ts runs the same cases on the app copy and the function copy.
  */
 export type TrustedRole = 'super_admin' | 'operations' | 'finance' | 'sales' | 'customer';
 
@@ -16,7 +18,6 @@ const ROLES: readonly string[] = ['super_admin', 'operations', 'finance', 'sales
 export const DEMO_TENANT_KEY_TRUSTED = 'INMUN1';
 const DEFAULT_DEMO_TENANT_ID = '00000000-0000-0000-0000-000000000001';
 const DEMO_SUFFIX = '@mapsfreight.com';
-const DEMO_EMAILS = ['info@mapsai.in'];
 /** Moment the "every new sign-up gets its own company" rule went live. Older accounts are legacy (demo workspace). */
 const LEGACY_CUTOFF = '2026-12-14T19:08:29+05:30';
 
@@ -31,7 +32,7 @@ export function isCustomRole(v: unknown): boolean {
 
 export function isDemoLoginEmail(email?: string | null): boolean {
   const e = String(email || '').trim().toLowerCase();
-  return e.endsWith(DEMO_SUFFIX) || DEMO_EMAILS.includes(e);
+  return e.endsWith(DEMO_SUFFIX);
 }
 
 /** Role of a demo login, decided by its email (never editable by the person). */
@@ -67,43 +68,65 @@ export interface UsersRowLike {
  * Put the trusted values from the company users table next to app_metadata, so every reader (routing, workspace,
  * screens) sees one trusted view. The users row is live, so its role beats an older token's app_metadata role.
  * Nothing from user_metadata is copied.
+ * Fix 12 S5: the row's company is kept on its own (users_row_tenant_id), NOT copied into app_metadata.tenantId: the
+ * server reads app_metadata.tenantId BEFORE the account-age rule and the users row AFTER it, so the app must too.
  */
+export const USERS_ROW_TENANT_FIELD = 'users_row_tenant_id';
+
 export function mergeTrustedProfile<T extends Record<string, any>>(authUser: T, row?: UsersRowLike | null): T {
   if (!authUser) return authUser;
   const app: Record<string, any> = { ...(authUser.app_metadata || {}) };
+  const out: Record<string, any> = { ...authUser, app_metadata: app };
   if (row) {
     if (isValidRole(row.role) || isCustomRole(row.role)) app.role = row.role;
-    if (!app.tenantId && row.tenant_id) {
-      const t = String(row.tenant_id);
-      app.tenantId = t === DEFAULT_DEMO_TENANT_ID ? DEMO_TENANT_KEY_TRUSTED : t;
-    }
+    if (row.tenant_id) out[USERS_ROW_TENANT_FIELD] = String(row.tenant_id);
   }
-  return { ...authUser, app_metadata: app };
+  return out as T;
 }
 
 /**
- * The role used for routing and screens. Trusted sources only. A person with no trusted role is the owner of their
- * own company (a first sign-up) or a legacy owner, so they are a Super Admin of THAT company only; the company itself
- * is resolved separately and never from user_metadata.
+ * The role used for routing and screens. Trusted sources only: app_metadata / the users row (merged above), then the
+ * demo login email. Fix 12 C1: when NONE says anything, the login is a Customer (least access), the same rule as the
+ * server (current_user_role(), customer-portal). A new sign-up is not affected: the live trigger
+ * stamp_new_account_app_metadata writes role super_admin into its app_metadata before its first token.
  */
 export function resolveTrustedRole(authUser: any): TrustedRole {
-  return appMetadataRole(authUser) || demoRoleForEmail(authUser?.email) || 'super_admin';
+  return appMetadataRole(authUser) || demoRoleForEmail(authUser?.email) || 'customer';
 }
 
-/** True when this account was created before the own-company rule (it stays on the demo workspace). */
+/**
+ * True when this account was created before the own-company rule (it stays on the demo workspace).
+ * Fix 12 S5: a creation date that can't be read is NOT old (same as the server and both Edge Functions).
+ */
 export function isLegacyAuthAccount(authUser: any): boolean {
   const created = Date.parse(String(authUser?.created_at || ''));
-  if (isNaN(created)) return true;
+  if (isNaN(created)) return false;
   return created < Date.parse(LEGACY_CUTOFF);
 }
 
-/** Company key: demo email, app_metadata.tenantId, legacy age, else the account's own id. Never user_metadata. */
-export function resolveTrustedTenant(authUser: any): string {
+/**
+ * Fix 12 S5: THE company key of a signed-in person, in the server's order (public.current_workspace_key()):
+ *   demo login email -> app_metadata.tenantId -> account created before the cut-off = demo -> users row company
+ *   (the demo company id = demo) -> the account's own id.
+ * Used by resolveTrustedTenant and by tenantWorkspace.workspaceOwnerForUser (one function, so they can't disagree).
+ * Only difference from the server: with no login at all the server gives no company (null); the app's offline demo
+ * (no Supabase login, nothing on the server) opens the demo workspace.
+ */
+export function trustedWorkspaceKey(authUser: any): string {
   if (isDemoLoginEmail(authUser?.email)) return DEMO_TENANT_KEY_TRUSTED;
   const t = appMetadataTenant(authUser);
   if (t) return t;
   if (isLegacyAuthAccount(authUser)) return DEMO_TENANT_KEY_TRUSTED;
+  const rowT = authUser?.[USERS_ROW_TENANT_FIELD];
+  if (typeof rowT === 'string' && rowT.trim()) {
+    return rowT.trim() === DEFAULT_DEMO_TENANT_ID ? DEMO_TENANT_KEY_TRUSTED : rowT.trim();
+  }
   return authUser?.id ? String(authUser.id) : DEMO_TENANT_KEY_TRUSTED;
+}
+
+/** Company key: see trustedWorkspaceKey. Never user_metadata. */
+export function resolveTrustedTenant(authUser: any): string {
+  return trustedWorkspaceKey(authUser);
 }
 
 /**

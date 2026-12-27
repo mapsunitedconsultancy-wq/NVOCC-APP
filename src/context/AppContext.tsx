@@ -803,10 +803,12 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
     if (savedUser) {
       try {
         const parsed = JSON.parse(savedUser);
+        // Fix 12 C1: a saved login whose role is not known is a Customer (least access), never a Super Admin. A
+        // company's own role (custom_*) is kept as it is.
         const normalizedRole: UserRole =
-          parsed.role === 'operations' || parsed.role === 'finance' || parsed.role === 'sales' || parsed.role === 'customer' || parsed.role === 'super_admin'
+          parsed.role === 'operations' || parsed.role === 'finance' || parsed.role === 'sales' || parsed.role === 'customer' || parsed.role === 'super_admin' || isCustomRoleId(parsed.role)
             ? parsed.role
-            : 'super_admin';
+            : 'customer';
         const fallbackRoleUser = MOCK_USERS.find(u => u.role === normalizedRole) || MOCK_USERS[0];
         return {
           ...fallbackRoleUser,
