@@ -24,6 +24,7 @@ import {
   Clock
 } from 'lucide-react';
 
+import { openAsk } from '../common/AskHost';
 import { NotificationsCenter } from '../common/NotificationsCenter';
 import { isNewTenantWorkspace } from '../../lib/tenantWorkspace';
 import { buildAlerts } from '../../lib/alertsView';
@@ -326,6 +327,19 @@ export const Header: React.FC<HeaderProps> = ({
               {workspaceSaveState.state === 'saving' ? 'Saving…' : 'Saved'}
             </span>
           )
+        )}
+
+        {/* Fix 13 G5: Ask NVOCC Pro (staff only; on a phone it is also in the menu) */}
+        {!isCustomerLogin(currentUser) && (
+          <button
+            type="button"
+            onClick={openAsk}
+            data-ask-button
+            title="Ask about your jobs, boxes and money"
+            className="hidden sm:flex items-center px-2.5 py-1 text-xs font-semibold rounded-lg bg-[#16263F] border border-[#26395A] hover:border-[#E88B2A]/60 hover:bg-[#1D3251] text-[#F4EFE6] transition-colors"
+          >
+            Ask
+          </button>
         )}
 
         {/* Approvals queue. Fix 11 G2: shown to every staff login; usable by anyone who can decide a request

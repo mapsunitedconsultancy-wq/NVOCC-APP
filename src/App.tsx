@@ -7,6 +7,7 @@ import React, { useState, useEffect } from 'react';
 import { AppProvider, useApp } from './context/AppContext';
 import { Header } from './components/layout/Header';
 import { Sidebar } from './components/layout/Sidebar';
+import { AskHost } from './components/common/AskHost';
 import { MobileBottomNav } from './components/layout/MobileBottomNav';
 import { ToastContainer } from './components/common/ToastContainer';
 import { PrintModal } from './components/common/PrintModal';
@@ -50,7 +51,7 @@ import { isRegistrationComplete } from './services/authService';
 import { ApprovalQueueModal } from './components/common/ApprovalQueueModal';
 import { AccountSettingsModal } from './components/common/AccountSettingsModal';
 import { ErrorBoundary } from './components/common/ErrorBoundary';
-import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId } from './utils/rbac';
+import { canAccessModule, canEditModule, getDefaultViewForRole, isCustomRoleId, isCustomerLogin } from './utils/rbac';
 import { isMutatingLabel, VIEW_ONLY_MESSAGE } from './lib/viewOnly';
 import { selectZeroOnFocus } from './lib/zeroFocus';
 
@@ -513,6 +514,8 @@ const AppContent: React.FC = () => {
         isOpen={showAccountSettingsModal}
         onClose={() => setShowAccountSettingsModal(false)}
       />
+
+      {!isCustomerLogin(currentUser) && <AskHost key={`${currentUser?.id}:${currentUser?.role}`} />}
 
       <MobileBottomNav onOpenMenu={() => setMobileMenuOpen(true)} />
       <ErrorBoundary

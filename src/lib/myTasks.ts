@@ -5,7 +5,7 @@
 import { Shipment, Invoice, HBL, ShippingInstruction, DeliveryOrderItem } from '../types';
 import type { ManagedContainer } from '../data/container-control/types';
 import { parseStandardDate } from '../utils/systemClock';
-import { csnDueBadge } from './csnPack';
+import { csnDueBadge, type CsnDueBadge } from './csnPack';
 import { ddInvoicesFor } from './ddInvoice';
 import { fleetRowDnD, ddGroupOf } from './containerFleet';
 import { buildEmptyStock } from './emptyStock';
@@ -66,6 +66,23 @@ const activeJob = (s: Shipment) => s.status !== 'cancelled';
 const hasActiveInvoice = (invoices: Invoice[], jobId: string) =>
   invoices.some(i => i.shipmentId === jobId && i.status !== 'Cancelled' && i.invoiceType !== 'Credit Note');
 
+// Fix 13 G2: the lists behind three of the lines, so "Ask" shows exactly the records My tasks counts.
+/** Jobs that have sailed and have no (non-cancelled) invoice yet. */
+export const jobsToInvoice = (shipments: Shipment[], invoices: Invoice[]): Shipment[] =>
+  (shipments || []).filter(s => activeJob(s) && SAILED_OR_LATER.includes(s.status) && !hasActiveInvoice(invoices || [], s.id));
+/** Import HBLs whose CSN deadline is overdue or within 24 h. */
+export function csnDueHbls(shipments: Shipment[], hbls: HBL[], now: Date): Array<{ hbl: HBL; job?: Shipment; badge: CsnDueBadge }> {
+  const jobById = new Map((shipments || []).map(s => [s.id, s]));
+  return (hbls || []).flatMap(hbl => {
+    const job = jobById.get(hbl.shipmentId);
+    const badge = csnDueBadge(job?.eta || '', job?.jobType === 'Import', now);
+    return badge && (badge.state === 'overdue' || badge.state === 'soon') ? [{ hbl, job, badge }] : [];
+  });
+}
+/** Delivery orders not yet cleared for release. */
+export const dosToRelease = (deliveryOrders: DeliveryOrderItem[]): DeliveryOrderItem[] =>
+  (deliveryOrders || []).filter(d => d.status !== 'Cancelled' && d.status !== 'Delivered' && (d.status === 'Pending Charges' || !d.paymentCleared));
+
 /** The task list for "My tasks today"; only lines with a count > 0 are shown by the card/page. */
 export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   const { shipments, invoices, hbls, shippingInstructions, deliveryOrders, vgmDeclarations, fleet, ddTariffs, now } = ctx;
@@ -86,13 +103,7 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   lines.push({ key: 'vgm', label: 'VGM declarations due', count: vgmDue, view: 'vgm' });
 
   // CSN due (import): HBLs whose import CSN deadline is overdue or within 24 h.
-  const jobById = new Map(shipments.map(s => [s.id, s]));
-  const csnDue = (hbls || []).filter(h => {
-    const job = jobById.get(h.shipmentId);
-    const isImport = job?.jobType === 'Import';
-    const badge = csnDueBadge(job?.eta || '', Boolean(isImport), now);
-    return badge && (badge.state === 'overdue' || badge.state === 'soon');
-  }).length;
+  const csnDue = csnDueHbls(shipments, hbls, now).length;
   lines.push({ key: 'csn', label: 'CSN filings due (ETA − 72h)', count: csnDue, view: 'import_manifest' });
 
   // EGM / SDM due: export jobs that have sailed but have no EGM filing for their voyage.
@@ -106,11 +117,11 @@ export function computeMyTasks(ctx: MyTasksContext): MyTaskLine[] {
   lines.push({ key: 'bl', label: 'Bills of Lading to issue', count: blDraft, view: 'hbl' });
 
   // Invoices to raise: active jobs that have sailed and have no (non-cancelled) invoice yet.
-  const toInvoice = shipments.filter(s => activeJob(s) && SAILED_OR_LATER.includes(s.status) && !hasActiveInvoice(invoices, s.id)).length;
+  const toInvoice = jobsToInvoice(shipments, invoices).length;
   lines.push({ key: 'invoice', label: 'Invoices to raise', count: toInvoice, view: 'invoicing' });
 
   // DOs to release: delivery orders not yet cleared for release.
-  const doRelease = (deliveryOrders || []).filter(d => d.status !== 'Cancelled' && d.status !== 'Delivered' && (d.status === 'Pending Charges' || !d.paymentCleared)).length;
+  const doRelease = dosToRelease(deliveryOrders).length;
   lines.push({ key: 'do', label: 'Delivery Orders to release', count: doRelease, view: 'delivery_orders' });
 
   // Payments due: issued invoices with a balance that is overdue or past due date.

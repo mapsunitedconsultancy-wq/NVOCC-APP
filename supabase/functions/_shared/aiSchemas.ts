@@ -143,6 +143,8 @@ export const AI_MESSAGES = {
   off: 'AI reading is off. A Super Admin can switch it on in Settings > AI.',
   askOff: 'Typed questions are off. A Super Admin can switch AI on in Settings > AI.',
   noKey: 'AI is switched on, but the Gemini key is not set on the server yet. Type the fields for now.',
+  askNoKey: 'AI is switched on, but the Gemini key is not set on the server yet. The buttons above work without it.',
+  askTooLong: 'That question needs too many steps. Ask for one thing at a time.',
   limit: (max: number) => `This month's AI limit is reached (${max} documents). A Super Admin can raise it in Settings > AI.`,
   askLimit: (max: number) => `This month's AI limit is reached (${max} questions). A Super Admin can raise it in Settings > AI.`,
   noAnswer: "The AI service didn't answer. Try again, or type the fields.",

@@ -2,7 +2,8 @@ import { siToReviewCount } from '../../lib/siFull';
 import { getWorkspaceLabel } from '../../lib/tenantWorkspace';
 import React, { useState, useMemo, useEffect } from 'react';
 import { useApp } from '../../context/AppContext';
-import { canAccessModule, getDefaultViewForRole } from '../../utils/rbac';
+import { canAccessModule, getDefaultViewForRole, isCustomerLogin } from '../../utils/rbac';
+import { openAsk } from '../common/AskHost';
 import { getActiveTelemetry } from '../../lib/jobPnl';
 import {
   LayoutDashboard,
@@ -577,6 +578,10 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
         {/* 2. Scrollable ERP Nav Menu List */}
         <div className="flex-1 py-2.5 px-2 overflow-y-auto space-y-3 scrollbar-thin scrollbar-thumb-[#1C2E4C]">
+          {/* Fix 13 G5: Ask, in the phone menu (the header has the button on a computer) */}
+          {isMobile && !isCustomerLogin(currentUser) && (
+            <button type="button" data-ask-button onClick={() => { onCloseMobile(); openAsk(); }} className="w-full px-3 py-2.5 rounded-lg text-xs font-semibold text-left text-[#F4EFE6] bg-[#0E1A2E] border border-[#182844] hover:bg-[#13223B]">Ask NVOCC Pro</button>
+          )}
           {/* Top Quick Access Shelf: Command Center (hidden when role does not include dashboard) */}
           {canAccessModule(currentUser?.role, 'dashboard') && (
           <div className="px-1 space-y-1">

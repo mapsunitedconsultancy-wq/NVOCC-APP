@@ -31,6 +31,7 @@ import {
   AI_MAX_BYTES, AI_MAX_PAGES, AI_MAX_TEXT, AI_MESSAGES, AI_MIME_TYPES, DEFAULT_AI_MODEL, REPLACEMENT_AI_MODEL,
   buildGeminiRequest, checkFoundText, cleanAiSettings, isAiDocKind, istMonthStart, pathBelongsTo, pdfPageCount, replyText, replyTokens, validateAiReply,
 } from '../_shared/aiSchemas.ts';
+import { ASK_MAX_ROUNDS, buildAskRequest, cleanAskContents, readAskReply, roleSeesMoney } from '../_shared/askTools.ts';
 import { linkedCompanyMismatch, workspaceKeyFor } from '../_shared/trustedCompany.ts';
 
 const CORS = {
@@ -136,7 +137,7 @@ Deno.serve(async (req: Request) => {
   if (!tenantKey) return json({ ok: false, error: 'Your login is not linked to a company yet.' }, 409);
 
   // ── the company switch and limits (Settings > AI) ──
-  const { data: snapRow, error: snapErr } = await admin.from('tenant_workspace_state').select('ai:payload->aiSettings').eq('tenant_id', tenantKey).maybeSingle();
+  const { data: snapRow, error: snapErr } = await admin.from('tenant_workspace_state').select('ai:payload->aiSettings, roles:payload->customRoles').eq('tenant_id', tenantKey).maybeSingle();
   if (snapErr) return json({ ok: false, error: 'The company settings could not be read. Try again in a moment.' }, 500);
   const settings = cleanAiSettings((snapRow as any)?.ai);
 
@@ -211,6 +212,33 @@ Deno.serve(async (req: Request) => {
     if (sourceText) fields = checkFoundText(fields, sourceText);
     await logUse({ action: 'read_document', doc_kind: docKind, model: res.model, ...tokens, ok: true });
     return json({ ok: true, docKind, fields, usage: { docsThisMonth: used + 1, limit: settings.monthlyDocLimit } });
+  }
+
+  if (action === 'ask') {
+    if (!settings.enabled) return json({ ok: false, off: true, error: AI_MESSAGES.askOff });
+    if (!GEMINI_KEY) return json({ ok: false, error: AI_MESSAGES.askNoKey });
+    const talk = cleanAskContents(body?.contents);
+    if (!talk.ok) return json({ ok: false, error: 'The question could not be read. Clear the chat and ask again.' }, 400);
+    if (talk.rounds >= ASK_MAX_ROUNDS) return json({ ok: false, error: AI_MESSAGES.askTooLong });
+    const used = await usedThisMonth('ask');
+    if (used === null) return json({ ok: false, error: "This month's AI use could not be read, so nothing was sent. Ask Utsav to run the fix 13 SQL file." }, 500);
+    if (talk.isQuestion && used >= settings.monthlyAskLimit) return json({ ok: false, limit: true, error: AI_MESSAGES.askLimit(settings.monthlyAskLimit) });
+    if (!talk.isQuestion && used > settings.monthlyAskLimit) return json({ ok: false, limit: true, error: AI_MESSAGES.askLimit(settings.monthlyAskLimit) });
+    // every round costs tokens: a question has at most 5, so the month can never have more rounds than that
+    const { count: rounds, error: roundsErr } = await admin.from('ai_usage').select('id', { count: 'exact', head: true }).eq('tenant_id', tenantKey).eq('action', 'ask').gte('created_at', istMonthStart(new Date()).toISOString());
+    if (roundsErr || Number(rounds || 0) >= settings.monthlyAskLimit * ASK_MAX_ROUNDS) return json({ ok: false, limit: true, error: AI_MESSAGES.askLimit(settings.monthlyAskLimit) });
+
+    const seesMoney = roleSeesMoney(role, (snapRow as any)?.roles);
+    const today = new Date(Date.now() + 330 * 60_000).toISOString().slice(0, 10);
+    const res = await callGemini(GEMINI_KEY, buildAskRequest(talk.contents, seesMoney, today, talk.rounds === ASK_MAX_ROUNDS - 1));
+    if (!res.ok) {
+      await logUse({ action: 'ask', model: res.model, input: null, output: null, ok: false, question_start: talk.isQuestion });
+      return json({ ok: false, error: AI_MESSAGES.askNoAnswer });
+    }
+    const answer = readAskReply(res.reply, seesMoney);
+    await logUse({ action: 'ask', model: res.model, ...replyTokens(res.reply), ok: Boolean(answer), question_start: talk.isQuestion });
+    if (!answer) return json({ ok: false, error: AI_MESSAGES.askNoAnswer });
+    return json({ ok: true, ...answer, usage: { questionsThisMonth: used + (talk.isQuestion ? 1 : 0), limit: settings.monthlyAskLimit } });
   }
 
   return json({ ok: false, error: 'Unknown action.' }, 400);
