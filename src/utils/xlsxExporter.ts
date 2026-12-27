@@ -19,6 +19,8 @@ export interface XlsxSheetSpec {
   merges?: string[]; // e.g. ['C1:L1', 'C2:L2', 'C3:L3']
   colWidths?: Record<number, number>; // 1-based col index -> character width
   rowHeights?: Record<number, number>; // 1-based row index -> points
+  /** Fix 13 F2: keep the rows down to this one on screen while scrolling (the header) */
+  freezeRow?: number;
 }
 
 const CRC_TABLE = (() => {
@@ -229,7 +231,7 @@ export function buildXlsxBytes(spec: XlsxSheetSpec): Uint8Array {
 
   const sheetXml = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">
-  <sheetViews><sheetView workbookViewId="0"/></sheetViews>
+  <sheetViews>${spec.freezeRow ? `<sheetView workbookViewId="0"><pane ySplit="${spec.freezeRow}" topLeftCell="A${spec.freezeRow + 1}" activePane="bottomLeft" state="frozen"/></sheetView>` : '<sheetView workbookViewId="0"/>'}</sheetViews>
   <sheetFormatPr defaultRowHeight="20"/>
   ${colsXml}
   ${sheetDataXml}

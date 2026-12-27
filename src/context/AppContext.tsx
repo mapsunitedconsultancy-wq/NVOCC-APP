@@ -480,6 +480,8 @@ interface AppContextType {
   setCustomerPartyLinks: React.Dispatch<React.SetStateAction<Record<string, string>>>;
   /** Fix 11 A7: a Customer login's own party id, from the server portal slice ('' for staff or not linked). */
   portalPartyId: string;
+  /** Fix 13 F4: the status report facts of a Customer login's jobs, made on the server (null for staff). */
+  portalDsr: Record<string, any> | null;
   /** Fix 11 A8: read the latest company data (or a Customer's slice) now. */
   refreshWorkspace: () => Promise<boolean>;
   exchangeRates: ExchangeRate[];
@@ -6972,6 +6974,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
   const workspaceLoadingRef = useRef(false);
   // Fix 11 A7: the Customer login's own party (from the portal slice) and the portal error already shown
   const [portalPartyId, setPortalPartyId] = useState('');
+  const [portalDsr, setPortalDsr] = useState<Record<string, any> | null>(null);
   const portalErrorShownRef = useRef('');
   const customerBrowserClearedRef = useRef(false);
   const loadAttemptRef = useRef(0);
@@ -6993,9 +6996,11 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         if (slice.ok) {
           portalErrorShownRef.current = '';
           setPortalPartyId(String(slice.partyId || ''));
+          setPortalDsr(slice.dsr && typeof slice.dsr === 'object' ? slice.dsr : null);
           if (slice.firmProfile && typeof slice.firmProfile === 'object') setFirmDetails(prev => ({ ...prev, ...(slice.firmProfile as any) }));
         } else {
           setPortalPartyId('');
+          setPortalDsr(null);
           // shown once per problem (the pull repeats every 45 s)
           if (slice.error && portalErrorShownRef.current !== slice.error) {
             portalErrorShownRef.current = slice.error;
@@ -7640,6 +7645,7 @@ export const AppProvider: React.FC<{ children: React.ReactNode }> = ({ children 
         logDrafts,
         markDraftOpened,
         portalPartyId,
+        portalDsr,
         refreshWorkspace: () => loadLatestWorkspaceRef.current('load'),
         exchangeRates,
         addExchangeRates,

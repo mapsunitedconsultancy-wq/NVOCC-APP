@@ -351,6 +351,8 @@ export interface ChaseMessage {
   jobIds: string[];
   jobNos: string[];
   text: string;
+  /** the e-mail's own text when it differs from the WhatsApp text (Fix 13 F3) */
+  emailBody?: string;
   subject: string;
   templateKey: string;
   waLink: string;
@@ -407,7 +409,7 @@ export function buildCutoffChangedMessages(vessel: CutoffVessel, parties: Party[
 /** The log rows for Communication Hub (Draft until the person opens them). */
 export const chaseLogRow = (m: ChaseMessage, channel: 'WhatsApp' | 'Email', status: 'Draft' | 'Opened' = 'Draft'): Omit<CommunicationMessage, 'id' | 'timestamp'> => ({
   shipmentId: m.jobIds[0], shipmentIds: m.jobIds, partyName: m.partyName, channel, direction: 'Outbound', recipient: (channel === 'Email' ? m.email : m.phone) || m.partyName,
-  ...(channel === 'Email' ? { subject: m.subject } : {}), body: m.text, status, templateKey: m.templateKey,
+  ...(channel === 'Email' ? { subject: m.subject } : {}), body: channel === 'Email' ? m.emailBody || m.text : m.text, status, templateKey: m.templateKey,
 });
 
 // ─── a changed cut-off ───────────────────────────────────────────────────────────────────────────

@@ -813,6 +813,9 @@ export interface Party {
   isSelf?: boolean;
   deleted_at?: string | null;
   mergedIntoPartyId?: string;
+  /** Fix 13 F3: who gets the daily status report (comma list) and how often; no value = off */
+  dsrEmails?: string;
+  dsrFrequency?: 'daily' | 'weekly' | 'off';
   bankDetails?: {
     bankName: string;
     accountNumber: string;

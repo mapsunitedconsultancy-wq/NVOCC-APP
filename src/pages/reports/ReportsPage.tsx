@@ -1,5 +1,5 @@
 import { jobTeu } from '../../utils/equipmentMaster';
-import React, { useState, useMemo } from 'react';
+import React, { Suspense, lazy, useState, useMemo } from 'react';
 import { carrierMasterName } from '../../lib/carrierOptions';
 import { cfsDwellStats } from '../../lib/containerFleet';
 import { computeKpiRows, kpiCsvRows, KPI_CSV_HEADERS, KpiGroupBy, KpiRow } from '../../lib/kpiReport';
@@ -27,6 +27,9 @@ import { jobCarrierName, jobCarrierScac } from '../../lib/trackingMilestones';
 import { buildCsv } from '../../lib/csvCell';
 import { validateGSTIN } from '../../utils/validators';
 
+/** Fix 13 F: the customers' daily status report loads only when its tab is opened. */
+const CustomerDsrPanel = lazy(() => import('./CustomerDsrPanel'));
+
 /** GSTR-1 amounts always show 2 decimals with Indian grouping. */
 const inr2 = (n: number | undefined | null): string =>
   `₹${(Number(n) || 0).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -47,7 +50,7 @@ export const ReportsPage: React.FC = () => {
   const dwellRows = cfsDwellStats(managedContainers || []);
 
   const currentPeriod = getSystemDateISO().slice(0, 7);
-  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell' | 'kpi'>('dsr');
+  const [activeReport, setActiveReport] = useState<'dsr' | 'volume' | 'profitability' | 'gst' | 'dwell' | 'kpi' | 'customer_dsr'>('dsr');
   // D18: KPI tab controls
   const [kpiGroupBy, setKpiGroupBy] = useState<KpiGroupBy>('month');
   const [kpiFrom, setKpiFrom] = useState<string>('');
@@ -381,13 +384,13 @@ export const ReportsPage: React.FC = () => {
           </p>
         </div>
 
-        <button
+        {activeReport !== 'customer_dsr' && <button
           onClick={handleExportReportCSV}
           className="flex items-center gap-1.5 px-3.5 py-1.5 font-bold rounded-lg bg-[#E88B2A] hover:bg-[#d47b1c] text-[#0A1628] transition-all shadow-md shadow-[#E88B2A]/20"
         >
           <Download className="w-4 h-4" />
           Export Report (CSV)
-        </button>
+        </button>}
       </div>
 
       {/* Report Selector Tabs */}
@@ -398,7 +401,8 @@ export const ReportsPage: React.FC = () => {
           { id: 'profitability', label: 'Shipment Margin P&L' },
           { id: 'gst', label: 'GSTR-1 Tax Return Preview' },
           { id: 'dwell', label: 'CFS & Port Dwell Time' },
-          { id: 'kpi', label: 'KPIs' }
+          { id: 'kpi', label: 'KPIs' },
+          { id: 'customer_dsr', label: 'Customer DSR' }
         ].map(r => (
           <button
             key={r.id}
@@ -413,6 +417,8 @@ export const ReportsPage: React.FC = () => {
           </button>
         ))}
       </div>
+
+      {activeReport === 'customer_dsr' && <Suspense fallback={<div className="p-6 text-center text-[#A8A299]">Opening the customer reports…</div>}><CustomerDsrPanel /></Suspense>}
 
       {/* REPORT 1: DSR */}
       {activeReport === 'dsr' && (

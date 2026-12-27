@@ -1,6 +1,7 @@
 import { usePermission } from '../../utils/usePermission';
 import { cleanCountryName, partyArchiveBlockReason, partyLinkCounts, ratingText } from '../../lib/partyForm';
 import { demoSample } from '../../lib/tenantWorkspace';
+import { badDsrEmails, DSR_FREQUENCY_LABEL, dsrEmailList, dsrFrequencyOf } from '../../lib/dsrSettings';
 import React, { useState } from 'react';
 import { newRecordId } from '../../lib/recordIds';
 import { isBillableInvoice } from '../../lib/moneyFacts';
@@ -390,6 +391,7 @@ export const PartyMasterPage: React.FC = () => {
                     <p className="font-semibold text-[#F4EFE6]">{detailParty.primaryContactName || 'Trade Desk'}</p>
                     <p className="text-[#A8A299] flex items-center gap-1.5"><Mail className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.email || '—'}</p>
                     <p className="text-[#A8A299] flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-[#E88B2A]" />{detailParty.phone || '—'}</p>
+                    <p className="text-[#A8A299]">DSR: {DSR_FREQUENCY_LABEL[dsrFrequencyOf(detailParty)]}{detailParty.dsrEmails ? `, to ${detailParty.dsrEmails}` : ''}</p>
                     <p className="text-[#A8A299] pt-1 border-t border-[#1C2D4A]">{detailParty.address || `${detailParty.city}, ${detailParty.country}`}</p>
                   </div>
 
@@ -1314,6 +1316,28 @@ export const PartyMasterPage: React.FC = () => {
                   className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
                 />
               </div>
+              <div>
+                <label htmlFor="party-dsr-emails" className="block text-[#A8A299] mb-1 font-semibold">DSR emails (comma between addresses)</label>
+                <input
+                  id="party-dsr-emails"
+                  type="text"
+                  value={editForm.dsrEmails || ''}
+                  onChange={e => { setEditForm(prev => ({ ...prev, dsrEmails: e.target.value })); setEditError(''); }}
+                  placeholder="shipping@company.in, owner@company.in"
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                />
+              </div>
+              <div>
+                <label htmlFor="party-dsr-frequency" className="block text-[#A8A299] mb-1 font-semibold">DSR (daily status report)</label>
+                <select
+                  id="party-dsr-frequency"
+                  value={dsrFrequencyOf(editForm)}
+                  onChange={e => setEditForm(prev => ({ ...prev, dsrFrequency: e.target.value as Party['dsrFrequency'] }))}
+                  className="w-full bg-[#16263F] border border-[#26395A] rounded-lg p-2 text-[#F4EFE6]"
+                >
+                  {(['daily', 'weekly', 'off'] as const).map(f => <option key={f} value={f}>{DSR_FREQUENCY_LABEL[f]}</option>)}
+                </select>
+              </div>
             </div>
             {editError && (
               <div className="p-2.5 rounded-lg bg-rose-950/60 border border-rose-700 text-rose-300 font-semibold">
@@ -1332,6 +1356,8 @@ export const PartyMasterPage: React.FC = () => {
                     setEditError('Party name is required.');
                     return;
                   }
+                  const wrongMail = badDsrEmails(editForm.dsrEmails);
+                  if (wrongMail.length) { setEditError(`Check the DSR email: ${wrongMail.join(', ')}`); return; }
                   const cleanGstin = (editForm.gstin || '').trim().toUpperCase();
                   if (cleanGstin) {
                     const chk = validateGSTIN(cleanGstin);
@@ -1351,8 +1377,10 @@ export const PartyMasterPage: React.FC = () => {
                     pan: cleanGstin ? cleanGstin.slice(2, 12) : editForm.pan,
                     city: (editForm.city || '').trim() || editingParty.city,
                     address: (editForm.address || '').trim() || editingParty.address,
+                    dsrEmails: dsrEmailList(editForm.dsrEmails).join(', ') || undefined,
+                    dsrFrequency: dsrFrequencyOf(editForm),
                   });
-                  setSelectedParty(prev => prev && prev.id === editingParty.id ? { ...prev, name: cleanName, gstin: cleanGstin || undefined, city: (editForm.city || '').trim() || prev.city, address: (editForm.address || '').trim() || prev.address } : prev);
+                  setSelectedParty(prev => prev && prev.id === editingParty.id ? { ...prev, name: cleanName, gstin: cleanGstin || undefined, city: (editForm.city || '').trim() || prev.city, address: (editForm.address || '').trim() || prev.address, dsrEmails: dsrEmailList(editForm.dsrEmails).join(', ') || undefined, dsrFrequency: dsrFrequencyOf(editForm) } : prev);
                   setEditingParty(null);
                 }}
                 className="px-4 py-1.5 rounded font-bold bg-[#E88B2A] text-[#0A1628]"

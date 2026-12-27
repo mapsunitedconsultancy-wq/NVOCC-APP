@@ -24,6 +24,8 @@ export interface PortalSlice {
   parties?: any[];
   shipmentIds?: string[];
   tracking?: Record<string, any>;
+  /** Fix 13 F4: per job, what is pending and the free time left (for the status report) */
+  dsr?: Record<string, any>;
   firmProfile?: any;
 }
 
